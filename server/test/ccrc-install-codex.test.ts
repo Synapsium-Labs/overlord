@@ -10,9 +10,13 @@ import { scaled } from './timeScale.js';
 import { describeLinux } from './platformFixtures.js';
 import { verifyMarker } from '../../shared/mark.mjs';
 import { codexRoster, plantSystemd, killLaneProcesses, reapFakeUnits, spawnListener, managerCalls, spineRunCalls, ccrcFunction, freeLanes, portAccepts, laneAnswer, plantLaneAuth, laneUnits, registerLaneCleanup, codexAuthDir, authDirOf, plantForeignUsage, externalCodexRow, plantExternalLauncher, EXTERNAL_LAUNCHER, doctorClasses, stateCallsNaming, type LanePorts } from './codexLaneFixture.js';
-import { here, treeFile, placed, freshBox, runInstall, read, dotCcrc, mtime, unitDir, systemctlCalls, READY, REPO_CCRC, runtimeDir, laneDir, generations, venvCalls, stateChanges, doctorCode, runtimePython, writeRuntimeFixture, plantRuntimeTemplate, codexBox, startLane, runStepHarness, FIXTURE_REQUIREMENT, runRuntimeStep, runTiersStep, runUsageStep, USAGE_DEGRADED, argvOf, usageEnables, usageRow, fleetBox, PROVISIONED_BOX_TOKEN, FLEET_BOX_CLASSES, expectFleetBoxClasses, plantFlippedLaneModels, type StepRun } from './ccrc-installFixture.js';
+import { here, treeFile, placed, freshBox, runInstall, itInstalls, read, dotCcrc, mtime, unitDir, systemctlCalls, READY, REPO_CCRC, runtimeDir, laneDir, generations, venvCalls, stateChanges, doctorCode, runtimePython, writeRuntimeFixture, plantRuntimeTemplate, codexBox, startLane, runStepHarness, FIXTURE_REQUIREMENT, runRuntimeStep, runTiersStep, runUsageStep, USAGE_DEGRADED, argvOf, usageEnables, usageRow, fleetBox, PROVISIONED_BOX_TOKEN, FLEET_BOX_CLASSES, expectFleetBoxClasses, plantFlippedLaneModels, type StepRun } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
+
+/** What a whole `ccrc install` exits with on this box: 0 when `ccrc doctor` passes, 3 when every step completed and doctor
+ *  failed (wave 8: the install's own word for it; a step that died exits 1 and none of these cases asserts one). */
+const installCodeOf = (home: string): number => (doctorCode(home) === 0 ? 0 : 3);
 
 describe('ccrc install: the codex runtime step, measured in isolation (_inst_codex_runtime)', () => {
   const G1 = 'gen-20260101T000000Z-1';
@@ -756,7 +760,7 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     expect(read(join(home, 'fixture-runtime', 'calls'))).toMatch(/^-I -B -m pip --version$/m);
   });
 
-  it('a roster with no codex lane: one line from each step, and nothing is built', () => {
+  itInstalls(1)('a roster with no codex lane: one line from each step, and nothing is built', () => {
     const home = freshBox('ccrc-codex-steps-none-');
     const r = runInstall(home);
     expect(r.code, r.stderr).toBe(0);
@@ -769,23 +773,25 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     expect(spineRunCalls(home)).toEqual([]);
   });
 
-  it('--role server builds nothing and restarts nothing, and says nothing about either', async () => {
+  itInstalls(1)('--role server builds nothing and restarts nothing, and says nothing about either', async () => {
     const home = codexBox('ccrc-codex-steps-server-', await freeLanes(['codex-a']));
     const r = runInstall(home, ['install', '--role', 'server']);
     expect(existsSync(dotCcrc(home, 'installed')), r.stderr).toBe(true);
     expect(r.stdout).not.toMatch(/^install: codex (runtime|tiers):/m);
     expect(existsSync(join(home, '.ccrc', 'runtime'))).toBe(false);
     expect(venvCalls(home)).toEqual([]);
-    expect(r.code).toBe(doctorCode(home));
+    expect(r.code).toBe(installCodeOf(home));
   });
 
-  it('a codex lane and a passing runtime: built, stamped from the declared requirement and probe; a re-run re-measures it current and builds nothing', async () => {
+  // This file's two-install cases are the family's heaviest (22 to 31 s on a green queue shard, run 49075601010) and ran
+  // 78 to 81 s on the loaded test box (follow-up budget-1, two runs), so each takes the file's 180 s two-install minimum.
+  itInstalls(2, it, 180_000)('a codex lane and a passing runtime: built, stamped from the declared requirement and probe; a re-run re-measures it current and builds nothing', async () => {
     const home = codexBox('ccrc-codex-steps-built-', await freeLanes(['codex-a']));
     const r = runInstall(home);
     expect(existsSync(dotCcrc(home, 'installed')), `${r.stdout}\n${r.stderr}`).toBe(true);
     expect(r.stdout).toMatch(/^install: codex runtime: gen-\d{8}T\d{6}Z-\d+ built, probed and current for 1 codex lane\(s\)$/m);
     expect(r.stdout).not.toMatch(/^install: done — converged with .*\bcodex-runtime\b/m);
-    expect(r.code).toBe(doctorCode(home));
+    expect(r.code).toBe(installCodeOf(home));
     const py = runtimePython(home);
     const gen = py.replace(/\/bin\/python$/, '');
     expect(generations(home)).toEqual([gen.split('/').at(-1)]);
@@ -823,10 +829,11 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     expect(runtimePython(home)).toBe(py);
     // AN EXPLICIT BOUND (final review F4, Task 10 residue C3): two install spines plus doctorCode's.
     // Measured alone (one file, `-t`): 7.4 s at load average 12 (2026-09-28); its sibling below timed
-    // out once at the 20 s default under load 40-80 (Task 10's gate).
-  }, scaled(60_000));
+    // out once at the 20 s default under load 40-80 (Task 10's gate). It was 60 s until follow-up budget-1 (D-9623), which
+    // opened it through its two installs' bound.
+  });
 
-  it('a runtime whose probe FAILS degrades the install, never fails it, and the previous runtime stays current', async () => {
+  itInstalls(2, it, 180_000)('a runtime whose probe FAILS degrades the install, never fails it, and the previous runtime stays current', async () => {
     const home = codexBox('ccrc-codex-steps-probe-fails-', await freeLanes(['codex-a']));
     const first = runInstall(home);
     expect(first.stdout, first.stderr).toMatch(/^install: codex runtime: \S+ built, probed and current/m);
@@ -840,15 +847,16 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     expect(r.stderr).toMatch(/^ccgpt-runtime: build failed at probe: /m);
     expect(r.stdout).toMatch(/^install: codex runtime: NOT BUILT — ccgpt-runtime build exited \d+ .*the previous runtime gen-\S+ stays current/m);
     expect(r.stdout).toMatch(/^install: done — converged with \d+ degraded steps? \([^)]*\bcodex-runtime\b[^)]*\)$/m);
-    expect(r.code).toBe(doctorCode(home));
+    expect(r.code).toBe(installCodeOf(home));
     expect(runtimePython(home)).toBe(before);
     expect(generations(home)).toEqual(gensBefore);
     // AN EXPLICIT BOUND (final review F4, Task 10 residue C3): two install spines plus doctorCode's.
     // Measured alone (one file, `-t`): 7.7 s at load average 12 (2026-09-28), 8.7 s at load 30 (the
-    // final review), about 12 s at load 40-80, where it timed out once at the 20 s default (Task 10).
-  }, scaled(60_000));
+    // final review), about 12 s at load 40-80, where it timed out once at the 20 s default (Task 10). It was 60 s until
+    // follow-up budget-1 (D-9623), which opened it through its two installs' bound.
+  });
 
-  it('the stock venv python, which answers nothing, fails the probe: degraded, and no generation is left behind', async () => {
+  itInstalls(1)('the stock venv python, which answers nothing, fails the probe: degraded, and no generation is left behind', async () => {
     // m-spine H5 at the spine: a runtime python that exits 0 for every argv
     // must never become current. `template: false` leaves the stub's vacuous
     // python in place.
@@ -910,7 +918,7 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     return { home, lane: lane!, units, py: runtimePython(home) };
   }
 
-  it('a running shim whose code this install replaced is stopped, then started from the resolved generation; the litellm tier it did not replace is untouched', async () => {
+  itInstalls(2, it, 180_000)('a running shim whose code this install replaced is stopped, then started from the resolved generation; the litellm tier it did not replace is untouched', async () => {
     const { home, lane, units, py } = await runningLane('ccrc-codex-tiers-shim-');
     const litellmBefore = read(join(laneDir(home, 'codex-a'), 'litellm.started'));
     appendFileSync(treeFile(home, 'ccd/ccgpt-proxy.py'), '\n# fixture: the next release of the shim\n');
@@ -940,9 +948,9 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     const ans = await laneAnswer(lane.proxyPort);   // Task 5's {status, type, body} (ruling R30)
     expect(ans?.type).toMatch(/^application\/json/);
     expect(JSON.parse(ans!.body)).toEqual({ lane: 'codex-a' });
-  }, scaled(180_000));
+  });
 
-  it('a rebuilt runtime restarts both tiers onto the NEW generation, because the build runs before the restart step', async () => {
+  itInstalls(2, it, 180_000)('a rebuilt runtime restarts both tiers onto the NEW generation, because the build runs before the restart step', async () => {
     const { home, lane, units, py: oldPy } = await runningLane('ccrc-codex-tiers-rebuild-');
     writeRuntimeFixture(home, { version: '1.101.1' });   // the running generation now measures `mutated`
     const r = runInstall(home, ['install'], READY);
@@ -962,9 +970,9 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     expect(ans?.type).toMatch(/^application\/json/);
     expect(JSON.parse(ans!.body)).toEqual({ lane: 'codex-a' });
     expect(await portAccepts(lane.litellmPort)).toBe(true);
-  }, scaled(180_000));
+  });
 
-  it('a rostered lane with no tier running is left lazy: nothing is stopped, started or listening', async () => {
+  itInstalls(1, it, 120_000)('a rostered lane with no tier running is left lazy: nothing is stopped, started or listening', async () => {
     // This lane was never materialised: no `~/.ccrc/codex/codex-a/` exists
     // when the step takes its lock. So this case is ALSO the spine-level pin of
     // one behaviour of Task 5's `_codex_lock` (Interfaces): a lane with no
@@ -981,9 +989,9 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     expect(stateChanges(home)).toEqual([]);
     expect(await portAccepts(lane!.proxyPort)).toBe(false);
     expect(await portAccepts(lane!.litellmPort)).toBe(false);
-  }, scaled(120_000));
+  });
 
-  it('a foreign listener on the shim port is left running, and the transcript says so', async () => {
+  itInstalls(1, it, 120_000)('a foreign listener on the shim port is left running, and the transcript says so', async () => {
     // The OTHER repository's shim shape on this lane's shim port: `text/plain`
     // with the bare id (m-tiers §1), Task 4's `spawnListener` — which resolves
     // only once it has bound.
@@ -998,9 +1006,9 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     expect(stateChanges(home)).toEqual([]);
     expect(() => process.kill(foreign.pid, 0)).not.toThrow();
     expect(await portAccepts(lane!.proxyPort)).toBe(true);
-  }, scaled(120_000));
+  });
 
-  it('a restart the user manager refuses is its own FAILED line, and the closing line names codex-tiers', async () => {
+  itInstalls(2, it, 180_000)('a restart the user manager refuses is its own FAILED line, and the closing line names codex-tiers', async () => {
     const { home, lane, units } = await runningLane('ccrc-codex-tiers-refused-');
     appendFileSync(treeFile(home, 'ccd/ccgpt-proxy.py'), '\n# fixture: the next release of the shim\n');
     writeFileSync(join(home, 'fixture-systemd-run-fail'), `${units.shim}\n`);
@@ -1009,9 +1017,9 @@ describeLinux('ccrc install: the codex tier restart step on a real spine (Plan 2
     expect(r.stderr).toMatch(/^install: codex tiers: codex-a shim: restart FAILED — it was stopped and would not start again/m);
     expect(r.stdout).not.toMatch(/^install: codex tiers: codex-a shim: restarted/m);
     expect(r.stdout).toMatch(/^install: done — converged with \d+ degraded steps? \([^)]*\bcodex-tiers\b[^)]*\)$/m);
-    expect(r.code).toBe(doctorCode(home));
+    expect(r.code).toBe(installCodeOf(home));
     expect(await laneAnswer(lane.proxyPort)).toBeNull();
-  }, scaled(180_000));
+  });
 });
 
 // Codex bridge Stage 2, Task 11: `_inst_codex_lanes`, on a real spine. A lane.json rendered before the bridge has no
@@ -1024,7 +1032,7 @@ describeLinux('ccrc install: the codex lanes step on a real spine (codex bridge 
   });
   const codexRows = (out: string): string => out.split('\n').filter((l) => /^(PASS|WARN|FAIL|SKIP) codex: /.test(l)).join('\n');
 
-  it('ccrc install over a lane.json from before this plan gives a clean codex check', async () => {
+  itInstalls(2, it, 300_000)('ccrc install over a lane.json from before this plan gives a clean codex check', async () => {
     const [lane] = await freeLanes(['codex-a']);
     const home = codexBox('ccrc-codex-lanes-old-', [lane!]);
     homes.push(home);
@@ -1063,11 +1071,11 @@ describeLinux('ccrc install: the codex lanes step on a real spine (codex bridge 
     expect(codexRows(d.stdout), d.stdout).not.toMatch(/^FAIL codex: /m);
     // The first install found it current and rendered nothing.
     expect(first.stdout).toMatch(/^install: codex lanes: 1 codex lane\(s\) — 0 re-rendered, 1 left as they were, 0 failed$/m);
-  }, scaled(300_000));
+  });
 });
 
 describeLinux('ccrc install: the codex usage converge on a real spine (Plan 3a Task 6)', () => {
-  it('one usage timer per codex lane and none for an external lane; a re-run arms the same one again and nothing else', async () => {
+  itInstalls(2, it, 180_000)('one usage timer per codex lane and none for an external lane; a re-run arms the same one again and nothing else', async () => {
     const lanes = await freeLanes(['codex-a']);
     const home = codexBox('ccrc-codex-usage-spine-', lanes);
     // `ext-a`: the live lanes' shape before the cutover (exec.kind external, telemetry codex; retired by Plan 4), a fixture id.
@@ -1079,11 +1087,11 @@ describeLinux('ccrc install: the codex usage converge on a real spine (Plan 3a T
     expect(usage()).toEqual(['--user enable --now ccrc-codex-usage@codex-a.timer']);
     expect(lstatSync(unitDir(home, 'timers.target.wants', 'ccrc-codex-usage@codex-a.timer')).isSymbolicLink()).toBe(true);
     expect(r.stdout).toMatch(/^install: codex-usage: enabled for codex-a; withheld from no lane; withdrawn from no lane$/m);
-    expect(r.code).toBe(doctorCode(home));
+    expect(r.code).toBe(installCodeOf(home));
     runInstall(home);
     expect(usage(), 'a re-run did more than re-arm the same timer').toEqual([
       '--user enable --now ccrc-codex-usage@codex-a.timer', '--user enable --now ccrc-codex-usage@codex-a.timer']);
-  }, scaled(60_000));
+  });
 });
 
 describeLinux('ccrc install: a timer systemd refuses is a COUNTED degraded step (Plan 3a Task 6; 2b-2 carry-forward 10)', () => {
@@ -1094,7 +1102,7 @@ describeLinux('ccrc install: a timer systemd refuses is a COUNTED degraded step 
     return m === null ? [] : m[1]!.split(',').map((s) => s.trim()).filter(Boolean);
   };
 
-  it('every timer enable systemd refuses is NAMED in the closing line — derived from what the run asked, nine across both and fleet', () => {
+  itInstalls(2, it, 180_000)('every timer enable systemd refuses is NAMED in the closing line — derived from what the run asked, nine across both and fleet', () => {
     // Until Plan 3a nine refusals printed a remedy and appended nothing, so
     // the closing line said "every step above converged" over a timer that
     // never armed. The expected set is what THIS run asked systemd to enable,
@@ -1123,7 +1131,7 @@ describeLinux('ccrc install: a timer systemd refuses is a COUNTED degraded step 
     }
     expect(seen.size, 'both roles together reach fewer degrading timer enables than the nine measured on main at 1f9fa22d')
       .toBeGreaterThanOrEqual(9);
-  }, scaled(60_000));
+  });
 
   it('every timer `_inst_enable` arms after ccd-cap-scopes goes through `_inst_enable_timer`, which counts its refusal', () => {
     const body = ccrcFunction('_inst_enable');
@@ -1203,7 +1211,7 @@ describeLinux('Plan 3a Task 10 — what the cutover rehearsal still holds: box-t
     return { lane: lane! };
   }
 
-  it('a fresh fleet box (no fleet token file, generation file or sync report) keeps box-token measured: PASS with its sentence and no remedy (D-139), and the install exits 0 (4553)', () => {
+  itInstalls(1, it, 120_000)('a fresh fleet box (no fleet token file, generation file or sync report) keeps box-token measured: PASS with its sentence and no remedy (D-139), and the install exits 0 (4553)', () => {
     const home = fleetBox('ccrc-rehearsal-fresh-');
     homes.push(home);
     const r = runInstall(home, ['install', '--role', 'fleet'], READY);
@@ -1217,9 +1225,9 @@ describeLinux('Plan 3a Task 10 — what the cutover rehearsal still holds: box-t
     expect(r.stdout).not.toMatch(CARD_REMEDY);
     expect(r.stdout).not.toMatch(/^FAIL /m);
     expectFleetBoxClasses(r.stdout, FLEET_BOX_CLASSES, 'a fresh fleet box\'s install');
-  }, scaled(120_000));
+  });
 
-  it('box-token live shape: a provisioned fleet box keeps box-token PASS through two fleet installs and doctor (Plan 4)', () => {
+  itInstalls(2, it, 180_000)('box-token live shape: a provisioned fleet box keeps box-token PASS through two fleet installs and doctor (Plan 4)', () => {
     const home = fleetBox('ccrc-rehearsal-provisioned-', { fleetFiles: true });
     homes.push(home);
     // `~/.cc-secrets` exists here, so `credentials` is owed and PASSes: the one class that differs (measured)
@@ -1237,9 +1245,9 @@ describeLinux('Plan 3a Task 10 — what the cutover rehearsal still holds: box-t
     expect(d.stdout, 'doctor: the provisioned fleet arm did not PASS').toMatch(PROVISIONED_BOX_TOKEN);
     expect(d.stdout).not.toMatch(/^FAIL /m);
     expectFleetBoxClasses(d.stdout, provisioned, 'doctor');
-  }, scaled(180_000));
+  });
 
-  it('the flip, in Plan 3b\'s order: only codex-a\'s ccrc instance is enabled, codex-b and its foreign timer are untouched, and doctor answers PASS for the lane', async () => {
+  itInstalls(2, it, 300_000)('the flip, in Plan 3b\'s order: only codex-a\'s ccrc instance is enabled, codex-b and its foreign timer are untouched, and doctor answers PASS for the lane', async () => {
     const home = fleetBox('ccrc-rehearsal-flip-', { systemd: true });
     homes.push(home);
     // the other repository's instance timer for the lane that stays external
@@ -1271,9 +1279,9 @@ describeLinux('Plan 3a Task 10 — what the cutover rehearsal still holds: box-t
     const codexLines = d.stdout.split('\n').filter((l) => /^(PASS|WARN|FAIL|SKIP) codex: /.test(l)).join('\n');
     expect(codexLines).toMatch(/codex-a/);
     expect(codexLines, 'doctor measured an external lane as a codex lane').not.toMatch(/codex-b/);
-  }, scaled(300_000));
+  });
 
-  it('out of order: a flip made while the other repository\'s instance timer for that lane is still enabled withholds ccrc\'s enable, and doctor names the operator\'s own disable (ruling R6)', async () => {
+  itInstalls(3, it, 240_000)('out of order: a flip made while the other repository\'s instance timer for that lane is still enabled withholds ccrc\'s enable, and doctor names the operator\'s own disable (ruling R6)', async () => {
     const home = fleetBox('ccrc-rehearsal-second-writer-');
     homes.push(home);
     plantForeignUsage(home, 'codex-b');
@@ -1310,5 +1318,5 @@ describeLinux('Plan 3a Task 10 — what the cutover rehearsal still holds: box-t
     const again = runInstall(home, ['install', '--role', 'fleet'], READY);
     expect(usageEnables(home)).toEqual(['--user enable --now ccrc-codex-usage@codex-b.timer']);
     expect(again.stdout, 'the second-writer finding outlived the operator\'s disable').not.toMatch(/ccgpt-usage@codex-b\.timer/);
-  }, scaled(240_000));
+  });
 });

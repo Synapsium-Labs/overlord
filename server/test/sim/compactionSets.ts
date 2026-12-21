@@ -123,8 +123,48 @@ const PRECOMPACT_SET: MutantSet<PrecompactModule> = {
   suite: precompactDecisionCases,
 };
 
+/** The roles whose PreCompact field may read `refuse`, written out so this oracle does not read `RENEWAL_ROWS`, which decides
+ *  it: since coordinator unattended work C1-1 (spec 2026-12-12 §9.1) the Overlord alone, and a coordinator compacts first. */
+const REFUSING_ROLES: readonly string[] = ['overlord'];
+/** The soft budget's count, written out (`SOFT_BUDGET.count`, Table 3.3.11b's soft-renewal budget). */
+const SOFT_BUDGET_COUNT = 3;
+
+/** `precompactField`'s cases (the renewal hand-offs' Task 6, and C1-1's role branch). */
+export function precompactFieldCases(m: PrecompactModule): Record<string, SuiteCase> {
+  return {
+    'the Overlord: refuse while the soft budget has a renewal left, allow at or above it; a count that is not one is allow': () => {
+      const counts = Array.from({ length: SOFT_BUDGET_COUNT + 2 }, (_, i) => i);
+      expect(counts.map((n) => m.precompactField('overlord', n))).toEqual(counts.map((n) => (n < SOFT_BUDGET_COUNT ? 'refuse' : 'allow')));
+      for (const n of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) expect(m.precompactField('overlord', n), String(n)).toBe('allow');
+    },
+    'a coordinator is allow at any count (compaction first, C1-1); so is every other role': () => {
+      for (const role of FLEET_ROLE_NAMES.filter((r) => !REFUSING_ROLES.includes(r))) {
+        for (const n of [0, 1, SOFT_BUDGET_COUNT - 1, SOFT_BUDGET_COUNT, Number.NaN]) expect(m.precompactField(role, n), `${role} ${n}`).toBe('allow');
+      }
+    },
+    'with budget left, only the refusing roles refuse': () => {
+      expect(FLEET_ROLE_NAMES.filter((r) => m.precompactField(r, 0) === 'refuse')).toEqual(REFUSING_ROLES);
+    },
+  };
+}
+
+const PRECOMPACT_FIELD_SET: MutantSet<PrecompactModule> = {
+  modulePath: path.join(ROOT, 'server/src/continuity/precompact.ts'),
+  mutants: [
+    // C1-1's named mutant: the role ignored; and its inverse, the role's rows read the wrong way round. Review 6070 F1 moved the
+    // role's test into `precompactFieldReadsCount`, which the lane asks too, so F2 inverts it there.
+    { id: 'F1 role ignored', old: "  if (!precompactFieldReadsCount(role)) return 'allow';\n", new: '' },
+    { id: 'F2 role inverted', old: "return RENEWAL_ROWS[role].includes('compaction-refused');", new: "return !RENEWAL_ROWS[role].includes('compaction-refused');" },
+    { id: 'F3 budget edge', old: 'softRenewalsInWindow < SOFT_BUDGET.count', new: 'softRenewalsInWindow <= SOFT_BUDGET.count' },
+    { id: 'F4 a count that is not one refuses', old: 'Number.isInteger(softRenewalsInWindow) && softRenewalsInWindow >= 0 && ', new: 'softRenewalsInWindow >= 0 && ' },
+    { id: 'F5 a negative count refuses', old: 'softRenewalsInWindow >= 0 && ', new: '' },
+  ],
+  suite: precompactFieldCases,
+};
+
 /** This piece's sets, keyed as `mutation-floors.json` keys them (`<file>#<decider>`). */
 export const COMPACTION_MUTANT_SETS: Record<string, MutantSet<never>> = {
   'server/src/continuity/compaction.ts#compactInstructionsFor': COMPACT_INSTRUCTIONS_SET as MutantSet<never>,
   'server/src/continuity/precompact.ts#precompactDecision': PRECOMPACT_SET as MutantSet<never>,
+  'server/src/continuity/precompact.ts#precompactField': PRECOMPACT_FIELD_SET as MutantSet<never>,
 };

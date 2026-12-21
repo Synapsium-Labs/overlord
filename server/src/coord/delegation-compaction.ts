@@ -185,6 +185,85 @@ function inWindows(windows: readonly (readonly [number, number])[], t: number): 
 }
 
 /**
+ * D-9879: which journal records are at or below S, the ONE definition the planner and the bound share. Fed the journal's records in file
+ * order: a record is at or below S while no record inside the retention floor has appeared yet and its sequence is below the checkpoint
+ * anchor's. The first record accepted after the cutoff is F; from it on, nothing is. In a valid journal (sequences increase) the records at
+ * or below S are therefore a PREFIX of the file.
+ */
+export class DelegationCutPrefix {
+  private floorAtNow: number | null = null;
+  constructor(private readonly cutoffMs: number, private readonly anchor: number) {}
+  /** F, the first record accepted inside the floor, or null while none has been seen. */
+  get floorAt(): number | null { return this.floorAtNow; }
+  below(record: DelegationJournalRecordV1): boolean {
+    if (this.floorAtNow === null && parseDelegationInstant(record.acceptedAt) > this.cutoffMs) this.floorAtNow = record.sequence;
+    return this.floorAtNow === null && record.sequence <= this.anchor - 1;
+  }
+}
+
+/** D-9879: what the bound measured: the prefix of the journal at or below S, without planning what is carried. */
+export interface DelegationCompactionBound {
+  /** Journal records at or below S (the plan's `cutRecords`). */
+  prefixRecords: number;
+  /** The byte offset of the first journal record past S, or the journal's size when every record is at or below S (the plan's `cutBytes`). */
+  prefixBytes: number;
+  journalBytes: number;
+  /** `prefixBytes / journalBytes`: the most the net share can be, since carrying only takes bytes away from the cut. */
+  maxShare: number;
+  firstJournalAcceptedAt: string | null;
+  currentCarriedBytes: number;
+  currentCarriedLines: number;
+}
+
+/** D-9879: what the bound decides. `plan` means only that the bound cannot decide: the full planner runs and decides as before. */
+export type DelegationCompactionBoundVerdict = 'nothing-to-cut' | 'below-share' | 'plan';
+
+/**
+ * D-9879: the compaction's pre-check, pure. It reads only the journal's prefix at or below S (stop feeding at the first record `add` answers
+ * false for), then `finish` decides, with exactly the planner's arithmetic:
+ *   - no record at or below S: the planner's S is below the journal's first sequence, so it answers `nothing-to-cut`;
+ *   - otherwise the planner's `cutBytes` IS `prefixBytes` (its `suffixOffset`, the offset of the first record past S), and its net share is
+ *     `cutBytes` less the carried lines it copies out of the journal, so a prefix under `DELEGATION_COMPACTION_MIN_SHARE` of the journal can
+ *     never be worthwhile: `below-share`;
+ *   - otherwise `plan`: only the full planner knows what is carried.
+ * So for a valid journal the bound never answers a skip the planner would not answer. What it does not read, it does not validate: a
+ * corrupt record past the prefix fails the full plan (a warned compaction failure) and is not seen by a skip (the recovery is the reader
+ * that refuses it).
+ */
+export class DelegationCompactionBounder {
+  private readonly prefix: DelegationCutPrefix;
+  private records = 0;
+  private bytesPast: number | null = null;
+  private firstAcceptedAt: string | null = null;
+  constructor(input: { checkpoint: DelegationCheckpointV1; nowMs: number; floorMs: number }) {
+    this.prefix = new DelegationCutPrefix(input.nowMs - input.floorMs, input.checkpoint.appliedJournalSequence);
+  }
+  /** A journal record, in file order. False once the prefix has ended: feed nothing more. */
+  add(record: DelegationJournalRecordV1, at: DelegationLinePosition): boolean {
+    if (this.bytesPast !== null) return false;
+    this.firstAcceptedAt ??= record.acceptedAt;
+    if (this.prefix.below(record)) { this.records++; return true; }
+    this.bytesPast = at.offset;
+    return false;
+  }
+  finish(journalBytes: number, carriedFile: { bytes: number; lines: number }): { verdict: DelegationCompactionBoundVerdict; bound: DelegationCompactionBound } {
+    const prefixBytes = this.bytesPast ?? journalBytes;
+    const bound: DelegationCompactionBound = {
+      prefixRecords: this.records, prefixBytes, journalBytes, maxShare: journalBytes === 0 ? 0 : prefixBytes / journalBytes,
+      firstJournalAcceptedAt: this.firstAcceptedAt, currentCarriedBytes: carriedFile.bytes, currentCarriedLines: carriedFile.lines,
+    };
+    const verdict: DelegationCompactionBoundVerdict = this.records === 0 ? 'nothing-to-cut'
+      : prefixBytes < DELEGATION_COMPACTION_MIN_SHARE * journalBytes ? 'below-share' : 'plan';
+    return { verdict, bound };
+  }
+}
+
+/** D-9879: the daily diagnostic of a skip the bound decided, in the planner's line's shape, saying it is a bound. */
+export function delegationCompactionBoundLine(reason: Exclude<DelegationCompactionBoundVerdict, 'plan'>, b: DelegationCompactionBound): string {
+  return `ccrc-server: delegation compaction: skipped (${reason} at most ${Number((100 * b.maxShare).toFixed(2))}%, by the pre-check: ${b.prefixRecords} records (${b.prefixBytes}) of ${b.journalBytes} before the cut point); first record accepted ${b.firstJournalAcceptedAt ?? '(none)'}; carried file ${b.currentCarriedBytes} in ${b.currentCarriedLines} lines`;
+}
+
+/**
  * Plans one compaction. Feed the old carried file's lines first (`addCarried`, in file order), then the journal's (`add`, in file order),
  * then `finish` with the journal's size in bytes. The rules, exactly (plan "## PR3", Task 3.2; operator rulings D-7000, D-7001, D-6999,
  * D-7021):
@@ -228,7 +307,7 @@ export class DelegationCompactionPlanner {
   private readonly openCalls = new Map<string, BashCall>();
   private readonly due: DueEntry[] = [];
   private nextCallId = 1;
-  private floorAt: number | null = null;          // F
+  private readonly prefix: DelegationCutPrefix;   // F, and which records are at or below S (D-9879)
   private journalFirst: number | null = null;     // J
   private journalLast: number | null = null;
   private journalStarted = false;
@@ -243,6 +322,7 @@ export class DelegationCompactionPlanner {
     this.cutoffMs = input.nowMs - input.floorMs;
     this.naming = input.naming;
     this.anchor = this.cp.appliedJournalSequence;
+    this.prefix = new DelegationCutPrefix(this.cutoffMs, this.anchor);
     const held = new Set<string>();
     for (const h of this.cp.pruningHolds) {
       held.add(h.journalId);
@@ -295,8 +375,7 @@ export class DelegationCompactionPlanner {
     this.journalFirst ??= record.sequence;
     this.firstJournalAcceptedAt ??= record.acceptedAt;
     this.journalLast = record.sequence;
-    if (this.floorAt === null && parseDelegationInstant(record.acceptedAt) > this.cutoffMs) this.floorAt = record.sequence;
-    const below = this.floorAt === null && record.sequence <= this.anchor - 1;
+    const below = this.prefix.below(record);
     if (below) this.cutRecords++;
     else { this.suffixOffset ??= at.offset; this.firstRetainedAcceptedAt ??= record.acceptedAt; }
     this.consider(record, at, 'journal', below);
@@ -410,7 +489,8 @@ export class DelegationCompactionPlanner {
       currentCarriedBytes: carriedFile.bytes, currentCarriedLines: carriedFile.lines,
     });
     if (!this.ready) return none(false);
-    const floorTerm = this.floorAt === null ? (this.journalLast ?? 0) : this.floorAt - 1;
+    const floorAt = this.prefix.floorAt;
+    const floorTerm = floorAt === null ? (this.journalLast ?? 0) : floorAt - 1;
     const anchorTerm = this.anchor - 1;
     const S = Math.min(floorTerm, anchorTerm);
     if (this.journalFirst === null || S < this.journalFirst || S <= 0) return none(true);

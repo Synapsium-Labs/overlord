@@ -8,10 +8,15 @@ import type {
 import { TEAM_SUGGESTION_WHY_MAX, teamEvidenceClause } from '../../../shared/linking.js';
 import { CALL_OPTIONS_MAX, CALL_OPTION_MAX, CALL_TEXT_MAX, CALL_WHY_MAX } from '../coord/coordCalls.js';
 import { measuredProjectTeam, type LinearRoute, type TeamRoutes } from '../linear/route.js';
+import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import { documentValue } from '../../../shared/settingsDoc.js';
 import { cleanName } from '../../../shared/unprintable.js';
 import { claimsOpenRunOf } from '../roleOf.js';
 import { isWsProject } from '../../../shared/slug.js';
 import { publicTextClassesFor } from './publicTextClasses.js';
+
+/** The catalogue entry the treat-as-public writer writes, found by its own path: its default (`false`) is read by `documentValue`. */
+export const TREAT_AS_PUBLIC_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.path === 'projects.<name>.treatAsPublic')!;
 
 /** A visibility reading is kept this long before the sweep takes another. */
 export const VISIBILITY_MAX_AGE_MS = 24 * 3_600_000;
@@ -78,6 +83,74 @@ export function parseLinkingWrite(body: unknown):
   }
   if (o.override !== null && o.override !== 'private' && o.override !== 'public') return { ok: false, error: 'bad-override' };
   return { ok: true, write: hasWorkspace ? { teamKey, override: o.override, workspace: o.workspace as string | null } : { teamKey, override: o.override } };
+}
+
+/** The operator's write route's one inline refusal (D-8147), lifted so the route and the settings writer ask one rule: `private`
+ *  on a repository ccrc last read as public is refused, as it would turn the id-writing acts on there. A stored `private` is not
+ *  re-refused (saving the key re-sends it); `linkingMode` already reads such a row as public. `before` is the row as the write
+ *  found it. */
+export function overridePrivatePublicVerdict(
+  before: { override: LinkingOverride | null; measured: ProjectLinkingWire['measured'] }, write: { override: LinkingOverride | null },
+): 'override-private-public' | null {
+  const m = before.measured;
+  return write.override === 'private' && before.override !== 'private' && m.state === 'measured' && m.visibility === 'public'
+    ? 'override-private-public' : null;
+}
+
+/** `projects.<name>.treatAsPublic` as an instance: the project name between `projects.` and the last `.treatAsPublic`, or `null`
+ *  for any other path. */
+export function projectOfTreatAsPublicPath(path: string): string | null {
+  const prefix = 'projects.';
+  const suffix = '.treatAsPublic';
+  if (!path.startsWith(prefix) || !path.endsWith(suffix) || path.length <= prefix.length + suffix.length) return null;
+  return path.slice(prefix.length, path.length - suffix.length);
+}
+
+/** "Treat as public" (settings plan 2026-12-13, wave S4; catalogue `projects.<name>.treatAsPublic`): whether the stored override
+ *  is `public`. A stored `private` reads `false` here, as does none; the row's measured visibility is a separate fact
+ *  (`linkingMode`), which this setting never reads. */
+export const treatAsPublicOf = (row: { override: LinkingOverride | null }): boolean => row.override === 'public';
+
+/** The body the settings writer sends the door for one value: the STORED key sent back, so the pair is unchanged (a key that
+ *  stays is not a changed pair, `pairChangedByWrite`, so the source and the Overlord's call id stay), and the override `public`
+ *  or none. It carries NO `workspace`, so `workspaceAfterWrite` keeps the stored one: with a stored key it answers
+ *  `writeReadsStore` false (the key is the stored key and the workspace is omitted) and returns `before.workspace`, with no
+ *  Linear store read; with none it stores none. Clearing `public` writes `null`, never `private`. */
+export const treatAsPublicBody = (storedKey: string | null, to: boolean): { teamKey: string | null; override: LinkingOverride | null } =>
+  ({ teamKey: storedKey, override: to ? 'public' : null });
+
+/** What the settings writer does with one change: the door's own body refusal (`parseLinkingWrite`, over the body above, its
+ *  word unchanged); a stored override that is not the change's `from` (`null`, the document's default, read by `documentValue`)
+ *  `moved`; the stored reading again `unchanged`; else the write. The private-public verdict is asked too, though no body of
+ *  this setting can reach it: the door's rule, not a copy of it. */
+export type TreatAsPublicDecision =
+  | { readonly kind: 'refused'; readonly word: string; readonly detail: string }
+  | { readonly kind: 'moved'; readonly detail: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'write'; readonly write: LinkingWriteBody };
+
+export function decideTreatAsPublicWrite(
+  from: unknown, to: unknown, live: { teamKey: string | null; override: LinkingOverride | null; measured: ProjectLinkingWire['measured'] },
+): TreatAsPublicDecision {
+  if (typeof to !== 'boolean') return { kind: 'refused', word: 'bad-request', detail: 'treat as public is true or false' };
+  const parsed = parseLinkingWrite(treatAsPublicBody(live.teamKey, to));
+  if (!parsed.ok) return { kind: 'refused', word: parsed.error, detail: `the stored team key or the override is refused: ${parsed.error}` };
+  const was = treatAsPublicOf(live);
+  if (documentValue(TREAT_AS_PUBLIC_ENTRY, from) !== was) return { kind: 'moved', detail: `treat as public is ${String(was)} now` };
+  if (to === was) return { kind: 'unchanged' };
+  const refusal = overridePrivatePublicVerdict(live, parsed.write);
+  if (refusal !== null) return { kind: 'refused', word: refusal, detail: refusal };
+  return { kind: 'write', write: parsed.write };
+}
+
+/** The writer's guard over the act's own read: the decision again on `before`, which must still be the pair the write was built
+ *  for (a stored key that changed since is `moved`, never written back over). `null` to go on. */
+export function treatAsPublicGuard(
+  from: unknown, to: unknown, built: LinkingWriteBody, before: Parameters<typeof decideTreatAsPublicWrite>[2],
+): Exclude<TreatAsPublicDecision, { kind: 'write' }> | null {
+  const d = decideTreatAsPublicWrite(from, to, before);
+  if (d.kind !== 'write') return d;
+  return d.write.teamKey === built.teamKey ? null : { kind: 'moved', detail: 'the team key changed' };
 }
 
 /** The identity pair's grammar: the client's SAFE_RE, bounded as the Linear proxy bounds it. */
@@ -300,6 +373,31 @@ export function visibilityDue(rows: readonly { project: string; at: number | nul
     if (best === null || r.at < best.at) best = { project: r.project, at: r.at };
   }
   return best ? best.project : null;
+}
+
+/** D-8808 (Task 8.3): the attached-issues read's last answer for a project: the URLs it asked, when, and whether it measured. */
+export interface AttachedReadMark { urls: readonly string[]; at: number; measured: boolean }
+
+/**
+ * D-8808 (Task 8.3): the project whose recent merged pull request URLs the attached-issues read asks next, with those URLs, or
+ * null. The visibility reading's cadence (`visibilityDue`, one project a pass): a project never read goes first, then the oldest
+ * due one; a measured read is due again after a day, an unmeasured one after `VISIBILITY_RETRY_MS`. A read of OTHER URLs than the
+ * sweep now holds counts as never read, so a new merged pull request is asked at once. Never asked: a project with a key (the
+ * team link keeps no candidates for one, so its answer would change nothing) and a project the sweep has read no merged pull
+ * request of (`urls` null or empty).
+ */
+export function attachedReadDue(
+  rows: readonly { project: string; urls: readonly string[] | null; keyed: boolean; last: AttachedReadMark | null }[], now: number,
+): { project: string; urls: readonly string[] } | null {
+  const asked = rows.filter((r): r is typeof r & { urls: readonly string[] } => !r.keyed && r.urls !== null && r.urls.length > 0);
+  const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((u, i) => u === b[i]);
+  const due = visibilityDue(asked.map((r) => ({
+    project: r.project,
+    at: r.last === null || !same(r.last.urls, r.urls) ? null : r.last.at,
+    failed: r.last !== null && !r.last.measured,
+  })), now);
+  const row = asked.find((r) => r.project === due);
+  return row === undefined ? null : { project: row.project, urls: row.urls };
 }
 
 /** The path a text is read as by the hashed class: its exemptions key on a file, and plan text is nobody's file. */

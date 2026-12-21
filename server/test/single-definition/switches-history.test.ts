@@ -38,7 +38,9 @@ describe('the pane-scope sweep: its arming file has no writer in the tree', () =
     expect(ALL.filter((f) => stallCode(f).includes(NAME)).map(rel), 'spelled on a code line outside shared/switches.ts').toEqual(['shared/switches.ts']);
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('SCOPE_SWEEP_BUSY_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['shared/scope-sweep.ts', 'shared/switches.ts']);
+    // Settings S1: the settings catalogue names it for its writable row `retiring.automation.scopeSweep` (a row of data,
+    // whose writer is the door's, from S3); the catalogue itself writes nothing, and the arm below holds it to that.
+    expect(holders).toEqual(['shared/scope-sweep.ts', 'shared/settingsCatalogue.ts', 'shared/switches.ts']);
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -121,7 +123,8 @@ describe('workspace lifecycle wave 3b: the expiry lane’s live switch has no wr
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('EXPIRE_LANE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/expireArchived.ts', DEFINER]);
+    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/expireArchived.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -142,7 +145,8 @@ describe('fleet disk retention DR-29: the expiry lane’s child switch has no wr
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('EXPIRE_CHILD_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/expireArchived.ts', DEFINER, 'server/src/watch.ts'].sort());
+    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/expireArchived.ts', DEFINER, 'server/src/watch.ts',
+      'shared/settingsCatalogue.ts'].sort());
     for (const f of holders.filter((h) => h !== 'server/src/watch.ts')) {
       expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
     }
@@ -173,7 +177,7 @@ describe('fleet disk retention DR-27: the stale arm’s live switch has no write
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('CHILD_STALE_RECLAIM_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/coord/childReclaimStale.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/coord/childReclaimStale.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -194,7 +198,7 @@ describe('the deps-shed arm’s live switch has no writer in the tree (D-7278)',
   it('the files that name its constant are the definer and the arm, and none reaches a write', () => {
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('DEPS_SHED_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/depsShedPass.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/depsShedPass.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -224,7 +228,7 @@ describe('the test box’s remote switch: its definer, the wrapper’s one read,
     expect(ALL.filter((f) => stallCode(f).includes(NAME)).map(rel).sort(), `spelled on a code line outside ${DEFINER}`).toEqual([DEFINER]);
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('TESTBOX_REMOTE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual([DEFINER, 'server/src/testbox.ts'].sort());
+    expect(holders).toEqual([DEFINER, 'server/src/testbox.ts', 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -256,7 +260,7 @@ describe('child reclaim: the superseded-review release’s live switch has no wr
   it('the files that name its constant are the definer and the arm, and none reaches a write', () => {
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('CHILD_SUPERSEDED_RECLAIM_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/coord/childReclaimStale.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/coord/childReclaimStale.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -327,7 +331,9 @@ describe('workspace lifecycle wave 4: the dead-coordinator lane’s live switch 
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('DEAD_COORDINATOR_LANE_LIVE_MARKER')).map(rel).sort();
     // D-8077: `runClose.ts` names it as the crash row's arm in `RUN_CLOSE_ROW_SWITCH` (a reader, no write).
-    expect(holders).toEqual(['server/src/coord/endDeadCoordinator.ts', 'server/src/coord/runClose.ts', 'server/src/deadCoordinator.ts', DEFINER]);
+    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    expect(holders).toEqual(['server/src/coord/endDeadCoordinator.ts', 'server/src/coord/runClose.ts', 'server/src/deadCoordinator.ts', DEFINER,
+      'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -903,7 +909,9 @@ describe('the pane-scope stop switch: its definer, the verb\'s one write, the ac
     expect(ALL.filter((f) => stallCode(f).includes(NAME)).map(rel).sort(), `spelled on a code line outside ${DEFINER}`).toEqual([DEFINER]);
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('PANE_SCOPE_STOP_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual([DEFINER, 'server/src/watch.ts'].sort());
+    // Settings S1: the settings catalogue names it for its writable row `retiring.automation.paneScopeStop`. This pin's
+    // no-write arm checks the definer only, so it pins who holds the constant, not that the catalogue writes nothing.
+    expect(holders).toEqual([DEFINER, 'server/src/watch.ts', 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders.filter((h) => h === DEFINER)) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -980,7 +988,8 @@ describe('delegation PR7, PR8b: the adoption marker has exactly one writer, ccd 
       .not.toMatch(/from\s+['"]node:|import\s*\(\s*['"]node:|\brequire\s*\(/);
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('DELEGATION_ADOPT_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/coord/delegation-adopt-switch.ts', 'server/src/coord/delegationAdoptStep.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/coord/delegation-adopt-switch.ts', 'server/src/coord/delegationAdoptStep.ts', DEFINER,
+      'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -1030,7 +1039,7 @@ describe('the run-close lane’s never-started switch has no writer in the tree 
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('RUNS_EXPIRE_NEVER_STARTED_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/coord/runClose.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/coord/runClose.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });

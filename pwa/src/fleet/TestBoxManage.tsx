@@ -23,7 +23,11 @@
 //
 // BLOCKED (spec §2.2): a changed host key, a lost access key or a failed act each show ONE line with the ONE control that
 // resolves it (Show the new fingerprint, then Confirm; Show the access line; Try again). A changed host key holds every
-// control but Confirm and Disconnect (C9).
+// control but Confirm and Disconnect (C9). A login the box refused the capture lane's copy (overlord wave 197) blocks with the
+// remedy its word names, its host key cases as a changed host key does, `host-key-unknown` saying no key is pinned. A remedy
+// the operator has just carried out (Check passed, or a fingerprint confirmed and the status pinned) clears the blocks it was
+// carried out against, by instance (fix round 2 F1): the act the status named, by its id, and the list's try, by its build and
+// stamp. A later failed act or a newer try, the same word again included, blocks again while the card stays mounted.
 //
 // WHAT THE CARD NEVER HOLDS. The address: the access-line form asks for it again and forgets it when the line is shown. A
 // secret: none crosses (the status carries none). Which fleet key `ccrc.env` sets: the status does not say, so the card learns it
@@ -45,6 +49,7 @@ import {
   type TestboxAdminFields, type TestboxLineCode, type TestboxAdminSub, type TestboxPhasedSub,
 } from '../../../shared/testbox-admin';
 import type { BoxSettingRow, TestboxAdminResult } from '../../../shared/api';
+import type { BuildLoginRefusalTry } from '../../../shared/claudeBuildTrust';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
 import { useStepUp, type StepUpDeps } from '../accounts/useStepUp';
 import { ApiError } from '../lib/api';
@@ -53,8 +58,8 @@ import { isRecord } from '../lib/wire';
 import { ResultLine, SETTINGS_AMBER_NOTE, useResultLine } from './settingsText';
 import { BLANK_CONN, ConnFields, Field, LedgerChanges, PARTIAL_DISCONNECT, Phases, StateLine, connReady, keyFieldsOf, type Conn } from './TestBoxConnect';
 import {
-  BOX_SETTING_FAMILIES, BOX_SETTING_FORM_START, FLEET_EDIT_KEYS, PAIRED_BOX_KEYS, TESTBOX_FAMILY_FOLD, actWord, TESTBOX_CONNECT_TEXT, TESTBOX_MANAGE_TEXT, blockedOf, checkWord, codeSentence, ledgerLine, manageRowLine,
-  phaseWord, settingLabel, shapeSentence, utcMinuteUpAt,
+  BOX_SETTING_FAMILIES, BOX_SETTING_FORM_START, FLEET_EDIT_KEYS, PAIRED_BOX_KEYS, TESTBOX_FAMILY_FOLD, actWord, TESTBOX_CONNECT_TEXT, TESTBOX_MANAGE_TEXT, blockAfterRemedies, blockedOf, checkWord, codeSentence, ledgerLine, manageRowLine,
+  phaseWord, remedyClears, settingLabel, shapeSentence, utcMinuteUpAt,
 } from './testboxAdminWords';
 import { useTestboxAdmin } from './useTestboxAdmin';
 
@@ -98,6 +103,9 @@ export interface TestBoxManageProps {
   runsInProgress?: number;
   /** An access key act left something to say beyond this card's life (D-8337): Revoke's end, or a line to remove by hand. */
   onKeyNotice?: (n: TestboxKeyNotice) => void;
+  /** The build list's newest try was refused at the box's login, which way, and the try (overlord wave 197): the card shows the
+   *  remedy that word names, as after an act the box refused, since the capture lane's copy records no act. Null: none. */
+  loginRefusal?: BuildLoginRefusalTry | null;
   /** Tests only: the step-up's seams. */
   stepUpDeps?: StepUpDeps;
   /** Tests only: the cadence while a long act runs. */
@@ -123,7 +131,7 @@ function refusalKeysOf(err: unknown): string[] {
 }
 
 export function TestBoxManage(p: TestBoxManageProps): ReactNode {
-  const { band, onChanged, onReplaced, fleetRows = null, onFleetChanged, boxRelease = null, runsInProgress = 0, onKeyNotice, stepUpDeps, runningPollMs } = p;
+  const { band, onChanged, onReplaced, fleetRows = null, onFleetChanged, boxRelease = null, runsInProgress = 0, onKeyNotice, loginRefusal = null, stepUpDeps, runningPollMs } = p;
   const admin = useTestboxAdmin({ runningPollMs });
   const stepUp = useStepUp(ASSUME_FRESH, stepUpDeps);
   const line = useResultLine();
@@ -139,7 +147,9 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
   const [checking, setChecking] = useState(false);
   const [access, setAccess] = useState<Conn>(BLANK_CONN);
   const [accessLine, setAccessLine] = useState<string | null>(null);
-  const [accessChecked, setAccessChecked] = useState(false);
+  // The blocks a passed Check and a confirmed fingerprint cleared, by instance (`remedyClears`; fix round 2 F1).
+  const [accessChecked, setAccessChecked] = useState<readonly string[]>([]);
+  const [keyConfirmed, setKeyConfirmed] = useState<readonly string[]>([]);
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
   const cancelRef = useCancelFirst(sheet !== null, true);
   // The last act ended with its box side left to the operator (a partial disconnect, or a line to remove by hand).
@@ -201,10 +211,10 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
   const running = act?.outcome === 'running';
   const phased = act !== null && Object.hasOwn(TESTBOX_PHASED_SUB_MAP, act.sub) ? (act.sub as TestboxPhasedSub) : null;
   const busy = admin.busy || checking || running;
-  const rawBlocked = blockedOf(status);
-  // A lost access key the operator has just fixed and checked stops blocking until the status says otherwise.
-  const blocked = accessChecked && rawBlocked?.kind === 'access' ? null : rawBlocked;
-  const hostKeyHeld = blocked?.kind === 'host-key';
+  // A lost access key the operator has just fixed and checked stops blocking, and so does a host key the operator has just
+  // confirmed, once the status reads it pinned (the list's refusal is older than the pin): each the instances its remedy met.
+  const blocked = blockAfterRemedies(blockedOf(status, loginRefusal), accessChecked, keyConfirmed, status.hostKey === 'pinned');
+  const hostKeyHeld = blocked?.kind === 'host-key' || blocked?.kind === 'host-key-unknown';
   const lastEvent = admin.events[0];
 
   // -- settings ------------------------------------------------------------------------------------------------------
@@ -339,7 +349,7 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
     setChecking(true);
     try {
       const r = await run('pin', { fingerprint });
-      if (r !== null) setFingerprint(null);
+      if (r !== null) { setFingerprint(null); setKeyConfirmed(remedyClears(blocked, loginRefusal)); }
     } finally { setChecking(false); }
   };
   const accessReady = connReady(access);
@@ -356,7 +366,7 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
     try {
       const r = await run('preflight', {});
       if (r === null) return;
-      if (r.pass === true) { setAccessChecked(true); setAccessLine(null); line.say(T.accessChecked); return; }
+      if (r.pass === true) { setAccessChecked(remedyClears(blocked, loginRefusal)); setAccessLine(null); line.say(T.accessChecked); return; }
       const first = (r.checks ?? []).find((c) => !c.ok);
       line.say(first === undefined ? C.unreadable : `${checkWord(first.check)}: ${codeSentence(first.code)}`, 'refusal');
     } finally { setChecking(false); }
@@ -379,12 +389,13 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
   const hostKeyText = status.fingerprint === null ? (status.hostKey === 'changed' ? T.hostKeyChanged : T.hostKeyNone) : status.fingerprint;
   const blockedBody = ((): ReactNode => {
     if (blocked === null) return null;
-    if (blocked.kind === 'host-key') {
+    if (blocked.kind === 'host-key' || blocked.kind === 'host-key-unknown') {
+      const unpinned = blocked.kind === 'host-key-unknown';
       return (
-        <div className="testbox-connect-body" data-testbox="blocked" data-blocked="host-key">
-          <StateLine band={band} text={T.blockedHostKey}>
+        <div className="testbox-connect-body" data-testbox="blocked" data-blocked={blocked.kind}>
+          <StateLine band={band} text={unpinned ? T.blockedHostKeyUnknown : T.blockedHostKey}>
             {fingerprint === null && (
-              <Button variant="primary" size={size} disabled={busy} onClick={() => void showFingerprint()} data-testbox="show-fingerprint">{T.showNewFingerprint}</Button>
+              <Button variant="primary" size={size} disabled={busy} onClick={() => void showFingerprint()} data-testbox="show-fingerprint">{unpinned ? T.showFingerprint : T.showNewFingerprint}</Button>
             )}
           </StateLine>
           {fingerprint !== null && (

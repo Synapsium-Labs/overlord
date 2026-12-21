@@ -50,9 +50,11 @@ describe('Build 4 — one MarkerState, one coordinator-paused literal', () => {
     expect(holders).toEqual([
       'server/src/coord/dispatch.ts',   // the refusal CODE (the outcome union's member)
       'server/src/coord/dispatchDecide.ts', // the refusal CODE, decided (ARCH-22, #553)
+      'server/src/coord/overlaps.ts',   // the pair mail's hold word for a set marker (`pairMailVerdict`, Overlord W2 overlaps B)
       'server/src/coord/overlordInbox.ts', // the inbox wake's hold named for the marker it honours (the Overlord W1 inbox piece)
       'server/src/coord/overlordReadiness.ts', // the readiness word's `off` fact, named for the marker it honours (Overlord W1, H20)
       'server/src/coord/stall.ts',      // the hold named for the marker it honours
+      'server/src/coord/stallAsleep.ts', // the asleep arm's same hold, named for the marker it honours (D-9723)
       'server/src/stopDone.ts',         // run-done's hold word for the waiting case under that marker (D-8791); `sleep.ts` holds it by the constant
       'shared/api.ts',                  // the refusal-code vocabulary
       'shared/switches.ts',             // the marker literal (its one definition, D-5855)
@@ -124,7 +126,8 @@ describe('Build 4 — one ccrc-mail fence', () => {
     // `MAIL_REJECT_CODES`-excludes-`undeliverable` idiom this file already
     // uses for `'mail-disabled'` one describe up.
     //
-    // `inject/send.ts` (`isMailResidue`) used to test a DRAFT for a stranded
+    // `inject/send.ts` (`isMailResidue`, which desktop polish wave 266 later
+    // removed, not only edited) used to test a DRAFT for a stranded
     // envelope opener with a hand-spelled copy of the info string, recorded
     // here as a named gap with an instruction attached: whoever next had a
     // reason to edit that file should import `MAIL_ENVELOPE_FENCE` and shorten

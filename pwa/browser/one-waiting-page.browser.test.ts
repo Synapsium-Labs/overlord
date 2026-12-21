@@ -6,8 +6,8 @@
 //     (Next, Previous, and Next disabled at the filtered list's end, where the combined list would go on), its way back returns
 //     to the filtered list with the rail's filter set, and clearing the filter shows every programme (review 1537 A4: prog-b,
 //     the combined list's FIRST group, so a Next that stops at its end proves the filter);
-//   - the programme page's Waiting on you tab links to the filtered list, and the navigation's Waiting on you opens the whole
-//     list; a session in no programme makes no plan request. The goal rows that replaced the Goals button are exercised in
+//   - the programme page's Waiting on you tab draws the one list held to its programme (programme console C2), and the
+//     navigation's Waiting on you opens the whole list at `/programmes/all/waiting`; a session in no programme makes no plan request. The goal rows that replaced the Goals button are exercised in
 //     the overview card's browser coverage.
 //
 // The fixture is two programmes in project-a: `prog-b` holds the blocking item and two more, `prog-a` holds two; each has a
@@ -129,7 +129,7 @@ describe.each(SKINS)('one Waiting on you page in %s', (skin) => {
       try {
         await page.locator('section.pg-box', { hasText: 'Programme B' }).locator('.pg-waiting').click();
         await page.waitForSelector('.wl-groups .wl-item');
-        expect(await here(page)).toBe('/waiting?programme=prog-b');
+        expect(await here(page)).toBe('/programmes/all/waiting?programme=prog-b');
         expect(await listed(page)).toEqual(['1', '2', '3']);
         expect(await page.textContent('.wl-rail [aria-pressed="true"] .wl-rail-name')).toBe('Programme B');
         expect(await sideScroll(page), 'sideways scroll on the filtered list').toBe(0);
@@ -154,13 +154,13 @@ describe.each(SKINS)('one Waiting on you page in %s', (skin) => {
 
         await page.click('.wi-nav .wi-back');
         await page.waitForSelector('.wl-groups .wl-item');
-        expect(await here(page)).toBe('/waiting?programme=prog-b');
+        expect(await here(page)).toBe('/programmes/all/waiting?programme=prog-b');
         expect(await listed(page)).toEqual(['1', '2', '3']);
         expect(await page.textContent('.wl-rail [aria-pressed="true"] .wl-rail-name')).toBe('Programme B');
 
         await page.click('.wl-rail .wl-rail-btn:has-text("All programmes")');
         await page.waitForFunction(() => location.search === '');
-        expect(await here(page)).toBe('/waiting');
+        expect(await here(page)).toBe('/programmes/all/waiting');
         expect(await listed(page)).toEqual(['1', '2', '3', '4', '5']);
         expect(errors).toEqual([]);
       } finally {
@@ -184,22 +184,36 @@ async function openCard(page: Page, width: number): Promise<void> {
 
 describe.each(SKINS)('the programme page and a session without a programme in %s', (skin) => {
   for (const width of WIDTHS) {
-    it(`at ${width}: the programme page links to the filtered list, and the navigation to the whole list`, async () => {
+    it(`at ${width}: the programme's Waiting tab draws the one list held to it, and the navigation the whole list`, async () => {
       const { ctx, page, errors } = await open(skin, width, '/programmes/prog-a', '.pv .pv-title');
       try {
         expect(await page.textContent('.pv .pv-title')).toBe('Programme A');
-        // The programme page draws no Waiting list of its own; its link opens the filtered list.
+        // The programme page opens on its Work map, which draws no list.
         expect(await page.locator('.pv .wl-item').count()).toBe(0);
-        // The programme page opens on its Work map; the Waiting card is the Waiting on you tab's.
+        // Programme console C2: the Waiting on you tab draws the one list held to this programme, its rows only, no rail, on the
+        // programme's own page.
         await page.locator('.ph-tab[data-tab="waiting"]').click();
-        await page.click('.pv a.pv-waiting');
-        await page.waitForSelector('.wl-groups .wl-item');
-        expect(await here(page)).toBe('/waiting?programme=prog-a');
+        await page.waitForSelector('.pv .wl-groups .wl-item');
+        // The tab is an address of the programme's page (programme console C1's `/programmes/<slug>/<tab>`).
+        await page.waitForFunction(() => location.pathname === '/programmes/prog-a/waiting');
+        expect(await here(page)).toBe('/programmes/prog-a/waiting');
         expect(await listed(page)).toEqual(['4', '5']);
-        // The navigation's Waiting on you opens the one list, every programme.
-        await page.locator('[data-command="go-waiting"] >> visible=true').first().click();
-        await page.waitForFunction(() => location.search === '');
-        expect(await here(page)).toBe('/waiting');
+        expect(await page.locator('.pv .wl-rail').count()).toBe(0);
+        expect(await sideScroll(page), 'sideways scroll on the Waiting tab').toBe(0);
+        // The navigation's Waiting on you opens the one list, every programme: the phone bar's door, and at a desk, where the bar
+        // has no Waiting door since programme console C6 (the bell is its way there, C2), the palette's "Go to".
+        if (width < 900) {
+          await page.locator('[data-command="go-waiting"] >> visible=true').first().click();
+        } else {
+          await page.keyboard.press('Control+k');
+          await page.waitForTimeout(300);
+          await page.keyboard.type('Go to Waiting on you');
+          await page.waitForTimeout(300);
+          await page.keyboard.press('Enter');
+        }
+        // The programme page has no query either, so the wait is for the list's own path.
+        await page.waitForFunction(() => location.pathname === '/programmes/all/waiting');
+        expect(await here(page)).toBe('/programmes/all/waiting');
         await page.waitForFunction(() => document.querySelectorAll('.wl-groups .wl-item[data-item]').length === 5);
         expect(await listed(page)).toEqual(['1', '2', '3', '4', '5']);
         expect(errors).toEqual([]);

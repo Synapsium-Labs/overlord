@@ -10,7 +10,7 @@
 // `pruneReadiness` (delete); `overlord_readiness_items` by `raiseReadinessItem` (insert, with its item and reach in one
 // transaction), `settleReadinessItem` (the lane's settle: the item's move and the record's stamp, one transaction) and
 // `closeReadinessItem` (the operator's move, the record alone). `operator_items` is never written here but through the ledger's
-// checked entries, `raiseItemCheckedInTx` and `settleItemCheckedInTx`.
+// checked entries, `raiseSubjectItemInTx` (the subject's rule, D-9770) and `settleItemCheckedInTx`.
 import type { DatabaseSync } from 'node:sqlite';
 import {
   isReadinessWord, isStrandCause, READINESS_ITEM_KINDS, type ReadinessItemKind, type ReadinessItemText,
@@ -18,7 +18,7 @@ import {
 import { OVERLORD_ITEM_PROGRAMME } from '../../../shared/overlord-sequence.js';
 import { ITEM_STATES, type ItemState, type NeededBy } from '../../../shared/ledgers.js';
 import { stampSequenceInTx, type SequenceLineInput } from './overlordSequenceStore.js';
-import { raiseItemCheckedInTx, settleItemCheckedInTx } from './ledgersStore.js';
+import { raiseSubjectItemInTx, settleItemCheckedInTx } from './ledgersStore.js';
 import { reachInTx, type ItemReachOf } from './pushOutboxStore.js';
 import { tx } from './tx.js';
 import type { ReadinessAnswer, ReadinessItemRecord, ReadinessNowRow } from './overlordReadiness.js';
@@ -186,25 +186,33 @@ const NEEDED_BY_OF_ITEM: Readonly<Record<ReadinessItemKind, NeededBy>> = { stran
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The item for (item, key) and its record, in ONE transaction: `raiseItemCheckedInTx` (programme `OVERLORD_ITEM_PROGRAMME`,
- *  raised by `ccrc`, kind `do`), its reach when `itemReach` is given (as `invariantFindingsStore.ts#recordFinding` writes it),
- *  then the record. A second open record for the same (item, key) is refused by the partial unique index, and a refused raise
- *  or record rolls both back: nothing is written. Never throws. */
+/** The subject of a readiness item (D-9770): its kind and key, so a held account (`hold` and its lane; the hold's one cause is
+ *  `launch-profile-unmet`), a strand cause and the count each have their own. */
+export const readinessItemSubject = (item: ReadinessItemKind, key: string): string => `overlord-readiness:${item}:${key}`;
+
+/** The item for (item, key) and its record, in ONE transaction: `raiseSubjectItemInTx` on the pair's subject (programme
+ *  `OVERLORD_ITEM_PROGRAMME`, raised by `ccrc`, kind `do`), its reach when `itemReach` is given (as
+ *  `invariantFindingsStore.ts#recordFinding` writes it), then the record. While the subject cools after its last item closed
+ *  (D-9770) nothing is written and the answer says until when, so the next pass asks again; a kept open item takes the record.
+ *  A second open record for the same (item, key) is refused by the partial unique index, and a refused raise or record rolls
+ *  both back: nothing is written. Never throws. */
 export function raiseReadinessItem(
   db: DatabaseSync, r: { readonly item: ReadinessItemKind; readonly key: string; readonly text: ReadinessItemText }, at: number,
   itemReach?: ItemReachOf,
-): { ok: true; recordId: number; itemId: number } | { ok: false; error: string } {
+): { ok: true; recordId: number; itemId: number } | { ok: true; cooling: number } | { ok: false; error: string } {
   const neededBy = NEEDED_BY_OF_ITEM[r.item];
   try {
     return tx(db, () => {
       const how = [...r.text.how];
-      const itemId = raiseItemCheckedInTx(db, {
+      const raised = raiseSubjectItemInTx(db, {
         program: OVERLORD_ITEM_PROGRAMME, runId: null, raisedBy: 'ccrc', kind: 'do', title: r.text.title, why: r.text.why, how,
         options: null, neededBy, soonLabel: null, secretSlot: null,
         // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class; what the Overlord needs
         // before it may start is a setup or a sign-in only the operator can give.
-        operatorClass: 'O4',
-      }, at, 'ccrc', itemReach && ((id) => { reachInTx(db, 'item', id, itemReach({ title: r.text.title, neededBy })(id), at); }));
+        operatorClass: 'O4', subject: readinessItemSubject(r.item, r.key),
+      }, at, itemReach && ((id) => { reachInTx(db, 'item', id, itemReach({ title: r.text.title, neededBy })(id), at); }));
+      if (raised.kind === 'cooling') return { ok: true as const, cooling: raised.until };
+      const itemId = raised.id;
       const res = db.prepare('INSERT INTO overlord_readiness_items (item, key, itemId, raisedAt) VALUES (?, ?, ?, ?)')
         .run(r.item, r.key, itemId, at);
       return { ok: true as const, recordId: Number(res.lastInsertRowid), itemId };

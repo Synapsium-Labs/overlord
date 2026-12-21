@@ -375,9 +375,10 @@ describe('Task 3.7: daily compaction through the real lane', () => {
     const compact = vi.spyOn(d, 'compactJournal');
     await pass(w, AT + MIN);
     expect(compact).toHaveBeenCalledTimes(1);
-    expect(await compact.mock.results[0]!.value).toMatchObject({ kind: 'skipped', reason: 'nothing-to-cut' });
+    // D-9879: the pre-check decides this skip from the journal's prefix (empty here), so the line says it is a bound.
+    expect(await compact.mock.results[0]!.value).toMatchObject({ kind: 'bounded', reason: 'nothing-to-cut' });
     expect(warn.mock.calls.map((c) => String(c[0])).find((m) => m.startsWith('ccrc-server: delegation compaction:')))
-      .toBe(`ccrc-server: delegation compaction: skipped (nothing-to-cut 0%); first record accepted ${firstRecord.acceptedAt}; carried file ${carried.length} in ${carried.toString().trim().split('\n').length} lines`);
+      .toBe(`ccrc-server: delegation compaction: skipped (nothing-to-cut at most 0%, by the pre-check: 0 records (0) of ${journal.length} before the cut point); first record accepted ${firstRecord.acceptedAt}; carried file ${carried.length} in ${carried.toString().trim().split('\n').length} lines`);
     expect(readFileSync(journalPath)).toEqual(journal);
   });
 
@@ -390,9 +391,10 @@ describe('Task 3.7: daily compaction through the real lane', () => {
     const compact = vi.spyOn(d, 'compactJournal');
     await pass(w, AT + MIN);
     expect(compact).toHaveBeenCalledTimes(1);
-    expect(await compact.mock.results[0]!.value).toMatchObject({ kind: 'skipped', reason: 'below-share' });
+    // D-9879: the prefix before the cut point is under the minimum share, so the pre-check decides it without the planner.
+    expect(await compact.mock.results[0]!.value).toMatchObject({ kind: 'bounded', reason: 'below-share' });
     const line = warn.mock.calls.map((c) => String(c[0])).find((m) => m.startsWith('ccrc-server: delegation compaction:'))!;
-    expect(line).toMatch(/^ccrc-server: delegation compaction: skipped \(below-share \d+(?:\.\d+)?%\);/);
+    expect(line).toMatch(/^ccrc-server: delegation compaction: skipped \(below-share at most \d+(?:\.\d+)?%, by the pre-check: \d+ records \(\d+\) of \d+ before the cut point\);/);
     expect(line).toContain(`first record accepted ${journal[0]!.acceptedAt}; carried file 0 in 0 lines`);
   });
 });

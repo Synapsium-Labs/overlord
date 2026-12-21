@@ -59,10 +59,14 @@
 #                       bypass actor's direct merge (`gh pr merge --admin`):
 #                       the required checks it needs are the fast run's, so it
 #                       lands only what that run tested (README, "CI").
-#   push to main        nothing: no ci.yml run, and since 2026-11-02 no macOS
-#                       run either (macos.yml); the daily run below is where
-#                       the macOS legs run, off the merge path (operator
-#                       rulings 2026-10-28 and 2026-11-02).
+#   push to main        verify   — the post-merge verify run (fast-merge plan
+#                       PR 3, shadow): the full Linux suite on the merged
+#                       head, no trace, judged by `post-merge verify`. Its own
+#                       concurrency group coalesces pending pushes. No macOS
+#                       legs (macos.yml stays off the push since 2026-11-02),
+#                       no storybook-a11y, no install proof (D-9696) and no
+#                       full-suite; nothing reads its verdict yet. A push of
+#                       docs only, or a root `*.md`, starts no run.
 #   schedule (3-hourly) refresh  — re-trace the tests every merge since the
 #                       last refresh affected and update the map. No test legs.
 #                       Not a push trigger: a refresh per merge held 8-15 runner
@@ -71,7 +75,8 @@
 #                       when main has not moved since the newest map (D-7747):
 #                       about 200 runner-minutes a refresh, and 35 of 87 hourly
 #                       ones found no merge since the one before.
-#   schedule (daily)    full     — every leg, macOS included (called from macos.yml), plus a traced
+#   schedule (daily)    full     — every leg, macOS included (called from macos.yml), plus the
+#                       install proof on clean machines (install-e2e.yml) and a traced
 #                       rebuild of the map. Skipped when main's head already
 #                       carries a green `full-suite`.
 #   workflow_dispatch   full (default) or rebuild; `workers` (2 or 4) sets the
@@ -80,9 +85,11 @@
 #                       the operator's approval of 2026-11-12): by default the
 #                       call is skipped on purpose, full-suite reads that skip
 #                       as not red, and names itself `full-suite (macOS
-#                       skipped)`, which is no green-full-suite evidence.
+#                       skipped)`, which is no green-full-suite evidence. The install
+#                       proof (`install-e2e`) always runs there; only its own macOS
+#                       legs follow that input (call 5008).
 #   workflow_call       the mode the caller passes — release-stable.yml's
-#                       gate runs `full` here before it promotes.
+#                       gate runs `full` here before it promotes, the install proof included.
 # While CCRC_SELECTION (below) says `shadow`, `selected` mode computes and
 # reports its selection but still runs every server test.
 name: ci
@@ -133,10 +140,15 @@ on:
   # does not listen for `merge_group` never reports them — the entry waits out
   # the queue's timeout and is removed. This trigger is on `main` BEFORE the
   # operator turns the queue on (the spec's rollout step 1). A queue run runs
-  # the full suite (the mode table above). There is no `push`
-  # trigger, so the queue's own `gh-readonly-queue/main/*` branches start no
+  # the full suite (the mode table above). The `push` trigger names `main`
+  # alone, so the queue's own `gh-readonly-queue/main/*` branches start no
   # second run.
   merge_group:
+  # A merge to main: the post-merge verify run (fast-merge plan 3.1). Its paths-ignore is release-main.yml's,
+  # held equal by ci-pipeline.test.ts, so every merge that releases is verified (PR 6 gates the release on it).
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '*.md']
   # Two schedules. The daily one is the full run; the three-hourly one is the
   # map refresh (D-6769; every three hours since D-7747). A refresh run is told
   # apart by `github.event.schedule` being exactly the refresh cron, in every
@@ -223,7 +235,7 @@ env:
 # the other's pending run. No other trigger has the input, so their groups keep
 # their names.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'merge_group' && format('queue-{0}', github.run_id) || (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh' || format('{0}-{1}-{2}{3}', inputs.mode || 'full', github.event_name, github.ref_name, inputs.workers && format('-w{0}', inputs.workers) || '') }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'merge_group' && format('queue-{0}', github.run_id) || github.event_name == 'push' && !inputs.mode && 'verify-main' || (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh' || format('{0}-{1}-{2}{3}', inputs.mode || 'full', github.event_name, github.ref_name, inputs.workers && format('-w{0}', inputs.workers) || '') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -266,7 +278,7 @@ jobs:
   # dies, `test (server)` below goes red.
   select:
     name: select tests
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     # actions: read — the map and the durations are artifacts of trusted
     # main runs, listed and downloaded here; and the daily run lists the
@@ -277,6 +289,8 @@ jobs:
       actions: read
     outputs:
       tests: ${{ steps.select.outputs.tests }}
+      verify: ${{ steps.select.outputs.verify }}
+      deferred: ${{ steps.select.outputs.deferred }}
       trace: ${{ steps.select.outputs.trace }}
       shadow: ${{ steps.select.outputs.shadow }}
       count: ${{ steps.select.outputs.count }}
@@ -289,6 +303,8 @@ jobs:
       fallback: ${{ steps.select.outputs.fallback }}
       floor: ${{ steps.select.outputs.floor }}
       fast: ${{ steps.select.outputs.fast }}
+      # The routing's one input from the plan (select.mjs `routeWeight`, fast-merge spec §15.8, D-9683).
+      weight: ${{ steps.select.outputs.weight }}
       untraced: ${{ steps.select.outputs.untraced }}
       docs_followup: ${{ steps.select.outputs.docs_followup }}
       macos_off: ${{ steps.select.outputs.macos_off }}
@@ -439,10 +455,23 @@ jobs:
           node .github/ci/docs-followup.mjs --repo "$REPO" --repo-id "$REPO_ID" --run-id "$RUN_ID" --pr "$PR" --event pull_request \
             --head-sha "$HEAD_SHA" --head-ref "$HEAD_REF" --head-repo-id "$HEAD_REPO_ID" --full-label "$FULL_LABEL" --checkout "$GITHUB_WORKSPACE" \
             || echo "::warning::the docs-only follow-up check failed; everything runs"
+      # D-9736 (fast-merge plan 3.7): while the post-merge verify run is shadow-only, it yields to the merge queue. On a
+      # push to main this asks, with the job's own read-only token, whether a `merge_group` run of this workflow is
+      # queued or running (.github/ci/verify-yield.mjs); `busy` makes select answer `deferred`, and every verify leg
+      # skips. Any doubt answers `unmeasured`, which runs the verify as before.
+      - name: Is the merge queue busy?
+        id: queue
+        if: github.event_name == 'push' && !inputs.mode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node .github/ci/verify-yield.mjs queue --repo "$REPO" >> "$GITHUB_OUTPUT"
       - name: Select
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          # D-9736: the queue step's answer ('' when it was not asked).
+          QUEUE: ${{ steps.queue.outputs.queue }}
           # The `full-ci` label, or a head branch under `train/`, asks a pull request for the full suite, as a change
           # under .github/ does (operator ruling 2026-10-28: a train runs the merge queue's full suite before it lands).
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || startsWith(github.head_ref, 'train/') }}
@@ -466,6 +495,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/ci-cache/testtimes.json" ]; then args+=(--times "$RUNNER_TEMP/ci-cache/testtimes.json"); fi
           if [ -f "$RUNNER_TEMP/ci-cache/testtimes-macos.json" ]; then args+=(--macos-times "$RUNNER_TEMP/ci-cache/testtimes-macos.json"); fi
           if [ -n "$INPUT_WORKERS" ]; then args+=(--workers "$INPUT_WORKERS"); fi
+          if [ -n "$QUEUE" ]; then args+=(--queue "$QUEUE"); fi
           # D-7747: the SCHEDULED refresh traces nothing when main's head is the newest map's own commit (no merge since
           # it); a dispatch with mode refresh passes no flag, so it always refreshes.
           if [ "$EVENT" = schedule ] && [ "$INPUT_MODE" = refresh ]; then args+=(--skip-unmoved true); fi
@@ -519,7 +549,7 @@ jobs:
   # to their own install, so it can only save time.
   deps:
     name: install dependencies (node ${{ matrix.node }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     # A cold install of the four packages measured about three minutes
     # (server-deps' old note on node-floor); 30 is a deadline, not an estimate.
     timeout-minutes: 30
@@ -569,7 +599,7 @@ jobs:
     needs: [select, deps]
     # D-8396: not for a docs-only follow-up push, whose server jobs skip on purpose (`test (server)` reads that).
     if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.fast == 'true' && needs.select.outputs.docs_followup != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     # actions: read — the durations are an artifact of a trusted main run, as in select.
     permissions:
@@ -644,7 +674,7 @@ jobs:
     # select's.
     # Never on a docs-only follow-up push (D-8396).
     if: ${{ !cancelled() && needs.select.outputs.docs_followup != 'true' && (needs.select.outputs.fast == 'true' && needs.fast-plan.result == 'success' && needs.fast-plan.outputs.count != '0' || needs.select.outputs.fast != 'true' && needs.select.outputs.count != '0' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     # A deadline, not the default. Without this key a wedged job runs for
     # GitHub's 360 minutes before anyone learns it wedged. A fast pull
     # request's shards are packed to about four minutes each; a full run's,
@@ -730,25 +760,123 @@ jobs:
       # CCRC_TREE_SCANS_OUT also loads the tree-scan capture
       # (vitest.select.config.ts, .github/ci/tree-scanners.mjs, D-7455): the
       # test files that listed a source root, published as `tree-scanners`.
-      - name: Test
+      #
+      # Flakes (fast-merge plan PR 1, spec 2026-12-10 §5; .github/ci/retry.mjs decides, these steps only call it):
+      # the quarantine list takes this shard's quarantined files out of its list, and they run in the one step that
+      # cannot fail the job. The Test step records vitest's exit and each file's state (the reporter's `state`) and
+      # fails nothing itself; `Plan the retry` judges it, red at once on a pull request or past the cap, and a
+      # failed file is retried once, alone, in a merge-queue, push, schedule or dispatch run. `Judge the retry` runs
+      # whenever the plan asked for one, so a retry step that did not run is red, never green.
+      # D-9878: when the job's clock started, near enough (only checkout and the installs ran before this), for the
+      # quarantined files' deadline below.
+      - name: Stamp the job's start
+        run: echo "SHARD_T0=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Quarantine list
+        id: quarantine
         working-directory: server
         env:
           FILES: ${{ matrix.files }}
+        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"
+
+      - name: Test
+        id: test
+        working-directory: server
+        env:
           VITEST_SHARD: ${{ matrix.vitest_shard }}
           WORKERS: ${{ matrix.workers }}
           # D-9016: a queue group's parent, which the growth check measures an entry against; empty on any other event.
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           CCRC_TREE_SCANS_OUT: ${{ needs.select.outputs.tests == 'full' && format('{0}/scans.jsonl', runner.temp) || '' }}
         run: |
-          echo "$FILES" | tr ' ' '\n' > "$RUNNER_TEMP/tests.txt"
-          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" CCRC_TEST_LIST="$RUNNER_TEMP/tests.txt" ./node_modules/.bin/vitest run --config vitest.select.config.ts ${VITEST_SHARD:+--shard=$VITEST_SHARD} --maxWorkers="$WORKERS" --reporter=default --reporter=../.github/ci/file-times-reporter.mjs
+          rc=0
+          if [ -s "$RUNNER_TEMP/tests.txt" ]; then
+            CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" CCRC_TEST_LIST="$RUNNER_TEMP/tests.txt" ./node_modules/.bin/vitest run --config vitest.select.config.ts ${VITEST_SHARD:+--shard=$VITEST_SHARD} --maxWorkers="$WORKERS" --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
+          fi
+          echo "exit=$rc" >> "$GITHUB_OUTPUT"
 
+      - name: Plan the retry
+        id: retry-plan
+        if: steps.test.outcome == 'success'
+        working-directory: server
+        env:
+          EVENT: ${{ github.event_name }}
+          EXIT: ${{ steps.test.outputs.exit }}
+        run: node ../.github/ci/retry.mjs plan --package server --event "$EVENT" --exit "$EXIT" --results "$RUNNER_TEMP/times.json"
+
+      - name: Retry failed files once
+        id: retry
+        if: steps.retry-plan.outputs.verdict == 'retry' && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)
+        working-directory: server
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+          # The Test step's own (D-9016): a retried growth check measures against the same parent.
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          echo "$RETRY" | tr ' ' '\n' > "$RUNNER_TEMP/retry.txt"
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/retry.json" CCRC_TEST_LIST="$RUNNER_TEMP/retry.txt" ./node_modules/.bin/vitest run --config vitest.select.config.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=../.github/ci/file-times-reporter.mjs
+
+      - name: Judge the retry
+        if: steps.retry-plan.outputs.verdict == 'retry' && !cancelled()
+        working-directory: server
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+          JOB: server ${{ matrix.shard }}/${{ matrix.total }}
+        run: node ../.github/ci/retry.mjs verdict --package server --files "$RETRY" --results "$RUNNER_TEMP/retry.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+
+      # The only step of a shard that cannot fail its job: known flakes on the quarantine list, each with an issue and
+      # an expiry, run and report here. An expired entry is not on the list, so its file runs in Test again.
+      # D-9878: it cannot fail the job by holding it to its limit either. It runs after Test, alone, so it ends
+      # DEADLINE_MARGIN_S before the job's `timeout-minutes` (JOB_LIMIT_MIN, held equal by ci-pipeline.test.ts), with
+      # the uploads after it still to run; a quarantined file cut there fails this step, never the job. The planners
+      # pack a quarantined file as solo (shards.mjs `planShards`), so a measured one fits; the deadline is for the rest.
+      - name: Quarantined files
+        if: steps.quarantine.outputs.files != '' && !cancelled()
+        continue-on-error: true
+        working-directory: server
+        env:
+          QUARANTINED: ${{ steps.quarantine.outputs.files }}
+          VITEST_SHARD: ${{ matrix.vitest_shard }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          JOB: server ${{ matrix.shard }}/${{ matrix.total }}
+          JOB_LIMIT_MIN: 45
+          DEADLINE_MARGIN_S: 180
+        run: |
+          echo "$QUARANTINED" | tr ' ' '\n' > "$RUNNER_TEMP/quarantined.txt"
+          rc=0
+          left=$(( JOB_LIMIT_MIN * 60 - DEADLINE_MARGIN_S - ($(date +%s) - ${SHARD_T0:?the job start stamp is missing}) ))
+          if [ "$left" -lt 60 ]; then
+            rc=1
+            echo "::warning::the quarantined files did not run: ${left}s were left before the job's ${JOB_LIMIT_MIN}-minute limit ($JOB)"
+          else
+            CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/quarantined.json" CCRC_TEST_LIST="$RUNNER_TEMP/quarantined.txt" timeout -k 10 "$left" ./node_modules/.bin/vitest run --config vitest.select.config.ts ${VITEST_SHARD:+--shard=$VITEST_SHARD} --passWithNoTests --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+              echo "::warning::the quarantined files were cut at their ${left}s deadline, before the job's ${JOB_LIMIT_MIN}-minute limit ($JOB)"
+            fi
+          fi
+          node ../.github/ci/retry.mjs quarantine-report --package server --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+          exit "$rc"
+
+      # What flake-ledger.mjs --artifacts reads: each retried file and its second result, each quarantined file's result.
+      - name: Keep the flakes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flakes-server-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/flakes
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # quarantined.json too (D-9878): a quarantined file's time is what the planners pack it by, and without it the
+      # file was charged the median.
       - name: Keep the durations
         if: always() && needs.select.outputs.tests == 'full'
         uses: actions/upload-artifact@v7
         with:
           name: times-${{ matrix.shard }}
-          path: ${{ runner.temp }}/times.json
+          path: |
+            ${{ runner.temp }}/times.json
+            ${{ runner.temp }}/quarantined.json
           if-no-files-found: warn
           retention-days: 3
 
@@ -767,7 +895,7 @@ jobs:
     needs: select
     # Not on a docs-only follow-up push (D-8396): no file it reads changed since a head whose run passed.
     if: needs.select.outputs.docs_followup != 'true' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     # tsc over server/src alone; about a minute. 15 carries a cold npm cache.
     timeout-minutes: 15
     steps:
@@ -917,7 +1045,7 @@ jobs:
     name: test (server)
     needs: [select, fast-plan, server-shard, server-typecheck, node-floor]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       # A fast pull request's verdict is over the fast plan's shards: the plan must have succeeded, and its count is
@@ -952,7 +1080,7 @@ jobs:
   # check green without running it. `test (pwa)` is no longer a leg of this
   # matrix: it is the aggregate `pwa` job below (D-6768). Not selected.
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     # A deadline, not the default. Without this key a wedged job runs for
     # GitHub's 360 minutes before anyone learns it wedged; the agent leg takes
     # about a minute (measured 2026-09-23), so 30 is a deadline with room for
@@ -960,7 +1088,7 @@ jobs:
     # Pinned — key AND ceiling — by server/test/oss-metadata.test.ts.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1048,13 +1176,13 @@ jobs:
     # select answers nothing, and the shard runs as before.
     needs: [deps, select]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     # A deadline, not the default: a shard is about four minutes plus install,
     # and the whole unsharded suite was under eleven. Pinned — key AND ceiling —
     # by server/test/oss-metadata.test.ts.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1116,28 +1244,96 @@ jobs:
         with:
           platform: linux
 
+      # Flakes (fast-merge plan PR 1, spec 2026-12-10 §5), as the server shards: the quarantined pwa files are
+      # excluded from Test and run in the one step that cannot fail the job; Test records vitest's exit and fails
+      # nothing itself; `Plan the retry` judges it (.github/ci/retry.mjs), and a failed file is retried once, alone,
+      # off a pull request. A pull request's light run (`changed`) records no per-file state: it never retries.
+      - name: Quarantine list
+        id: quarantine
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true'
+        run: node .github/ci/retry.mjs quarantine --package pwa
+
       # Local binary, never npx: `npx vitest` resolves to a global cache copy
       # with no jsdom and falsely reports "no tests" alongside 39 errors.
       - name: Test
+        id: test
         if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true'
         working-directory: pwa
         env:
           SCOPE: ${{ steps.reach.outputs.scope }}
           ALWAYS: ${{ steps.reach.outputs.always }}
           BASE_REF: ${{ github.base_ref }}
+          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
         run: |
+          rc=0
           if [ "$SCOPE" = changed ]; then
             # The light pull-request run: the tests vitest relates to this change (its imports, from the merge base),
             # sharded; then, sharded too, every test that reads the tree from disk (reach.mjs's alwaysRunPwaTests:
             # the CSS, boundary, census and guard suites import none of what they read), whatever changed.
             mb=$(git merge-base "origin/$BASE_REF" HEAD)
-            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --changed "$mb" --passWithNoTests
+            # shellcheck disable=SC2086
+            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --changed "$mb" --passWithNoTests $EXCLUDE || rc=$?
             # Word-split on purpose: one pwa-relative path per word (ci-reach.test.ts pins the shape).
             # shellcheck disable=SC2086
-            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests $ALWAYS
+            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests $EXCLUDE $ALWAYS || rc=$?
           else
-            ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }}
+            # shellcheck disable=SC2086
+            CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} $EXCLUDE --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
           fi
+          echo "exit=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Plan the retry
+        id: retry-plan
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true' && steps.test.outcome == 'success'
+        working-directory: pwa
+        env:
+          EVENT: ${{ github.event_name }}
+          EXIT: ${{ steps.test.outputs.exit }}
+        run: node ../.github/ci/retry.mjs plan --package pwa --event "$EVENT" --exit "$EXIT" --results "$RUNNER_TEMP/times.json"
+
+      - name: Retry failed files once
+        id: retry
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true' && steps.retry-plan.outputs.verdict == 'retry' && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)
+        working-directory: pwa
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+        run: |
+          # Word-split on purpose: one pwa-relative path per word.
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/retry.json" ./node_modules/.bin/vitest run --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=../.github/ci/file-times-reporter.mjs $RETRY
+
+      - name: Judge the retry
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true' && steps.retry-plan.outputs.verdict == 'retry' && !cancelled()
+        working-directory: pwa
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+          JOB: pwa ${{ matrix.shard }}/${{ matrix.total }}
+        run: node ../.github/ci/retry.mjs verdict --package pwa --files "$RETRY" --results "$RUNNER_TEMP/retry.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+
+      # The only step of a shard that cannot fail its job (see server-shard's).
+      - name: Quarantined files
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true' && steps.quarantine.outputs.files != '' && !cancelled()
+        continue-on-error: true
+        working-directory: pwa
+        env:
+          QUARANTINED: ${{ steps.quarantine.outputs.files }}
+          JOB: pwa ${{ matrix.shard }}/${{ matrix.total }}
+        run: |
+          rc=0
+          # Word-split on purpose: one pwa-relative path per word.
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/quarantined.json" ./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests --reporter=default --reporter=../.github/ci/file-times-reporter.mjs $QUARANTINED || rc=$?
+          node ../.github/ci/retry.mjs quarantine-report --package pwa --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+          exit "$rc"
+
+      - name: Keep the flakes
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flakes-pwa-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/flakes
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The pwa checks that are not tests, once (D-6768): the typecheck of pwa runs
   # here and nowhere else. @ccrc/ui rides this job rather than the shards: the
@@ -1151,10 +1347,10 @@ jobs:
     # select's `docs_followup`, as the shards read it (D-8396).
     needs: [deps, select]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -1247,7 +1443,7 @@ jobs:
     name: test (pwa)
     needs: [pwa-shard, pwa-static, browser-pwa]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Refuse a shard or the static checks that did not succeed
@@ -1301,7 +1497,7 @@ jobs:
     # And not on a docs-only follow-up push (D-8396): select's answer, so the job
     # waits on select; a failed select skips this advisory job, which gates nothing.
     needs: select
-    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && needs.select.outputs.docs_followup != 'true'
+    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'
     steps:
       # No token left behind: at this checkout major the token sits in a file
       # under the runner's temp directory only for the checkout's own fetch,
@@ -1391,7 +1587,7 @@ jobs:
   # as deliberate; the daily run and a call run it as before.
   macos:
     needs: select
-    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.macos_off != 'true' && needs.select.outputs.macos_count != '0' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')
+    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.macos_off != 'true' && needs.select.outputs.macos_count != '0' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')
     permissions:
       contents: read
       actions: read
@@ -1411,8 +1607,23 @@ jobs:
     with:
       probe: true
 
+  # THE INSTALL PROOF (effortless install wave 11, spec 2026-12-05 §5) lives in install-e2e.yml: the one command, end to
+  # end, on clean Linux containers and on hosted macOS runners. Off the pull-request path and off the merge queue,
+  # as the macOS legs are: it runs on the daily run, a dispatched full run and a called full run (release-stable's
+  # gate), and `full-suite` needs it. Unlike the `macos` call it is never skipped on purpose (call 5008): a full run
+  # always runs it, and only its own macOS legs follow the `macos` input, which is select's `macos_off` inverted
+  # (D-8396), so a dispatch without `-f macos=true` runs the Linux legs alone. verdict.mjs refuses a declared skip of
+  # it. No `permissions:` block: the called jobs ask for `contents: read` alone, which the workflow's own grant states.
+  install-e2e:
+    needs: select
+    # Not on a post-merge verify run (D-9696): the daily run and the stable gate carry the install proof.
+    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'
+    uses: ./.github/workflows/install-e2e.yml
+    with:
+      macos: ${{ needs.select.outputs.macos_off != 'true' }}
+
   build-pwa:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     # Under a minute in practice; 15 is headroom for a cold npm cache.
     timeout-minutes: 15
     # attestations: read, declared for the provenance step alone (M8.16); the census at the top of this file says what it
@@ -1529,7 +1740,7 @@ jobs:
   # read `needs.browser-pwa.result`, which is red when any shard is.
   browser-pwa:
     name: browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && 'ccrc-spot' || 'ubuntu-24.04' }}
     # Measured 2026-10-28 (desktop polish Task C11, run 40612653530, whose
     # log has 30 browser files): the Test step took 861 s of an 893 s job,
     # about 2,430 s of file time over three workers. At 15 that left 7 s; 20
@@ -1611,7 +1822,7 @@ jobs:
         shard: [1, 2, 3, 4, 5]
         total: [5]
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -1675,11 +1886,81 @@ jobs:
         if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'
         working-directory: ui
         run: ../.github/ci/bounded.sh 180 npm ci
+      # Flakes (fast-merge plan PR 1, spec 2026-12-10 §5), as the server and pwa shards: the quarantined browser
+      # files are excluded from Test and run in the one step that cannot fail the job; Test records vitest's exit
+      # and fails nothing itself; `Plan the retry` judges it (.github/ci/retry.mjs), and a failed file is retried
+      # once, alone, off a pull request. A retry or a quarantined run is a vitest run of its own, so its global
+      # setup builds the PWA once more.
+      - name: Quarantine list
+        id: quarantine
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'
+        run: node .github/ci/retry.mjs quarantine --package browser
+
       # Local binary, never npx (see the test matrix above).
       - name: Test
+        id: test
         if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'
         working-directory: pwa
-        run: ./node_modules/.bin/vitest run --config vitest.browser.config.ts --shard=${{ matrix.shard }}/${{ matrix.total }}
+        env:
+          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}
+        run: |
+          rc=0
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ./node_modules/.bin/vitest run --config vitest.browser.config.ts --shard=${{ matrix.shard }}/${{ matrix.total }} $EXCLUDE --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?
+          echo "exit=$rc" >> "$GITHUB_OUTPUT"
+
+      - name: Plan the retry
+        id: retry-plan
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.test.outcome == 'success'
+        working-directory: pwa
+        env:
+          EVENT: ${{ github.event_name }}
+          EXIT: ${{ steps.test.outputs.exit }}
+        run: node ../.github/ci/retry.mjs plan --package browser --event "$EVENT" --exit "$EXIT" --results "$RUNNER_TEMP/times.json"
+
+      - name: Retry failed files once
+        id: retry
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.retry-plan.outputs.verdict == 'retry' && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)
+        working-directory: pwa
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+        run: |
+          # Word-split on purpose: one pwa-relative path per word.
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/retry.json" ./node_modules/.bin/vitest run --config vitest.browser.config.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=../.github/ci/file-times-reporter.mjs $RETRY
+
+      - name: Judge the retry
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.retry-plan.outputs.verdict == 'retry' && !cancelled()
+        working-directory: pwa
+        env:
+          RETRY: ${{ steps.retry-plan.outputs.retry }}
+          JOB: browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}
+        run: node ../.github/ci/retry.mjs verdict --package browser --files "$RETRY" --results "$RUNNER_TEMP/retry.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+
+      # The only step of a shard that cannot fail its job (see server-shard's).
+      - name: Quarantined files
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.quarantine.outputs.files != '' && !cancelled()
+        continue-on-error: true
+        working-directory: pwa
+        env:
+          QUARANTINED: ${{ steps.quarantine.outputs.files }}
+          JOB: browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}
+        run: |
+          rc=0
+          # Word-split on purpose: one pwa-relative path per word.
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/quarantined.json" ./node_modules/.bin/vitest run --config vitest.browser.config.ts --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests --reporter=default --reporter=../.github/ci/file-times-reporter.mjs $QUARANTINED || rc=$?
+          node ../.github/ci/retry.mjs quarantine-report --package browser --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+          exit "$rc"
+
+      - name: Keep the flakes
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: flakes-browser-pwa-${{ matrix.shard }}
+          path: ${{ runner.temp }}/flakes
+          if-no-files-found: ignore
+          retention-days: 14
 
   # THE FLOOR ITSELF, on exactly its own version (ccrc history spec
   # 2026-10-05 §9.9; O18). Every other leg runs '22', which setup-node
@@ -1709,13 +1990,13 @@ jobs:
     # event runs it unless it is a refresh or a rebuild.
     needs: [select, deps]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     # server-deps installs four packages from a cold cache in about three
     # minutes (it restores them from the `deps` job's entry otherwise); the
     # list runs in seconds. 30 is a deadline, not an estimate.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -1796,7 +2077,7 @@ jobs:
   trace-shard:
     name: trace ${{ matrix.shard }}/${{ matrix.total }}
     needs: [select, deps]
-    if: ${{ !cancelled() && needs.select.outputs.trace != 'none' && needs.select.outputs.trace_count != '0' }}
+    if: ${{ !cancelled() && needs.select.outputs.verify != 'true' && needs.select.outputs.trace != 'none' && needs.select.outputs.trace_count != '0' }}
     runs-on: ubuntu-24.04
     # Tracing costs 1.7-4.3x wall-clock (measured on the fleet box). A refresh
     # is BOUNDED (planTraceBatch, .github/ci/shards.mjs): select plans at most
@@ -2018,16 +2299,23 @@ jobs:
           # extract a pattern that matches ONE artifact straight into the path,
           # as times/times.json. The single file counts only when no directory
           # holds one; shards.mjs is handed only files that exist, never an
-          # unmatched glob, and no file at all fails the step.
+          # unmatched glob, and no file at all fails the step. A shard's
+          # quarantined.json (its quarantined files' times, D-9878) is read
+          # from the same layout as its times.json, and is never required.
           shopt -s nullglob
           reports=("$RUNNER_TEMP"/times/*/times.json)
+          quarantined=("$RUNNER_TEMP"/times/*/quarantined.json)
           shopt -u nullglob
-          if [ "${#reports[@]}" -eq 0 ] && [ -f "$RUNNER_TEMP/times/times.json" ]; then reports=("$RUNNER_TEMP/times/times.json"); fi
+          if [ "${#reports[@]}" -eq 0 ] && [ -f "$RUNNER_TEMP/times/times.json" ]; then
+            reports=("$RUNNER_TEMP/times/times.json")
+            quarantined=()
+            if [ -f "$RUNNER_TEMP/times/quarantined.json" ]; then quarantined=("$RUNNER_TEMP/times/quarantined.json"); fi
+          fi
           if [ "${#reports[@]}" -eq 0 ]; then
             echo "::error::no shard left a times.json; no durations are written"
             exit 1
           fi
-          node .github/ci/shards.mjs times --out "$RUNNER_TEMP/ci-cache/testtimes.json" "${reports[@]}"
+          node .github/ci/shards.mjs times --out "$RUNNER_TEMP/ci-cache/testtimes.json" "${reports[@]}" "${quarantined[@]}"
       - name: Keep the durations as an artifact
         uses: actions/upload-artifact@v7
         with:
@@ -2071,7 +2359,8 @@ jobs:
   # THE STABLE GATE'S EVIDENCE (design 2026-09-23 §8). Exists only in `full`
   # mode, and is green iff every leg is — the Linux shards through their
   # summary, the typecheck, agent, pwa, the build, the macOS shards (the `macos` call), the
-  # Node-floor leg and the browser leg.
+  # Node-floor leg, the browser leg and the install proof on clean machines (the `install-e2e`
+  # call, never skipped on purpose: call 5008).
   # release-stable.yml looks for a successful job with this name in a trusted
   # run of the commit it promotes — this file's daily or manual full run on
   # main, or its own earlier call (`<caller job> / full-suite`), never a pull
@@ -2082,12 +2371,14 @@ jobs:
     # skipped)`, which main-artifact.mjs `isGreenFullSuiteJob` does not read as evidence, so such a run can neither
     # stand in for the daily run's macOS legs nor promote to stable. Every other run keeps the name `full-suite`.
     name: ${{ needs.select.outputs.macos_off == 'true' && 'full-suite (macOS skipped)' || 'full-suite' }}
-    needs: [select, server, server-shard, server-typecheck, test, pwa, build-pwa, macos, node-floor, browser-pwa]
+    needs: [select, server, server-shard, server-typecheck, test, pwa, build-pwa, macos, node-floor, browser-pwa, install-e2e]
     # Never on a merge-queue run or a pull request: both skip the macOS call, and a
     # run that fell back to `full` would read that skip as a red leg (landing-
     # order stage 2; amendment 2026-10-15). Neither is ever the stable gate's
     # evidence: main-artifact.mjs trusts no merge_group or pull_request run.
-    if: always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'
+    # Nor on a post-merge verify run, whose own job is `post-merge verify` below: it skips the macOS call and the install
+    # proof, which full-suite would read as red legs.
+    if: always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -2102,7 +2393,7 @@ jobs:
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || (contains(needs.*.result, 'skipped') && needs.select.outputs.macos_off != 'true')
         run: exit 1
       - name: Refuse a skipped leg other than the macOS call a dispatch left out (no script involved)
-        if: needs.select.outputs.macos_off == 'true' && (needs.select.result == 'skipped' || needs.server.result == 'skipped' || needs.server-shard.result == 'skipped' || needs.server-typecheck.result == 'skipped' || needs.test.result == 'skipped' || needs.pwa.result == 'skipped' || needs.build-pwa.result == 'skipped' || needs.node-floor.result == 'skipped' || needs.browser-pwa.result == 'skipped')
+        if: needs.select.outputs.macos_off == 'true' && (needs.select.result == 'skipped' || needs.server.result == 'skipped' || needs.server-shard.result == 'skipped' || needs.server-typecheck.result == 'skipped' || needs.test.result == 'skipped' || needs.pwa.result == 'skipped' || needs.build-pwa.result == 'skipped' || needs.node-floor.result == 'skipped' || needs.browser-pwa.result == 'skipped' || needs.install-e2e.result == 'skipped')
         run: exit 1
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -2117,7 +2408,84 @@ jobs:
         env:
           # D-8396: `macos` when a dispatch left the macOS legs out on purpose; verdict.mjs excuses that skip alone.
           SKIPPED_ON_PURPOSE: ${{ needs.select.outputs.macos_off == 'true' && 'macos' || '' }}
-          RESULTS: select=${{ needs.select.result }} server=${{ needs.server.result }} server-shard=${{ needs.server-shard.result }} server-typecheck=${{ needs.server-typecheck.result }} test=${{ needs.test.result }} pwa=${{ needs.pwa.result }} build-pwa=${{ needs.build-pwa.result }} macos=${{ needs.macos.result }} node-floor=${{ needs.node-floor.result }} browser-pwa=${{ needs.browser-pwa.result }}
+          RESULTS: select=${{ needs.select.result }} server=${{ needs.server.result }} server-shard=${{ needs.server-shard.result }} server-typecheck=${{ needs.server-typecheck.result }} test=${{ needs.test.result }} pwa=${{ needs.pwa.result }} build-pwa=${{ needs.build-pwa.result }} macos=${{ needs.macos.result }} node-floor=${{ needs.node-floor.result }} browser-pwa=${{ needs.browser-pwa.result }} install-e2e=${{ needs.install-e2e.result }}
         run: |
           node .github/ci/verdict.mjs full
           echo "verdict=green" >> "$GITHUB_OUTPUT"
+
+  post-merge-verify:
+    # Fast-merge plan 3.4 (shadow until PR 4 and PR 6 read it): the verdict of a post-merge verify run, a push to main
+    # with no mode (select's `verify`). Its name is main-artifact.mjs's VERIFY_JOB, the evidence `verified` and
+    # `last-verified` look for. It needs every Linux leg and judges each: not the perf legs, not the macOS call and not
+    # the install proof, which a verify run skips (D-9696). Its report names the server files the run left red, for the
+    # culprit finder (D-9697: the server suite only).
+    name: post-merge verify
+    needs: [select, server, server-shard, server-typecheck, test, pwa, build-pwa, node-floor, browser-pwa]
+    # D-9736: not on a deferred run, whose legs skipped on purpose; `post-merge verify deferred` records it instead.
+    if: always() && needs.select.outputs.verify == 'true' && needs.select.outputs.deferred != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Script-free, and can only ADD red: any leg that did not succeed fails this job before verdict.mjs is checked
+      # out. Nothing is skipped on purpose in a verify run.
+      - name: Refuse any leg that did not succeed (no script involved)
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Verdict
+        env:
+          RESULTS: select=${{ needs.select.result }} server=${{ needs.server.result }} server-shard=${{ needs.server-shard.result }} server-typecheck=${{ needs.server-typecheck.result }} test=${{ needs.test.result }} pwa=${{ needs.pwa.result }} build-pwa=${{ needs.build-pwa.result }} node-floor=${{ needs.node-floor.result }} browser-pwa=${{ needs.browser-pwa.result }}
+        run: node .github/ci/verdict.mjs verify
+      # The report runs whatever the verdict said: a red run is the one the culprit finder reads.
+      - name: Fetch the server shards' times
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: times-*
+          path: ${{ runner.temp }}/verify/times
+      - name: Fetch the server shards' flakes
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: flakes-server-shard-*
+          path: ${{ runner.temp }}/verify/flakes
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        env:
+          TIMES_DIR: ${{ runner.temp }}/verify/times
+          FLAKES_DIR: ${{ runner.temp }}/verify/flakes
+          OUT: ${{ runner.temp }}/verify/report/verify-report.json
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.before }}
+        run: node .github/ci/verdict.mjs verify-report
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-report
+          path: ${{ runner.temp }}/verify/report/verify-report.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # D-9736 (fast-merge plan 3.7): a post-merge verify run that yielded to a busy merge queue. It is no verdict: its name
+  # is not main-artifact.mjs's VERIFY_JOB, so `verified` and `last-verified` read the run as unverified, and the culprit
+  # finder never starts on it (the run is green). verify-catchup.yml re-runs it once the queue is idle; its name is
+  # verify-yield.mjs's DEFERRED_JOB, which the catch-up looks for.
+  verify-deferred:
+    name: post-merge verify deferred
+    needs: [select]
+    if: always() && needs.select.result == 'success' && needs.select.outputs.deferred == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record the deferral
+        run: |
+          {
+            echo '### post-merge verify: deferred (queue busy)'
+            echo
+            echo 'A merge-queue run of ci.yml was queued or running when this push arrived, so every verify leg skipped and'
+            echo 'this run is no verdict either way. verify-catchup.yml re-runs it once the queue is idle (D-9736).'
+          } >> "$GITHUB_STEP_SUMMARY"

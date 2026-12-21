@@ -31,7 +31,16 @@ export const OLDER_WORDS: Readonly<Record<OlderEdgeState, { readonly say: string
     unmeasured: { say: 'Older messages cannot be loaded now: the transcript could not be measured.', control: 'Try again' },
     // Older messages are there; this view's place in them is no longer accepted (a restart), and asking again cannot help.
     expired: { say: 'Older messages are there but cannot be loaded here now. Reopen this chat to load them.', control: null },
+    // Overlord wave 375: the session's earlier conversations (before a renewal or a fresh start) are there, and this one
+    // could not be reached; never the start of history.
+    'earlier-unmeasured': { say: 'Earlier conversations of this session could not be read now.', control: 'Try again' },
+    'earlier-absent': { say: 'An earlier conversation of this session is no longer kept, so nothing older can be loaded.', control: null },
   });
+
+/** The words of the boundary between two conversations of one session (Overlord wave 375): drawn where a renewal or a fresh
+ *  start handed the session to a new conversation, in an open chat and in loaded older messages alike. It never says the
+ *  history is gone: the earlier conversation is above it. */
+export const RENEWED_WORDS = 'A fresh conversation continues here; the earlier one is above.';
 
 /** The marker a page leaves where it skipped records too long to send. */
 export const OLDER_GAP_WORDS = 'One or more records here were too long to load and are left out.';

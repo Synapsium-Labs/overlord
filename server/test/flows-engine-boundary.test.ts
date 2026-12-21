@@ -1,5 +1,7 @@
 // Kit wave 15 PR B, task B5 (plan 2026-12-03-kit-flows-engine-live.md, Decision 2): the flows engine writes no run.
-// The live arm adds two writes and no other: one `flow_outcomes` row and, for a send, one system mail with its delivery.
+// The live arm adds three writes and no other: one `flow_outcomes` row; for a send, one system mail with its delivery; and,
+// since Kit wave 16, for a raise into an approval gate, one `operator_items` row (with its event and push reach) through the
+// item raise's one writer, `raiseItemCheckedInTx`, which the outcome row then links.
 // So no file under `server/src/flows/`, at any depth, imports a run writer (dispatch, close, advance, runClose), names
 // `queueSystemMail` or carries SQL that writes `runs` or `run_events`, and `insertSystemMailTx` has ONE caller in the
 // context, the store (`flowsStore.ts`). The members handed in are narrowed by the compiler (review 4899 F3): the outcome

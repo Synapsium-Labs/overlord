@@ -28,7 +28,7 @@ import {
   survivorOf,
   type HoldReasonVerdict,
 } from './rundefs.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { readSessionRecord } from '../registry.js';
 import { childBirthOf, childSpent, childSpentLive, childSpentLiveFrom } from './childSpent.js';
 import { closePrFactsOf, mergedFactsOf, type CcdPrLine } from '../prstate.js';
@@ -261,8 +261,11 @@ function stopped(deps: Omit<CloseRunDeps, 'coord'> & { coord: WatcherCoordPort }
     case 'refused':
       if (d.rejection !== undefined && run !== undefined && run.sessionId !== null) {
         deps.coord.recordRejection({ ...d.rejection, runId: run.id, toId: run.sessionId });
-        queueSystemMail(deps.coord, run, { fromId: 'coordinator', toId: run.sessionId, runId: run.id,
-          kind: 'status', ...doneRejectionMail('work', d.rejection) });
+        const sent = queueSystemMail(deps.coord, run,
+          { fromId: 'coordinator', toId: run.sessionId, runId: run.id, kind: 'status', ...doneRejectionMail('work', d.rejection) },
+          { notice: 'work-close-refused', runId: run.id, want: { recipient: { column: 'sessionId', id: run.sessionId } },
+            mode: 'send-unbound', handle: deps.coord });
+        warnUnboundNotice('work-close-refused', run.id, sent);
       }
       return d.outcome;
     case 'stale':
@@ -577,8 +580,11 @@ async function closeReviewRun(
     );
     if (!verdict.ok) {
       coord.recordRejection({ code: verdict.code, runId: run.id, toId: sessionId, detail: verdict.detail });
-      queueSystemMail(coord, run, { fromId: 'coordinator', toId: sessionId, runId: run.id,
-        kind: 'status', ...doneRejectionMail('review', verdict) });
+      const sent = queueSystemMail(coord, run,
+        { fromId: 'coordinator', toId: sessionId, runId: run.id, kind: 'status', ...doneRejectionMail('review', verdict) },
+        { notice: 'review-close-refused', runId: run.id, want: { recipient: { column: 'sessionId', id: sessionId } },
+          mode: 'send-unbound', handle: coord });
+      warnUnboundNotice('review-close-refused', run.id, sent);
       return { ok: false, kind: 'doneVerdict', code: verdict.code, detail: verdict.detail };
     }
   }

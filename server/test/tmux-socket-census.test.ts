@@ -69,6 +69,11 @@ const BASH_EXCEPTIONS: readonly Exception[] = [
     why: 'the test box\'s updater asks the installed program its version (`tmux -V`), which starts and asks no server; '
       + 'the test box is not a fleet box, so there is no fleet server a socket name could pick',
   },
+  {
+    file: 'deploy/ci-runners/ami/provision.sh', has: 'jq tmux strace', count: 1,
+    why: 'the spot runner image\'s package list (D-9686): an apt package name, not a call; the image is no fleet box and '
+      + 'runs no fleet tmux server, and the suites that start their own tmux name their socket themselves',
+  },
 ];
 
 /** The TypeScript and JavaScript sites that name the literal 'tmux', each with why. */

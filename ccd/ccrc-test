@@ -5,6 +5,7 @@
 #   ccrc test [--local|--remote] [--heavy|--light] [--] <command> [<arg>...]   # --light only confirms a light reading
 #   ccrc test --classify [--] <command> [<arg>...]   # prints heavy or light
 #   ccrc test --classify-shell [--] '<command line>'  # heavy, wrapped (a systemd-run of one's own around a test) or light
+#   ccrc test --mask-shell [--] '<command line>'      # the line, its inert regions made `_` (the session hook's reader)
 #   ccrc test --status                               # the slice and the queue, one line
 #
 # WHY. On a fleet box about twenty sessions each ran vitest, tests-inclusive
@@ -138,7 +139,7 @@ SLOT_DIR="$HOME/.cc-sessions/test-slots"
 POLL_S="${CCRC_TEST_POLL_S:-2}"
 PROC_ROOT="${CCRC_PROC_ROOT:-/proc}"
 
-_tusage() { echo "$PROG: $*" >&2; echo "usage: ccrc test [--heavy|--light] [--] <command> [<arg>...] | --classify [--] <command>... | --classify-shell [--] '<line>' | --status" >&2; exit 2; }
+_tusage() { echo "$PROG: $*" >&2; echo "usage: ccrc test [--heavy|--light] [--] <command> [<arg>...] | --classify [--] <command>... | --classify-shell [--] '<line>' | --mask-shell [--] '<line>' | --status" >&2; exit 2; }
 
 # ── the settings, validated ───────────────────────────────────────────────
 # `_test_knobs` (ccd/ccrc) prints `KEY<US>default<US>value<US>from` per setting (US, octal 037, is not IFS whitespace,
@@ -146,7 +147,8 @@ _tusage() { echo "$PROG: $*" >&2; echo "usage: ccrc test [--heavy|--light] [--] 
 # reader's sentence when the setting cannot be read. A value that is not the setting's shape keeps the default and warns
 # on stderr, naming the key, the value and where it came from: a typo never removes a cap.
 declare -A TK=()
-# The settings that hold for the whole box, one slice and one queue: `_test_knobs` reads them from ~/.ccrc/ccrc.env alone.
+# The settings that hold for the whole box, one slice and one queue: `_test_knobs` reads them from ~/.ccrc/ccrc.env, else
+# ~/.ccrc/sized.env for the sized keys, else the default; a session's environment is ignored.
 # `_tshape` and `_tshape_says` live in ccd/ccrc, which this file sources (box settings wave 2).
 TBOXWIDE="CCRC_TEST_SLICE_MEMORY_MAX CCRC_TEST_SLICE_SWAP_MAX CCRC_TEST_SLICE_CPU_WEIGHT CCRC_TEST_SLICE_CPU_QUOTA CCRC_TEST_SLICE_IO_WEIGHT CCRC_TEST_HEAVY_SLOTS CCRC_TEST_WIDE_FILES"
 _tload() {
@@ -258,115 +260,195 @@ _targv_heavy() {   # <wide> <command> [<arg>...] -> 0 heavy, 1 light (the argv r
   done
   [ "$wideb" = 1 ] || [ "$files" -eq 0 ] || [ "$files" -gt "$wide" ]
 }
+# EVERY OPTION OF EACH PREFIX, BY ITS ARITY (review 5986 F2). A table that lists only the options that take a value
+# reads any other as taking none, so one it misses turns its value into the command word (`chrt -o --sched-runtime '2'`
+# runs `2`; round 6 found five more). So each prefix's table names every option its own `--help` lists on a box with
+# coreutils 9, util-linux 2.41, findutils 4.10, procps 4, systemd 259 and sudo-rs beside sudo 1.9 (doas from its manual,
+# the shell's own from bash 5.3), in `_topt`'s form, and `_topts` reads a word by it: `0` takes no value, `1` takes the next
+# word or the rest of its short cluster, `o` takes a value glued only (`-l5`, never `-l 5`), `x` runs nothing (`command -v`)
+# and `u` hands its value to something that runs it as a command or decides by its value (`env -S`, `sudo -h`). An option
+# a table does not name, written as a word of its own without `=`, makes the reader unsure (TSU=1): an abbreviation is one
+# (`--out` of `--output`), as GNU tools take any unambiguous prefix. Then `--classify-shell` answers heavy and the mask
+# refuses, as the reader cannot say where the command starts. `--name=value` and `--` read as they did before.
+TP_ENV=' -a:1 --argv0:1 -i:0 --ignore-environment:0 -0:0 --null:0 -u:1 --unset:1 -C:1 --chdir:1 -S:u --split-string:u
+  --block-signal:0 --default-signal:0 --ignore-signal:0 --list-signal-handling:0 -v:0 --debug:0 --help:0 --version:0 -:0 '
+TP_NICE=' -n:1 --adjustment:1 -#:0 --help:0 --version:0 '   # `-#`: the old `nice -5`
+TP_IONICE=' -c:1 --class:1 -n:1 --classdata:1 -p:1 --pid:1 -P:1 --pgid:1 -t:0 --ignore:0 -u:1 --uid:1 -h:0 --help:0 -V:0
+  --version:0 '
+TP_STDBUF=' -i:1 --input:1 -o:1 --output:1 -e:1 --error:1 --help:0 --version:0 '
+TP_TIMEOUT=' -f:0 --foreground:0 -k:1 --kill-after:1 -p:0 --preserve-status:0 -s:1 --signal:1 -v:0 --verbose:0 --help:0
+  --version:0 '
+TP_SYSTEMD_RUN=' -h:0 --help:0 --version:0 --no-ask-password:0 --user:0 --system:0 -H:1 --host:1 -M:1 --machine:1
+  --scope:0 -u:1 --unit:1 -p:1 --property:1 --description:1 --slice:1 --slice-inherit:0 --expand-environment:1
+  --no-block:0 -r:0 --remain-after-exit:0 --wait:0 --send-sighup:0 --service-type:1 --uid:1 --gid:1 --nice:1
+  --working-directory:1 -d:0 --same-dir:0 --root-directory:1 -R:0 --same-root-dir:0 -E:1 --setenv:1 -t:0 --pty:0 -T:0
+  --pty-late:0 -P:0 --pipe:0 -q:0 --quiet:0 -v:0 --verbose:0 --json:1 -G:0 --collect:0 -S:0 --shell:0 --job-mode:1
+  --ignore-failure:0 --background:1 --no-pager:0 --path-property:1 --socket-property:1 --on-active:1 --on-boot:1
+  --on-startup:1 --on-unit-active:1 --on-unit-inactive:1 --on-calendar:1 --on-timezone-change:0 --on-clock-change:0
+  --timer-property:1 -C:1 --capsule:1 '
+TP_SETSID=' -c:0 --ctty:0 -f:0 --fork:0 -w:0 --wait:0 -h:0 --help:0 -V:0 --version:0 '
+# sudo 1.9 reads `-h host` only when the next word looks like a host, so `-h` is `u`; its `-a` and `-c` take a value.
+TP_SUDO=' -A:0 --askpass:0 -a:1 --auth-type:1 -b:0 --background:0 -B:0 --bell:0 -C:1 --close-from:1 -c:1 --login-class:1
+  -D:1 --chdir:1 -E:0 --preserve-env:0 -e:0 --edit:0 -g:1 --group:1 -H:0 --set-home:0 -h:u --help:0 --host:1 -i:0
+  --login:0 -K:0 --remove-timestamp:0 -k:0 --reset-timestamp:0 -l:0 --list:0 -N:0 --no-update:0 -n:0 --non-interactive:0
+  -P:0 --preserve-groups:0 -p:1 --prompt:1 -R:1 --chroot:1 -r:1 --role:1 -S:0 --stdin:0 -s:0 --shell:0 -t:1 --type:1
+  -T:1 --command-timeout:1 -U:1 --other-user:1 -u:1 --user:1 -V:0 --version:0 -v:0 --validate:0 '
+TP_DOAS=' -a:1 -C:1 -L:0 -n:0 -s:0 -u:1 '
+TP_TASKSET=' -a:0 --all-tasks:0 -p:0 --pid:0 -c:0 --cpu-list:0 -h:0 --help:0 -V:0 --version:0 '
+TP_CHRT=' -b:0 --batch:0 -d:0 --deadline:0 -f:0 --fifo:0 -i:0 --idle:0 -o:0 --other:0 -r:0 --rr:0 -R:0 --reset-on-fork:0
+  -T:1 --sched-runtime:1 -P:1 --sched-period:1 -D:1 --sched-deadline:1 -a:0 --all-tasks:0 -m:0 --max:0 -p:0 --pid:0 -v:0
+  --verbose:0 -h:0 --help:0 -V:0 --version:0 '
+# xargs's `--max-lines` is the long form of `-l`, whose value is glued only, though its `--help` lists it beside `-L`.
+TP_XARGS=' -0:0 --null:0 -a:1 --arg-file:1 -d:1 --delimiter:1 -E:1 -e:o --eof:0 -I:1 -i:o --replace:0 -L:1 --max-lines:0
+  -l:o -n:1 --max-args:1 -o:0 --open-tty:0 -P:1 --max-procs:1 -p:0 --interactive:0 --process-slot-var:1 -r:0
+  --no-run-if-empty:0 -s:1 --max-chars:1 --show-limits:0 -t:0 --verbose:0 -x:0 --exit:0 --help:0 --version:0 '
+# Before its lock file, flock's `-c` is no option of its own; after it, `-c` and `--command` run a string (below).
+TP_FLOCK=' -s:0 --shared:0 -x:0 --exclusive:0 -u:0 --unlock:0 -n:0 --nonblock:0 -w:1 --timeout:1 --wait:1 -E:1
+  --conflict-exit-code:1 -o:0 --close:0 -c:u --command:u -F:0 --no-fork:0 --fcntl:0 --verbose:0 -h:0 --help:0 -V:0
+  --version:0 '
+TP_WATCH=' -b:0 --beep:0 -c:0 --color:0 -C:0 --no-color:0 -d:o --differences:0 -e:0 --errexit:0 -g:0 --chgexit:0 -q:1
+  --equexit:1 -n:1 --interval:1 -p:0 --precise:0 -r:0 --no-rerun:0 -t:0 --no-title:0 -w:0 --no-wrap:0 -x:0 --exec:0
+  -h:0 --help:0 -v:0 --version:0 '
+TP_SCRIPT=' -I:1 --log-in:1 -O:1 --log-out:1 -B:1 --log-io:1 -T:1 --log-timing:1 -t:o --timing:0 -m:1
+  --logging-format:1 -a:0 --append:0 -c:c --command:c -e:0 --return:0 -f:0 --flush:0 --force:0 -E:1 --echo:1 -o:1
+  --output-limit:1 -q:0 --quiet:0 -h:0 --help:0 -V:0 --version:0 '
+TP_COMMAND=' -p:0 -v:x -V:x '
+TP_EXEC=' -a:1 -c:0 -l:0 '
+TP_TIME=' -p:0 '
+TP_NOHUP=' --help:0 --version:0 '
+TP_BUILTIN=' '
+TP_ENV="${TP_ENV//$'\n'/ }" TP_IONICE="${TP_IONICE//$'\n'/ }" TP_TIMEOUT="${TP_TIMEOUT//$'\n'/ }"
+TP_SYSTEMD_RUN="${TP_SYSTEMD_RUN//$'\n'/ }" TP_SUDO="${TP_SUDO//$'\n'/ }" TP_CHRT="${TP_CHRT//$'\n'/ }"
+TP_XARGS="${TP_XARGS//$'\n'/ }" TP_FLOCK="${TP_FLOCK//$'\n'/ }" TP_WATCH="${TP_WATCH//$'\n'/ }"
+TP_SCRIPT="${TP_SCRIPT//$'\n'/ }"
+_topts() {   # <table> <1 when `--` ends the options> -> `_tstrip`'s i past one prefix's options; 1 when TSU or TSX is set
+  local w k
+  while ((i < n)); do
+    w="${TW[i]}"
+    case "$w" in
+      --) i=$((i + 1)); (($2)) && return 0; continue ;;   # read as before: some prefixes read on past it
+      --*=*) ! _topt "$1" "${w%%=*}" || [ "$TOPT" != u ] || { TSU=1; return 1; }
+             i=$((i + 1)); continue ;;
+      --?*) _topt "$1" "$w" || { TSU=1; return 1; }
+            case "$TOPT" in u) TSU=1; return 1 ;; x) TSX=1; return 1 ;; 1) i=$((i + 2)) ;; *) i=$((i + 1)) ;; esac
+            continue ;;
+      -) _topt "$1" - || return 0; i=$((i + 1)); continue ;;
+      -?*) ;;
+      *) return 0 ;;
+    esac
+    if [[ "$w" =~ ^-[0-9]+$ ]] && _topt "$1" '-#'; then i=$((i + 1)); continue; fi
+    for ((k = 1; k < ${#w}; k++)); do
+      _topt "$1" "-${w:k:1}" || { TSU=1; return 1; }
+      case "$TOPT" in
+        0) ;;
+        u) TSU=1; return 1 ;;
+        x) TSX=1; return 1 ;;
+        1) ((k + 1 < ${#w})) || i=$((i + 1)); break ;;
+        *) break ;;   # `o`: a value glued to it, or none
+      esac
+    done
+    i=$((i + 1))
+  done
+}
 _tstrip() {   # <word>... -> TW: the words from the command word on; TSR=1 when a systemd-run was among the prefixes
   # A prefix that runs the rest as a command is dropped with its options (and their values), as `env` is. One that runs a
   # STRING (`eval`, `script -c`, `flock … -c`, `watch`) becomes `sh -c '<string>'`, which `_tcmd_heavy` reads as a script.
-  TW=("$@"); TSR=0
-  local i=0 n=${#TW[@]} w p
+  # TSU=1 when a prefix option is in no table (above): TW is then the words from it on, and the caller reads the line as
+  # one whose command it cannot find. TSX=1 when an option runs nothing (`command -v`): TW is then empty.
+  TW=("$@"); TSR=0 TSU=0 TSX=0
+  local i=0 n=${#TW[@]} w p j k c
   while ((i < n)); do
     w="${TW[i]}"
     if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then i=$((i + 1)); continue; fi
     p="${w##*/}"
+    i=$((i + 1))
     case "$p" in
-      '!'|'{'|'}'|then|do|else|elif|if|while|until|command|exec|time|nohup|builtin) i=$((i + 1)) ;;
-      env)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            -u|-C|--unset|--chdir) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) [[ "${TW[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && i=$((i + 1)) || break ;;
-          esac
-        done ;;
-      nice|ionice|stdbuf|timeout)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            -n|-c|-s|-k|--signal|--kill-after) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done
-        [ "$p" != timeout ] || i=$((i + 1)) ;;   # its duration
-      systemd-run)
-        TSR=1; i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            --) i=$((i + 1)); break ;;
-            -u|--unit|--slice|-p|--property|-E|--setenv|--description|-M|--machine|-H|--host|--uid|--gid|--nice \
-              |--working-directory|--service-type|--on-active|--on-boot|--on-startup|--on-unit-active \
-              |--on-unit-inactive|--on-calendar|--path-property|--socket-property|--timer-property|-C|--capsule) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done ;;
-      setsid|sudo|doas|taskset|chrt)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            --) i=$((i + 1)); break ;;
-            -u|--user|-g|--group|-C|--close-from|-D|--chdir|-h|--host|-p|--prompt|-r|--role|-t|--type|-T \
-              |--command-timeout|-U|--other-user|-R|--chroot) [ "$p" = setsid ] && i=$((i + 1)) || i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done
-        case "$p" in taskset|chrt) i=$((i + 1)) ;; esac ;;   # the CPU mask, the priority
-      xargs)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            -a|--arg-file|-d|--delimiter|-E|-I|-L|-n|--max-args|-P|--max-procs|-s|--max-chars|--process-slot-var) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done ;;
+      '!'|'{'|'}'|then|do|else|elif|if|while|until) ;;
+      command) _topts "$TP_COMMAND" 1 ;;
+      exec) _topts "$TP_EXEC" 1 ;;
+      time) _topts "$TP_TIME" 1 ;;
+      nohup) _topts "$TP_NOHUP" 0 ;;
+      builtin) _topts "$TP_BUILTIN" 1 ;;
+      env)   # its options and its assignments, in any order, until its command
+        while _topts "$TP_ENV" 0 && ((i < n)) && [[ "${TW[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do i=$((i + 1)); done ;;
+      nice) _topts "$TP_NICE" 0 ;;
+      ionice) _topts "$TP_IONICE" 0 ;;
+      stdbuf) _topts "$TP_STDBUF" 0 ;;
+      timeout) _topts "$TP_TIMEOUT" 0 && i=$((i + 1)) ;;   # its duration
+      systemd-run) TSR=1; _topts "$TP_SYSTEMD_RUN" 1 ;;
+      setsid) _topts "$TP_SETSID" 1 ;;
+      sudo) _topts "$TP_SUDO" 1 ;;
+      doas) _topts "$TP_DOAS" 1 ;;
+      taskset) _topts "$TP_TASKSET" 1 && i=$((i + 1)) ;;   # the CPU mask
+      chrt) _topts "$TP_CHRT" 1 && i=$((i + 1)) ;;   # the priority
+      xargs) _topts "$TP_XARGS" 0 ;;
       flock)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            -w|--timeout|--wait|-E|--conflict-exit-code) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done
-        i=$((i + 1))   # the lock file
-        case "${TW[i]:-}" in -c|--command) TW=(sh -c "${TW[i+1]:-}"); return 0 ;; esac ;;
-      watch)
-        i=$((i + 1))
-        while ((i < n)); do
-          case "${TW[i]}" in
-            -n|--interval|-q|--equexit) i=$((i + 2)) ;;
-            -*) i=$((i + 1)) ;;
-            *) break ;;
-          esac
-        done
-        TW=(sh -c "${TW[*]:i}"); return 0 ;;
-      eval) TW=(sh -c "${TW[*]:i+1}"); return 0 ;;
+        if _topts "$TP_FLOCK" 0; then
+          i=$((i + 1))   # the lock file
+          case "${TW[i]:-}" in -c|--command) TW=(sh -c "${TW[i+1]:-}"); return 0 ;; esac
+        fi ;;
+      watch) _topts "$TP_WATCH" 0 && { TW=(sh -c "${TW[*]:i}"); return 0; } ;;
+      eval) TW=(sh -c "${TW[*]:i}"); return 0 ;;
       script)
-        local j
-        for ((j = i + 1; j < n; j++)); do
-          case "${TW[j]}" in
-            -c|--command|-[a-zA-Z]*c) TW=(sh -c "${TW[j+1]:-}"); return 0 ;;
-            --command=*) TW=(sh -c "${TW[j]#--command=}"); return 0 ;;
+        # Its options may stand on either side of its file. `-c` runs a string; without one it runs a shell on its
+        # input, which this reader does not follow: `script` is then the command word.
+        for ((j = i; j < n && ! TSU; j++)); do
+          w="${TW[j]}"
+          case "$w" in
+            --) break ;;
+            --command=*) TW=(sh -c "${w#--command=}"); return 0 ;;
+            --*=*) ;;
+            --?*) _topt "$TP_SCRIPT" "$w" || { TSU=1; break; }
+                  case "$TOPT" in c) TW=(sh -c "${TW[j+1]:-}"); return 0 ;; 1) j=$((j + 1)) ;; esac ;;
+            -?*)
+              for ((k = 1; k < ${#w}; k++)); do
+                _topt "$TP_SCRIPT" "-${w:k:1}" || { TSU=1; break; }
+                c="$TOPT"
+                case "$c" in
+                  c) if ((k + 1 < ${#w})); then TW=(sh -c "${w:k+1}"); else TW=(sh -c "${TW[j+1]:-}"); fi; return 0 ;;
+                  1) ((k + 1 < ${#w})) || j=$((j + 1)); break ;;
+                  o) break ;;
+                esac
+              done ;;
           esac
         done
-        break ;;
-      *) break ;;
+        ((TSU)) && i=$j || i=$((i - 1))
+        ((TSU)) || break ;;
+      *) i=$((i - 1)); break ;;
     esac
+    ((TSX)) && { TW=(); return 0; }
+    ((TSU)) && break
   done
   TW=("${TW[@]:i}")
+}
+_tfdword() {   # <word, unquoted> -> 0 when bash reads it, right before `<` or `>`, as a descriptor and not as a word
+  # Measured on bash 5.3 (review 5969 root hunt): a digit run whose value fits an int, leading zeros not counted
+  # (`00000000000000000002>` is descriptor 2, `2147483648>` is a word), and `{name}` or `{name[…]}` (`{9x}` is a word).
+  local v="$1"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then
+    while ((${#v} > 1)) && [ "${v:0:1}" = 0 ]; do v="${v:1}"; done
+    ((${#v} < 10)) || { ((${#v} == 10)) && ((10#$v < 2147483648)); }
+    return
+  fi
+  [[ "$v" =~ ^\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\}$ ]]
 }
 # One line per simple command in a shell string, its words joined by US (octal 037), quotes removed. A word is cut at
 # blanks outside quotes; a command at `;`, `&`, `|`, a newline, `(`, `)`, a backquote and `$(`, outside single quotes, so
 # a command substitution is read as a command of its own. A redirection and its target are dropped, and so is a comment.
 # Not a shell: an accident guard's reader, which errs towards reading a command (heavy) rather than missing one.
-_tsegments() {   # <string>
-  local s="$1" i n=${#1} c q="" back="" w="" have=0 skip=0 seg="" US=$'\037'
+# With `q`, each word opens with one more character, its QUOTED BIT (review 5986 F1): 1 when a quote or a backslash
+# came before the word's first unquoted `=`, else 0. Bash reads a word as an assignment, or as a reserved word, only
+# when that part of it is unquoted, so `'LANG=./x'`, `"LANG"=./x`, `LAN\G=./x` and `'{'` are command words, though they
+# read as an assignment or a keyword once their quotes are off. 2 is added to it when a redirection came before the word
+# in its command (review 6010 B1): bash reads no reserved word after one, so `2>/dev/null if cat` runs a program named `if`.
+# `_tinert` reads the bit (`_thead`).
+_tsegments() {   # <string> [q]
+  local s="$1" i n=${#1} c q="" back="" w="" have=0 wq=0 wn=0 we=0 rd=0 skip=0 seg="" US=$'\037' qm=""
+  [ "${2:-}" != q ] || qm=1
   for ((i = 0; i < n; i++)); do
     c="${s:i:1}"
     if [ "$q" = "'" ]; then if [ "$c" = "'" ]; then q=""; else w+="$c"; fi; continue; fi
-    if [ "$c" = '\' ]; then i=$((i + 1)); w+="${s:i:1}"; have=1; continue; fi
+    if [ "$c" = '\' ]; then i=$((i + 1)); w+="${s:i:1}"; have=1; wq=1; ((we)) || wn=1; continue; fi
     if [ "$q" = '"' ]; then
       case "$c" in
         '"') q="" ;;
@@ -377,27 +459,38 @@ _tsegments() {   # <string>
       [ "$c" = ';' ] || continue
     fi
     if [ "$c" = '$' ] && [ "${s:i+1:1}" = '(' ]; then c=';'; i=$((i + 1)); fi
+    # `&>` and `&>>` redirect, where a lone `&` ends a command: `x&>f` is the word `x` and a redirection (review 5969 hunt).
+    if [ "$c" = '&' ] && [ "${s:i+1:1}" = '>' ]; then
+      if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
+      wq=0 wn=0 we=0 rd=2
+      while ((i + 1 < n)) && [ "${s:i+1:1}" = '>' ]; do i=$((i + 1)); done
+      skip=1; continue
+    fi
     case "$c" in
-      "'"|'"') q="$c"; have=1; continue ;;
+      "'"|'"') q="$c"; have=1; wq=1; ((we)) || wn=1; continue ;;
       '#') if [ "$have" = 0 ]; then while ((i + 1 < n)) && [ "${s:i+1:1}" != $'\n' ]; do i=$((i + 1)); done; continue; fi
            w+="$c"; continue ;;
       '>'|'<')
-        if [ "$have" = 1 ] && [[ "$w" =~ ^[0-9]+$ ]]; then w=""; have=0; fi
-        if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; w=""; have=0; fi
+        if [ "$have" = 1 ] && [ "$wq" = 0 ] && _tfdword "$w"; then w=""; have=0; fi
+        if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
+        wq=0 wn=0 we=0 rd=2
         while ((i + 1 < n)) && [[ "${s:i+1:1}" == [\<\>\&\|] ]]; do i=$((i + 1)); c="${s:i:1}"; done
         if [ "$c" = '&' ] && [[ "${s:i+1:1}" == [0-9-] ]]; then
           while ((i + 1 < n)) && [[ "${s:i+1:1}" == [0-9-] ]]; do i=$((i + 1)); done
+          # `>&2x` is the file `2x`: a target that goes on after its digits is one word, dropped whole.
+          ((i + 1 >= n)) || [[ "${s:i+1:1}" == [[:blank:]\;\&\|\(\)\<\>] || "${s:i+1:1}" == $'\n' ]] || skip=1
         else skip=1; fi
         continue ;;
       ' '|$'\t'|';'|'&'|'|'|$'\n'|'('|')'|'`') ;;
-      *) w+="$c"; have=1; continue ;;
+      *) w+="$c"; have=1; [ "$c" != = ] || we=1; continue ;;
     esac
-    if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; w=""; have=0; fi
-    case "$c" in ' '|$'\t') ;; *) [ -z "$seg" ] || printf '%s\n' "$seg"; seg=""; skip=0 ;; esac
+    if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
+    wq=0 wn=0 we=0
+    case "$c" in ' '|$'\t') ;; *) [ -z "$seg" ] || printf '%s\n' "$seg"; seg=""; skip=0 rd=0 ;; esac
     # The end of a substitution opened inside double quotes returns to them: `"$(…)"` closes where it opened.
-    case "$c" in ')'|'`') if [ -n "$back" ]; then q="$back"; back=""; have=1; fi ;; esac
+    case "$c" in ')'|'`') if [ -n "$back" ]; then q="$back"; back=""; have=1; wn=1; fi ;; esac
   done
-  if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; fi
+  if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; fi
   [ -z "$seg" ] || printf '%s\n' "$seg"
 }
 # A HEREDOC BODY IS TEXT UNLESS SOMETHING CAN RUN IT (D-8052). `_tsegments` reads every line as a command, so a line of a
@@ -428,9 +521,10 @@ _tsegments() {   # <string>
 # itself a command, reads as a command word no list holds.
 _tbodies() {   # <shell string> -> prints it without its bodies, or returns 1 and the caller keeps it whole
   local LC_ALL=C OP=$'\036' SUB=$'\035' NL=$'\034' FD='^[0-9-]+[^0-9[:blank:];&|()<>-]' PLAIN='^\$\{[^]}[:space:]'\''"`$<>()|&;]*\}'
-  local out="" lifted="" ctx="" top s c d b e q n i k=0 l=0 cont quoted strip piped=0
+  local out="" lifted="" ctx="" top s c d b e q n i k=0 l=0 bl cont quoted strip piped=0
   local -a L=() PD=() PQ=() PT=() PC=() OUTER=()
   mapfile -t L <<<"$1"
+  local -a M=("${L[@]}")   # the mask (`--mask-shell`): each line as it is, a body's ASCII bytes made `_`
   while ((l < ${#L[@]})); do
     s="${L[l]}"; n=${#s}; cont=0
     for ((i = 0; i < n; i++)); do
@@ -507,15 +601,19 @@ _tbodies() {   # <shell string> -> prints it without its bodies, or returns 1 an
         d="${PD[k]}"
         while :; do
           ((l < ${#L[@]})) || return 1
-          b="${L[l]}"; l=$((l + 1))
+          b="${L[l]}"; bl=$l; l=$((l + 1))
           [ "${PT[k]}" = 0 ] || b="${b#"${b%%[!$'\t']*}"}"
           [ "$b" != "$d" ] || break
+          M[bl]="${L[bl]//$TMASK_BYTE/_}"
           [[ "$b" != "$d"* ]] || return 1
           if [ "${PQ[k]}" = 0 ]; then
             e="${b//\\\\/}"
             [[ "$e" != *\\ ]] || return 1
             e="${e//\\\$/}"; e="${e//\\\`/}"
             [[ "$e" != *'$('* && "$e" != *'`'* ]] || return 1
+            # Strict: no `${…}` or `$[…]` either, escaped or not. `${x:=…}` assigns, `${x@P}` expands a value as a prompt
+            # (a command substitution in it runs), so pieces assigned on one line run on another with no `$(` written.
+            [[ "$TINERT_POLICY" != strict || ( "$b" != *'${'* && "$b" != *'$['* ) ]] || return 1
           fi
         done
         k=$((k + 1))
@@ -524,14 +622,16 @@ _tbodies() {   # <shell string> -> prints it without its bodies, or returns 1 an
     ((l >= ${#L[@]} || cont == 1)) && continue
     if [[ "$top" == ["'"a\"] ]]; then out+="$NL"; else out+=$'\n'; fi
   done
-  [ -z "$ctx" ] && ((cont == 0 && k > 0 && k == ${#PD[@]})) || return 1
+  [ -z "$ctx" ] && ((cont == 0 && k == ${#PD[@]})) && { ((k > 0)) || [ "$TB_ANY" = 1 ]; } || return 1
   out+=$'\n'"$lifted"
   _tinert "$out" "$piped" || return 1
+  if [ "$TB_ANY" = 1 ]; then printf -v TB_MASK '%s\n' "${M[@]}"; TB_MASK="${TB_MASK%$'\n'}"; fi
   printf '%s' "${out//[$OP$SUB$NL]/}"
 }
 # `_tinert` clears a line for `_tbodies`, by an allowlist, since a shell is one of many things that run text. A command word
 # is read through `_tstrip`'s prefixes, so `sudo tee` is `tee`, `xargs sh` is `sh`, and `eval` is `sh`. READERS read a body, a
-# substitution or an argument as data. Each word is spelled in full: a path is not the program it names. `make` runs a file
+# substitution or an argument as data. Each word is spelled in full: a path is not the program it names, but for the
+# few `_tclient` reads (the box client by its installed path, a reader under `/bin` or `/usr/bin`). `make` runs a file
 # of commands, so it is on neither list. A prefix counts only by its plain name, since `./time cat` runs `./time`, and
 # never with `env -S`, which runs a string.
 #
@@ -541,27 +641,240 @@ _tbodies() {   # <shell string> -> prints it without its bodies, or returns 1 an
 # the command a body hangs on, and the line holds no pipe, no substitution kept in a variable, and no body fed to a group
 # or a loop (`{ …; } <<EOF`), which is known only at the end of the group, so that check is made last. An
 # `npm_config_script_shell` anywhere on the line counts the same, since it makes a package script a run of that file.
+#
+# THE STRICT POLICY (TINERT_POLICY=strict, the hook's forbidden-call arm through `--mask-shell`, below). There a body or
+# a quoted argument is hidden from an arm that refuses on words, so it is inert only when no command on the line can
+# run anything it is handed: every command is one of `_tquiet`'s few, by its plain name, its prefixes no more than
+# assignments and shell keywords. No shell, `eval`, `xargs`, `env`, `sudo`, interpreter, `sed` or `awk` (both run text
+# they are given), and no test program, so the tier above never applies. The test policy, the default, is unchanged.
+# Within the few, an option that runs or stores what it is handed is refused by name: `printf -v` (a variable a later
+# `${x@P}` or arithmetic expands into a command), `sort`'s compress program and output file (any long option off its
+# list), `rg`'s `--pre`, `--pre-glob` and `--hostname-bin`, and git's run-a-program and write-a-file options; git's
+# `apply`, `grep`, `fetch`, `push`, `remote` and every subcommand off its list are refused whole (a patch can write a
+# hook; `-O` runs a pager on files; a transport runs programs), and so is gh's `repo`. A word of `printf`, `sort`,
+# `grep`, `egrep`, `fgrep`, `rg`, `wc` or git that bash makes or widens at run time (`$`, a substitution, a glob, a brace,
+# a `~`) is refused too (`_tplain`), quoted or not, so no spelling reaches an option those names miss. And a line that
+# both writes a file and runs git, gh, jq or the box client is refused whole (`_twrite_run`): each reads or is a file it
+# can run (git's config, attributes and hooks, gh's config, jq's `~/.jq` and modules, the client itself).
+# THE INSTALLED CLIENT BY ITS PATH (`_tclient`): `~/.local/bin/ccrc-api` is how a session is told to call the box client,
+# so in both policies that spelling, and `$HOME/.local/bin/` or `${HOME}/.local/bin/` before it, reads as the client's
+# plain name, on a line where `_thome` finds each spelling as bash expands it and no other `HOME` (`HOME=/tmp/x
+# ~/.local/bin/ccrc-api` runs another file, and `~""/.local/bin/ccrc-api` a relative one). So does a reader under `/bin`
+# or `/usr/bin`, which a session cannot write. Any other path is still not the program.
+TINERT_POLICY=test TLINE_HOME=1   # 1 until `_thome` has read the whole line: no path spelling is the client before that
+_tclient() {   # <command word> -> prints the plain name it stands for, or returns 1 when it is a path that names none
+  local w="$1" p
+  case "$w" in
+    \~'/.local/bin/'*|'$HOME/.local/bin/'*|'${HOME}/.local/bin/'*)
+      p="${w##*/}"
+      case "$p" in ccrc-api|overlord-api) [ "$TLINE_HOME" = 0 ] || return 1; printf '%s' "$p"; return 0 ;; esac
+      return 1 ;;
+    /bin/*|/usr/bin/*)
+      p="${w#/usr}"; p="${p#/bin/}"
+      [[ -n "$p" && "$p" != */* ]] || return 1
+      printf '%s' "$p"; return 0 ;;
+  esac
+  printf '%s' "$w"
+}
+TQUIET_ASSIGN='^(LC_[A-Z]+|LANG|TZ|NO_COLOR|COLUMNS)='   # the only assignments the strict policy lets stand
+TSUB=$'\035'   # `_tbodies`' mark for a substitution, in a word `_tsegments` hands on
+# A word that refuses an option by its name must reach that name as bash will (review 5938 F2): one that bash makes at
+# run time (`$'-o'`, `${u}-o`, `"$u"-o`, `$"-o"`, a substitution) or widens (a glob, a brace, a `~`) could become the
+# option. `_tsegments` has taken its quotes off, so a quoted `'*'` reads the same as a glob: refused too, in doubt.
+_tplain() {   # <word>... -> 0 when each reads as written: no `$`, substitution mark, glob, brace or `~` in it
+  local w
+  for w in "$@"; do [[ "$w" != *[\$\*\?\[\{\~]* && "$w" != *"$TSUB"* ]] || return 1; done
+}
+# GIT'S GLOBAL OPTIONS, BY THE ARITY GIT GIVES EACH (review 5948 F1). git takes `--attr-source <tree-ish>` and
+# `--shallow-file <path>` as a separate word, so a reader that skips an option it does not know as valueless takes the
+# value for the subcommand (`git --attr-source commit bisect run sh`). So only the options listed here, whose arity is
+# known, are stepped over; any other `-` word before the subcommand refuses, and so does a newer git's next option.
+# `-p`/`--paginate` are not listed: they start the pager git's config names. Both readers ask this one function.
+_tgit_sub() {   # <word>... (git's words after `git`, quotes off) -> TGIT_I: the index of the subcommand; 1 when unsure
+  local -a g=("$@")
+  local i=0
+  TGIT_I=0
+  while ((i < ${#g[@]})); do
+    case "${g[i]}" in
+      -C|--git-dir|--work-tree|--namespace) ((i + 1 < ${#g[@]})) || return 1; i=$((i + 2)) ;;
+      --git-dir=*|--work-tree=*|--namespace=*|--no-pager|-P|--bare|--no-replace-objects|--literal-pathspecs \
+        |--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--no-advice) i=$((i + 1)) ;;
+      -*) return 1 ;;
+      *) break ;;
+    esac
+  done
+  TGIT_I=$i
+}
+_tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it runs nothing it is handed
+  local p a i=1 sub="" next=0
+  local -a g=("$@")
+  p=$(_tclient "${1:-}") || return 1
+  [[ "$p" != */* && "$p" != *'$'* ]] || return 1
+  # No word past the command word is a value bash makes at run time (a substitution, TSUB here), whose text no reader
+  # here sees: but for the one shape `_texpands` lets through, `"$(cat <<'EOF' … EOF)"` as the whole message of `git
+  # commit` or `git tag`, or the title or body of `gh pr`, `gh issue` or `gh release`, read below.
+  case "$p" in
+    git|gh) ;;
+    *) for a in "${@:2}"; do [[ "$a" != *"$TSUB"* ]] || return 1; done ;;
+  esac
+  case "$p" in
+    # Not `test`, `[` or `[[`: their `-v` and `[[`' number comparisons read a variable's value as arithmetic, where a
+    # subscript runs a substitution (`echo 'a[$(…)]'; [[ 1 -eq _ ]]` runs the masked text through `$_`).
+    # Not `jq` (review 5953 F2): it takes its program, and the modules that program loads, from a file or stdin, so a
+    # body beside it may be read as a program.
+    echo|cat|tee|head|tail|uniq|cut|tr|ls|pwd|cd|mkdir|touch|true|false|: \
+      |date|sleep|ccrc-api|overlord-api) return 0 ;;
+    # A brace or a glob after a pattern can become `-e` or `-f` and turn the pattern into a file grep reads (review 5953
+    # F4), so each word is read as written; `-f -` reads the body as patterns, which only match.
+    grep|egrep|fgrep) _tplain "${@:2}"; return ;;
+    # `--files0-from` (GNU takes any prefix of it, `--f`) reads the names of the files to count from a file or stdin.
+    wc)
+      _tplain "${@:2}" || return 1
+      for a in "${@:2}"; do case "$a" in --f*) return 1 ;; esac; done
+      return 0 ;;
+    printf) _tplain "${@:2}" && [[ "${2:-}" != -v* ]]; return ;;
+    sort)
+      # GNU long options take any unambiguous prefix, so a long option is cleared only from the list; a short cluster
+      # never carries `o` (the output file). `--compress-program` runs a program on what sort spills.
+      _tplain "${@:2}" || return 1
+      for a in "${@:2}"; do
+        case "$a" in
+          --numeric-sort|--reverse|--unique|--key=*|--field-separator=*|--ignore-case|--version-sort|--human-numeric-sort \
+            |--general-numeric-sort|--month-sort|--stable|--zero-terminated|--ignore-leading-blanks|--dictionary-order) ;;
+          --*) return 1 ;;
+          -*o*) return 1 ;;
+        esac
+      done
+      return 0 ;;
+    rg)
+      _tplain "${@:2}" || return 1
+      for a in "$@"; do case "$a" in --pre|--pre=*|--pre-glob*|--hostname*) return 1 ;; esac; done; return 0 ;;
+    git)
+      # Past git's global options to the subcommand (`_tgit_sub`, which refuses `-c`, `--exec-path`, `--config-env` and
+      # every option it does not know), each word plain, the subcommand by its plain name only (an alias runs a shell).
+      _tgit_sub "${g[@]:1}" || return 1
+      i=$((TGIT_I + 1))
+      _tplain "${g[@]:1:i}" || return 1
+      # No subcommand that talks to a remote (its transport runs programs: an upload or receive pack, an ssh command, a
+      # credential helper), and none of the options left that name a program or a file git writes (git takes any
+      # unambiguous prefix of a long option, so each is matched by its shortest one, and a short one also clustered
+      # after other letters: `-iO<pager>`). A message is a value, read only for the shape above. Nor any option that
+      # reads the names of files from stdin or a file (review 5953 F5: `hash-object --stdin-paths` stores the file each
+      # line names, `add` and `commit --pathspec-from-file` stage them, `ls-files -X`/`--exclude-from` read one), so a
+      # body naming a path is never data to these: the subcommands stay listed and the options refuse.
+      sub="${g[i]:-}"
+      case "$sub" in
+        commit|tag|log|show|diff|status|add|rev-parse|rev-list|ls-files|ls-tree|cat-file|hash-object|branch \
+          |merge-base|merge-tree|notes|describe|shortlog|blame|for-each-ref|show-ref|symbolic-ref) ;;
+        *) return 1 ;;
+      esac
+      for ((i = i + 1; i < ${#g[@]}; i++)); do
+        a="${g[i]}"
+        if ((next)); then next=0; [ "$a" = "$TSUB" ] || _tplain "$a" || return 1; continue; fi
+        _tplain "$a" || return 1
+        case "$a" in --up*|--rec*|--exe*|--ext*|--textc*|--ou*|--op*|-O*|-[!-]*O*) return 1 ;; esac
+        case "$a" in --stdin*|--pat*|--exclude-f*|--files0*|-X*|-[!-]*X*) return 1 ;; esac
+        case "$sub" in commit|tag) [[ "$a" == --message || "$a" =~ ^-[asvqnf]*m$ ]] && next=1 ;; esac
+      done
+      return 0 ;;
+    gh)
+      # `repo` is not here: `gh repo clone … -- <git flags>` hands git options this reader does not follow.
+      case "${2:-}" in pr|issue|api|run|release|search|label|workflow|status) ;; *) return 1 ;; esac
+      for ((i = 2; i < ${#g[@]}; i++)); do
+        a="${g[i]}"
+        if ((next)); then next=0; [[ "$a" != *"$TSUB"* || "$a" = "$TSUB" ]] || return 1; continue; fi
+        [[ "$a" != *"$TSUB"* ]] || return 1
+        case "${2}" in pr|issue|release) case "$a" in -t|--title|-b|--body) next=1 ;; esac ;; esac
+      done
+      return 0 ;;
+  esac
+  return 1
+}
+# WHERE BASH READS AN ASSIGNMENT OR A RESERVED WORD (review 5986 F1). `_tstrip` steps over every word shaped like an
+# assignment and over the reserved words, and `_tsegments` has taken the quotes off. Bash reads an assignment only at the
+# head of a command, or after a reserved word, and only with its name unquoted; it reads a reserved word only unquoted and
+# at the head. So `'LANG=./x' <<EOF` runs `./x` in the directory `LANG=.` on the body, and so do `command LANG=./x cat` and
+# `nohup LANG=./x cat`, where the word after `command` or `nohup` is the command word whatever its shape. Given the words
+# `_tstrip` stepped over, each opened by its quoted bit (`_tsegments … q`), `_thead` answers 1 when one of those is in
+# fact the command word, and `_tinert` refuses. `env` reads the assignments after it itself, quoted or not. After an
+# assignment bash reads no reserved word (`LANG=C if cat <<EOF` runs a program named `if`), so one there refuses too
+# (review 5995 F2), and nor after a redirection, whose bit is 2 (review 6010 B1): `2>/dev/null if cat <<EOF` runs a program
+# named `if` too. This reader does not model when bash reads each word, it refuses where it might not be the one bash reads.
+_thead() {   # <bit><word>... -> 0 when bash reads each assignment and reserved word among them as one; 1 otherwise
+  local e w a=1 r=1 env=0
+  for e in "$@"; do
+    w="${e:1}"
+    if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
+      ((env)) && continue
+      [[ "${e:0:1}" == [02] ]] && ((a)) || return 1   # unquoted; a redirection before it leaves it an assignment
+      r=0   # no reserved word after an assignment
+      continue
+    fi
+    case "$w" in
+      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) [ "${e:0:1}" = 0 ] && ((a && r)) || return 1; continue ;;
+    esac
+    a=0   # a prefix that runs the rest (`command`, `nohup`, `env`, …), or one of its options or values
+    case "${w##*/}" in env) env=1 ;; -*) ;; *) env=0 ;; esac
+  done
+}
 _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no command on it can run a body
-  local strict="$2" tier=0 line marked w OP=$'\036' SUB=$'\035' US=$'\037'
-  local -a ws
+  local strict="$2" tier=0 line marked w c k r t OP=$'\036' SUB=$'\035' US=$'\037'
+  local -a ws wb hb
   [[ "${1,,}" != *npm_config_script* ]] || strict=1
   while IFS= read -r line; do
+    IFS="$US" read -r -a ws <<<"$line"
+    t="" wb=()
+    for ((k = 0; k < ${#ws[@]}; k++)); do wb+=("${ws[k]:0:1}"); ws[k]="${ws[k]:1}"; t+="${ws[k]}$US"; done
+    line="$t"
     marked=0
     [[ "$line" != *[$OP$SUB]* ]] || marked=1
     [[ ! "$line" =~ =[^$US]*$SUB ]] || strict=1
+    # The words with their bits, OP dropped. A here-document operator is a redirection too: a word after it takes the 2.
+    hb=() r=0
+    for ((k = 0; k < ${#ws[@]}; k++)); do
+      if [ "${ws[k]}" = "$OP" ]; then r=2; else hb+=("$((wb[k] | r))${ws[k]}"); fi
+    done
     line="${line//$OP$US/}"
     IFS="$US" read -r -a ws <<<"$line"
     if [ ${#ws[@]} -eq 0 ]; then strict=1; continue; fi   # only a mark: `( … ) <<EOF`
     _tstrip "${ws[@]}"
+    [ "$TSU" = 0 ] || return 1   # a prefix option no table names: where its command starts is not known
+    # The words before the command word. When a string runner was rewritten to `sh -c <string>`, TW can hold more words
+    # than the line, and only then, when the count difference is negative, are all of the line's words read instead.
+    k=$((${#hb[@]} - ${#TW[@]})); ((k >= 0)) || k=${#hb[@]}
+    _thead "${hb[@]:0:k}" || return 1
+    # `fi` and `done` close a body only unquoted and the first word of their own command; quoted, escaped (`'fi'`, `\done`),
+    # after any other word (`LANG=C fi`, `command fi`, `nohup done`) or after a redirection (`2>/dev/null fi`, `<<EOF done`),
+    # bash runs a program by that name on it (reviews 5995 F2 and 6010 B1), so refuse. A redirection before the word no
+    # longer hides it: its bit is then 2 or 3, never 0. The other reserved words that can stand as the command word
+    # (`case`, `for`, `[[` and the rest) are refused after a redirection already, by the policies below.
+    case "${TW[0]:-}" in fi|done) ((k == 0)) && [ "${hb[0]:0:1}" = 0 ] || return 1 ;; esac
     if [ ${#TW[@]} -eq 0 ]; then
       for w in "${ws[@]}"; do
-        [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && continue
+        if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+          [ "$TINERT_POLICY" != strict ] || [[ "$w" =~ $TQUIET_ASSIGN ]] || return 1
+          continue
+        fi
         case "$w" in '!'|'{'|'}'|then|do|else|elif|if|while|until) ;; *) return 1 ;; esac
       done
       [ "$marked" = 0 ] || strict=1   # `} <<EOF`
       continue
     fi
-    case "${TW[0]}" in
+    if [ "$TINERT_POLICY" = strict ]; then
+      case "${TW[0]}" in
+        fi|done) [ "$marked" = 0 ] || strict=1 ;;
+        *) _tquiet "${TW[@]}" || return 1 ;;
+      esac
+      # `_tstrip` rewrites a string runner (`eval`, `watch`) to `sh -c`, which `_tquiet` refused above, so the words before
+      # the command are the prefixes here.
+      for w in "${ws[@]:0:${#ws[@]}-${#TW[@]}}"; do
+        [[ "$w" =~ $TQUIET_ASSIGN ]] && continue
+        case "$w" in '!'|'{'|'}'|then|do|else|elif|if|while|until|time|command|builtin|nohup) ;; *) return 1 ;; esac
+      done
+      continue
+    fi
+    c=$(_tclient "${TW[0]}") || c="${TW[0]}"
+    case "$c" in
       fi|done) [ "$marked" = 0 ] || strict=1 ;;
       cat|tee|gh|git|node|python|python3|jq|sed|awk|grep|rg|head|tail|wc|sort|uniq|tr|cut|base64|curl|ccrc-api|overlord-api \
         |echo|printf|read|cd|pwd|ls|mkdir|rmdir|touch|rm|cp|mv|ln|chmod|sleep|date|export|unset|set \
@@ -574,7 +887,7 @@ _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no co
     for w in "${ws[@]:0:${#ws[@]}-${#TW[@]}}"; do
       case "$w" in [A-Za-z_]*=*) ;; */*|-*S*|--s*) return 1 ;; esac
     done
-  done < <(_tsegments "$1")
+  done < <(_tsegments "$1" q)
   [ "$strict$tier" != 11 ]
 }
 # `_tprogram` names what may stand beside a body. `npx`, `bunx`, `pnpx`, `npm exec`, `pnpm dlx`, `yarn <bin>` and `bun <file>`
@@ -601,6 +914,388 @@ _tprogram() {   # <command word> <word>... -> 0 when what runs is a test program
   case "${1:-}" in vitest|jest|tsc|vue-tsc|tsgo|playwright|stryker) return 0 ;; esac
   return 1
 }
+# THE MASK (`--mask-shell`; hook-pattern-false-refusals). The session hook's forbidden-call arm refuses on words anywhere
+# in a Bash command, so a command that only NAMES a guarded verb (a commit message, a grep pattern, a mail body in a
+# heredoc) was refused as if it ran it. When that arm would refuse, the hook asks this reader for the command with its
+# inert regions turned to `_` and asks the same arm again of that: the one matcher, reading less. A region is inert only
+# when nothing on the line can run it, so the mask is all or nothing: `_tbodies` must read the whole line under the
+# strict policy (above: every command one of `_tquiet`'s, no shell, `eval`, `xargs`, prefix runner, interpreter, `sed`
+# or `awk`, no backquote, process substitution or body it cannot follow), and outside its bodies and single quotes no
+# `$` or backquote may stand but the one shape `_texpands` models, or nothing is masked and the arm reads the command
+# as written. When the lexer cannot be sure how bash or the tool will read a word, it refuses: it never guesses toward
+# "inert" (review 5938). Then two kinds of region are masked:
+#   a heredoc body that nothing can expand into a command: a quoted delimiter's, or an unquoted one with no `$(`,
+#     backquote or trailing backslash in it (`_tbodies`' own rule);
+#   a whole quoted word (one `'…'`, or one `"…"` with no `$`, backquote or backslash in it) at a data position of
+#     `_targs_cmd`'s few, each read by the default-deny option lists below (review 5953): any operand of `echo` and
+#     `printf`; the pattern of `grep`, `egrep`, `fgrep` and `rg` (an `-e` or `--regexp` value, else the first operand
+#     when none gave one); the message of `git commit` and `git tag` (`-m`, `--message`, and a cluster ending in `m`);
+#     and the title and body of `gh pr` and `gh issue` `create`, `edit` and `comment`. An option its command's list does
+#     not name refuses the whole mask. jq is not read (its program and modules come from too many places), nor is
+#     `gh release` (its operands are files it uploads).
+#     Never a redirection's target, a file operand, an option's other value or a comment; and none at all on a line
+#     holding `$(`, `$'` or a backquote outside its bodies, whose words this lexer would have to follow. A
+#     backslash-newline is deleted between words, as bash deletes it (review 5960); inside an unquoted word or inside
+#     double quotes it refuses the mask, and inside single quotes it is two characters of the word, as bash keeps them.
+#   A redirection is read as bash reads it or the mask refuses (review 5969): its operator is one of bash's, read whole
+#     (`<`, `>`, `>>`, `<>`, `<&`, `>&`, `&>`, `&>>`, `<<`, `<<<`; `<<-` is `<<` and a word), and the word after it is its
+#     target. Any other run of `<`, `>` and `&` refuses, and so does `>|` (its `|` would start a command here), a digit
+#     run of ten or more before `<` or `>` (bash reads it as a descriptor only while its value fits an int), and a
+#     `{name}` before one (a descriptor variable). So does a word before `(`, which defines a function of that name.
+# The mask keeps the line's length and every newline but one inside a masked quoted argument, and leaves a byte above
+# ASCII as it is, so the hook can check that it only hides (each character the same or `_`, `--mask-shell`'s one
+# promise). Answers on stdout; exit 1, and no output, when nothing can be masked. TMASK_BYTE is the one byte class a
+# masked region turns to `_`: ASCII, under `_tmask`'s LC_ALL=C, control bytes included, so a newline inside a quoted
+# message turns to `_` with the rest (the separators between commands stand outside every quote, and stay).
+TB_ANY=0 TB_MASK="" TMASK_BYTE='[[:print:][:cntrl:]]'
+# `_thome` reads the client's path spellings as bash does (review 5938 F5). A `~` is expanded only unquoted and followed
+# by an unquoted `/`, and `$HOME` only outside single quotes and unescaped: `~""/…`, `~\/…`, `'$HOME/…'`, `\$HOME/…`
+# and `$HO""ME/…` are relative paths, which a session can write. `_tsegments` takes quotes off, so it cannot tell; this
+# reads the line as written. A line passes only when each spelling is one of the three, whole, as written: no quote or
+# backslash next to a `~`, none before a `$`, no `HOME` besides, and no `.local/bin/` left once they are taken out.
+_thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is one bash expands; 1 otherwise
+  local s="$1" r
+  TLINE_HOME=1
+  [[ "$s" != *[\'\"\\]'~'* && "$s" != *'~'[\'\"\\]* && "$s" != *[\'\\]'$'* ]] || return 0
+  r="${s//'~/.local/bin/'/}"; r="${r//'$HOME/.local/bin/'/}"; r="${r//'${HOME}/.local/bin/'/}"
+  [[ "$r" != *HOME* ]] || return 0
+  r="${r//[\'\"\\]/}"
+  [[ "$r" != *'.local/bin/'* ]] || return 0
+  TLINE_HOME=0
+}
+# THE ARGUMENT MASK CLEARS AN OPTION ONLY FROM A LIST (review 5953). Rounds 1 to 3 each found an option the reader did
+# not model and took as harmless (an unknown option skipped as valueless, a cluster's value read from its last letter,
+# a file-reading option it never named), and so hid a file the tool reads. So for each command whose words it hides,
+# it clears only the options listed here, each with the arity that tool gives it:
+#   0  takes no value;
+#   1  takes the next word as its value, or `--name=value`; the value is never hidden;
+#   p  takes the next word as a pattern or a message, hidden when that word is one quoted literal.
+# An arity holds only if every program the name can reach gives the option that arity (review 5960 F3): a session's
+# `grep` is a shell function that hands most calls to a bundled ugrep and the rest to GNU grep, and a Mac box's is BSD
+# grep. So no option whose value is optional or glued only, or whose arity differs between them, is listed: not
+# `--group-separator` (ugrep takes `[=SEP]`), `-Z` (ugrep's `-Z[best]`), `--max-count` (ugrep takes `=MAX` only), `-C` or
+# `--context` (BSD's `-C[num]`), nor `--color`. Measured for each entry against GNU grep 3.12, ugrep 7.8.4 as the
+# function runs it, and ripgrep 14.1.1 (the bundled `rg`), by which of three files the tool opens; BSD grep from its
+# manual; git commit and tag against git 2.53's `-h`, and gh's flags against gh 2.106's help (the task note has the
+# method). The suite checks these lists equal to a committed snapshot of those measurements
+# (`server/test/fixtures/hook-inert/arities.txt`, one line per option, with the options that must never be listed) and
+# builds its arity family's expected lines from the snapshot, not from this file (review 5969 F3 to F5).
+# A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
+# whose value is the next word. Every word the reader cannot place refuses the mask: an option its command's list does
+# not name; a cluster whose value letter is not its last (its value is glued, `-A3`, `-vf<file>`); a `--name=value` of
+# a valueless option; an option word holding a quote or a backslash (`'-e'`, `-'e'`, `\-e`); and any unquoted word
+# holding `$`, a backquote, a brace, a glob character or a `~`, which bash makes or widens into words never seen here.
+# A refusal is for the whole line, whenever the command holds a quoted literal it could have hidden: a command with
+# none hides nothing, so it needs no reading. No option that reads or lists files is listed (grep's `-f`, `--file`,
+# `--exclude-from`; rg's `-f`, `--file`, `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`,
+# `--template`, `--pathspec-from-file`; gh's `-F`, `--body-file`, `-T`, `--template`), nor one that runs a program
+# (gh's `-e`, `--editor`; rg's `-z`, `--search-zip`, which runs the decompressors found on PATH: review 5960 F6). GNU
+# tools and git take any unambiguous prefix of a long option; only whole names are listed, so a prefix refuses. jq is not read at all: its program, its modules and its files come from too many places
+# (review 5953 F1, F2), so a jq line keeps main's verdict. Nor are `gh release` (its operands are files it uploads)
+# and gh's other subcommands, whose words stay as written.
+TA_ECHO=' -n:0 -e:0 -E:0 '
+TA_PRINTF=' '
+TA_GREP=' -E:0 -F:0 -G:0 -P:0 -i:0 -y:0 -v:0 -w:0 -x:0 -c:0 -L:0 -l:0 -o:0 -q:0 -s:0 -b:0 -H:0 -h:0 -n:0 -T:0'
+TA_GREP+=' -z:0 -r:0 -R:0 -a:0 -I:0 -U:0 -e:p -A:1 -B:1 -m:1 -d:1 -D:1 --regexp:p --extended-regexp:0'
+TA_GREP+=' --fixed-strings:0 --basic-regexp:0 --perl-regexp:0 --ignore-case:0 --no-ignore-case:0 --invert-match:0'
+TA_GREP+=' --word-regexp:0 --line-regexp:0 --count:0 --files-without-match:0 --files-with-matches:0 --only-matching:0'
+TA_GREP+=' --quiet:0 --silent:0 --no-messages:0 --byte-offset:0 --with-filename:0 --no-filename:0 --line-number:0'
+TA_GREP+=' --line-buffered:0 --initial-tab:0 --null:0 --null-data:0 --text:0 --recursive:0 --dereference-recursive:0'
+TA_GREP+=' --no-group-separator:0 --after-context:1 --before-context:1 --directories:1'
+TA_GREP+=' --devices:1 --binary-files:1 --include:1 --exclude:1 --exclude-dir:1 --label:1 '
+TA_RG=' -i:0 -s:0 -S:0 -F:0 -x:0 -w:0 -v:0 -c:0 -l:0 -n:0 -N:0 -o:0 -q:0 -u:0 -U:0 -H:0 -I:0 -L:0 -a:0 -p:0'
+TA_RG+=' -b:0 -e:p -A:1 -B:1 -C:1 -m:1 -M:1 -g:1 -t:1 -T:1 -j:1 -r:1 -E:1 -d:1 --regexp:p --ignore-case:0'
+TA_RG+=' --case-sensitive:0 --smart-case:0 --fixed-strings:0 --line-regexp:0 --word-regexp:0 --invert-match:0'
+TA_RG+=' --count:0 --count-matches:0 --files-with-matches:0 --files-without-match:0 --line-number:0'
+TA_RG+=' --no-line-number:0 --only-matching:0 --quiet:0 --hidden:0 --no-ignore:0 --no-ignore-vcs:0 --no-heading:0'
+TA_RG+=' --heading:0 --with-filename:0 --no-filename:0 --follow:0 --multiline:0 --multiline-dotall:0 --text:0'
+TA_RG+=' --null:0 --trim:0 --column:0 --no-column:0 --json:0 --vimgrep:0 --stats:0 --pretty:0 --byte-offset:0'
+TA_RG+=' --no-messages:0 --crlf:0 --null-data:0 --passthru:0 --after-context:1 --before-context:1 --context:1'
+TA_RG+=' --max-count:1 --max-columns:1 --max-depth:1 --glob:1 --iglob:1 --type:1 --type-not:1 --threads:1'
+TA_RG+=' --replace:1 --encoding:1 --sort:1 --sortr:1 --color:1 --colors:1 --max-filesize:1 '
+TA_COMMIT=' -a:0 -q:0 -v:0 -n:0 -s:0 -e:0 -o:0 -i:0 -z:0 -m:p -C:1 -c:1 --message:p --all:0 --quiet:0 --verbose:0'
+TA_COMMIT+=' --no-verify:0 --verify:0 --amend:0 --allow-empty:0 --allow-empty-message:0 --signoff:0 --no-signoff:0'
+TA_COMMIT+=' --no-edit:0 --edit:0 --dry-run:0 --short:0 --branch:0 --porcelain:0 --long:0 --null:0 --reset-author:0'
+TA_COMMIT+=' --only:0 --include:0 --no-gpg-sign:0 --no-post-rewrite:0 --status:0 --no-status:0 --author:1 --date:1'
+TA_COMMIT+=' --reuse-message:1 --reedit-message:1 --fixup:1 --squash:1 --trailer:1 --cleanup:1 '
+TA_TAG=' -a:0 -s:0 -f:0 -e:0 -m:p -u:1 --message:p --annotate:0 --sign:0 --no-sign:0 --force:0 --edit:0 --no-edit:0'
+TA_TAG+=' --local-user:1 --cleanup:1 '
+# One list for `gh pr` and `gh issue`'s create, edit and comment: no letter has two arities among the six.
+TA_GH=' -d:0 -f:0 -w:0 -t:p -b:p -B:1 -H:1 -l:1 -a:1 -r:1 -m:1 -p:1 -R:1 --title:p --body:p --draft:0 --fill:0'
+TA_GH+=' --fill-first:0 --fill-verbose:0 --web:0 --dry-run:0 --no-maintainer-edit:0 --edit-last:0 --base:1 --head:1'
+TA_GH+=' --label:1 --assignee:1 --reviewer:1 --milestone:1 --project:1 --repo:1 --add-label:1 --remove-label:1'
+TA_GH+=' --add-reviewer:1 --remove-reviewer:1 --add-assignee:1 --remove-assignee:1 --add-project:1 --remove-project:1 '
+_topt() {   # <list> <option> -> TOPT: the arity the list gives the option; 1 when the list does not name it
+  [[ "$1" == *" $2:"* ]] || return 1
+  TOPT="${1#*" $2:"}"; TOPT="${TOPT%% *}"
+}
+_targs_none() {   # <index> -> 0 when no word of the command from that index is one quoted literal: none could be hidden
+  local k
+  for ((k = $1; k < ${#TA_W[@]}; k++)); do [ "${TA_K[k]}" != q ] || return 1; done
+}
+_targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M: the words to mask; 1 refuses the mask
+  local i=0 n=${#TA_W[@]} p w d k s t c perm=1 dd=0 gotp=0 g1="" g2="" a=1 r=1
+  local -a ops=() gw=() gi=()
+  TA_M=()
+  # The words here keep their quotes, so `'LANG=x'` and `\{` are command words, as bash reads them; and an assignment or
+  # a reserved word is one only at the head, or after a reserved word: after `command`, `builtin` or `nohup` the next
+  # word is the command word whatever its shape (review 5986 F1, as `_thead` reads it for a body), and after an
+  # assignment no reserved word is one (`LANG=C ! echo 'x'` runs a program named `!`; review 5995 F2).
+  while ((i < n)); do
+    [ "${TA_K[i]}" = w ] || break
+    w="${TA_W[i]}"
+    case "$w" in
+      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) ((a && r)) || break; i=$((i + 1)); continue ;;
+      command|builtin|nohup) a=0; i=$((i + 1)); continue ;;
+    esac
+    ((a)) && [[ "$w" =~ $TQUIET_ASSIGN ]] && { r=0; i=$((i + 1)); continue; }
+    break
+  done
+  ((i < n)) && [ "${TA_K[i]}" = w ] || return 0
+  p=$(_tclient "${TA_W[i]}") || return 0
+  s=$i
+  i=$((i + 1))
+  case "$p" in
+    echo) t=$TA_ECHO perm=0 ;;   # echo and printf read options only before their first operand
+    printf) t=$TA_PRINTF perm=0 ;;
+    grep|egrep|fgrep) t=$TA_GREP ;;
+    rg) t=$TA_RG ;;
+    git|gh) ;;
+    *) return 0 ;;
+  esac
+  for ((k = s; k < n; k++)); do
+    [ "${TA_K[k]}" != w ] || [[ "${TA_W[k]}" != *[\$\`\{\*\?\[\~]* ]] || { _targs_none "$s"; return; }
+  done
+  # git's subcommand and gh's, from the words bash hands on: a redirection, `</dev/null` or a `2>` number, is none
+  # (review 5953 F10), and `_tgit_sub` steps over git's global options as git does.
+  if [ "$p" = git ]; then
+    for ((k = i; k < n; k++)); do [ "${TA_K[k]}" = r ] || { gw+=("${TA_W[k]//[\'\"\\]/}"); gi+=("$k"); }; done
+    _tgit_sub "${gw[@]}" || { _targs_none "$s"; return; }
+    ((TGIT_I < ${#gi[@]})) || return 0
+    i=${gi[TGIT_I]}
+    case "${TA_W[i]}" in commit) t=$TA_COMMIT ;; tag) t=$TA_TAG ;; *) return 0 ;; esac
+    i=$((i + 1))
+  elif [ "$p" = gh ]; then
+    for ((; i < n; i++)); do
+      [ "${TA_K[i]}" != r ] || continue
+      if [ -z "$g1" ]; then g1="${TA_W[i]}"; else g2="${TA_W[i]}"; break; fi
+    done
+    case "$g1 $g2" in 'pr create'|'pr edit'|'pr comment'|'issue create'|'issue edit'|'issue comment') t=$TA_GH ;; *) return 0 ;; esac
+    i=$((i + 1))
+  fi
+  for ((; i < n; i++)); do
+    [ "${TA_K[i]}" != r ] || continue
+    w="${TA_W[i]}"; d="${w//[\'\"\\]/}"
+    if ((dd)) || [[ "$d" != -?* ]]; then ops+=("$i"); ((perm)) || dd=1; continue; fi
+    [ "${TA_K[i]}" = w ] && [ "$w" = "$d" ] || { _targs_none "$s"; return; }
+    if ((perm)) && [ "$w" = -- ]; then dd=1; continue; fi
+    if [[ "$w" == --* ]]; then
+      _topt "$t" "${w%%=*}" || { _targs_none "$s"; return; }
+      if [[ "$w" == *=* ]]; then
+        [ "$TOPT" != 0 ] || { _targs_none "$s"; return; }
+        [ "$TOPT" != p ] || gotp=1
+        continue
+      fi
+    else
+      for ((c = 1; c < ${#w}; c++)); do
+        _topt "$t" "-${w:c:1}" && { [ "$TOPT" = 0 ] || ((c == ${#w} - 1)); } || { _targs_none "$s"; return; }
+      done
+    fi
+    [ "$TOPT" != 0 ] || continue
+    for ((i = i + 1; i < n; i++)); do [ "${TA_K[i]}" = r ] || break; done   # the value: the next word bash hands on
+    ((i < n)) || break
+    [ "$TOPT" = p ] || continue
+    gotp=1
+    [ "${TA_K[i]}" != q ] || TA_M+=("$i")
+  done
+  # echo's and printf's operands are printed; grep's and rg's first is the pattern, unless `-e` or `--regexp` gave one.
+  case "$p" in
+    echo|printf) for k in "${ops[@]}"; do [ "${TA_K[k]}" != q ] || TA_M+=("$k"); done ;;
+    grep|egrep|fgrep|rg) ((gotp || ${#ops[@]} == 0)) || [ "${TA_K[ops[0]]}" != q ] || TA_M+=("${ops[0]}") ;;
+  esac
+  return 0
+}
+_tfndef() {   # <line, its bodies masked> -> 0 when a word stands before an unquoted `(` in one of its commands
+  # A word before `(` names a function (`echo() { … }`, `grep () ( … )`): bash then runs it for that name on the rest of
+  # the line, and a mask of its operands would mask what the body does with them (review 5969 hunt). Read before
+  # `_targs` gives up on a line holding `$(`, `$'` or a backquote, so the refusal holds there too (review 5980 F6).
+  # It follows quotes, `$'…'`, backslashes, comments and the commands inside `$( )` and backquotes, at any depth inside
+  # double quotes; `$(` and a `(` with no word before it (a subshell, `((`) open no function. In doubt (a quote left
+  # open), it answers that one stands, and `_targs` refuses the mask.
+  local m="$1" n=${#1} i=0 j c st="" have=0
+  while ((i < n)); do
+    c="${m:i:1}"
+    if [ "${st: -1}" = d ]; then
+      case "$c" in
+        '\') i=$((i + 1)) ;;
+        '"') st="${st%?}"; have=1 ;;
+        '`') st+=b; have=0 ;;
+        '$') if [ "${m:i+1:1}" = '(' ]; then st+=c; have=0; i=$((i + 1)); fi ;;
+      esac
+      i=$((i + 1)); continue
+    fi
+    case "$c" in
+      "'") j=$((i + 1)); while ((j < n)) && [ "${m:j:1}" != "'" ]; do j=$((j + 1)); done
+           ((j < n)) || return 0
+           have=1; i=$j ;;
+      '"') st+=d; have=1 ;;
+      '\') [ "${m:i+1:1}" = $'\n' ] || have=1; i=$((i + 1)) ;;
+      '$') case "${m:i+1:1}" in
+             '(') st+=c; have=0; i=$((i + 1)) ;;
+             "'") j=$((i + 2))
+                  while ((j < n)) && [ "${m:j:1}" != "'" ]; do [ "${m:j:1}" != '\' ] || j=$((j + 1)); j=$((j + 1)); done
+                  ((j < n)) || return 0
+                  have=1; i=$j ;;
+             *) have=1 ;;
+           esac ;;
+      '`') if [ "${st: -1}" = b ]; then st="${st%?}"; have=1; else st+=b; have=0; fi ;;
+      '(') ((have == 0)) || return 0 ;;
+      ')') if [ "${st: -1}" = c ]; then st="${st%?}"; have=1; else have=0; fi ;;
+      '&') [ "${m:i+1:1}" = '>' ] || have=0 ;;
+      ';'|'|'|$'\n') have=0 ;;
+      '#') if ((i == 0)) || [[ "${m:i-1:1}" == [[:blank:]\;\&\|\(\)] || "${m:i-1:1}" == $'\n' ]]; then
+             while ((i + 1 < n)) && [ "${m:i+1:1}" != $'\n' ]; do i=$((i + 1)); done
+           else have=1; fi ;;
+      [[:blank:]]|'<'|'>') ;;
+      *) have=1 ;;
+    esac
+    i=$((i + 1))
+  done
+  return 1
+}
+_targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (`_targs_cmd`) made `_` too
+  local m="$TB_MASK" n=${#TB_MASK} i=0 j c st redir=0 other sq dq lit k
+  local -a TA_W=() TA_S=() TA_K=() TA_M=() cut=()
+  ! _tfndef "$m" || return 1
+  case "$m" in *'$('*|*"\$'"*|*'`'*) return 0 ;; esac
+  while ((i <= n)); do
+    c="${m:i:1}"
+    if ((i == n)) || [[ "$c" == [\;\|\(\)$'\n'] ]] || { [ "$c" = '&' ] && [ "${m:i+1:1}" != '>' ]; }; then
+      _targs_cmd || return 1
+      for k in "${TA_M[@]}"; do cut+=("${TA_S[k]}:${#TA_W[k]}"); done
+      TA_W=() TA_S=() TA_K=() redir=0
+      i=$((i + 1)); continue
+    fi
+    if [[ "$c" == [[:blank:]] ]]; then i=$((i + 1)); continue; fi
+    # A backslash-newline is deleted by bash before it reads words (review 5960 F1): where a word would start it is
+    # nothing, so the word after it is read whole (`\<NL>-e` is the option `-e`). Inside a word it joins two halves this
+    # lexer would have to read as one, and it refuses (`_tbodies` has already given up on that line).
+    if [ "$c" = '\' ] && [ "${m:i+1:1}" = $'\n' ]; then i=$((i + 2)); continue; fi
+    # A redirection operator is one of bash's, read whole, and the word after it is its target (review 5969 F1 and the
+    # root hunt). Any other run of these characters refuses, and so does `>|`: its `|` would start a command here, where
+    # bash reads the next word as the target (`grep foo >| echo '<path>'` reads the path).
+    if [[ "$c" == [\<\>\&] ]]; then
+      j=$i; while [[ "${m:i:1}" == [\<\>\&] ]]; do i=$((i + 1)); done
+      case "${m:j:i-j}" in '<'|'>'|'>>'|'<>'|'<&'|'>&'|'&>'|'&>>'|'<<'|'<<<') ;; *) return 1 ;; esac
+      [ "${m:i:1}" != '|' ] || return 1
+      redir=1; continue
+    fi
+    if [ "$c" = '#' ]; then
+      while ((i < n)) && [ "${m:i:1}" != $'\n' ]; do i=$((i + 1)); done
+      continue
+    fi
+    st=$i other=0 sq=0 dq=0 lit=1
+    while ((i < n)); do
+      c="${m:i:1}"
+      case "$c" in
+        "'") j=$((i + 1)); while ((j < n)) && [ "${m:j:1}" != "'" ]; do j=$((j + 1)); done
+             ((j < n)) || return 1
+             sq=$((sq + 1)); i=$((j + 1)) ;;
+        '"') j=$((i + 1))
+             while ((j < n)) && [ "${m:j:1}" != '"' ]; do
+               case "${m:j:1}" in
+                 '\') [ "${m:j+1:1}" != $'\n' ] || return 1; lit=0; j=$((j + 2)) ;;
+                 '$'|'`') lit=0; j=$((j + 1)) ;;
+                 *) j=$((j + 1)) ;;
+               esac
+             done
+             ((j < n)) || return 1
+             dq=$((dq + 1)); i=$((j + 1)) ;;
+        '\') [ "${m:i+1:1}" != $'\n' ] || return 1; other=1; i=$((i + 2)) ;;
+        [[:blank:]]|';'|'&'|'|'|'('|')'|'<'|'>'|$'\n') break ;;
+        *) other=1; i=$((i + 1)) ;;
+      esac
+    done
+    TA_W+=("${m:st:i-st}"); TA_S+=("$st")
+    if [ "$redir" = 1 ]; then TA_K+=(r); redir=0
+    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" =~ ^[0-9]+$ ]]; then
+      # `2>`: the descriptor, no word. Bash reads a digit run so only while its value fits an int (`2147483648>` is a
+      # word, the pattern of `grep -v 2147483648</dev/null '<path>'`), so a run of ten or more refuses (review 5969 F2).
+      ((i - st < 10)) || return 1
+      TA_K+=(r)
+    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" == '{'*'}' ]]; then return 1   # `{fd}>`: a descriptor variable
+    elif [ "$other" = 0 ] && [ $((sq + dq)) = 1 ] && { [ "$sq" = 1 ] || [ "$lit" = 1 ]; }; then TA_K+=(q)
+    else TA_K+=(w); fi
+  done
+  for k in "${cut[@]}"; do
+    st="${k%%:*}" j="${k#*:}"
+    c="${m:st:j}"
+    m="${m:0:st}${c//$TMASK_BYTE/_}${m:st+j}"
+  done
+  TB_MASK="$m"
+}
+_twrite_run() {   # <line, its bodies masked> -> 0 when it may write a file and also runs git, gh, jq or the box client
+  # git and gh read files that name programs they run (git's config and attributes, its hooks; gh's config), so a body
+  # written to one of them on the same line is run by that line. The box client is a file too, run by its path: a write
+  # over it and its run on one line run the body (review 5938 F4). jq loads `~/.jq` and any module or program file a
+  # body was written to (review 5953 F2). Read on the text, in doubt toward "writes": every `>`
+  # is a write but a duplication and `/dev/null`, `tee` and `uniq` always are, and any of the three anywhere counts.
+  # The text is read with its quotes and backslashes off, as the policy reads a word: `g''it`, `"gh"` and `t\ee` are
+  # the programs they spell.
+  local m="${1//[\'\"\\]/}" w='(^|[^[:alnum:]_.-])' e='([^[:alnum:]_.-]|$)'
+  [[ "$m" =~ ${w}(git|gh|jq|ccrc-api|overlord-api)${e} ]] || return 1
+  m="${m//>>\/dev\/null/}"; m="${m//>\/dev\/null/}"; m="${m//> \/dev\/null/}"; m="${m//>&[0-9]/}"
+  [[ "$m" == *'>'* || "$m" =~ ${w}(tee|uniq)${e} ]]
+}
+# A WORD BASH EXPANDS AT RUN TIME IS NO WORD THIS READER CAN JUDGE (review 5938 F1). `${_@P}` re-reads the last argument
+# as a prompt, so a masked `'\044(…)'` before it becomes a command substitution; `$'-o'` becomes an option no refusal by
+# name sees. So outside a body (masked by then) and a single quote, a `$` or a backquote refuses the whole mask, but for
+# one shape modelled here and pinned by rows: a double-quoted `"$(cat <<'EOF'` that ends its line, its body, then `EOF`
+# and a line that opens `)"`, which hands its body to the command word for word. A `#` that opens a comment ends the
+# reading of its line, so a quote in a comment opens nothing.
+_texpands() {   # <line, its bodies masked> -> 0 when bash would expand some word of it at run time; 1 when none
+  local m="$1" n=${#1} i=0 c q="" d p re pc
+  re='^\$\(cat <<'"'"'([A-Za-z][A-Za-z0-9_]*)'"'"$'\n'
+  while ((i < n)); do
+    c="${m:i:1}"
+    if [ "$q" = "'" ]; then [ "$c" != "'" ] || q=""; i=$((i + 1)); continue; fi
+    case "$c" in
+      '\') i=$((i + 2)); continue ;;
+      '`') return 0 ;;
+      '"') if [ "$q" = '"' ]; then q=""; else q='"'; fi ;;
+      "'") [ "$q" = '"' ] || q="'" ;;
+      '#') pc=' '; ((i == 0)) || pc="${m:i-1:1}"   # a word starts after bash's own separators or an operator only:
+           # a space, a tab or a newline (never a carriage return, a vertical tab or a form feed, which stay in the word)
+           if [ -z "$q" ] && [[ $' \t\n;&|()<>' == *"$pc"* ]]; then
+             while ((i < n)) && [ "${m:i:1}" != $'\n' ]; do i=$((i + 1)); done
+             continue
+           fi ;;
+      '$')
+        [ "$q" = '"' ] && [[ "${m:i}" =~ $re ]] || return 0
+        d="${BASH_REMATCH[1]}"; i=$((i + ${#BASH_REMATCH[0]}))
+        # The body ends at its FIRST line that is the delimiter, as bash ends it, and that line must close the
+        # substitution and the quote: a command after it inside `$(…)` is never stepped over.
+        p=$'\n'"${m:i}"
+        p="${p%%$'\n'"$d"$'\n'*}"
+        [[ "${m:i+${#p}-1}" == $'\n'"$d"$'\n)"'* ]] || return 0
+        i=$((i + ${#p} + ${#d} + 3)); q=""; continue ;;
+    esac
+    i=$((i + 1))
+  done
+  return 1
+}
+_tmask() {   # <line> -> TB_MASK, or returns 1 when nothing on it can be masked
+  local LC_ALL=C s="$1"
+  TB_MASK=""
+  _thome "$s"
+  TINERT_POLICY=strict TB_ANY=1
+  _tbodies "$s" >/dev/null || return 1
+  [ "${#TB_MASK}" = "${#s}" ] || return 1
+  ! _texpands "$TB_MASK" || return 1
+  ! _twrite_run "$TB_MASK" || return 1
+  _targs || return 1
+  [ "${#TB_MASK}" = "${#s}" ] && [ "$TB_MASK" != "$s" ]
+}
 _tcmd_heavy() {   # <wide> <how: argv, shell or hook> <command> [<arg>...] -> 0 heavy
   # argv: the wrapper's own command, read whole. shell: one simple command of a shell string, read only when its command
   # word is a test program. hook: as shell, and a `ccrc test` command is skipped, as already contained.
@@ -615,6 +1310,12 @@ _tcmd_heavy() {   # <wide> <how: argv, shell or hook> <command> [<arg>...] -> 0 
       if [ "$p" != ccrc-test ]; then [ "${a[1]:-}" = test ] || return 1; a=("${a[@]:2}"); else a=("${a[@]:1}"); fi
       while [ ${#a[@]} -gt 0 ]; do case "${a[0]}" in --) a=("${a[@]:1}"); break ;; -*) a=("${a[@]:1}") ;; *) break ;; esac; done
       _tstrip "${a[@]}"
+      # A prefix option no table names (TSU): its command may be a systemd-run, so a line that names one is WRAPPED;
+      # else it is contained, and the wrapper's own reading is heavy.
+      if [ "$TSU" = 1 ]; then
+        if [ "$TSR" = 1 ] || [ "$TLINE_SR" = 1 ]; then TWRAPPED=1; return 0; fi
+        [ "$how" != hook ]; return
+      fi
       # `ccrc test -- systemd-run … <test>`: the inner systemd-run moves the run out of the slice the wrapper put it in,
       # so its command gets the same WRAPPED check as a bare line's (below), at a wide line of 0.
       if [ "$TSR" = 1 ] || { [ "$TLINE_SR" = 1 ] && [[ "${TW[0]:-}" == '$'* ]]; }; then
@@ -667,6 +1368,10 @@ _tshell_heavy() {   # <wide> <how: shell or hook> <shell string> -> 0 when a sim
     IFS=$'\037' read -r -a ws <<<"$line"
     [ ${#ws[@]} -gt 0 ] || continue
     _tstrip "${ws[@]}"; sr=$TSR
+    if [ "$TSU" = 1 ]; then   # a prefix option no table names: the command is not known, so the line reads heavy
+      if [ "$sr" = 1 ] || [ "$TLINE_SR" = 1 ]; then TWRAPPED=1; return 0; fi
+      hit=0; continue
+    fi
     [ ${#TW[@]} -gt 0 ] || continue
     [ "$sr" = 1 ] || [ "$TLINE_SR" != 1 ] || [[ "${TW[0]}" != '$'* ]] || sr=1
     if [ "$sr" = 1 ]; then
@@ -682,6 +1387,7 @@ _heavy() {   # <wide> <command> [<arg>...] -> 0 heavy, 1 light
   local wide="$1"
   shift
   _tstrip "$@"
+  [ "$TSU" = 0 ] || return 0   # a prefix option no table names: heavy
   _tcmd_heavy "$wide" argv "${TW[@]}"
 }
 
@@ -962,9 +1668,10 @@ while [ $# -gt 0 ]; do
     --light) force=light; shift ;;
     --classify) mode=classify; shift ;;
     --classify-shell) mode=classify-shell; shift ;;
+    --mask-shell) mode=mask-shell; shift ;;
     --status) mode=status; shift ;;
     --testbox-knobs) mode=testbox-knobs; shift ;;
-    -h|--help) sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; break ;;
     -*) _tusage "unknown argument: $1" ;;
     *) break ;;
@@ -978,11 +1685,18 @@ if [ "$mode" = testbox-knobs ]; then
   . "$TEST_HERE/testbox-knobs" || { echo "$PROG: cannot load $TEST_HERE/testbox-knobs, so no test box setting can be read" >&2; exit 1; }
   _testbox_knobs "$1"; exit $?
 fi
+# `--mask-shell '<line>'` (THE MASK, above): reads no setting, so it answers before they are loaded.
+if [ "$mode" = mask-shell ]; then
+  [ $# -eq 1 ] || _tusage "--mask-shell takes one command line, as one argument"
+  _tmask "$1" || exit 1
+  printf '%s' "$TB_MASK"; exit 0
+fi
 _tload
 if [ "$mode" = status ]; then [ $# -eq 0 ] || _tusage "--status takes no command"; _tstatus; exit $?; fi
 if [ "$mode" = classify-shell ]; then
   [ $# -eq 1 ] || _tusage "--classify-shell takes one command line, as one argument"
   [[ "$1" != *systemd-run* ]] || TLINE_SR=1
+  _thome "$1"
   if ! _tshell_heavy "${TK[CCRC_TEST_WIDE_FILES]}" hook "$1"; then echo light
   elif [ "$TWRAPPED" = 1 ]; then echo wrapped
   else echo heavy; fi

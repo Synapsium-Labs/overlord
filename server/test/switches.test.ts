@@ -27,6 +27,7 @@ import {
 } from '../../shared/switches.js';
 import { PLAIN_AUTO_MEMORY_DEFAULT } from '../../shared/plainAutoMemory.js';
 import { ADVISOR_DEFAULT } from '../../shared/coordinatorAdvisor.js';
+import { CLAUDE_ROLL_TARGETS_DEFAULT } from '../../shared/claudeVersion.js';
 import { STALL_MARKERS, stallArmingOf } from '../src/coord/stall.js';
 
 /** Today's marker values, typed once here as the table the switchboard must equal. `asks-disabled` is `watch.ts`'s
@@ -282,6 +283,13 @@ describe('the switchboard: SWITCHES rows and readSwitches (D-5855)', () => {
     const keys = Object.keys(SWITCHES);
     expect(keys.indexOf('dispatch-abandon-choice')).toBe(keys.indexOf('roll-idle-targets') + 1);
     expect(keys.at(-1)).toBe(TESTBOX_REMOTE_LIVE_MARKER);
+  });
+
+  it('settings S3 Task 0: the roll idle row\'s default is the default in force, CLAUDE_ROLL_TARGETS_DEFAULT (D-8276)', () => {
+    // The migration still seeds `coordinators`; `rollTargetsOf` reads a seeded row (never an operator's write) as the
+    // default, so the row's `default` is `all`, and a settings paste of `null` resolves to it.
+    expect(SWITCHES['roll-idle-targets'].default).toBe(CLAUDE_ROLL_TARGETS_DEFAULT);
+    expect(CLAUDE_ROLL_TARGETS_DEFAULT).toBe('all');
   });
 
   it('the coordinator advisor (D-8967) is Session Conversation\'s settings row, seeded off, written by its route and read by the store alone', () => {

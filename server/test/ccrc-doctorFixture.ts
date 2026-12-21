@@ -41,7 +41,7 @@ import { writeFileSync, readFileSync, mkdirSync, symlinkSync, rmSync, chmodSync,
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './tmpHelpers.js';
-import { scaled } from './timeScale.js';
+import { scaled, platformDeadline, SUITE_CASE_MS } from './timeScale.js';
 import type { ExecKind } from '../../shared/roster.js';
 import { ghContainedEnv, ghPoisonAt, seedAccountsSh } from './ccdWsHelpers.js';
 import { DOCTOR_GH_PROBE, takeExpectedPoison } from './containedTools.js';
@@ -1182,12 +1182,50 @@ export const DOCTOR_DEADLINE_BIN: string | null = (() => {
   return null;
 })();
 
+// ── The bound of a case that runs the doctor several times (effortless install follow-up budget-1, D-9624) ──────────
+// The install family's pattern (`itInstalls`, ccrc-installFixture.ts, #3408) for the doctor: a case that runs `ccrc doctor`
+// states how many runs it makes, takes its bound from that count, and ends by measuring the count, so a case that gains a
+// run cannot keep its old bound silently. A second wrapper beside the install one, legitimately different: its unit is a
+// doctor run (about 3 s), not an install (8 to 24 s), and it counts this fixture's runner, which the install fixture does
+// not import (and this fixture does not import that one, which loads node-pty for its 57 readers). Both take the same
+// floor, `SUITE_CASE_MS` (timeScale.ts). Only the `doctor` verb counts.
+/** The slowest measured case that runs the doctor several times, as [runs, ms]: the land-probe-unreadable case of
+ *  `ccrc-doctor-core-state.test.ts`, eight runs, 22,541 ms on the test box at `bc0656029a` (review run 5870), where it
+ *  timed out at the 20 s default; CI's PR run 49075925774 (server 5/12) failed it at 20,321 ms, and the green merge-queue run
+ *  49075601010 ran it in 18,158 ms. The pin in that file holds the eight-run bound at twice the figure. */
+export const DOCTOR_SLOWEST_MS = [8, 22_541] as const;
+/** One doctor run's term, in ms: at least twice the slowest per-run cost measured (22,541 / 8 = 2.8 s), rounded up. */
+export const DOCTOR_RUN_MS = 6_000;
+/** A case's own work beside its doctor runs (its fixture homes), and the margin, in ms. */
+export const DOCTOR_CASE_BASE_MS = 10_000;
+/** The bound of a case that runs `ccrc doctor` `runs` times: scaled and Darwin-adjusted (`platformDeadline`), and never
+ *  below the suite's own default for the platform. */
+export const doctorBudgetMs = (runs: number): number =>
+  Math.max(platformDeadline(DOCTOR_CASE_BASE_MS + runs * DOCTOR_RUN_MS), SUITE_CASE_MS);
+/** Every `ccrc doctor` this fixture's runners have spawned in this process; `itDoctors` reads it before and after a case. */
+let doctorRuns = 0;
+/** The one writer of that count: `runDoctor` and `runDoctorBounded` call it with the argv they are about to spawn. */
+export const countDoctorRun = (args: readonly string[]): void => {
+  if (args[0] === 'doctor') doctorRuns++;
+};
+/** `it` for a case that runs `ccrc doctor` exactly `runs` times: the bound is `doctorBudgetMs(runs)`, and the case ends
+ *  by measuring the count. The body is synchronous. `runner` is `it`, or `itLinux` for a case the macOS leg skips.
+ *  `atLeastMs` (unscaled) raises one case's bound when its own measured figure needs more; it never lowers it. */
+export const itDoctors = (runs: number, runner: (title: string, body: () => void, timeout?: number) => void = it, atLeastMs = 0) => (title: string, body: () => void): void => {
+  runner(title, () => {
+    const before = doctorRuns;
+    body();
+    expect(doctorRuns - before, 'the `ccrc doctor` runs the bound of this case is written from').toBe(runs);
+  }, Math.max(doctorBudgetMs(runs), platformDeadline(atLeastMs)));
+};
+
 /** `ccrc doctor`, bounded by the process GROUP. A hang becomes a readable
  *  failure — never a hung suite. */
 export function runDoctorBounded(home: string, ms = 10000, extraEnv: NodeJS.ProcessEnv = {}): Result {
   if (DOCTOR_DEADLINE_BIN === null) {
     throw new Error('runDoctorBounded: no usable `timeout`/`gtimeout` — cannot bound this call safely');
   }
+  countDoctorRun(['doctor']);
   const r = spawnSync(DOCTOR_DEADLINE_BIN,
     ['-k', '1', String(ms / 1000), BASH, ccrcIn(home), 'doctor'],
     { env: { ...doctorEnv(home), ...extraEnv }, encoding: 'utf8' });
@@ -1201,6 +1239,7 @@ export function runDoctorBounded(home: string, ms = 10000, extraEnv: NodeJS.Proc
 }
 
 export function runDoctor(home: string, args: string[] = ['doctor'], extraEnv: NodeJS.ProcessEnv = {}): Result {
+  countDoctorRun(args);
   const r = spawnSync(BASH, [ccrcIn(home), ...args],
     { env: { ...doctorEnv(home), ...extraEnv }, encoding: 'utf8' });
   takeExpectedPoison(home, 'gh', DOCTOR_GH_PROBE);
@@ -1306,6 +1345,9 @@ export function healthy(prefix: string): string {
   // plants the registry and breaks each piece.
   mkdirSync(join(home, '.ccrc'), { recursive: true });
   writeFileSync(join(home, '.ccrc', 'approval-signing.pub'), '-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n');
+  // The kit package store, as install leaves it (Kit W24): `kit-store` PASSes, holding no version. `kit-store-stage.test.ts` removes it.
+  mkdirSync(join(home, '.ccrc', 'kit'), { recursive: true, mode: 0o700 });
+  chmodSync(join(home, '.ccrc', 'kit'), 0o700);
   stub(home, 'flock', 'exit 0');
   // `python3` is a presence stub, except for the box-token check's two JSON readers, which go to the real interpreter
   // by EXACT program text (read from the shipped checks file): a stub that prints nothing makes them read `state-unreadable`

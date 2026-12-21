@@ -831,9 +831,31 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[165] (flow_outcomes.entry and .clientKey, and the flows-engine row, seeded shadow, Kit W15),
     // and MIGRATIONS[166] (run_tip_seen and the stall-produced row, seeded shadow, collaboration 6.1 A),
     // and MIGRATIONS[167] (linear_rollout, linear_rollout_shares and linear_migrations.startedBy, the automatic rollout, D-9221),
-    // and MIGRATIONS[168] (project_linking.ticketDone, a project's done-ticket word, D-9537).
-    expect(COORD_SCHEMA_VERSION).toBe(169);
-    expect(MIGRATIONS.length).toBe(169);
+    // and MIGRATIONS[168] (project_linking.ticketDone, a project's done-ticket word, D-9537),
+    // and MIGRATIONS[169] (continuity_generations.checkpointedAt, the renewal seal's window, overlord wave 358),
+    // and MIGRATIONS[170] (collect_new_class_stop, the temp-root cleanup stop's server latch),
+    // and MIGRATIONS[171] (coord_plan_acts, the plan act record, coordinator unattended work M1-3),
+    // and MIGRATIONS[172] (claude_builds rebuilt once more: the refused admin login's not-sent words, overlord wave 197),
+    // and MIGRATIONS[173] (the unattended lane's three tables and the stall-unattended row, seeded shadow, coordinator unattended work U1-5),
+    // and MIGRATIONS[174] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16),
+    // and MIGRATIONS[175] (coord_start_scopes, the start scope record, coordinator unattended work M2-3),
+    // and MIGRATIONS[176] (mail_runless_by_subject, the coordinator-kickoff read's partial index, D-9772),
+    // and MIGRATIONS[177] (admission_wake_mail, the admission wake notice's evidence of the run it verified, Task 6n),
+    // and MIGRATIONS[178] (coordinator_calls.ticketKey, the ticket a block names, coordinator unattended work U4-1),
+    // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17),
+    // and MIGRATIONS[180] (operator_items.subject, a server item's subject, D-9770),
+    // and MIGRATIONS[181] (continuity_degrade_stays, a degraded renewal's notice and its streak, D-9771),
+    // and MIGRATIONS[182] (claude_build_own_lists, the own-lists capture, Overlord own lists W2),
+    // and MIGRATIONS[183] (products, product_repositories and programs.product, the operator's project, Projects P1),
+    // and MIGRATIONS[184] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18),
+    // and MIGRATIONS[185] (products' and plan_tickets' tracker columns, programme console C7),
+    // and MIGRATIONS[186] (admission_wake_mail.notice, the producer's word on a run notice's evidence row, run notice provenance).
+    // and MIGRATIONS[188] (coord_unattended_resumption, the resumption record, and coord_unattended_programmes.watchDisabledAt,
+    // coordinator unattended work A1),
+    // and MIGRATIONS[189] (claude_build_own_lists.unreads and unreadVersion, the own-lists unread bound, Overlord wave 400),
+    // and MIGRATIONS[190] (kit_installs and kit_package_templates, the package install record, Kit wave 25).
+    expect(COORD_SCHEMA_VERSION).toBe(191);
+    expect(MIGRATIONS.length).toBe(191);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1064,8 +1086,22 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // and MIGRATIONS[165] (the flow entry columns and the flows-engine row, Kit W15),
     // and MIGRATIONS[166] (the tip row and the stall-produced row, collaboration 6.1 A),
     // and MIGRATIONS[167] (the automatic rollout's two tables and startedBy),
-    // and MIGRATIONS[168] (the done-ticket word); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(169);
+    // and MIGRATIONS[168] (the done-ticket word),
+    // and MIGRATIONS[169] (the stored checkpointed entry, overlord wave 358),
+    // and MIGRATIONS[170] (the temp-root cleanup stop's latch), and MIGRATIONS[171] (the plan act record),
+    // and MIGRATIONS[172] (the refused admin login's not-sent words, overlord wave 197),
+    // and MIGRATIONS[173] (the unattended lane's record and its row),
+    // and MIGRATIONS[174] (the gate item's link on flow_outcomes, Kit wave 16), and MIGRATIONS[175] (the start scope
+    // record), and MIGRATIONS[176] (the coordinator-kickoff read's partial index, D-9772), and MIGRATIONS[177] (the
+    // admission wake's evidence table, Task 6n), and MIGRATIONS[178] (the ticket a block names), and MIGRATIONS[179] (the
+    // flow pin's history, Kit wave 17), and MIGRATIONS[180] (a server item's subject, D-9770), and MIGRATIONS[181] (the
+    // degrade stays, D-9771), and MIGRATIONS[182] (the own-lists capture, own lists W2), and MIGRATIONS[183] (the
+    // operator's project, Projects P1), and MIGRATIONS[184] (the hidden templates list, Kit wave 18), and MIGRATIONS[185]
+    // (the tracker links, programme console C7), and MIGRATIONS[186] (a run notice's producer word, run notice
+    // provenance), and MIGRATIONS[188] (the resumption record, coordinator unattended work A1), and MIGRATIONS[189] (the
+    // own-lists unread bound, Overlord wave 400), and MIGRATIONS[190] (the package install record, Kit wave 25); the migration
+    // above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(191);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();
@@ -2859,7 +2895,7 @@ describe('coord.db: continuity_generations and continuity_cursor, the generation
         { lane: 'kit-launch-plain', choice: 'shadow', updatedAt: 0 }, { lane: 'kit-launch-worker', choice: 'shadow', updatedAt: 0 },
         { lane: 'launch-profile', choice: 'shadow', updatedAt: 0 }, { lane: 'overlord-research', choice: 'shadow', updatedAt: 0 },
         { lane: 'roster-card', choice: 'live', updatedAt: 7 }, { lane: 'stall-produced', choice: 'shadow', updatedAt: 0 },
-        { lane: 'work-state', choice: 'shadow', updatedAt: 0 },
+        { lane: 'stall-unattended', choice: 'shadow', updatedAt: 0 }, { lane: 'work-state', choice: 'shadow', updatedAt: 0 },
         { lane: 'working-idle-sleep', choice: 'shadow', updatedAt: 0 }]);
     db.close();
   });
@@ -3536,6 +3572,139 @@ describe('coord.db: the stale arm\'s activity indexes (#4434)', () => {
     expect(indexes(db)).toEqual(NAMES);
     expect(db.prepare('SELECT at, fromId, toId FROM mail').all()).toEqual([{ at: 5, fromId: 'demo-a', toId: 'coordinator' }]);
     expect(db.prepare('SELECT toId, deliveredAt, ackedAt FROM mail_deliveries').all()).toEqual([{ toId: 'demo-b', deliveredAt: 6, ackedAt: 7 }]);
+    db.close();
+  });
+});
+
+describe('coord.db: the flows-engine migration (Kit wave 15; entry, clientKey and the lane-arm row)', () => {
+  /** Found by its seed row, so every case follows the entry wherever it sits; the one `toBe` is today's positional slot. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes("VALUES ('flows-engine', 'shadow', 0)")) + 1;
+  it('sits at slot 166 and is exactly two columns, one partial unique index and one seed row', () => {
+    expect(SLOT).toBe(166);
+    const statements = MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').split(';').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    expect(statements).toEqual([
+      "ALTER TABLE flow_outcomes ADD COLUMN entry TEXT NOT NULL DEFAULT 'shadow'",
+      'ALTER TABLE flow_outcomes ADD COLUMN clientKey TEXT',
+      'CREATE UNIQUE INDEX flow_outcomes_key_once ON flow_outcomes (program, clientKey) WHERE clientKey IS NOT NULL',
+      "INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('flows-engine', 'shadow', 0)",
+    ]);
+  });
+
+  it('upgrades a database at the slot before: old outcome rows read entry shadow and clientKey NULL, a key is unique per programme', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'a', 'done', 'b', 'shadow', 'c', 1)");
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'b', 'done', 'c', 'shadow', 'c', 2)");
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT blockId, entry, clientKey FROM flow_outcomes ORDER BY id').all()).toEqual([
+      { blockId: 'a', entry: 'shadow', clientKey: null }, { blockId: 'b', entry: 'shadow', clientKey: null },
+    ]);
+    expect(db.prepare("SELECT choice, updatedAt FROM lane_arm_settings WHERE lane = 'flows-engine'").get()).toEqual({ choice: 'shadow', updatedAt: 0 });
+    const ins = db.prepare("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at, clientKey) VALUES (?, 1, 1, 'a', 'done', 'b', 's', 'c', 3, ?)");
+    ins.run('p', 'k');
+    expect(() => ins.run('p', 'k')).toThrow(/UNIQUE/);
+    ins.run('q', 'k');
+    db.close();
+  });
+});
+
+describe('coord.db: flow_outcomes.gateItemId, the approval gate item’s link (Kit wave 16)', () => {
+  /** Found by its DDL, never hard-coded; the one `toBe` pins today's slot, and a sibling landing first moves it. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1;
+  it('sits at slot 175 and is exactly one column and one partial unique index', () => {
+    expect(SLOT).toBe(175);
+    expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
+      'ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER; ' +
+      'CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;');
+  });
+
+  it('upgrades a database at the slot before: existing outcome rows read gateItemId NULL, and two rows may not share an item', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'a', 'done', 'b', 'shadow', 'c', 1)");
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT program, gateItemId FROM flow_outcomes').all()).toEqual([{ program: 'p', gateItemId: null }]);
+    const ins = db.prepare("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at, gateItemId) VALUES ('p', 1, 1, 'a', 'done', 'b', 's', 'c', 2, ?)");
+    ins.run(5);
+    expect(() => ins.run(5)).toThrow(/UNIQUE/);
+    ins.run(null); ins.run(null);
+    db.close();
+  });
+});
+
+describe('coord.db: flow_pin_moves, the flow pin’s history (Kit wave 17)', () => {
+  /** Found by its DDL, never hard-coded: slots are positional, and a sibling migration landing first moves this one. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_pin_moves')) + 1;
+  it('is appended after Kit wave 16\'s gate item link, and is exactly one table and one index', () => {
+    expect(SLOT).toBeGreaterThan(MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1);
+    expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
+      'CREATE TABLE flow_pin_moves ( id INTEGER PRIMARY KEY, program TEXT NOT NULL, flowId INTEGER NOT NULL, fromVersion INTEGER NOT NULL, ' +
+      'toVersion INTEGER NOT NULL, fromBlock TEXT, toBlock TEXT, picked INTEGER NOT NULL DEFAULT 0 CHECK (picked IN (0, 1)), ' +
+      'byId TEXT NOT NULL, at INTEGER NOT NULL, noticeMailId INTEGER, CHECK (toVersion > fromVersion)); ' +
+      'CREATE INDEX flow_pin_moves_by_program ON flow_pin_moves (program, id);');
+  });
+
+  it('upgrades a database at the slot before: an existing pin reads unchanged, and a move only goes forward', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+      raw.exec("INSERT INTO programs (slug, title, createdAt, state, flowId, flowVersion) VALUES ('p', 'P', 1, 'active', 1, 2)");
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare("SELECT slug, flowId, flowVersion FROM programs WHERE slug = 'p'").all()).toEqual([{ slug: 'p', flowId: 1, flowVersion: 2 }]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM flow_pin_moves').get()).toEqual({ n: 0 });
+    const ins = db.prepare("INSERT INTO flow_pin_moves (program, flowId, fromVersion, toVersion, byId, at) VALUES ('p', 1, ?, ?, 'operator', 2)");
+    ins.run(2, 3);
+    expect(() => ins.run(3, 3)).toThrow(/CHECK/);
+    expect(() => ins.run(3, 2)).toThrow(/CHECK/);
+    expect(() => db.prepare("INSERT INTO flow_pin_moves (program, flowId, fromVersion, toVersion, picked, byId, at) VALUES ('p', 1, 3, 4, 2, 'operator', 3)").run()).toThrow(/CHECK/);
+    db.close();
+  });
+});
+
+describe('coord.db: flow_hidden_templates, the hidden templates list (Kit wave 18, D-9801)', () => {
+  /** Found by its DDL, never hard-coded: slots are positional, and a sibling migration landing first moves this one. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_hidden_templates')) + 1;
+  it('is appended after Kit wave 17\'s pin history, and is exactly one table', () => {
+    expect(SLOT).toBeGreaterThan(MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_pin_moves')) + 1);
+    expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
+      'CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);');
+  });
+
+  it('upgrades a database at the slot before: it starts empty, and one row per template id', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM flow_hidden_templates').get()).toEqual({ n: 0 });
+    const ins = db.prepare('INSERT INTO flow_hidden_templates (template, at) VALUES (?, 1)');
+    ins.run('a');
+    expect(() => ins.run('a')).toThrow(/UNIQUE/);
     db.close();
   });
 });

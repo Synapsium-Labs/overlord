@@ -409,7 +409,7 @@ describe('the consent hooks pass it to the home (auto-start PR 4)', () => {
   });
   it('useHome is the Throne Room for the consent on with nothing bound, and the Fleet without it', () => {
     act(() => useOverlordStore.setState({ caps: WORD, designation: { state: 'answered', value: null, at: AT }, ladder: RUNG }));
-    expect(renderHook(() => useHome()).result.current).toEqual({ place: 'fleet', why: 'none' });
+    expect(renderHook(() => useHome()).result.current).toEqual({ place: 'projects', why: 'none' });
     act(() => useOverlordStore.setState({ consent: unconfirmed }));
     expect(renderHook(() => useHome()).result.current).toEqual({ place: 'overlord', why: 'start-consent' });
   });

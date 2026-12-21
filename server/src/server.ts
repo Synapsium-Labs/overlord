@@ -11,7 +11,8 @@ import fastifyStatic from '@fastify/static';
 import { pwaNotFound, pwaStaticOptions } from './pwaStatic.js';
 import { configDirFor, fleetRebootTarget } from './config.js';
 import type { Deps } from './deps.js';
-import { assembleFleet, dropStaleLandings, fleetNow } from './fleet.js';
+import { assembleFleet, dropStaleLandings, fleetNow, readDesignationOnce } from './fleet.js';
+import { fleetListed } from './roleOf.js';
 import { liveStateReaderOver, readLiveState } from './livestate.js';
 import { readLaneStates, readLimits, projectHome, projectPlacement } from './limits.js';
 import { loadFactsOf } from './accountLoad.js';
@@ -29,6 +30,8 @@ import type { SessionPoolSide } from '../../shared/poolrule.js';
 import { ACCOUNT_ID_RE, POOL_NAME_RE, rosterKindOf } from '../../shared/roster.js';
 import { rosterFactsWireOf } from '../../shared/rosterFacts.js';
 import { workspaceId } from '../../shared/slug.js';
+import { accountPoolWarning, decideAccountPoolBody, decideProjectPoolBody, projectPoolWarning } from './poolSettingDecide.js';
+import { applyAccountPools, applyProjectPool, poolSettingWriters } from './poolSettingWriters.js';
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import type { RouteRefusal } from '../../shared/refusal.js';
 import { isHelperId } from '../../shared/workflows.js';
@@ -42,7 +45,7 @@ import { buildAgreement, defaultCachePath, inventoryBuildAgreement, inventoryBui
 // include list and the ESM-emit invariant honest.
 import { generateAccountsSh } from '../../shared/generate.mjs';
 import { bodyDigest } from '../../shared/mark.mjs';
-import { ACTOR_FLAGS_CAP, BROWSER_ROUTE_CAP, CCD_ARGV, POOLS_CAP, ROUTE_APPLY_CAP, ROUTE_ARGV_CAP, SWAP_BUSY_CAP, WS_TITLE_CAP, WS_WRAPPER_CAP,
+import { ACTOR_FLAGS_CAP, BROWSER_ROUTE_CAP, CCD_ARGV, POOLS_CAP, PRODUCT_ARGV_CAP, ROUTE_APPLY_CAP, ROUTE_ARGV_CAP, SWAP_BUSY_CAP, WS_TITLE_CAP, WS_WRAPPER_CAP,
          capSupported, deviceActor,
          stopSurfaceSupported, verbSupported, type ActorFlags, type CcdArgv } from './ccdargv.js';
 import { isFullLine, parsePrLines, prView, sweepFailureReason, unknownView } from './prstate.js';
@@ -69,7 +72,7 @@ import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
 import { projectReadiness } from './readiness.js';
 import { sessionCommands } from './commands.js';
-import { CLIP_MIME, CLIP_NAME_RE, clipPath, clipStem, isSafeSessionId, stageUpload } from './clip.js';
+import { CLIP_NAME_RE, clipPath, clipServeHeaders, clipStem, isSafeSessionId, stageUpload } from './clip.js';
 import type { SpawnPty } from './pty.js';
 import { SHAPE_ONLY_MASKER, type SecretMasker } from './accounts/mask.js';
 import { itemChangedByMask, maskBody, maskEachItem, maskedError, maskFleetFrame } from './accounts/egress.js';
@@ -77,6 +80,7 @@ import { Viewers } from './viewer.js';
 import { MAIL_TOKEN_HEADER, checkMailToken } from './coord/token.js';
 import { registerCoordRoutes, sendCloseOutcome, type OperatorDoorWiring } from './coord/routes.js';
 import { registerLedgerOperatorRoutes, waitingViewOf } from './coord/ledgersRoutes.js';
+import { registerOperatorRequestRoutes } from './coord/requestRoutes.js';
 import { registerDecisionModelRoutes } from './coord/decisionModelRoutes.js';
 import { registerLabelCardRoutes } from './coord/labelCardRoutes.js';
 import { registerDocCommentsRoutes } from './coord/docCommentsRoutes.js';
@@ -90,10 +94,22 @@ import {
   programmeFactsOf as commentProgrammeFacts, replayOf as commentReplayOf,
 } from './coord/docCommentsStore.js';
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
+import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
+import { registerSettingsApplyRoutes } from './settings/applyRoutes.js';
+import { registerSettingWriters, type SettingWriter } from './settings/ports.js';
+import { rollIdleWriters } from './coord/rollIdleAct.js';
+import { renewalSettingWriters } from './continuity/renewalSettings.js';
+import { updateIntentWriters } from './update/updateIntentSetting.js';
+import { authorityFold } from './coord/overlordAuthority.js';
+import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { projectsListingVerdict } from './settings/projectsListing.js';
+import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
-import { routeWithKit } from './kit/kitDispatch.js';
+import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { packageTemplateSourceOf } from './kit/templateSource.js';
+import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
 import { promptTargetVerdict, type PromptTargetVerdict } from './operatorModel/messages.js';
@@ -126,6 +142,8 @@ import { registerTokenRoutes } from './token/routes.js';
 import { registerLaneModelsRoutes } from './laneModelsRoutes.js';
 import { registerApprovalCensusRoutes } from './coord/approvalCensusRoutes.js';
 import { registerDelegationBackfillRoutes } from './coord/delegationBackfillRoutes.js';
+import { registerProductsRoutes } from './coord/productsRoutes.js';
+import { productPoolSources, productsStoreOver } from './coord/productsStore.js';
 import { overridesViewNow } from './overridesRead.js';
 import { readLaneModels } from './laneModels.js';
 import { registerLinearRoutes, registerLinearWorkspaceRoutes } from './linear/routes.js';
@@ -135,15 +153,18 @@ import { readHomeCensus } from './kit/homeCensus.js';
 import { mcpRemote } from './kit/mcpRemote.js';
 import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
+import { createInstallLane } from './kit/installLane.js';
+import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
 import { registerLinkingRoutes } from './linking/routes.js';
+import { linkingSettingWriters } from './linking/settingWriters.js';
 import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettlePort } from './continuity/routes.js';
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
 import { workStateEntriesOf } from './continuity/workStateStore.js';
-import { expectedSurfaceOf } from './continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from './continuity/overlordExpectedSurface.js';
 import { registerQuizRoutes } from './continuity/quizRoutes.js';
 import { witnessPorts } from './continuity/witnessPorts.js';
 import { markOperatorPrompt } from './continuity/promptHandoffs.js';
@@ -157,6 +178,9 @@ import { childReclaimGenerationRead } from './coord/childReclaim.js';
 import { incarnationOf } from './coord/delegationLeaseDoor.js';
 import { attributionIdentity, consoleSubject } from './auth/attributionIdentity.js';
 import { registerPlanRoutes } from './coord/planRoutes.js';
+import { readyListFor } from './unattendedWiring.js';
+import { verdictsReadOf } from './coord/workMap.js';
+import { COORDINATOR_PAUSE_MARKER } from '../../shared/switches.js';
 import { otherLaneReadsOf } from './coord/otherLaneReads.js';
 import { coordinatorReadingOf } from './coord/programmeCoordinatorReading.js';
 import { registerHierarchyRoutes } from './coord/hierarchyRoutes.js';
@@ -184,6 +208,7 @@ import { readTurnMarkMeasured } from './turnmark.js';
 import { actKeyFact, advanceCounterGuarded, recordFenceRefusal } from './coord/overlordGateStore.js';
 import { CONTINUITY_LANE, KIT_GATEWAY_LANE, OVERLORD_RESEARCH_LANE, WORK_STATE_LANE, laneArmGate } from '../../shared/lane-arm.js';
 import { registerOverlordResearchRoutes } from './coord/overlordResearchRoutes.js';
+import { registerOverlordRequestRoutes } from './coord/overlordRequestRoutes.js';
 import { fleetBoxNamesOf, researchFactsOf, serverResearchSourcesOf } from './coord/researchFacts.js';
 import { NO_LADDER_AUTHORITY } from './coord/overlordAuthorityJournal.js';
 import { renewalHostOf } from './continuity/renewalWiring.js';
@@ -194,12 +219,13 @@ import { readLinearStore } from './linear/store.js';
 import { trackerIdsIn } from './linking/policy.js';
 import { UNSET_LINKING } from './coord/linkingStore.js';
 import { createAccountGate } from './accounts/gate.js';
-import { registerAccountRoutes } from './accounts/routes.js';
+import { registerAccountRoutes, type AccountRouteDeps } from './accounts/routes.js';
+import { accountSettingWriters } from './accounts/settingWriters.js';
 import { registerTestboxAdminRoutes } from './testboxAdmin.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
@@ -210,6 +236,7 @@ import { actHeadRecordedOf, newestActHeadAtOrBefore } from './coord/overlordActH
 import type { DigestActHead } from '../../shared/actJournalHead.js';
 import { toRunSummary, type CoordStore } from './coord/store.js';
 import { incarnationsOfSessions, withChildIds, withLastMoves, withVerdicts, withWorkerSeen } from './coord/runWire.js';
+import { withStallEscalation } from './coord/stallEscalation.js';
 import { AuthSecretUnusable, readAuthSecret, verifyPassphrase, type AuthSecret } from './auth/secret.js';
 import { ABSOLUTE_TTL_MS, SessionStore } from './auth/sessions.js';
 import { LoginRateLimiter, PASSKEY_MAX_FAILURES } from './auth/ratelimit.js';
@@ -224,7 +251,7 @@ import {
   ChallengeStore, relyingPartyProblem, userHandleFor, verifyAssertion, verifyRegistration,
 } from './auth/webauthn.js';
 import {
-  CLIP_EXT_ALT, FLEET_PROTO, FLEET_PROTO_MIN, HOLD_ROUTE_REASON_MAX_BYTES,
+  CLIP_EXT_ALT, CLIP_MAX_BYTES, CLIP_MAX_PER_MESSAGE, FLEET_PROTO, FLEET_PROTO_MIN, HOLD_ROUTE_REASON_MAX_BYTES,
   PANE_HISTORY_LINES,
   PINNED_WINDOW_COLS, PINNED_WINDOW_ROWS,
   type AccountsResponse, type AccountUsage, type RosterWire, type AuthStatus, type CoordStatus, type Divergence,
@@ -333,13 +360,9 @@ const poolLease = resolvePoolLeaseMs(process.env);
 if (poolLease.warning !== null) console.warn(poolLease.warning);
 export const POOL_LEASE_MS = poolLease.value;
 
-/** Post-downscale ceiling for one attachment. */
-const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 /** The upload gate's extension test, built ONCE from `CLIP_EXTS`. Module scope
  *  because the route runs per request; no `g` flag, so it carries no lastIndex. */
 const UPLOAD_EXT_RE = new RegExp(`\\.(${CLIP_EXT_ALT})$`, 'i');
-/** Ceiling on attachments per prompt — a sanity bound, not a UX limit. */
-const MAX_ATTACHMENTS = 4;
 /** D-5995: the write routes whose answers are never masked: the auth ceremonies and the box-token claim and rotation,
  *  whose answers a reader needs byte for byte and which carry no session text, and the upload, whose answer is the
  *  clip path the server staged from the name of the file the operator picked (a name like `sk-learn-notes.md` must
@@ -354,6 +377,14 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/approvals/:id', '/api/coord/review-cap/:id',
   // Programme lifecycle W2: a programme's story carries every act's why, written by the operator, a coordinator or the Overlord.
   '/api/programmes/:slug/history',
+  // The operator's projects (Projects P1): programme titles a coordinator wrote.
+  '/api/products',
+  // The Flows list (Kit W25): the templates it lists now include a package's own `flows/<stem>.json` text, a third party's.
+  '/api/flows',
+  // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
+  '/api/programmes/:slug/mail',
+  // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
+  '/api/products/:id/keryx/tickets/:key',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -361,6 +392,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/items',
   // The operator's reads of the same text (plan PL4): the waiting list, and one programme's goals (an In short copy a session wrote).
   '/api/waiting', '/api/programmes/:slug/goals',
+  // Programme console C3: the Decisions tab's read carries the coordinators' call text (question, options, chosen, why, note).
+  '/api/programmes/:slug/decisions',
   // One item by its id (D-8194): the same session-written title, reason, steps and history.
   '/api/items/:id',
   // The stored-secrets read (the PL6 follow-up, programme item 9): no value, but each slot's asking item's title, which a session wrote.
@@ -411,7 +444,7 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   // is served; a text the masker would change is refused there, so this hook never changes a frame it passes.
   '/api/testbox/frames',
   // The kit's three reads (Kit W1 A8): a census `detail` is ccd's own words, and a name is what a home or an operator wrote.
-  '/api/kit', '/api/kit/drift', '/api/kit/seed',
+  '/api/kit', '/api/kit/drift', '/api/kit/seed', '/api/kit/installs',
   // The hand run's kit read (Kit W3 PR B): package names an operator wrote; a masked change fails `ccd kit-run`'s digest check.
   '/api/kit/route',
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
@@ -425,6 +458,10 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/doc-comments',
   // The programmes on a flow (Flows wave 3a): each programme's title and (wave 3b) newest outcome, which its coordinator wrote.
   '/api/flows/:id/programmes',
+  // The settings document (settings S1): account names, origins, pool names and other values an operator wrote. A secret
+  // key exports only whether it is set, so the hook should change nothing; a value it does change no longer passes the
+  // document's check when pasted back, so the mask fails safe.
+  '/api/settings',
 ]);
 /** Whether the one answer hook masks a route's answer (D-5995). */
 export const answerMasked = (method: string, url: string | undefined): boolean =>
@@ -1423,13 +1460,30 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     throw maskedError(deps.masker ?? SHAPE_ONLY_MASKER, err);
   });
 
+  // Overlord wave 392 (`overlord-failed-start-leftovers`): the console's list, the one seam both `GET /api/fleet` and every
+  // `/ws/fleet` frame pass through. The rows are the assembly's whole; which of the Overlord's bodies are listed is
+  // `roleOf.ts#fleetListed`'s decision, over the designation read here by the assembly's own reader, once per answer or frame.
+  // No store, no row: nothing is hidden. A read that fails is `unmeasured`, which hides nothing. The per-session socket and
+  // the server's lanes read every row.
+  const consoleListed = (sessions: FleetSession[]): FleetSession[] => {
+    const read = readDesignationOnce(deps.coord);
+    return fleetListed(sessions, read.ok ? read.fact : 'unmeasured');
+  };
+
   // Degraded mode: while the remote fleet host is unreachable, serve the
   // last-known-good snapshot (fleetstate.ts, written by FleetWatcher on every
   // successful poll) instead of a live assemble that would otherwise read as
   // an empty fleet. `stale`/`downSince` let the PWA bannner explain why.
   // D-5995: session text in a fleet answer (an ask summary, a task's active form) is masked before it is serialized,
   // on every arm of the route; each row's server-built identity fields (its id, its names) are kept as they are.
-  app.get('/api/fleet', async () => {
+  // Overlord wave 392: every arm's rows become the console's list (`consoleListed`) in the route's own `preSerialization`
+  // hook, which runs after the masking hook above, so no arm, present or added later, can list an Overlord body the
+  // designation no longer holds. Every arm answers `sessions`; an answer without them (an error's) passes as it is.
+  const listedFleetAnswer = (answer: unknown): unknown => {
+    if (typeof answer !== 'object' || answer === null || !Array.isArray((answer as { sessions?: unknown }).sessions)) return answer;
+    return { ...answer, sessions: consoleListed((answer as { sessions: FleetSession[] }).sessions) };
+  };
+  app.get('/api/fleet', { preSerialization: (_req, _reply, answer, done) => done(null, listedFleetAnswer(answer)) }, async () => {
     const linkDown = deps.cfg.fleetMode === 'remote' && deps.fleetState !== undefined && !deps.fleetState.connected;
     if (linkDown && deps.fleetState) {
       const snap = await loadSnapshot(stateCachePath);
@@ -1871,8 +1925,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const beat = setInterval(() => socket.send(JSON.stringify({ type: 'beat', at: Date.now() } satisfies FleetMsg)), BEAT_MS).unref();
     // D-5995: the session-derived frames (fleet, notice, runs, coord) are masked before they are serialized, once per
     // broadcast (`maskedFrame`); a fleet row's server-built identity fields are kept as they are (`maskFleetFrame`).
+    // Overlord wave 392: the frame carries the console's list (`consoleListed`), built inside the cached builder, so the
+    // designation is read and the list decided once per broadcast, like the masking, and every socket gets the same rows.
     const sendFleet = (sessions: FleetSession[]) =>
-      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions } satisfies FleetMsg)));
+      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions: consoleListed(sessions) } satisfies FleetMsg)));
     // THE COLD FRAME IS THE WATCHER'S LAST BROADCAST once there is one
     // (`currentFleet`), less any landing past its window (`dropStaleLandings`,
     // D-7481), and a snapshot is assembled only before it. The watcher
@@ -1995,7 +2051,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
             const withIds = sessions === null ? summaries : withChildIds(deps.coord, summaries, incarnationsOfSessions(deps.coord, sessions), (c, d) => console.warn(`ccrc-server: /ws/fleet cold-start could not read the series of ${c} (${d}) — childIds absent for its runs`));
             // D-8071: the stuck verdict's fields, from the watcher's one reader (`withVerdicts`); no watcher or an empty reader stamps nothing.
             // D-8285: and the worker heartbeat, from the stall sweep's board (`withWorkerSeen`), on the same terms.
-            onRuns(watcher === undefined ? withIds : withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds)));
+            // Programme console C5: and the stall watch's escalation, from its board (`withStallEscalation`), on the same terms.
+            onRuns(watcher === undefined ? withIds : withStallEscalation(watcher.stallEscalations, withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds))));
           }
         }
         catch (err) {
@@ -2368,6 +2425,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The approval census's read (approvals plan 2026-11-18, Task 1.4): session-gated, no box token, registered from its own
   // file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`APPROVAL_CENSUS_DOORS`) read by name.
   registerApprovalCensusRoutes(app, { sources: (fromMs, toMs) => questions.censusSources(fromMs, toMs), wall: () => deps.time.clock.wall() });
+  // The operator's project doors (Projects P1): session-gated, no box token, registered from their own file, which
+  // `auth-gate.test.ts`'s `ROUTES` and the box-token census (`PRODUCT_DOORS`) read by name.
+  registerProductsRoutes(app, {
+    store: () => (deps.coord === undefined ? undefined : productsStoreOver(deps.coord.db)), now: () => deps.time.clock.wall(),
+    keryx: () => deps.keryx,
+  });
   // The one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874): its dry run, pass and undo, session-gated,
   // no box token, registered from its own file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`DELEGATION_BACKFILL_DOORS`) read.
   registerDelegationBackfillRoutes(app, {
@@ -2466,11 +2529,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // door process B's (`continuity/witnessPorts.ts`): `unmeasured` (502) until the fleet's ccd advertises `door-witness-v1`.
   const noCoord = 'no coordination store';
   const continuityLive = () => deps.coord !== undefined && laneArmRowViewOf(CONTINUITY_LANE, deps.coord.laneArmSetting(CONTINUITY_LANE)).live;
+  // The gate's ladder read, named once: the request doors re-read step 10's cell through the same port.
+  const gateLadder: OverlordGateDeps['ladder'] = () => { if (ladderDeps === undefined) return { kind: 'unmeasured', why: noCoord }; const r = ladderRead(ladderDeps.coord, ladderDeps.inputs, ladderDeps.witness ?? NO_WITNESS_YET, ladderDeps.serverCaps); return r.kind === 'measured' ? { kind: 'read', rung: r.effective } : r; };
   const gateDeps: OverlordGateDeps = {
     identity, serverWords: () => SERVER_CAPS, now: () => deps.time.clock.wall(),
     designation: () => deps.coord?.designationRead() ?? { kind: 'unmeasured', why: noCoord },
     authority: () => deps.overlordAuthorityGuard?.state() ?? { kind: 'unmeasured', why: 'journal' },
-    ladder: () => { if (ladderDeps === undefined) return { kind: 'unmeasured', why: noCoord }; const r = ladderRead(ladderDeps.coord, ladderDeps.inputs, ladderDeps.witness ?? NO_WITNESS_YET, ladderDeps.serverCaps); return r.kind === 'measured' ? { kind: 'read', rung: r.effective } : r; },
+    ladder: gateLadder,
     generations: () => deps.coord?.liveGenerations() ?? { ok: false, detail: noCoord },
     continuityLive,
     cardRead: (startId) => deps.coord?.cardReadOfStart(startId) ?? { ok: false, detail: noCoord },
@@ -2501,6 +2566,16 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     readRecord: (id) => readSessionRecord(deps.io, deps.cfg, id),
     runCcd: deps.runCcd, fleetState: () => deps.fleetState, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
     privateTrackerKeys: deps.cfg.privateTrackerKeys, gate, notice, bus, build: deps.build?.version ?? null,
+    // Linear-hierarchy wave 8 (#3123): the one attached-issues capture, through the plan sync's own call deps (the central key,
+    // the one rate service), and the URLs the watcher's PR sweep last read. No Linear services built: the door is `unavailable`.
+    attachedCapture: {
+      ccrcDir: deps.cfg.ccrcDir,
+      call: () => (deps.linearRate === undefined || deps.linearJournal === undefined || deps.linearPolicy === undefined ? null : {
+        ccrcDir: deps.cfg.ccrcDir, rate: deps.linearRate, journal: deps.linearJournal, policy: deps.linearPolicy,
+        fetch: deps.linear?.fetch, timeoutMs: deps.linear?.timeoutMs,
+      }),
+      mergedUrls: (project) => watcher?.mergedPullUrlsOf(project) ?? null,
+    },
   });
   // The Overlord's designation store and body (designation A), built once: the designation doors below and the continuity routes'
   // settle step (W1 sandbox B) share one body, with the stop route's own path as `stopCreated`, and so one owed-stop drain.
@@ -2527,8 +2602,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   });
   // The Overlord's inbox doors (W1 inbox piece) and its history door (W1 PR B1): box-token lanes behind the gate above, each read
   // counted and recorded by the one runner; the history door's link is the fleet state's, the one agent link this server holds.
-  const readRunner = runOverlordRead({ ledger: deps.operatorModel, now: () => deps.time.clock.wall(),
-    turn: (id, uuid) => readTurnMarkMeasured(deps.io, deps.cfg.registryDir, id, uuid, null).then((r) => (r.ok ? r.state : r.reason), () => 'unmeasured' as const) });
+  const overlordTurn = (id: string, uuid: string) =>
+    readTurnMarkMeasured(deps.io, deps.cfg.registryDir, id, uuid, null).then((r) => (r.ok ? r.state : r.reason), () => 'unmeasured' as const);
+  const readRunner = runOverlordRead({ ledger: deps.operatorModel, now: () => deps.time.clock.wall(), turn: overlordTurn });
   registerOverlordInboxRoutes(app, {
     mailToken: () => deps.mailToken ?? null, gate, inboxStore: deps.operatorModel, reads: deps.coord, continuityLive, now: () => deps.time.clock.wall(), readRunner,
   });
@@ -2559,12 +2635,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The first prompt's host and the Overlord's kit route (Kit W3): one of each for the designation doors and the start lane's pass.
   // Wave 357, fix B: the doors' host remembers each Overlord first prompt it sent, so the renewal act types no second one.
   const overlordPrompts = recordFirstPrompts(
-    renewalHostOf(deps, deps.coord ?? { startsOf: () => ({ ok: false, detail: 'no coordination store' }) }, null), () => deps.time.clock.wall());
+    renewalHostOf(deps, deps.coord ?? { startsOf: () => ({ ok: false, detail: 'no coordination store' }) }), () => deps.time.clock.wall());
   const overlordHost = overlordPrompts.host;
   const overlordKitRoute = (route: RouteFields): RouteFields => routeWithKit(deps.coord, deps.fleetState, 'overlord', OVERLORD_PROJECT, route) ?? route;
   // The loads door's settle step (W1 sandbox B, Task 9): the designation's writers and its one drain, on the serialiser.
   const settlePort: SandboxSettlePort | undefined = designationStore === undefined ? undefined : { serial: coordRoutes.serial, read: () => designationStore.coord.designationRead(),
-      expected: () => expectedSurfaceOf('overlord', deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
+      expected: () => overlordExpectedSurface(deps.coord, deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
       goLive: (id, g, at) => {
         const r = designationStore.coord.goLive(designationStore.journal, id, g, at);
         if (!r.ok) return { ok: false, detail: r.detail };
@@ -2597,6 +2673,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // The card's work state (Task 6): the stored entries folded, and whether the Shadow lanes row is Live (unreadable or absent: no).
     workState: (id: string, incarnation: string, runId: number | null) => { if (deps.coord === undefined) return { ok: false as const }; const r = workStateEntriesOf(deps.coord.db, id, incarnation, runId); return r.ok ? { ok: true as const, state: workStateOf(r.entries, r.unreadable) } : { ok: false as const }; },
     workStateLive: () => { try { return deps.coord !== undefined && laneArmRowViewOf(WORK_STATE_LANE, deps.coord.laneArmSetting(WORK_STATE_LANE)).live; } catch { return false; } },
+    // The card's ready list (coordinator unattended work R1): the stall lane's one composition (`readyListFor`) at the card's
+    // time, with the fleet pause's word read from the registry listing (`unread` when it cannot be listed, which `readyStepsOf`
+    // answers itself); null only on a server with no store to read.
+    readyLists: async (now: number) => { const coord = deps.coord; if (coord === undefined) return null; const listed = await deps.io.readdirMeasured(deps.cfg.registryDir);
+      const pause = !listed.ok ? 'unread' as const : listed.entries.includes(COORDINATOR_PAUSE_MARKER) ? 'set' as const : 'clear' as const;
+      return { listOf: (program: string) => readyListFor(coord, { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), pause }, program, now) }; },
   };
   const continuitySetterStamp = (id: string) => incarnationOf({ io: deps.io, registryDir: deps.cfg.registryDir }, id);
   // The work state's doors (collaboration section 3, Task 4): a session's own typed state, beside the continuity routes.
@@ -2648,6 +2730,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // `account-v2` cap, and runs the ONE reconciling `AccountOps` arm `index.ts` built; a server with none (a test, a
   // script) answers `unavailable` once the gate passes. The answer's lane is re-read through `lanesWire`, the GET's.
   const accountOps = deps.accountOps;
+  // The op arm and the roster's lane, shared by the account routes and the account settings writers (settings S4).
+  const accountRouteOps: AccountRouteDeps['ops'] = { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) };
+  const accountLaneOf: AccountRouteDeps['laneOf'] = (id) => {
+    const entry = deps.cfg.roster.byId.get(id);
+    return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
+  };
   // The registry rows naming a lane (its `wrapper` or `home`), for discard's route-side check (accounts plan Task A17,
   // D-7739). An unlistable registry answers null, which refuses the discard rather than reading as no session.
   const accountSessionsOn = async (id: string): Promise<readonly string[] | null> => {
@@ -2665,11 +2753,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // `GET …/auth`'s answer, masked in the handler and refused when the mask changed it (A21, D-7792).
     mask: (v) => (deps.masker ?? SHAPE_ONLY_MASKER).maskDeep(v),
     gate: accountGate,
-    ops: { run: async (...a) => accountOps === undefined ? { kind: 'not-started' } : accountOps.run(...a) },
-    laneOf: (id) => {
-      const entry = deps.cfg.roster.byId.get(id);
-      return entry === undefined ? null : { provider: rosterKindOf(entry).provider ?? null };
-    },
+    ops: accountRouteOps,
+    laneOf: accountLaneOf,
     view: async (id) => {
       const limits = await readLimits(deps.io, deps.cfg);
       const roster = rosterWireOf(readAccountPoolEdges());
@@ -2775,7 +2860,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The face door serves the unused pool names checked under the private-name list in force (delegated rulings PR 13).
   registerFaceRoutes(app, { coord: deps.coord, list: () => readPrivateNameList(deps.operatorModel, deps.cfg.ccrcDir) });
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
-  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate });
+  // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
+  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db),
+    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db), masker: deps.masker ?? SHAPE_ONLY_MASKER });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the
@@ -2838,6 +2925,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return { question: researchFactsOf(sources), maskText: sources.maskText,
         registeredSpans: (deps.masker ?? SHAPE_ONLY_MASKER).researchSubstringSpans() };
     }, now: () => deps.time.clock.wall() });
+  // The Overlord's four request doors (W2 request record PR B): box-token lanes behind the gate, each refused at its step 2 until
+  // `overlord-route-v1` ships; the shortlist reads through the history door's one link.
+  registerOverlordRequestRoutes(app, { mailToken: () => deps.mailToken ?? null, gate, coord: deps.coord, journal: deps.actJournal,
+    citations: deps.operatorModel, shortlist: { links: overlordLinks, io: deps.io, time: deps.time }, ask: deps.decisions?.ask,
+    ladder: gateLadder, isolation: () => deps.isolation?.read() ?? { kind: 'unmeasured', why: 'not-wired' }, turn: overlordTurn,
+    masker: deps.masker ?? SHAPE_ONLY_MASKER, now: () => deps.time.clock.wall() });
   // The Overlord's designation doors (Overlord W1 designation A, plan Tasks 4 and 5): the body over ccd, with the stop route's own
   // path as `stopCreated`, and the first prompt through the renewal lane's `SessionHost`.
   registerOverlordRoutes(app, {
@@ -3148,7 +3241,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const first = await aimed(promptTargetVerdict(designation(), id, body));
     if (first !== null) return first;
     const raw = Array.isArray(body.attachments) ? body.attachments : [];
-    if (raw.length > MAX_ATTACHMENTS) {
+    if (raw.length > CLIP_MAX_PER_MESSAGE) {
       return reply.code(400).send({ ok: false, error: 'bad-attachment' });
     }
     const attachments: string[] = [];
@@ -3272,11 +3365,73 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerOverlordActRoutes(app, { gate: accountGate, authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     serverWords: () => SERVER_CAPS, store: () => (deps.coord ? actDoorsStoreOf(deps.coord.db) : undefined), now: () => deps.time.clock.wall(),
     changed: () => { bus.emit('waiting'); } });
+  // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
+  // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
+  const settingsSnapshots = new SettingsSnapshots();
+  // Settings S4: the project pool tags, for the export's projects section and the project pool writer's re-read; the routes'
+  // bounded reader, on the same callback-started budget (`routes.test.ts`'s pool-reader census counts it). Its root is
+  // listed through `readdirMeasured` (the plain `io.readdir` ratchet, D-5969), folded to the `null` a root reader takes.
+  const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
+    (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
+    PROJECT_POOLS_REQUEST_BUDGET_MS);
+  const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+    box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+    // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
+    capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
+      watcher === undefined ? undefined : () => watcher.hostMachine(),
+      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord),
+    // Settings S4: the projects the console lists (the walk `GET /api/projects` reads), each with its pool tag from one bounded
+    // `readProjectPools`. Whether that walk can stand as the section is `projectsListingVerdict`'s (review 6268's F1): a walk
+    // that left the registry unlisted, a slot unmeasured or a project folder unread is an unreadable section.
+    projects: { list: async () => {
+      const listed = await listProjectsWalked(deps.io, deps.cfg,
+        fleetRowsUsable(watcher?.currentFleetListing() ?? null, Date.now(), FLEET_ROWS_MAX_AGE_MS) ?? undefined, projectWalk);
+      const verdict = projectsListingVerdict(listed);
+      if (!verdict.readable) return { ok: false, why: verdict.why };
+      const pools = await settingsPoolsRead();
+      return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
+    } } });
+  registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
+    snapshots: settingsSnapshots, read: settingsRead });
+  // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
+  const settingWriters = new Map<string, SettingWriter>();
+  if (deps.coord !== undefined) {
+    registerSettingWriters(settingWriters, rollIdleWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, now: () => Date.now() }));
+    // Settings S3: the Automation rows, the workers cap and the Shadow lanes rows (registerCoordRoutes'), renewal mode and
+    // the backstop, and the update intent's fleet fields.
+    registerSettingWriters(settingWriters, coordRoutes.settingWriters);
+    registerSettingWriters(settingWriters, renewalSettingWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, wall: () => Date.now() }));
+    if (deps.updateIntentLog !== undefined) {
+      registerSettingWriters(settingWriters, updateIntentWriters({ coord: deps.coord, updateIntentLog: deps.updateIntentLog, cfg: deps.cfg, watcher }));
+    }
+  }
+  // Settings S4: accounts (on or off, the costliest class, the pool) and projects (the pool, treat as public). Each writer
+  // answers its own door's word when a store it needs is missing (`not-configured`, `unavailable`), so none waits on `coord`.
+  registerSettingWriters(settingWriters, accountSettingWriters({ ops: accountRouteOps, laneOf: accountLaneOf, audit: deps.accountAudit,
+    fleetIdentity: () => knownFleetIdentity(deps.fleetIdentity), cfg: deps.cfg, io: deps.io, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, poolSettingWriters({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog, cfg: deps.cfg,
+    readPool: async (name) => poolFor(await settingsPoolsRead(), name),
+    runCcd: deps.runCcd, fleetState: () => deps.fleetState }));
+  registerSettingWriters(settingWriters, linkingSettingWriters({ coord: deps.coord, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
+    now: () => Date.now() }));
+  registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
+    operator: (a) => identity.operator(a), serial: coordRoutes.serial,
+    // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
+    authority: () => { const r = deps.overlordAuthority?.readVerified(); return authorityFold(r?.kind === 'records' ? r.records : []); },
+    decisionRows: (row) => {
+      const r = deps.decisions?.store.rowRead(row);
+      return r?.kind === 'row' ? { mode: r.state.mode, ceiling: r.state.ceiling, armedLine: r.state.armedLine, held: r.state.held } : null;
+    },
+    masker: deps.masker ?? SHAPE_ONLY_MASKER });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.
   // The hand run's kit read (Kit W3 PR B, `GET /api/kit/route`) checks the box token.
   registerKitRoutes(app, { gate: accountGate, db: () => deps.coord?.db, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
+    // Kit wave 19: the flow layer's reads, for `GET /api/kit`'s `flowLayers` and the drift's flow line.
+    flowReads: () => deps.coord,
+    // Kit W24: which Kit launch rows are Live decides whether a layer write is asked of the fleet box's package store.
+    laneArm: (lane) => deps.coord?.laneArmSetting(lane) ?? { kind: 'unreadable', detail: 'no coordination store' },
     fleet: () => watcher?.currentFleetListing()?.sessions ?? null, kitPins: () => watcher?.currentKitPins() ?? null,
     profileRoles: () => watcher?.lastProfileRoles() ?? null, now: () => deps.time.clock.wall(), gateway: () => gateway.ring.view(),
     // The passthrough record, with each service's last failed catalog fetch beside it from the composition that owns that fact
@@ -3297,6 +3452,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return c.kind === 'read' ? c.line.homes : null;
     },
   });
+  // The package install doors (Kit W25): behind the account gate, none the box token's. The lane runs the test box's fetch over the
+  // agent link and the delivery through the one `TestboxAdminOps` arm; the boot settle runs here, as the doors register.
+  const installLane = createInstallLane({ db: () => deps.coord?.db, io: () => deps.io, admin: () => deps.testboxAdmin, now: () => deps.time.clock.wall() });
+  registerKitInstallRoutes(app, {
+    gate: accountGate, db: () => deps.coord?.db, lane: () => installLane, fleetState: () => deps.fleetState, now: () => deps.time.clock.wall(),
+    flowReads: () => deps.coord,
+  });
   registerDecisionModelRoutes(app, {
     store: () => deps.decisions?.store, ccrcDir: deps.cfg.ccrcDir, gate: accountGate, time: deps.time, notice,
     actorOf: consoleActor,
@@ -3312,9 +3474,15 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     coord: deps.coord, bus, now: () => Date.now(), presenceOf, gate: accountGate, identity, ccrcDir: deps.cfg.ccrcDir,
     // The operator's act on an end-request item runs the abandon arm in the same hold the abandon route uses (D-8076).
     withAbandon: coordRoutes.withAbandon, sendClose: sendCloseOutcome,
+    // R9: the item a tick's gate pass raises carries its push, through the one builder the outcome door uses.
+    itemBound: coordRoutes.itemBound,
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
-    notice,
+    notice, build: deps.build?.version ?? null,
+    // Kit W24: a switch item's Live on a Kit launch row asks the fleet box's package store, as the Shadow lanes door does.
+    ...(deps.coord === undefined ? {} : {
+      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, live),
+    }),
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
     ...(deps.plan === undefined ? {} : { plan: deps.plan }),
@@ -3326,6 +3494,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       registryUuidOf: (s: string) => registryUuidOf(deps.io, deps.cfg, s),
       registryRowOf: (s: string) => registryRowOf(deps.io, deps.cfg, s) } }),
   });
+  // The operator's request doors (Overlord W2): five taps behind the account gate and the requests read.
+  registerOperatorRequestRoutes(app, { coord: deps.coord, gate: accountGate, identity, journal: deps.actJournal,
+    masker: deps.masker ?? SHAPE_ONLY_MASKER, emitRequests: () => { bus.emit('requests'); }, now: () => deps.time.clock.wall() });
 
   /**
    * `POST /api/digest/correct` (spec §10, D-5300): the operator's correction of one digest line, `{rowKind, id,
@@ -3880,9 +4051,21 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
 
   app.post('/api/projects/:project/workspaces', async (req, reply) => {
     const { project } = req.params as { project: string };
-    const body = (req.body ?? {}) as { route?: unknown; name?: unknown; wrapper?: unknown };
+    const body = (req.body ?? {}) as { route?: unknown; name?: unknown; wrapper?: unknown; product?: unknown };
     const routed = parseOperatorRoute(reply, body.route);
     if (routed.reply !== null) return routed.reply;
+    // THE SESSION'S PROJECT (Projects P2, call P-d; D-9815): a start from a project names it, decided by `planCreateProduct`
+    // (L1) before any argv; a project the store does not hold is refused here, so ccd is never handed one.
+    const productPlan = planCreateProduct(body, capSupported(deps.fleetState, PRODUCT_ARGV_CAP));
+    if (productPlan.kind === 'refuse') return refuseRoute(reply, productPlan.refusal.error, productPlan.refusal.extra);
+    const product = productPlan.kind === 'product' ? productPlan.product : null;
+    if (product !== null && (deps.coord === undefined || !productsStoreOver(deps.coord.db).exists(product))) return refuseRoute(reply, 'unknown-product');
+    // D-9887: a project is named only for one of its own repositories; `productArgvOf` decides, before any ccd run.
+    // The literal `true`: `planCreateProduct` already refused a box without `product-argv-v1` (501), so only membership is asked here.
+    if (product !== null && deps.coord !== undefined
+      && productArgvOf({ product, repositories: deps.coord.productRepositoriesOf(product) }, project, true).omitted === 'repository-not-in-product') {
+      return refuseRoute(reply, 'repository-not-in-product');
+    }
     // NAMED WORKSPACES (S5): what to do with `name`/`wrapper` is `planCreate`'s (L1, `workspaceCreate.ts`), decided
     // before any argv exists; this handler only acts on it. `plain` is today's create, below, untouched.
     const plan = planCreate(project, body, {
@@ -3895,7 +4078,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // `--actor operator`.
     // Kit W3: every console create is minted with the plain role's kit (`routeWithKit` rules whether it rides).
     const route = routeWithKit(deps.coord, deps.fleetState, 'plain', project, routed.route);
-    if (plan.kind === 'plain') return runCcdOr502(reply, CCD_ARGV.wsAdd(project, route, pwaDec(req)));
+    if (plan.kind === 'plain') return runCcdOr502(reply, CCD_ARGV.wsAdd(project, route, pwaDec(req), product));
 
     // The title is resolved HERE, at the create, with the preview's own `resolveTitle`, so the one the board shows is
     // the one the sheet showed whenever Linear answers; every failure arm degrades to the offline title and the create
@@ -3924,7 +4107,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         slug = bare.slug;
       }
     }
-    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(project, slug, { title, wrapper: plan.wrapper }, route, pwaDec(req)));
+    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(project, slug, { title, wrapper: plan.wrapper }, route, pwaDec(req), product));
     if (res.ok) return { ok: true, id: workspaceId(project, slug), slug, title };
     const failure = classifyAddFailure(res);
     switch (failure.kind) {
@@ -3985,35 +4168,30 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NOT in `auth/gate.ts`'s EXEMPT table — session-gated when armed, open dark,
    * like `/workspaces` and `/swap`. NO BOX TOKEN: this is fleet control, not a
    * coordination write.
+   *
+   * The body's decider is `poolSettingDecide.ts`, the act is `poolSettingWriters.ts#applyProjectPool`: this handler reads the
+   * request and answers, and the settings writer runs the same act.
    */
   app.post('/api/projects/:project/pool', async (req, reply) => {
     const { project } = req.params as { project: string };
-    const body = (req.body ?? {}) as { pool?: unknown };
-    if (body.pool !== null && typeof body.pool !== 'string') {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    if (body.pool !== null && !POOL_NAME_RE.test(body.pool)) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    const argv = body.pool === null
-      ? CCD_ARGV.projectPoolClear(project)
-      : CCD_ARGV.projectPoolSet(project, body.pool);
-    if (!ccdCan(deps.fleetState, body.pool === null ? 'projectPoolClear' : 'projectPoolSet')) {
-      return reply.code(501).send({ ok: false, error: 'unsupported' });
-    }
-    const res = await deps.runCcd(argv);
-    if (!res.ok) return reply.code(502).send({ ok: false, stderr: withoutCcdRefusal(res.stderr) });
-    const measured = poolFor(await readProjectPools(
-      deps.io,
-      deps.cfg,
-      (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
-      PROJECT_POOLS_REQUEST_BUDGET_MS,
-    ), project);
+    const body = decideProjectPoolBody(req.body);
+    if (!body.ok) return refuseRoute(reply, body.word);
+    const applied = await applyProjectPool({
+      readPool: async (name) => poolFor(await readProjectPools(
+        deps.io,
+        deps.cfg,
+        (timeoutMs, signal) => deps.io.readdir(deps.cfg.registryDir, timeoutMs, signal),
+        PROJECT_POOLS_REQUEST_BUDGET_MS,
+      ), name),
+      runCcd: deps.runCcd, fleetState: () => deps.fleetState,
+    }, project, body.pool);
+    if (applied.kind === 'unsupported') return reply.code(501).send({ ok: false, error: 'unsupported' });
+    if (applied.kind === 'failed') return reply.code(502).send({ ok: false, stderr: applied.stderr });
     // A WARNING, never a refusal (O4): this box's `accounts.json` is one of two
     // hand-owned copies and can lag the fleet's, so "no account carries that
     // name" is a thing worth saying and not a thing worth blocking on.
-    const warn = body.pool !== null && !poolRostered(deps.cfg.roster, body.pool);
-    return { ok: true, pool: measured, ...(warn ? { warning: 'unknown-pool' as const } : {}) };
+    const warn = projectPoolWarning(deps.cfg.roster, body.pool);
+    return { ok: true, pool: applied.pool, ...(warn !== null ? { warning: warn } : {}) };
   });
 
   /**
@@ -4045,6 +4223,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
    * NO NUDGE. Convergence is owned by `ccd-pool-sync.timer`'s pull (ruling R2);
    * the fleet honours this within `OnUnitActiveSec=60s`, and the PWA shows
    * `epoch N / observed M` so the lag is visible rather than mysterious.
+   *
+   * The body's decider is `poolSettingDecide.ts` (NO length>1 pre-check there: the store's `multi-pool-not-supported` is the one
+   * place the one-pool rule is spelled), the act is `poolSettingWriters.ts#applyAccountPools`, which binds and discriminates the
+   * store's result: this handler reads the request and answers, and the settings writer runs the same act.
    */
   app.post('/api/pools/accounts/:id', async (req, reply) => {
     // `notConfigured` is a LOCAL const inside `coord/routes.ts:448`, not an
@@ -4053,46 +4235,16 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return reply.code(501).send({ ok: false, error: 'not-configured' });
     }
     const { id } = req.params as { id: string };
-    if (!ACCOUNT_ID_RE.test(id)) {
-      return reply.code(400).send({ ok: false, error: 'bad-account-id' });
-    }
-    const body = (req.body ?? {}) as { pools?: unknown };
-    if (!Array.isArray(body.pools) || body.pools.some((p) => typeof p !== 'string')) {
-      return reply.code(400).send({ ok: false, error: 'bad-request' });
-    }
-    const pools = body.pools as string[];
-    // POOL_NAME_RE imported from shared/roster.ts, never re-spelled here.
-    if (pools.some((p) => !POOL_NAME_RE.test(p))) {
-      return reply.code(400).send({ ok: false, error: 'bad-pool-name' });
-    }
-    // NO length>1 PRE-CHECK HERE (review round 1, Minor 7 — dropped): it used
-    // to re-spell the store's own one-pool-per-account rule under a SECOND
-    // error token (`one-pool-per-account`), a second vocabulary for one
-    // condition, and it made `setAccountPools`'s real refusal branch below
-    // unreachable through this route, so the "never a silent 200" test could
-    // only prove the PRE-CHECK worked, not the discrimination. The store
-    // (`multi-pool-not-supported`, `SET_ACCOUNT_POOLS_REFUSE_CODES`) is the
-    // one place wave 1's one-pool-per-account rule is now spelled.
-    const written = deps.coord.setAccountPools(
-      // `addedBy` is NULL on this path and that is a real answer, not a gap:
-      // there is no session-id accessor on an armed request here, and identity
-      // on this fleet is ATTRIBUTION, never authentication. A later wave that
-      // wants a name must add a reader, not guess one.
-      { accountId: id, pools, addedBy: null }, deps.poolEdgeLog);
-    // THE OBLIGATION THE TYPE SYSTEM WILL NOT ENFORCE (store.ts:138-143,
-    // :172-177): `written` MUST be bound and its `.ok` discriminated before any
-    // effect is drawn from it — discarding the call outright compiles clean and
-    // silent, and a refusal would then read as a success.
+    const body = decideAccountPoolBody(id, req.body);
+    if (!body.ok) return refuseRoute(reply, body.word);
+    const written = applyAccountPools({ coord: deps.coord, poolEdgeLog: deps.poolEdgeLog }, id, body.pools);
     if (!written.ok) {
       return reply.code(400).send({ ok: false, error: written.error, pools: written.pools });
     }
-    const measured = deps.coord.poolEpoch();
-    // `roster.byId`, not `.accounts.some(...)` (review round 1, Minor 11): the
-    // index this Map exists for, rather than a linear scan that reimplements it.
-    const warn = !deps.cfg.roster.byId.has(id);
+    const warn = accountPoolWarning(deps.cfg.roster, id);
     return {
-      ok: true, epoch: measured.epoch,
-      ...(warn ? { warning: 'unknown-account' as const } : {}),
+      ok: true, epoch: written.epoch,
+      ...(warn !== null ? { warning: warn } : {}),
     };
   });
 
@@ -4223,11 +4375,23 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // but a badly drifted box is a silent input to §5.8's dial that nothing
     // here measures or reports.
     const nowS = Math.floor(Date.now() / 1000);
+    // THE PRODUCTS (Projects P2, call P-a; D-9812, D-9813): each operator's project, the repository whose tag is its pool
+    // (`poolOf`) and its repositories, ADDITIVE: an older `ccd-pool-sync` reads `accounts` only and ignores this key, and the
+    // newer one writes it to two files of their own, `$REG/product-pools` (each project's source) and `$REG/product-repos`
+    // (each project's repositories, which says whether a project holds a session's repository), never into the account
+    // document. A read that throws omits the key rather
+    // than failing the route: the account document must never be held hostage by the projects, and a fleet box with no
+    // products projection places every session by its repository, as before projects.
+    let products: ReturnType<typeof productPoolSources> | undefined;
+    try { products = productPoolSources(deps.coord.db); } catch (e) {
+      console.warn(`ccrc-server: pools/epoch: the projects could not be read, so the answer carries none: ${String(e)}`);
+    }
     return {
       epoch,
       issuedAt: Math.floor(issuedAt / 1000),
       leaseUntil: nowS + Math.floor(POOL_LEASE_MS / 1000),
       accounts,
+      ...(products === undefined ? {} : { products }),
     };
   });
   // The operator's runway read (serviceability PR B; the home plan's question 6): session-gated, masked, read-only.
@@ -4436,7 +4600,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return reply.code(415).send({ ok: false, error: 'unsupported-type' });
     }
     const data = await part.toBuffer();
-    if (data.byteLength > MAX_UPLOAD_BYTES) {
+    if (data.byteLength > CLIP_MAX_BYTES) {
       return reply.code(413).send({ ok: false, error: 'too-large' });
     }
     // `now` and `rand` keep their defaults — the stem is the only thing this
@@ -4468,9 +4632,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (!r.ok) {
       // THREE facts, three answers. 404 asserts the clip does not exist and is
       // now said only when the read PROVED it. An over-cap clip is a real file
-      // this transport cannot carry — 413, the same status the upload route
-      // gives the same ceiling (`MAX_UPLOAD_BYTES`, server.ts:2152-2153), with
-      // the measured size when the agent sent one. Everything else — a dropped
+      // this transport cannot carry — 413, with the measured size when the
+      // agent sent one. That ceiling is the agent's own base64 read cap
+      // (`MAX_READ_B64_BYTES`, `agent/src/fileops.ts`), which bounds every
+      // base64 read it serves and is kept apart from the shared upload limit
+      // (`CLIP_MAX_BYTES`, `shared/api.ts`), never below it; `localIO` has no
+      // cap and never answers it. Everything else — a dropped
       // agent round trip, a whitelist refusal, an EACCES — is 502, matching
       // `GET /api/peers?of=`'s `registry-unmeasurable` rather than
       // manufacturing an absence out of a failure to look (D-114); this route
@@ -4481,18 +4648,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       }
       return reply.code(502).send({ ok: false, error: 'clip-unmeasurable' });
     }
-    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    return reply
-      .type(CLIP_MIME[ext] ?? 'application/octet-stream')
-      // These are bytes a client uploaded, served back from the app's OWN
-      // origin. `CLIP_MIME` names no script type and never should, but that is
-      // only half of it: without `nosniff` a browser may decide for itself that
-      // a `text/plain` clip is really HTML and run it here. Cheap before
-      // documents were admitted, load-bearing now that the store holds text the
-      // user wrote.
-      .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'private, max-age=31536000, immutable')
-      .send(Buffer.from(r.dataB64, 'base64'));
+    // These are bytes a client uploaded, served back from the app's OWN origin: the type, `nosniff`, the sandbox
+    // policy and the disposition are decided once, in `clipServeHeaders` (`clip.ts`), and only sent here.
+    return reply.headers(clipServeHeaders(name)).send(Buffer.from(r.dataB64, 'base64'));
   });
 
   app.post('/api/sessions/:id/swap', async (req, reply) => {
@@ -4828,7 +4986,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         ...claimsPort(coord, id),
         abandonRefusal,
         abandon,
-        boundProgramme: (sid) => { const own = coord.programmeOf(sid, null); return own !== null && own.placeholder === null ? own.slug : null; },
+        boundProgramme: (sid) => coord.boundProgramme(sid),
         endProgramme: (slug) => { coord.decideProgramme({ slug, to: 'abandoned', edge: 'ended', actor: OPERATOR_UNMEASURED,
           why: 'archived with programme end' }, Date.now()); },
       }, id, flags, measure));

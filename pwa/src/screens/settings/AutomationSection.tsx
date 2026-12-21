@@ -10,12 +10,13 @@
 // (`SettingsDataProvider`), never their own endpoints, so the index's status line and this page never read twice; the pause reads the coord frame through the one reader
 // (`childReclaimMarker`). The page's `<h2>` is the frame's and each card's title is an `<h3>`.
 import type { ReactNode } from 'react';
-import { Section } from '@ccrc/ui';
+import { Section, TextLink } from '@ccrc/ui';
 import { CollectLaneSection, PauseAllCleanup } from '../../fleet/CollectLaneSection';
 import { DispatchAbandonSection } from '../../fleet/DispatchAbandonSection';
 import { ScopeSweepSection } from '../../fleet/ScopeSweepSection';
 import { DelegationAdoptSection } from '../../fleet/DelegationAdoptSection';
-import { SETTINGS_CARDS } from '../../fleet/settingsText';
+import { AUTOMATION_MOVED_TEXT, SETTINGS_CARDS, inAppClick } from '../../fleet/settingsText';
+import { UNTRUSTED_BUILD_SETTINGS_PATH } from '../../../../shared/ledgers';
 import { StallWatchSection } from '../StallWatchSection';
 import { OverridesSection } from '../../fleet/OverridesSection';
 import { RollIdleSection } from '../../fleet/RollIdleSection';
@@ -31,6 +32,13 @@ export function AutomationSection({ view }: { view: SettingsView }): ReactNode {
   const pause = SETTINGS_CARDS.automation.pause;
   return (
     <>
+      {/* Shadow lanes, Test box and Work in transcript folders moved to Debug (polish wave 214). A Waiting on you item
+          written before the move names this page in its text, so the place they held says where they went. The line is
+          not for good: it goes once no open item names the old path. */}
+      <p className="settings-note" data-automation-moved="">
+        {AUTOMATION_MOVED_TEXT.note}{' '}
+        <TextLink href={UNTRUSTED_BUILD_SETTINGS_PATH} onClick={inAppClick(UNTRUSTED_BUILD_SETTINGS_PATH)}>{AUTOMATION_MOVED_TEXT.link}</TextLink>
+      </p>
       <StallWatchSection poll={view.stall} />
       <OverridesSection />
       <CollectLaneSection poll={view.collect} />

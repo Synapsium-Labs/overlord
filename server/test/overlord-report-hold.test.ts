@@ -135,7 +135,21 @@ describe('what is not held', () => {
     expect(before.lastGate).toBeNull();
   });
 
-  it('4c. the table: the timer row holds on `card`, the report row on `acked` and records only; the four older rows hold nothing', () => {
+  it('4b2. the pair row\'s mail (from the server, to the role) waits for the card as the timer\'s does: nothing typed, no attempt, no gate stamp, queued', async () => {
+    const { h, coord, w } = await primed([emptyBox, emptyBox, emptyBox]);
+    designate(coord, ID);                                          // no generation minted, no card read: the card hold stands
+    const pair = queueMail(coord, 'server', 'overlord', ID, 'pair: overlap:prog-a:prog-b#1');
+    const before = rowOf(coord, pair.id);
+    await w.sweepMail();
+    await sweepFar(w);
+    expect(literalSends(h.calls)).toEqual([]);
+    expect(keyPresses(h.calls)).toEqual([]);
+    expect(rowOf(coord, pair.id)).toEqual(before);
+    expect(before.attempts).toBe(0);
+    expect(before.lastGate).toBeNull();
+  });
+
+  it('4c. the table: the timer and pair rows hold on `card` (the pair row records only), the report row on `acked` and records only; the four older rows hold nothing', () => {
     const by = Object.fromEntries(FIXED_LINE_MAIL.map((r) => [r.name, { hold: r.hold, push: r.push }]));
     expect(by).toEqual({
       'operator-message': { hold: undefined, push: undefined },
@@ -143,6 +157,7 @@ describe('what is not held', () => {
       'inbox-wake': { hold: undefined, push: undefined },
       'provider-retry': { hold: undefined, push: undefined },
       timer: { hold: 'card', push: undefined },
+      pair: { hold: 'card', push: 'record-only' },
       'overlord-report': { hold: 'acked', push: 'record-only' },
     });
   });
@@ -192,8 +207,10 @@ describe('the push', () => {
     expect(sent.map((p) => p.body)).not.toContain(SUBJECT);
   });
 
-  it('6b. fixedLinePushOf: only the report row says record-only; every other mail answers absent', () => {
+  it('6b. fixedLinePushOf: the report row and the pair row say record-only; every other mail answers absent', () => {
     expect(fixedLinePushOf({ fromId: PEER, subject: SUBJECT, mailToId: 'overlord' })).toBe('record-only');
+    expect(fixedLinePushOf({ fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', mailToId: 'overlord' })).toBe('record-only');
+    expect(fixedLinePushOf({ fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', mailToId: ID })).toBeUndefined();
     expect(fixedLinePushOf({ fromId: PEER, subject: SUBJECT, mailToId: ID })).toBeUndefined();
     expect(fixedLinePushOf({ fromId: 'operator', subject: operatorMessageSubject(3), mailToId: ID })).toBeUndefined();
     expect(fixedLinePushOf({ fromId: TIMER_MAIL_SENDER, subject: 'timer: 1 due', mailToId: 'overlord' })).toBeUndefined();
@@ -210,6 +227,7 @@ describe('the push', () => {
     }, 'recorded-only'],
     ['provider retry', (c) => { const s = providerRetrySubject(NOW + 60_000); queueMail(c, 'operator', ID, ID, s); return s; }, 'recorded-only'],
     ['timer', (c) => { queueMail(c, TIMER_MAIL_SENDER, 'overlord', ID, 'timer: 1 due'); return 'timer: 1 due'; }, 'recorded-only'],
+    ['pair', (c) => { queueMail(c, 'server', 'overlord', ID, 'pair: overlap:prog-a:prog-b#1'); return 'pair: overlap:prog-a:prog-b#1'; }, 'recorded-only'],
   ];
   for (const [name, make, expected] of older) {
     it(`6c. the older row "${name}" is ${expected} (as main does)`, async () => {

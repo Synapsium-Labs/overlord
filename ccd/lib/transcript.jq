@@ -4,6 +4,7 @@
 # ccd/ccrc-doctor-checks. Entry points: `continued_in($u)` (the successor a
 # slurped raw tail window names, or nothing), `last_turn_ts` (the newest real
 # turn's epoch seconds in a slurped raw window, or nothing) and
+# `compact_activity($last)` (the proactive compactor's recovery check),
 # `limit_banner($mode; $since)` (whether the newest real row is a limit or auth
 # banner, as `_transcript_limit_banner` answers it), `agent_end` (how a background agent's transcript tail ends: `finished`,
 # `open`, `rate-limit [<resetsAt>]` or `none`, for the restart manifest's program, D-8368); and, for ccd/session-hook.sh's
@@ -167,6 +168,74 @@ def turn_ts:
    | .timestamp | select(type == "string" and length >= 19)
    | .[:19] | try (strptime("%Y-%m-%dT%H:%M:%S") | mktime) catch empty];
 def last_turn_ts: split("\n") | map(turn_ts[]) | max // empty;
+
+# Claude Code may auto-compact immediately on receiving the injected retry.
+# Only skip that exact boundary + transcript-only summary pair. A manual
+# command, another user message, or an ambiguous session must still count.
+def compact_retry_body:
+  if .[3].type == "system" and .[3].subtype == "compact_boundary"
+     and .[3].compactMetadata.trigger == "auto"
+     and .[4].type == "user" and .[4].isCompactSummary == true
+     and .[4].isVisibleInTranscriptOnly == true
+  then .[5:-1] else .[3:-1] end;
+
+# A retry can resume real work. Keep edits, delegation, unknown tools and
+# unrelated shell calls eligible for compaction. This recognizes the shape
+# of a status check, not whether a shell command is free of side effects.
+def compact_retry_check:
+  .message.content
+  | type == "array" and length > 0 and ([.[] | select((
+      .type == "tool_use" and (
+        .name == "Read" or .name == "Glob" or .name == "Grep"
+        or (.name == "Bash" and (.input.command | type == "string"
+            and test("\\b(mail inbox|status|list)\\b")
+            and (test("\\b(mail\\s+(ack|send|reply)|git\\s+(push|commit|merge|apply)|gh\\s+pr\\s+(create|merge|close|edit))\\b") | not)))
+      )
+    ) | not)] | length == 0);
+
+# A failed proactive /compact can itself trigger a provider retry. That retry
+# can take longer than the cooldown, so counting its reply as fresh work
+# immediately starts the same cycle again. Match only the exact injected line
+# (renderProviderRetryLine in shared/provider-retry.ts) and a linked failure.
+# This affects only proactive compaction. Never hide a turn from other readers.
+def compact_retry_only($last):
+  "ccrc-mail: you have new mail. Your turn ended on a provider error; continue where you stopped." as $retry
+  | if ($last | test("^[0-9]+$")) and contains($retry) then
+      split("\n")
+      | map(select(length > 0) | try fromjson catch null)
+      | map(select(type != "object" or .type == "user" or .type == "assistant"
+                   or .subtype == "local_command" or .subtype == "compact_boundary"))
+      | . as $rows
+      | [to_entries[] | select(.value.type == "user" and (.value.message.content | type) == "string"
+                              and (.value.message.content | startswith("<command-name>/compact</command-name>"))) | .key]
+      | if length == 0 then false else
+          $rows[.[-1]:] as $tail
+          | $tail[0] as $cmd | $tail[1] as $failure
+          | ($cmd.timestamp[:19] | strptime("%Y-%m-%dT%H:%M:%S") | mktime) as $at
+          # ccd stamps lastcompact before typing and waits a second before Enter.
+          # Outside this short window the command may be an independent manual one.
+          | ($at >= ($last | tonumber) and $at <= ($last | tonumber) + 15)
+            and ($cmd.uuid | type == "string" and length > 0)
+            and $failure.type == "system" and $failure.subtype == "local_command"
+            and $failure.parentUuid == $cmd.uuid and $failure.commandRun.command == "compact"
+            and $failure.commandOutcome.kind == "failed"
+            and ($failure.uuid | type == "string" and length > 0) and $tail[2].parentUuid == $failure.uuid
+            and ($cmd.sessionId | type == "string" and length > 0)
+            and ([$tail[] | select(.sessionId != $cmd.sessionId)] | length == 0)
+            and $tail[2].type == "user" and $tail[2].isMeta != true and $tail[2].message.content == $retry
+            and ($tail[-1] | .type == "assistant" and .message.stop_reason == "end_turn"
+                 and .isApiErrorMessage != true and (.message.model | startswith("gpt-")))
+            # D-4940: jq 1.6 can catch a label/break inside try. Count exceptions instead.
+            and ([$tail | compact_retry_body | .[] | select((
+              (.type == "assistant" and .message.stop_reason == "tool_use" and compact_retry_check)
+              or (.type == "user" and (.message.content | type == "array" and length > 0
+                                       and ([.[] | select(.type != "tool_result")] | length == 0)))
+            ) | not)] | length == 0)
+        end
+    else false end;
+
+def compact_activity($last):
+  if (try compact_retry_only($last) catch false) then "compact-retry-only" else last_turn_ts end;
 
 # IS THE NEWEST REAL ROW A LIMIT BANNER (D-2362, D-2456, D-3522, D-3526; #2367
 # moved it here from an inline python reader). `_transcript_limit_banner` in
@@ -344,7 +413,14 @@ def agent_end:
 #   ctx        every string the window's SessionStart `hook_additional_context` rows hold before the marker (W2r PR 2,
 #              plan question 4; the hook hashes each, and only the digests leave the box). The start writes them before
 #              its first request, so once the marker stands an empty list is a measurement, never carried from another start.
+#   build      the Claude Code build that wrote the start (D-9807): the one `version` the window's rows up to and including
+#              the marker carry (a resume may write no versioned row before its request; the marker row carries one), of a
+#              version's shape, or null when they carry none or two. It is the transcript's own word, written by
+#              the build that listed what the report lists; the hook no longer reads `CLAUDE_CODE_EXECPATH`, which a current
+#              build gives its Bash tool's shells and not its hooks (measured on 2.1.348: every hook reads it unset).
 # A shape this build does not know reads that kind "unmeasured".
+# `start_loads/6`'s `$cb` is the carried start's recorded build: the carry `$c` is read only when it equals `build`, so a
+# resume on another build carries nothing. `start_loads/5` takes the carry as given (its caller vouched for the build).
 def sl_rows: split("\n") | map(select(length > 0) | [turn_row] | .[] | select(type == "object" and .isSidechain != true));
 def sl_marker: .type == "api-request" and .querySource == "repl_main_thread";
 def sl_att($k): select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == $k) | .attachment;
@@ -362,13 +438,17 @@ def sl_instr: [.[] | sl_att("instructions")] | if length == 0 then "unmeasured" 
 def sl_end($w): ($w | split("\n")) as $L
   | ([range(0; $L | length) | select([$L[.] | select(length > 0) | turn_row | select(type == "object" and .isSidechain != true and sl_marker)] | length > 0)] | .[0]) as $i
   | [$L[:$i][] | utf8bytelength + 1] | add // 0;
-def start_loads($h; $w; $c; $src; $last):
+def sl_build: [.[] | .version | strings | select(test("\\A[0-9][0-9A-Za-z.+-]{0,31}\\z"))] | unique
+  | if length == 1 then .[0] else null end;
+def start_loads($h; $w; $c0; $src; $last; $cb):
   ($w | sl_rows) as $W | ($h | sl_rows) as $H
   | ([$W | to_entries[] | select(.value | sl_marker) | .key]) as $ms
   | if ($ms | length) == 0 then {state: "wait"} else $ms[0] as $m
   | ([$W[($m + 1):][] | sl_att("prompt_snapshot") | select(.tools != null)] | .[0]) as $snap
   | if $snap == null and ($ms | length) < 2 and ($last | not) then {state: "wait"} else
-    ($W[:$m]) as $pre | ($c | sl_rows) as $C | ($H + $pre) as $hist
+    ($W[:$m]) as $pre | ($W[:($m + 1)] | sl_build) as $build
+    | (if $cb == null or ($build != null and $cb == $build) then $c0 else "" end) as $c
+    | ($c | sl_rows) as $C | ($H + $pre) as $hist
     | ([$hist[] | sl_att("skill_listing")] | .[-1]) as $sk
     | ([$hist[] | sl_att("agent_listing_delta")]) as $ad
     | ([$ad | to_entries[] | select(.value.isInitial == true) | .key] | .[-1]) as $ai
@@ -381,9 +461,10 @@ def start_loads($h; $w; $c; $src; $last):
                   else (. + $d.addedTypes) - (if ($d.removedTypes | type) == "array" then $d.removedTypes else [] end) end) | sl_names end),
        tools: (if $snap == null or ($snap.tools | type) != "array" then "unmeasured" else [$snap.tools[] | .name] | sl_names end),
        toolServers: (if $snap == null or ($snap.tools | type) != "array" then "unmeasured" else [$snap.tools[] | .server | select(. != null)] | sl_names end),
-       ctx: ($pre | sl_ctx),
+       ctx: ($pre | sl_ctx), build: $build,
        carried: ($c != "" and ((($pre | sl_instr) == "unmeasured") or (($pre | sl_hooks) == "unmeasured")))}
     end end;
+def start_loads($h; $w; $c; $src; $last): start_loads($h; $w; $c; $src; $last; null);
 
 # The loads report's two helpers for ccd/session-hook.sh (W1 sandbox, Task 4). `loads_hash_items`: over `start_loads`'s
 # ready answer, each instruction file as `F<path>`, each SessionStart hook command as `C<command>` and each printed context
@@ -559,6 +640,31 @@ def tr_turn($w; $k):
       end
     end;
 def turn_reply($w; $k): tr_turn($w; $k) | {entryUuid, text};
+
+# THE TURN'S CLOSING QUESTION (D-9721). The session hook's main-thread `Stop` of a fleet coordinator, worker or reviewer hands
+# `turn_close_ask` the last REPLY_READ_MAX_BYTES of the transcript. The turn is the newest main-thread real prompt's (`tr_find`);
+# its LAST non-error assistant row's text is the turn's closing text, and that text's last non-blank paragraph, with trailing
+# blanks and markup (`*`, `_`, `)`, quotes, backticks) cut, is what is read. Four words, never folded:
+#   `ask`        the paragraph ends with `?`, and no Bash call of the turn ran `ccrc-api` to raise an item or send mail;
+#   `answered`   it ends with `?`, and the turn did raise an item or send mail (the question went where it is read);
+#   `no`         it does not end with `?`, or the last assistant row holds no text;
+#   `unmeasured` no prompt is in the window, so no turn could be bounded.
+def tca_trim: explode as $c
+  | def keep($i): if $i < 0 then 0 elif ($c[$i] | jsws) or $c[$i] == 42 or $c[$i] == 95 or $c[$i] == 41 or $c[$i] == 34
+      or $c[$i] == 39 or $c[$i] == 96 then keep($i - 1) else $i + 1 end;
+    $c[:keep(($c | length) - 1)] | implode;
+def turn_close_ask($w):
+  tr_rows($w) as $rows
+  | tr_find($rows; ($rows | length) - 1) as $p
+  | if $p == null then "unmeasured"
+    else [$rows[$p + 1:][] | select(.type == "assistant" and .isApiErrorMessage != true)] as $a
+    | ([$a[-1:][] | tr_texts[] | select(tr_nonblank)] | join("\n\n") | split("\n\n") | map(select(tr_nonblank))
+        | if length == 0 then "" else .[-1] | tca_trim end) as $last
+    | [$a[] | .message | select(type == "object") | .content | select(type == "array") | .[]
+        | select(type == "object" and .type == "tool_use" and .name == "Bash") | .input.command | strings
+        | select(contains("ccrc-api") and (contains("items raise") or contains("mail send")))] as $done
+    | if ($last | endswith("?")) | not then "no" elif $done != [] then "answered" else "ask" end
+    end;
 def reply_cut($max): if utf8bytelength <= $max then {text: ., truncated: false}
   else (.[:$max] | explode) as $c
   | [foreach $c[] as $x (0; . + (if $x < 128 then 1 elif $x < 2048 then 2 elif $x < 65536 then 3 else 4 end); .)] as $s
@@ -812,3 +918,18 @@ def turn_end_report($w; $k; $id; $stopAt; $max; $since):
         or .key == "toolsCut")))
       + {stopAt: $stopAt} + (if ($since | type) == "number" then {sinceAt: $since} else {} end) + {fromId: $id} | tojson) end;
 def turn_end_skip_key($w): tr_lastkey(tr_rows($w)) // "-";
+
+# @promise CTX-1
+# Use whole tokens from a single request. Keep multiplication exact, including
+# under jq 1.6, and round down so one token short never reaches the threshold.
+def tr_token_count: type == "number" and . >= 0 and . <= 100000000 and floor == .;
+def pressure_percent($size):
+  select(($size | tr_token_count) and tr_token_count and . > 0 and . <= $size)
+  | (100 * . / $size | floor);
+
+def current_pressure:
+  .context_window_size as $size
+  | .current_usage
+  | [.input_tokens, .cache_creation_input_tokens, .cache_read_input_tokens]
+  | map(select(tr_token_count)) | select(length == 3) | add
+  | (pressure_percent($size)) as $pct | [$pct, .];

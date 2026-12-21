@@ -150,15 +150,22 @@ describe('designationFactFrom: every caller narrows a DesignationRead the same w
   });
   it('a pending-only row is a row with no live id, carrying the pending id, its kind and the row term', () => {
     const r: DesignationRead = { kind: 'not-designated', row: view({ pending: pending('designate') }) };
-    expect(roleOfModule.designationFactFrom(r)).toEqual({ kind: 'row', live: null, pending: 'overlord-new-owl', pendingKind: 'designate', term: 4 });
+    expect(roleOfModule.designationFactFrom(r)).toEqual({ kind: 'row', live: null, pending: 'overlord-new-owl', pendingKind: 'designate', term: 4, stopsOwed: [] });
   });
   it('a retired row (no binding, no attempt) is a row with nothing live or pending', () => {
     expect(roleOfModule.designationFactFrom({ kind: 'not-designated', row: view({}) }))
-      .toEqual({ kind: 'row', live: null, pending: null, pendingKind: null, term: 4 });
+      .toEqual({ kind: 'row', live: null, pending: null, pendingKind: null, term: 4, stopsOwed: [] });
+  });
+  it('the ids still owed a stop ride the row as read, bound or not (Overlord wave 397, which the console list reads)', () => {
+    expect(roleOfModule.designationFactFrom({ kind: 'not-designated', row: view({ stopsOwed: ['overlord-old-elk'] }) }))
+      .toEqual({ kind: 'row', live: null, pending: null, pendingKind: null, term: 4, stopsOwed: ['overlord-old-elk'] });
+    const r: DesignationRead = { kind: 'designated', sessionId: 'overlord-quiet-otter', term: 4,
+      row: view({ bound: { sessionId: 'overlord-quiet-otter', generation: 'g1' }, stopsOwed: ['overlord-old-elk', 'overlord-gone-fox'] }) };
+    expect(roleOfModule.designationFactFrom(r)).toMatchObject({ live: 'overlord-quiet-otter', stopsOwed: ['overlord-old-elk', 'overlord-gone-fox'] });
   });
   it('a live binding carries its id and term; a rebind attempt beside it is pending as well', () => {
     const r: DesignationRead = { kind: 'designated', sessionId: 'overlord-quiet-otter', term: 4,
       row: view({ bound: { sessionId: 'overlord-quiet-otter', generation: 'g1' }, pending: pending('rebind') }) };
-    expect(roleOfModule.designationFactFrom(r)).toEqual({ kind: 'row', live: 'overlord-quiet-otter', pending: 'overlord-new-owl', pendingKind: 'rebind', term: 4 });
+    expect(roleOfModule.designationFactFrom(r)).toEqual({ kind: 'row', live: 'overlord-quiet-otter', pending: 'overlord-new-owl', pendingKind: 'rebind', term: 4, stopsOwed: [] });
   });
 });

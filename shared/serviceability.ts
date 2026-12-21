@@ -53,6 +53,11 @@ export interface LaneFacts {
   fableBilling: FableBilling | 'unset' | 'unread';
   /** The roster's continuity record: `recorded`, `none`, or `unread` (a projection that predates it: bash only). */
   continuity: 'recorded' | 'none' | 'unread';
+  /** A non-Anthropic lane's Fable model (D-9705): `pinned` when its class registry names a fable model its catalogue lists,
+   *  `none` when it names none (or the lane has no registry kind at all), `unread` when the files could not be read. Read
+   *  only for `fable` on a non-Anthropic lane; the server reads no lane's registry on these paths, so it passes `unread`
+   *  (D-9706) and ccd, the authority, measures it. */
+  fableModel: 'pinned' | 'none' | 'unread';
 }
 
 /** Whose question: a session whose side is a set, or an undecidable set, gets the Overlord's arms (plan question 5). */
@@ -75,7 +80,7 @@ export type Serviceability =
   | { kind: 'servable'; figurePct: number }
   | { kind: 'unservable'; why: 'ceiling'; figurePct: number; ceilingPct: number }
   | { kind: 'unservable'; why: 'backend' | 'credits' | 'billing-unset' | 'billing-unread' | 'no-continuity' | 'continuity-unread' }
-  | { kind: 'unmeasured'; why: 'no-figure' | 'stale' };
+  | { kind: 'unmeasured'; why: 'no-figure' | 'stale' | 'class-unread' };
 
 /** One rung DOWN the ladder (§3 "the class ladder"): the predecessor of `cls`
  *  in `CLASSES` (ascending order), or `null` for the ladder's bottom rung.
@@ -100,14 +105,16 @@ export function serviceability(cls: ModelClass | 'default', lane: LaneFacts, ask
 
 function baseServiceability(cls: ModelClass | 'default', lane: LaneFacts, asking: Asking, nowS: number): Serviceability {
   if (cls === 'default') return { kind: 'skipped' };
-  if (cls === 'fable') {
-    // A backend that is not Anthropic has no Fable to serve. That is a fact of
-    // the roster (`telemetry !== 'anthropic'`, the predicate `generate.mjs`
-    // projects into CCRC_ANTHROPIC_BACKEND), so it is a measurement, decided
-    // BEFORE any figure: a gpt lane's share estimate is 0 — "no Fable usage" —
-    // and reading that as servable would place a Fable session where Fable
-    // does not exist.
-    if (!lane.anthropic) return { kind: 'unservable', why: 'backend' };
+  if (cls === 'fable' && !lane.anthropic) {
+    // A backend that is not Anthropic has no Fable of its own, so it serves the class only through its model class
+    // registry (D-9705, design 2026-09-08 §4: the operator classifies a lane's model as Fable-class). Decided BEFORE any
+    // figure: a lane whose registry names no listed fable model is unservable by `backend`, as it always was, because its
+    // Fable share estimate of 0 ("no Fable usage") would otherwise read as room; one the files cannot answer is unmeasured,
+    // never folded either way; and one that pins a listed model is judged as every other class on that lane is, by its own
+    // seven-day figure below. The Fable share ceiling and billing are Anthropic's alone (usage credits), so they never apply.
+    if (lane.fableModel === 'none') return { kind: 'unservable', why: 'backend' };
+    if (lane.fableModel === 'unread') return { kind: 'unmeasured', why: 'class-unread' };
+  } else if (cls === 'fable') {
     // Billing is Fable's alone, after the backend word. Unset and unread refuse as credits would (H16: fail closed).
     if (asking === 'set-side' && lane.fableBilling !== 'included') {
       return { kind: 'unservable', why: lane.fableBilling === 'credits' ? 'credits' : lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset' };

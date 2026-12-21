@@ -42,6 +42,7 @@ import { liveTestFiles, unsafeTestPaths } from './select-tests.mjs';
 import { readTreeScanners } from './tree-scanners.mjs';
 import { MANUAL } from './reach.mjs';
 import { planShards, toMatrix, PROFILES } from './shards.mjs';
+import { quarantinedFiles } from './quarantine.mjs';
 
 /** Repo-relative patterns of the server suites that read the whole tree, so they run on every fast pull request. */
 export const GUARD_TESTS = [
@@ -487,7 +488,8 @@ function main() {
     if (unsafe.length > 0) throw new Error(`a selected test path no shard list can carry: ${unsafe.map((f) => JSON.stringify(f)).join(', ')}`);
     // A heavy scanner the change relates to runs anyway; the summary names the ones that did not run.
     const left = heavy.filter((s) => !sel.files.includes(s.file));
-    const plan = planShards(sel.files, durations, PROFILES.linuxFast);
+    // A quarantined file runs alone after its shard's Test step, so it is packed as solo (D-9878).
+    const plan = planShards(sel.files, durations, PROFILES.linuxFast, { solo: quarantinedFiles(repoDir) });
     writeOutputs({ server_matrix: JSON.stringify(toMatrix(plan)), count: String(sel.files.length), fallback: '' });
     const lines = [
       '## Fast server tests (an ordinary pull request)',

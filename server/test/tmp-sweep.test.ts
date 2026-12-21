@@ -266,12 +266,12 @@ describe('ccd-tmp-sweep: refusals and brakes', () => {
     expect(r.err).toContain('root-outside-tmp');
   });
 
-  it('an absent root is a quiet no-op', () => {
+  it('an absent root ends nothing early: the dead pass walks nothing, the other arms still run, and the summary names no root (review 5958 F6)', () => {
     const f = fixture();
     const r = run(f, [], { CCD_TMP_SWEEP_ROOT: path.join(f.base, 'never-created') });
-    expect(r.code).toBe(0);
-    expect(r.out).toBe('');
+    expect(r.code, r.err).toBe(0);
     expect(r.err).toBe('');
+    expect(r.out).toMatch(/^tmp-sweep: removed 0 unit\(s\) \(0 session dir\(s\), 0 loose\).*; root none(;|$)/m);
   });
 
   it('an unknown argument is a usage error', () => {

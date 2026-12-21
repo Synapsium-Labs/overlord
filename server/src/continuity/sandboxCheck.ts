@@ -23,7 +23,7 @@ import type { StartRow } from '../../../shared/continuity.js';
 import { FLEET_ROLES, type FleetRole } from '../../../shared/fleetRoles.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
-  CLAUDE_CODE_OWN_LISTS, UNMEASURED, isSandboxRole, sandboxPropertiesOf, type ClaudeCodeOwnLists, type LoadedEntry,
+  UNMEASURED, isSandboxRole, sandboxPropertiesOf, type ClaudeCodeOwnLists, type LoadedEntry,
   type LoadedInstruction, type SandboxProperty, type SandboxRole,
 } from '../../../shared/overlord-sandbox.js';
 import { RESEARCH_PROJECT } from '../../../shared/research.js';
@@ -48,12 +48,18 @@ export interface ExpectedSurface {
   readonly digest: string;
   /** `--tools`: the main thread's built-in tools. */
   readonly tools: readonly string[];
+  /** The row's `permissions.deny`, and the built-ins a build offers whatever `--tools` names (Overlord wave 402): an offered tool
+   *  outside `tools` holds only when it is in BOTH, so it is offered but can never run. */
+  readonly deny: readonly string[];
+  readonly unlistedBuiltIns: readonly string[];
   /** The one tool server; its tools are `mcp__<server>__<tool>`. */
   readonly toolServer: string;
   /** The declared reader types (`--agents`). */
   readonly readerTypes: readonly string[];
   /** The skills the profile lists beside Claude Code's own. */
   readonly skills: readonly string[];
+  /** Claude Code's own skills for a signed-in account (Overlord wave 402): held when loaded, never required, by exact name. */
+  readonly signedInSkills: readonly string[];
   /** sha256 of the constitution, the workspace memory file. */
   readonly constitutionSha256: string;
   /** The constitution's one predecessor (`LaunchSurface.constitutionPredecessorSha256`): held as the constitution here, and read as
@@ -65,14 +71,16 @@ export interface ExpectedSurface {
   readonly ownLists: ClaudeCodeOwnLists;
 }
 
-/** The expected surface of a role, or null for a role whose profile has no surface. `ownLists` is the release's table; only a
- *  test passes its own isolated lists (review 3325 F4). */
-export function expectedSurfaceOf(role: FleetRole, ownLists: ClaudeCodeOwnLists = CLAUDE_CODE_OWN_LISTS): ExpectedSurface | null {
+/** The expected surface of a role, or null for a role whose profile has no surface. `ownLists` is required: the Overlord's come
+ *  from the own-lists table through `overlordExpectedSurface.ts` (the one caller in `server/src`), and a test passes its own
+ *  isolated lists. `{}` lists no build, so every build reads `unmeasured`. */
+export function expectedSurfaceOf(role: FleetRole, ownLists: ClaudeCodeOwnLists): ExpectedSurface | null {
   const s = FLEET_ROLES[role].launchProfile.surface;
   if (s === null || !isSandboxRole(role)) return null;
   return {
-    role, properties: sandboxPropertiesOf(role), project: WORKSPACE_PROJECT[role], digest: launchDigestOf(role), tools: s.tools, toolServer: s.toolServer, readerTypes: Object.keys(s.readerTypes),
-    skills: s.skills, constitutionSha256: s.constitutionSha256, constitutionPredecessorSha256: s.constitutionPredecessorSha256,
+    role, properties: sandboxPropertiesOf(role), project: WORKSPACE_PROJECT[role], digest: launchDigestOf(role), tools: s.tools,
+    deny: s.deny, unlistedBuiltIns: s.unlistedBuiltIns, toolServer: s.toolServer, readerTypes: Object.keys(s.readerTypes),
+    skills: s.skills, signedInSkills: s.signedInSkills, constitutionSha256: s.constitutionSha256, constitutionPredecessorSha256: s.constitutionPredecessorSha256,
     hookSha256: createHash('sha256').update(LAUNCH_HOOK_COMMAND, 'utf8').digest('hex'), ownLists,
   };
 }
@@ -112,6 +120,8 @@ const v = (property: SandboxProperty, state: PropertyState, detail: string, from
 const accountFile = (f: LoadedInstruction): boolean => f.type === 'User' && !f.inWorkspace;
 const names = (k: readonly LoadedEntry[]): string[] => k.filter((e): e is string => typeof e === 'string');
 const list = (xs: readonly string[]): string => xs.join(', ');
+/** A launch digest as an operator reads it: its first twelve hex digits. */
+const shortDigest = (d: string): string => d.slice(0, 12);
 
 /** Whether a loaded file's sha256 is the constitution's one predecessor: the one test the sandbox check's instructions arm and the
  *  renewal readings' constitution reading share (rebrand phase 3). Never true with no predecessor, nor for the current sha. */
@@ -137,12 +147,14 @@ function carryWhy(report: StartLoadsRow, carry: CarryFact): string | null {
   return null;
 }
 
-/** A listed kind against the profile's names and the build's own list: within both, and every profile name present. */
+/** A listed kind against the profile's names, the build's own list and the names `tolerated` (skills only: the signed-in
+ *  account's, Overlord wave 402): within them, and every profile name present. A tolerated name is never required, and never
+ *  stands in for the build's own lists. */
 function listed(property: 'skills' | 'agents', got: readonly LoadedEntry[], profile: readonly string[], build: string | null,
-  own: ExpectedSurface['ownLists']): PropertyVerdict {
+  own: ExpectedSurface['ownLists'], tolerated: readonly string[]): PropertyVerdict {
   const lists = build === null ? undefined : own[build];
   if (lists === undefined) return v(property, 'unmeasured', `Claude Code ${build ?? '(unknown build)'} has no measured own lists`);
-  const allowed = new Set([...profile, ...lists[property]]);
+  const allowed = new Set([...profile, ...lists[property], ...tolerated]);
   const have = names(got);
   const extra = have.filter((n) => !allowed.has(n));
   if (extra.length > 0) return v(property, 'failed', `not in the profile: ${list(extra)}`, true);
@@ -162,20 +174,29 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   const carried = carryWhy(report, carry);
   const out: PropertyVerdict[] = [];
 
-  // profile: the role and the digest of the row ccd composed.
+  // profile: the role and the digest of the row ccd composed. A digest that is not this server's names both (Overlord wave 402):
+  // the stop item re-checks a stored report against the server's CURRENT profile, so after a release that changed the row it must
+  // say which row the start ran and which this server holds now, not only that they differ. ccd starts a profiled pane only on a
+  // row that hashes to the route's `profiledigest`, which the server wrote at the create, so the start's row was the server's then.
+  // The report carries no release, so the detail names none.
   if (report.profileRole === null || report.profileDigest === null) out.push(v('profile', 'unmeasured', 'the report names no profile'));
   else if (report.profileRole !== expected.role) out.push(v('profile', 'failed', `the role is ${report.profileRole}`));
-  else if (report.profileDigest !== expected.digest) out.push(v('profile', 'failed', "the digest is not this server's profile"));
-  else out.push(v('profile', 'held', expected.role));
+  else if (report.profileDigest !== expected.digest) {
+    out.push(v('profile', 'failed', `the start ran launch row ${shortDigest(report.profileDigest)}, and this server's profile is now ${shortDigest(expected.digest)}`));
+  } else out.push(v('profile', 'held', expected.role));
 
-  // tools: the offered tools are the profile's built-ins and the tool server's tools, and the server's are offered.
+  // tools: the offered tools are the profile's built-ins and the tool server's tools, and the server's are offered. A built-in
+  // the row lists as unlisted AND denies by name is offered but can never run (Overlord wave 402: 2.1.351 offers `EndConversation`
+  // whatever the deny says), so it holds, and the detail names it; either list alone admits nothing.
   const door = `mcp__${expected.toolServer}__`;
+  const offeredDenied = (t: string): boolean => expected.unlistedBuiltIns.includes(t) && expected.deny.includes(t);
   if (L.tools === UNMEASURED) out.push(v('tools', 'unmeasured', 'the offered tools were not read'));
   else {
-    const extra = names(L.tools).filter((t) => !expected.tools.includes(t) && !t.startsWith(door));
+    const extra = names(L.tools).filter((t) => !expected.tools.includes(t) && !t.startsWith(door) && !offeredDenied(t));
+    const denied = names(L.tools).filter((t) => !expected.tools.includes(t) && offeredDenied(t));
     if (extra.length > 0) out.push(v('tools', 'failed', `not in the profile: ${list(extra)}`, true));
     else if (!names(L.tools).some((t) => t.startsWith(door))) out.push(v('tools', 'failed', `no ${expected.toolServer} tool offered`));
-    else out.push(v('tools', 'held', `${L.tools.length} offered`));
+    else out.push(v('tools', 'held', `${L.tools.length} offered${denied.length > 0 ? `, ${list(denied)} denied by the profile` : ''}`));
   }
 
   // tool-servers: exactly the one server.
@@ -197,9 +218,9 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
 
   // skills and agents: within the profile's names and the build's own lists, and the profile's names present.
   out.push(L.skills === UNMEASURED ? v('skills', 'unmeasured', 'the skills were not read')
-    : listed('skills', L.skills, expected.skills, report.claudeVersion, expected.ownLists));
+    : listed('skills', L.skills, expected.skills, report.claudeVersion, expected.ownLists, expected.signedInSkills));
   out.push(L.agents === UNMEASURED ? v('agents', 'unmeasured', 'the agent types were not read')
-    : listed('agents', L.agents, expected.readerTypes, report.claudeVersion, expected.ownLists));
+    : listed('agents', L.agents, expected.readerTypes, report.claudeVersion, expected.ownLists, []));
 
   // hooks: every SessionStart hook is ccrc's, and ccrc's ran (a failing one is read beside the ones that succeeded).
   if (carried !== null) out.push(v('hooks', 'unmeasured', carried));

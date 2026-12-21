@@ -256,6 +256,15 @@
 .overview .insp-goals-all {
   justify-self: start;
 }
+/* A linked programme gains a navigation row. Tighten only the surrounding
+   whitespace on phones so all four goals retain full-size touch targets. */
+.overview--sheet .insp-section[data-section="programme"]:has(.conversation-trail) {
+  padding-block: var(--sp-1);
+  gap: 0;
+}
+.overview--sheet [data-section="programme"] .insp-body:has(.conversation-trail) {
+  gap: var(--sp-1);
+}
 /* Programme goals (wave 233): the title takes only the remaining space; the bar and percentage stay aligned.
    The hidden name on an unlinked row is positioned within that row, not relative to the sheet. */
 .overview .insp-goals {
@@ -344,6 +353,52 @@
 .overview--sheet .insp-goals-note {
   color: var(--ink-secondary);
   background: var(--bg-sheet);
+}
+
+/* The Docs section (desktop polish wave 242, spec §2.8): under a small label each, Specs and Plans, one row in the Overview
+   rows' own form (`.insp-doors`: an icon, the title cut with an ellipsis, the row's highlight), then See all. A row with no
+   address is the same row as text: no highlight, no underline. A state with no rows says its sentence in the goals note's
+   size and ink. Inks beside their grounds, the page's at a desk and the sheet's on a phone. A title has no break in it at
+   times, so every track down to the row is `minmax(0, 1fr)` and every box `min-width: 0`: else the title's one line sizes
+   the track and is clipped, not cut (measured in Chrome, the label as wide as its text). */
+.overview .insp-docs-group,
+.overview .insp-docs-group .insp-doors {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.overview .insp-docs-group .insp-doors > li {
+  min-width: 0;
+}
+.overview .insp-docs-label {
+  margin: 0;
+  padding-top: var(--sp-1);
+  font-size: var(--fs-2xs);
+  font-weight: var(--weight-medium);
+}
+.overview .insp-doc-text {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.overview .insp-docs-note {
+  margin: 0;
+  font-size: var(--fs-meta);
+}
+.overview .insp-docs-label,
+.overview .insp-docs-note {
+  color: var(--ink-secondary);
+  background: var(--bg-page);
+}
+.overview--sheet .insp-docs-label,
+.overview--sheet .insp-docs-note {
+  color: var(--ink-secondary);
+  background: var(--bg-sheet);
+}
+.overview .insp-docs-all {
+  justify-self: start;
 }
 
 /* The Session section (wave 231): the chips' row, the lane's meter under it, then the details, one under the other. */

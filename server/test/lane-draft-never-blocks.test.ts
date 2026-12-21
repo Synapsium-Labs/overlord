@@ -23,6 +23,7 @@ import { renderMailNudge } from '../src/coord/envelope.js';
 import { dispatchRun, type DispatchRunDeps } from '../src/coord/dispatch.js';
 import { clearSender } from '../src/inject/send.js';
 import { ACTOR_FLAGS_CAP, ROUTE_ARGV_CAP, ROUTE_CAP } from '../src/ccdargv.js';
+import { MAIL_REPLAY_MS } from '../../shared/api.js';
 import { configDirFor } from '../src/config.js';
 import type { PushPayload } from '../src/push.js';
 import { testDeps, withFakeClock } from './helpers.js';
@@ -82,12 +83,12 @@ const paneRunner = (p: Pane, o: { inertStash?: boolean; other?: (args: string[])
 
 // ── the mail lane ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-const seedRecipient = (home: string): void => {
+const seedRecipient = (home: string, id: string = ID): void => {
   const reg = path.join(home, '.cc-sessions');
   mkdirSync(reg, { recursive: true });
   const fields = { wrapper: 'claude', project: 'project-a', workdir: '/w/project-a', uuid: UUID, started: '1' };
-  for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${ID}.${k}`), v);
-  writeFileSync(path.join(reg, `${ID}.hookstate.json`), JSON.stringify({
+  for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${id}.${k}`), v);
+  writeFileSync(path.join(reg, `${id}.hookstate.json`), JSON.stringify({
     v: 1, state: 'done', sessionId: UUID, pid: PID, event: null, updatedAt: Date.now() - 61_000, ask: null, subagents: [] }));
   const live = path.join(home, '.claude', 'sessions');
   mkdirSync(live, { recursive: true });
@@ -96,7 +97,8 @@ const seedRecipient = (home: string): void => {
     status: 'idle', statusUpdatedAt: Date.now() - MAIL_QUIET_MS - 1_000, version: '2.1.303' }));
 };
 
-const mailRig = async (p: Pane, o: { inertStash?: boolean } = {}) => {
+const mailRig = async (p: Pane, o: { inertStash?: boolean; id?: string } = {}) => {
+  const toId = o.id ?? ID;
   const home = mkTmp('ccrc-lane-draft-');
   mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
   const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
@@ -105,10 +107,10 @@ const mailRig = async (p: Pane, o: { inertStash?: boolean } = {}) => {
     push: { notify: async (x: PushPayload) => { sent.push(x); } } as never };
   const w = new FleetWatcher(withFakeClock(deps), new Bus(), 2000);
   await w.tick();                 // primed on an empty registry: no pane is captured
-  seedRecipient(home);
-  const mail = coord.insertMail({ fromId: 'project-a-sender', fromUuid: 'b'.repeat(36), toId: ID, runId: null,
+  seedRecipient(home, toId);
+  const mail = coord.insertMail({ fromId: 'project-a-sender', fromUuid: 'b'.repeat(36), toId, runId: null,
     kind: 'status', subject: 'wave-brief', body: 'go', artifacts: [] });
-  const d = coord.queueDelivery(mail.id, ID, 'ccrc-mail test payload');
+  const d = coord.queueDelivery(mail.id, toId, 'ccrc-mail test payload');
   const row = () => coord.db.prepare('SELECT state, attempts, lastError, lastGate, parkedAt, parkReason FROM mail_deliveries WHERE id = ?')
     .get(d.id) as { state: string; attempts: number; lastError: string | null; lastGate: string | null;
       parkedAt: number | null; parkReason: string | null };
@@ -195,6 +197,96 @@ describe('the mail lane stashes a draft (D-5912)', () => {
   });
 });
 
+// ── a person's paste chip and fence (desktop polish wave 266) ───────────────────────────────────────────────────────────
+
+// The lane no longer clears a paste chip or a ```ccrc-mail fence on shape: nothing proves who typed one, so each is a
+// draft like any other, stashed around the nudge and given back, on a first delivery and on every replay and retry.
+describe("the mail lane leaves a person's paste chip and fence alone (desktop polish wave 266)", () => {
+  /** The first delivery, then the replay of the same unacked delivery once MAIL_REPLAY_MS has passed. */
+  const deliverThenReplay = async (box: string) => {
+    const p: Pane = { box, stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    await r.w.sweepMail();
+    vi.setSystemTime(NOW + MAIL_REPLAY_MS + 60_000);
+    seedRecipient(r.home);
+    await r.w.sweepMail();
+    return { p, r };
+  };
+
+  it.each([
+    ['a paste chip with a line count', '[Pasted text #1 +12 lines]'],
+    ['a paste chip without one', '[Pasted text #3]'],
+    ['a stranded ccrc-mail fence', '```ccrc-mail'],
+  ])('%s survives the first delivery and its replay: stashed and given back, never cleared', async (_name, box) => {
+    const { p, r } = await deliverThenReplay(box);
+    expect(p.keys).not.toContain('C-u');
+    expect(p.box, 'given back').toBe(box);
+    expect(p.stash).toBeNull();
+    expect(p.history).toEqual([NUDGE, NUDGE]);
+    expect(r.row().state).toBe('delivered');
+  }, 60_000);
+
+  it('a paste chip on a delivery with earlier failed attempts is stashed and given back, never cleared', async () => {
+    const p: Pane = { box: '[Pasted text #1 +12 lines]', stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare('UPDATE mail_deliveries SET attempts = 2 WHERE id = ?').run(r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['C-s', `lit:${NUDGE}`, 'Enter']);
+    expect(p.box).toBe('[Pasted text #1 +12 lines]');
+    expect(r.row().state).toBe('delivered');
+  });
+
+  it('a paste chip over a stash already held, with prior attempts, meets stash-occupied and is never cleared', async () => {
+    const p: Pane = { box: '[Pasted text #1 +12 lines]', stash: 'an earlier stashed note', history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare('UPDATE mail_deliveries SET attempts = 2 WHERE id = ?').run(r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual([]);
+    expect(r.row()).toMatchObject({ state: 'queued', lastError: 'stash-occupied', lastGate: 'stash-occupied' });
+    expect(p.box).toBe('[Pasted text #1 +12 lines]');
+    expect(p.stash).toBe('an earlier stashed note');
+  });
+
+  // What remains of the lane's own recovery: its own unsubmitted nudge, proven by its text and its place in the box.
+  it("the lane's own leftover nudge on a replay is resumed with Enter only, never cleared or stashed", async () => {
+    const p: Pane = { box: NUDGE, stash: null, history: [], keys: [] };
+    const r = await mailRig(p);
+    r.coord.db.prepare("UPDATE mail_deliveries SET state = 'delivered', deliveredAt = ? WHERE id = ?")
+      .run(NOW - MAIL_REPLAY_MS - 1_000, r.id);
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['Enter']);
+    expect(p.history.at(-1)).toBe(NUDGE);
+    expect(p.stash).toBeNull();
+    expect(p.keys).not.toContain('C-u');
+    expect(p.keys).not.toContain('C-s');
+  });
+
+  // The known limit (review 6226 F2, the coordinator's ruling): at a recipient id of 81 or more characters the generic
+  // nudge is longer than Claude Code's 800-character paste floor, so a nudge of the lane's own that was never submitted
+  // is left as a chip. Nothing proves that chip is the lane's, so it is a draft too: stashed and given back on this
+  // delivery and on every later one, until someone sends or clears it. Never cleared, never lost.
+  it("at an id of 81 or more characters, the lane's own leftover chip is stashed and given back on every delivery", async () => {
+    const longId = `project-a-${'w'.repeat(71)}`;
+    const longNudge = renderMailNudge(longId);
+    expect(longId).toHaveLength(81);
+    expect(longNudge.length).toBeGreaterThan(800);
+    const chip = '[Pasted text #1]';
+    const p: Pane = { box: chip, stash: null, history: [], keys: [] };
+    const r = await mailRig(p, { id: longId });
+    await r.w.sweepMail();
+    expect(p.keys).toEqual(['C-s', `lit:${longNudge}`, 'Enter']);
+    expect(p.box, 'given back').toBe(chip);
+    vi.setSystemTime(NOW + MAIL_REPLAY_MS + 60_000);
+    seedRecipient(r.home, longId);
+    await r.w.sweepMail();
+    expect(p.keys).not.toContain('C-u');
+    expect(p.history).toEqual([longNudge, longNudge]);
+    expect(p.box, 'given back again: it stays until someone sends or clears it').toBe(chip);
+    expect(p.stash).toBeNull();
+    expect(r.row().state).toBe('delivered');
+  }, 60_000);
+});
+
 // ── dispatch's `/clear` ─────────────────────────────────────────────────────────────────────────────────────────────
 
 describe("dispatch's `/clear` stashes a draft (D-5912)", () => {
@@ -248,9 +340,14 @@ const CALL_SITES: readonly Site[] = [
   { file: 'inject/promptSession.ts', fn: 'promptSession', policy: 'refuse-or-replace' },   // the PWA's human send (the prompt route's tail)
   { file: 'watch.ts', fn: 'idleNudgeOne', policy: 'stash' },                     // the idle compact nudge
   { file: 'watch.ts', fn: 'mailPass', policy: 'stash' },                        // every mail
-  // The renewal host's two first prompts, one call per `RenewalPrompt` row (Overlord W1a; the Overlord's own row, designation).
+  // The renewal host's prompts, one call per `RenewalPrompt` row (Overlord W1a; the Overlord's own row, designation; the
+  // carry-on line typed once a renewed session's probes pass, D-9704; the coordinator's first prompt and the continue nudge,
+  // coordinator unattended work M2-2 and M2-3).
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-first-prompt`
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `overlord-first-prompt`
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-continue` (D-9704)
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `coordinator-renewal-first-prompt`
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-continue-nudge`
   // The paste delivery recipe's driver (Desktop polish wave 178): the route's own options on a test box capture's own session.
   { file: 'inject/deliveryDrive.ts', fn: 'driveCase', policy: 'refuse-or-replace' },
   // The box frames recipe's step (Desktop polish wave 187): the same driver's send step, the route's own options too.

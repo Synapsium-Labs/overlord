@@ -64,7 +64,9 @@ W1a with no word, and they answer while a generation finishes starting, so they 
 | `feed` | The newest feed events, masked, for every programme or one | `overlord-readers-v1` |
 | `name pool read` | One open name pool ask: the character, its theme, the most names to send and every name the pool has held | `overlord-v1` |
 | `name pool` | Answers a name pool ask with a batch of names; the answer is counts only | `overlord-v1` |
-| `relay`, `close-request`, `drop-request`, `nudge-owner` | Moves a request to its owner, closes or drops it, nudges the owner | `overlord-route-v1` |
+| `open request` | Opens a request, citing operator messages or none; a root request spends what it cites | `overlord-route-v1` |
+| `drop request`, `close request` | Drops a request, or closes one no owner took, each at the revision you read | `overlord-route-v1` |
+| `relay`, `nudge-owner` | Moves a request to its owner, nudges the owner | `overlord-route-v1` |
 | `link team` | Links a project to one of its current Linear team candidates, as a call made in the operator's name | `overlord-v1` |
 
 **Marked text.** The board and the reader doors (`docs`, `item`, `programme story`, `landing`, `feed`) hand you every text a

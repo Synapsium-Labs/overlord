@@ -4,7 +4,7 @@
 // `ok` with an answering link, and `unmeasured` with no stall all read as "no banner": a banner that fires on nothing
 // stops being read.
 import type { FleetHealth } from '../../../shared/api';
-import { PSI_WARN_FULL_PCT, readHostPressure, type HostPressureHealth, type PsiResource } from '../../../shared/pressure';
+import { PSI_WARN_FULL_PCT, SCOPE_STALLS_MAX, readHostPressure, type HostPressureHealth, type PsiResource, type StallSource } from '../../../shared/pressure';
 
 /** Does the banner show? The server's level is `warn` or `critical`, or it read a stalled link as host pressure. The
  *  banner stack asks it (BannerStack.tsx). */
@@ -35,8 +35,30 @@ export function pressureLine(p: HostPressureHealth): string {
   const stalled = figures.filter((f) => f.pct >= PSI_WARN_FULL_PCT);
   const shown = stalled.length > 0 ? stalled : figures;
   const shares = shown.map((f) => `${f.name} stalled ${f.pct}%`).join(' · ');
-  const tail = shares === '' ? '' : ` · ${shares}`;
+  const memoryStalled = shown.some((f) => f.name === 'memory' && f.pct >= PSI_WARN_FULL_PCT);
+  const tail = (shares === '' ? '' : ` · ${shares}`) + (memoryStalled ? sourceWords(p.source ?? null) : '');
   if (p.link === 'host-pressure') return `Fleet host thrashing: the agent is stalled by host pressure, not offline${tail}`;
   if (p.level === 'critical') return `Fleet host thrashing${tail}`;
   return stalled.length > 0 ? `Fleet host under ${stalled.map((f) => f.name).join(' and ')} pressure${tail}` : `Fleet host under pressure${tail}`;
+}
+
+/** A cgroup limit in whole GB (GiB, as systemd's `8G` means), or MB below one. */
+const sizeWords = (b: number): string => (b >= 2 ** 30 ? `${Math.round(b / 2 ** 30)} GB` : `${Math.max(1, Math.round(b / 2 ** 20))} MB`);
+
+/** D-9702: where the server says the memory stall sits, as the banner's last clause, or nothing. One session at (or within
+ *  5% of) its own `memory.high` says so, because that is the case where the box-wide figure overstates the fleet's stall:
+ *  that session's tasks are stalled at their own limit, not the box out of memory. A scope no session owns is "one pane".
+ *  Unmeasured, or no source from an older server, adds nothing: the banner never names a session it was not told of. */
+export function sourceWords(s: StallSource | null): string {
+  if (s === null) return '';
+  switch (s.kind) {
+    case 'one-session': {
+      const who = s.session ?? 'one pane';
+      const atLimit = s.highBytes !== null && s.currentBytes >= s.highBytes * 0.95;
+      return atLimit ? ` · mostly ${who}, at its ${sizeWords(s.highBytes!)} limit` : ` · mostly ${who}`;
+    }
+    case 'several-sessions': return s.count >= SCOPE_STALLS_MAX ? ` · in ${SCOPE_STALLS_MAX} or more sessions` : ` · in ${s.count} sessions`;
+    case 'outside-sessions': return ' · outside the sessions';
+    case 'unmeasured': return '';
+  }
 }

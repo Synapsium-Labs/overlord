@@ -1,16 +1,18 @@
 // L3 adapter: the start report's table and the generations' (Overlord spec §3.3.11, H12, W1a), the card's and the notes'
 // (§3.3.3, §3.3.2; each its own section below), and the probes' (§3.3.5, the last section). `continuity_starts` has one writer, `insertStart`, and its reads:
-// `startsSince` (the generations lane's), `anyStart` (the first-run panel's), `startsOf`, and the act-key claim's `newestMintedStartOf` and `startByNonce`; `continuity_generations` and `continuity_cursor` are written only through the
+// `startsSince` (the generations lane's), `anyStart` (the first-run panel's), `startsOf`, `startById`, the card lead rule's `firstStartSince`, and the act-key claim's `newestMintedStartOf` and `startByNonce`; `continuity_generations` and `continuity_cursor` are written only through the
 // generation functions below, by the generations lane. `CoordStore` keeps one-line delegates of the same names. Nothing
 // here decides: the door (`routes.ts`) validates, the lane's deciders decide, and this file records and measures.
 // The renewal readings' section (W1, PR A) reads the closed-book spot probes by class and keeps the daily backstop's row,
 // `renewal_backstop_settings`, whose one writer is `setBackstop`, called only by its door.
+// `continuity_degrade_stays` (D-9771) is written by `noteDegradeStay` (the renewal act's) and cleared by `stepGeneration` on a
+// live step that proves a conversation; `degradeStaysOf` reads it.
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import {
   GENERATION_STATES, HOLD_OFF_MS, STATE_DEADLINE_S, isBookState, isGenerationOutcome, isGenerationState, isNoteKeyKind, isNoteKind,
-  isProbeClass, isProbeGrade, isProbeRoundKind, isRenewalTrigger, isTriggerClass, startSourceOf, type BookState, type ContinuityReadDoor,
-  type GenerationOutcome, type GenerationState, type HandoverNote, type HandoverThread, type NoteKey, type NoteKind, type ProbeClass,
-  type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type TriggerClass,
+  isProbeClass, isProbeGrade, isProbeRoundKind, isRenewalTrigger, isTriggerClass, handoverNoteFrom, startSourceOf, type BookState, type ContinuityReadDoor,
+  type GenerationOutcome, type GenerationState, type HandoverNote, type NoteKey, type NoteKind, type ProbeClass,
+  type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type StartSource, type TriggerClass,
 } from '../../../shared/continuity.js';
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
@@ -166,6 +168,21 @@ export function startById(db: DatabaseSync, id: number): StartRead {
     const row = stmt(db,
       'SELECT id, sessionId, reportId, uuid, source, model, rowIncarnation, reportedAt, receivedAt FROM continuity_starts WHERE id = ?',
     ).get(id) as unknown as (Omit<StartRow, 'source'> & { source: string }) | undefined;
+    return { ok: true, row: row === undefined ? null : { ...row, source: startSourceOf(row.source) } };
+  } catch (e) {
+    return { ok: false, detail: `continuity_starts read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** The session's first start of `source` the server received after `since`, both on the server's clock (`receivedAt`), with
+ *  no window: the card lead rule's compaction read (coordinator unattended work M1-2, review 5906 F4), which `startsOf`'s
+ *  newest-N window would cut after many starts. `row: null` is none; a failed read answers ok: false. */
+export function firstStartSince(db: DatabaseSync, sessionId: string, source: StartSource, since: number): StartRead {
+  try {
+    const row = stmt(db,
+      'SELECT id, sessionId, reportId, uuid, source, model, rowIncarnation, reportedAt, receivedAt FROM continuity_starts '
+      + 'WHERE sessionId = ? AND source = ? AND receivedAt > ? ORDER BY receivedAt, id LIMIT 1',
+    ).get(sessionId, source, since) as unknown as (Omit<StartRow, 'source'> & { source: string }) | undefined;
     return { ok: true, row: row === undefined ? null : { ...row, source: startSourceOf(row.source) } };
   } catch (e) {
     return { ok: false, detail: `continuity_starts read failed: ${e instanceof Error ? e.message : String(e)}` };
@@ -688,14 +705,35 @@ export function mintGeneration(db: DatabaseSync, input: MintInput, expect: GenEx
   }
 }
 
+/** A generation `carded` on its walk's own column, as SQL: the go-live's clock restart applies to it (wave 405). */
+const CARDED_LIVE_SQL = "(walk = 'live' AND state = 'carded')";
+const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
+
 /** The designate arm's re-stamp (Overlord designation plan Task 1, X5), `overlordDesignationStore.ts#goLive`'s: the body's live
  *  generation, minted under its own session id (or already `overlord`), takes identity `overlord` and the raised `term`. It
  *  runs INSIDE the caller's transaction (`tx` does not nest), so it opens none and answers `changed: false` rather than
- *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index). */
-export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number): { changed: boolean } {
-  return changedOf(stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ? WHERE sessionId = ? AND state <> 'ended' "
-    + "AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o WHERE o.identity = 'overlord' "
-    + "AND o.state <> 'ended' AND o.sessionId <> ?)").run(term, sessionId, sessionId, sessionId));
+ *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index).
+ *  Overlord wave 405: the same write restarts the `carded` clock of a generation it re-stamps that is still `carded` on its walk's
+ *  column. While the designation waits on the body its card door refuses every recorded read (`renewing`, step 9 of
+ *  `overlordGate.ts`), and the lane feeds that generation neither its re-nudge nor its deadline (`renewalFeed.ts#renewalFeed`'s
+ *  `pending`), so the clock counts from the go-live at `at`: entered again then, its deadline `STATE_DEADLINE_S.carded` from then
+ *  and its re-nudge unspent. This is the one exception to setting a deadline only on entry (slug
+ *  deadline-set-once-rounds-fit-inside): an attempt's `carded` is no renewal's, so it spends no renewal budget. A generation past
+ *  `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names the walk restarted, or null. */
+export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number):
+  { changed: boolean; recarded: WalkMode | null } {
+  const deadline = deadlineFor('carded', at);
+  const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
+  const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
+    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, `
+    + `deadlineAt = CASE WHEN ${CARDED_LIVE_SQL} THEN ? ELSE deadlineAt END, `
+    + `shadowDeadlineAt = CASE WHEN ${CARDED_SHADOW_SQL} THEN ? ELSE shadowDeadlineAt END `
+    + "WHERE sessionId = ? AND state <> 'ended' AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o "
+    + "WHERE o.identity = 'overlord' AND o.state <> 'ended' AND o.sessionId <> ?) "
+    + `RETURNING CASE WHEN ${CARDED_LIVE_SQL} THEN 'live' WHEN ${CARDED_SHADOW_SQL} THEN 'shadow' END AS recarded`)
+    .all(term, at, deadline, deadline, sessionId, sessionId, sessionId) as { recarded: unknown }[];
+  const walks = rows.map((r) => r.recarded);
+  return { changed: rows.length === 1, recarded: walks.includes('live') ? 'live' : walks.includes('shadow') ? 'shadow' : null };
 }
 
 /** Retire's writer (Overlord designation A, F4): end the live `overlord` generation of `sessionId` with outcome `retired`, as a mint
@@ -720,7 +758,10 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
  *  `degraded` clears it and ends the walk. A step never ends a generation: only a mint does, so `ended` is refused.
  *  `card`, when given (a `card-read` step), records the card hash and snapshot the generation read, in the same write.
  *  `onProven`, when given, runs inside the step's transaction after a live step `provesConversation` (L1); a throw from it
- *  rolls the step back, so it answers its refusals as values. */
+ *  rolls the step back, so it answers its refusals as values.
+ *  A step that enters `checkpointed`, in either walk, writes `checkpointedAt` (`now`) in the same UPDATE as the state, its one
+ *  writer (wave 358, migration 170): any other step keeps it, so a retry in `clearing` keeps the walk's entry, and the next
+ *  walk's entry overwrites it. The seal reads it as its window's start (`checkpointedEntryOf`). */
 export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, next: GenView, live: boolean, now: number,
   card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null): StepResult {
   if (next.state === 'ended' || !GENERATION_STATES.includes(next.state)) return { changed: false };
@@ -732,7 +773,7 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
   const deadlineCol = mode === 'live' ? 'deadlineAt' : 'shadowDeadlineAt';
   const deadlineSet = entering ? `, ${deadlineCol} = ?` : '';
   const args: (number | string | null)[] = [next.state, walk, next.cls, next.proven ? 1 : 0, next.renudged ? 1 : 0, next.probeRounds,
-    next.hostEnded ? 1 : 0, next.tries];
+    next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null];
   if (entering) args.push(now, deadlineFor(next.state, now));
   if (card !== null) args.push(card.hash, card.snapshotId);
   const cardSet = card === null ? '' : ', cardHash = ?, snapshotId = ?';
@@ -741,9 +782,15 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
   try {
     return tx(db, (): StepResult => {
       const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt)${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
+      // D-9771: a live step that proves a conversation ends the session's degrade streak, in this transaction, so the streak and
+      // the proof never disagree: every stay of the session still uncleared is cleared (`degradeStaysOf` no longer reads it).
+      if (w.changed && mode === 'live' && provesConversation(current, next.state)) {
+        stmt(db, 'UPDATE continuity_degrade_stays SET clearedAt = ? WHERE clearedAt IS NULL AND sessionId = '
+          + '(SELECT sessionId FROM continuity_generations WHERE id = ?)').run(now, id);
+      }
       // A live step that proves the generation's conversation runs `onProven` LAST, in this transaction (the caller's rebind of
       // the session's programme, D-9495), so the binding moves with the go-live or not at all.
       if (w.changed && mode === 'live' && onProven !== null && provesConversation(current, next.state)) onProven();
@@ -1293,16 +1340,8 @@ function noteKeyOfJson(ref: unknown): NoteKey | null {
 
 function handoverNoteOf(text: string): HandoverNote | null {
   try {
-    const v = JSON.parse(text) as Record<string, unknown>;
-    const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === 'string');
-    if (!Array.isArray(v.threads) || !strings(v.cautions) || typeof v.tone !== 'string') return null;
-    const threads: HandoverThread[] = [];
-    for (const t of v.threads as Record<string, unknown>[]) {
-      const key = noteKeyOfJson(t?.ref);
-      if (typeof t?.waitsOn !== 'string' || typeof t.next !== 'string' || key === null) return null;
-      threads.push({ ref: key, waitsOn: t.waitsOn, next: t.next });
-    }
-    return { threads, cautions: v.cautions, tone: v.tone };
+    const v: unknown = JSON.parse(text);
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? handoverNoteFrom(v as Record<string, unknown>, noteKeyOfJson) : null;
   } catch {
     return null;
   }
@@ -1373,9 +1412,11 @@ export function handoverBefore(db: DatabaseSync, identity: string, liveGeneratio
 // ------------------------------------------------------------------------------------------------- the checkpoint
 // `continuity_checkpoints` and `continuity_renew_calls` (Overlord spec §3.3.2 C37, §3.3.11 H12, W1a, the renewal act; its
 // migration). ONE writer, the generations lane, through `putCheckpoint`, `claimRenewCall` and `answerRenewCall`; the card's gatherer
-// reads the checkpoint of the generation that ended last (`checkpointBefore`), the lane the renew calls of one generation
-// (`renewCallsOf`) and a coordinator's rulings (`rulingRowsOf`, which reads mail and writes nothing). A failed statement
-// answers ok: false, never a throw; a row this build cannot read fails the read whole, never a partial row.
+// reads the checkpoint of the generation that ended last (`checkpointBefore`); the lane reads `continuity_renew_calls` twice,
+// the calls of one renewal (`renewCallsOf`) and, for the seal's fallback window, the generation's newest earlier episode
+// (`renewEpisodeBefore`), and a coordinator's rulings (`rulingRowsOf`, which reads mail and writes nothing). The seal's window
+// itself is the generation's stored entry into `checkpointed` (`checkpointedEntryOf`, on `continuity_generations`). A failed
+// statement answers ok: false, never a throw; a row this build cannot read fails the read whole, never a partial row.
 
 /** One stored checkpoint, with the outcome the generation it was assembled for ended with (null while it is still live). */
 export interface CheckpointRow {
@@ -1467,6 +1508,23 @@ export function checkpointBefore(db: DatabaseSync, identity: string, liveGenerat
   }
 }
 
+/** The outcome stored on the generation just before `liveGenerationId` in its identity's line (the one the live generation
+ *  replaced), found by place in the line as `handoverBefore` does, or null when there is none (a first mint). The start scope
+ *  record's key reads it (`moveScope.ts#startKeyOf`, call 5273's rule), never the live row's own outcome. A predecessor whose
+ *  outcome is NULL or a word this build does not know is a failed read, never null. */
+export function outcomeBefore(db: DatabaseSync, identity: string, liveGenerationId: number):
+  { ok: true; outcome: GenerationOutcome | null } | { ok: false; detail: string } {
+  try {
+    const row = stmt(db, 'SELECT id, outcome FROM continuity_generations WHERE identity = ? AND id < ? ORDER BY id DESC LIMIT 1')
+      .get(identity, liveGenerationId) as { id: unknown; outcome: unknown } | undefined;
+    if (row === undefined) return { ok: true, outcome: null };
+    if (!isGenerationOutcome(row.outcome)) return { ok: false, detail: `continuity_generations row ${String(row.id)}: outcome unreadable` };
+    return { ok: true, outcome: row.outcome };
+  } catch (e) {
+    return { ok: false, detail: `continuity_generations read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 /** One `SessionHost.renew` call the lane made for one try of one renewal of a generation. A renewal is an EPISODE, named by
  *  the wall time its generation entered `clearing` (set once on entry and kept while it retries there), because a
  *  generation that went back to `active` may renew again and its tries start at 1 again (slug renew-calls-keyed-by-episode).
@@ -1504,6 +1562,53 @@ export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: strin
   }
 }
 
+/** One stay of a generation in `degraded` (D-9771, `continuity_degrade_stays`): the generation, the time it entered the state,
+ *  its session and number, when the renewal act noted it, why it degraded, and when a later proof of the session cleared it. */
+export interface DegradeStayRow {
+  readonly genId: number; readonly stayAt: number; readonly sessionId: string; readonly n: number; readonly at: number;
+  readonly why: string; readonly clearedAt: number | null;
+}
+export type DegradeStaysRead = { ok: true; rows: DegradeStayRow[] } | { ok: false; detail: string };
+
+/** Notes one stay of a generation in `degraded` (D-9771), once: `noted: true` for the one caller that inserted the row, and
+ *  `first: true` when it was also the generation's first stay, which is the claim of the session's one notice for that
+ *  generation (claimed BEFORE the notice is sent, as a renew call is, so a retry or a restart never sends a second one). A
+ *  stay already noted answers `noted: false, first: false`. A statement that fails is `ok: false`, kept apart from both. */
+export function noteDegradeStay(db: DatabaseSync, s: Omit<DegradeStayRow, 'clearedAt'>):
+  { ok: true; noted: boolean; first: boolean } | { ok: false } {
+  try {
+    return tx(db, () => {
+      const res = stmt(db, 'INSERT OR IGNORE INTO continuity_degrade_stays (genId, stayAt, sessionId, n, at, why, clearedAt) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+        .run(s.genId, s.stayAt, s.sessionId, s.n, s.at, s.why);
+      if (Number(res.changes) !== 1) return { ok: true as const, noted: false, first: false };
+      const rows = stmt(db, 'SELECT count(*) AS c FROM continuity_degrade_stays WHERE genId = ?').get(s.genId) as { c: number };
+      return { ok: true as const, noted: true, first: Number(rows.c) === 1 };
+    });
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** A session's stays in `degraded` that no proof has cleared since (D-9771), oldest first: the streak
+ *  `renewalFeed.ts#degradeStreakOf` measures. A row this build cannot read fails the read naming it, never a shorter streak. */
+export function degradeStaysOf(db: DatabaseSync, sessionId: string): DegradeStaysRead {
+  try {
+    const raws = stmt(db, 'SELECT genId, stayAt, sessionId, n, at, why, clearedAt FROM continuity_degrade_stays '
+      + 'WHERE sessionId = ? AND clearedAt IS NULL ORDER BY at, genId, stayAt').all(sessionId) as Record<string, unknown>[];
+    const rows: DegradeStayRow[] = [];
+    for (const r of raws) {
+      const whole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+      if (!whole(r.genId) || !whole(r.stayAt) || !whole(r.n) || !whole(r.at) || typeof r.sessionId !== 'string' || typeof r.why !== 'string') {
+        return { ok: false, detail: `continuity_degrade_stays row of generation ${String(r.genId)}: not a stay this build can read` };
+      }
+      rows.push({ genId: r.genId, stayAt: r.stayAt, sessionId: r.sessionId, n: r.n, at: r.at, why: r.why, clearedAt: null });
+    }
+    return { ok: true, rows };
+  } catch (e) {
+    return { ok: false, detail: `continuity_degrade_stays read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 /** The generation's newest renewal episode before `episode` (the time an earlier walk entered `clearing`), or null when no
  *  earlier walk claimed a call: where the walk the seal serves can have begun at the earliest (wave 357 fix round 1, F2). */
 export type RenewEpisodeRead = { ok: true; episode: number | null } | { ok: false; detail: string };
@@ -1516,6 +1621,26 @@ export function renewEpisodeBefore(db: DatabaseSync, generationId: number, episo
     return ep === null ? { ok: false, detail: `continuity_renew_calls episode ${String(row.episode)} does not read` } : { ok: true, episode: ep };
   } catch (e) {
     return { ok: false, detail: `continuity_renew_calls read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** The wall time the generation last stepped into `checkpointed` (`continuity_generations.checkpointedAt`, migration 170;
+ *  `stepGeneration` its one writer), the start of the seal's window (wave 358). `at: null` is a generation that has not entered
+ *  `checkpointed` since the column was added: the seal then keeps the episode form (`renewEpisodeBefore`). A generation with no
+ *  row, a value that is not an integer and a failed statement are a failed read, never null. */
+export type CheckpointedEntryRead = { ok: true; at: number | null } | { ok: false; detail: string };
+export function checkpointedEntryOf(db: DatabaseSync, generationId: number): CheckpointedEntryRead {
+  try {
+    const row = stmt(db, 'SELECT checkpointedAt FROM continuity_generations WHERE id = ?').get(generationId) as { checkpointedAt?: unknown } | undefined;
+    if (row === undefined) return { ok: false, detail: `continuity_generations has no row ${generationId}` };
+    if (row.checkpointedAt === null) return { ok: true, at: null };
+    // `intOrNull` takes any finite number; a stored REAL such as 1.5 is no entry time either (review 5665 A2).
+    const at = intOrNull(row.checkpointedAt);
+    return at === null || !Number.isSafeInteger(at)
+      ? { ok: false, detail: `continuity_generations row ${generationId}'s checkpointedAt ${String(row.checkpointedAt)} does not read` }
+      : { ok: true, at };
+  } catch (e) {
+    return { ok: false, detail: `continuity_generations read failed: ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 

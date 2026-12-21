@@ -9,6 +9,7 @@
 // `pull_request` run, whose checks attach to the PR's head sha while it tested `refs/pull/N/merge`, another tree.
 import { describe, it, expect } from 'vitest';
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -16,8 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   artifactCandidates, isTrustedRun, pickArtifact, isTrustedFullSuiteRun, isGreenFullSuiteJob, greenFullSuiteOn,
+  VERIFY_JOB, isTrustedVerifyRun, isVerifyJobGreen, lastVerified,
 } from '../../.github/ci/main-artifact.mjs';
 import type { Artifact, Run, WorkflowRun, Job } from '../../.github/ci/main-artifact.mjs';
+import { mkTmp } from './tmpHelpers.js';
 
 const REPO_ID = 1001;
 const FORK_ID = 2002;
@@ -286,11 +289,187 @@ describe('the green-full-suite CLI, against a local fake of the REST API', () =>
     }
   });
 
+  // `--run-out <file>` (effortless install wave 11): the stable gate's promotion downloads the install times from the
+  // run that decided it, so the deciding run's id rides out beside the answer. Written only on found; never created
+  // otherwise; stdout is the same either way.
+  it('--run-out: found=true writes the id of the run whose job was green, and a newline; stdout is unchanged', async () => {
+    const dir = mkTmp('ccrc-main-artifact-runout-');
+    const out = path.join(dir, 'evidence-run');
+    await withApi({
+      // run 6 is trusted but red; run 77 is the one whose full-suite is green.
+      [runsRoute(1)]: { total_count: 2, workflow_runs: [wfRun(6), wfRun(77)] },
+      [jobsRoute(6, 1)]: { total_count: 1, jobs: [job('full-suite', 'failure')] },
+      [jobsRoute(77, 1)]: { total_count: 1, jobs: [job('full-suite')] },
+    }, async (base) => {
+      const r = await cli(base, ['green-full-suite', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA, '--run-out', out]);
+      expect(r).toMatchObject({ status: 0, stdout: 'found=true\n' });
+      expect(readFileSync(out, 'utf8')).toBe('77\n');
+    });
+  });
+
+  it('--run-out: found=false writes no file', async () => {
+    const dir = mkTmp('ccrc-main-artifact-runout-none-');
+    const out = path.join(dir, 'evidence-run');
+    await withApi({
+      [runsRoute(1)]: { total_count: 1, workflow_runs: [wfRun(6)] },
+      [jobsRoute(6, 1)]: { total_count: 1, jobs: [job('full-suite', 'failure')] },
+    }, async (base) => {
+      const r = await cli(base, ['green-full-suite', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA, '--run-out', out]);
+      expect(r).toMatchObject({ status: 0, stdout: 'found=false\n' });
+      expect(existsSync(out)).toBe(false);
+    });
+  });
+
+  it('--run-out: an API failure writes no file and prints no answer', async () => {
+    const dir = mkTmp('ccrc-main-artifact-runout-fail-');
+    const out = path.join(dir, 'evidence-run');
+    await withApi({}, async (base) => {
+      const r = await cli(base, ['green-full-suite', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA, '--run-out', out]);
+      expect(r.status).toBe(1);
+      expect(r.stdout).not.toMatch(/found=/);
+      expect(existsSync(out)).toBe(false);
+    });
+  });
+
+  it('without --run-out the found answer is exactly as before, and the usage sentence names the flag', async () => {
+    await withApi({
+      [runsRoute(1)]: { total_count: 1, workflow_runs: [wfRun(77)] },
+      [jobsRoute(77, 1)]: { total_count: 1, jobs: [job('full-suite')] },
+    }, async (base) => {
+      const r = await cli(base);
+      expect(r).toMatchObject({ status: 0, stdout: 'found=true\n' });
+    });
+    await withApi({}, async (base) => {
+      const r = await cli(base, ['green-full-suite', '--repo', 'o/r']);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('[--run-out FILE]');
+    });
+  });
+
   it('the picker\'s own usage is unchanged', async () => {
     await withApi({}, async (base) => {
       const r = await cli(base, ['--repo', 'o/r', '--repo-id', String(REPO_ID), '--name', 'testmap']);
       expect(r.status).toBe(0);
       expect(r.stdout).toContain('artifact_id=\nrun_id=\nhead_sha=\n');
+    });
+  });
+});
+
+// ── the verified head (fast-merge plan 3.5) ───────────────────────────────────
+describe('isTrustedVerifyRun / isVerifyJobGreen / lastVerified: only a push on main of this repository is evidence', () => {
+  const push = (id: number, sha: string, over: Partial<WorkflowRun> & { headRepo?: number, repoId?: number } = {}) =>
+    wfRun(id, { event: 'push', head_sha: sha, ...over });
+  const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
+
+  it("the job's one spelling", () => {
+    expect(VERIFY_JOB).toBe('post-merge verify');
+  });
+
+  it('a push run of ci.yml on main of this repository is trusted; a pull request, a queue run, a schedule, a fork or another workflow is not', () => {
+    expect(isTrustedVerifyRun(push(1, A), REPO_ID)).toBe(true);
+    for (const event of ['pull_request', 'merge_group', 'schedule', 'workflow_dispatch']) expect(isTrustedVerifyRun(push(2, A, { event }), REPO_ID), event).toBe(false);
+    expect(isTrustedVerifyRun(push(3, A, { head_branch: 'stable' }), REPO_ID)).toBe(false);
+    expect(isTrustedVerifyRun(push(4, A, { headRepo: FORK_ID }), REPO_ID)).toBe(false);
+    expect(isTrustedVerifyRun(push(5, A, { repoId: FORK_ID }), REPO_ID)).toBe(false);
+    expect(isTrustedVerifyRun(push(6, A, { path: '.github/workflows/release-stable.yml' }), REPO_ID)).toBe(false);
+    expect(isTrustedVerifyRun(null, REPO_ID)).toBe(false);
+  });
+
+  it('only a successful job of exactly that name is green', () => {
+    expect(isVerifyJobGreen(job('post-merge verify'))).toBe(true);
+    expect(isVerifyJobGreen(job('post-merge verify', 'failure'))).toBe(false);
+    expect(isVerifyJobGreen(job('post-merge verify', null))).toBe(false);
+    expect(isVerifyJobGreen(job('full-suite'))).toBe(false);
+    expect(isVerifyJobGreen(null)).toBe(false);
+  });
+
+  it('lastVerified: the newest trusted run with a green verify job whose sha is an ancestor of head', () => {
+    const runs = [push(30, C), push(20, B), push(10, A)];
+    const jobsByRun = { 30: [job(VERIFY_JOB, 'failure')], 20: [job(VERIFY_JOB)], 10: [job(VERIFY_JOB)] };
+    const all = () => true;
+    expect(lastVerified({ runs, jobsByRun, isAncestor: all, head: C, repoId: REPO_ID })).toBe(B);
+    // B is not an ancestor of head (a run of another line): skipped, A answers.
+    expect(lastVerified({ runs, jobsByRun, isAncestor: (sha: string) => sha !== B, head: C, repoId: REPO_ID })).toBe(A);
+    expect(lastVerified({ runs, jobsByRun: { 30: [job(VERIFY_JOB, 'failure')] }, isAncestor: all, head: C, repoId: REPO_ID })).toBeNull();
+  });
+
+  it('a pull_request run, or a merge_group run, with a green job of that name is no evidence', () => {
+    const runs = [push(40, B, { event: 'pull_request' }), push(41, A, { event: 'merge_group' })];
+    const jobsByRun = { 40: [job(VERIFY_JOB)], 41: [job(VERIFY_JOB)] };
+    expect(lastVerified({ runs, jobsByRun, isAncestor: () => true, head: C, repoId: REPO_ID })).toBeNull();
+  });
+});
+
+describe('the verified and last-verified CLIs, against a local fake of the REST API', () => {
+  const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.github', 'ci', 'main-artifact.mjs');
+  type Answer = { status: number, stdout: string, stderr: string };
+  async function withApi(routes: Record<string, unknown>, fn: (base: string) => Promise<void>): Promise<void> {
+    const server = createServer((req, res) => {
+      const body = routes[req.url ?? ''];
+      if (req.headers.authorization !== 'Bearer t0ken' || body === undefined) { res.statusCode = 500; res.end('{}'); return; }
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    try { await fn(`http://127.0.0.1:${(server.address() as AddressInfo).port}`); } finally { server.close(); }
+  }
+  const cli = async (base: string, args: string[], cwd?: string): Promise<Answer> => {
+    try {
+      const { stdout, stderr } = await promisify(execFile)(process.execPath, [CLI, ...args], {
+        cwd, env: { ...process.env, GITHUB_API_URL: base, GITHUB_TOKEN: 't0ken', GITHUB_OUTPUT: '' },
+      });
+      return { status: 0, stdout, stderr };
+    } catch (e) {
+      const err = e as { code?: number, stdout?: string, stderr?: string };
+      return { status: err.code ?? -1, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
+    }
+  };
+  const runsOf = (sha: string) => `/repos/o/r/actions/runs?head_sha=${sha}&per_page=100&page=1`;
+  const jobsOf = (id: number) => `/repos/o/r/actions/runs/${id}/jobs?per_page=100&page=1`;
+  const pushRun = (id: number, sha: string, event = 'push') => wfRun(id, { event, head_sha: sha });
+
+  it('verified --sha: found=true on a green verify job of a trusted push run, found=false otherwise', async () => {
+    await withApi({ [runsOf(SHA)]: { workflow_runs: [pushRun(9, SHA, 'pull_request'), pushRun(8, SHA)] }, [jobsOf(8)]: { jobs: [job(VERIFY_JOB)] } }, async (base) => {
+      expect(await cli(base, ['verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA])).toMatchObject({ status: 0, stdout: 'found=true\n' });
+    });
+    await withApi({ [runsOf(SHA)]: { workflow_runs: [pushRun(8, SHA)] }, [jobsOf(8)]: { jobs: [job(VERIFY_JOB, 'failure')] } }, async (base) => {
+      expect(await cli(base, ['verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA])).toMatchObject({ status: 0, stdout: 'found=false\n' });
+    });
+  });
+
+  it('verified: an API failure or a bad argument prints nothing and exits 1', async () => {
+    await withApi({}, async (base) => {
+      const r = await cli(base, ['verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', SHA]);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe('');
+      const bad = await cli(base, ['verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--sha', 'HEAD']);
+      expect(bad.status).toBe(1);
+      expect(bad.stdout).toBe('');
+    });
+  });
+
+  it('last-verified --head: the newest green verified ancestor, read from a real git history; none when there is none', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const repo = mkTmp('ccrc-last-verified-');
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
+    git('commit', '-q', '--allow-empty', '-m', 'one'); const one = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'two'); const two = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', '-m', 'three'); const three = git('rev-parse', 'HEAD');
+    const listing = `/repos/o/r/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100&page=1`;
+    await withApi({
+      [listing]: { workflow_runs: [pushRun(3, three), pushRun(2, two), pushRun(1, one)] },
+      [jobsOf(3)]: { jobs: [job(VERIFY_JOB, 'failure')] }, [jobsOf(2)]: { jobs: [job(VERIFY_JOB)] }, [jobsOf(1)]: { jobs: [job(VERIFY_JOB)] },
+    }, async (base) => {
+      expect(await cli(base, ['last-verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--head', three], repo)).toMatchObject({ status: 0, stdout: `sha=${two}\n` });
+    });
+    await withApi({ [listing]: { workflow_runs: [pushRun(3, three)] }, [jobsOf(3)]: { jobs: [job(VERIFY_JOB, 'failure')] } }, async (base) => {
+      expect(await cli(base, ['last-verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--head', three], repo)).toMatchObject({ status: 0, stdout: 'sha=none\n' });
+    });
+    await withApi({}, async (base) => {
+      const r = await cli(base, ['last-verified', '--repo', 'o/r', '--repo-id', String(REPO_ID), '--head', three], repo);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toBe('');
     });
   });
 });

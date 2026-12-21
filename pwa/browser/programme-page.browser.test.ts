@@ -2,9 +2,10 @@
 // §8.5, §9.5), in a real Chrome over the production build: 360, 390, 1280, 1470 and 1920 wide, both skins, both themes.
 // jsdom cannot lay a column out, so what the page FITS is measured here: no sideways page scroll, no row wider than its box,
 // Resume and the closed-waves fold at the tap floor. Since desktop polish wave 234 (spec 2026-12-03 §2) the page is a header
-// and three tabs, so the columns of o8 are gone: the header's counters, Refresh and the tabs sit at the tap floor, the tabs
+// and its tabs (five since programme console C3 added Decisions and C4 History), so the columns of o8 are gone: the header's counters, Refresh and the tabs sit at the tap floor, the tabs
 // sit under the header, and the Runs section is the Runs & claims tab's panel, opened by its tab. This fixture's plan answers
-// no work; `programme-work-page.browser.test.ts` draws the Work map and measures it. Names are neutral.
+// no work; `programme-work-page.browser.test.ts` draws the Work map and measures it. Names are neutral. On a phone the tabs are one
+// line that scrolls inside its row (spec 2026-12-15 §5.5), and a path naming the last tab opens with that tab in view.
 //
 //   CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/programme-page.browser.test.ts
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -123,6 +124,10 @@ for (const width of WIDTHS) {
               });
               const heights = (sel: string): number[] => [...document.querySelectorAll<HTMLElement>(sel)].map((el) => el.getBoundingClientRect().height);
               const head = box('.ph-head'), tabs = box('[role="tablist"]'), panel = box('[role="tabpanel"]');
+              const list = document.querySelector<HTMLElement>('[role="tablist"]')!;
+              const tabTops = [...list.querySelectorAll<HTMLElement>('[role="tab"]')].map((el) => Math.round(el.getBoundingClientRect().top));
+              const row = { tops: tabTops, overflowX: getComputedStyle(list).overflowX, bar: list.offsetHeight - list.clientHeight
+                - parseFloat(getComputedStyle(list).borderTopWidth) - parseFloat(getComputedStyle(list).borderBottomWidth) };
               const wide = [...document.querySelectorAll<HTMLElement>('.ph-head, [role="tablist"], [role="tabpanel"]')]
                 .map((el) => el.getBoundingClientRect().right).filter((r) => r > innerWidth + 1);
               return {
@@ -130,7 +135,7 @@ for (const width of WIDTHS) {
                 resume: box('[data-testid="programme-facts"] .pv-resume').height, fold: box('[data-testid="programme-runs"] .prc-fold').height,
                 counters: heights('.ph-counter'), tabs: heights('[role="tab"]'), refresh: box('.ph-refresh').height,
                 order: { headB: head.bottom, tabsT: tabs.top, tabsB: tabs.bottom, panelT: panel.top }, wide,
-                rowCount: rows.length, seen,
+                rowCount: rows.length, seen, row,
               };
             });
             expect(m.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
@@ -148,10 +153,51 @@ for (const width of WIDTHS) {
             // The header, then the tabs, then the one panel, each inside the window; every control at the tap floor.
             expect(m.counters, 'the four counters').toHaveLength(4);
             for (const h of [...m.counters, ...m.tabs, m.refresh]) expect(h, 'a header control or tab at the tap floor').toBeGreaterThanOrEqual(m.tap - 1);
-            expect(m.tabs, 'three tabs').toHaveLength(3);
+            // Five since programme console C3's Decisions and C4's History. On a phone they are one line that scrolls sideways inside
+            // the row (spec 2026-12-15 §5.5), each at the tap floor, and `wide` below proves the row itself ends inside the window; at a
+            // desk the row does not scroll. Neither draws a scroll bar under the tabs.
+            expect(m.tabs, 'five tabs').toHaveLength(5);
+            if (width < 900) {
+              expect(new Set(m.row.tops).size, 'the tabs on one line').toBe(1);
+              expect(m.row.overflowX, 'the row scrolls inside itself').toBe('auto');
+            } else {
+              expect(m.row.overflowX, 'a desk row does not scroll').toBe('visible');
+            }
+            expect(m.row.bar, 'no scroll bar under the tabs').toBeLessThanOrEqual(0);
             expect(m.order.tabsT, 'the tabs sit under the header').toBeGreaterThanOrEqual(m.order.headB - 1);
             expect(m.order.panelT, 'the panel sits under the tabs').toBeGreaterThanOrEqual(m.order.tabsB - 1);
             expect(m.wide, 'nothing ends past the window').toEqual([]);
+            expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+          } finally {
+            await ctx.close();
+          }
+        });
+
+        it('opened on its last tab, shows that tab inside the row without moving the page, and keeps it shown as the tab changes', async () => {
+          const { ctx, page, errors } = await openApp(browser!, { skin, theme, width }, FIXTURE);
+          try {
+            await page.clock.setFixedTime(NOW);
+            await page.goto(`${server!.origin}/programmes/prog-a/history`);
+            await expectStampedTheme(page, theme);
+            await page.locator('[role="tab"][aria-selected="true"][data-tab="history"]').waitFor({ timeout: 30_000 });
+            const shown = (tab: string): Promise<{ inside: boolean; scrollY: number; page: number; scrolled: number }> => page.evaluate((t) => {
+              const list = document.querySelector<HTMLElement>('[role="tablist"]')!;
+              const r = list.querySelector<HTMLElement>(`[role="tab"][data-tab="${t}"]`)!.getBoundingClientRect();
+              const l = list.getBoundingClientRect();
+              return { inside: r.left >= l.left - 1 && r.right <= l.right + 1, scrollY: scrollY,
+                page: document.documentElement.scrollWidth - document.documentElement.clientWidth, scrolled: list.scrollLeft };
+            }, tab);
+            // The browser scrolls the row smoothly or at once; either way the tab ends wholly inside it.
+            await expect.poll(async () => (await shown('history')).inside, { timeout: 5_000 }).toBe(true);
+            const last = await shown('history');
+            expect(last.scrollY, 'the page did not move').toBe(0);
+            expect(last.page, 'no sideways page scroll').toBeLessThanOrEqual(0);
+            if (width >= 900) expect(last.scrolled, 'a desk row never scrolls').toBe(0);
+            // Home from the keyboard selects the first tab, and the row brings it back into view.
+            await page.locator('[role="tab"][data-tab="history"]').focus();
+            await page.keyboard.press('Home');
+            await page.locator('[role="tab"][aria-selected="true"][data-tab="work"]').waitFor({ timeout: 30_000 });
+            await expect.poll(async () => (await shown('work')).inside, { timeout: 5_000 }).toBe(true);
             expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
           } finally {
             await ctx.close();
@@ -161,3 +207,88 @@ for (const width of WIDTHS) {
     }
   }
 }
+
+// @promise OVD-S45
+it('workspace names the primary destination Programmes on phone and desktop', async () => {
+  for (const width of [390, 1280]) {
+    const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width }, FIXTURE);
+    try {
+      await page.goto(server!.origin + '/programmes/prog-a');
+      await page.locator('.ph-head').waitFor();
+      expect(await page.locator('nav [aria-label="Programmes"]:visible').count()).toBe(1);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S46
+it('workspace keeps the recovery action and deadline above compact phone tabs', async () => {
+  const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 390 }, FIXTURE);
+  try {
+    await page.goto(server!.origin + '/programmes/prog-a');
+    await page.locator('.pv-resume').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.locator('.ph-head').innerText()).toContain('closes it in');
+    expect(await page.locator('.ph-head').evaluate(el => el.getBoundingClientRect().height)).toBeLessThan(420);
+    expect(await page.locator('.pv-resume').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S47
+it('workspace reveals History after late tab growth and respects a subsequent manual scroll', async () => {
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 360 }, FIXTURE);
+  try {
+    await page.goto(server!.origin + '/programmes/prog-a/history');
+    const list = page.locator('.ph-tabs');
+    await list.locator('[data-tab="history"][aria-selected="true"]').waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await list.evaluate(el => {
+      el.scrollLeft = el.scrollWidth;
+      const first = el.firstElementChild as HTMLElement;
+      first.style.minWidth = (first.offsetWidth + 52) + 'px';
+    });
+    await expect.poll(() => list.evaluate(el => el.lastElementChild!.getBoundingClientRect().right
+      - el.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+    await list.evaluate(el => { el.scrollLeft = 0; });
+    await page.waitForTimeout(300);
+    expect(await list.evaluate(el => el.scrollLeft)).toBe(0);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S48
+it('workspace retains the parent project and keyboard-selected tab on a wide screen', async () => {
+  const member = { slug: 'prog-a', title: 'Programme A', state: 'open', homeProject: 'project-a' };
+  const productIndex = { ok: true, unassigned: [], products: [{
+    id: 7, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 3 }, programmes: [member],
+  }] };
+  const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 3440 },
+    { ...FIXTURE, api: { ...FIXTURE.api, '/api/products': productIndex } });
+  try {
+    await page.goto(server!.origin + '/programmes/prog-a');
+    const tab = page.locator('.ph-tabs [data-tab="work"]');
+    await tab.press('ArrowRight');
+    await page.locator('.ph-tabs [data-tab="runs"][aria-selected="true"]').waitFor();
+    expect(await page.locator('.ph-head a[href="/projects/7"]').count()).toBe(1);
+    expect(await page.locator('.ph-head').evaluate(el => el.clientWidth)).toBeLessThan(1800);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S49
+it('workspace identifies unassigned work without inferring a project from its repository', async () => {
+  const member = { slug: 'prog-a', title: 'Programme A', state: 'open', homeProject: 'project-a' };
+  const productIndex = { ok: true, unassigned: [], products: [{
+    id: 7, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 3 }, programmes: [member],
+  }] };
+  const index = { ...productIndex, products: [], unassigned: [member] };
+  const { ctx, page } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 390 },
+    { api: { ...FIXTURE.api, '/api/products': index }, fleetFrames: [] });
+  try {
+    await page.goto(server!.origin + '/programmes/prog-a');
+    await page.locator('.ph-head').waitFor();
+    await expect.poll(() => page.locator('.ph-head').innerText()).toContain('Unassigned');
+    expect(await page.locator('.ph-head a[href^="/projects/"]').count()).toBe(0);
+    expect(await page.locator('.pv-resume').count()).toBe(0);
+  } finally { await ctx.close(); }
+});

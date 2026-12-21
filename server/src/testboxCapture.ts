@@ -33,6 +33,12 @@
 //   - A FRAMES job (`recipe: 'frames'`, a part; Desktop polish wave 187) maps every row the same way as a delivery job, its
 //     result read from the reply's `frames` field: answered with a frames result ... answered, unread; `frames` null ...
 //     unavailable `unanswered`; its `not-taken` ... `recipe-not-run` with the detail; with no part ... `not-started`, never asked.
+//   - An OWN-LISTS job (`recipe: 'own-lists'`, a role; Overlord own lists W2) maps every row the same way as a frames job, its
+//     result read from the reply's `ownLists` field: answered with an own-lists result ... answered, unread; `ownLists` null
+//     ... unavailable `unanswered`; its `not-taken` ... `recipe-not-run` with the detail; with no role ... `not-started`, never asked.
+//     An own-lists job's outcome `unread` (the box ended the capture with a result this side's reader refuses, another
+//     release's shape; sent, and no fault) ................................................ unread, with the detail; for any
+//     other recipe (its reader never admits the word) ...................................... unavailable `unanswered`
 //   - outcome `unanswered` ................................................................. unavailable `unanswered`
 //   - a thrown io call (the member never rejects, and the lane catches too) ............... unavailable `unanswered`
 //   - a `refused` reply with no refusal word (the op's reader forbids it) ................. unavailable `unanswered`
@@ -47,7 +53,9 @@ import type { TestboxCaptureReply } from '../../shared/agent-protocol.js';
 
 const gone = (why: BuildCaptureUnavailable): BuildCaptureAnswer => ({ kind: 'unavailable', why });
 
-function answerOf(r: TestboxCaptureReply, recipe: 'delivery' | 'frames' | undefined): BuildCaptureAnswer {
+type Recipe = 'delivery' | 'frames' | 'own-lists' | undefined;
+
+function answerOf(r: TestboxCaptureReply, recipe: Recipe): BuildCaptureAnswer {
   const own = recipe !== undefined;
   switch (r.outcome) {
     case 'unconfigured': case 'unreachable': case 'bad-answer': return gone('no-test-box');
@@ -61,20 +69,26 @@ function answerOf(r: TestboxCaptureReply, recipe: 'delivery' | 'frames' | undefi
         case 'capture-id-used': default: return gone('unanswered');
       }
     case 'answered': {
-      const got = recipe === 'delivery' ? r.delivery ?? null : recipe === 'frames' ? r.frames ?? null : r.result;
+      const got = recipe === 'delivery' ? r.delivery ?? null : recipe === 'frames' ? r.frames ?? null : recipe === 'own-lists' ? r.ownLists ?? null : r.result;
       return got === null ? gone('unanswered') : { kind: 'answered', result: got };
     }
+    // An own-lists job's box answered a result this side's reader refuses: told from no answer, so the lane counts no fault. No
+    // other recipe's reader admits the word, so for one it can only be no verdict.
+    case 'unread': return recipe === 'own-lists' ? { kind: 'unread', ...(r.detail === null ? {} : { detail: r.detail }) } : gone('unanswered');
     case 'unanswered': return gone('unanswered');
   }
 }
 
 /** The log line of a reply whose `detail` the port's word drops (a refusal's detail is its word's sentence, and a verdict is
  *  kept, so neither is logged). */
-function logDropped(build: string, r: TestboxCaptureReply, recipe: 'delivery' | 'frames' | undefined): void {
-  const kept = recipe === 'delivery' ? (r.delivery ?? null) !== null : recipe === 'frames' ? (r.frames ?? null) !== null : r.result !== null;
+function logDropped(build: string, r: TestboxCaptureReply, recipe: Recipe): void {
+  const kept = recipe === 'delivery' ? (r.delivery ?? null) !== null : recipe === 'frames' ? (r.frames ?? null) !== null
+    : recipe === 'own-lists' ? (r.ownLists ?? null) !== null : r.result !== null;
   if (r.detail === null || r.outcome === 'refused' || (r.outcome === 'answered' && kept)) return;
   // A delivery or frames job's not-taken: its detail rides the answer, and the lane's one line says it (review 3898 F6).
   if (recipe !== undefined && r.outcome === 'not-taken') return;
+  // An own-lists job's `unread`: the lane writes the one line, as for a not-taken one.
+  if (recipe === 'own-lists' && r.outcome === 'unread') return;
   console.warn(`ccrc-server: build capture ${build}: ${r.outcome}, no verdict: ${r.detail}`);
 }
 
@@ -85,9 +99,11 @@ export function testboxCaptureTransport(io: () => Pick<FleetIO, 'testboxCapture'
       try {
         const recipe = job.recipe;
         // A delivery or frames job carries its part; one that does not is never asked (`not-started`: no job went out).
-        if (recipe !== undefined && job.part === undefined) return gone('not-started');
+        // An own-lists job carries its role the same way; one with no role is never asked either.
+        if (recipe === 'own-lists' ? job.role === undefined : recipe !== undefined && job.part === undefined) return gone('not-started');
         const asked = recipe === 'delivery' ? await io().testboxCapture(job.build, 'delivery', job.part!)
           : recipe === 'frames' ? await io().testboxCapture(job.build, 'frames', job.part!)
+          : recipe === 'own-lists' ? await io().testboxCapture(job.build, 'own-lists', job.role!)
           : await io().testboxCapture(job.build);
         if (!asked.ok) {
           switch (asked.reason) {

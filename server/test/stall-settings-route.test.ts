@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Deps } from '../src/server.js';
 import { registerCoordRoutes } from '../src/coord/routes.js';
+import { parsedFile, sourceOfSymbol } from './scan/symbols.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { NotifyLog } from '../src/notifylog.js';
@@ -615,11 +616,28 @@ const stallWatchBlock = (raw: string): string => {
 /** The word the old Notifications row label began with. */
 const DEVICE_WORD = /phone/i;
 
+/** Settings S3 (Task 2): the text of `coordSettingActs.ts#applyStallSettings`'s implementation, keyed on the parsed symbol
+ *  (ARCH-06's counting rule). It has overload signatures, so it is the one declaration of that name with a body: the longest. */
+const applyStallSettingsBody = (): string => {
+  const parsed = parsedFile('server/src/coord/coordSettingActs.ts');
+  const decls = parsed.symbols.filter((s) => s.name === 'applyStallSettings').sort((a, b) => (b.end - b.start) - (a.end - a.start));
+  expect(decls.length, 'applyStallSettings is gone').toBeGreaterThan(0);
+  return parsed.text.slice(decls[0]!.start, decls[0]!.end);
+};
+
 describe('M29: the handler never branches on the device label, and the new prose names no device', () => {
-  it('CONTROL: the POST slice is the handler, and it hands the label to deviceActor exactly once', () => {
+  // Settings S3 (Task 2): the handler no longer spells `deviceActor(...)` itself. It asks `doorActorOf(req)` once, and that
+  // one helper (shared by every extracted settings door) hands the session's label to `deviceActor` and nowhere else.
+  // Keyed on the symbol (ARCH-06's counting rule); `sourceOfSymbol` throws when the helper is gone or declared twice.
+  const doorActorDef = (): string => stripComments(sourceOfSymbol('server/src/coord/routes.ts', 'registerCoordRoutes.doorActorOf'));
+
+  it('CONTROL: the POST slice is the handler, and it hands the label to the actor helper exactly once', () => {
     const body = stripComments(postHandler(ROUTES_SRC()));
-    expect(body.length).toBeGreaterThan(400);
-    expect(body.split('deviceActor(sessionAuth(req).device)').length - 1).toBe(1);
+    expect(body.length).toBeGreaterThan(300);
+    expect(body.split('doorActorOf(req)').length - 1).toBe(1);
+    // The helper is the one place the label reaches deviceActor, once, and the armed flag is its only branch.
+    const def = doorActorDef();
+    expect(def.split('deviceActor(sessionAuth(req).device)').length - 1).toBe(1);
   });
 
   it('CONTROL (R51 (c)): the slice ends at the handler\'s own closing brace, never on into what follows it', () => {
@@ -635,8 +653,11 @@ describe('M29: the handler never branches on the device label, and the new prose
   });
 
   it('with that one call removed, no device token is left in the POST handler', () => {
-    const stripped = stripComments(postHandler(ROUTES_SRC())).replace(/deviceActor\(sessionAuth\(req\)\.device\)/g, '');
+    const stripped = stripComments(postHandler(ROUTES_SRC())).replace(/doorActorOf\(req\)/g, '');
     expect(stripped, 'the stall-watch POST must not branch on device').not.toMatch(/\bdevice\b/);
+    // And the helper the handler hands the label to only passes it on (S3: it moved out of the handler).
+    const def = doorActorDef().replace(/deviceActor\(sessionAuth\(req\)\.device\)/g, '');
+    expect(def, 'doorActorOf must not branch on device').not.toMatch(/\bdevice\b/);
   });
 
   it('CONTROL: the device-word scan sees the word where it is (the caps docstring)', () => {
@@ -662,15 +683,20 @@ describe('M16b: the arming row has one writer, the session-only door', () => {
     expect([...storeSrc.matchAll(/\bsetStallSettings\s*\(/g)].length).toBe(1);
   });
 
-  it('setStallSettings( is spelled on a code line only at its definition and inside the POST handler', () => {
+  // Settings S3 (Task 2): the write moved out of the handler into `coordSettingActs.ts#applyStallSettings`, which the
+  // handler and the settings writer both call. Still ONE call site of the store's writer, now inside that act, and the
+  // door's handler still reaches it (through the act) exactly once.
+  it('setStallSettings( is spelled on a code line only at its definition and inside applyStallSettings, which the POST handler calls', () => {
     const sites = files().flatMap((f) => {
       const n = [...blankCommentsAndStrings(readFileSync(f, 'utf8')).matchAll(/\bsetStallSettings\s*\(/g)].length;
       return n === 0 ? [] : [`${path.relative(srcRoot, f)}:${n}`];
     }).sort();
-    expect(sites).toEqual([path.join('coord', 'routes.ts') + ':1', path.join('coord', 'store.ts') + ':1']);
+    expect(sites).toEqual([path.join('coord', 'coordSettingActs.ts') + ':1', path.join('coord', 'store.ts') + ':1']);
+    const act = blankCommentsAndStrings(applyStallSettingsBody());
+    expect([...act.matchAll(/\bsetStallSettings\s*\(/g)].length, 'the act\'s one call is not inside applyStallSettings').toBe(1);
     const handler = blankCommentsAndStrings(postHandler(ROUTES_SRC()));
-    expect([...handler.matchAll(/\bsetStallSettings\s*\(/g)].length, 'the routes.ts call is not in the POST handler')
-      .toBe(1);
+    expect([...handler.matchAll(/\bsetStallSettings\s*\(/g)].length, 'the handler no longer writes itself').toBe(0);
+    expect([...handler.matchAll(/\bapplyStallSettings\s*\(/g)].length, 'the POST handler does not call the act once').toBe(1);
   });
 
   it('SQL that writes stall_settings appears only in schema.ts (the seed) and store.ts', () => {
@@ -691,6 +717,10 @@ describe('D-4045: the POST answers exactly the refusal codes L0 lists', () => {
     const handler = stripComments(postHandler(raw));
     const codes = new Set([...handler.matchAll(/\berror: '([a-z-]+)'/g)].map((m) => m[1]));
     if (/\bnotConfigured\(reply\)/.test(handler)) codes.add('not-configured');
+    // Settings S3 (Task 2): the confirm refusal is built in the act the handler sends (`r.refusal`), so its code is read
+    // from the act's own body, keyed on its symbol (ARCH-06's counting rule). That the handler sends it is M26's 409, above.
+    const actBody = stripComments(applyStallSettingsBody());
+    for (const m of actBody.matchAll(/\berror: '([a-z-]+)'/g)) codes.add(m[1]!);
     expect(codes.size, 'CONTROL: the scan found codes in the handler').toBeGreaterThan(1);
     expect([...codes].sort()).toEqual([...STALL_WATCH_REFUSALS].sort());
   });

@@ -29,6 +29,7 @@ import { ADOPTED_FINGERPRINT } from '../linear/planSyncPolicy.js';
 // D-9131: the `adopted` word's home is the L1 fingerprint encoding; the store imports it and re-exports it for its own readers.
 export { ADOPTED_FINGERPRINT } from '../linear/planSyncPolicy.js';
 import { tx } from './tx.js';
+import { notePlanActInTx, type PlanActKind } from './planActStore.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import { markSyncDueInTx } from './programmeLifecycleStore.js';
 export { markSyncDueInTx } from './programmeLifecycleStore.js';
@@ -51,6 +52,8 @@ export interface TicketRow {
   id: number; program: string | null; project: string; epicId: number; checkpointId: number | null; key: string;
   kind: TicketKind; title: string; body: string; source: TicketSource; state: TicketState; runId: number | null;
   droppedWhy: string | null; putBackAt: number | null;
+  /** Programme console C7: the ticket's Jira or Keryx key, null for none (absent in a fixture written before it). */
+  trackerKey?: string | null;
 }
 export interface BindingRow {
   id: number; localKind: BindingKind; localId: number; workspaceId: string; teamKey: string | null;
@@ -87,10 +90,12 @@ export type CheckpointPatch = Partial<{ ordinal: number; title: string; kind: Ch
 export interface NewTicket {
   program: string | null; epicKey: string; checkpointKey: string | null; key: string; kind: TicketKind; title: string;
   body: string; project: string; source: TicketSource;
+  /** C7: the ticket's tracker key, when the plan names one. */
+  trackerKey?: string;
 }
 export type TicketPatch = Partial<{
   epicId: number; checkpointId: number | null; kind: TicketKind; title: string; body: string; project: string;
-  state: TicketState; droppedWhy: string | null; runId: number | null;
+  state: TicketState; droppedWhy: string | null; runId: number | null; trackerKey: string | null;
 }>;
 export interface Changes<N, P> { insert: N[]; update: (P & { id: number })[]; drop: { id: number; why: string }[] }
 export interface PlanChanges {
@@ -302,7 +307,7 @@ function patchStatement(update: string, patch: Record<string, unknown>, allowed:
 }
 const EPIC_COLS = ['project', 'waves', 'ordinal', 'title', 'summary'] as const;
 const CHECKPOINT_COLS = ['ordinal', 'title', 'kind', 'proves', 'itemId'] as const;
-const TICKET_COLS = ['epicId', 'checkpointId', 'kind', 'title', 'body', 'project', 'state', 'droppedWhy', 'runId'] as const;
+const TICKET_COLS = ['epicId', 'checkpointId', 'kind', 'title', 'body', 'project', 'state', 'droppedWhy', 'runId', 'trackerKey'] as const;
 
 function epicIdByKey(db: DatabaseSync, program: string | null, project: string, key: string): number | null {
   const r = (program === null
@@ -321,8 +326,8 @@ function insertTicketInTx(db: DatabaseSync, t: NewTicket, now: number): number {
   const checkpointId = t.checkpointKey === null ? null : checkpointIdByKey(db, epicId, t.checkpointKey);
   if (t.checkpointKey !== null && checkpointId === null) throw new Error(`plan store: no checkpoint ${t.checkpointKey} in epic ${t.epicKey}`);
   const res = db.prepare(
-    "INSERT INTO plan_tickets (program, project, epicId, checkpointId, key, kind, title, body, source, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')",
-  ).run(t.program, t.project, epicId, checkpointId, t.key, t.kind, t.title, t.body, t.source);
+    "INSERT INTO plan_tickets (program, project, epicId, checkpointId, key, kind, title, body, source, state, trackerKey) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+  ).run(t.program, t.project, epicId, checkpointId, t.key, t.kind, t.title, t.body, t.source, t.trackerKey ?? null);
   const e = epicById(db, epicId);
   if (e !== null) markSyncDueInTx(db, dueKeyOf(e), now);
   return Number(res.lastInsertRowid);
@@ -399,7 +404,9 @@ function applyPlanChangesInTx(
       touchEpic(u.id);
     }
     for (const d of changes.epics.drop) {
-      db.prepare("UPDATE plan_epics SET state = 'dropped', droppedWhy = ? WHERE id = ?").run(d.why, d.id);
+      // From a state that is not already dropped only, so a repeated or raced drop changes no row and records no act.
+      const r = db.prepare("UPDATE plan_epics SET state = 'dropped', droppedWhy = ? WHERE id = ? AND state <> 'dropped'").run(d.why, d.id);
+      if (r.changes > 0) notePlanActInTx(db, { at: now, session: by, program, kind: 'epic-dropped', ticketId: null, epicId: d.id });
       touchEpic(d.id);
     }
 
@@ -435,11 +442,13 @@ function applyPlanChangesInTx(
     for (const d of changes.tickets.drop) {
       const before = ticketById(db, d.id);
       if (before === null) continue;
-      db.prepare("UPDATE plan_tickets SET state = 'dropped', droppedWhy = ? WHERE id = ?").run(d.why, d.id);
+      // From a state that is not already dropped only, as the epic drop above.
+      const r = db.prepare("UPDATE plan_tickets SET state = 'dropped', droppedWhy = ? WHERE id = ? AND state <> 'dropped'").run(d.why, d.id);
+      if (r.changes > 0) notePlanActInTx(db, { at: now, session: by, program, kind: 'ticket-dropped', ticketId: d.id, epicId: before.epicId });
       touchEpic(before.epicId);
     }
 
-    if (changes.phases !== undefined) applyPhaseChangesInTx(db, program, changes.phases);
+    if (changes.phases !== undefined) applyPhaseChangesInTx(db, program, changes.phases, by, now);
 
     // `planBy` names who declared the plan. A plan a migration's map declared (`MIGRATION_PLAN_BY`) becomes its coordinator's at
     // the coordinator's first plan write, so put back never ends a programme its coordinator has since taken over (review 2892
@@ -459,9 +468,10 @@ const phaseIdByKey = (db: DatabaseSync, program: string, key: string): number | 
  *  key (the epic or ticket may be the put's own) and inserted unless the phase already holds it (D18: a put never removes a
  *  reference, so it never undoes a carry). `diffPhases` checked every key; one that does not resolve throws, which rolls the
  *  whole put back. */
-function applyPhaseChangesInTx(db: DatabaseSync, program: string, c: PhaseChanges): void {
+function applyPhaseChangesInTx(db: DatabaseSync, program: string, c: PhaseChanges, by: string, now: number): void {
   for (const p of c.phases.insert) {
-    db.prepare('INSERT INTO plan_phases (program, key, ordinal, title, summary) VALUES (?, ?, ?, ?, ?)').run(program, p.key, p.ordinal, p.title, p.summary);
+    const r = db.prepare('INSERT INTO plan_phases (program, key, ordinal, title, summary) VALUES (?, ?, ?, ?, ?)').run(program, p.key, p.ordinal, p.title, p.summary);
+    if (r.changes > 0) notePlanActInTx(db, { at: now, session: by, program, kind: 'phase-declared', ticketId: null, epicId: null });
   }
   for (const u of c.phases.update) {
     const st = patchStatement('UPDATE plan_phases SET ', u, PHASE_COLS, u.id);
@@ -474,28 +484,49 @@ function applyPhaseChangesInTx(db: DatabaseSync, program: string, c: PhaseChange
       ? db.prepare('SELECT id FROM plan_epics WHERE program = ? AND key = ?')
       : db.prepare('SELECT id FROM plan_tickets WHERE program = ? AND key = ?')).get(program, r.key) as Raw | undefined;
     if (phaseId === null || row === undefined) throw new Error(`plan store: phase ${r.phaseKey} cannot reference ${r.kind} ${r.key}`);
-    db.prepare('INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, ?, ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING')
+    const ins = db.prepare('INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, ?, ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING')
       .run(phaseId, r.kind, row.id as number);
+    if (ins.changes > 0) notePlanActInTx(db, { at: now, session: by, program, ...refActIds(db, r.kind, row.id as number), kind: 'ref-added' });
   }
 }
+
+/** A reference's act ids: a ticket reference names the ticket and its epic, an epic reference the epic alone. */
+const refActIds = (db: DatabaseSync, refKind: PhaseRefKind, refId: number): { ticketId: number | null; epicId: number | null } =>
+  refKind === 'epic' ? { ticketId: null, epicId: refId } : { ticketId: refId, epicId: ticketById(db, refId)?.epicId ?? null };
 
 /** THE one writer of `plan phase-ref` (D17): one reference added or removed, or a carry, in one transaction. A carry marks
  *  the `from` phase's ticket reference carried to `to` (inserting it when `from` held the ticket through a whole-epic
  *  reference) and inserts a ticket reference in `to` unless it is there (review 2268 F12: both halves or neither). */
-export function writePhaseRef(db: DatabaseSync, w: PhaseRefWrite, now: number): void {
+export function writePhaseRef(db: DatabaseSync, w: PhaseRefWrite, by: string, now: number): void {
   tx(db, () => {
+    // The act's programme is the phase's own (`PhaseRefWrite` carries none), read in this transaction; `by` is the caller's
+    // word (a session's id, or a non-session writer's own word that no session id equals).
+    const act = (phaseId: number, kind: PlanActKind, ticketId: number | null, epicId: number | null): void => {
+      const p = db.prepare('SELECT program FROM plan_phases WHERE id = ?').get(phaseId) as { program: string } | undefined;
+      // A change with no phase row to name its programme is refused, and the transaction rolls back (review 5906 F7): the
+      // change never commits without its act.
+      if (p === undefined) throw new Error(`plan store: no phase ${phaseId} to name the programme of a ${kind} act`);
+      notePlanActInTx(db, { at: now, session: by, program: p.program, kind, ticketId, epicId });
+    };
     if (w.kind === 'insert') {
-      db.prepare('INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, ?, ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING')
+      const r = db.prepare('INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, ?, ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING')
         .run(w.phaseId, w.refKind, w.refId);
+      if (r.changes > 0) { const ids = refActIds(db, w.refKind, w.refId); act(w.phaseId, 'ref-added', ids.ticketId, ids.epicId); }
     } else if (w.kind === 'delete') {
-      db.prepare('DELETE FROM plan_phase_refs WHERE id = ?').run(w.refRowId);
+      const was = db.prepare('SELECT phaseId, kind, refId FROM plan_phase_refs WHERE id = ?').get(w.refRowId) as { phaseId: number; kind: PhaseRefKind; refId: number } | undefined;
+      const r = db.prepare('DELETE FROM plan_phase_refs WHERE id = ?').run(w.refRowId);
+      if (was !== undefined && r.changes > 0) { const ids = refActIds(db, was.kind, was.refId); act(was.phaseId, 'ref-removed', ids.ticketId, ids.epicId); }
     } else if (w.kind === 'carry') {
-      db.prepare(
+      const a = db.prepare(
         "INSERT INTO plan_phase_refs (phaseId, kind, refId, carriedTo, carriedAt) VALUES (?, 'ticket', ?, ?, ?) "
-        + 'ON CONFLICT(phaseId, kind, refId) DO UPDATE SET carriedTo = excluded.carriedTo, carriedAt = excluded.carriedAt',
+        // Only a reference not already carried to `to` is updated, so a repeated or raced carry changes no row and records no
+        // act (review 5906 F3: an unconditional upsert always counts a change).
+        + 'ON CONFLICT(phaseId, kind, refId) DO UPDATE SET carriedTo = excluded.carriedTo, carriedAt = excluded.carriedAt '
+        + 'WHERE plan_phase_refs.carriedTo IS NOT excluded.carriedTo',
       ).run(w.fromPhaseId, w.ticketId, w.toPhaseId, now);
-      db.prepare("INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, 'ticket', ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING")
+      const b = db.prepare("INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, 'ticket', ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING")
         .run(w.toPhaseId, w.ticketId);
+      if (a.changes > 0 || b.changes > 0) act(w.fromPhaseId, 'carry', w.ticketId, refActIds(db, 'ticket', w.ticketId).epicId);
     }
   });
 }
@@ -536,12 +567,14 @@ export function programmeEnded(db: DatabaseSync, program: string): boolean {
 /** THE writer of `plan ticket-done` (programme work map WM1, D-8727): an `open` ticket no run holds is set `done` with its
  *  time and evidence, its epic settles and the programme's sync is due, in one transaction. The verdict was
  *  `planPolicy.ts#ticketDoneVerdict`'s; the guard here only keeps a raced write from closing a ticket that moved since. */
-export function markTicketDone(db: DatabaseSync, ticketId: number, evidence: TicketDoneEvidence, now: number): void {
+export function markTicketDone(db: DatabaseSync, ticketId: number, evidence: TicketDoneEvidence, by: string, now: number): void {
   tx(db, () => {
     const t = ticketById(db, ticketId);
     if (t === null) return;
-    db.prepare("UPDATE plan_tickets SET state = 'done', doneAt = ?, doneEvidence = ? WHERE id = ? AND state = 'open' AND runId IS NULL")
+    const r = db.prepare("UPDATE plan_tickets SET state = 'done', doneAt = ?, doneEvidence = ? WHERE id = ? AND state = 'open' AND runId IS NULL")
       .run(now, JSON.stringify(evidence), ticketId);
+    // The act is the ticket's own programme's; a team's Upkeep ticket has none and the act table's programme is not null, so it records nothing.
+    if (r.changes > 0 && t.program !== null) notePlanActInTx(db, { at: now, session: by, program: t.program, kind: 'ticket-done', ticketId, epicId: t.epicId });
     const e = epicById(db, t.epicId);
     if (e !== null) markSyncDueInTx(db, dueKeyOf(e), now);
     settleEpicInTx(db, t.epicId, now);
@@ -1259,12 +1292,22 @@ export function boundLinearIdsOf(db: DatabaseSync, workspaceId: string): string[
   return (db.prepare("SELECT DISTINCT linearId FROM linear_bindings WHERE workspaceId = ? AND linearId IS NOT NULL AND state <> 'retired' ORDER BY linearId").all(workspaceId) as Raw[])
     .map((r) => r.linearId as string);
 }
-/** D-9537: the Linear ids of the finished issues a migration of this workspace closed with their state left (`stateLeft` on an
- *  applied move row not put back): mapped work that stays open, so neither inbound nor mappable again. */
-export function finishedLeftIdsOf(db: DatabaseSync, workspaceId: string): string[] {
-  return (db.prepare(`SELECT DISTINCT mv.linearId FROM linear_migration_moves mv JOIN linear_migrations m ON m.id = mv.migrationId
+/** The move rows of finished issues a migration of this workspace closed with their state left (`stateLeft`), applied, not put
+ *  back and not yet read closed (`stateSettledAt`). */
+const FINISHED_LEFT_SQL = `FROM linear_migration_moves mv JOIN linear_migrations m ON m.id = mv.migrationId
     WHERE m.workspaceId = ? AND mv.linearId IS NOT NULL AND mv.appliedAt IS NOT NULL AND mv.revertedAt IS NULL
-      AND json_extract(mv.after, '$.stateLeft') = 1 ORDER BY mv.linearId`).all(workspaceId) as Raw[]).map((r) => r.linearId as string);
+      AND json_extract(mv.after, '$.stateLeft') = 1 AND json_extract(mv.after, '$.stateSettledAt') IS NULL`;
+/** D-9537: the Linear ids of those rows: mapped work the project's automation has not closed yet, so neither inbound nor mappable
+ *  again. Once a pass reads one closed (`settleFinishedLeft`) it leaves the list, so a later reopen is inbound, as under `close`. */
+export function finishedLeftIdsOf(db: DatabaseSync, workspaceId: string): string[] {
+  return (db.prepare(`SELECT DISTINCT mv.linearId ${FINISHED_LEFT_SQL} ORDER BY mv.linearId`).all(workspaceId) as Raw[]).map((r) => r.linearId as string);
+}
+/** D-9537: stamp `stateSettledAt` on the workspace's held rows of these issues, which a pass read completed or canceled. The one
+ *  writer of that key; `after`'s other keys are kept. */
+export function settleFinishedLeft(db: DatabaseSync, workspaceId: string, linearIds: readonly string[], at: number): void {
+  const st = db.prepare(`UPDATE linear_migration_moves SET after = json_set(after, '$.stateSettledAt', ?)
+    WHERE id IN (SELECT mv.id ${FINISHED_LEFT_SQL} AND mv.linearId = ?)`);
+  for (const id of linearIds) st.run(at, workspaceId, id);
 }
 /** The projects that have an Upkeep epic, in order: the sweeps that walk every programme walk these keys too. */
 export function upkeepProjectsOf(db: DatabaseSync): string[] {
@@ -1725,7 +1768,7 @@ const PORT_FUNCTIONS = {
   setDriftSince, setDriftItem, upsertInbound, inboundOf, setInboundState, retireInboundInTx, retireInbound, inboundByState, inboundWaiting, streaksOf, setStreak,
   settledProbes, addSettledProbe, clearSettledProbes, bindingByLinearId, bindingsInWorkspace, dueKeyOfBinding, managedSince,
   upkeepEpicOf, upkeepPlanOf, ensureUpkeepEpicInTx, inboundTicketInTx, adoptIssueBindingInTx, moveTicketToProgrammeInTx, inboundByIdentifier, handedInboundByIdentifier,
-  upkeepTicketByIdentifier, setInboundNote, inboundNoteOf, clearInboundNote, placeInboundInUpkeep, takeInboundIntoEpic, takeUpkeepTicket, boundLinearIdsOf, finishedLeftIdsOf, upkeepProjectsOf, inTransaction,
+  upkeepTicketByIdentifier, setInboundNote, inboundNoteOf, clearInboundNote, placeInboundInUpkeep, takeInboundIntoEpic, takeUpkeepTicket, boundLinearIdsOf, finishedLeftIdsOf, settleFinishedLeft, upkeepProjectsOf, inTransaction,
   migrationById, migrationsOf, insertMigration, setMigration, insertMove, movesOf, setMove, adoptIssueAsTicketInTx, declareMapStructure,
   rolloutSetting, setRolloutChoice, adoptRolloutPilot, recordRolloutSummaryInTx, recordRolloutCompleteInTx, teamSharesOf, writeTeamShare,
   setPlanRequired, dropPutBack, migratingLocals, setAsideAdopted, setAsideAdoptedInTx,

@@ -237,8 +237,9 @@ describe('a Docs tab draws the reader alone', () => {
         // A plain click moves this tab: the shell is the console now, and nothing was opened.
         await act(async () => { fireEvent.click(back); await new Promise((r) => setTimeout(r, 30)); });
         expect(open).not.toHaveBeenCalled();
-        // The console's root redirects in place to the fleet, so no entry of its own stands between the document and here.
-        expect(location.pathname).toBe('/fleet');
+        // The console's root redirects in place to the home (Projects since programme console C1), so no entry of its own
+        // stands between the document and here.
+        expect(location.pathname).toBe('/projects');
         expect(shell()).not.toHaveAttribute('data-tab');
         // Browser Back returns to the document INSIDE the console: this tab is the console for good.
         await act(async () => { history.back(); await new Promise((r) => setTimeout(r, 50)); });
@@ -494,8 +495,11 @@ describe('a tab’s kind across a reload', () => {
       await mount('/fleet');
       noteActivated();
       now += 60_000;
+      // Docs is a row of the bar's More sheet (programme console C6).
       const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav')!;
-      await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
+      fireEvent.click(within(bar).getByRole('button', { name: 'More' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Docs' })); await new Promise((r) => setTimeout(r, 30)); });
       expect(go, 'the release turns the tap into a full load of the Docs address').toHaveBeenCalledWith('/docs', false);
       await reloadAt('/docs');
       expect(shell()).not.toHaveAttribute('data-tab');
@@ -958,6 +962,37 @@ describe('Open in browser: the place it carries', () => {
       act(() => { input.onLink({ kind: 'relative', path: 'b.md', fragment: 'intro' }); });
       await waitFor(() => expect(location.pathname).toBe(OB_B));
       await waitFor(() => expect(openHref()).toBe(`${OB_B}#intro`));
+    });
+
+    // Wave 126 (review 4425 F1): a link to a section of another document pushes that document's address with no fragment, so the
+    // Back from a jump made there lands on an address that names nothing. The place it reports is the one the visit opened at.
+    it('a link to a section of another document, a jump, then Back: the section the link named, not the document\'s top', async () => {
+      const rig = readerRig();
+      openDoc(OB_A, rig.reader);
+      const first = await frameUp(rig);
+      act(() => { first.onLink({ kind: 'relative', path: 'b.md', fragment: 'intro' }); });
+      await waitFor(() => expect(location.pathname).toBe(OB_B));
+      await waitFor(() => expect(rig.inputs[rig.inputs.length - 1]).not.toBe(first));
+      const input = await frameUp(rig);
+      await waitFor(() => expect(openHref()).toBe(`${OB_B}#intro`));
+      expect(location.hash, 'the address bar names no place').toBe('');
+      push(input, 'sec-2', positionToken('5'));
+      await waitFor(() => expect(openHref()).toBe(`${OB_B}#sec-2`));
+      await step('back');
+      await waitFor(() => expect(location.hash).toBe(''));
+      await waitFor(() => expect(openHref(), 'back to where the link took the reader').toBe(`${OB_B}#intro`));
+      await step('forward');
+      await waitFor(() => expect(openHref(), 'forward to the jump').toBe(`${OB_B}#sec-2`));
+    });
+
+    it('a document opened with no place, a jump made from part way down, then Back: the top, as no place was chosen', async () => {
+      const rig = readerRig();
+      openDoc(OB_A, rig.reader);
+      const input = await frameUp(rig);
+      push(input, 'sec-2', positionToken('9'));
+      await waitFor(() => expect(openHref()).toBe(`${OB_A}#sec-2`));
+      await step('back');
+      await waitFor(() => expect(openHref()).toBe(OB_A));
     });
   });
 

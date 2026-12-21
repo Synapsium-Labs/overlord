@@ -97,8 +97,8 @@ describe('archiveFlags', () => {
     expect(archiveFlags({ force: 'yes', interrupt: 1 })).toEqual(NONE);
   });
 
-  it('refuses a programme word that is not exactly "end", and a body that is not an object', () => {
-    for (const bad of [{ programme: 'keep' }, { programme: true }, { programme: 'END' }, [], 'end', 7]) {
+  it('refuses a programme word that is not exactly "end" or "keep", and a body that is not an object', () => {
+    for (const bad of [{ programme: 'KEEP' }, { programme: true }, { programme: 'END' }, [], 'end', 7]) {
       expect(archiveFlags(bad)).toBeNull();
     }
   });
@@ -176,7 +176,7 @@ describe('decideArchive — every check that can refuse runs before any act', ()
       .toEqual({ ok: false, reply: { status: 409, body: { ok: false, error: 'run-open', runs: [], detail: 'runs.wave' } } });
     const forced = port({ worker: { ok: true, siblings: [run(4)] } });
     expect(await decideArchive(forced.p, 'demo-a', { ...NONE, force: true }, IDLE_WS)).toMatchObject({ ok: true });
-    expect(forced.seen).toEqual(['claimant:demo-a']);
+    expect(forced.seen).toEqual(['claimant:demo-a', 'bound:demo-a']);
   });
 
   it('refuses a coordinator with open runs, naming them, and ends nothing without `programme:"end"`', async () => {
@@ -458,5 +458,68 @@ describe('frameRowVerdict — the frame row, with an unmeasured row its own word
   });
   it('no row is read busy, as before (unreachable by construction)', () => {
     expect(frameRowVerdict(null)).toBe('busy');
+  });
+});
+
+// D-9773: a coordinator bound to a programme that has not ended — between waves, no open run claimed — is never archived
+// plainly: the expiry lane would delete the workspace its programme still names a week later. The door refuses
+// `coordinator-of-programme`, naming the programme, until the operator ends it, hands it over (or releases it), or keeps it
+// bound knowingly (`programme:'keep'`). Red with the door's binding check removed: the plain archive goes through.
+describe('decideArchive — the bound coordinator of a programme with no open run (D-9773)', () => {
+  const movingPort = (o: NonNullable<Parameters<typeof port>[0]>) => {
+    const { p, seen } = port(o);
+    return { seen, p: { ...p, moveClaims: async () => { seen.push('move'); return { ok: true as const, moved: [], bound: o.bound ?? undefined }; } } };
+  };
+
+  it('a plain archive is refused, naming the programme, before the verb gate and any act', async () => {
+    const { p, seen } = port({ bound: 'lifecycle' });
+    expect(await decideArchive(p, 'demo-c', NONE, { ...IDLE_WS, verbSupported: false })).toEqual({ ok: false,
+      reply: { status: 409, body: { ok: false, error: 'coordinator-of-programme', programme: 'lifecycle' } } });
+    expect(seen).toEqual(['worker:demo-c', 'claimant:demo-c', 'bound:demo-c']);
+  });
+
+  it('a main checkout is asked the same question', async () => {
+    const { p } = port({ bound: 'lifecycle' });
+    expect(await decideArchive(p, 'claude-a-demo', NONE, IDLE_MAIN)).toMatchObject({ ok: false,
+      reply: { body: { error: 'coordinator-of-programme', programme: 'lifecycle' } } });
+  });
+
+  it('`programme:"keep"` archives it and leaves the programme bound: nothing is read for it, nothing ended or moved', async () => {
+    const { p, seen } = port({ bound: 'lifecycle' });
+    expect(await decideArchive(p, 'demo-c', { ...NONE, programmeKeep: true }, IDLE_WS))
+      .toEqual({ ok: true, stop: false, wsArchive: true, ended: [], moved: null });
+    expect(seen).toEqual(['worker:demo-c', 'claimant:demo-c']);
+  });
+
+  it('`programme:"end"` ends the bound programme, then archives', async () => {
+    const { p, seen } = port({ bound: 'lifecycle' });
+    expect(await decideArchive(p, 'demo-c', { ...NONE, programmeEnd: true }, IDLE_WS)).toMatchObject({ ok: true, wsArchive: true });
+    expect(seen).toEqual(['worker:demo-c', 'claimant:demo-c', 'bound:demo-c', 'end:lifecycle']);
+  });
+
+  it('a hand-over (or a release) moves the binding through `moveClaims`, then archives', async () => {
+    for (const claims of [{ kind: 'handover', heir: 'demo-heir' }, { kind: 'release' }] as const) {
+      const { p, seen } = movingPort({ bound: 'lifecycle' });
+      expect(await decideArchive(p, 'demo-c', { ...NONE, claims }, IDLE_WS)).toMatchObject({ ok: true, wsArchive: true });
+      expect(seen).toEqual(['worker:demo-c', 'claimant:demo-c', 'move']);
+    }
+  });
+
+  it('a binding read that THROWS refuses fail-shut with `programme: null` and the detail, never a 500', async () => {
+    const { p } = port({});
+    const throwing: ArchiveCoordPort = { ...p, boundProgramme: () => { throw new Error('database is not open'); } };
+    expect(await decideArchive(throwing, 'demo-c', NONE, IDLE_WS)).toEqual({ ok: false, reply: { status: 409,
+      body: { ok: false, error: 'coordinator-of-programme', programme: null, detail: 'database is not open' } } });
+  });
+
+  it('a session bound to no programme (or only to its unfiled placeholder, which reads null) archives as before', async () => {
+    const { p } = port({});
+    expect(await decideArchive(p, 'demo-c', NONE, IDLE_WS)).toMatchObject({ ok: true, wsArchive: true });
+  });
+
+  it('archiveFlags reads `programme:"keep"`, and refuses it beside a claims choice (two answers to one question)', () => {
+    expect(archiveFlags({ programme: 'keep' })).toEqual({ force: false, interrupt: false, programmeEnd: false, programmeKeep: true });
+    expect(archiveFlags({ programme: 'keep', runs: 'release' })).toBeNull();
+    expect(archiveFlags({ programme: 'end', runs: 'release' })).toBeNull();
   });
 });

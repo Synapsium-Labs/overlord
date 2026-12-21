@@ -8,6 +8,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { NO_PLAN_CHANGES, applyPlanChanges, declareMapStructure } from '../src/coord/planStore.js';
 import { mintInTx } from '../src/coord/programmeLifecycleStore.js';
 import { skeletonFlowDoc } from '../../shared/flows.js';
+import { flowBriefShadow } from '../src/flows/briefShadow.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -34,7 +35,7 @@ describe('the flow a programme pins', () => {
     expect(coord.readProgrammeFlowPin('programme-a')).toBeNull();
   });
 
-  it('pins the default\'s newest version at the first write, and nothing moves it', () => {
+  it('pins the default\'s newest version at the first write, and a newer publish or a changed default does not move the pin', () => {
     const coord = store();
     const id = published(coord, 2);
     expect(coord.setDefaultFlow(id)).toEqual({ ok: true });
@@ -57,6 +58,49 @@ describe('the flow a programme pins', () => {
     coord.setDefaultFlow(id);
     applyPlanChanges(coord.db, 'programme-c', NO_PLAN_CHANGES(), 'lane-a-project-a', 5, { home: 'project-a', title: 'Programme C' });
     expect(coord.readProgrammeFlowPin('programme-c')).toEqual({ flowId: id, version: 1 });
+  });
+
+  // Kit wave 17 Task 1: what stays when the pin becomes a history. The first pin is the row's own first INSERT.
+  it('a plan put with no run pins at the row\'s first INSERT, and the first run sees that pin', () => {
+    const coord = store();
+    const id = published(coord, 1);
+    coord.setDefaultFlow(id);
+    applyPlanChanges(coord.db, 'programme-i', NO_PLAN_CHANGES(), 'lane-a-project-a', 5, { home: 'project-a', title: 'Programme I' });
+    expect(coord.db.prepare('SELECT COUNT(*) AS n FROM runs WHERE program = ?').get('programme-i')).toEqual({ n: 0 });
+    expect(coord.db.prepare('SELECT flowId, flowVersion FROM programs WHERE slug = ?').get('programme-i'))
+      .toEqual({ flowId: id, flowVersion: 1 });
+    // The plan put bound `lane-a-project-a` as the programme's coordinator, so that lane opens its first run.
+    expect(coord.openRun({ program: 'programme-i', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-project-a' }))
+      .toHaveProperty('id');
+    expect(coord.readProgrammeFlowPin('programme-i')).toEqual({ flowId: id, version: 1 });
+  });
+
+  it('publishing versions 2 and 3 of the pinned flow leaves the pin, and the brief shadow it names, at version 1', () => {
+    const coord = store();
+    const id = published(coord, 1);
+    coord.setDefaultFlow(id);
+    open(coord, 'programme-j');
+    const doc = skeletonFlowDoc('Mine');
+    expect(coord.publishFlow(id, doc, 10)).toEqual({ ok: true, version: 2 });
+    expect(coord.publishFlow(id, doc, 11)).toEqual({ ok: true, version: 3 });
+    const pin = coord.readProgrammeFlowPin('programme-j');
+    expect(pin).toEqual({ flowId: id, version: 1 });
+    const read = coord.readFlowVersion(id, 1);
+    expect(flowBriefShadow({ pin, doc: read.ok ? (read.value?.doc ?? null) : null, kind: 'review', vars: {}, prefix: 'P\n\n', todayBytes: 3 }))
+      .toBe(`flow-brief:no-block ${id}@1`);
+  });
+
+  it('opening the next wave after the default changed to another flow keeps the first pin', () => {
+    const coord = store();
+    const id = published(coord, 1);
+    coord.setDefaultFlow(id);
+    open(coord, 'programme-k');
+    const other = published(coord, 1);
+    expect(coord.setDefaultFlow(other)).toEqual({ ok: true });
+    open(coord, 'programme-k', 2);
+    expect(coord.db.prepare('SELECT flowId, flowVersion FROM programs WHERE slug = ?').get('programme-k'))
+      .toEqual({ flowId: id, flowVersion: 1 });
+    expect(coord.readProgrammeFlowPin('programme-k')).toEqual({ flowId: id, version: 1 });
   });
 
   it('the Linear backlog\'s paused row, minted through the plan map\'s path, pins the same way (review 4492 F3)', () => {

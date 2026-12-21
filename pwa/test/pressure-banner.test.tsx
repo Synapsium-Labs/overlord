@@ -11,7 +11,7 @@ import type { FleetHealth } from '../../shared/api';
 import type { HostPressureHealth, PressureLevel, PressureLink } from '../../shared/pressure';
 import { BANNER_ORDER } from '../src/fleet/BannerStack';
 import { PressureBanner } from '../src/fleet/PressureBanner';
-import { pressureBannerShows, pressureLine } from '../src/fleet/pressureWords';
+import { pressureBannerShows, pressureLine, sourceWords } from '../src/fleet/pressureWords';
 
 afterEach(() => { cleanup(); document.documentElement.removeAttribute('data-skin'); document.documentElement.removeAttribute('data-theme'); });
 
@@ -55,6 +55,31 @@ describe('the one line', () => {
 
   it('critical says thrashing', () => {
     expect(pressureLine(block('critical'))).toBe('Fleet host thrashing · memory stalled 64%');
+  });
+
+  // D-9702: where the server says the memory stall sits, as the line's last clause.
+  it('one session at its own memory.high is named, with the limit, so a box-wide figure is not read as the fleet\'s stall', () => {
+    const GiB = 2 ** 30;
+    const one = { kind: 'one-session' as const, session: 'project-a-two', unit: 'p.scope', fullPct: 83, currentBytes: 9 * GiB, highBytes: 8 * GiB };
+    expect(pressureLine({ ...block('critical'), source: one })).toBe('Fleet host thrashing · memory stalled 64% · mostly project-a-two, at its 8 GB limit');
+    expect(pressureLine({ ...block('warn', 'answering', 41, 0), source: { ...one, currentBytes: 2 * GiB } }))
+      .toBe('Fleet host under memory pressure · memory stalled 41% · mostly project-a-two');
+    expect(sourceWords({ ...one, session: null, highBytes: null })).toBe(' · mostly one pane');
+    expect(sourceWords({ ...one, highBytes: 512 * 2 ** 20, currentBytes: 512 * 2 ** 20 })).toBe(' · mostly project-a-two, at its 512 MB limit');
+  });
+
+  it('several sessions, outside the sessions, and nothing when the source is unmeasured or absent', () => {
+    expect(sourceWords({ kind: 'several-sessions', count: 2 })).toBe(' · in 2 sessions');
+    expect(sourceWords({ kind: 'several-sessions', count: 3 })).toBe(' · in 3 or more sessions');
+    expect(sourceWords({ kind: 'outside-sessions' })).toBe(' · outside the sessions');
+    expect(sourceWords({ kind: 'unmeasured', why: 'agent-older' })).toBe('');
+    expect(sourceWords(null)).toBe('');
+    expect(pressureLine({ ...block('critical'), source: null })).toBe('Fleet host thrashing · memory stalled 64%');
+  });
+
+  it('the clause rides a memory stall only: an io-only line names no session', () => {
+    const one = { kind: 'one-session' as const, session: 'project-a-two', unit: 'p.scope', fullPct: 83, currentBytes: 1, highBytes: null };
+    expect(pressureLine({ ...block('warn', 'answering', 0, 17), source: one })).toBe('Fleet host under io pressure · io stalled 17%');
   });
 
   it('host pressure says the agent is stalled, not offline', () => {

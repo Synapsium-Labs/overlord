@@ -66,7 +66,7 @@ export type { StallArm };
  *  error until it is placed. */
 const STALL_ARM_WAVE: Record<StallArm, 1 | 2> = {
   quiet: 1, 'limit-cap': 1, 'dialog-cap': 1, 'coord-ball': 1, 'coord-blocked': 1,
-  'orphan-d': 2, restarted: 2, 'orphan-e': 2, failed: 2, frozen: 2, dead: 2, 'coord-deaf': 2, 'mail-stuck': 2, 'marker-unreadable': 2,
+  'orphan-d': 2, restarted: 2, 'orphan-e': 2, failed: 2, frozen: 2, dead: 2, 'coord-deaf': 2, 'mail-stuck': 2, 'marker-unreadable': 2, asleep: 2,
 };
 
 /** Why a verdict holds (§4.2 holds 1 to 4, in §10's order). A hold defers a rung and never cancels it. */
@@ -108,10 +108,17 @@ export const STALL_MARKERS = Object.keys(STALL_MARKER_MAP) as StallMarker[];
 /** The store reads the lane depends on. Each fails as its own word, following D-2545's all-or-failure idiom. */
 export const STALL_READ_FAILURES = ['run-unreadable', 'mail-unreadable', 'delivery-unreadable'] as const;
 export type StallReadFailure = (typeof STALL_READ_FAILURES)[number];
-/** Why an observation write (or a notice) recorded nothing: the run already holds this exact detail, or the run is
- *  gone, meaning absent or no longer active (D-3584). `store.ts` answers with these words. */
-export const STALL_WRITE_MISSES = ['duplicate', 'run-gone'] as const;
+/** Why an observation write (or a notice) recorded nothing: `duplicate` (the run already holds this exact detail), `run-gone` (absent or no longer active, D-3584) or
+ *  `recipient-changed` (the recipient or programme changed since the caller read it, never `run-gone`). `store.ts` answers with these words. */
+export const STALL_WRITE_MISSES = ['duplicate', 'run-gone', 'recipient-changed'] as const;
 export type StallWriteMiss = (typeof STALL_WRITE_MISSES)[number];
+/** A run notice with no transition witness to bind to: the one spelling of the word. */
+export const NO_WITNESS = 'no-witness';
+export type UnboundReason = Exclude<StallWriteMiss, 'duplicate'> | typeof NO_WITNESS;
+export type HeldReason = Exclude<UnboundReason, typeof NO_WITNESS>;
+export const UNBOUND_REASONS = [...STALL_WRITE_MISSES.filter((w): w is Exclude<StallWriteMiss, 'duplicate'> => w !== 'duplicate'), NO_WITNESS] as const satisfies readonly UnboundReason[];
+/** The one typed error of a notice held for a changed run. */
+export class RunNoticeHeld extends Error { constructor(readonly held: HeldReason) { super(`run notice held: ${held}`); } }
 
 // ── arming and delivery ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -294,6 +301,7 @@ const STALL_KEBABS: ReadonlySet<string> = new Set<string>([
   ...STALL_MARKERS,
   ...STALL_READ_FAILURES,
   ...STALL_WRITE_MISSES,
+  NO_WITNESS,
   STALL_DETAIL_SHADOW,
   ...Object.keys(STALL_MAIL_CLASS_MAP),
   ...Object.keys(STALL_GATE_WORD_MAP),
@@ -409,7 +417,7 @@ export const STALL_PLUMBING_EVENTS: readonly HookEvent[] = ['SessionStart', 'Pre
 // ── the report classifier (Contract note 8) ──────────────────────────────────────────────────────────────────
 /** Every report is a `stall:` subject from the operator role. A wave-2 report names its kind right after the run,
  *  `stall: run <id> — <kind>: …`; the wave-1 r2 names none and reads `stall`. */
-const STALL_REPORT_KINDS = ['stall', 'frozen', 'dead', 'failed'] as const;
+const STALL_REPORT_KINDS = ['stall', 'frozen', 'dead', 'failed', 'asleep'] as const;
 export type StallReportKind = (typeof STALL_REPORT_KINDS)[number];
 export function stallReportKind(subject: string): StallReportKind {
   if (!subject.startsWith(STALL_REPORT_PREFIX)) return 'stall';
@@ -833,7 +841,7 @@ const STALL_RUNG_RECIPIENTS: Record<StallArm, readonly StallRecipient[]> = {
   restarted: ['worker', 'coordinator'],
   'orphan-e': ['worker'],
   failed: ['worker', 'coordinator'],
-  frozen: ['coordinator'], dead: ['coordinator'],
+  frozen: ['coordinator'], dead: ['coordinator'], asleep: ['coordinator', 'operator'],
 };
 
 export function rungRecipient(arm: StallArm, rung: 1 | 2 | 3): StallRecipient {
@@ -1309,7 +1317,7 @@ export function stallSpan(ms: number): string {
 }
 
 /** `run 67 — demo-program wave 9/9`. */
-function stallRunLabel(run: StallRunRow): string {
+export function stallRunLabel(run: StallRunRow): string {
   const wave = run.waveOf === null ? stallInt(run.wave) : `${stallInt(run.wave)}/${stallInt(run.waveOf)}`;
   return `run ${stallInt(run.id)} — ${stallSafe(run.program)} wave ${wave}`;
 }
@@ -1350,7 +1358,7 @@ export function stallR1QuietFrom(input: StallInput, facts: StallFacts): number {
  *  it. `at` formats the key. When the key IS the dispatch time the worker has never mailed on this run, and the
  *  text says `dispatch`. A coordinator's `wait:` can also move the key, and so can the run's re-activation
  *  (`quiet-restarts-on-reactivation` (D-3788)); "no mail from the worker since" either moment is still true. */
-function stallSilence(run: StallRunRow, facts: StallFacts, now: number, at: (ms: number) => string): string {
+export function stallSilence(run: StallRunRow, facts: StallFacts, now: number, at: (ms: number) => string): string {
   const since = run.dispatchedAt !== null && facts.episodeKeyMs === run.dispatchedAt ? 'dispatch' : at(facts.episodeKeyMs);
   return `since ${since} (${stallSpan(now - facts.episodeKeyMs)})`;
 }
@@ -1739,6 +1747,12 @@ export function stallSelfMail(input: StallSessionInput, subject: string): StallM
   return newestMail(input.mail, (m) => m.fromId === STALL_SENDER && m.toId === input.sessionId && m.subject === subject);
 }
 
+/** The time of the newest watch notice (`stall:`, `stall-check:` and the self-wake classes) addressed to this session, or
+ *  null: the unattended lane's reading of "the watch last spoke to the coordinator" (unattended work U1-3). */
+export function stallSelfNoticeAt(input: StallSessionInput): number | null {
+  return newestMail(input.mail, (m) => m.toId === input.sessionId && isWatchNotice(m))?.at ?? null;
+}
+
 /** Is a rung-1 self-mail done? For a run worker: `rungDoneAt` over its run's notices, with shadow accounting. For a
  *  run-less session: its mail row, found by the exact subject that the store's run-less dedupe
  *  (`hasMailWithSubject`) keys on. A run-less shadow rung records nothing, so it is never done here, and the lane
@@ -1830,7 +1844,9 @@ function stallRestartedInner(input: StallSessionInput, now: number): StallVerdic
  *  AND rung 2 together, both from this one marker read: the worker takes a turn on its notice within a mail sweep,
  *  which ends the candidate, so a rung 2 left to the next stall sweep would almost never be judged and the heads-up
  *  text (it names what the worker was told was lost) would no longer be readable. Once rung 1 is recorded, rung 2
- *  alone is judged, for as long as the marker still reads as the candidate. */
+ *  alone is judged, for as long as the marker still reads as the candidate. The lane applies them in this order and stops
+ *  at a refused write: rung 2 says the worker was sent its own notice, so a refused rung 1 (`recipient-changed`, `run-gone`)
+ *  ends the pair for that pass, and the next pass judges the run afresh. */
 function stallRestartedRungs(input: StallSessionInput, now: number): StallVerdict[] {
   if (!stallRunBound(input)) return stallRestartedRunLess(input, now);
   const held = stallSessionHold(input, now);
@@ -2167,7 +2183,7 @@ const STALL_RESTARTED_WORD = STALL_RESTARTED_PREFIX.slice(0, -1);
 type OkTurnMark = Extract<TurnMarkRead, { readonly ok: true }>;
 
 /** Non-empty sentences, joined by one space. */
-function stallSentences(...parts: readonly string[]): string {
+export function stallSentences(...parts: readonly string[]): string {
   return parts.filter((p) => p !== '').join(' ');
 }
 
@@ -2362,7 +2378,7 @@ function stallUnreported(role: StallSessionRole, paused: boolean, claimedBy: str
   return claimedBy === null ? STALL_NO_COORDINATOR_LINE : '';
 }
 
-function stallRunWho(input: StallInput): StallPushWho {
+export function stallRunWho(input: StallInput): StallPushWho {
   const run = input.subject.primary;
   return {
     ws: stallSafe(run.workspace ?? run.sessionId),
@@ -2458,7 +2474,7 @@ export function stallSessionPushText(input: StallSessionInput, n: StallNotify, n
  *  tagged `orphaned-<toId>-<restartAt>` for EVERY session, a run worker's included. Every other push is tagged
  *  `stall-<runId>-<arm>-<rung>-<key>`, or `stall-<toId>-…` for a run-less session. The tag is also the lane's
  *  run-less push latch key. */
-export function stallPushRoute(n: Pick<StallNotify, 'arm' | 'rung' | 'key'>, toId: string, runId: number | null): { readonly kind: 'run' | 'mail'; readonly tag: string } {
+export function stallPushRoute(n: { readonly arm: StallArm; readonly rung: 1 | 2 | 3; readonly key: number }, toId: string, runId: number | null): { readonly kind: 'run' | 'mail'; readonly tag: string } {
   if (n.arm === 'orphan-d' && n.rung === 2) return { kind: runId === null ? 'mail' : 'run', tag: `orphaned-${toId}-${n.key}` };
   return { kind: 'run', tag: `stall-${runId ?? toId}-${n.arm}-${n.rung}-${n.key}` };
 }

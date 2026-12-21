@@ -121,19 +121,29 @@ describe('ccd-tmp-sweep runs the prune once a pass (#4407)', () => {
   const sweep = (stubBody: string): { code: number | null; out: string } => {
     const stub = path.join(h.home, 'ccd-stub');
     fs.writeFileSync(stub, `#!/bin/bash\n${stubBody}\n`, { mode: 0o755 });
-    // A temp root that does not exist: the pass ends at its first check, after the prune.
+    // A temp root that does not exist: the dead pass walks nothing, and since review 5958 F6 the pass goes on to its
+    // other arms (shadow here: the fixture HOME has no arm marker) and prints its summary, naming no root.
     const env = ghContainedEnv(h.home, { ...h.env(), CCD_TMP_SWEEP_CCD: stub, CCD_TMP_SWEEP_ROOT: path.join(h.home, 'no-root') },
       { systemd: true, tmux: true, net: true });
     const r = spawnSync('bash', [SWEEP], { encoding: 'utf8', env });
     return { code: r.status, out: r.stdout };
   };
+  const SUMMARY = /^tmp-sweep: removed 0 unit\(s\) .*; root none(;.*)?$/;
 
   it('relays the verb’s line, even when the temp root is absent', () => {
     const r = sweep('[ "$1" = reg-lock-prune ] && [ $# -eq 1 ] && echo "reg-lock-prune: removed 2 lock file(s)"');
-    expect(r).toEqual({ code: 0, out: 'tmp-sweep: reg-lock-prune: removed 2 lock file(s)\n' });
+    expect(r.code, r.out).toBe(0);
+    const lines = r.out.split('\n').filter((l) => l !== '');
+    expect(lines[0]).toBe('tmp-sweep: reg-lock-prune: removed 2 lock file(s)');
+    expect(lines.slice(1), r.out).toHaveLength(1);
+    expect(lines[1]).toMatch(SUMMARY);
   });
 
   it('a ccd without the verb (or a failing one) changes nothing about the pass', () => {
-    expect(sweep('echo noise; exit 2')).toEqual({ code: 0, out: '' });
+    const r = sweep('echo noise; exit 2');
+    expect(r.code, r.out).toBe(0);
+    const lines = r.out.split('\n').filter((l) => l !== '');
+    expect(lines, r.out).toHaveLength(1);
+    expect(lines[0]).toMatch(SUMMARY);
   });
 });

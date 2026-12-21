@@ -63,12 +63,13 @@ const keysOf = (v: unknown): string[] => {
 };
 
 describe('DOOR_TOOLS', () => {
-  it('has twenty-five uniquely named rows, the readers\' `read` last', () => {
+  it('has twenty-nine uniquely named rows, the readers\' `read` last', () => {
     // D-8809: `link_team`, the Overlord's confirm of a team candidate. The inbox piece (Overlord W1): `inbox`, `messages`
     // and `acknowledge`. Sequence C (Overlord W1): `sequence`, the cursor read. Board B2: `board` and `history`. The reader
     // doors (Overlord W2r PR 1, C94): `docs`, `item`, `programme_story`, `landing` and `feed`. The name pool (delegated rulings
-    // PR 13): `name_pool_read` and `name_pool`.
-    expect(ROWS.map((r) => r.name)).toEqual(['card', 'probe', 'probe_answer', 'note_add', 'note_close', 'note_list', 'note_handover', 'timer_set', 'timer_list', 'timer_cancel', 'inbox', 'messages', 'acknowledge', 'sequence', 'board', 'history', 'docs', 'item', 'programme_story', 'landing', 'feed', 'name_pool_read', 'name_pool', 'link_team', 'read']);
+    // PR 13): `name_pool_read` and `name_pool`. The request doors (W2, request record PR B): `open_request`, `drop_request`,
+    // `close_request` and `escalate_request`.
+    expect(ROWS.map((r) => r.name)).toEqual(['card', 'probe', 'probe_answer', 'note_add', 'note_close', 'note_list', 'note_handover', 'timer_set', 'timer_list', 'timer_cancel', 'inbox', 'messages', 'acknowledge', 'sequence', 'board', 'history', 'docs', 'item', 'programme_story', 'landing', 'feed', 'name_pool_read', 'name_pool', 'open_request', 'drop_request', 'close_request', 'escalate_request', 'link_team', 'read']);
     expect(new Set(ROWS.map((r) => r.name)).size).toBe(ROWS.length);
   });
 

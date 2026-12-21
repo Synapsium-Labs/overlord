@@ -15,13 +15,16 @@ import { READER_MODE_KEY, READER_MODE_TEXT, readerLayoutCommandTitle } from '../
 import { matchRoute, placePath, ROUTES, sessionPath } from '../lib/routes';
 import type { Command, CommandContext } from './registry';
 import { sessionEntries } from './sessionEntries';
+import { programmeEntries, projectEntries, type PaletteIndex } from './consoleEntries';
+
+const NO_INDEX: PaletteIndex = { products: [], programmes: [] };
 import { CHARACTER_CHOICES } from '../fleet/characterWords';
 
 /** The `g` chord's second key per route. Archive and Docs have none: `a` is
  *  Accounts and `d` is unclaimed, and both are doors off the fleet rather
  *  than places visited every day. `g o` is the Overlord's place, and `g h`
  *  is "Go home" (not a route, so its keys are on its own entry below). */
-const CHORDS: Readonly<Record<string, string>> = { overlord: 'o', fleet: 'f', inbox: 'i', runs: 'r', accounts: 'a', settings: 's' };
+const CHORDS: Readonly<Record<string, string>> = { projects: 'p', overlord: 'o', fleet: 'f', inbox: 'i', runs: 'r', accounts: 'a', settings: 's' };
 
 /** A "Go to" command offered only in some contexts: the Overlord's place only while the server advertises `overlord-v1`
  *  (plan question 9), so the palette offers no "Go to Overlord" without the word. `useShortcuts` binds a chord whatever its
@@ -148,6 +151,22 @@ export function baseCommands(): Command[] {
       group: 'Go to',
       keys: ['g', 'h'],
       run: (ctx) => ctx.navigate(placePath(ctx.home.place)),
+    },
+    {
+      // Programme console C1 (design §5.1): a page of the projects, in the one ranking's order, each opening its page.
+      id: 'go-project',
+      title: 'Go to project…',
+      group: 'Go to',
+      when: (ctx) => (ctx.index?.products.length ?? 0) > 0,
+      run: (ctx) => ({ title: 'Go to project', commands: projectEntries(ctx.index ?? NO_INDEX) }),
+    },
+    {
+      // A page of the programmes that have not ended, in the one ranking's order, each opening its console.
+      id: 'go-programme',
+      title: 'Go to programme…',
+      group: 'Go to',
+      when: (ctx) => (ctx.index?.programmes.some((g) => !g.ended) ?? false),
+      run: (ctx) => ({ title: 'Go to programme', commands: programmeEntries(ctx.index ?? NO_INDEX) }),
     },
     {
       id: 'new-session',

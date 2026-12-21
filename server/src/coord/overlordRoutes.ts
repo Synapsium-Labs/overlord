@@ -7,11 +7,14 @@
 //
 // THE CREATE'S ORDER (plan Task 5 with the 2026-11-16 rulings): `designatePending`, `body.ensureProject()`, `body.create(…)`
 // (its route carries `class`, `profile` and `profiledigest`, never `poolset` or `acctorder`), `bindPendingGeneration`,
-// `body.writeSet({poolset, acctorder})`, `body.keepAwake(id, 'on')`, then the first prompt. `acctorder` is written in the same
-// act as keep-awake on, and a retire clears both (`drainOwedStops`). Any failure from `designatePending` on, a failed keep-awake
-// included (slug `keep-awake-failure-fails-the-create`), records `create-failed`, owes the stop of whatever may exist, drains it
+// `body.writeSet({poolset, acctorder})`, then `body.keepAwake(id, 'on')`; no first prompt (Overlord wave 392: the generations
+// lane's mint types it, `overlordStartSteps.ts#createBody`), so Start and Rebind answer no `prompted` (D-9846). `acctorder` is
+// written in the same act as keep-awake on, and a retire clears both (`drainOwedStops`). Any failure from `designatePending` on,
+// a failed keep-awake included (slug `keep-awake-failure-fails-the-create`), records `create-failed`, owes the stop of whatever
+// may exist, drains it
 // (an `unknown` create answer is recorded owed and left undrained, review 2366 N2) and answers 502. A keep-awake that reports
-// a FOREIGN marker (`kept-foreign`, rc 0) succeeds and raises one operator item that names it. A failed first prompt does not fail the door: the answer says `prompted: false` and the attempt stays pending.
+// a FOREIGN marker (`kept-foreign`, rc 0) succeeds and raises one operator item that names it. Restart types its first prompt
+// itself; a failed one does not fail the door: the answer says `prompted: false`.
 //
 // THE PORT. `OverlordBody` is declared here by its consumer; its adapter over ccd is a later task (`overlordBody.ts`), so a test
 // hands a fake. No method throws: every failure is an answer.
@@ -22,6 +25,7 @@ import {
   type DesignateBody, type OverlordModelClass, type RebindSaw, type SettleFact,
 } from '../../../shared/overlord-designation.js';
 import type { OverlordLanePort } from '../continuity/renewalActs.js';
+import { writeRefusalLasts, type BeforeRenewAnswer } from '../continuity/renewalPreCall.js';
 import type { Roster } from '../../../shared/roster.js';
 import { workspaceId } from '../../../shared/slug.js';
 import type { AccountGate } from '../accounts/gate.js';
@@ -79,7 +83,10 @@ import type { runOverlordRead } from './overlordRead.js';
 
 // ── the port ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type BodyAnswer = { ok: true } | { ok: false; detail: string };
+/** A body call's answer. `lost` (wave 361) marks a route write whose ccd call did not run or whose answer was lost (cut short,
+ *  or an ending that could not be measured), which a later call may find healed; a refusal without it is ccd's own answer or a
+ *  call the deployed ccd cannot make. Only the route writes set it. */
+export type BodyAnswer = { ok: true } | { ok: false; detail: string; lost?: true };
 
 /** What a stop answers: `absent` is no registry row for the id, which the drain reads as stopped. */
 export type StopAnswer = { ok: true; absent: boolean } | { ok: false; detail: string };
@@ -88,10 +95,12 @@ export type StopAnswer = { ok: true; absent: boolean } | { ok: false; detail: st
  *  marker it cannot read, or a lost answer, is `ok: false`. */
 export type KeepAwakeAnswer = { ok: true; foreign: readonly string[] } | { ok: false; detail: string };
 
-/** What the create learned: the incarnation, or why not and whether ccd may have made the session. `unknown` is read as `yes`. */
+/** What the create learned: the incarnation, or why not and whether ccd may have made the session. `unknown` is read as `yes`.
+ *  `lost`, as on `BodyAnswer`, marks a `ws-add` that did not run or whose answer was lost, so `detail` holds the runner's words,
+ *  never ccd's (review 5992 F7): the start lane's stop item never reads them as ccd's refusal. */
 export type CreateAnswer =
   | { ok: true; generation: string }
-  | { ok: false; detail: string; created: 'yes' | 'no' | 'unknown' };
+  | { ok: false; detail: string; created: 'yes' | 'no' | 'unknown'; lost?: true };
 
 /** The Overlord's body, as the doors need it: every ccd call, behind one port (declared by its consumer; ring L2). */
 export interface OverlordBody {
@@ -311,12 +320,19 @@ export function overlordLanePortOf(d: OverlordLaneDeps): OverlordLanePort {
       return { changed: f.changed };
     }),
     drain: (ids) => d.serial(() => drainIds(ids)),
-    beforeRenew: (id) => d.serial(async () => {
-      const v = renewalSetOf(d.coord.designationRead(), id, await readAccountFacts(d));
-      if (!v.ok) return v;
+    // Wave 361: every refusal names its step and whether it lasts (`renewalPreCall.ts#BeforeRenewAnswer`), and an account read
+    // that throws is a passing refusal of its own rather than a throw, so the act can feed the try to the machine.
+    beforeRenew: (id) => d.serial(async (): Promise<BeforeRenewAnswer> => {
+      let facts: AccountFacts;
+      try { facts = await readAccountFacts(d); } catch (e) {
+        return { ok: false, step: 'facts', detail: e instanceof Error ? e.message : String(e), lasting: false };
+      }
+      const v = renewalSetOf(d.coord.designationRead(), id, facts);
+      if (!v.ok) return { ok: false, step: 'designation', detail: v.detail, lasting: v.lasting };
       const set = await d.body.writeSet(id, { poolset: v.poolset, acctorder: v.acctorder });
-      if (!set.ok) return set;
-      return d.body.writeClass(id, v.model);
+      if (!set.ok) return { ok: false, step: 'set-write', detail: set.detail, lasting: writeRefusalLasts(set) };
+      const cls = await d.body.writeClass(id, v.model);
+      return cls.ok ? { ok: true } : { ok: false, step: 'class-write', detail: cls.detail, lasting: writeRefusalLasts(cls) };
     }),
     ...(d.start === undefined ? {} : { startPass: startPassOf({ ...d.start, serial: d.serial, clock: d.clock }) }),
     ...(d.prompted === undefined ? {} : { designationPrompted: d.prompted }),
@@ -433,7 +449,7 @@ export function registerOverlordRoutes(app: FastifyInstance, deps: OverlordRoute
     const consent = parsed.lanes === undefined ? undefined : startNowConsentOf(parsed, parsed.lanes, actor);
     const f = await accountFactsOf().catch(() => null);
     const warnings = f === null ? [] : parsed.accountPools.pools.filter((p) => !poolRostered(f.roster, p)).map((pool) => ({ warning: 'unknown-pool' as const, pool }));
-    return { ok: true, state: 'pending', sessionId: id, deadlineAt, warnings, awake: true, prompted: made.prompted, ...(consent === undefined ? {} : { consent }) };
+    return { ok: true, state: 'pending', sessionId: id, deadlineAt, warnings, awake: true, ...(consent === undefined ? {} : { consent }) };
   }
 
   /** The consent Start now records, built by the consent door's own verdict over a read made here and written through the consent
@@ -537,7 +553,7 @@ export function registerOverlordRoutes(app: FastifyInstance, deps: OverlordRoute
     if (!pending.ok) return writerRefusal(reply, pending);
     const made = await createBody(deps, { id, slug, verdict, model, dec });
     if (!made.ok) return refuseRoute(reply, 'fleetFailed', { detail: made.detail, sessionId: made.sessionId });
-    return { ok: true, state: 'pending', kind: 'rebind', sessionId: id, previous: oldId, forced: force, deadlineAt, awake: true, prompted: made.prompted };
+    return { ok: true, state: 'pending', kind: 'rebind', sessionId: id, previous: oldId, forced: force, deadlineAt, awake: true };
   }
 
   // POST: Restart the Overlord (designation B, plan Task 7; §6.4 C23): the same session id again, by the resume path. A recovery

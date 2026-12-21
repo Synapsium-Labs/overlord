@@ -450,6 +450,19 @@ describe('the tick re-seeds a wrong-pool home (§5.5.4 step 1)', () => {
     expect(swapLog()).toContain(`rehome ${ID}: home claude -> claude-b [pool=pool-b]`);
   });
 
+  it('a session with a project re-seeds into its PROJECT\'s pool, the one decision reading one fact (Projects P2)', () => {
+    // The repository `demo` is in pool-a, so by its tag `claude` is a right home; the session's project (7, whose pool is
+    // `repo-x`'s tag, pool-b) says otherwise. The re-seed must place by the side word the tick decided on, not re-read the
+    // repository: re-reading it would pick another pool-a lane and journal it as a move into pool-b.
+    seed(); tagPool('demo', 'pool-a'); tagPool('repo-x', 'pool-b'); idleStatus();
+    h.sh(`_reg_set ${ID} product 7`);
+    fs.writeFileSync(reg('product-pools'), 'epoch 1\nissued 1\nlease 9999999999\nprod 7 repo-x\nend\n');
+    writeLimits('claude-a', 5, 5); writeLimits('claude-b', 10, 10);
+    tick(AFFINITY);
+    expect(h.reg(ID, 'home')).toBe('claude-b');
+    expect(measOf(eventsOf(h.home, 'rehome')[0]!)).toMatchObject({ from: 'claude', home: 'claude-b', pool: 'pool-b' });
+  });
+
   it('CLOBBERS a pre-existing wrong-pool .home — not `_ws_seed_home`, which never overwrites what is already there', () => {
     // No case in this file plants a `.home` BEFORE the tag it disagrees with,
     // so none of them can tell `_reg_set` from `_ws_seed_home` swapped in for

@@ -1,3 +1,4 @@
+import type { ConversationProgramme } from './ConversationProgramme';
 // The session header's view (W2 Task S7a, D-5471): everything `SessionHeader` shows, derived in one pure function.
 //
 // Both skins' session chrome render from this (Refined's short header, S7c; Instrument's header row, S12), so a word,
@@ -52,7 +53,7 @@ export interface SessionHeaderViewInput {
   finePointer: boolean;
   /** The session's programme, its slug (`sessionProgramme`, read off its fleet row and the runs) and its title
    *  (`programmeTitle`), or `null`/absent: in none. */
-  programme?: { readonly slug: string; readonly title: string } | null;
+  programme?: ConversationProgramme | null;
   /** What the routing record says of each field beyond its value, in words (`routingLine`'s `chipMarks`, wave 231): the
    *  model and effort chips' pending marks say them. Absent: nothing to say. */
   marks?: ChipMarks;
@@ -233,6 +234,25 @@ function headerBucket(st: SessionStatus | null, session: FleetSession | null): S
 /** How often the part's clock ticks: every second while `working` (the live elapsed clock), else every 30s. */
 export function headerTickMs(status: SessionStatus | null, session: FleetSession | null): number {
   return headerBucket(liveStatus(status, session), session) === 'working' ? 1_000 : 30_000;
+}
+
+/** Whether the session title is a toggle button (review 4838 G2): only while there is something to toggle or somewhere
+ *  the keyboard already is. It is a button while it is cut (a tap shows it whole), while it is open (so the tap that closes
+ *  it, and the focus a keyboard has on it, stay on one node), and while it holds focus (so the ring is not swapped away under
+ *  the keyboard); otherwise it is plain text, no control. Pure: the layout is read by `useTitleCut`. */
+export function titleToggle(s: { open: boolean; cut: boolean; focused: boolean }): boolean {
+  return s.open || s.cut || s.focused;
+}
+
+/** Whether a click on the title's toggle button toggles it (review 4838 G5): a drag across the title's text selects it and
+ *  ends in a click, and a double click selects a word; neither is a tap. `detail` is the click's count (0 for Enter and
+ *  Space, which click with no pointer, so they always toggle); `selectionInTitle` is a non-collapsed selection with an end
+ *  inside the button. Only the repeat is refused, never the first click: the first click of a mouse double click (detail 1)
+ *  toggles and the second (detail 2) does not, so a double click opens a cut title and selects the word; and a fast second
+ *  tap on Android inside the double-tap interval (detail 2) is ignored. Pure: the DOM reads are `HeaderTitleText`'s. */
+export function titleClickToggles(c: { detail: number; selectionInTitle: boolean }): boolean {
+  if (c.detail > 1) return false;
+  return !(c.detail >= 1 && c.selectionInTitle);
 }
 
 /**

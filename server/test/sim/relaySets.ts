@@ -39,7 +39,7 @@ const RELAY_BODY_SET = setOf<BodyModule>(BODY_KEY, parseRelayBodyCases, [
   { id: 'P10 thirty-three paths pass', old: "  if (v.length > REQUEST_BOUNDS.expectedPaths) return at('over-bound', 'expectedPaths');\n", new: '' },
   { id: 'P11 a path is measured in units, not bytes', old: 'if (utf8Bytes(v) > REQUEST_BOUNDS.pathBytes)', new: 'if (v.length > REQUEST_BOUNDS.pathBytes)' },
   { id: 'P12 a path may hold a line break', old: "  if (LINE_CONTROL.test(v)) return bad('control-character');\n", new: "  if (CONTROL.test(v)) return bad('control-character');\n" },
-  { id: 'P13 a text may hold a control', old: "  if (CONTROL.test(v)) return bad('control-character');\n  return good(v);\n}\n\nconst readPositiveId", new: '  return good(v);\n}\n\nconst readPositiveId' },
+  { id: 'P13 a text may hold a control', old: "  if (CONTROL.test(v)) return bad('control-character');\n  return good(v);\n}\n\nexport const readPositiveId", new: '  return good(v);\n}\n\nexport const readPositiveId' },
   { id: 'P14 any value is an object', old: "  if (!isPlainObject(raw)) return refuse('not-an-object', null);\n", new: '' },
   { id: 'P15 a class instance is a plain object', old: 'return proto === Object.prototype || proto === null;', new: 'return true;' },
   { id: 'P16 a path may repeat', old: "    if (out.some((x) => x.project === project.v && x.path === path)) return at('repeated', 'expectedPaths');\n", new: '' },
@@ -87,10 +87,10 @@ const V9 = "  if (f.cited.changed) return refuse('said-not-operator', 'changed')
 const V10 = "  if (!f.pairs.ok) return refuse('unavailable', 'pairs-unreadable');";
 const VERDICT_SET = setOf<RelayModule>(RELAY_KEY, relayVerdictCases, [
   { id: 'V1 an absent request is unavailable', old: "if (r.kind === 'absent') return refuse('not-found', 'request');", new: "if (r.kind === 'absent') return refuse('unavailable', 'request');" },
-  { id: 'V2 the operator\'s hold is not read', old: "    if (OPERATOR_HAS_IT_WORDS.includes(why)) return refuse('operator-has-it', why);", new: '' },
-  { id: 'V3 a stale revision is not the operator\'s', old: "['stale-revision', 'taken', 'not-answered']", new: "['taken', 'not-answered']" },
+  // V2 reads the plan's word through the one map, `overlordRequests.ts#movePlanRefusalWord` (request record PR B); V3 and V5,
+  // which cut that map's rows, are now its own set's W1 and W4 below.
+  { id: 'V2 the plan\'s word is not read', old: '    return refuse(movePlanRefusalWord(why), why);', new: "    return refuse('bad-transition', why);" },
   { id: 'V4 a vanished row is a bad transition', old: "    if (why === 'not-found') return refuse('not-found', 'request');", new: '' },
-  { id: 'V5 outside a transaction is a bad transition', old: "    if (why === 'not-in-transaction') return refuse('unavailable', 'not-in-transaction');", new: '' },
   { id: 'V6 a parent is relayed', old: "if (r.hasChildren) return refuse('bad-transition', 'has-children');", new: '' },
   { id: 'V7 a re-relay needs no counter', old: "if (!r.counterSinceRelay) return refuse('bad-transition', 'no-counter-to-answer');", new: '' },
   { id: 'V8 a re-relay must name its owner', old: 'if (b.owner !== null && b.owner !== r.owner)', new: 'if (b.owner !== r.owner)' },
@@ -181,8 +181,35 @@ const FACTS_SET = setOf<OverlapsModule>(OVERLAPS_KEY, relayFactsOfCases, [
   { id: 'F3 the order is reversed', old: 'expectedPaths.push(p.path);\n  return { target', new: 'expectedPaths.unshift(p.path);\n  return { target' },
 ]);
 
+// The move plan's door word (request record PR B, second part): one map for the relay's rows 2 and 3 and the Overlord's three move
+// doors. Its cases are here, beside the set, because no suite file had a case of it before the move.
+type WordModule = { readonly movePlanRefusalWord: (why: string) => string };
+const HOLDS = ['stale-revision', 'taken', 'not-answered'];
+const OTHERS = ['not-from', 'wrong-actor', 'not-taken-from', 'not-acknowledged', 'field-not-allowed', 'field-required', 'bad-field'];
+const movePlanRefusalWordCases = (m: WordModule): Record<string, SuiteCase> => ({
+  'a stale revision, a taken row and an unanswered needs-you are operator-has-it': () => {
+    for (const w of HOLDS) if (m.movePlanRefusalWord(w) !== 'operator-has-it') throw new Error(`${w}: ${m.movePlanRefusalWord(w)}`);
+  },
+  'a plan run outside its transaction is unavailable': () => {
+    const w = m.movePlanRefusalWord('not-in-transaction');
+    if (w !== 'unavailable') throw new Error(w);
+  },
+  'every other why is bad-transition': () => {
+    for (const w of OTHERS) if (m.movePlanRefusalWord(w) !== 'bad-transition') throw new Error(`${w}: ${m.movePlanRefusalWord(w)}`);
+  },
+});
+const WORD_SET = setOf<WordModule>(REQUESTS_KEY, movePlanRefusalWordCases, [
+  { id: 'W1 a stale revision is not the operator\'s', old: "['stale-revision', 'taken', 'not-answered']", new: "['taken', 'not-answered']" },
+  { id: 'W2 a taken row is not the operator\'s', old: "['stale-revision', 'taken', 'not-answered']", new: "['stale-revision', 'not-answered']" },
+  { id: 'W3 an unanswered row is not the operator\'s', old: "['stale-revision', 'taken', 'not-answered']", new: "['stale-revision', 'taken']" },
+  { id: 'W4 outside a transaction is a bad transition', old: "why === 'not-in-transaction' ? 'unavailable' : 'bad-transition'", new: "'bad-transition'" },
+  { id: 'W5 every other why is unavailable', old: "why === 'not-in-transaction' ? 'unavailable' : 'bad-transition'", new: "'unavailable'" },
+  { id: 'W6 the operator\'s hold is not read', old: "  if (OPERATOR_HAS_IT_WHYS.includes(why)) return 'operator-has-it';\n", new: '' },
+]);
+
 /** One entry per decider, keyed `<path>#<function>`; `mutation-floors.test.ts` spreads it into `MUTANT_SETS`. */
 export const RELAY_MUTANT_SETS: Record<string, MutantSet<never>> = {
+  [`${REQUESTS_KEY}#movePlanRefusalWord`]: WORD_SET as MutantSet<never>,
   [`${BODY_KEY}#parseRelayBody`]: RELAY_BODY_SET as MutantSet<never>,
   [`${BODY_KEY}#parseNudgeBody`]: NUDGE_BODY_SET as MutantSet<never>,
   [`${RELAY_KEY}#relayVerdict`]: VERDICT_SET as MutantSet<never>,

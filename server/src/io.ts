@@ -1,22 +1,23 @@
 import { constants as fsConstants, createReadStream, watch, type FSWatcher } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
+import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxKitReply, TestboxKitReq, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../shared/testbox-admin.js';
 import type { DiskMeasured } from '../../shared/disk.js';
 import { measureDisk } from '../../agent/src/disk.js';
 import { measurePressure, measureSessions } from '../../agent/src/pressure.js';
 import { measureTestQueue } from '../../agent/src/testQueue.js';
 import { measureBackup } from '../../agent/src/backup.js';
-import { readIdentOf } from '../../agent/src/fileops.js';
+import { readIdentOf, writePrivateFile } from '../../agent/src/fileops.js';
 import type { BackupRead } from '../../shared/backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools } from '../../agent/src/testboxOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelsop.js';
 import type { ModelClass } from '../../shared/models.js';
+import type { FleetRole } from '../../shared/fleetRoles.js';
 import type { OverlordHistoryRequest } from '../../shared/overlordHistory.js';
 import type { OverlordHistoryAsked } from './coord/overlordHistory.js';
-import { readHostMachine, type HostMachineReading, type HostPsi } from '../../shared/pressure.js';
+import { readHostMachine, readScopeStalls, type HostMachineReading, type HostPsi, type ScopeStallReading } from '../../shared/pressure.js';
 import { isReadFromRange, LANE_STATE_DIR_NAME, laneStateOpenHolds } from '../../shared/agent-protocol.js';
 
 /** Why a read couldn't produce content — and, since `MeasuredStat` below,
@@ -254,7 +255,8 @@ export interface FleetIO {
    *  root the two disagree.
    *  Failure contract: never rejects; `null` on ANY failure, and always `null` remotely — never evidence of absence. */
   realpath(path: string): Promise<string | null>;
-  /** Writes `dataB64`'s bytes to `path`, creating the parent (`mkdir -p`).
+  /** Writes `dataB64`'s bytes to `path`, creating the parent (`mkdir -p`): the file `0600` and its folder `0700`, on
+   *  both adapters (`agent/src/fileops.ts#writePrivateFile`).
    *  Failure contract: REJECTS on any failure (the local errno, or the agent's refusal or a dropped connection); it
    *  resolves only once the write is done. */
   writeFileB64(path: string, dataB64: string): Promise<void>;
@@ -302,8 +304,20 @@ export interface FleetIO {
    *  `readTestboxCaptureReply` knows (a job may have gone out). None is ever `ok`. `recipe: 'delivery'` with its `part`
    *  (Desktop polish wave 178) asks for one part of the paste delivery recipe and reads the reply as one; absent, the job is
    *  a build-trust capture; `recipe: 'frames'` (wave 187) asks one part of the box frames recipe the same way. One member whose arguments are either ask, so a delivery ask with no part cannot be written
-   *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. */
-  testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number]): Promise<CaptureAsked>;
+   *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. `recipe: 'own-lists'` with
+   *  its `role` (Overlord own lists W2) asks one surfaced role's lists capture the same way, the role in the part's place. */
+  testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number] | [build: string, recipe: 'own-lists', role: FleetRole]): Promise<CaptureAsked>;
+  /** The `testbox-kit` op (Kit W25, plan 2026-12-18-kit-w25-install, D-9954): fetch and check one package source on the test
+   *  box (`act: 'fetch'`, answered by its terminal `kit.state`, `refused` or `ended`), or release or drop a checked install's
+   *  tar (answered by `kit.acted`). The adapter does not read the frame's meaning: `shared/kitInstall.ts` words it.
+   *  Failure contract: never rejects. `no-op` is an agent too old to list the op (never sent it; a local fleet, which has no
+   *  agent link, answers it too); `timeout` is no answer within the wait; `transport` is a box the agent could not reach, a
+   *  link that failed, ANY close of the box's connection with no `kit.state` yet (a restart, a network fault or a proxy
+   *  timeout among them: the box may have acted), or a wire answer this side's `readTestboxKitReply` refuses for this request;
+   *  `box-unsupported` is only a box that closed on the frame with the policy code 1008 (it predates the kit frames), or one
+   *  whose answer the AGENT's own frame reader refuses (an older box's check, which lacks a field this side requires: the box
+   *  has already packed and kept its tar). None is ever `ok`. */
+  testboxKit(req: TestboxKitReq): Promise<TestboxKitReply>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is
    *  `refused` (nothing sent), an agent that does not list the op is `unsupported` (never sent it), a frame that never left
@@ -357,9 +371,12 @@ export type MeasuredBackup =
  *  D-9334: `testQueue` is the test slots' queue exactly as the answerer sent it: CARRIED, never read here (an adapter
  *  keeps every distinction it receives, and the one reader is L0's `readTestQueue`, called by `pressure.ts#testQueueAfter`).
  *  The KEY is present when the answer carried the field (its value may be `null`, a failed read) and absent when it did
- *  not: an older agent, or a failed ask. It rides both members, because the agent's size-only reply carries it too. */
+ *  not: an older agent, or a failed ask. It rides both members, because the agent's size-only reply carries it too.
+ *
+ *  D-9702: `scopes` is the session scopes' own stall as its one reader (`readScopeStalls`) answered it, kept with its reason;
+ *  it rides the PSI member only, because it says where a stall the PSI measured sits. Absent is a double from before it. */
 export type MeasuredPressure =
-  | { ok: true; psi: HostPsi; headroomBytes?: number | null; machine?: HostMachineReading; testQueue?: unknown }
+  | { ok: true; psi: HostPsi; headroomBytes?: number | null; machine?: HostMachineReading; testQueue?: unknown; scopes?: ScopeStallReading }
   | { ok: false; reason: 'unsupported' | 'unanswered'; machine?: HostMachineReading; testQueue?: unknown };
 
 /** Read byte range [start, end) of `file` (createReadStream `end` is inclusive). */
@@ -386,10 +403,11 @@ const failureFor = (err: unknown): ReadFailure =>
  *  agent's own readers, and the test slots' queue under `home`. A box with no PSI is `unsupported`, carrying the size and
  *  the queue too. Never throws (`measureSessions` and `measureTestQueue` answer `null` for what they cannot read). */
 function localPressure(home: string): MeasuredPressure {
-  const sessions = measureSessions();
+  const sessions = measureSessions({}, home);
   const machine = readHostMachine({ machine: sessions.machine });
   const testQueue = measureTestQueue(home);
-  try { return { ok: true, psi: measurePressure(), headroomBytes: sessions.headroomBytes, machine, testQueue }; } catch { return { ok: false, reason: 'unsupported', machine, testQueue }; }
+  const scopes = readScopeStalls({ scopes: sessions.scopes });
+  try { return { ok: true, psi: measurePressure(), headroomBytes: sessions.headroomBytes, machine, testQueue, scopes }; } catch { return { ok: false, reason: 'unsupported', machine, testQueue }; }
 }
 
 /** node:fs implementation preserving today's exact behavior. */
@@ -532,8 +550,8 @@ export const localIO: FleetIO = {
   },
 
   async writeFileB64(p, dataB64) {
-    await mkdir(path.dirname(p), { recursive: true });
-    await writeFile(p, Buffer.from(dataB64, 'base64'));
+    // The fleet box's rule, not a copy: a stored attachment `0600` in a session folder `0700` (attach-hardening).
+    await writePrivateFile(p, Buffer.from(dataB64, 'base64'));
   },
 
   /**
@@ -636,7 +654,9 @@ export const localIO: FleetIO = {
   // The agent's own op bodies on this box (D-7411), as `statfsMeasured` calls `measureDisk`; neither ever rejects.
   testboxMeasured: () => localTestbox(os.homedir()),
   testboxToolsSync: () => localTestboxSync(os.homedir()),
-  testboxCapture: (build: string, recipe?: 'delivery' | 'frames', part?: number) => localTestboxCapture(build, os.homedir(), recipe, part),
+  testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, os.homedir(), recipe, third),
+  // Local mode has no agent link, so no `testbox-kit` op to ask (Kit W25): the install lane reads `no-op` as "update the fleet box".
+  testboxKit: async () => ({ ok: false, reason: 'no-op' }),
   // The server's local arm spawns the verb itself (`testboxAdmin.ts#localTestboxAdminOps`); this seam is the agent arm's.
   testboxAdmin: async () => ({ kind: 'unsupported' }),
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against
@@ -659,9 +679,12 @@ export async function localTestboxSync(home: string): Promise<TestboxSyncAsked> 
 /** The `testbox-capture` op's body on `home` (build capture runner spec §2.5): the agent's own `captureTestbox` with the
  *  real seams, as `localTestbox` runs the `testbox` op's; it reads the host's settings through `home`'s launcher. No gate
  *  here: the capture lane sends one job at a time. */
-export async function localTestboxCapture(build: string, home: string, recipe?: 'delivery' | 'frames', part?: number): Promise<CaptureAsked> {
-  if (recipe !== undefined && part === undefined) return { ok: false, reason: 'not-started' };
-  try { return { ok: true, reply: await captureTestbox(build, realTestboxSeams(), home, recipe ?? 'build-trust', part) }; } catch { return { ok: false, reason: 'unanswered' }; }
+export async function localTestboxCapture(build: string, home: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole): Promise<CaptureAsked> {
+  // The third argument is the part for a delivery or frames ask and the role for an own-lists ask; a missing one is never run.
+  if (recipe !== undefined && third === undefined) return { ok: false, reason: 'not-started' };
+  const part = typeof third === 'number' ? third : undefined;
+  const role = typeof third === 'string' ? third : undefined;
+  try { return { ok: true, reply: await captureTestbox(build, realTestboxSeams(), home, recipe ?? 'build-trust', part, role) }; } catch { return { ok: false, reason: 'unanswered' }; }
 }
 
 /** The `models` op's local arm on `home` (D-8687, D-8693): the agent's own body (`runModelsOp`, the builder again, the
@@ -686,7 +709,7 @@ export function localIOFor(home: string): FleetIO {
   return {
     ...localIO, statfsMeasured: () => measureLocalDisk(home), pressureMeasured: async () => localPressure(home),
     testboxMeasured: () => localTestbox(home), testboxToolsSync: () => localTestboxSync(home),
-    testboxCapture: (build: string, recipe?: 'delivery' | 'frames', part?: number) => localTestboxCapture(build, home, recipe, part),
+    testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, home, recipe, third),
     models: (lane, action, cls) => localModels(home, lane, action, cls),
   };
 }

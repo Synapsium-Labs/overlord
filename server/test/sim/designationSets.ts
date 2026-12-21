@@ -650,7 +650,7 @@ const ACCOUNT_SET_SET: MutantSet<DesignationModule> = { modulePath: MODULE, muta
 
 export type RoleOfDesignationModule = typeof import('../../src/roleOf.js');
 const row = (live: string | null, pending: string | null, pendingKind: 'designate' | 'rebind' | null): DesignationFact =>
-  ({ kind: 'row', live, pending, pendingKind, term: 3 });
+  ({ kind: 'row', live, pending, pendingKind, term: 3, stopsOwed: [] });
 const NO_ROW: DesignationFact = { kind: 'none' };
 
 export function designationFactOfCases(m: RoleOfDesignationModule): Record<string, SuiteCase> {

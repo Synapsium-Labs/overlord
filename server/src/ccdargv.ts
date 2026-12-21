@@ -242,6 +242,17 @@ const routeDefaultFlags = (routeDefault: boolean, r: RouteFields | null): string
 const childFlags = (child: number | null): string[] =>
   child === null ? [] : ['--child', String(child)];
 
+/** The session's project (Projects P2, call P-d): `--product <id>`, which ccd writes once to `$REG/<id>.product`, or
+ *  nothing. LEADING, before the project, for `--base`'s reason: an older ccd binds an unknown leading `--` token as the
+ *  project and refuses loudly (D-6164), where a trailing one could be dropped. Sent only behind `PRODUCT_ARGV_CAP`; `null`
+ *  (no project, or a box without the token) composes the argv each builder shipped before, token for token. A named helper
+ *  for `childFlags`' measured reason. A project id is a SQLite rowid: a positive safe integer, refused here otherwise. */
+const productFlags = (product: number | null): string[] => {
+  if (product === null) return [];
+  if (!Number.isSafeInteger(product) || product < 1) throw new Error('CCD_ARGV.wsAdd: a project id (--product) is a positive integer');
+  return ['--product', String(product)];
+};
+
 /**
  * The `--ref <R>` pair for `docs-tree` (native Docs reader, spec 2026-10-01
  * section 2 (a)), or nothing. `null` means exactly one thing: the request named
@@ -536,8 +547,8 @@ export const CCD_ARGV = {
    *  box whose ccd does not advertise `actor-flags-v1` — and `null` is the
    *  argv this builder shipped before, token for token, because an old
    *  `cmd_ws_add` bound a flag's first token as the slug (D-410). */
-  wsAdd:     (p: string, route: RouteFields | null = null, dec: ActorFlags | null = null) =>
-               argv(['ws-add', ...routeFlags(route), p, ...decFlags(dec)]),
+  wsAdd:     (p: string, route: RouteFields | null = null, dec: ActorFlags | null = null, product: number | null = null) =>
+               argv(['ws-add', ...productFlags(product), ...routeFlags(route), p, ...decFlags(dec)]),
   /** The operator's NAMED create (named workspaces S5, design 2026-10-20 §4.1-4.2): `ws-add` with a display `title`, the
    *  operator's own `slug`, and, from the new-session sheet, the `wrapper` (account) they picked. A NEW KEY, never a
    *  widened `wsAdd`: `whitelist-subset.test.ts`'s key equality fails on a new key and not on a widened optional, so
@@ -556,9 +567,9 @@ export const CCD_ARGV = {
    *  `deriveWorkspaceSlug`, so it starts with a letter or digit and can never be read as a flag; the caller never
    *  passes an empty one (`['ws-add','demo','']` draws a random slug and exits 0). */
   wsAddNamed: (p: string, slug: string, name: { title: string; wrapper: string | null },
-               route: RouteFields | null = null, dec: ActorFlags | null = null) =>
+               route: RouteFields | null = null, dec: ActorFlags | null = null, product: number | null = null) =>
                  argv(['ws-add', '--title', name.title, ...(name.wrapper === null ? [] : ['--wrapper', name.wrapper]),
-                   ...routeFlags(route), p, slug, ...decFlags(dec)]),
+                   ...productFlags(product), ...routeFlags(route), p, slug, ...decFlags(dec)]),
   /** The dispatch path's ws-add: a dispatched program worker spawns WITHOUT
    *  --remote-control (the 2026-08-13 ruling, task #37) — declared at
    *  creation, the only moment worker-ness is known (`hold` is written after
@@ -637,9 +648,9 @@ export const CCD_ARGV = {
    * composes the previous argv token for token.
    */
   wsAddWorker: (p: string, dec: ActorFlags | null, route: RouteFields | null = null, child: number | null = null,
-                slug: string | null = null, routeDefault = false) =>
-                 argv(['ws-add', '--no-rc', ...childFlags(child), ...routeFlags(route), ...routeDefaultFlags(routeDefault, route), p,
-                   ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
+                slug: string | null = null, routeDefault = false, product: number | null = null) =>
+                 argv(['ws-add', '--no-rc', ...childFlags(child), ...productFlags(product), ...routeFlags(route),
+                   ...routeDefaultFlags(routeDefault, route), p, ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
   /** A promoting dispatch's ws-add (delegation broker wave 5 PR3, spec §5.7): `wsAddWorker` with `--base <commit>`, the
    *  `git worktree add` start point and nothing else (`$REG/<id>.base`, the branch and the PR target are unchanged, D-7827).
    *  A NEW KEY, never a widened `wsAddWorker` (`wsAddNamed`'s rule). `--base` LEADS beside `--child`, which the verb requires,
@@ -647,8 +658,8 @@ export const CCD_ARGV = {
    *  Behind `WS_ADD_BASE_CAP`; its one composer is PR9's dispatch arm, which must call `markHadChild` before it sends this,
    *  as the fresh-spawn arm does (D-8068): `run-had-child.test.ts` reds on any composer until its row says so. */
   wsAddWorkerBase: (p: string, dec: ActorFlags | null, route: RouteFields | null, child: number, base: string,
-                    slug: string | null, routeDefault: boolean) =>
-                 argv(['ws-add', '--no-rc', ...childFlags(child), '--base', commitId(base), ...routeFlags(route),
+                    slug: string | null, routeDefault: boolean, product: number | null = null) =>
+                 argv(['ws-add', '--no-rc', ...childFlags(child), '--base', commitId(base), ...productFlags(product), ...routeFlags(route),
                    ...routeDefaultFlags(routeDefault, route), p, ...(slug === null ? [] : [slug]), ...decFlags(dec)]),
   prStateSession: (id: string) => argv(['pr-state', '--session', id]),
   prStateProject: (p: string)  => argv(['pr-state', '--project', p]),
@@ -782,6 +793,15 @@ export const CCD_ARGV = {
    *  dec trails and ccd strips it before it binds a positional. Behind `COLLECT_LOOSE_CAP`, never `COLLECT_CAP`. */
   wsCollectLoose: (token: CollectToken, hex: string, dec: ActorFlags | null) =>
     argv(['ws-collect', '--expect', token, '--loose-hex', looseHex(hex), ...decFlags(dec)]),
+  /** `ws-collect --expect <digest> --newclass-stop` (temp-root cleanup spec 2026-12-02 §7; the operator's ruling of 2026-12-10):
+   *  the one remover of the stop's box latch `$REG/leaf-newclass-stop`, on the SAME granted prefix as `wsCollect`, so it adds
+   *  no grant. The digest LEADS: the SHA-256 of the latch's bytes as the server read them, which ccd re-proves before it
+   *  removes that one file. Anything but 64 lowercase hex is refused here. Its ONE composer is the Live door's act
+   *  (`collectNewClassStopLane.ts#clearCollectNewClassBoxLatch`), behind `COLLECT_NEWCLASS_STOP_CAP`. */
+  wsCollectNewClassStop: (digest: string) => {
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('the stop latch digest is 64 lowercase hex');
+    return argv(['ws-collect', '--expect', digest, '--newclass-stop']);
+  },
   wsAttic:   (id: string) => argv(['ws-attic', '--session', id]),
   /** The dec flags ride AFTER `--reason`, and `--reason` is NOT one of them: on
    *  `ws-hold` the hold reason IS the declared reason (ccd's `cmd_ws_hold` says
@@ -1289,6 +1309,11 @@ export const KIT_LIVE_CAP = 'kit-live-v1';
  *  list prints it. */
 export const KIT_ROLES_CAP = 'kit-roles-v1';
 
+/** The `ccd caps` token that says the fleet box's `ccrc testbox-admin` has `kit-pull` and the store library's `_kit_store_place`
+ *  (Kit W25): the install lane's Confirm places a checked package only while it is advertised (`capSupported`: no evidence
+ *  refuses, so an older fleet box answers `fleet-not-ready` before any pull). `ccd/ccd`'s caps list prints it. */
+export const KIT_INSTALL_CAP = 'kit-install-v1';
+
 /** The `ccd caps` token that says this box parses `--child <runId>` on
  *  `ws-add`, stamps `$REG/<id>.child` before the first spawn, and exports a
  *  child's own TMPDIR on every spawn path (child-workspace reclamation, spec
@@ -1548,12 +1573,21 @@ export const LEASE_AUDIT_CAP = 'lease-audit-v1';
  *  a child workspace started at a given commit, a start point only. Spelled ONCE in `server/src`; ccd's `echo ws-add-base-v1` is
  *  the other. READ IT WITH `capSupported`/`ccdCan`, which refuse on no evidence: a box without it must never be sent the flag. */
 export const WS_ADD_BASE_CAP = 'ws-add-base-v1';
+/** The `ccd caps` token that says this box's `ws-add` takes `--product <id>` (Projects P2, call P-d): it writes the session's
+ *  project to `$REG/<id>.product` and places by the project's pool. Spelled ONCE in `server/src`; ccd's `echo product-argv-v1`
+ *  is the other. READ IT WITH `capSupported`, which refuses on no evidence: an older ccd binds the leading flag as the project
+ *  and refuses the whole create (D-6164). */
+export const PRODUCT_ARGV_CAP = 'product-argv-v1';
 /** The `ccd caps` token that says this box's ccd has the collector's LOOSE arm (fleet disk retention spec 2026-10-23
  *  section 2.4, D-6625): `ws-audit --collect-census`, `ws-audit --loose-hex <hex> --collect` and
  *  `ws-collect --expect <token> --loose-hex <hex>` — one ccd inode. Distinct from `COLLECT_CAP`: a box with
  *  `collect-v1` alone parses none of the three. Spelled ONCE in `server/src`; ccd's `echo collect-loose-v1` is the other.
  *  READ IT WITH `capSupported`/`ccdCan`, which refuse on no evidence: the verb it gates deletes. */
 export const COLLECT_LOOSE_CAP = 'collect-loose-v1';
+/** The `ccd caps` token that says this box's `ws-collect` takes `--expect <digest> --newclass-stop`, the temp-root cleanup
+ *  stop's box latch remover (spec 2026-12-02 §7). Spelled ONCE in `server/src`; ccd's echo and `ccdCapTokens.ts` are the
+ *  others. READ IT WITH `ccdCan`, which refuses on no evidence: an older ccd dies on the form's arity. */
+export const COLLECT_NEWCLASS_STOP_CAP = 'collect-newclass-stop-v1';
 
 /** The `ccd caps` token that says this box's `cmd_swap` re-measures the turn at the act and takes `--interrupt`
  *  (D-5240, Task 11). It gates ONE decision: whether the swap route may send `CCD_ARGV.swapInterrupt` or
@@ -1741,6 +1775,7 @@ export const CCD_CAN = {
   leaseAudit: capRow(LEASE_AUDIT_CAP),
   // The loose arm's three rows all refuse on no evidence: the audit and the census are new flags an older ccd rejects.
   wsCollectCensus: capRow(COLLECT_LOOSE_CAP), wsCollectLooseAudit: capRow(COLLECT_LOOSE_CAP), wsCollectLoose: capRow(COLLECT_LOOSE_CAP),
+  wsCollectNewClassStop: capRow(COLLECT_NEWCLASS_STOP_CAP),
   wsAttic: verbRow('ws-attic'),
   wsHold: verbRow('ws-hold'), wsRelease: verbRow('ws-release'), wsRename: verbRow('ws-rename'),
   coordPause: verbRow('coord-pause'), reclaimPause: capRow(RECLAIM_PAUSE_CAP),

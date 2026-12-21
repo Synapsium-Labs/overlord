@@ -8,11 +8,11 @@ import type { TurnVerdict } from './archiveDoor.js';
 import { fieldMeasured, readRegistryMeasured } from '../registry.js';
 import { readHookStateMeasured } from '../hookstate.js';
 import {
-  BROWSER_ROUTE_CAP, CCD_ARGV, CHILD_ARGV_CAP, KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, ROUTE_ARGV_CAP, ROUTE_DEFAULT_CAP, capSupported, ccdCan,
+  BROWSER_ROUTE_CAP, CCD_ARGV, CHILD_ARGV_CAP, KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, PRODUCT_ARGV_CAP, ROUTE_ARGV_CAP, ROUTE_DEFAULT_CAP, capSupported, ccdCan,
   sweepDec, type ActorFlags,
 } from '../ccdargv.js';
 import { type AdvanceResult, type CoordStore } from './store.js';
-import { kitRouteFieldOf, type KitMintCaps, type KitRouteDecision } from '../kit/kitRoute.js';
+import { kitFlowNeedsWordOf, kitRouteFieldOf, type KitMintCaps, type KitRouteDecision } from '../kit/kitRoute.js';
 import {
   clearRefusedDetail,
   holdReasonVerdict,
@@ -20,7 +20,7 @@ import {
   survivorOf,
   type HoldReasonVerdict,
 } from './rundefs.js';
-import { queueSystemMail } from './rundefsTx.js';
+import { queueSystemMail, warnUnboundNotice } from './rundefsTx.js';
 import { WAVE_BRIEF_SUBJECT } from './briefwatch.js';
 import { FLOW_BRIEF_FAILED, flowBriefShadow, type FlowBriefShadowInput } from '../flows/briefShadow.js';
 import type { FlowParse } from '../../../shared/flows.js';
@@ -42,6 +42,7 @@ import { capWaitOf } from './admissionWake.js';
 import type { AdvanceRefusal } from './advance.js';
 import { CAP_ADAPTIVE_LANE, CAP_COUNTS_WORKING_LANE } from '../../../shared/lane-arm.js';
 import { capNowOf, ceilingOf } from './caps.js';
+import { productArgvOf } from '../workspaceCreate.js';
 import type { CapSignal, CoordCapNow } from '../../../shared/runCap.js';
 import type { HostMachineReading } from '../../../shared/pressure.js';
 
@@ -716,6 +717,8 @@ async function spawnFresh(
     ?? { kind: 'none' as const };
   const kitField = kitRouteFieldOf(kit, { kitRoute: capSupported(deps.fleetState, KIT_ROUTE_CAP), routeArgv: capSupported(deps.fleetState, ROUTE_ARGV_CAP) });
   if (kitField.omitted !== null) coord.recordRunEvent(run.id, 'coordinator', `kit-omitted:${kitField.omitted}`);
+  const flowNeedsWord = kitFlowNeedsWordOf(kit);
+  if (flowNeedsWord !== null) coord.recordRunEvent(run.id, 'coordinator', flowNeedsWord);
   if (kit.kind === 'refused') console.warn(`ccrc-server: kit: run ${run.id} minted without a kit: ${kit.refusal}`);
   if (kitField.kit !== null) routeFields = { ...(routeFields ?? {}), kit: kitField.kit };
   // THE CHILD (child-workspace reclamation, spec §5.1): every workspace this arm mints is a child of THIS run, so
@@ -724,11 +727,21 @@ async function spawnFresh(
   // token ALWAYS journals the omission: a workspace minted without the marker is simply not a child.
   const child = capSupported(deps.fleetState, CHILD_ARGV_CAP) ? run.id : null;
   if (child === null) coord.recordRunEvent(run.id, 'coordinator', 'child-omitted:no-child-argv-cap');
+  // THE SESSION'S PROJECT (Projects P2, call P-d): the programme's project rides `--product`, which ccd writes once to the
+  // session's registry and places by. Sent only to a box that advertises `product-argv-v1` (an older ccd refuses the leading
+  // flag and would stop the dispatch); a withheld project is journalled, never a stop: the session is then placed by its
+  // repository's pool, as every session was before projects. A programme with no project sends nothing and journals nothing.
+  // D-9887: the project is passed only when it holds the run's repository; `productArgvOf` decides, this only reads and acts.
+  const productOf = coord.productOfProgramme(run.program);
+  const { product, omitted } = productArgvOf(
+    productOf === null ? null : { product: productOf, repositories: coord.productRepositoriesOf(productOf) },
+    run.project, capSupported(deps.fleetState, PRODUCT_ARGV_CAP));
+  if (omitted !== null) coord.recordRunEvent(run.id, 'coordinator', `product-omitted:${omitted}`);
   // `wsAddWorker`, not `wsAdd`: the one call site that knows the spawn is a dispatched program worker, so it
   // declares `--no-rc` at creation (the 2026-08-13 ruling) and WHO (D-410's remedy): the same `dispatchDec` the hold
   // spends, so the journal's `create` row and the `hold` row that follows read as one act by one lane. `null` (an
   // older ccd, no `actor-flags-v1`) composes the bare argv that shipped before.
-  const argv = CCD_ARGV.wsAddWorker(run.project, dispatchDec, capSupported(deps.fleetState, ROUTE_ARGV_CAP) ? routeFields : null, child, childSlug, defaultOk);
+  const argv = CCD_ARGV.wsAddWorker(run.project, dispatchDec, capSupported(deps.fleetState, ROUTE_ARGV_CAP) ? routeFields : null, child, childSlug, defaultOk, product);
   // BEFORE the call, never after: the only moment the run can say "a dispatch is in flight" (the id does not exist
   // yet). ONE MEASUREMENT, SPENT TWICE (child-reclamation spec §5.1): this instant is this attempt's
   // `dispatchStartedAt` AND, only for a clean spawn, this session's `sessionBornAt`.
@@ -844,9 +857,11 @@ export async function dispatchRun(
   // Everything the request says, in D-46's order: the cheapest refusal first, and nothing listed, counted, spawned or
   // held for a request that was never going to be accepted. SYNCHRONOUS up to the first `await` below on purpose:
   // two calls fired together both read the same `planned` row (`coord-decide.test.ts`).
-  const req = decideDispatch({ step: 'request', read: coord.run(id), brief, items, route, slug, intents,
+  const read = coord.run(id);
+  const req = decideDispatch({ step: 'request', read, brief, items, route, slug, intents,
     held: (project, keys) => coord.heldLandingIntents(project, keys),
-    linking: (project) => { try { const l = coord.linkingOf(project); return { mode: l.mode, teamKey: l.teamKey }; } catch { return null; } },
+    // Projects P2 (D-9814): the team the run's programme's project keeps.
+    linking: (project) => { try { const l = coord.linkingFor(project, read.ok && read.run !== null ? read.run.program : null); return { mode: l.mode, teamKey: l.teamKey }; } catch { return null; } },
     prefixes: { work: WORKER_KICKOFF_PREFIX, review: REVIEWER_KICKOFF_PREFIX } });
   if (req.kind !== 'go') return stopped(coord, id, req);
   const { run, body, itemTitles, routeFields: plannedRoute, routeDefaulted, childSlug, intentKeys, hold } = req.plan;
@@ -1091,8 +1106,12 @@ export async function dispatchRun(
     // three has at most ONE instance in flight per run by construction, which
     // is the standing claim in that function's own dedupe comment, so there is
     // nothing here for the answer to change.
-    queueSystemMail(coord, run, { fromId: 'coordinator', toId: sessionId, runId: id,
-      kind: 'status', subject: WAVE_BRIEF_SUBJECT, body });
+    // Run notice provenance: the brief is bound to the run's newest transition. `send-unbound`: a run that moved on or
+    // changed hands still gets its brief, unbound, with one log line (the brief is the worker's whole assignment).
+    const sent = queueSystemMail(coord, run,
+      { fromId: 'coordinator', toId: sessionId, runId: id, kind: 'status', subject: WAVE_BRIEF_SUBJECT, body },
+      { notice: WAVE_BRIEF_SUBJECT, runId: id, want: { recipient: { column: 'sessionId', id: sessionId } }, mode: 'send-unbound', handle: coord });
+    warnUnboundNotice(WAVE_BRIEF_SUBJECT, id, sent);
   }
 
   return { ok: true, id, sessionId, resumed, clearedAt, briefQueued, clearError,

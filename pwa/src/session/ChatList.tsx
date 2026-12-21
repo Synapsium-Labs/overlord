@@ -45,13 +45,8 @@ import './chat.css';
 function WorkingIndicator(): ReactNode {
   return (
     <p className="msg-working" role="status" aria-label="Claude is working">
-      <span className="msg-working-glyph" aria-hidden="true">❯</span>
+      <span className="work-pulse" aria-hidden="true" />
       <span className="msg-working-label">working</span>
-      <span className="msg-working-dots" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </span>
     </p>
   );
 }
@@ -151,7 +146,7 @@ function transcriptOf(
   set: SkinSet | null, items: ChatItem[], wait: LiveWait, busy: boolean, liveFrom = 0,
 ): TranscriptItem[] {
   // `liveFrom` (wave 175): the items before it are an older page's, display only (`olderPages.ts#liveFromOf`).
-  if (set?.toolActivity === 'stretches') return foldToolActivity(items, { wait, busy, liveFrom });
+  if (set?.toolActivity === 'stretches') return foldToolActivity(items, { wait, busy, liveFrom, perTurn: true });
   return set?.transcriptGrouping === 'tool-runs' ? groupToolRun(items) : items;
 }
 
@@ -482,6 +477,19 @@ const SETTLE_FRAMES = 2;
 /** A row's key as `prependShift` reads it: none for a row from no transcript file (`fromNoFile`), which is never a row in
  *  common (wave 179, fix round 1, F1). */
 const shiftKeyOf = (item: TranscriptItem): string | null => (fromNoFile(item) ? null : item.key);
+
+/** Wave 375 (renewal keeps chat history): how far the reader's row moved when an older page was put lower down the list,
+ *  below a rotation row, where `prependShift`'s test of the row at the top sees nothing. By the reader's row (`preferred`),
+ *  over the whole lists: the rows put above it, so virtuoso's first index moves by them as for a prepend and the settle
+ *  puts the row back; 0 when the page went below it, or when the row is not in both lists (nothing to hold). */
+export function belowTopShift(
+  before: readonly (string | null)[], after: readonly (string | null)[], preferred: string | null,
+): number {
+  if (preferred === null) return 0;
+  const i = before.indexOf(preferred);
+  const j = after.indexOf(preferred);
+  return i < 0 || j < 0 ? 0 : j - i;
+}
 
 /** Fix round 1, F1: tell `wrote` where each of the list's own instant writes of `el` left it (virtuoso moves its scroller
  *  only through the element's `scrollTo` and `scrollBy`), or null for a smooth one, whose steps land wherever its easing
@@ -868,6 +876,7 @@ class Column {
   }
 }
 
+// @promise OLCH-1
 export function ChatList(props: ChatListProps): ReactNode {
   // THE COLUMN IS READ BEFORE THE LIST OPENS: its measures price every row the
   // list opens with, so it must be laid out first. This renders the empty
@@ -1067,6 +1076,30 @@ function ChatScroller({
   const adjusted = useRef(0);
   /** The reader's last wheel, touch, pointer press or key in the list, so a settle never sets back a reader who moved. */
   const readerAt = useRef<number | null>(null);
+  // A skin can move the composer by less than the Jump band. In that case
+  // Virtuoso still reports "at bottom" and no row-height change is required.
+  const previousSkin = useRef(set);
+  useLayoutEffect(() => {
+    if (previousSkin.current === set) return;
+    previousSkin.current = set;
+    if (!pinned.current || adjusting.current) return;
+    const input = readerAt.current;
+    // The virtualizer corrects its estimate over several layouts. Read the
+    // actual scroll extent after layout, stopping once it holds steady.
+    let quiet = 0;
+    let frame = 0;
+    const settle = () => {
+      const el = scroller.current;
+      if (!el || !column.settling() || adjusting.current || readerAt.current !== input) return;
+      if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) {
+        el.scrollTop = el.scrollHeight;
+        quiet = 0;
+      } else quiet += 1;
+      if (quiet < SETTLE_FRAMES) frame = requestAnimationFrame(settle);
+    };
+    frame = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(frame);
+  }, [set, column]);
   /** Fix round 1, F1: where the list's own last instant write left the scroller (virtuoso's `scrollTo` and `scrollBy`,
    *  which `ownWrites` reads off the element), or null after a smooth one (Jump to latest) or before any. While a prepend
    *  settles, a scroll event that finds the scroller anywhere else is the list moving by something no input event says:
@@ -1161,7 +1194,7 @@ function ChatScroller({
   // once the scroller is quiet, `settlePrepend` puts the reader's row back, by its key, in one write. Two writers that never
   // write in the same frame: virtuoso's while it moves, the hold's after. Decided here, in the render that hands virtuoso
   // the new rows, because virtuoso reads both together.
-  const indexing = useRef({ items, first: FIRST_INDEX, settles: 0 });
+  const indexing = useRef({ items, first: FIRST_INDEX, settles: 0, pages: older.pages });
   if (indexing.current.items !== items) {
     const was = indexing.current.items;
     // A read of the reader's place still owed to the frame after a scroll is made here, off the rows still drawn, before
@@ -1177,7 +1210,13 @@ function ChatScroller({
     const found = top
       ? prependShift(was.slice(lw).map(shiftKeyOf), items.slice(ln).map(shiftKeyOf), anchor.current[0]?.key ?? null)
       : null;
-    const shift = found === null ? 0 : found + ln - lw;
+    // Wave 375: a page put below a rotation row (the live conversation's own older rows, under the kept earlier one)
+    // changes no row at the top. Only when a page came: the reader's row moved by the rows put above it, and by nothing
+    // when they went below it.
+    const below = !top && older.pages > indexing.current.pages && anchor.current.length > 0
+      ? belowTopShift(was.map(shiftKeyOf), items.map(shiftKeyOf), anchor.current[0]?.key ?? null)
+      : 0;
+    const shift = found === null ? below : found + ln - lw;
     // A stretch an older page's calls joined (fix round 1, F2): its open state follows it, and the hold reads its new key.
     const joins = top ? renamedAcross(was, items) : null;
     if (joins !== null && joins.size > 0) {
@@ -1186,7 +1225,10 @@ function ChatScroller({
     }
     // A join that adds no row (a page of calls only, fix round 1, F2) settles exactly as a prepend does: virtuoso corrects
     // the stretch's new height over a frame or two, and the hold then keeps the reader's place by the stretch's foot.
-    const settles = shift !== 0 || (joins !== null && joins.size > 0);
+    // Wave 375: so does a page put lower down (below a rotation row), even below the reader: the rows above the reader
+    // (the older-messages control among them) can still change as it lands, and the hold puts the reader's row back.
+    const lower = !top && older.pages > indexing.current.pages;
+    const settles = shift !== 0 || (joins !== null && joins.size > 0) || lower;
     if (settles) {
       const settling = adjusting.current;
       // Set in this render: virtuoso reports the new height in its own layout effect, before this list's effects run.
@@ -1202,7 +1244,9 @@ function ChatScroller({
         moved: settling && prepend.current !== null ? prepend.current.moved : false,
       };
     }
-    indexing.current = { items, first: indexing.current.first - shift, settles: indexing.current.settles + (settles ? 1 : 0) };
+    indexing.current = {
+      items, first: indexing.current.first - shift, settles: indexing.current.settles + (settles ? 1 : 0), pages: older.pages,
+    };
   }
   const firstIndex = indexing.current.first;
   const settles = indexing.current.settles;

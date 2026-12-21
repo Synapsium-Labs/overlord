@@ -336,7 +336,10 @@ The definition of done is behavioural, on clean machines.
 
 **Definition of done.** On each of a clean Ubuntu 24.04 LTS, Debian 12, Fedora (current) and macOS (current, Apple
 silicon), the one command, one consent and the terminal finish's answers end with a session running on a project, with
-no other command typed. On a remote box reached by SSH, the same holds, and the printed tunnel line opens the console. Doctor exits green apart from any WARN the person chose (for example, skipping GitHub).
+no other command typed. On a remote box reached by SSH, the same holds, and the printed tunnel line opens the console. Doctor exits green apart from any WARN the person chose (for example, skipping GitHub) and two
+advisory WARNs, named here: `snapshot-posture` on a fresh Linux box, because whether the provider snapshots the box is
+the person's answer, which doctor never guesses, and `approval-key-colocated` on a one-box install, a security advisory
+by design (amended by the operator, 2026-12-13).
 
 **Speed target.** From the command to the terminal finish's first question in under 5 minutes on a 50 Mbit/s link, not
 counting the time the person spends answering. Measured on each platform above and recorded with the release.
@@ -392,6 +395,9 @@ none - a design spec that ships no behaviour; the build pull requests of the eff
   and test caps are derived together (§2.6, my call).
 - Rightsizing also derives the test runs' CPU quota, `CCRC_TEST_SLICE_CPU_QUOTA` (the operator, 2026-12-08: "Yes it
   should"), after code-map builds on the large box were measured starving in the test slice and timing out.
+- The definition of done (§5) allows two advisory WARNs by name, `snapshot-posture` and `approval-key-colocated`,
+  beside the WARNs the person chose (the operator, 2026-12-13, answering whether to amend it or have the installer ask
+  the snapshot question), after the wave 11 install proof showed both on every fresh install.
 
 ### Waiting on you
 

@@ -12,17 +12,15 @@ import { WAVE_BUCKET, programmeCurrentWave } from '../../../shared/programmes';
 import { api, ApiTimeout } from '../lib/api';
 import { isOlderServerAnswer } from './useRunList';
 import { programWave, programmeTitle, runLastMove, runsByProgram } from '../fleet/runWords';
+import type { CardProgramme } from '../fleet/programmePanel';
 
 /** A programme with no run opened or closed for this long folds under quiet programmes (§8.2 item 8), and a finished one
  *  leaves the Finished fold (§8.2.3). */
 export const QUIET_AFTER_MS = 7 * 86_400_000;
 
-/** One card: the programme's facts, and its open runs as the live frame has them. */
-export interface CardProgramme {
-  readonly row: ProgrammeRow;
-  readonly open: readonly RunSummary[];
-  readonly title: string;
-}
+// `CardProgramme` is declared in `fleet/programmePanel.ts` (the fleet list's model reads it, and no `fleet/` file imports
+// from `screens/`, ARCH-05); it is re-exported here so every importer of this module keeps its import.
+export type { CardProgramme };
 
 /** The programme's row counted from its open runs alone: the stand-in while the read has not landed. `done` is unknown
  *  there (a closed run is not in the frame) and reads zero, so it is left off the line rather than shown as a count. */

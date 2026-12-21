@@ -494,6 +494,28 @@ _plat_mktemp_d() {   # -> a new temp DIRECTORY, honouring $TMPDIR on both
   if [ "$CCD_OS" = darwin ]; then mktemp -d "${TMPDIR:-/tmp}/ccd.XXXXXXXXXX"; else mktemp -d; fi
 }
 
+# THE SESSION TEMP ROOT, DECIDED ONCE (D-9667). A tmpfs /tmp is RAM: Claude Code's per-directory temp and every task
+# `.output` a session writes would be charged to memory (and the doctor's `disk` row measured a 7 GiB /tmp on a Fedora
+# box). So a top-level session's temp root is one function's answer, asked by the spawn, the residue root, `ccd ws-audit
+# --session-tmp` (the sweep's ask) and the doctor's disk check: `$TMPDIR` when it is set and not empty (it always wins);
+# else `$HOME/.cache/ccrc/tmp` when /tmp is a tmpfs; else /tmp, today's root. It is OUTSIDE `~/.cc-tmp`, whose loose arm
+# collects an unnamed entry after 48 hours, and outside `~/.ccrc`, whose private store has guards of its own.
+# `_plat_session_tmpdir` is pure apart from one measurement: it makes no directory (`_spawn_session_tmpdir` does).
+# `_plat_tmp_is_ram`: rc 0 /tmp is a tmpfs, 1 it is not, 2 it could not be measured. An unmeasured /tmp keeps today's
+# root. Linux only: a Mac's /tmp is a link to the data volume, so it answers 1 without asking.
+_plat_tmp_is_ram() {
+  [ "$CCD_OS" = darwin ] && return 1
+  local t
+  t=$(stat -f -c %T -- /tmp 2>/dev/null) || return 2
+  case "$t" in tmpfs) return 0 ;; '') return 2 ;; *) return 1 ;; esac
+}
+_plat_session_tmpdir() {   # -> the session temp root, on stdout, no newline (a `$( )` reads it)
+  if [ -n "${TMPDIR:-}" ]; then printf '%s' "$TMPDIR"
+  elif _plat_tmp_is_ram; then printf '%s' "$HOME/.cache/ccrc/tmp"
+  else printf '%s' /tmp
+  fi
+}
+
 _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
   # `%Mp%Lp`, NOT `%Lp` ALONE. `%Lp` is the low NINE bits (user/group/other)
   # and `%Mp` the special nibble (setuid/setgid/sticky); GNU's `%a` prints
@@ -855,7 +877,89 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # `id: command not found` to stderr on every contained-PATH run, which is both
 # noise on a healthy box and a dependency this file has no business having in
 # a function called several times per status read.
-_svc_domain() { printf 'gui/%s' "$UID"; }
+#
+# WHICH DOMAIN (D-9472). launchd makes a `gui/<uid>` domain only for a user who
+# is logged in at the window server. A user who never logged in at the desktop —
+# a Mac reached only over ssh, such as the install proof's fresh user, reached by
+# an ssh login to localhost (D-9616) — has no gui domain: `launchctl bootstrap
+# gui/<uid>` fails for them.
+# They have the `user/<uid>` domain, where Background agents run. So the answer
+# stays `gui/<uid>` for everyone who has it, byte for byte, and falls back to
+# `user/<uid>` only when it is absent:
+#   1. this user owns the console -> `gui/<uid>`, decided by `-O`, a bash builtin
+#      (no fork, nothing on PATH; the supervise tick's fork budget). The console
+#      path is a variable set once, at source time, from `CCRC_SVC_CONSOLE` when
+#      that is set: a TEST seam only (the simulated-Mac suites run on Linux,
+#      where the runner does not own /dev/console, and must take the path a
+#      macOS runner takes). Nothing in the product sets it; the one read costs no
+#      fork, and a harness can also point the variable at a fixture after sourcing;
+#   2. else ask launchd once, `print gui/<uid>` (a desktop user who does not own
+#      the console, such as a fast-user-switch session, still has the domain);
+#      it answers or it does not, and the answer is kept in `_SVC_DOMAIN_PROBED`.
+# THE COST of the probe: a few forks (the `_svc_launchctl` wrapper's lookups
+# and launchctl itself), paid by a user who does not own the console. A caller written `$(_svc_domain)` runs in a subshell, so the kept
+# answer helps only a caller in the same shell that asked first; every
+# `$(…)` call pays them again, and the answer is kept for the shell's life
+# (a login that comes later is not seen by a long-lived process). A job in the
+# user domain has no GUI session, which nothing here needs (no job opens a
+# window).
+# THE RECORD, ANSWERED FIRST (D-9618). A box installed over ssh puts its jobs in
+# `user/<uid>`. After a later desktop login this user owns the console, so a
+# recomputed answer would be `gui/<uid>`: stop, bootout and the loaded check
+# would miss the running job, and the next install would bootstrap a second
+# copy beside it. So `_svc_bootstrap` records `user` in `~/.ccrc/launchd-domain`
+# once launchd has accepted a job into `user/<uid>`, and this function answers
+# that record before anything else, read with builtins (no fork). The record is
+# for the whole box, not per job, and every caller (the hints, doctor's remedy
+# lines) asks this function rather than naming a domain. One record holds
+# because a box stays in one domain: nothing writes or starts a job for
+# `user/<uid>` while another ccrc job file admits the desktop (a box installed at
+# the desktop, reached over ssh after a logout), since the next desktop login
+# loads those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639; the one
+# file a caller is about to replace is not counted, D-9669). A plain uninstall,
+# `--purge` and `ccd stop` take the record away once no ccrc job file that
+# runs in `user/<uid>` is left (`_svc_record_domain none`). Only the word `user` on the
+# first line counts; a `gui/<uid>` box writes nothing and answers as before.
+# Recording was chosen over booting out in both domains: a bootout in both
+# still leaves print, kickstart and the hints to guess the domain, and costs a
+# launchctl call per domain on every stop. The record is read with `&& :` after
+# the `read`: a record with no final newline makes `read` answer 1 with the word
+# read, and a command before `&&` never trips `set -e` (no `||`, since the S6 pin
+# refuses any pipe character in this function).
+# `server/test/ccrc-svc-domain.test.ts` pins the answers, that the
+# console owner makes no launchctl call, and the two copies (ccd/ccd and
+# ccd/ccrc) as identical.
+_SVC_CONSOLE="${CCRC_SVC_CONSOLE:-/dev/console}"
+_SVC_DOMAIN_PROBED=
+_svc_domain() {
+  local rec=""
+  if [ -r "$HOME/.ccrc/launchd-domain" ]; then IFS= read -r rec < "$HOME/.ccrc/launchd-domain" && :; fi
+  if [ "$rec" = user ]; then printf 'user/%s' "$UID"; return 0; fi
+  if [ -O "$_SVC_CONSOLE" ]; then printf 'gui/%s' "$UID"; return 0; fi
+  if [ -z "$_SVC_DOMAIN_PROBED" ]; then
+    if _svc_launchctl print "gui/$UID" >/dev/null 2>&1; then _SVC_DOMAIN_PROBED=gui; else _SVC_DOMAIN_PROBED=user; fi
+  fi
+  printf '%s/%s' "$_SVC_DOMAIN_PROBED" "$UID"
+}
+# THE JOB FILE SAYS WHICH SESSION IT IS FOR (D-9600). `user/<uid>` is a
+# Background session, and launchd refuses a job there unless its file names
+# that session: with no `LimitLoadToSessionType` (which means Aqua, the desktop)
+# `launchctl bootstrap user/<uid>` answers `5: Input/output error`, as root too.
+# Measured on Apple silicon, the fresh user over an ssh login (install-e2e run
+# 49136099552): `Background` is accepted and runs, no key and `Aqua` are
+# refused. So every job file this box writes carries the line below when its
+# jobs go to `user/<uid>`, and nothing, today's bytes, when they go to
+# `gui/<uid>`. Only `Background`, never an array with Aqua beside it: a desktop
+# login loads every agent whose file admits Aqua into `gui/<uid>`, which would
+# start a second copy beside the one running in `user/<uid>` (D-9618).
+# The writers put `${_svc_st}` at the start of their ProcessType line.
+_svc_session_type_to() {   # <var> [<domain>] -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  local __d="${2:-}"; [ -n "$__d" ] || __d="$(_svc_domain)"
+  case "$__d" in
+    user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
+    *)      printf -v "$1" '%s' '' ;;
+  esac
+}
 
 # THE BOX'S SERVICE MANAGER, whatever it is called here — systemd on Linux,
 # launchd on macOS.
@@ -927,6 +1031,98 @@ _svc_launchctl() {   # <launchctl args...>
   "$bin" "$@"
 }
 
+# THE ONE WRITER OF `~/.ccrc/launchd-domain` (D-9618, the record `_svc_domain`
+# answers first). It writes only `user`: a `gui/<uid>` job leaves no record, so
+# a desktop box answers as it always did. Written by rename, so a reader never
+# sees half a word. Given `none` (a plain uninstall, once it has removed its
+# jobs), it takes the record away, but only when no ccrc job file that runs in
+# `user/<uid>` is left: an uninstall leaves a session's job file to ccd, and
+# while one that carries the session line stands the record still says where
+# that job runs (review 5903 A3). A job file that lacks the line admits the
+# desktop and does not run in `user/<uid>`, so it does not keep the record
+# (review 5936 F1: update's restore puts one back). Every remover asks this
+# function: a plain uninstall, `--purge`, update's restore and `ccd stop`'s
+# removal of the last session job file (review 5936 F10, F11).
+_svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be written or taken away
+  local __f __all __line
+  case "$1" in
+    user/*) ;;
+    none)
+      _svc_session_type_to __line "user/$UID"
+      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
+        [ -f "$__f" ] || continue
+        __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+        case "$__all" in *"$__line"*) return 0 ;; esac
+      done
+      rm -f "$HOME/.ccrc/launchd-domain" 2>/dev/null || return 1
+      return 0 ;;
+    *) return 0 ;;
+  esac
+  mkdir -p "$HOME/.ccrc" 2>/dev/null || return 1
+  printf 'user\n' > "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null \
+    && mv -f "$HOME/.ccrc/launchd-domain.tmp.$$" "$HOME/.ccrc/launchd-domain" 2>/dev/null \
+    || { rm -f "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null; return 1; }
+}
+# NOT BESIDE THE DESKTOP'S JOBS, DECIDED BEFORE ANYTHING IS WRITTEN (D-9639,
+# reviews 5903 F1 and 5922 F1, F2). A ccrc job file that lacks the line
+# `_svc_session_type_to` writes for `user/<uid>` admits the desktop, and the
+# next desktop login loads it into `gui/<uid>`. A box installed at the desktop
+# has only such files. Starting a job in `user/<uid>` there (its desktop user
+# logged out, the box reached over ssh) would record `user` while those load
+# into `gui/<uid>`: stop, the loaded check and uninstall's bootout would miss
+# them, and a later start would put a second supervisor beside one. So every act
+# that would start a job in `user/<uid>` asks this first: the three job writers
+# (a session's, the console's, the DuckDNS job's) before they write, passing the
+# file they are about to replace, and `_svc_bootstrap` before launchd. While any
+# other ccrc job file admits the desktop the act is refused: no job file is
+# written or changed and nothing is recorded, as before D-9638, when launchd
+# itself refused that bootstrap. THE EXCLUSION MOVES ONE KIND OF BOX (D-9669):
+# the file a caller is about to replace is not counted, so a box installed at the
+# desktop whose only ccrc job file is the console's is not refused, and an install
+# or update over ssh rewrites that file with the session line and moves the box
+# to `user/<uid>`. It does not stay the desktop's. The answer
+# is `_SVC_REFUSED`, a status no launchctl call gives, so a caller tells the
+# refusal from launchd's own failure, and the reason, naming that file and the
+# way out (a desktop login, or the command that takes that job file away), is in
+# `_SVC_REFUSED_WHY`. This prints nothing; each caller says it. Read with
+# builtins.
+_SVC_REFUSED=210
+_svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will replace>] -> 0, or $_SVC_REFUSED and _SVC_REFUSED_WHY
+  local __f __all __line __how
+  _SVC_REFUSED_WHY=
+  case "$1" in user/*) ;; *) return 0 ;; esac
+  _svc_session_type_to __line "$1"
+  for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
+    [ -f "$__f" ] && [ "$__f" != "${3-}" ] || continue
+    __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+    case "$__all" in
+      *"$__line"*) ;;
+      *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
+           app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
+           # an install excludes its own file (D-9669, review 5951 F13)
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
+           *) __how="no command does, so delete $__f" ;;
+         esac
+         _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
+         return "$_SVC_REFUSED" ;;
+    esac
+  done
+}
+# EVERY `launchctl bootstrap` GOES THROUGH HERE, so the domain a job was started
+# in is recorded by the act that started it. launchctl's own status is returned
+# (5 for a label already loaded, which some callers tolerate), and the record is
+# written only when launchd accepted the job. Refused beside the desktop's jobs
+# (above) with no launchctl call.
+_svc_bootstrap() {   # <domain> <plist> -> launchctl bootstrap's status, or $_SVC_REFUSED with no launchctl call (above)
+  local rc=0
+  _svc_desktop_refusal "$1" "$2" || return
+  _svc_launchctl bootstrap "$1" "$2" || rc=$?
+  if [ "$rc" -eq 0 ] && ! _svc_record_domain "$1"; then
+    printf 'launchd: %s was started in %s, and %s could not be written, so a later desktop login may hide it\n' "$2" "$1" "$HOME/.ccrc/launchd-domain" >&2
+  fi
+  return "$rc"
+}
+
 # THE PER-SESSION PLIST, written on demand rather than installed once: systemd
 # has ONE template unit and instantiates it per id with `%i`, and launchd has
 # no templates at all — every job is its own file. So the file `_svc_enable`
@@ -967,10 +1163,12 @@ _svc_job_path() {
   printf '%s' "$p"
 }
 
-_svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
-  local unit="$1" id label plist tmp
+_svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk; $_SVC_REFUSED, writing nothing, beside the desktop's jobs
+  local unit="$1" id label plist tmp _svc_st d
   id="${unit%.service}"; id="${id#claude-session@}"
   label="$(_svc_label "$unit")"; plist="$(_svc_plist "$unit")"
+  d="$(_svc_domain)"; _svc_desktop_refusal "$d" "$plist" "$plist" || return
+  _svc_session_type_to _svc_st "$d"
   mkdir -p "$HOME/Library/LaunchAgents" || return 1
   tmp="$plist.tmp.$$"
   cat > "$tmp" <<PLIST || { rm -f -- "$tmp"; return 1; }
@@ -989,7 +1187,7 @@ _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
   <key>AbandonProcessGroup</key><true/>
-  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
+${_svc_st}  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$(_svc_job_path)</string>
@@ -1008,21 +1206,22 @@ PLIST
 # starts), which is why `_svc_enable` below drops the start (and, on systemd, the reload):
 # a plist in ~/Library/LaunchAgents IS boot persistence, exactly as an enable
 # symlink is under systemd.
-_svc_enable_now() {   # <unit>
+_svc_enable_now() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
   if [ "$CCD_OS" != darwin ]; then systemctl --user enable --now "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   local d; d="$(_svc_domain)"
   _svc_launchctl enable "$d/$(_svc_label "$1")" 2>/dev/null
   # ALREADY-BOOTSTRAPPED IS SUCCESS, not an error to relay: `enable --now` on a
   # running unit is a no-op under systemd, and every caller here is written
   # against that. `bootstrap` returns 5 ("Input/output error") for a label that
-  # is already loaded, so the kickstart below is what makes the two agree.
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  # is already loaded, so the kickstart below is what makes the two agree. Its
+  # refusal (`_svc_desktop_refusal`) is relayed, as the caller's to say.
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null || [ "$?" -ne "$_SVC_REFUSED" ] || return "$_SVC_REFUSED"
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_enable() {   # <unit> — boot persistence only, no start, no reload
   if [ "$CCD_OS" != darwin ]; then systemctl --user enable --no-reload "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   _svc_launchctl enable "$(_svc_domain)/$(_svc_label "$1")" 2>/dev/null
   return 0
 }
@@ -1043,13 +1242,15 @@ _svc_disable_now() {   # <unit>
   { [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; } || return 1
   _svc_launchctl disable "$d/$(_svc_label "$1")" 2>/dev/null
   rm -f -- "$(_svc_plist "$1")" 2>/dev/null
+  # THE RECORD DOES NOT OUTLIVE THE LAST JOB FILE THAT RUNS IN user/<uid> (review 5936 F11): the writer keeps it while one stands.
+  _svc_record_domain none || :
   return 0
 }
-_svc_start() {   # <unit>
+_svc_start() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
   if [ "$CCD_OS" != darwin ]; then systemctl --user start "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   local d; d="$(_svc_domain)"
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null || [ "$?" -ne "$_SVC_REFUSED" ] || return "$_SVC_REFUSED"
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_stop() {   # <unit>
@@ -1863,6 +2064,8 @@ CCRC_HERE="$(cd "${CCRC_HERE%/*}" && pwd)"
   _inst_bundle_prep() { INST_RSYNC_NM=(--exclude node_modules); }; _inst_bundle_json() { :; }; _inst_bundle_modules() { INST_BUNDLE_MODULES=no; }; _inst_kept_node() { :; }; }
 . "$CCRC_HERE/lib/ccrc-graphify-engine.sh" 2>/dev/null || { _ge_field() { :; }; _ge_job_alive() { return 1; }; _ge_here_ready() { return 1; }; _ge_kit_skip() { return 1; }
   _inst_graphify_bg() { _ccrc_die "this tree's ccd/lib/ccrc-graphify-engine.sh could not be loaded — the code map's engine cannot be built"; }; }
+# The kit package store (Kit W24): a tree without the library degrades the one step, by name, and installs the rest.
+. "$CCRC_HERE/lib/ccrc-kit-store.sh" 2>/dev/null || { _kit_store_create() { echo "install: kit store: WARN — this tree's ccd/lib/ccrc-kit-store.sh could not be loaded; no package is staged"; return 1; }; _kit_store_stage() { return 0; }; }
 
 # ── THE NAMES A MESSAGE PRINTS FOR ccrc AND ccd ───────────────────────────
 # The rebrand to Overlord, phase 3, the text (spec 2026-11-29 §5). A message names `overlord` or `ovd` only where the
@@ -2312,19 +2515,11 @@ BOX_MIGRATION_FILE="$HOME/.ccrc/migrating-to"
 # derived `…/releases` prefix — the same test seam and mirror escape hatch
 # install.sh documents. Stage 5 de-brands the pair in both files at once.
 #
-# THE REPOSITORY'S OTHER NAME (overlord wave 308, the rename made safe): the
-# repository is to be renamed within the same owner, and a rename changes the
-# identity a release workflow signs under, so `_upd_fetch` passes the
-# verifier this name as well (`--also-owner`/`--also-repo`) and a release
-# signed under either name verifies. The download keeps the current name
-# (GitHub redirects it after the rename). The post-rename flip swaps the two:
-# the release source becomes the new name and this line the old one, so an
-# older release still verifies. One variable, not a second owner: the owner is
-# spelled once (the single-definition pin on the org). install.sh spells the
-# same line, held equal by the same source pin.
+# Downloads use the current repository. Keep the former name as a second
+# signing identity for releases built before the rename. The owner stays fixed.
 CCRC_RELEASE_OWNER="Synapsium-Labs"
-CCRC_RELEASE_REPO="ccrc-pwa"
-CCRC_RELEASE_ALSO_REPO="overlord"
+CCRC_RELEASE_REPO="overlord"
+CCRC_RELEASE_ALSO_REPO="ccrc-pwa"
 
 # How long a call to this box's server (`GET /api/fleet/health`; the update gate's `GET /health`) may take.
 # Overridable for the reason `deploy/verify-service.sh:56-62` makes its
@@ -2751,15 +2946,15 @@ already running).
             Refused on a server-role box
   install   converge this box from the shipped tree: seed ~/.ccrc config
             (never overwriting yours), install executables, units and hooks,
-            generate wrappers, then run doctor. Single-box, localhost.
-            Re-running converges; it never damages an existing install.
-            [--role server|fleet|both] (default both, today's single box).
-            fleet: prompts (tty-only) for the server URL and agent token,
-            writes ~/.ccrc/agent.env 0600 seed-once, and runs
-            ccrc-agent.service instead of ccrc.service. server: today's
-            spine minus nothing — the difference from 'both' is reserved
-            for later stages. A first install arms the cleanup lanes
-            (--cleanup=shadow leaves them in shadow; a re-install never)
+            generate wrappers, then run doctor: exit 3 when every step ran and
+            doctor failed. Single-box, localhost. Re-running converges; it
+            never damages an existing install. [--role server|fleet|both]
+            (default both, today's single box). fleet: prompts (tty-only) for
+            the server URL and agent token, writes ~/.ccrc/agent.env 0600
+            seed-once, and runs ccrc-agent.service instead of ccrc.service.
+            server: today's spine minus nothing — the difference from 'both'
+            is reserved for later stages. A first install arms the cleanup
+            lanes (--cleanup=shadow leaves them in shadow; a re-install never)
             [--private-node] is for an install with no completed-install
             record (an installed box opts in with update --private-node)
   update    fetch a published release and move this box onto it: verify the
@@ -2918,7 +3113,14 @@ already running).
             prints one JSON document; [--write] records it as
             ~/.ccrc/box-settings.json (mode 0600, temp and rename) and prints
             nothing; [--from timer] marks the timer's own run. Read-only: it never
-            prunes and never takes ~/.ccrc/update.lock
+            prunes and never takes ~/.ccrc/update.lock.
+            settings set <KEY> <VALUE> | settings set <KEY> --unset   the
+            operator's, typed in their own terminal: write (or remove) one
+            setting's line in the box's ccrc.env under ~/.ccrc/update.lock, by temp
+            and rename. Only the value settings outside the test box's are
+            written, each judged by its own check. [--expect <old>] refuses
+            'moved' unless the box's view shows <old> now; [--from console] is
+            the console's own form, which needs --expect
   logs      this box's service journal: journalctl --user -u ccrc.service
             (or ccrc-agent.service when ccrc.env records CCRC_ROLE=fleet).
             Exit 3: the install completed but the trailing doctor failed
@@ -4646,6 +4848,19 @@ cmd_doctor() {
       [[ -z "$out" ]] || printf '%s\n' "$out"
       "_fix_$name" || true
       out="$( "_check_$name" )"; rc=$?
+    fi
+    # D-9668: the closing doctor of an install whose setup step follows (`CCRC_SETUP_NEXT=1`, from install.sh) defers a FAIL
+    # of a check that step settles: the check's first FAIL line becomes the one SKIP line, counted as a skip below, which
+    # its cross-checks (exit 3, one SKIP line, no verdict line) hold. `_dr_setup_defers` decides, by that FAIL's cause; a FAIL
+    # with no FAIL line of its own (a check that died) is printed as measured. The FAIL's remedy goes in the SKIP's detail,
+    # where the doctor's SKIP contract puts what would make it answer (review 5951 F8).
+    local dline dtext="" drem="" dnext=0
+    while [[ "$rc" -eq 1 ]] && IFS= read -r dline; do
+      if [[ "$dnext" -eq 1 ]]; then case "$dline" in "  remedy: "*) drem="${dline#"  remedy: "}" ;; esac; break; fi
+      case "$dline" in "FAIL $name: "*) dtext="${dline#"FAIL $name: "}"; dnext=1 ;; esac
+    done <<< "$out"
+    if [[ -n "$dtext" ]] && _dr_setup_defers "$name" "$rc" "$dtext"; then
+      out="$(_dr_skip "$name" "measured after the setup step, which runs next: $dtext${drem:+ — if it still fails then: $drem}")"; rc=3
     fi
     [[ -z "$out" ]] || printf '%s\n' "$out"
 
@@ -6792,13 +7007,21 @@ _auth_job_cmp() {   # <unit dir> <recorded role or "">
   fi
   if [ ! -f "$jf" ] || [ ! -r "$jf" ]; then AUO_WHY="$jf cannot be read, so whether it is the job ccrc installs was not measured"
     AUO_FIX="ccrc install --role $AIR_ROLE writes the shipped job in its place and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"; return 2; fi
-  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" 2>/dev/null)" \
-    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
-      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
-  mapfile -t ajc_want <<< "$exp"
   # The read stops at a NUL, so it answering 0 (a NUL found) is a difference whatever follows (fix round 3, ruling 4b:
   # the installer's bytes, a NUL, then anything compared equal); 1 is the end of the file, with no NUL in it.
   { IFS= read -r -d '' all && nul=1; } < "$jf" 2>/dev/null
+  # THE SESSION LINE (D-9600) is the job's own, not this run's: the installer writes it when the box's jobs went to
+  # user/<uid>, and an auth run may see another domain than the install did (installed at the desktop, then run over ssh
+  # after a logout). So the writer is asked for the variant the file carries, and the bytes must still be exactly that
+  # variant's: the line, whole and in its place, or no such line at all. The line is `_svc_session_type_to`'s, the one
+  # function that defines it, never spelled here (review 5903 A1).
+  local sdom="gui/$UID" sline
+  _svc_session_type_to sline "user/$UID"
+  case $'\n'"$all" in *$'\n'"$sline"*) sdom="user/$UID" ;; esac
+  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" "$sdom" 2>/dev/null)" \
+    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
+      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
+  mapfile -t ajc_want <<< "$exp"
   mapfile -t ajc_have <<< "${all%$'\n'}"
   AUO_WHY="$jf is not the job ccrc installs, and this verb acts only on its own"
   AUO_FIX="ccrc install --role $AIR_ROLE puts the shipped job back and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"
@@ -7529,10 +7752,14 @@ cmd_expose() {
       printf '\n' >&2
       _ccrc_die "no subdomain was entered — nothing was written"
     fi
-    case "$subdomain" in
-      ''|*[!a-zA-Z0-9-]*)
-        _ccrc_die "\"$subdomain\" is not a bare DuckDNS subdomain — one label: letters, digits and hyphens only (mybox, not mybox.duckdns.org). Nothing was written." ;;
-    esac
+    # Wave 128, point 1: ONE DNS label (1-63 ASCII letters/digits/hyphen, no hyphen first or last), judged in the C locale
+    # (a subshell, so the rest of the verb keeps the caller's); this step only judges it, and the refusal never quotes the value.
+    ( LC_ALL=C; [[ $subdomain =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] ) ||
+      _ccrc_die "the DuckDNS subdomain (the console's host in CCRC_DDNS_DOMAIN) is not a bare DuckDNS subdomain — one DNS label: 1 to 63 letters, digits and hyphens, with no hyphen first or last (mybox, not mybox.duckdns.org). Nothing was written."
+    # The one credential this step asks for is the service's token: a label with its shape (8-4-4-4-12 hex) is a paste
+    # error, refused by key and rule. No other credential shape is refused here: prints withhold those (wave 128's ruling).
+    ( LC_ALL=C; [[ $subdomain =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] ) &&
+      _ccrc_die "the DuckDNS subdomain (the console's host in CCRC_DDNS_DOMAIN) has the shape of a DuckDNS token (8-4-4-4-12 hex digits), not of a label: enter the subdomain at this prompt and the token at the next one. Nothing was written."
     if ! IFS= read -rsp "DuckDNS token (from duckdns.org; not echoed): " token; then
       printf '\n' >&2
       unset token
@@ -7694,6 +7921,20 @@ _ART_MASK_SHAPES='genericSk anthropic openrouter codexGateway'
 _ART_MASK_NEVER='jwt codexTokenField'
 _art_masked() { local LC_ALL=C; [[ $1 =~ (^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{8,} ]]; }
 _art_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )); }
+# The words for a console port `_art_port` refuses, `_art_config`'s and doctor's caddyfile check's (one owner).
+_art_port_why() { printf 'CCRC_PORT=%s is not a plain port number: write it as digits only (1 to 65535, no leading zero)' "$(_art_port_q "$1")"; }
+# A refused CCRC_PORT as the server's boot warning shows it (config.ts shownRejected with PORT_QUOTE_MAX, review 5703 F1): a
+# shaped value in the shape's words; one holding a C1 control or a direction mark (policy.ts rawInLog, which this printer
+# cannot escape) withheld; one over 8 characters (UTF-8 continuation bytes not counted) by its length, since a credential no
+# shape knows would print whole; else quoted.
+_art_port_q() {
+  local LC_ALL=C s=$1 t
+  _art_hidden "$s" && { _art_words "$s"; return 0; }
+  if [[ $s == *$'\xc2'[$'\x80'-$'\x9f']* || $s == *$'\xd8\x9c'* || $s == *$'\xe2\x80'[$'\x8e\x8f\xaa'-$'\xae']* \
+    || $s == *$'\xe2\x81'[$'\xa6'-$'\xa9']* ]]; then printf '%s' "(a value with a control or direction character, not shown)"; return 0; fi
+  t=${s//[$'\x80'-$'\xbf']/}
+  if (( ${#t} > 8 )); then printf '(a value of %d characters, not shown)' "${#t}"; else printf '"%s"' "$s"; fi
+}
 _art_numeric() { local l=${1##*.}; [[ $l =~ ^[0-9]+$ || $l =~ ^0[xX][0-9a-fA-F]*$ ]]; }
 # What a refusal prints in place of a value that may hold a credential (X5-FU item 3). Wider than `_art_masked` on purpose:
 # it covers values the grammar refused too, where an `eyJ` token, an `sk-` after a percent-escape or a backslash escape, or a
@@ -7704,8 +7945,16 @@ _art_numeric() { local l=${1##*.}; [[ $l =~ ^[0-9]+$ || $l =~ ^0[xX][0-9a-fA-F]*
 # would alter in every refusal too.
 _ART_HIDDEN="(a value with a credential's shape, not shown)"
 _art_hidden() { local LC_ALL=C; [[ $1 =~ (^|[^A-Za-z0-9])(sk-|eyJ) || $1 == *[%\\\"[:cntrl:]]* ]]; }
-_art_shown() { if _art_hidden "$1"; then printf '%s' "$_ART_HIDDEN"; else printf '%s' "$1"; fi; }
-_art_q() { local s=$1; _art_hidden "$s" && { printf '%s' "$_ART_HIDDEN"; return 0; }; (( ${#s} > 80 )) && s="${s:0:80}..."; printf '"%s"' "$s"; }
+# The words for a withheld value, true for it (wave 128, point 7): a control character's only when the value has one and holds
+# no `sk-` or `eyJ` anywhere, no `%`, `\` or `"`, and no escape or newline (the server's mask reads past an escape, inside a
+# token too, and masks a block's rows one by one); else the shape's, so an unloaded or failing test keeps the shape's words.
+_art_words() {
+  local LC_ALL=C
+  if [[ $1 == *[[:cntrl:]]* && $1 != *sk-* && $1 != *eyJ* && $1 != *[%\\\"$'\e\n']* ]]; then printf '%s' "(a value with a control character, not shown)"
+  else printf '%s' "$_ART_HIDDEN"; fi
+}
+_art_shown() { if _art_hidden "$1"; then _art_words "$1"; else printf '%s' "$1"; fi; }
+_art_q() { local s=$1; _art_hidden "$s" && { _art_words "$s"; return 0; }; (( ${#s} > 80 )) && s="${s:0:80}..."; printf '"%s"' "$s"; }
 _art_https() {  # isExactHttpsOrigin
   local LC_ALL=C r=${1#https://} h="" l='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'   # LC_ALL: [a-z] is ASCII only
   [[ $1 == https://* ]] || return 1
@@ -7780,7 +8029,7 @@ _art_config() {
   ART_STATE=invalid
   # A CCRC_PORT that is set and not plain digits is refused, never read: config.ts's Number() takes 07790 or 0x1e6e as a
   # port bash would read otherwise, and teaching bash that parse is a second reader (review 4022 F1, the coordinator's rule).
-  _art_port "$cp" || { ART_DETAIL="CCRC_PORT=$(_art_q "$cp") is not a plain port number: write it as digits only (1 to 65535, no leading zero)"; return 0; }
+  _art_port "$cp" || { ART_DETAIL="$(_art_port_why "$cp")"; return 0; }
   _art_port "$pr" || { ART_DETAIL="CCRC_ARTIFACT_PORT=$(_art_q "$pr") is not a port (digits only, no leading zero, 1 to 65535)"; return 0; }
   (( pr == cp )) && { ART_DETAIL="CCRC_ARTIFACT_PORT=$(_art_q "$pr") is the console's own port"; return 0; }
   if [[ $co =~ ^http://localhost:([0-9]+)$ ]] && _art_port "${BASH_REMATCH[1]}"; then lo=1; ch=localhost
@@ -7841,8 +8090,15 @@ _exp_ddns_units() {
     # cannot be read places no job, with no literal to fall back on.
     period="$(_timer_period_s "$tree/deploy/systemd/$CCRC_DDNS_UNIT.timer")" \
       || _ccrc_die "cannot place the $lbl job: the period of $CCRC_DDNS_UNIT.timer cannot be read from the shipped tree. Nothing was placed."
+    # One domain for the refusal, the file and the bootstrap. Refused beside the desktop's jobs BEFORE the file is
+    # written, so it stays as it was, and with no launchctl line to run by hand around the refusal (D-9639, review 5922
+    # F1, F3).
+    local _svc_st d brc=1; d="$(_svc_domain)"
+    _svc_desktop_refusal "$d" "$dir/$lbl.plist" "$dir/$lbl.plist" \
+      || { echo "expose: DEGRADED — $lbl was not placed: $_SVC_REFUSED_WHY"; return 0; }
     mkdir -p "$dir" || _ccrc_die "cannot create $dir"
     gen="$dir/$lbl.plist.tmp.$$.new"
+    _svc_session_type_to _svc_st "$d"   # D-9600: the session the job is for
     cat > "$gen" <<PL || { rm -f -- "$gen"; _ccrc_die "could not generate the $lbl job"; }
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -7857,7 +8113,7 @@ _exp_ddns_units() {
   </array>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>$period</integer>
-  <key>ProcessType</key><string>Background</string>
+${_svc_st}  <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 PL
@@ -7878,12 +8134,16 @@ PL
     # its .service — the pair collapses into this single plist, per the
     # header above. bootout first for `_inst_enable_darwin`'s reason: it is
     # how launchd spells "load the file I just rewrote".
-    _svc_launchctl bootout "$(_svc_domain)/$lbl" 2>/dev/null
-    if _svc_launchctl enable "$(_svc_domain)/$lbl" 2>/dev/null \
-       && _svc_launchctl bootstrap "$(_svc_domain)" "$dir/$lbl.plist" 2>/dev/null; then
+    _svc_launchctl bootout "$d/$lbl" 2>/dev/null
+    _svc_launchctl enable "$d/$lbl" 2>/dev/null && { brc=0; _svc_bootstrap "$d" "$dir/$lbl.plist" 2>/dev/null || brc=$?; }
+    if [ "$brc" -eq 0 ]; then
       echo "expose: $lbl enabled — the DuckDNS record refreshes every $(_timer_period_words "$period" noun)"
+    elif [ "$brc" -eq "$_SVC_REFUSED" ]; then
+      echo "expose: DEGRADED — $_SVC_REFUSED_WHY"
     else
-      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: launchctl bootstrap $(_svc_domain) $dir/$lbl.plist"
+      # A hand `launchctl bootstrap` would skip the refusal and never write the record (review 5936 F2): the retry is this
+      # verb again, which places the job and starts it through `_svc_bootstrap`.
+      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: $NAME_CCRC expose duckdns"
     fi
     return 0
   fi
@@ -8110,10 +8370,10 @@ _exp_env_write() {   # <arm> <origin> <rpid> <host> <token> <bind> [<artifact-or
 # console arm. The plan's Results (Follow-up wave X5-FU2, item 4) list the shapes it still answers, a NUL byte among them.
 _exp_console_port() {
   local port=""
-  # Only a port `_art_port` passes (the tier's one port test): any other value keeps the old answer, which is 7788 for an
-  # `export` line the old plain read does not match, and the value as it stands for the plain spelling, as before the wave
-  # (review 4266 F1, review 4285 A3). printf: a value of -n is printed (review 4266 A3).
-  if CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _exp_art_cport && _art_port "$EXP_CPORT"; then printf '%s\n' "$EXP_CPORT"; return; fi
+  # Only a port `_exp_cport_served` passes: any other value keeps the old answer, which is 7788 for an `export` line the old
+  # plain read does not match, and the value as it stands for the plain spelling, as before the wave (review 4266 F1,
+  # review 4285 A3). printf: a value of -n is printed (review 4266 A3).
+  if CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _exp_cport_served; then printf '%s\n' "$EXP_CPORT"; return; fi
   if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
     port="$(_box_env_value "$BOX_ENV_FILE" CCRC_PORT)"
   fi
@@ -8129,7 +8389,8 @@ _exp_console_port() {
 # rewrites that file with no CCRC_PORT line, so the port it names is not the console's after the next write, and
 # ccrc.env is the one file a port line is kept in (review 4202 F4: doctor judges as the arm does, and names that file).
 _exp_art_cport() {
-  local rc=0 m="" p="" l=()
+  # Both remedies that send a line to ccrc.env end in one clause (review 4266 L1-5): that file may name a port already.
+  local rc=0 m="" p="" l=() keep="after checking what CCRC_PORT that file already names: keep one line there"
   EXP_CPORT="" EXP_CPORT_WHY="" EXP_CPORT_FIX=""
   _box_unit_env CCRC_PORT || rc=$?
   if [ "$rc" -ge 2 ]; then
@@ -8144,19 +8405,32 @@ _exp_art_cport() {
     case "$BUE_WHY" in
       "$CCRC_EXPOSURE_FILE names CCRC_PORT "*) p=1 ;;
       "$CCRC_EXPOSURE_FILE line $BEP_LINE is not a plain "*) mapfile -t -s "$((BEP_LINE - 1))" -n 1 l 2>/dev/null < "$CCRC_EXPOSURE_FILE"
-        [[ ${l[0]-} =~ ^[[:blank:]]*(export[[:blank:]]+)?CCRC_PORT[[:blank:]]*= ]] && p=1 ;;
+        # In the C locale (D-9557): a UTF-8 locale reads a Unicode space (U+3000, U+2003 …) as a blank, and C does not. A
+        # subshell, not the file's `local … LC_ALL=C`: only this match changes locale, and the rest keeps the caller's.
+        ( LC_ALL=C; [[ ${l[0]-} =~ ^[[:blank:]]*(export[[:blank:]]+)?CCRC_PORT[[:blank:]]*= ]] ) && p=1 ;;
     esac
-    [ -z "$p" ] || EXP_CPORT_FIX="remove the CCRC_PORT line from $CCRC_EXPOSURE_FILE and write it in $BOX_ENV_FILE as KEY=value, digits only"
+    [ -z "$p" ] || EXP_CPORT_FIX="remove the CCRC_PORT line from $CCRC_EXPOSURE_FILE and write it in $BOX_ENV_FILE as KEY=value, digits only, $keep"
     return 1
   fi
   if [ -n "$BUE_SRC" ] && [ "$BUE_SRC" = "$CCRC_EXPOSURE_FILE" ]; then
     EXP_CPORT_WHY="$CCRC_EXPOSURE_FILE names CCRC_PORT, and every ccrc expose write rewrites that file without it, so the console's port after the next write is not that one"
-    EXP_CPORT_FIX="move the CCRC_PORT line to $BOX_ENV_FILE"
+    EXP_CPORT_FIX="move the CCRC_PORT line to $BOX_ENV_FILE, $keep"
     return 1
   fi
   [ "${CCD_OS:-linux}" != darwin ] || m=shell
   [ -z "$BUE_SRC" ] || EXP_CPORT="$(_box_env_value "$BUE_SRC" CCRC_PORT "$m")"
   EXP_CPORT=${EXP_CPORT:-7788}
+}
+
+# The console port the server receives, as the Caddyfile writer and doctor's caddyfile check ask it (wave 128, point 4): rc 0
+# with EXP_CPORT when `_exp_art_cport` decides a port `_art_port` passes, or on Linux when what systemd hands the server
+# (blanks trimmed; empty is the default) passes it, while the tier's readers still judge the value as written; rc 1 when
+# the reader does not decide (its EXP_CPORT_WHY and EXP_CPORT_FIX); rc 2 when the port test refuses the decided value.
+_exp_cport_served() {
+  _exp_art_cport || return 1
+  _art_port "$EXP_CPORT" && return 0
+  [ "${CCD_OS:-linux}" != darwin ] && _art_port "${BUE_VAL:-7788}" && { EXP_CPORT=${BUE_VAL:-7788}; return 0; }
+  return 2
 }
 
 # The complete Caddyfile (spec D1): the host, a loopback reverse_proxy, and
@@ -10096,7 +10370,21 @@ _acct_check_seed() {   # <id> -> ACCT_SEED_OUT, the seed op's answer
   ACCT_SEED_OUT="$(_acct_node seed --file "$(_acct_roster_path)" --id "$1")"
 }
 
-# `ccrc account seed --id X` (spec §13.3, G1): the same step on its own, a CLI
+# `_claude_logged_in <id> <config dir>`: rc 0 when Claude Code itself reports the account signed in, which is its `auth status
+# --json` printing `"loggedIn": true`, run through the account's launcher with that config dir and no setup token in the
+# environment, with stdin from /dev/null, under a deadline of `CLAUDE_LOGIN_PROBE_S` seconds (30; `_plat_timeout`, so a Mac with no
+# `timeout` binary still gets one). Unlike the seed that follows it, this DOES run Claude Code. The ONE decider of that reading in
+# ccrc: `ccrc setup`'s sign-in step (`_setup_claude_in`, which asks it since D-9615) and the
+# doctor's `credentials` check (its macOS arm) both ask it. `ccd/ccd-account-health` is installed alone and keeps its own copy
+# (`_ah_logged_in`); a test holds the two bounds equal and the two answers in step.
+readonly CLAUDE_LOGIN_PROBE_S=30
+_claude_logged_in() {   # <id> <config dir>
+  local out
+  out="$(_plat_timeout "$CLAUDE_LOGIN_PROBE_S" env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null 2>/dev/null)" || return 1
+  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
+}
+
+# `ccrc account seed --id X` (spec §13.3, G1): the check's seed step (`_acct_check_seed`) on its own, a CLI
 # verb and never an agent sub. It runs no Claude Code.
 _acct_seed() {   # [--id X]
   _acct_one_id seed "$@"
@@ -15175,6 +15463,12 @@ _models_box_sub() {   # <subcommand> [args…]
 # three.
 CODEX_TIERS="litellm shim bridge"
 
+# The bridge's request markers (D-8622, D-8632), the names of `ccd/codexbridge/backend.py`'s `MARKERS` in its order
+# (held equal by ccrc-doctor-codex-markers.test.ts): existence-only files in a lane directory that no ccrc code writes,
+# each adding one field native Codex sends. Doctor compares them across Codex lanes (D-9717).
+# shellcheck disable=SC2034  # read by ccd/ccrc-doctor-checks (`_dr_cx_marker_drift`), which ccrc sources
+CODEX_REQUEST_MARKERS="bridge-reasoning-all-turns bridge-verbosity bridge-turn-state bridge-service-tier-fast"
+
 # The lane's own mode's tiers, in start order, on stdout, rc 0; rc 2 with
 # nothing printed for any other word (the empty one included): never a default.
 _codex_mode_tiers() {   # <mode>
@@ -18017,6 +18311,7 @@ CCRC_INST_SPINE=(
   _inst_skills
   _inst_graphify_skill
   _inst_kit_ccrc
+  _inst_kit_store
   _inst_graph_always_on_off
   _inst_graph_noise
   _inst_graph_excludes
@@ -18033,8 +18328,8 @@ CCRC_INST_SPINE=(
 # which classifies right as well — the surviving marker names the step
 # before, and that is before-the-tree exactly when `_inst_tree` had not run.
 # `_plat_mv_notdir`, not `mv -f`: a bare `mv -f` onto a directory standing at
-# the path moves the temp INSIDE it and answers 0.
-_inst_step() {   # <fn>
+# the path moves the temp INSIDE it and answers 0. `mark` records the step and runs nothing (review 5958 F1).
+_inst_step() {   # <fn> [mark]
   local fn="$1" tmp="$BOX_INSTALL_STEP_FILE.tmp.$$"
   _tmp_guard "$tmp"
   if ! { mkdir -p "$HOME/.ccrc" && printf '%s\n' "$fn" > "$tmp" && chmod 644 "$tmp" \
@@ -18042,7 +18337,7 @@ _inst_step() {   # <fn>
     rm -f -- "$tmp" 2>/dev/null
     _ccrc_die "could not record the install step marker ~/.ccrc/install-step before $fn — nothing of $fn ran"
   fi
-  "$fn"
+  [ "${2:-}" = mark ] || "$fn"
 }
 
 # `_inst_cleanup_arms <armed|shadow>` — create `CCRC_CLEANUP_MARKERS`' files on a FIRST install (#4395). Not a spine
@@ -18150,6 +18445,19 @@ cmd_install() {
   # may legitimately not have node yet. (Round-1 review, Important 1; measured
   # on a PATH holding every coreutil and no node.) A box opting in to the private Node with no Node at all fetches it
   # first (`_pn_preflight`, from this tree's pin), so the probe finds it.
+  #
+  # NOT BESIDE THE DESKTOP'S JOBS, asked BEFORE ANYTHING IS WRITTEN (review 5936 F3, D-9639; review 5951 F11: before
+  # `_pn_preflight`, which writes `~/.ccrc/node`): `_inst_units_darwin` decides the same question where it writes the
+  # job file, step six of the spine, after the tree, the bins and the stamp have moved, where a refusal could not say
+  # "nothing was written". Same domain, same file set, same file excluded, so the answer is the same one, and a refused
+  # install (or a refused update's staged install) has changed nothing.
+  # UNDER AN UPDATE'S SPINE it first names the spine's first step (review 5958 F1, D-9669): an updater from before this
+  # wave cleared the record and the caps before running this, and it reads no marker beside an unmoved stamp as "replaced
+  # or not, not known", so it puts neither back; a step before `_inst_tree` reads "nothing was replaced", and both go back.
+  if [ "$CCD_OS" = darwin ] && ! _inst_desktop_refusal; then
+    [ -z "${CCRC_UPDATE_SPINE:-}" ] || _inst_step "${CCRC_INST_SPINE[0]}" mark
+    _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed${CCRC_UPDATE_SPINE:+ but the update step marker, ~/.ccrc/install-step}."
+  fi
   _pn_preflight "${CCRC_HERE%/*}" || _ccrc_die "install: the private Node: $PN_WHY — nothing on this box was changed"
   command -v "$CCRC_NODE" >/dev/null 2>&1 \
     || _ccrc_die "node is required by '$NAME_CCRC install' — it runs ${CCRC_HERE%/*}/deploy/gen-accounts.mjs to write \$HOME/.ccrc/accounts.sh — but is not on PATH. Install Node (this repo's floor is in server/package.json's \"engines\") or put it on PATH, then re-run. Nothing on this box was written or changed."
@@ -18197,7 +18505,7 @@ cmd_install() {
     local _bv; _bv="${BASH_VERSINFO[0]:-0}.${BASH_VERSINFO[1]:-0}"
     if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ] \
        && { [ "${BASH_VERSINFO[0]:-0}" -lt 4 ] || [ "${BASH_VERSINFO[1]:-0}" -lt 4 ]; }; then
-      _ccrc_die "bash $_bv is too old for ccrc — ccd needs 4.4 or newer (associative arrays, \`[[ -v \]]\`, BASHPID — and empty-array expansions under set -u, fatal before 4.4) and macOS ships 3.2.57 as /bin/bash for licensing reasons. Install a current bash: brew install bash, then put Homebrew's bin directory (/opt/homebrew/bin on Apple silicon, /usr/local/bin on Intel) before /bin on PATH and run this again. Nothing on this box was written or changed."
+      _ccrc_die "bash $_bv is too old for ccrc — ccd needs 4.4 or newer (associative arrays, \`[[ -v \]]\`, BASHPID — and empty-array expansions under set -u, fatal before 4.4) and macOS ships 3.2.57 as /bin/bash for licensing reasons. Run the one install command (bash install.sh --release — it installs Homebrew's bash for you), or install a current bash yourself: brew install bash, then put Homebrew's bin directory (/opt/homebrew/bin on Apple silicon, /usr/local/bin on Intel) before /bin on PATH and run '$NAME_CCRC install' again. Nothing on this box was written or changed."
     fi
     # tmux IS THE SUBSTRATE, not an optional nicety: every ccd session is a
     # tmux session, and a box without it installs cleanly and then cannot
@@ -18262,12 +18570,13 @@ cmd_install() {
   # Every step above either converged or died, so "done" is a statement about
   # the steps and nothing else — which is exactly why it is not the last line.
   # The spec's requirement is that `install` ENDS WITH `ccrc doctor`, and
-  # doctor's exit code becomes this verb's: a box whose doctor fails is not a
+  # doctor's verdict becomes this verb's: a box whose doctor fails is not a
   # finished install, and reporting exit 0 beside a doctor FAIL would be this
   # file's own "asserting a state that was never measured" defect with the
-  # measurement printed directly above it. The house table needs no translation
-  # — doctor's 1 already means "the tool ran and the answer was bad" — and the
-  # install steps' own failures exited 1 through `_ccrc_die` long before here.
+  # measurement printed directly above it. A failing doctor exits 3 ("every
+  # step completed, the box is not healthy", as `cmd_update` reads it), and
+  # the install steps' own failures exited 1 through `_ccrc_die` long before
+  # here, so a reader tells a died step (1) from a failed doctor (3).
   #
   # THE ADDRESS IS READ BACK OUT OF THE FILE THIS RUN WROTE, through
   # `_box_env_value`/`BOX_ENV_FILE` — the reader and the path this file already
@@ -18483,7 +18792,10 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   # never sourced and never overwritten by tooling.
   #
   # THROUGH `$BOX_ENV_FILE`, never the literal path (D-88): this verb is the
-  # file's only WRITER and `status`/`doctor` are its readers, which is exactly
+  # file's only WHOLE-FILE writer (it seeds the file once), `ccrc settings set`
+  # (one setting's line, settings plan S5) and `ccrc auth on|off` (its marked
+  # lines) the writers of their own lines (review 6418 F6), and `status`/`doctor`
+  # are its readers, which is exactly
   # the arrangement `BOX_ENV_FILE`'s own comment (:91-101) exists to protect —
   # "three copies of a path is how two of them end up reading a file the third
   # does not write". The live lines below are LITERALS; every other key follows
@@ -18496,7 +18808,7 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   fi
   local tmp="$dest.tmp.$$"
   {
-    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely, ccrc never rewrites it."
+    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely. Only 'ccrc settings set' and 'ccrc auth' rewrite lines of it, each its own."
     printf '%s\n' "# Keys and defaults: deploy/ccrc.env.example in the shipped tree."
     printf '%s\n' "CCRC_HOST=127.0.0.1"
     printf '%s\n' "CCRC_PORT=7788"
@@ -18533,7 +18845,12 @@ _inst_sizing() {
     echo "install: sizing: not sized — this box was never sized, so none was written; it keeps the built-in limits ('$NAME_CCRC sizing' shows what sizing would set, and '$NAME_CCRC sizing apply' adopts it)"
     return 0
   fi
-  if _sizing_write; then echo "install: sizing: $why $dest from this machine"; return 0; fi
+  if _sizing_write; then
+    echo "install: sizing: $why $dest from this machine"
+    # The keys the rewrite moved (sizing-4 F1), one line each with its from and to; none when nothing moved.
+    [ "$why" != rewritten ] || [ -z "$SIZING_MOVED" ] || sed 's/^/install: sizing: /' <<< "$SIZING_MOVED"
+    return 0
+  fi
   echo "install: sizing: could not write $dest ($SIZING_WHY) — this box keeps the limits it had; once the cause is fixed, run '$NAME_CCRC sizing apply'" >&2
   INST_DEGRADED+=(sizing)
   return 0
@@ -18543,11 +18860,12 @@ _inst_sizing() {
 # apply` (`ccd/ccrc-sizing`). rc 0 only when the op exited 0 AND the path now holds a new file: the op writes a temp file and
 # renames it over the path, so its device and inode always move, and an exit 0 that wrote nothing is not taken as a write
 # (review 5179 M1). rc 1 sets SIZING_WHY, the cause in words; the op's exit 3 is a machine it could not measure.
+# SIZING_MOVED holds the op's stdout, its moved-key lines, which `_inst_sizing` prints and `sizing apply` words itself.
 _sizing_write() {
   local dest="$CCRC_SIZED_FILE" before="" rc=0
   before="$(_plat_devino "$dest" 2>/dev/null)" || before=""
   mkdir -p "$HOME/.ccrc" 2>/dev/null || :
-  "${CCRC_NODE:-node}" "$CCRC_HERE/../deploy/sizing-op.mjs" write "$dest" || rc=$?
+  SIZING_MOVED="$("${CCRC_NODE:-node}" "$CCRC_HERE/../deploy/sizing-op.mjs" write "$dest")" || rc=$?
   SIZING_WHY=""
   if [ "$rc" -eq 0 ] && [ -f "$dest" ] && [ "$(_plat_devino "$dest" 2>/dev/null)" != "$before" ]; then return 0; fi
   case "$rc" in 0) SIZING_WHY="the op exited 0 and wrote nothing";; 3) SIZING_WHY="exit 3: the machine could not be measured";; *) SIZING_WHY="exit $rc";; esac
@@ -19540,8 +19858,10 @@ _ver_lock_try() {
 }
 
 # ── _inst_doctor_tail — `cmd_install`'s last word, and whether it is a gate ─
-# (W6 Task 3.) The verb's exit code is doctor's (the landing block's rule),
-# so doctor runs FIRST and its rc is what this returns, untouched. Then, on
+# (W6 Task 3.) The verb's exit code is doctor's verdict (the landing block's rule),
+# so doctor runs FIRST and this returns 0 for a passing doctor and 3 for any
+# other (a completed install under a failing doctor, `cmd_update`'s word for
+# it, D-3114; a step that died exited 1 before here). Then, on
 # a versioned box only, it decides whether this install is its own gate
 # (D-3431). A plain `ccrc install` is — its doctor is
 # the only measurement it has — but only while ~/.ccrc/update.lock is FREE.
@@ -19551,6 +19871,7 @@ _ver_lock_try() {
 _inst_doctor_tail() {
   local drc=0 lrc=0 took=0 why=unmeasured
   cmd_doctor || drc=$?
+  [ "$drc" -eq 0 ] || drc=3   # the ONE place a failing doctor becomes install's 3 (both call sites return this rc)
   _ver_layout
   case "$VER_LAYOUT" in linked|migrated) ;; *) return "$drc" ;; esac
   [ -z "$UPD_LOCK_FD" ] && took=1
@@ -19708,6 +20029,20 @@ _slice_limit_says() {
   esac
 }
 
+# _pane_tasks_ok <value> / _pane_tasks_says — CCRC_PANE_SCOPE_TASKS_MAX, the most tasks (processes and threads) one pane scope
+# may hold (`TasksMax`, cgroup pids.max), set by ccd-cap-scopes beside its three memory limits. A whole number from 64 to
+# 65536. Not a size, and not box-sized: a normal busy session measured at about 130 tasks at its peak, so the built-in 1024 is
+# far above any real session and far below what a runaway reaches. A runaway shell recursion (a function that calls itself
+# inside `$( )`) held 1,740 subshells in one scope; fork then fails in that scope alone, where before it filled the scope's
+# MemoryHigh and its reclaim stall dominated the box's memory pressure. 64 is the floor because a scope below it could not
+# hold a session's own tool processes.
+_pane_tasks_ok() {   # <value>
+  [[ "$1" =~ ^[1-9][0-9]{1,4}$ ]] && [ "$1" -ge 64 ] && [ "$1" -le 65536 ]
+}
+_pane_tasks_says() {
+  printf '%s' 'a whole number of tasks from 64 to 65536'
+}
+
 # _slice_installed <dest> <directive> — print the value <dest>'s one `<directive>=` line carries, rc 0, when <dest> is a
 # readable regular file with exactly one such line and its value is one `_slice_limit_ok` takes; else print nothing, rc 1.
 # A drop-in this renderer would itself refuse is not a value to keep.
@@ -19717,17 +20052,75 @@ _slice_installed() {   # <dest> <MemoryMax|MemorySwapMax>
   v="$(LC_ALL=C awk -v d="$2=" 'index($0, d) == 1 { n++; v = substr($0, length(d) + 1) } END { if (n == 1) print v; exit (n == 1) ? 0 : 1 }' "$1" 2>/dev/null)" && _slice_limit_ok "$2" "$v" && printf '%s\n' "$v"
 }
 
+# ── A LOWER SIZED MemoryMax MOVES ONLY WHEN THE SLICE'S USE FITS UNDER IT (effortless install sizing-4, F1) ──
+# An opted-in box's update re-derives sized.env, and its slice line can fall (109G to 88G on the large box, since the
+# test runs take their share); the reload applies the lower memory.max to the live slice, and a slice holding more is
+# reclaimed and its panes OOM-killed. So `_slice_step_down` keeps the installed value, through the keep path, unless the
+# slice's use plus a margin (the larger of 1G and a tenth of the new cap) fits under the new cap. Only a sized.env value
+# is guarded: a pin is the operator's own choice. MemorySwapMax is not guarded (a quarter of the slice, so it falls too).
+# _slice_bytes <value> — SLICE_BYTES, the bytes a value `_slice_limit_ok` takes means; a percentage of MemTotal, as systemd
+# takes physical memory; rc 1 when /proc/meminfo does not say (read under CCRC_PROC_ROOT, the doctor's fixture seam).
+_slice_bytes() {
+  local kb sh
+  if [[ "$1" =~ ^([0-9]+)%$ ]]; then
+    sh="${BASH_REMATCH[1]}"; kb="$(LC_ALL=C awk '$1 == "MemTotal:" { print $2; exit }' "${CCRC_PROC_ROOT:-/proc}/meminfo" 2>/dev/null)"
+    [[ "$kb" =~ ^[0-9]+$ ]] || return 1; SLICE_BYTES=$(( kb * 1024 * sh / 100 )); return 0
+  fi
+  [[ "$1" =~ ^([0-9]+)([KMGTPE]?)$ ]] || return 1
+  case "${BASH_REMATCH[2]}" in '') sh=0 ;; K) sh=10 ;; M) sh=20 ;; G) sh=30 ;; T) sh=40 ;; P) sh=50 ;; *) sh=60 ;; esac
+  SLICE_BYTES=$(( BASH_REMATCH[1] * 2 ** sh ))
+}
+# _slice_use — the session slice's memory in use, one of three answers, never folded: rc 0 with SLICE_USE the bytes, rc 0
+# with SLICE_USE `idle` (the slice is inactive: it counts as 0), or rc 1 with SLICE_USE_WHY, why it is unmeasured. Use is
+# anon plus shmem from the slice's memory.stat (call 4745), never MemoryCurrent, which counts page cache reclaim drops.
+_slice_use() {
+  local out st cg f a s; SLICE_USE=""; SLICE_USE_WHY=""
+  out="$(_plat_timeout 10 systemctl --user show 'app-claude\x2dsession.slice' -p ActiveState -p ControlGroup 2>/dev/null)" \
+    || { SLICE_USE_WHY="systemctl --user show app-claude\\x2dsession.slice did not answer"; return 1; }
+  st="$(sed -n 's/^ActiveState=//p' <<< "$out")"; cg="$(sed -n 's/^ControlGroup=//p' <<< "$out")"
+  case "$st" in inactive) SLICE_USE=idle; return 0 ;; '') SLICE_USE_WHY="systemctl did not say whether the slice is active"; return 1 ;; esac
+  [ -n "$cg" ] || { SLICE_USE_WHY="systemctl named no cgroup for the slice while it is $st"; return 1; }
+  f="${CCRC_CGROUP_ROOT:-/sys/fs/cgroup}$cg/memory.stat"
+  read -r a s < <(LC_ALL=C awk '$1 == "anon" { a = $2 } $1 == "shmem" { s = $2 } END { print a, s }' "$f" 2>/dev/null)
+  [[ "$a" =~ ^[0-9]+$ && "$s" =~ ^[0-9]+$ ]] || { SLICE_USE_WHY="$f could not be read, or has no anon and shmem lines"; return 1; }
+  SLICE_USE=$(( a + s ))
+}
+# _slice_step_down <dest> — after `_slice_limit` set SLICE_LIMIT from sized.env: keep <dest>'s installed MemoryMax in
+# its place when the new one is lower and the slice's use does not fit under it, WARNing with the key, from, to, why and
+# the way out; SLICE_KEPT then names the kept value (empty otherwise), for `sizing apply`'s closing words. An installed
+# drop-in that exists but cannot be read, or whose MemoryMax `_slice_installed` refuses (infinity, a lower-case unit, two
+# lines), keeps too (fix round 1, C1): its value cannot be re-rendered, so the drop-in is left as it stands, with a WARN,
+# SLICE_KEPT=stands, and rc 1, on which `_inst_slice_limits` renders nothing, in either direction (a below-floor value
+# too). When the sized value was not usable (SLICE_LIMIT is not KNOB), `_slice_limit` already said so (review 5666, F2).
+_slice_step_down() {   # @anchor slice-step-down
+  local was nb m why="" env_at="${BOX_ENV_FILE/#"$HOME"/\~}"
+  if ! was="$(_slice_installed "$1" MemoryMax)"; then [ -e "$1" ] || return 0; SLICE_KEPT=stands; [ "$SLICE_LIMIT" != "$KNOB" ] || echo "$PROG: WARN: CCRC_SESSION_SLICE_MEMORY_MAX (from ${CCRC_SIZED_FILE/#"$HOME"/\~}) would set the session slice's MemoryMax to $SLICE_LIMIT, but the drop-in installed at $1 cannot be read or carries a MemoryMax this renderer does not write (one below its floor included), so it is not re-rendered — the drop-in is left as it stands; fix or remove it, or, to move it now, pin CCRC_SESSION_SLICE_MEMORY_MAX=$SLICE_LIMIT in $env_at" >&2; return 1; fi
+  [ "$was" != "$SLICE_LIMIT" ] || return 0
+  if _slice_bytes "$was" && m="$SLICE_BYTES" && _slice_bytes "$SLICE_LIMIT"; then
+    nb="$SLICE_BYTES"; [ "$nb" -lt "$m" ] || return 0; m=$(( nb / 10 > 1 << 30 ? nb / 10 : 1 << 30 ))
+    if ! _slice_use; then why="the slice's memory use could not be read ($SLICE_USE_WHY)"
+    elif [ "$SLICE_USE" = idle ] || [ $(( SLICE_USE + m )) -le "$nb" ]; then return 0
+    else why="the slice uses $(( SLICE_USE >> 20 ))M, and that plus a margin of $(( m >> 20 ))M (the larger of 1G and a tenth of the new cap) is above $SLICE_LIMIT"; fi
+  else why="a percentage could not be resolved (/proc/meminfo did not say MemTotal), so the two were not compared"; fi
+  echo "$PROG: WARN: CCRC_SESSION_SLICE_MEMORY_MAX (from ${CCRC_SIZED_FILE/#"$HOME"/\~}) would take the session slice's MemoryMax from $was to $SLICE_LIMIT, but $why — the session slice keeps MemoryMax=$was (the value installed at $1); a later update or '$NAME_CCRC sizing apply' moves it once that cause is gone; to move it now, pin CCRC_SESSION_SLICE_MEMORY_MAX=$SLICE_LIMIT in $env_at" >&2
+  SLICE_LIMIT="$was"; SLICE_KEPT="$was"
+}
+
 # _slice_limit <knob rc> <KEY> <directive> <default> <dest> — run straight after `_ccrc_knob <KEY> <default>` (the literal
 # call the settings census reads the default from), with that call's exit status: sets SLICE_LIMIT to the value the box
 # sets, else — when the value cannot be read or used — to the value installed at <dest> (`_slice_installed`), else
-# <default>, WARNing on stderr with the value it keeps and where that came from.
+# <default>, WARNing on stderr with the value it keeps and where that came from. On a sized box (KNOB_FROM=sized) a
+# MemoryMax drop-in that stands but `_slice_installed` refuses is left as it stands by `_slice_step_down` (C1), so the
+# WARN says that instead of a default that is never rendered (review 5666, F2, the coordinator's ruling).
 _slice_limit() {   # <knob rc> <KEY> <directive> <default> <dest>
-  local which="the default" from="the environment"
+  local which="the default" from="the environment" keeps env_at="${BOX_ENV_FILE/#"$HOME"/\~}"
   if [ "$1" -eq 0 ] && _slice_limit_ok "$3" "$KNOB"; then SLICE_LIMIT="$KNOB"; return 0; fi
   if SLICE_LIMIT="$(_slice_installed "$5" "$3")"; then which="the value installed at $5"; else SLICE_LIMIT="$4"; fi
-  [ "$1" -eq 0 ] || { echo "$PROG: WARN: $KNOB_WHY — the session slice keeps $3=$SLICE_LIMIT ($which)" >&2; return 0; }
+  keeps="the session slice keeps $3=$SLICE_LIMIT ($which)"
+  [ "$which:$3:$KNOB_FROM" != "the default:MemoryMax:sized" ] || [ ! -e "$5" ] || keeps="with no usable sized value, the drop-in installed at $5, which cannot be read or carries a $3 this renderer does not write, is left as it stands; fix or remove it, or pin $2 in $env_at"
+  [ "$1" -eq 0 ] || { echo "$PROG: WARN: $KNOB_WHY — $keeps" >&2; return 0; }
   case "$KNOB_FROM" in file) from="~/${BOX_ENV_FILE#"$HOME/"}" ;; sized) from="${CCRC_SIZED_FILE/#"$HOME"/\~}" ;; esac
-  echo "$PROG: WARN: $2='$KNOB' (from $from) is not a size the session slice takes for $3 ($(_slice_limit_says "$3")) — the session slice keeps $3=$SLICE_LIMIT ($which)" >&2
+  echo "$PROG: WARN: $2='$KNOB' (from $from) is not a size the session slice takes for $3 ($(_slice_limit_says "$3")) — $keeps" >&2
 }
 
 # _inst_slice_limits <template> <dest> — render the slice drop-in from <template> with the two values substituted, into
@@ -19737,7 +20130,10 @@ _slice_limit() {   # <knob rc> <KEY> <directive> <default> <dest>
 _inst_slice_limits() {   # <template> <dest>
   local src="$1" dest="$2" out="$2.tmp.r$$" mm sm
   [ -f "$src" ] || _ccrc_die "the shipped tree has no $src — is this a complete ccrc tree? (re-run after: bash install.sh)"
-  _ccrc_knob CCRC_SESSION_SLICE_MEMORY_MAX 24G; _slice_limit $? CCRC_SESSION_SLICE_MEMORY_MAX MemoryMax 24G "$dest"; mm="$SLICE_LIMIT"
+  _ccrc_knob CCRC_SESSION_SLICE_MEMORY_MAX 24G; _slice_limit $? CCRC_SESSION_SLICE_MEMORY_MAX MemoryMax 24G "$dest"
+  # A drop-in the step-down leaves as it stands (rc 1, C1) is not rendered at all, its swap line included.
+  # shellcheck disable=SC2034  # SLICE_KEPT is read by ccd/ccrc-sizing, whose apply words name a kept cap
+  SLICE_KEPT=""; [ "$KNOB_FROM" != sized ] || _slice_step_down "$dest" || return 0; mm="$SLICE_LIMIT"
   _ccrc_knob CCRC_SESSION_SLICE_SWAP_MAX 6G; _slice_limit $? CCRC_SESSION_SLICE_SWAP_MAX MemorySwapMax 6G "$dest"; sm="$SLICE_LIMIT"
   if ! LC_ALL=C awk -v mm="$mm" -v sm="$sm" '
       /^MemoryMax=/ { print "MemoryMax=" mm; a++; next }
@@ -20653,11 +21049,15 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 # The two fields that belong to the moment of the install, the job's PATH (`_svc_job_path`) and its ProcessType
 # (`_launchd_class`), are the fourth and fifth arguments when a caller gives them, and today's values when it does not:
 # `ccrc auth`'s job proof asks this same writer for the bytes it expects, with a sentinel in each (wave 193).
-_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plist bytes, on stdout
+# The sixth argument, a domain, picks the session line (D-9600) for a caller that must print a given variant:
+# `ccrc auth`'s job proof asks for the one the job file on disk carries. Every other caller leaves it to this box's
+# domain.
+_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] [<domain>] -> the plist bytes, on stdout
   local label="$1" log="$2" role="${3:-}" env1="$BOX_ENV_FILE" env2="$CCRC_EXPOSURE_FILE" jpath="${4-}" jclass="${5-}"
   [ $# -ge 4 ] || jpath="$(_svc_job_path)"
   [ $# -ge 5 ] || jclass="$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)"
   local entry="$HOME/ccrc/server/dist/server/src/index.js" shim="$HOME/.local/libexec/ccrc/ccrc-node"   # the units' Node (wave 5)
+  local _svc_st; _svc_session_type_to _svc_st "${6-}"   # D-9600: the session the job is for, from the domain this box runs in
   # `&amp;&amp;` — this string lands inside XML, where a bare `&` is a parse
   # error and `plutil` refuses the whole file.
   local cmd="set -a; [ -f '$env1' ] &amp;&amp; . '$env1'; [ -f '$env2' ] &amp;&amp; . '$env2'; set +a; exec '$shim' '$entry'"
@@ -20681,7 +21081,7 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plis
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
-  <key>ProcessType</key><string>$jclass</string>
+${_svc_st}  <key>ProcessType</key><string>$jclass</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$jpath</string>
@@ -20702,12 +21102,28 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plis
 PL
 }
 
+# THE INSTALL'S ONE QUESTION TO THE REFUSAL (review 5936 F3, F4): may this install write and start the role's job
+# (the console's, or the agent's on a fleet box) in this box's domain, the file it will replace not counted
+# (D-9669)? Asked ONCE BEFORE THE FIRST STEP by `cmd_install`, so a refused install has written nothing, and again where
+# the file is written and before the bootout that precedes its bootstrap, where the answer is the same unless a job file
+# came or went in between. On a box whose jobs go to `gui/<uid>` it answers 0 at once.
+_inst_desktop_refusal() {   # -> 0, or $_SVC_REFUSED with _SVC_REFUSED_WHY: the install's own job file beside the desktop's
+  local main=ccrc.service plist
+  [ "$INST_ROLE" = fleet ] && main=ccrc-agent.service
+  plist="$BOX_UNIT_DIR/$(_svc_label "$main").plist"
+  _svc_desktop_refusal "$(_svc_domain)" "$plist" "$plist"
+}
+
 _inst_units_darwin() {
   local role_unit=ccrc.service
   [ "$INST_ROLE" = fleet ] && role_unit=ccrc-agent.service
   local dir="$BOX_UNIT_DIR" label log gen
   label="$(_svc_label "$role_unit")"
   log="$HOME/.ccrc/logs/${label}.log"
+  # Refused beside the desktop's jobs BEFORE the file is written, so it stays as it was (D-9639, review 5922 F1). The
+  # install asked once already, before its first step (`cmd_install`); this is the same question where the file is
+  # written. It says only what is true of this file: by now the tree and the bins may have moved (review 5936 F3).
+  _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY. The job file was not written."
   mkdir -p "$dir" "$HOME/.ccrc/logs" || _ccrc_die "cannot create $dir and \$HOME/.ccrc/logs"
   _inst_own_file "$dir/$label.plist"
   gen="$dir/$label.plist.tmp.$$.new"
@@ -20732,6 +21148,10 @@ _inst_enable_darwin() {
   local main=ccrc.service
   [ "$INST_ROLE" = fleet ] && main=ccrc-agent.service
   local label; label="$(_svc_label "$main")"
+  # REFUSED BEFORE THE FIRST LAUNCHCTL CALL (review 5936 F4): the bootout and the enable below would otherwise run, and
+  # a refused bootstrap after them would leave the console booted out with nothing to start it again. Stops at once with
+  # the reason, with no wait and no second bootstrap.
+  _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY"
   # NO daemon-reload EQUIVALENT AND NONE NEEDED — launchd reads the plist at
   # bootstrap, so the read systemd needs forcing has already happened by the
   # time the next line returns.
@@ -20749,13 +21169,17 @@ _inst_enable_darwin() {
   # takes seconds), and `bootstrap` on a label it still holds fails with 5.
   # Measured on a macOS box: every update after one build died here and was
   # reverted, while the revert's own bootstrap (nothing left running) passed.
-  # So a refused bootstrap waits, bounded, for the label to leave and tries once more.
-  if ! _svc_launchctl bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist"; then
+  # So a refused bootstrap waits, bounded, for the label to leave and tries once more. Not a refusal beside the
+  # desktop's jobs, which the check above decided before any launchctl call; one that still comes here (a job file
+  # arrived since) stops at once and says why, with no wait (D-9639, review 5922 F2).
+  local brc=0; _svc_bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" || brc=$?
+  [ "$brc" -ne "$_SVC_REFUSED" ] || _ccrc_die "$_SVC_REFUSED_WHY"
+  if [ "$brc" -ne 0 ]; then
     local waited=0
     while _svc_is_loaded "$main" && [ "$waited" -lt "${CCRC_BOOTOUT_WAIT_S:-60}" ]; do
       sleep 1 & wait $!; waited=$((waited + 1))
     done
-    _svc_launchctl bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" \
+    _svc_bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" \
       || _ccrc_die "launchctl bootstrap failed for $label (again after ${waited}s waiting for the old job to leave), so this box has the job file and not the service — read what it says: launchctl print $(_svc_domain)/$label"
   fi
   # ── AND THEN THE STAY-UP GATE, WHOSE FAILURE IS FATAL ────────────────────
@@ -22207,6 +22631,16 @@ _inst_kit_ccrc() {
   echo "install: kit: the ccrc package $v staged at ~/.cc-sessions/kit/ccrc/$v (no home written)"
 }
 
+# ── _inst_kit_store — the package store `~/.ccrc/kit`, filled from the lanes' own plugin caches (Kit W24, D-9903) ──────
+# ONE OWNER: `ccd/lib/ccrc-kit-store.sh` decides what is staged and why a version is not. This step creates the store and asks;
+# it writes into no home, never stops the install (a store that cannot be made, a roster that cannot be read, records that
+# cannot be written, `records-unwritable`, or staging stopped (rc 4: disk-full, disk-low or disk-unmeasured), is one degraded step, `kit-store`), and prints its lines on every run, an update's too, as `_inst_kit_ccrc` does. No backup row names the store.
+_inst_kit_store() {
+  if [ "$INST_ROLE" = server ]; then echo "install: kit store: skipped — a server-role box hosts no sessions"; return 0; fi
+  _kit_store_create && _kit_store_stage || INST_DEGRADED+=(kit-store)
+  return 0
+}
+
 # D' (spec §4): the exclude precondition needs a WRITER, or the sweep refuses
 # every un-excluded repo forever (ccrc-pwa fails the gate today — D-996).
 # ── _inst_graph_noise — ccrc's own footprint, out of every corpus ─────────
@@ -22616,6 +23050,16 @@ _inst_lane_state() {
   if [ "$INST_ROLE" = server ]; then echo "install: lane-state: skipped — a server-role box hosts no sessions"; return 0; fi
   # D-5756: an upgraded darwin node's existing `~/.cc-secrets` was never
   # excluded from Time Machine; this step excludes it (advisory, silent on Linux).
+  # D-9640: on a fresh Mac the directory is not there yet, and the console's
+  # server makes it later (0700) to write the box token into, excluding
+  # nothing. So on darwin this step makes it first, 0700 and only when absent
+  # (an existing directory keeps the operator's mode, as `_acct_write_secret`'s
+  # rule says), and excludes it; the server then writes into an excluded one.
+  # shellcheck disable=SC2174  # -m on the one directory made is the intent
+  if [ "$CCD_OS" = darwin ] && [ ! -e "$ACCT_SECRETS_DIR" ]; then
+    mkdir -p -m 0700 "$ACCT_SECRETS_DIR" 2>/dev/null \
+      || echo "install: lane-state: could not make $ACCT_SECRETS_DIR (0700), so it is not excluded from Time Machine yet; '$NAME_CCRC doctor' reports it" >&2
+  fi
   [ ! -d "$ACCT_SECRETS_DIR" ] || _acct_backup_exclude "$ACCT_SECRETS_DIR"
   local sh="$HOME/.ccrc/accounts.sh" op="$CCRC_HERE/../deploy/account-op.mjs" locks
   locks="$(_acct_locks_dir)"
@@ -23344,6 +23788,26 @@ cmd_update() {
   # reporting window and before anything is installed. It covers the rollout's per-box update, a rollback's fall-through
   # and restore arm 2's child (`--from restore`, which warns and proceeds).
   _upd_cap_floor_check "$UPD_TREE/build.json" "$UPD_FROM" "$below"
+  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
+  # `_inst_env` at first install. Absent — an older box whose env file
+  # predates the key — means the staged install runs BARE and its own
+  # default (both, today's single-box shape) decides, exactly as a fresh
+  # `ccrc install` would. An unrecognisable value is treated as absent for
+  # the same reason: passing it through would make the staged install refuse
+  # a run this box's operator never mistyped. Read once, here, so the refusal
+  # below and the staged spine act on the same role (review 5958 F9).
+  local role=""
+  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
+    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  fi
+  case "$role" in server|fleet|both) ;; *) role="" ;; esac
+  # THE DESKTOP REFUSAL, ASKED BEFORE ANYTHING IS CLEARED (D-9669, review 5951 F1). The staged spine asks it too, but
+  # by then this run has taken the record, the step marker and the caps away, and a spine that stops before its first
+  # step reads as one that may have replaced the tree. Asked here, for the recorded role, a refused update keeps them.
+  if [ "$CCD_OS" = darwin ]; then
+    INST_ROLE="$role" _inst_desktop_refusal \
+      || _ccrc_die "update: $_SVC_REFUSED_WHY. Nothing on this box was replaced: its completed-install record and capabilities stand"
+  fi
   _upd_phase backing-up
   _upd_backup
   # THE BASELINE (design §10): written after the backup and BEFORE the staged
@@ -23351,19 +23815,6 @@ cmd_update() {
   # `ccrc rollback` — returns to what ran before THIS run, never to the tag
   # this run is installing.
   _upd_write_previous "$old_version" "$old_sha"
-
-  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
-  # `_inst_env` at first install. Absent — an older box whose env file
-  # predates the key — means the staged install runs BARE and its own
-  # default (both, today's single-box shape) decides, exactly as a fresh
-  # `ccrc install` would. An unrecognisable value is treated as absent for
-  # the same reason: passing it through would make the staged install refuse
-  # a run this box's operator never mistyped.
-  local role=""
-  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
-    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
-  fi
-  case "$role" in server|fleet|both) ;; *) role="" ;; esac
 
   _upd_phase installing
   echo "update: installing $UPD_VERSION from the verified staged tree${role:+ (recorded role: $role)}"
@@ -23514,7 +23965,7 @@ cmd_update() {
         done_detail="the floor write died inside _inst_installed — the box moved; its floor was not raised"
         echo "update: the staged install placed its completed-install record, then died inside _inst_installed (writing ~/.ccrc/floor — read its line above); this box IS on $UPD_VERSION and its floor was not raised"
       else
-        echo "update: the staged install completed (the record is written) but its trailing doctor exited $inst_rc — this box IS on $UPD_VERSION; the FAIL lines above are the box's health, not the update's, and '$NAME_CCRC doctor' re-reads them"
+        echo "update: the staged install completed (the record is written) but its trailing doctor failed (the install exited $inst_rc) — this box IS on $UPD_VERSION; the FAIL lines above are the box's health, not the update's, and '$NAME_CCRC doctor' re-reads them"
       fi
     else
       # THE SPINE DIED BEFORE ITS RECORD (design §11). `install-step` names the
@@ -24239,7 +24690,7 @@ cmd_rollback() {
         fi
         echo "rollback: this box runs $to again — flipped back to \$HOME/ccrc-versions/$to, no download"
         if [ "$doctor_rc" -ne 0 ]; then
-          echo "rollback: the kept spine completed (its record is written) but its trailing doctor exited $doctor_rc — this box IS on $to; the FAIL lines above are the box's health, not the rollback's"
+          echo "rollback: the kept spine completed (its record is written) but its trailing doctor failed (the install exited $doctor_rc) — this box IS on $to; the FAIL lines above are the box's health, not the rollback's"
           return 3
         fi
         return 0 ;;
@@ -24339,7 +24790,7 @@ _upd_rerun_hint() {
 # read the last four names too (wave 29, D-6981; D-7500), through ccd/lib/ccrc-settings.sh, which `node deploy/gen-settings-lib.mjs`
 # regenerates after any edit to this line, to `_ccrc_knob`, to the `_box_*` model or to a check the library carries.
 # ccd's spawn reads CCRC_BROWSER_MCP_DEFAULT and CCRC_BROWSER_MCP_SERVERS through that same library (D-8121).
-CCRC_SETTINGS=(CCRC_BACKUP_KEEP CCRC_BACKUP_DATA_KEEP CCRC_VERSIONS_KEEP CCRC_UPDATE_HEALTH_S CCRC_UPDATE_DEADLINE_MS CCRC_RELEASE_BASE_URL CCRC_MODELS_ADVANCE_BUDGET_S CCRC_SESSION_SLICE_MEMORY_MAX CCRC_SESSION_SLICE_SWAP_MAX CCRC_PANE_SCOPE_MEMORY_HIGH CCRC_PANE_SCOPE_MEMORY_MAX CCRC_PANE_SCOPE_SWAP_MAX CCRC_TEST_SLICE_MEMORY_MAX CCRC_TEST_SLICE_SWAP_MAX CCRC_TEST_SLICE_CPU_WEIGHT CCRC_TEST_SLICE_CPU_QUOTA CCRC_TEST_SLICE_IO_WEIGHT CCRC_TEST_HEAVY_SLOTS CCRC_TEST_WIDE_FILES CCRC_TEST_PRESSURE_MAX CCRC_GRAPH_STORE CCRC_GRAPH_SOURCE_REF CCRC_GRAPH_REPOS_EXCLUDE CCRC_GRAPH_REFRESH_SECS CCRC_GRAPH_FETCH_SECS CCRC_GRAPH_FULL_REBUILD_SECS CCRC_GRAPH_INCREMENTAL_MAX_FILES CCRC_GRAPH_FULL_FAIL_MAX CCRC_GRAPH_FAIL_BACKOFF_SECS CCRC_GRAPH_BUDGET CCRC_GRAPH_BUILD_TIMEOUT CCRC_GRAPH_SLOT_WAIT_SECS CCRC_GRAPH_BUILD_NICE CCRC_GRAPH_MAX_WORKERS CCRC_GRAPH_MAX_SHRINK_PCT CCRC_GRAPH_KEEP_BUILDS CCRC_GRAPH_BUILD_GRACE_SECS CCRC_GRAPH_MIGRATE_BUDGET CCRC_GRAPH_HOOKSTATE_FRESH_SECS CCRC_GRAPH_GATE_MAX_DIFF_PCT CCRC_GRAPH_GATE_MAX_DENIALS CCRC_GRAPH_CARD_DIFF_LIST_MAX CCRC_GRAPH_PRESSURE_MAX CCRC_KEEPALIVE_MODEL CCRC_KEEPALIVE_PROMPT CCRC_KEEPALIVE_FRESH CCRC_USAGE_SWEEP_DAYS CCRC_TESTBOX_URL CCRC_TESTBOX_TOKEN_FILE CCRC_TESTBOX_GIT_URL_BASE CCRC_TESTBOX_GIT_KEY CCRC_TESTBOX_UNTRACKED_FILE_MAX CCRC_TESTBOX_SNAPSHOT_MAX CCRC_TESTBOX_STATUS_DEADLINE CCRC_TESTBOX_RECONNECT_DEADLINE CCRC_TESTBOX_LOST_RUN CCRC_TESTBOX_QUEUE_LIMIT CCRC_TESTBOX_QUEUE_WAIT CCRC_TESTBOX_BUDGET CCRC_TESTBOX_DENY_GLOBS CCRC_TESTBOX_POLL CCRC_TESTBOX_FALLBACK_INSTALL CCRC_TESTBOX_TIMES CCRC_TESTBOX_RUNS CCRC_TESTBOX_WORKERS CCRC_TESTBOX_RUN_TMPDIR CCRC_TESTBOX_RUN_MEMORY_MAX CCRC_TESTBOX_RUN_SWAP_MAX CCRC_TESTBOX_RUN_CPU_QUOTA CCRC_TESTBOX_ROOT CCRC_TESTBOX_REPOS CCRC_TESTBOX_FETCH_EVERY CCRC_TESTBOX_RETENTION CCRC_TESTBOX_PRISTINE_KEEP CCRC_TESTBOX_PRISTINE_RETRY CCRC_TESTBOX_REPORT_MAX CCRC_TESTBOX_TOOLS_DIR CCRC_TESTBOX_OS_MIRROR CCRC_TESTBOX_EGRESS_ALLOW CCRC_TESTBOX_PUSH_USER CCRC_TESTBOX_ENV_FORWARD CCRC_TESTBOX_RUN_USER_PREFIX CCRC_TESTBOX_REGISTRY_PROXY CCRC_TESTBOX_REGISTRY_UPSTREAM CCRC_TESTBOX_TMPFS CCRC_TESTBOX_LOG_TAIL CCRC_TESTBOX_SESSION_RUNS CCRC_TESTBOX_SERVICE_USER CCRC_TESTBOX_LISTEN CCRC_TESTBOX_SERVICE_TOKEN_FILE CCRC_TESTBOX_UNIT_MAX CCRC_TESTBOX_PROBE_CONFIG_DIR CCRC_TESTBOX_PROBE_SOCKET CCRC_TESTBOX_PROBES_PER_DAY CCRC_TESTBOX_REGISTRY_KEEP CCRC_CARRY_COPY_WARN_BYTES CCRC_BROWSER_MCP_DEFAULT CCRC_BROWSER_MCP_SERVERS CCRC_WAKE_PRESSURE_GATE CCRC_WAKE_HEADROOM_MIN_GIB CCRC_SWEEP_BATCH CCRC_SWEEP_PRESSURE_WAIT_S CCRC_RESCUE_SOLO_JITTER_S CCRC_LIMIT_WATCHDOG_MIN CCRC_ADMIN_MERGE)
+CCRC_SETTINGS=(CCRC_BACKUP_KEEP CCRC_BACKUP_DATA_KEEP CCRC_VERSIONS_KEEP CCRC_UPDATE_HEALTH_S CCRC_UPDATE_DEADLINE_MS CCRC_RELEASE_BASE_URL CCRC_MODELS_ADVANCE_BUDGET_S CCRC_SESSION_SLICE_MEMORY_MAX CCRC_SESSION_SLICE_SWAP_MAX CCRC_PANE_SCOPE_MEMORY_HIGH CCRC_PANE_SCOPE_MEMORY_MAX CCRC_PANE_SCOPE_SWAP_MAX CCRC_PANE_SCOPE_TASKS_MAX CCRC_TEST_SLICE_MEMORY_MAX CCRC_TEST_SLICE_SWAP_MAX CCRC_TEST_SLICE_CPU_WEIGHT CCRC_TEST_SLICE_CPU_QUOTA CCRC_TEST_SLICE_IO_WEIGHT CCRC_TEST_HEAVY_SLOTS CCRC_TEST_WIDE_FILES CCRC_TEST_PRESSURE_MAX CCRC_GRAPH_STORE CCRC_GRAPH_SOURCE_REF CCRC_GRAPH_REPOS_EXCLUDE CCRC_GRAPH_REFRESH_SECS CCRC_GRAPH_FETCH_SECS CCRC_GRAPH_FULL_REBUILD_SECS CCRC_GRAPH_INCREMENTAL_MAX_FILES CCRC_GRAPH_FULL_FAIL_MAX CCRC_GRAPH_FAIL_BACKOFF_SECS CCRC_GRAPH_BUDGET CCRC_GRAPH_BUILD_TIMEOUT CCRC_GRAPH_SLOT_WAIT_SECS CCRC_GRAPH_BUILD_NICE CCRC_GRAPH_MAX_WORKERS CCRC_GRAPH_MAX_SHRINK_PCT CCRC_GRAPH_KEEP_BUILDS CCRC_GRAPH_BUILD_GRACE_SECS CCRC_GRAPH_MIGRATE_BUDGET CCRC_GRAPH_HOOKSTATE_FRESH_SECS CCRC_GRAPH_GATE_MAX_DIFF_PCT CCRC_GRAPH_GATE_MAX_DENIALS CCRC_GRAPH_CARD_DIFF_LIST_MAX CCRC_GRAPH_PRESSURE_MAX CCRC_KEEPALIVE_MODEL CCRC_KEEPALIVE_PROMPT CCRC_KEEPALIVE_FRESH CCRC_USAGE_SWEEP_DAYS CCRC_TESTBOX_URL CCRC_TESTBOX_TOKEN_FILE CCRC_TESTBOX_GIT_URL_BASE CCRC_TESTBOX_GIT_KEY CCRC_TESTBOX_UNTRACKED_FILE_MAX CCRC_TESTBOX_SNAPSHOT_MAX CCRC_TESTBOX_STATUS_DEADLINE CCRC_TESTBOX_RECONNECT_DEADLINE CCRC_TESTBOX_LOST_RUN CCRC_TESTBOX_QUEUE_LIMIT CCRC_TESTBOX_QUEUE_WAIT CCRC_TESTBOX_BUDGET CCRC_TESTBOX_DENY_GLOBS CCRC_TESTBOX_POLL CCRC_TESTBOX_FALLBACK_INSTALL CCRC_TESTBOX_TIMES CCRC_TESTBOX_RUNS CCRC_TESTBOX_WORKERS CCRC_TESTBOX_RUN_TMPDIR CCRC_TESTBOX_RUN_MEMORY_MAX CCRC_TESTBOX_RUN_SWAP_MAX CCRC_TESTBOX_RUN_CPU_QUOTA CCRC_TESTBOX_ROOT CCRC_TESTBOX_REPOS CCRC_TESTBOX_FETCH_EVERY CCRC_TESTBOX_RETENTION CCRC_TESTBOX_PRISTINE_KEEP CCRC_TESTBOX_PRISTINE_RETRY CCRC_TESTBOX_REPORT_MAX CCRC_TESTBOX_TOOLS_DIR CCRC_TESTBOX_OS_MIRROR CCRC_TESTBOX_EGRESS_ALLOW CCRC_TESTBOX_PUSH_USER CCRC_TESTBOX_ENV_FORWARD CCRC_TESTBOX_RUN_USER_PREFIX CCRC_TESTBOX_REGISTRY_PROXY CCRC_TESTBOX_REGISTRY_UPSTREAM CCRC_TESTBOX_TMPFS CCRC_TESTBOX_LOG_TAIL CCRC_TESTBOX_SESSION_RUNS CCRC_TESTBOX_SERVICE_USER CCRC_TESTBOX_LISTEN CCRC_TESTBOX_SERVICE_TOKEN_FILE CCRC_TESTBOX_UNIT_MAX CCRC_TESTBOX_PROBE_CONFIG_DIR CCRC_TESTBOX_PROBE_SOCKET CCRC_TESTBOX_PROBES_PER_DAY CCRC_TESTBOX_REGISTRY_KEEP CCRC_CARRY_COPY_WARN_BYTES CCRC_BROWSER_MCP_DEFAULT CCRC_BROWSER_MCP_SERVERS CCRC_WAKE_PRESSURE_GATE CCRC_WAKE_HEADROOM_MIN_GIB CCRC_SWEEP_BATCH CCRC_SWEEP_PRESSURE_WAIT_S CCRC_RESCUE_SOLO_JITTER_S CCRC_LIMIT_WATCHDOG_MIN CCRC_ADMIN_MERGE)
 # key:class:family:roles:applies (spec 5.1, D12, D16). class value|origin|is-set (the spec's `presence`, D12)|omit; roles a comma list of CCRC_ROLE
 # words, or none; applies run|update. Mirrored in shared/api.ts's BOX_SETTING_TABLE, held equal by box-settings-table.test.ts.
 # shellcheck disable=SC2054  # covers the whole array (shellcheck 0.11.0 reports one SC2054 per array, at the line of the array's opener, not at its first row, and a directive on a row inside it hides nothing): each element is one table row, and the commas inside a row are its roles, not separators
@@ -24356,6 +24807,7 @@ BOX_SETTINGS_TABLE=(
   CCRC_PANE_SCOPE_MEMORY_HIGH:value:session-slice:fleet,both:run
   CCRC_PANE_SCOPE_MEMORY_MAX:value:session-slice:fleet,both:run
   CCRC_PANE_SCOPE_SWAP_MAX:value:session-slice:fleet,both:run
+  CCRC_PANE_SCOPE_TASKS_MAX:value:session-slice:fleet,both:run
   CCRC_TEST_SLICE_MEMORY_MAX:value:test-runs:fleet,both:run
   CCRC_TEST_SLICE_SWAP_MAX:value:test-runs:fleet,both:run
   CCRC_TEST_SLICE_CPU_WEIGHT:value:test-runs:fleet,both:run
@@ -27423,6 +27875,13 @@ _upd_restore_arm3() {
     # (`_svc_stop`, `_svc_start`); `_svc_start` answers the kickstart's rc,
     # which fails when the bootstrap did.
     _svc_stop "$main"
+    # THE COPY-BACK MAY HAVE PUT A DESKTOP-ERA JOB FILE BESIDE A RECORD THAT SAYS `user` (review 5936 F1): the failed
+    # update's install had rewritten the console's file with the session line and bootstrapped it into `user/<uid>`,
+    # and the backup's file has no such line, so the next desktop login would load it into `gui/<uid>`. The one writer
+    # takes the record away when no job file that runs in `user/<uid>` is left (it keeps it for a file that carries the
+    # line), after the bootout above, which needed the record to find the job, and before the start below, which
+    # `_svc_bootstrap` then refuses beside that file (rc `_SVC_REFUSED`, said below).
+    _svc_record_domain none || :
     _svc_start "$main" || rrc=$?
   else
     # The bus contingency `_inst_enable` and `_upd_sweep` carry, for their
@@ -27434,7 +27893,11 @@ _upd_restore_arm3() {
       || echo "update: arm 3: systemctl --user daemon-reload failed — systemd may still hold the new unit definitions"
     _svc_restart "$main" || rrc=$?
   fi
-  if [ "$rrc" -ne 0 ]; then
+  if [ "$rrc" -eq "$_SVC_REFUSED" ]; then
+    # The refusal's reason is the whole story: no job is loaded, so a kickstart hint would name nothing to restart.
+    echo "update: arm 3: $main was not restarted (rc $rrc): $_SVC_REFUSED_WHY"
+    note=" (restart of $main refused)"
+  elif [ "$rrc" -ne 0 ]; then
     echo "update: arm 3: restarting $main failed (rc $rrc) — the copied-back files are in place, but $main may still run the new build: $(_svc_restart_hint "$main")"
     note=" (restart of $main failed)"
   fi
@@ -27646,7 +28109,7 @@ _ver_flip_back() {   # <name> <role> <prefix>
     VER_WHY="its own spine exited $src without writing its completed-install record"
     return 2
   fi
-  [ "$src" -eq 0 ] || echo "$say: flip: $name's spine completed (its record is written) but its trailing doctor exited $src — the FAIL lines above are the box's health; the gate decides"
+  [ "$src" -eq 0 ] || echo "$say: flip: $name's spine completed (its record is written) but its trailing doctor failed (the install exited $src) — the FAIL lines above are the box's health; the gate decides"
   echo "$say: flip: \$HOME/ccrc -> \$HOME/ccrc-versions/$name; its stamp and install record restored; its own spine re-placed the executables, hooks and units (no release download)"
   return 0
 }
@@ -29227,12 +29690,13 @@ _set_du() {
   [[ "$out" =~ ^[0-9]{1,15}$ ]] || return 1
   printf '%s' "$out"
 }
-# `_set_df` — `<available bytes> <size bytes>` of the filesystem holding $HOME, from `df -Pk`; rc 1 when it could not say, or when a
+# `_set_df [path]` — `<available bytes> <size bytes>` of the filesystem holding the path (default $HOME; the kit store library passes
+# its store), from `df -Pk`; rc 1 when it could not say, or when a
 # figure would pass a safe integer (a 1 KiB block count of 13 digits or more: 12 digits times 1024 stays under 2^53 - 1).
 _set_df() {
   local out line re='^[^[:space:]]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+[[:space:]]+([0-9]+)[[:space:]]+[0-9]+%[[:space:]]'
-  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "$HOME" 2>/dev/null)" || return 1
-  else out="$(_plat_timeout 10 df -Pk -- "$HOME" 2>/dev/null)" || return 1; fi
+  if command -v nice >/dev/null 2>&1; then out="$(_plat_timeout 10 nice -n 19 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1
+  else out="$(_plat_timeout 10 df -Pk -- "${1:-$HOME}" 2>/dev/null)" || return 1; fi
   line="${out##*$'\n'}"
   [[ "$line" =~ $re ]] || return 1
   [ "${#BASH_REMATCH[1]}" -le 12 ] && [ "${#BASH_REMATCH[2]}" -le 12 ] || return 1
@@ -29268,6 +29732,7 @@ _set_says() {
     session-slice)
       case "$1" in
         CCRC_SESSION_SLICE_MEMORY_MAX|CCRC_PANE_SCOPE_MEMORY_HIGH|CCRC_PANE_SCOPE_MEMORY_MAX) _slice_limit_says MemoryMax ;;
+        CCRC_PANE_SCOPE_TASKS_MAX) _pane_tasks_says ;;
         *) _slice_limit_says MemorySwapMax ;;
       esac ;;
     test-runs) printf '%s\n' "$(_tshape_says "$1")" ;;
@@ -29299,6 +29764,7 @@ _set_check() {
     session-slice)
       case "$k" in
         CCRC_SESSION_SLICE_MEMORY_MAX|CCRC_PANE_SCOPE_MEMORY_HIGH|CCRC_PANE_SCOPE_MEMORY_MAX) _slice_limit_ok MemoryMax "$v" ;;
+        CCRC_PANE_SCOPE_TASKS_MAX) _pane_tasks_ok "$v" ;;
         *) _slice_limit_ok MemorySwapMax "$v" ;;
       esac ;;
     test-runs) _tshape "$k" "$v" ;;
@@ -29436,6 +29902,7 @@ _set_reads() {
   _ccrc_knob CCRC_PANE_SCOPE_MEMORY_HIGH 8G file; _set_got CCRC_PANE_SCOPE_MEMORY_HIGH $?
   _ccrc_knob CCRC_PANE_SCOPE_MEMORY_MAX 12G file; _set_got CCRC_PANE_SCOPE_MEMORY_MAX $?
   _ccrc_knob CCRC_PANE_SCOPE_SWAP_MAX 2G file; _set_got CCRC_PANE_SCOPE_SWAP_MAX $?
+  _ccrc_knob CCRC_PANE_SCOPE_TASKS_MAX 1024 file; _set_got CCRC_PANE_SCOPE_TASKS_MAX $?
   _set_lines < <(_test_knobs)
   _ccrc_knob CCRC_TEST_PRESSURE_MAX 0 file; _set_got CCRC_TEST_PRESSURE_MAX $?
   _set_lines < <(_graph_knobs file)
@@ -29456,7 +29923,186 @@ _set_reads() {
   _ccrc_knob CCRC_ADMIN_MERGE auto file; _set_got CCRC_ADMIN_MERGE $?
 }
 
+# ── ccrc settings set — the one writer of a ccrc setting's line in ccrc.env (settings plan S5, D-9651, D-9652) ──
+# `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]` writes `<KEY>=<VALUE>` into ~/.ccrc/ccrc.env, and
+# `ccrc settings set <KEY> --unset [--expect <old>] [--from console]` removes the key's line, so the layer below it (sized.env,
+# or the built-in default) answers again. THE CLOSED LIST is `_settings_settable`: BOX_SETTINGS_TABLE's `value` rows less family
+# `testbox`, read from the table, never a second list (an `origin`, `is-set` or `omit` row, and every test box key, D-9654, is
+# refused by name, `not-settable`). A value is judged by the check the table already names (`_set_check`) and refused in
+# `_set_says`'s words, never echoing the value (`bad-value`); an empty value is a usage refusal (`--unset` is that act). A value
+# that passes its check is also held to the view's own envelope (`_set_fits`): one the box's view could not record it would
+# never read back, and the envelope keeps the line one line (no blank, quote, backslash or control byte reaches the file).
+# THE GUARDS run first. The plain form is `_ccrc_operator_only`'s; `--from console` (the console's `settings-write` agent op,
+# settings plan S6) keeps both session refusals (`_ccrc_session_refuse`), skips only the terminal test, and is refused without
+# `--expect` (D-9652). `--from` takes `console` alone, and only after `set`: the bare form's `--from timer` is cmd_settings' own.
+# SPEED BUMPS, NOT WALLS, as every operator-only check (`_ccrc_operator_only`'s header). A dispatched child is also refused
+# `settings set` and `settings apply` by its deny file and the session hook's deny mode. A top-level session runs with
+# permissions bypassed, so the classifier's row never fires for it and the hook's verb row is a child's: it is held by these
+# checks and by convention (review 6418 F3; CLAUDE.md's bullet).
+# THE WRITE is one act under ~/.ccrc/update.lock (`_ver_lock_try`, held to the end: `busy` when another run holds it): the
+# key is measured in ccrc.env alone first (`_settings_measured`: a ccrc.env that cannot be read, or a line naming the key that
+# the reader does not take, refuses `unmeasured`, while a line of sized.env below it, which the write never touches, refuses
+# nothing; a symlink refuses too, since a rename would replace the link), then `--expect`, when given, is compared with the
+# value the FILE LAYER gives the key now: the box's own view read with KNOB_FILE_ONLY=1 (`_settings_file_json`), so ccrc.env,
+# else sized.env, else the built-in default, never the process environment, since the write rewrites the file (D-9962, the
+# coordinator's call 6623); anything else refuses `moved`, and a layer that shows the key `refused` or `unmeasured` answers
+# `unmeasured`, writing nothing (D-9651: a compare-and-set, the value Check read). A refused value stays uncomparable, since
+# comparing its raw text would put that text on the wire and it may be a secret pasted into a non-secret key: the plain form,
+# on a terminal, repairs it (the coordinator's call 6658). Then one awk pass in bytes replaces the first `<KEY>=` line in place
+# (after leading blanks, as the reader reads it) and drops any later one, so one line answers, every other line copied as
+# read, a comment always kept; with no such line it appends one. `--unset` drops every `<KEY>=` line. A line it would replace
+# or drop that ends in a backslash, with a line after it, refuses `unmeasured`: systemd carries it on into that next line,
+# which the rewrite would bring to life as a line of its own (review 6428 F1). The temp file (`_tmp_guard`) is READ BACK by
+# the same measure before the rename: a line above that carries on across lines (a backslash at its end, an open quote) would
+# swallow an appended line, so a key that does not read as the value written (or, unset, as no line) refuses `unmeasured` and
+# the file is left as it was (review 6418 F1). A byte-equal result writes nothing (`unchanged`; a rewrite that only
+# normalises the file, a final newline or a quoted value made plain, answers `written`: the coordinator's call 6659). A file
+# with no write bit for its owner refuses `unmeasured`, since a rename would replace it all the same (review 6428 F5); else
+# the mode is kept (0600 for a new file) and the temp file renamed over it. `--unset` answers that the layer below answers
+# again, or, when that layer cannot be measured for the key, that the view will read it unmeasured (review 6428 F4).
+# THE ANSWER, for the op that drops stderr: one line on stdout, `<word>: <sentence>`. rc 0 with `written`, `removed` or
+# `unchanged`; rc 1 with `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy`. A guard's or a usage refusal is a
+# sentence on stderr alone (rc 1 or 2), so the op reads an empty stdout as refused before the verb looked at anything.
+_settings_settable() {   # <KEY> -> rc 0 iff `settings set` writes it (sets SET_CLASS, SET_FAMILY, SET_APPLIES)
+  _set_spec "${1:-}" && [ "$SET_CLASS" = value ] && [ "$SET_FAMILY" != testbox ]
+}
+_settings_answer() {   # <word> <sentence>: the one stdout line, then the verb's end: exit 0 for an outcome, 1 for a refusal
+  printf '%s: %s\n' "$1" "$(_set_text "$2")"
+  case "$1" in written|removed|unchanged) exit 0 ;; esac
+  exit 1
+}
+_settings_usage() { echo "$PROG: settings set: $1. Usage: $NAME_CCRC settings set <KEY> <VALUE> [--expect <old>] [--from console], or $NAME_CCRC settings set <KEY> --unset [--expect <old>] [--from console]" >&2; exit 2; }
+# `_settings_file_json` — the box's own view (`ccrc settings --json`, the bare form) read from the FILE LAYER alone: KNOB_FILE_ONLY=1
+# in a subshell, so every key reads ccrc.env, else sized.env, else its default, never the process environment (D-8390's reader, as
+# the detached update's child reads). `--expect` is compared with it, and S6's Check reads the same layer (D-9962, call 6623).
+_settings_file_json() { ( KNOB_FILE_ONLY=1; cmd_settings --json ); }
+# `_settings_measured <file> <KEY>` — rc 0 unless the one reader (`_ccrc_knob`, file mode) refuses the key in <file> itself; a
+# refusal that names the layer below it, sized.env, is not <file>'s (review 6418 F4: the write touches ccrc.env alone). KNOB and
+# KNOB_FROM are the reader's answer; after a refusal of the layer below they are empty, as when no line of <file> names the key.
+_settings_measured() { BOX_ENV_FILE="$1" _ccrc_knob "$2" '' file || { [ -n "$KNOB_REFUSER" ] && [ "$KNOB_REFUSER" != "$1" ]; }; }
+# `_settings_now <KEY>` — the value the file layer shows for the key now (SETTINGS_NOW); rc 1 when the view did not answer, or
+# shows the key refused or unmeasured (no value to compare).
+_settings_now() {
+  local doc re
+  SETTINGS_NOW=""
+  doc="$(_settings_file_json 2>/dev/null)" || return 1
+  re="\\{\"key\":\"$1\",\"state\":\"ok\",\"value\":\"([^\"\\\\]*)\""
+  [[ "$doc" =~ $re ]] || return 1
+  SETTINGS_NOW="${BASH_REMATCH[1]}"
+}
+_settings_set() {
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 arc=0 what word below=""
+  _ccrc_ask_names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --unset) unset=1 ;;
+      --expect) [ $# -ge 2 ] || _settings_usage "--expect needs the value the box's view shows now"; expect="$2"; have_expect=1; shift ;;
+      --from) [ "${2:-}" = console ] || _settings_usage "--from takes console alone here"; console=1; shift ;;
+      -*) _settings_usage "unknown flag $(_set_text "$1" 40)" ;;
+      *)
+        if [ "$have_key" = 0 ]; then key="$1"; have_key=1
+        elif [ "$have_val" = 0 ]; then val="$1"; have_val=1
+        else _settings_usage "one key and one value"; fi ;;
+    esac
+    shift
+  done
+  [ "$have_key" = 1 ] || _settings_usage "no key"
+  [ "$have_val" = 1 ] || [ "$unset" = 1 ] || _settings_usage "give a value, or --unset"
+  [ "$have_val" = 0 ] || [ "$unset" = 0 ] || _settings_usage "a value and --unset together"
+  [ "$have_val" = 0 ] || [ -n "$val" ] || _settings_usage "an empty value; to return the key to the layer below, use --unset"
+  # The guards, before anything is read.
+  if [ "$console" = 1 ]; then
+    [ "$have_expect" = 1 ] || _ccrc_die "'$NAME_CCRC settings set --from console' needs --expect <the value the box's view shows now> (D-9652): the console writes only over the value it read. Nothing was changed."
+    _ccrc_session_refuse "settings set"
+  else
+    _ccrc_operator_only "settings set"
+  fi
+  # The closed list.
+  if ! _settings_settable "$key"; then
+    if ! _set_spec "$key"; then _settings_answer not-settable "$(_set_text "$key" 64) is not one of ccrc's settings; nothing was written"
+    elif [ "$SET_FAMILY" = testbox ]; then _settings_answer not-settable "$key is a test box setting, which its own card sets, never this verb; nothing was written"
+    else _settings_answer not-settable "$key is an $SET_CLASS setting, and this verb writes the value settings only; edit ccrc.env by hand for it; nothing was written"; fi
+  fi
+  # The value, by the table's own check.
+  if [ "$unset" = 0 ]; then
+    _set_libs
+    _set_check "$key" "$val"
+    case $? in
+      0) ;;
+      1) _settings_answer bad-value "$key: $(_set_says "$key"); nothing was written" ;;
+      *) _settings_answer unmeasured "$key: ${SET_CHECK_WHY:-its check could not run}; nothing was written" ;;
+    esac
+    _set_fits "$key" value "$val" \
+      || _settings_answer bad-value "$key: the value passes its check but is wider than the box's settings view records (at most 32 digits and one unit, or one of its words), so the console could not read it back; nothing was written"
+  fi
+  # The write, under the lock.
+  _ver_lock_try || lrc=$?
+  case "$lrc" in
+    0) _exit_add '_upd_unlock' ;;
+    1) _settings_answer busy "another ccrc run holds ~/.ccrc/update.lock; wait for it to finish, then re-run; nothing was written" ;;
+    *) _settings_answer unmeasured "the update lock ~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
+  esac
+  [ ! -L "$f" ] || _settings_answer unmeasured "the settings file $shown is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
+  _settings_measured "$f" "$key" || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
+  if [ "$have_expect" = 1 ]; then
+    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings files give it no value now (refused or unmeasured), so --expect cannot be compared (a refused value is repaired by the plain form, on a terminal); nothing was written"
+    [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings files no longer give the value --expect names; nothing was written"
+  fi
+  if [ ! -e "$f" ]; then
+    [ "$unset" = 0 ] || _settings_answer unchanged "$key: $shown does not exist, so no line names it"
+  fi
+  { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "the folder ~/.ccrc could not be made; nothing was written"
+  tmp="$f.tmp.$$"
+  _tmp_guard "$tmp"
+  what='set'; word=written; [ "$unset" = 0 ] || { what='unset'; word=removed; }
+  # The awk exits 3 when a line it replaces or drops ends in a backslash and a line follows it (review 6428 F1): systemd carries
+  # that line on into the next, so the next is no line of its own now, and the rewrite would bring it to life.
+  { ( umask 077
+           if [ -e "$f" ]; then
+             LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
+               c { j = 1 }
+               { t = $0; sub(/^[ \t\r]+/, "", t); c = 0 }
+               index(t, k "=") == 1 { c = t ~ /\\\r*$/; if (m == "set" && !d) { print k "=" v; d = 1 }; next }
+               { print }
+               END { if (m == "set" && !d) print k "=" v; exit (j ? 3 : 0) }' "$f"
+           else
+             printf '%s=%s\n' "$key" "$val"
+           fi > "$tmp" ); } 2>/dev/null || arc=$?
+  [ "$arc" = 0 ] || rm -f -- "$tmp" 2>/dev/null
+  [ "$arc" != 3 ] || _settings_answer unmeasured "a line naming $key in $shown ends in a backslash, which carries it on into the line below, so the rewrite would bring that line to life as a line of its own; fix the line by hand; nothing was written"
+  [ "$arc" = 0 ] || _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
+  # The read-back (review 6418 F1): the key must read from the temp file as the value written, or, unset, as no line.
+  if ! _settings_measured "$tmp" "$key" || { [ "$unset" = 0 ] && [ "$KNOB_FROM:$KNOB" != "file:$val" ]; } \
+     || { [ "$unset" = 1 ] && { [ "$KNOB_FROM" = file ] || [ "$KNOB_FROM" = empty ]; }; }; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "$key would not read back from the rewritten $shown as $word (a line before it may carry on across lines: a backslash at its end, or an open quote); fix that line by hand; nothing was written"
+  fi
+  # Unset, a refusal of the layer below (sized.env) is what the view will answer for the key (review 6428 F4).
+  [ "$unset" = 0 ] || [ -z "$KNOB_REFUSER" ] || below="$KNOB_WHY"
+  if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unchanged "$key: $shown already says so"
+  fi
+  mode=600
+  if [ -e "$f" ]; then mode="$(_plat_mode "$f" 2>/dev/null)" || mode=600; [[ "$mode" =~ ^[0-7]{1,4}$ ]] || mode=600; fi
+  [ $((8#$mode & 8#200)) != 0 ] || { rm -f -- "$tmp" 2>/dev/null; _settings_answer unmeasured "the settings file $shown is read-only (no write bit for its owner), and a rename would replace it all the same; make it writable first if the change is meant; nothing was written"; }
+  if ! { chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; } 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "the settings file $shown could not be replaced; the last good file is unchanged"
+  fi
+  local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
+  if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in $shown ($when)"
+  elif [ -n "$below" ]; then _settings_answer "$word" "$key from $shown, but the layer below it cannot answer ($below), so the box's view will read the key unmeasured until that is fixed ($when)"
+  else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
+}
+
 cmd_settings() {
+  # The sub-words (settings plan S5), before the bare form's flag loop, each in a function of its own: the body below is the bare
+  # form's alone (box-settings-read.test.ts reads its words). `export` and `apply` come with settings plan S6.
+  case "${1:-}" in
+    set) shift; _settings_set "$@"; return ;;
+    export|apply) _ccrc_ask_names; _ccrc_die "'$NAME_CCRC settings $1' is not in this build of ccrc yet. Nothing was changed." ;;
+  esac
   local json=0 write=0 k rc val st from why now sj="" tx="" sep="" dl_plain dl_min dl_max o fw cls ap slot
   local s_ok=ok s_refused=refused s_unmeasured=unmeasured f_env=environment f_file=file f_sized=sized f_empty=empty f_default=default
   local r_timer=timer r_shell=shell reader
@@ -30717,7 +31363,7 @@ cmd_uninstall() {
     # READ FROM THE ONE LIST: `_uninst_purge` left UNINST_PURGE_KEPT naming each
     # kept name still under ~/.ccrc, so this line can claim nothing it did not
     # measure — the old one said memory was PRESERVED on a box that had none.
-    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved; ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
+    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved (any session scratch under ~/.cache/ccrc/tmp is gone); ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
     [ "$purge_memory" -eq 1 ] && done_say+=" --purge-memory"
     [ "$purge_history" -eq 1 ] && done_say+=" --purge-history"
     done_say+=")"
@@ -30948,6 +31594,12 @@ _uninst_units() {
       rm -f -- "$dir/$(_svc_label "$u").plist" \
         || _ccrc_die "removing the job files under $dir failed"
     done
+    # THE DOMAIN RECORD GOES WITH THE JOBS IT DESCRIBES (D-9639, review 5903 A3), through its one writer. A session's
+    # job file and the DuckDNS job's outlive this step (above), and while one stands the writer keeps the record, which
+    # still says where that job runs; only on a box with no ccrc job file left does a later install, at the desktop or
+    # over ssh, decide its domain afresh (review 5922 A-a).
+    _svc_record_domain none \
+      || echo "uninstall: units: ~/.ccrc/launchd-domain could not be removed, so a later install starts its jobs in user/$UID until it is"
     echo "uninstall: units: stopped, disabled and removed (no drop-ins or slice on macOS — launchd has neither)"
     return 0
   fi
@@ -31838,11 +32490,27 @@ _uninst_purge_history_store() {
   rm -f -- "$link" || _ccrc_die "removing the link $link failed"
 }
 
+# The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
+# outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it, on its own file system only, then an empty
+# `~/.cache/ccrc` (review 5958 F11). A function of its own because `_uninst_purge`'s one rmdir is the kept set's guard.
+_uninst_purge_session_tmp() {
+  local d="$HOME/.cache/ccrc/tmp" one=--one-file-system
+  [ "$CCD_OS" = darwin ] && one=-x
+  if [ -e "$d" ] || [ -L "$d" ]; then rm -rf "$one" -- "$d" || _ccrc_die "purging $d failed"; fi
+  rmdir -- "$HOME/.cache/ccrc" 2>/dev/null || :
+}
+
 _uninst_purge() {
   local purge_memory="${1:-0}" purge_history="${2:-0}" had_memory=0
   local -a kept=() left=() stray=()
   [ "$purge_memory" -eq 1 ] || kept+=(memory)
   [ "$purge_history" -eq 1 ] || kept+=(history 'history-*')
+  # The launchd domain record has ONE remover, `_svc_record_domain none` (review 5936 F10): ask it, so the purge decides
+  # nothing about the record itself. It keeps the record while a ccrc job file that runs in user/<uid> stands (an
+  # uninstall leaves a session's job to ccd), where it still says where that job runs (D-9639, review 5922 F4), and the
+  # sweep below keeps whatever is still there.
+  _svc_record_domain none || :
+  [ -e "$HOME/.ccrc/launchd-domain" ] && kept+=(launchd-domain)
   [ -e "$HOME/.ccrc/memory" ] && had_memory=1
   UNINST_PURGE_KEPT=()
   [ "$purge_history" -eq 1 ] && _uninst_purge_history_store
@@ -31875,6 +32543,7 @@ _uninst_purge() {
   fi
   UNINST_PURGE_KEPT=(${left[@]+"${left[@]}"})
   rm -rf -- "$BOX_BACKUP_ROOT" || _ccrc_die "purging $BOX_BACKUP_ROOT failed"
+  _uninst_purge_session_tmp
   # THE CLOSE CHAIN READS THE LIST: it names each kept name present, and says
   # "inspect it by hand" only for a name outside the list.
   if [ ! -d "$HOME/.ccrc" ]; then
@@ -31892,6 +32561,7 @@ _uninst_purge() {
       case "$n" in
         memory) said+="; ~/.ccrc/memory (every project's durable memory — the sole live copy since 'ccrc memory --apply') was PRESERVED. Pass --purge-memory too to remove it as well" ;;
         history) said+="; $(_uninst_history_kept_line)" ;;
+        launchd-domain) said+="; kept: ~/.ccrc/launchd-domain, since a ccrc job file still stands in ~/Library/LaunchAgents and the record says where it runs (user/$UID); it goes with the last of them" ;;
         *) said+="; kept: ~/.ccrc/$n (beside the history store; --purge --purge-history removes it)" ;;
       esac
     done
@@ -32032,7 +32702,8 @@ console.log("restamped");
 # ── _test_knobs — `ccrc test`'s settings (D-7298) ───────────
 # The test slice's five limits and the admission queue's three numbers, read through `_ccrc_knob` like every other
 # setting. The five limits, the slot count and the wide line hold for the WHOLE BOX (one slice, one queue), so they are
-# read in `file` mode, ~/.ccrc/ccrc.env else the default: a caller's environment that set them would change the slice
+# read in `file` mode, ~/.ccrc/ccrc.env, else ~/.ccrc/sized.env for the sized keys, else the default; a session's
+# environment is ignored: a caller's environment that set them would change the slice
 # for every run on the box, count its own slots, or read its own wide runs as light. The pressure bound is the caller's own: the environment, else
 # ~/.ccrc/ccrc.env, else the default. One line per setting, `KEY<US>default<US>value
 # <US>from` with US the unit separator (octal 037, never in a setting; the value empty and `from` the reader's sentence when it cannot be read), for ccd/ccrc-test; `_tshape` below owns

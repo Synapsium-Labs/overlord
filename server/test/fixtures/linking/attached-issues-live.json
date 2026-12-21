@@ -1,0 +1,53 @@
+{
+  "name": "attached-issues-live",
+  "source": "D-8808 (Task 8.3). Built from the ONE live capture of the attached-issues read (#3123), taken through the capture door and scrubbed by the server before it was stored: every call of every slot, in the order it was asked. Nothing here was asked of Linear again, and the capture itself is not in this repository.",
+  "mapping": "The scrub's stand-ins are not Linear-shaped, so the read's shaper would refuse them; each is mapped one to one to a fixture value of Linear's grammar: team key TEAM-<L> is TEAM<L> (TEAM-M is TEAMM), identifier TEAM-<L>-<n> is TEAM<L>-<n>, and issue-<n> is the fixture UUID 00000000-0006-4000-8000-0000000000<40 + n> (kind word 6, an issue, in the UUID vocabulary of fixtures/linear/README.md; serials from 41, so none meets the constructed fixture's). Workspaces keep their stand-ins (workspace-1, workspace-2): a test seeds its own slot for each. The URLs are this repository's own pull requests, kept by the scrub because the repository is measured public.",
+  "kept": "Each success's status is 200, the status of every success callLinear reads; the capture keeps a status on failures only, and it had none. Its body is the data member Linear answered, which is all the capture keeps of a success. Every call succeeded, so no failure shape is here: the reader's failure cases stay on the constructed fixture (fixtures/linear/read-attachments-for-url-constructed.json).",
+  "document": "query AttachmentsForUrl($url: String!) { attachmentsForURL(url: $url) { nodes { issue { id identifier team { key } } } } }",
+  "urls": [
+    "https://github.com/Synapsium-Labs/overlord/pull/4821",
+    "https://github.com/Synapsium-Labs/overlord/pull/4807",
+    "https://github.com/Synapsium-Labs/overlord/pull/4816",
+    "https://github.com/Synapsium-Labs/overlord/pull/4812",
+    "https://github.com/Synapsium-Labs/overlord/pull/4805",
+    "https://github.com/Synapsium-Labs/overlord/pull/4806",
+    "https://github.com/Synapsium-Labs/overlord/pull/4804",
+    "https://github.com/Synapsium-Labs/overlord/pull/4799",
+    "https://github.com/Synapsium-Labs/overlord/pull/4798",
+    "https://github.com/Synapsium-Labs/overlord/pull/4792"
+  ],
+  "slots": [
+    {
+      "workspace": "workspace-1",
+      "teamKeys": ["TEAMA","TEAMB","TEAMC","TEAMD","TEAME","TEAMF","TEAMG","TEAMH","TEAMI","TEAMJ","TEAMK"],
+      "answers": [
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4821","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4807","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4816","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4812","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4805","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4806","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4804","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4799","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4798","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4792","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[]}}}}
+      ]
+    },
+    {
+      "workspace": "workspace-2",
+      "teamKeys": ["TEAML","TEAMM","TEAMJ","TEAMN","TEAMO","TEAMP"],
+      "answers": [
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4821","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000041","identifier":"TEAMM-1","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4807","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000042","identifier":"TEAMM-2","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4816","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000043","identifier":"TEAMM-3","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4812","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000044","identifier":"TEAMM-4","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4805","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000045","identifier":"TEAMM-5","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4806","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000046","identifier":"TEAMM-6","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4804","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000047","identifier":"TEAMM-7","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4799","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000048","identifier":"TEAMM-8","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4798","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000049","identifier":"TEAMM-9","team":{"key":"TEAMM"}}}]}}}},
+        {"url":"https://github.com/Synapsium-Labs/overlord/pull/4792","status":200,"body":{"data":{"attachmentsForURL":{"nodes":[{"issue":{"id":"00000000-0006-4000-8000-000000000050","identifier":"TEAMM-10","team":{"key":"TEAMM"}}}]}}}}
+      ]
+    }
+  ]
+}

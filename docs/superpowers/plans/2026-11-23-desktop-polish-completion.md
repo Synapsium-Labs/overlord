@@ -64,6 +64,8 @@
 
 **Files and interface:** Start from `docs/superpowers/programs/desktop-polish/paste-reliability.md`; extend the existing isolated runner through its supported wiring. Preserve the existing build-trust recipe and records.
 
+Evidence recorded 2026-12-15: #3415 merged at `812b6c4e` and was first carried by prerelease v0.0.1486, and the Work ticket `paste-delivery` reads done. A trusted delivery receipt from an installed console is still unmeasured, so the steps below stay open and the merge and release are not counted as that receipt.
+
 - [ ] (Started 2026-11-25: wiring MERGED as `09c8f5d502`, #3347; run 3775, wave 178, dispatched with a design gate first.) Obtain exact wiring merge evidence and claim clearance before implementing an isolated paste recipe; send any shared-contract change to its owner first. Use synthetic text, a stand-in upstream, one capture at a time, a fixed deadline and cleanup on all paths. No live key, paid model call or new egress.
 - [ ] Verify the oracle using a short control and multiline cases. Record the composer body, HTTP result, editor observation, and the complete received prompt body and count. A mock network success or first-line echo is not a receipt.
 - [ ] If a current failure is reproduced, pin it red, repair the first failing boundary and rerun the same cases. Record cases, version, limits and any unmeasured states even if the fault is not reproduced; do not invent a diagnosis or credit chip tests as delivery.
@@ -197,15 +199,15 @@
 
 **Prerequisite:** Runs & claims (#4318) merged at its independently reviewed head. Keep this apart from the two earlier carry tickets and the in-wave partial-page announcement and comparator proof.
 
-- [ ] Keep focus on a useful surviving control when a shrinking reread removes the focused Show more button without adding rows; prove that focus does not fall to the page.
-- [ ] Verify and address the existing reread path that temporarily drops drawn Finished rows above the first page and refills them without a press or announcement. Also correct the stale comment naming the stuck band as a programme-page caller. No new read or operator action.
+- [x] Keep focus on a useful surviving control when a shrinking reread removes the focused Show more button without adding rows; prove that focus does not fall to the page. Done in #4823 (wave 244): focus moves to Try again, else the last drawn row's link, else the fold toggle, and only when it was on Show more. DOM and keyboard focus only; no screen-reader speech or signed-in use was measured.
+- [x] Verify and address the existing reread path that temporarily drops drawn Finished rows above the first page and refills them without a press or announcement. Also correct the stale comment naming the stuck band as a programme-page caller. No new read or operator action. Done in #4823: a reread now carries exposed runs until a page returns them or a page answers the end, and the comment is corrected. MERGED 2026-12-14 at 18:56Z from the reviewed head `463d08d7` as `f12c6781`, after six review rounds, with the known limits in its PR body. Two of them stay open as follow-ups: a failed first-page reread still drops the drawn rows, as on the base (review 5978, F8), and the carry into a second reread has no failing case (review 5978, F1). Ticket `runs-claims-reread-follow-ups` holds both.
 
 ### Task 6f: Verify and fix the Finished press-ordering edge (`runs-claims-show-more-ordering-carry`)
 
 **Reported on #4318:** A Show more press after a page answer draws but before its effects settle can add Finished rows without announcing them. This is separate from task 6e and from the partial press whose next page fails. Call 3593 keeps ordering changes out of the focused patch; the report is not a landing acceptance.
 
 - [x] Compare the reported schedule with the prior tip. Review 5075 reproduced silent rows at both `92c2c51e58` and `3be1bad39a`: a forced jsdom schedule and scripted keyboard events in real Chrome near a page answer. The measured successful-page edge predates this patch. The closed supplement (5079) upheld it as an advisory and refuted one proposed failed-answer trim mechanism by source reading only. Human timing and key repeat, other browsers, and the failed-answer variant remain unmeasured. The focused patch passed review; this follow-up stays open.
-- [ ] Pin the ordering with a controlled red-first test and match the press to the rows it adds. Check both success and failure around the page answer; keep the scripted and ordinary-input evidence separate. Preserve the stable polite region, loaded and deferred success, partial failure, cancellation and retry behavior. No new read or layout change.
+- [x] Pin the ordering with a controlled red-first test and match the press to the rows it adds. Check both success and failure around the page answer; keep the scripted and ordinary-input evidence separate. Preserve the stable polite region, loaded and deferred success, partial failure, cancellation and retry behavior. No new read or layout change. Done in #4816 (wave 243, run 5869): MERGED from the reviewed head `b27b0557` as `2a5cda56`, first carried by prerelease v0.0.1781. Review 5875 accepted that head (call 5324). Two corrections to the handoff's evidence: the third intermediate red had a timing flaw in the test, corrected at the tip, and the reviewer reproduced that red at the tip against the base's product code; only the partial-failure case pins the guard mutation. Human timing, screen-reader speech, installation and signed-in use are unmeasured.
 
 ### Task 6g: Add the separate programme Mail panel (`programme-screen-mail-panel`)
 
@@ -216,7 +218,7 @@
 - [x] Independently recheck revision 2. A metadata-only projection addresses content disclosure on paper, but the role stamp does not prove which producer wrote the row. The proposed gate structure is sound on source review only; the precise unusable-secret and unmatched-cookie cases, runtime validation and early cache-header proof remain due.
 - [x] Receive the provenance addendum. The frozen revision 3 checksum matched. The worker found no write-time binding for the planned run notices on the measured base and recommends against a panel for the few other notices with retained links. The addendum carries the auth table corrections and runtime validation plan; neither is implemented or runtime-proved.
 - [x] Independently verify the provenance inventory. Source review at the pinned base confirmed no exact write-time binding for the planned run notices. A runless timer pack need not belong to one programme; the current close-warning row links through delivery ID and does not reverify its claimant in the send transaction. Call 3626 parks the read without reducing scope. Run 5081 remains open at planning. The worker reported releasing the plan claim and cancelling its renewal timer; the coordinator verified no live or recently lapsed claims remain for the run or worker.
-- [ ] Land a separately planned and reviewed forward-only writer prerequisite with useful notice coverage. Start the design review with a narrow producer slice; require a verified run binding to drive the mail and provenance in one transaction. No historic backfill or retroactive binding on dedupe. Preserve producer guards and test rollback. A writer pilot alone does not reopen the reader.
+- [ ] Land a separately planned and reviewed forward-only writer prerequisite with useful notice coverage. This is now Task 6n (`admission-wake-provenance-writer`), whose design was approved for build on 2026-12-14 (item 1215); this step is met when Task 6n lands. Start the design review with a narrow producer slice; require a verified run binding to drive the mail and provenance in one transaction. No historic backfill or retroactive binding on dedupe. Preserve producer guards and test rollback. A writer pilot alone does not reopen the reader. The admission wake pilot (Task 6n) landed on 2026-12-15 and binds one notice class only, so this step stays open. The operator answered item 1260 on 2026-12-15: a second writer slice for the remaining run notices, with its own design, review and approval, then the read-plan rewrite. After the first draft's independent review, call 5797 split that slice in two: the [run notice provenance design](../specs/2026-12-15-run-notice-provenance-design.md) binds the notices that already send from a transaction with an observation row, and a further design covers the rest. This step is met when both have landed.
 - [ ] Rewrite and independently recheck the read plan against the landed writer. Exclude absent or conflicting provenance, resolve both run and mail request links, and exclude disagreeing request IDs before the cap. Require armed sign-in and an authenticated console session; the box token cannot substitute or widen the answer. Distinguish an empty session token from a nonempty unmatched token, verify numeric domains at runtime and keep the early no-store proof. No coordination or mail mutation; session activity refresh is separate. Subjects, previews, bodies, participant names, artifacts and ordinary mail remain open; a limited notices view does not meet them.
 - [ ] Recheck current and recently lapsed claims before build. Pin the access policy and route census with neutral fixtures: auth off, signed out, box token only, programme isolation, and protected content absent from the serialized response, not merely the UI. Prove the newest-40 cap, delivery state, fold, empty and unreadable states, keyboard use and phone layout. Record exact-head review and merge separately from signed-in acceptance.
 
@@ -311,6 +313,99 @@ Wave 232 (run 4950) built and proved its work locally and never committed: its w
 - [ ] The run page's Work state section is unchanged; Mail, Helpers and Tasks keep their placement.
 - [ ] Mutation proof: removing the strips' removal, a section's mount, the handle's count, or the desk button's count turns a named case red.
 - [ ] One draft PR from the workspace branch, reviewed, then landed; verify on a phone and a desk in both skins after rollout.
+
+### Task 6l: Session open after paging, the server leftovers (`chat-history-server-leftovers`)
+
+**Ticket from review 3672 of the paging server slice.** When #3284 landed, the coordinator accepted three known limits, and the review added one pin. The ledger row `chat-history-server-leftovers` names them. Today the agent answers each bounded transcript read as both text and base64, so opening a large transcript moves about 2.3 times main's bytes over the agent link. A short read through the remote adapter is answered as an unreadable backlog where main shows the content. A window with a read that carries no identity token can still be joined across a replacement. Ask the holder of the agent file first, through the claims read.
+
+- [x] Measure first: the bytes moved over the agent link when a large session opens, on `main` and on the branch, with the method in the PR.
+- [x] Red first: a case for each of the three limits, plus a multi-byte pin for the tailer's reported offset.
+- [x] The agent answers one field when the caller asks for bytes. The field is additive on the wire, with no protocol bump, and an older peer that omits it still reads.
+- [x] A short read through the remote adapter falls back as an unreadable read does.
+- [x] A tokenless read beside a tokened one counts as a split, so the window is not joined across a replacement.
+- [x] The tailer's reported offset gets a name that says what it counts.
+- [x] Mutation proof: removing each change turns a named case red.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#4999](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4999) (`3321aaa6`, from the reviewed head `430fbb6d`); review 6009, call 5625. Follow-ups: `chat-history-backlog-follow-ups`.
+
+### Task 6m: Harden stored attachments (`attach-hardening`)
+
+**Ticket from the reviews of attach any file** (the first review, review 3686, wave 194's step 1, and review 4157 of #3604; the ledger row `attach-hardening` lists them). Nothing renders or runs today. The hardening matters more now that any file can be attached. The files belong to other programmes, so read the claims and get their holders' consent before the first edit.
+
+- [x] Red first: a stored attachment and its folder are private to the server's user. An attachment reply carries a sandbox policy and a download disposition. The 12 MB and four-file limits have one definition that the server and the console both read.
+- [x] Measure in the affected browser whether an attached text file with no declared encoding shows non-Latin text wrongly, and declare UTF-8 on the serve table's text rows if it does.
+- [x] The small items from review 3686: a size check on the retry of a chip that fell back to a document; the document fallback for a declared picture with no usable extension, or truer words in the note; the still-over refusal's words when a re-encode grows a picture; and a pin tying the serve table's picture-typed keys to the four picture extensions.
+- [x] The items from review 4157 that are tests or words: the pricing leg compares the drawn chip with the list's own price; a cut of a selected chip during a save says why nothing was sent; the session-change case can go red on its "nothing fails" half; a case for Send and Enter after a failure that cannot be pointed at; the note's mutant rows corrected; and a case that fails when the save hook's reset is dropped from the deliver path. A held look for the tray and the leading control is design work: carry it as a known limit unless the spec already draws one.
+- [x] Mutation proof: removing each guard turns a named case red.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#4994](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4994) (`6256d98c`, from the reviewed head `8dd48743`); reviews 6013 and 6021, calls 5630 and 5645. Departures D-9737 and D-9738. Follow-ups: `attach-hardening-follow-ups`.
+
+### Task 6n: Record which run an admission wake notice verified (`admission-wake-provenance-writer`)
+
+**Spec:** [Admission wake notice provenance](../specs/2026-12-13-admission-wake-provenance-design.md), approved for build 2026-12-14 (item 1215); call 5593 gave it its own run. This is the forward-only writer prerequisite named in Task 6g. It does not reopen the Programme Mail reader, and it adds no route, projection, UI, setting or access grant.
+
+**Files:** `server/src/coord/admissionWakeTx.ts` (the one producer), the store's `ObservationPredicate` admission arm and one new insert method, the watcher coordination port that declares it, the schema's next `user_version` migration entry, and the tests: `server/test/admission-wake.test.ts` and the store tests, a writer census under `server/test/single-definition/`, and a new test file for the upgrade and older-writer cases. Read current and recently lapsed claims on these paths before editing; the schema file and the single-definition directory are shared hot spots, so ask their holders before taking them.
+
+**Interfaces:** `queueAdmissionWake` keeps its signature and its outcomes, including `{queued: false, why: 'run-gone'}` for a mismatch. The new table is `admission_wake_mail (mailId INTEGER PRIMARY KEY REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL)`. The generic mail helper and the delivery schema stay unchanged.
+
+- [x] **Characterise today's transaction first.** Pin what the admission-wake transaction writes today for a new wake and for a duplicate (observation, mail, delivery, waiter stamp, scoped capacity blocks), green on main before any change.
+- [x] **Write the failing cases from the spec's section 4 table.** Each row of the table is a case, reached as the table says: the stale candidate and the duplicate by calling the transaction directly with a hand-built waiter or observation row; the faults through a wrapped watcher coordination port (a throwing insert, a throwing later write, a stamp miss as a stub returning false); the send-back waiter; and the older writer as a frozen copy of today's insert, mail and stamp sequence kept in the test. Give the mail, delivery and observation different IDs in the new-wake case. Run them red and confirm the missing evidence is what fails.
+- [x] **Widen the admission arm and bind the new mail.** Check the exact claimant, the run's `program` column and the refusal episode in the observation writer's own predicate, before either arm can write. Insert one evidence row for a new notice only, keyed by the new mail row's ID, in the same transaction. Fail the transaction when a required write reports no change after a successful guard. No success log or feed event before commit.
+- [x] **Prove the guards have teeth.** Delete the identity check, then the binding, and show a case goes red each time; record the before and after in the task note. Add the table's one writer to the single-definition census.
+- [x] **Verify and hand off.** Run the touched server suites and the server typecheck through `ccrc test --`. Publish one worker handoff at its exact head for an independent review; the review reads the exact head before landing. Landing proves the writer exists. It does not prove the reader, the installed build or any access change. Done: [#5033](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5033) landed through the merge queue from its reviewed head `419d0b28` and merged as `1ebc849a` on 2026-12-15, at migration slot 178. Reviews 6044 and 6055; calls 5696 and 5710. Rollout and the installed build are not verified.
+
+### Task 6o: Backlog read follow-ups (`chat-history-backlog-follow-ups`)
+
+**Ticket from review 6009 of #4999** (Task 6l). The review accepted the head with four minor findings and three observations; the ledger's wave 245 entry names them. Nothing here changes the wire, the page size or the reader's place-keeping. The agent's read path, the transcript reader and the tailer belong to other holders too, so read current and recently lapsed claims on them first and ask before taking a held file.
+
+- [x] Red first: the decoded fallback (`decodedBacklog` in the transcript reader) reports the file's size as the next offset, which can include an unterminated last line; the tailer then starts mid-record with an empty carry and loses the rest of that record. This is main's behaviour, and Task 6l's short-read fallback is one more route into it. Hold the reported offset at the end of the last whole line, so the next read starts on a record boundary. Write the case with a writer mid-append at the read, and a multi-byte character at the edge.
+- [x] Red first, a real-wire case for the short read: the end-to-end short-read case does not go red when the short-read length check in `readWindow` is dropped entirely; only the seam case does. Add a case that does.
+- [x] Tests and words: the comment above the read frame's key assertion still says one optional field where the assertion pins two (`bytesOnly` and `maxBytes`); and the link-bytes case asserts only an upper bound on the bytes moved, so add `moved >= window` beside it. One commit of Task 6l is red when bisected; that is history and needs no change.
+- [x] Rename the tailer's one listener's `newOffset` parameter for what it counts, as Task 6l did for the tailer's own numbers. No number on the wire moves.
+- [x] Mutation proof: removing the offset hold turns a named case red, and so does dropping the short-read length check.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#5067](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5067) (`7464a777`, from the reviewed head `2a5ed499`) after one fix round; reviews 6081 and 6088, calls 5756 and 5764. Departures D-9782 and D-9799, defined in [the wave's dated plan](2026-12-15-backlog-follow-ups-departures.md). Review 6088 found that, on a filesystem that gives identity tokens, the older end-to-end short-read case also goes red when the length check is dropped; the new case is the one that goes red without identity tokens too. Its other carried findings are follow-up candidates (the programme ledger's entry of 2026-12-15, wave 248 landed).
+
+### Task 6p: Attachment hardening follow-ups (`attach-hardening-follow-ups`)
+
+**Ticket from review 6021 of #4994** (Task 6m, round 2). The review accepted the head; its five minor findings, and the four-file boundary that predates the wave, are carried here. No limit value, serve-table row or header decision changes. This task touches the server and the console, so read current and recently lapsed claims on both before the first edit.
+
+- [x] Red first, server: the one-limit guard does not go red for two one-edit second spellings in a route handler: a `Math.min` over the shared limit and a literal, and a local constant that shadows the shared limit's name. Make it go red for each, for example by flagging any binding named `CLIP_MAX_*` in the handlers and any numeric-constant initialiser there.
+- [x] Red first, server: no case sends exactly four files, so a `>=` in place of `>` on the per-message limit survives. Pin the boundary: four accepted, five refused.
+- [x] Red first, console: the 2048 px edge cap is pinned only for a 4000 by 3000 original. A `>=` in place of `>` on the cap and a `Math.min` in place of `Math.max` in the edge measure both survive. Add a case at exactly 2048 px and one with a tall bitmap.
+- [x] Words: the clip serve route's comment says its 413 gives the shared upload limit's ceiling, but that 413 comes from the agent's own read cap, which Task 6m kept separate; the describe title for a re-encode that is no smaller is false for its two over-2048 px cases; and the long-paste test comment overstates what the id-change mutant would do (it attaches no file).
+- [x] Mutation proof: each mutant above turns a named case red.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#5066](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5066) (`fd017bda`, from the reviewed head `52b0d13c`); review 6077, call 5751. No departures. Two of the review's minor findings are follow-up candidates (the programme ledger's entry of 2026-12-15, wave 249).
+
+### Task 6q: The left panel led by programmes (`left-panel-programme-first`)
+
+**Approved scope never built.** Goal change 134 (the operator, 2026-11-30) and section 2.6 of the [session overview card spec](../specs/2026-11-29-session-overview-card-design.md#26-the-left-panel-next) set the direction: the left panel leads with programmes, with repositories inside them, and answers four questions at a glance: which coordinators need the operator, which programmes are stalled, how close each is to done, and how much it has done. On main the fleet list is still grouped by repository, with programme boxes inside project cards. The spec's row contents are a proposal, and the spec leaves the plan to choose which existing facts the bar and the count read. The Task 7 reconciliation found this ticket open with no run (call 5787).
+
+- [ ] Write the detailed plan in its own file under `docs/superpowers/plans/` before any source edit: the rows and their words, the Needs you group, the quiet group for sessions with no programme, both skins, phone and desk, and which existing reads each row uses. The bar and the count read the programme's plan and runs, which the console already fetches. No new server field unless the plan proves one is needed, and then as its own reviewed step. Draw the plan's pictures from neutral fixtures, never from the live fleet.
+- [ ] Keep the existing nesting and placement rules of the fleet tree (one model that decides each row's card and parent for both skins). Programmes become the top level without a second placement rule, and a session with no programme renders where it does today.
+- [ ] Get an independent review of the plan before building. Then build it red first, with a mutation proof for each new rule, and run browser cases in both skins at a phone and a desk width.
+- [ ] Read current and recently lapsed claims on the fleet screen, its tree and its stylesheets before the first edit. One draft PR from the workspace branch, reviewed, then landed. Record installed acceptance separately.
+
+### Task 6r: The Work map lists every run that worked on a ticket (`programme-screen-ticket-run-history`)
+
+**Filed at wave 234** (the Work map, #4452) when the plan's ticket rows could draw at most two run pills: the run the ticket names and its last failed run. Section 3 of the [programme screen spec](../specs/2026-12-03-programme-work-map-design.md) asks for one pill per run that worked on the ticket. Goal change 186 (the operator, 2026-12-04) approved that spec as written.
+
+- [ ] Write the plan before any source edit: the server's plan read gains each ticket's runs, oldest first, as an additive field under one reader. An older server omits the field, and the console then draws today's two pills. The plan states where the run-to-ticket link is read from and its bound per ticket.
+- [ ] Red first: a ticket worked by three runs draws three pills in order. A ticket with no run draws none. An older server's answer still draws today's pills. Keep the existing pill tone table and the run link.
+- [ ] Read current and recently lapsed claims on the coordination store, the plan read and the Work map before the first edit, and ask a holder before taking a held file. One draft PR from the workspace branch, reviewed, then landed.
+
+### Task 6s: Finished rereads keep the rows they drew (`runs-claims-reread-follow-ups`)
+
+**The operator's ruling on item 1156 (2026-12-13):** "Keep press-by-press parity and revisit the design without dropping shown rows." Task 6e (#4823) left two limits open, both in the Runs & claims tab's Finished list: a failed first-page reread drops the rows already drawn, as on the base (review 5978, F8), and the carry of exposed runs into a second reread has no failing case (review 5978, F1). The Task 7 reconciliation found this ticket with no plan task and no run (call 5799).
+
+- [ ] Write the plan before any source edit: how a failed first-page reread keeps every drawn Finished row on screen and says the reread failed, without a press adding or removing rows the operator did not ask for. Name the one owner of the carried rows. No new read, route or server field, and no layout change.
+- [ ] Get an independent review of the plan. Then build red first: a failed first-page reread keeps the drawn rows, and the carry into a second reread has a case that fails without it. Keep Task 6e's focus rules, Task 6f's press ordering and the partial-failure announcement, with a mutation proof for each change.
+- [ ] Read current and recently lapsed claims on the Runs & claims tab and its words module before the first edit. One draft PR from the workspace branch, reviewed, then landed. Record installed acceptance separately.
 
 ### Task 7: Reconcile and close the programme (`programme-closeout`)
 

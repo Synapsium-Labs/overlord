@@ -51,13 +51,17 @@
   align-items: center;
   column-gap: var(--sp-3);
   row-gap: var(--sp-1);
+  /* The title's row is a size container: its width is the header's to give (`flex: 1`, never its content's), so inline-size
+     containment changes no width, and `.chat-title > .chat-crumb` below caps the crumb against it (`100cqi`). */
+  container-type: inline-size;
 }
 .chat-title-wrap > .chat-title { min-width: 0; }
 /* ONE LINE, CUT (desktop polish wave 229, the console visual polish's round 2, row R2-C): the session's title is one line at
    every width, in both skins, cut with an ellipsis; the whole title is its `title` on hover (`HeaderTitleText`) and its text
    to a screen reader, once. The heading is a row of its parts: Instrument's crumb and separator before the title, the title,
-   and a coordinator's badge after it. Only the title gives way: the crumb is drawn whole as before (D-5545, below), and the
-   separator and the badge never shrink, so a coordinator's badge stays on screen right after the cut name. Where the line
+   and a coordinator's badge after it. Only the title gives way, and the crumb only below the title's floor (the crumb rule
+   below; its earlier whole drawing is D-5545, at the foot); the separator and the badge never shrink, so a coordinator's
+   badge stays on screen right after the cut name. Where the line
    is too narrow for the title and the status, the status wraps under the title (`.chat-title-wrap`), as before. */
 .chat-title {
   display: flex;
@@ -78,19 +82,45 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* THE WHOLE TITLE ON A TAP (desktop polish wave 229, review fix round 1): a touch screen has no hover, so the title's box is
-   a button (`HeaderTitleText`) that shows the whole title and cuts it again. Open (`aria-expanded`), the heading wraps and
-   the title breaks wherever it must, so the header grows only while it is open. The button's text starts at the line's
-   start, as the plain box's did, and its focus ring is drawn inside its own box (`outline-offset: -2px`): with a fine
-   pointer that box is the drawn line, which the heading clips (`overflow: hidden`); on a coarse pointer it is the grown hit
-   area below, which the heading clips only at the sides, so the ring runs from just above the line to about 10 px under it. */
-.chat-title-text { text-align: start; cursor: pointer; }
+/* ONE LINE, CUT: THE CRUMB GIVES WAY BELOW THE TITLE'S FLOOR (review 4838 G6 and G10, desktop polish wave 264, D-9876, which
+   departs from wave 229's crumb drawn whole at every width): Instrument's crumb sits inside the heading with the title, and a
+   long project name took the whole row and left the title 0 px. The crumb is capped at the title's row less 5rem
+   (`100cqi`, the container above), so the title keeps a floor of 5rem less the separator and the heading's two gaps, about six
+   characters, wherever the row leaves it that much: the crumb is whole at any width beside any title, and cut with an ellipsis
+   below that. The cap is the row's, never the heading's (`100%` of the heading would shrink with a short title and cut a crumb
+   that fits). A coordinator's badge sits after the title inside the same 5rem. Open, the heading wraps, so the capped crumb
+   wraps at its hyphens inside its cap. This outranks the later `.chat-crumb { overflow: visible }` by specificity; Refined's
+   crumb is outside the heading and is untouched. */
+.chat-title > .chat-crumb {
+  max-width: calc(100cqi - 5rem);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Open, the crumb wraps anywhere, as the title does, so a project name with no hyphen (underscores, dots) reads whole too
+   (final review O-1). Closed it is one line and the rule does not apply. */
+.chat-title:has(> .chat-title-text[aria-expanded='true']) > .chat-crumb { overflow-wrap: anywhere; }
+/* THE WHOLE TITLE ON A TAP, WHERE THE HEADING IS CUT (desktop polish wave 229, review fix round 1; review 4838 G2; D-9895): a
+   touch screen has no hover, so where the title or Instrument's crumb is cut the title's box is a button (`HeaderTitleText`)
+   that shows the whole heading and cuts it again. The box is a button where the heading is cut, or while open or focused
+   (`titleToggle`); otherwise it is a plain span, which takes no pointer cursor
+   and no hit area below. Open (`aria-expanded`), the heading wraps and the title breaks wherever it must, so the header
+   grows only while it is open. The text starts at the line's start, as the plain box's did, and the button's focus ring is
+   drawn inside its own box (`outline-offset: -2px`): with a fine pointer that box is the drawn line, which the heading
+   clips (`overflow: hidden`); on a coarse pointer it is the grown hit area below, which the heading clips only at the
+   sides, so the ring runs from just above the line to about 10 px under it. */
+.chat-title-text { text-align: start; }
+/* THE TITLE'S TEXT CAN BE SELECTED (review 4838 G5): a button's text is not selectable in Chromium without this, and for a
+   named session the name shows only here. The click that ends a drag across it does not toggle (`titleClickToggles`). */
+.chat-title-text { user-select: text; -webkit-user-select: text; }
+button.chat-title-text { cursor: pointer; }
 .chat-title-text:focus-visible { outline-offset: -2px; }
 .chat-title:has(> .chat-title-text[aria-expanded='true']) { white-space: normal; }
 .chat-title > .chat-title-text[aria-expanded='true'] { overflow-wrap: anywhere; }
 /* THE TITLE'S HIT AREA ON A TOUCH SCREEN (desktop polish wave 231, carry G4 of the header wave's review): the button is one
    line of `--fs-base` at `--lh-tight`, about 18.75 px, under the 44 px tap rule. Its hit area grows, not the drawn header:
-   equal padding and negative margin on the button, so it moves nothing around it. The heading clips only sideways there
+   equal padding and negative margin on the button, so it moves nothing around it (on the button alone: a title that is not
+   cut is a span, no control, and takes no hit area; review 4838 G2). The heading clips only sideways there
    (`overflow-x: clip`, its block axis visible), so the button's padding reaches past the heading's box while the heading's
    own box stays the drawn line: the status's wrap under the title is still measured against it, and the badge's sweep
    (D-8834) still tells that wrap from a taller header (review fix round 2; with the padding on the heading too, a wrapped
@@ -106,7 +136,7 @@
    covers. */
 @media (pointer: coarse) {
   .chat-title { overflow: clip visible; }
-  .chat-title > .chat-title-text {
+  .chat-title > button.chat-title-text {
     padding-block: var(--sp-1) var(--sp-3);
     margin-block: calc(-1 * var(--sp-1)) calc(-1 * var(--sp-3));
   }
@@ -147,8 +177,11 @@
 .chat-coord-part { display: inline-block; max-width: 100%; }
 /* D-5545: THE HEADER IS THE FULL SET. The title wrapped instead of ellipsising
    until desktop polish wave 229, which cuts it to one line (above); Refined's
-   crumb, on a line of its own above the title, still wraps here. The
-   coordination row is clause boxes in a wrapping flex row with a gap and NO
+   crumb, on a line of its own above the title, still wraps here. Instrument's
+   in-heading crumb is the exception since D-9876: the
+   `.chat-title > .chat-crumb` rule above cuts it with an ellipsis below the
+   title's floor. The coordination row is clause boxes in a wrapping flex row
+   with a gap and NO
    separator glyph, so a wrapped line never starts with, or holds, a lone `·`
    (#633's leftover). The details row (`SessionDetails`, in the overview card's
    Session section since wave D) is every fact the fleet row dropped, each in
@@ -462,7 +495,7 @@ button.metachip:active {
   margin-block: -3px;
   margin-inline-end: -3px;
   border: 1px solid var(--edge-subtle);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
 }
 .chat-head .keycap:disabled {
   color: var(--ink-disabled);
@@ -509,7 +542,7 @@ button.metachip:active {
   .chat-head .keycap-word {
     display: inline;
     white-space: nowrap;
-    font: var(--weight-medium) var(--fs-2xs) / 1 var(--family-mono);
+    font: var(--weight-medium) var(--fs-sm) / 1 var(--family-ui);
   }
   .chat-head .keycap--term,
   .chat-head .keycap--overview {
@@ -751,8 +784,8 @@ button.metachip:active {
   justify-self: end;
   max-width: 85%;
   background: var(--bg-raised);
-  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
-  padding: 10px 14px;
+  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  padding: var(--sp-3) var(--sp-4);
   font-size: var(--fs-base);
   line-height: var(--lh-normal);
   color: var(--ink-primary);
@@ -1072,10 +1105,11 @@ button.metachip:active {
   background: var(--bg-raised);
   border: 1px solid var(--edge-subtle);
   border-radius: var(--r-xl);
-  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   transition: border-color var(--dur-fast) var(--curve-swift);
 }
 .inputbar:focus-within {
+  box-shadow: 0 0 0 var(--sp-1) color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: var(--accent);
   /* Invisible in normal colours; forced colours draw it, where the accent border is overridden and the field itself
      draws no ring, so the composer keeps a focus cue there (review 1473 A5). */
@@ -2181,9 +2215,10 @@ button.metachip:active {
 .chat-item .msg-assist > :is(p, ul, ol, blockquote, h1, h2, h3, h4, hr, .callout) {
   max-width: var(--chat-prose-cap);
 }
-/* An image keeps the column, as a code block does (fix round 1): the renderer draws it inside a paragraph
-   (`markdown.tsx`'s `ImageLink`), which the rule above would cap at the reading edge. */
-.chat-item .msg-assist > p:has(> .msg-img-link, > .msg-img) { max-width: none; }
+/* An image alone keeps the column, as a code block does: the renderer marks a paragraph holding only images
+   (`isImageOnlyParagraph`, `markdown.tsx`), which the rule above would cap at the reading edge. A paragraph with
+   text, an inline image among it included, keeps the measure. */
+.chat-item .msg-assist > p.msg-img-only { max-width: none; }
 @media (min-width: 900px) {
   .chat-item,
   .chat-strips,
@@ -2336,6 +2371,8 @@ button.metachip:active {
    floor drops to none and the question's to one line, which keeps the header, a line of the question, the tab row and the
    first option whole. */
 @media (height < 700px) {
+  .chat[data-ask-inline] .inputbar { padding-block: var(--sp-1); }
+  .ask-inline { padding-block: var(--sp-2); }
   .chat[data-ask-inline] > .chat-body {
     min-height: 0;
   }
@@ -2431,6 +2468,32 @@ button.metachip:active {
   text-overflow: ellipsis;
   color: var(--ink-tertiary);
 }
+
+.chat-load-status {
+  margin: 0;
+  font-size: var(--fs-meta);
+  padding-inline: var(--sp-2);
+}
+/* Only routine activity stays on one line. Decision and mail labels need the
+   wrapping layout above so the action stays visible on narrow phones. */
+.chat .tool-activity-row[data-compact] {
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-sm);
+}
+.chat .tool-activity-title { font-family: var(--family-ui); }
+.chat .work-pulse + .tool-activity-state { font-family: var(--family-ui); text-transform: capitalize; }
+.chat .tool-activity-chev { display: inline-flex; }
+@media (hover: hover) {
+  .chat .tool-activity-row:hover { background: var(--bg-surface); }
+}
+.chat .tool-activity-row .work-pulse { margin-inline-end: var(--sp-1); }
+.chat .tool-activity-row[data-compact] .tool-activity-calls,
+.chat .tool-activity-row[data-compact] .tool-activity-state { flex: none; }
+
 /* The first entry that wants the reader, drawn under the collapsed line, and the opened stretch: one column held to the
    reading column, as Refined's opened group is (a long command never widens the scroller). */
 .tool-activity-first,
@@ -2461,4 +2524,57 @@ button.metachip:active {
   color: var(--ink-primary);
   font: inherit;
   cursor: pointer;
+}
+
+/* Programme navigation shares the conversation title's leading edge. */
+.conversation-trail {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--sp-1);
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.chat-title-wrap > .conversation-trail { flex-basis: 100%; }
+.chat-title-wrap:has(> .conversation-trail) { flex-wrap: wrap; }
+.conversation-trail > a {
+  display: flex;
+  justify-content: flex-start;
+  width: auto;
+  flex: 0 1 auto;
+  text-align: start;
+  padding: 0 3px;
+  min-height: var(--tap-min);
+  line-height: 1.35;
+  font-size: inherit;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 4px;
+}
+.conversation-trail .conversation-project { max-width: 36%; color: var(--ink-secondary); }
+.conversation-trail .conversation-programme { color: var(--ink-primary); font-weight: 550; }
+.conversation-trail a:focus-visible { text-decoration: underline; }
+@media (hover: hover) {
+  .conversation-trail a:hover { text-decoration: underline; }
+}
+.conversation-trail .conversation-waiting { padding: 0; line-height: 1.25; flex: 0 0 var(--tap-min); justify-content: center; width: var(--tap-min); display: grid; place-items: center; }
+.conversation-waiting span {
+  border-radius: 1em;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--status-attention-text);
+  background: var(--status-attention-tint);
+}
+.conversation-handover { margin: 0; padding: var(--sp-2) var(--chat-inset); color: var(--ink-secondary); font-size: .875rem; }
+@media (max-width: 700px) {
+  .chat-head .conversation-trail .conversation-project, .chat-head .conversation-project + span { display: none; }
 }

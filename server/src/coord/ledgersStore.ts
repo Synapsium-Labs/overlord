@@ -12,14 +12,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import { TERMINAL_RUN_STATES, type MailDeliveryState, type StuckReason } from '../../../shared/api.js';
 import type { DocsProgrammeFactsAnswer } from '../../../shared/docs.js';
 import {
-  CLEARED_WINDOW_MS, ITEM_KINDS, actionAdmits, NEEDED_BY_LEVELS, OPEN_ITEM_STATES, doneWhenOf, isCloseRefusedAction, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction,
+  CLEARED_WINDOW_MS, ITEM_KINDS, ITEM_OPTIONS_MAX, actionAdmits, NEEDED_BY_LEVELS, OPEN_ITEM_STATES, doneWhenOf, isCloseRefusedAction, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction,
   RELEASE_REVIEW_VERB, goalRatification, modificationSource, nextItemState, operatorShownAt, parseItemAction, parseRatifiedBy, pinSource, ratifiedByText, recommendationOf,
+  subjectRaiseOf,
   type GoalsView, type ItemAct, type ItemAction, type ItemActor, type ItemEventAct, type ItemKind, type ItemMoveRefusal, type ItemState,
   type GoalsVersion, type NeededBy, type Ratification, type RatifiedBy, type WrittenSource,
 } from '../../../shared/ledgers.js';
 import { isStatedClass, readStoredClass, readStoredEffect, type ItemEffect, type StoredClass } from '../../../shared/overlord.js';
 import { readStatedEffect, serverItemClass } from './askClass.js';
 import { tx } from './tx.js';
+import type { AskFacts } from './asksMeasure.js';
 
 /** An operator item as the store holds it (migration 37). `how` and `options` are parsed from their JSON columns. */
 export interface ItemRow {
@@ -70,7 +72,17 @@ export interface RaiseItemInput {
   /** The effect to store: an item effect word, or NULL when omitted. `checkRaise` uses the item door's decider to check the
    *  effect and its pairing with the class and item kind, regardless of the caller. */
   effect?: ItemEffect | null;
+  /** The machinery notice a server raise names (D-9770), carried only through `raiseSubjectItemInTx`, which asks the subject's
+   *  rule first; every other entry refuses one (`checkRaise`), so no raise writes a subject past the rule. */
+  subject?: string | null;
 }
+/** A server raise on a subject (D-9770). */
+export type SubjectRaiseInput = RaiseItemInput & { readonly subject: string };
+/** `raiseSubjectItemInTx`'s answer: the new item, the subject's open item kept, or nothing raised while it cools until `until`. */
+export type SubjectRaiseAnswer =
+  | { readonly kind: 'raised'; readonly id: number }
+  | { readonly kind: 'kept'; readonly id: number }
+  | { readonly kind: 'cooling'; readonly until: number };
 /** The table's row before the JSON columns are parsed. */
 type ItemRowRaw = Omit<ItemRow, 'how' | 'options' | 'action' | 'operatorClass' | 'effect'> & {
   how: string; options: string | null; action: string | null; operatorClass: string | null; effect: string | null;
@@ -148,14 +160,44 @@ export function classOfRaise(input: RaiseItemInput): StoredClass | null {
   return input.action === undefined || input.action === null ? null : serverItemClass(input.action);
 }
 
+/** A server raise on a subject (D-9770), inside a transaction the CALLER holds: the subject's rule (`subjectRaiseOf`) over the
+ *  subject's open item and its last close decides; only a `raise` reaches the insert, which writes the subject with the row.
+ *  Raised by `ccrc`. The input's checks are `raiseItem`'s and throw as they do. */
+export function raiseSubjectItemInTx(db: DatabaseSync, input: SubjectRaiseInput, now: number, reach?: ItemReach): SubjectRaiseAnswer {
+  if (!db.isTransaction) throw new Error('raiseSubjectItemInTx: no transaction is open');
+  if (input.subject.trim() === '') throw new RangeError('raiseItem: a subject is not empty');
+  checkRaise(input, 'ccrc', 'subject');
+  const decided = subjectRaiseOf(subjectHistoryOf(db, input.subject), now);
+  if (decided.act === 'keep') return { kind: 'kept', id: decided.id };
+  if (decided.act === 'cooling') return { kind: 'cooling', until: decided.until };
+  return { kind: 'raised', id: raiseItemInTx(db, input, now, 'ccrc', reach) };
+}
+
+/** The subject's one read (D-9770): its open item (the newest, when a row from before the rule left two) and the newest close. */
+function subjectHistoryOf(db: DatabaseSync, subject: string): { openId: number | null; lastClosedAt: number | null } {
+  const states = OPEN_ITEM_STATES.map(() => '?').join(', ');
+  const open = db.prepare(`SELECT max(id) AS id FROM operator_items WHERE subject = ? AND state IN (${states})`)
+    .get(subject, ...OPEN_ITEM_STATES) as { id: number | null };
+  const closed = db.prepare('SELECT max(closedAt) AS at FROM operator_items WHERE subject = ?').get(subject) as { at: number | null };
+  return { openId: open.id, lastClosedAt: closed.at };
+}
+
 /** `raiseItem`'s vocabulary checks, thrown before any transaction opens. A server raise (`ccrc`) must carry a class, its own
  *  or its action verb's, so the gate applies to the server too (§4.3); a class that is not a stored word throws, whoever
- *  raises. */
-function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc'): void {
+ *  raises. A subject is carried by the subject entry alone (D-9770). */
+function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc', entry: 'plain' | 'subject' = 'plain'): void {
+  if (entry === 'plain' && input.subject !== undefined && input.subject !== null) {
+    throw new RangeError(`raiseItem: a subject raise goes through raiseSubjectItemInTx (${input.title})`);
+  }
   if (!ITEM_KINDS.includes(input.kind)) throw new RangeError(`raiseItem: kind ${String(input.kind)} is not an item kind`);
   if (!NEEDED_BY_LEVELS.includes(input.neededBy)) throw new RangeError(`raiseItem: neededBy ${String(input.neededBy)} is not a level`);
   if (input.kind === 'decide' && recommendationOf(input) === null) {
     throw new RangeError('raiseItem: a decide item needs a recommended option and the reason it beats the others');
+  }
+  // The item door's rule (`ledgersRoutes.ts`: a decide item carries 2 to ITEM_OPTIONS_MAX options), so no server raise stores a
+  // decide row the door would refuse (Kit wave 16, D-9714).
+  if (input.kind === 'decide' && (input.options === null || input.options.length < 2 || input.options.length > ITEM_OPTIONS_MAX)) {
+    throw new RangeError(`raiseItem: a decide item carries 2 to ${ITEM_OPTIONS_MAX} options`);
   }
   const given = input.operatorClass;
   if (given !== undefined && given !== null && readStoredClass(given) === 'unknown') {
@@ -174,12 +216,12 @@ function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc'): void 
 function raiseItemInTx(db: DatabaseSync, input: RaiseItemInput, now: number, actor: 'coordinator' | 'ccrc', reach?: ItemReach): number {
   const res = db.prepare(
     'INSERT INTO operator_items (program, runId, raisedBy, kind, title, why, how, options, neededBy, soonLabel, ' +
-    "secretSlot, state, raisedAt, recommended, recommendedWhy, action, heldUntil, operatorClass, classProof, effect) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)",
+    "secretSlot, state, raisedAt, recommended, recommendedWhy, action, heldUntil, operatorClass, classProof, effect, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(input.program, input.runId, input.raisedBy, input.kind, input.title, input.why, JSON.stringify(input.how),
     input.options === null ? null : JSON.stringify(input.options), input.neededBy, input.soonLabel, input.secretSlot, now,
     input.recommended ?? null, input.recommendedWhy ?? null,
     input.action === undefined || input.action === null ? null : JSON.stringify(input.action), input.heldUntil ?? null,
-    classOfRaise(input), input.classProof ?? null, input.effect ?? null);
+    classOfRaise(input), input.classProof ?? null, input.effect ?? null, input.subject ?? null);
   const id = Number(res.lastInsertRowid);
   writeItemEvent(db, id, now, 'raise', actor, null);
   if (reach !== undefined && operatorWasShown({ heldUntil: input.heldUntil ?? null, closedAt: null, raisedAt: now }, now)) reach(id);
@@ -230,6 +272,17 @@ export function itemsFor(db: DatabaseSync, program: string | null, now: number):
     `SELECT ${ITEM_COLS} FROM operator_items WHERE state = 'done' AND closedAt >= ? AND (heldUntil IS NULL OR closedAt >= heldUntil)${scope} ORDER BY closedAt DESC, id DESC`,
   ).all(...args([now - CLEARED_WINDOW_MS])) as unknown as ItemRowRaw[];
   return { open: open.map(itemRowOf), cleared: cleared.map(itemRowOf) };
+}
+
+/** The items a coordinator's raise is measured against for a duplicate (D-9769, `itemRaisePolicy.ts#decideItemRaise`): this
+ *  programme's live items (`OPEN_ITEM_STATES`), held or not, and the ones withdrawn at or after `withdrawnSince`, whoever raised
+ *  them. Unlike `itemsFor`, a held item counts: the coordinator raised it, so a second one is a second ask all the same. */
+export function raiseNeighbours(db: DatabaseSync, program: string, withdrawnSince: number):
+  { id: number; title: string; state: ItemState; closedAt: number | null }[] {
+  const openStates = OPEN_ITEM_STATES.map((st) => `'${st}'`).join(', ');
+  return db.prepare(`SELECT id, title, state, closedAt FROM operator_items WHERE program = ? AND (state IN (${openStates}) `
+    + "OR (state = 'withdrawn' AND closedAt >= ?)) ORDER BY raisedAt, id")
+    .all(program, withdrawnSince) as { id: number; title: string; state: ItemState; closedAt: number | null }[];
 }
 
 /** Whether the operator was ever shown an item (D-8194), the hold rule `itemsFor` filters by, for one row read by its id: an
@@ -479,6 +532,21 @@ export function setBlocking(db: DatabaseSync, id: number, blocking: boolean, now
     if (blocking) arm?.(id);
     return { ok: true, changed: true } as const;
   });
+}
+
+/** The asks measure's facts (programme console C3, `asksMeasure.ts`): every item of `program` raised at or after `since`, with
+ *  the hold rule's times, its state and its moves, oldest first. The measure decides which count; this read decides nothing. */
+export function askFactsSince(db: DatabaseSync, program: string, since: number): AskFacts[] {
+  const rows = db.prepare(
+    'SELECT id, raisedAt, heldUntil, closedAt, state FROM operator_items WHERE program = ? AND raisedAt >= ? ORDER BY id',
+  ).all(program, since) as unknown as { id: number; raisedAt: number; heldUntil: number | null; closedAt: number | null; state: ItemState }[];
+  const events = db.prepare(
+    'SELECT e.itemId, e.act, e.actor FROM operator_item_events e JOIN operator_items i ON i.id = e.itemId '
+    + 'WHERE i.program = ? AND i.raisedAt >= ? ORDER BY e.id',
+  ).all(program, since) as unknown as { itemId: number; act: string; actor: string }[];
+  const byItem = new Map<number, { act: string; actor: string }[]>();
+  for (const e of events) byItem.set(e.itemId, [...(byItem.get(e.itemId) ?? []), { act: e.act, actor: e.actor }]);
+  return rows.map((r) => ({ raisedAt: r.raisedAt, heldUntil: r.heldUntil, closedAt: r.closedAt, state: r.state, events: byItem.get(r.id) ?? [] }));
 }
 
 /** An item's moves, oldest first. */

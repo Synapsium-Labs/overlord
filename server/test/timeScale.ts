@@ -57,3 +57,10 @@ export const platformDeadlineSecondsBy = (scale: number, platform: string) => (s
 export const platformDeadline = platformDeadlineBy(TIME_SCALE, process.platform);
 /** A test's own deadline in whole seconds, for this environment and this platform. */
 export const platformDeadlineSeconds = platformDeadlineSecondsBy(TIME_SCALE, process.platform);
+
+/** The suite's default per-case bound, as `vitest.config.ts` sets `testTimeout`: the floor of every budget a counted-run
+ *  wrapper derives (`installBudgetMs` in `ccrc-installFixture.ts`, `doctorBudgetMs` in `ccrc-doctorFixture.ts`), so a
+ *  derived bound never falls under the default for the platform. It lives here, in the one module both fixtures and the
+ *  config import, so neither fixture imports the other (effortless install follow-up budget-1). The pin in
+ *  `ccrc-install-tree.test.ts` reads this line and the config's and fails when the two spell different values. */
+export const SUITE_CASE_MS = scaled(process.platform === 'darwin' ? 90_000 : 20_000);

@@ -15,6 +15,8 @@
 // 0, which every required check would have read as green. ci.yml also puts
 // a script-free guard step in front of both verdicts that can only add red.
 
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 process.exitCode = 1;
@@ -110,6 +112,10 @@ export function serverVerdict({ select, typecheck, shards, tests, count, event, 
  *  out unless it is dispatched with `macos=true`. Nothing else: a skipped Linux leg is always red. */
 export const DELIBERATE_SKIPS = Object.freeze(['macos']);
 
+/** The legs a run may NEVER skip on purpose (effortless install wave 11, call 5008): the install proof. Its own macOS
+ *  legs follow the `macos` input inside it; the call itself always runs on a full run, so a declared skip of it is red. */
+export const NEVER_SKIPPED = Object.freeze(['install-e2e']);
+
 /**
  * `full-suite`'s verdict (spec §8): green iff every leg is green. `skippedOnPurpose` names the legs this run skipped
  * deliberately (D-8396); each must be on DELIBERATE_SKIPS, and excuses a `skipped` result only (its failure or
@@ -122,6 +128,8 @@ export const DELIBERATE_SKIPS = Object.freeze(['macos']);
  */
 export function fullVerdict(needs, skippedOnPurpose = []) {
   if (Object.keys(needs).length === 0) return { ok: false, reason: 'no legs to judge — a verdict over nothing proves nothing' };
+  const never = skippedOnPurpose.filter((n) => NEVER_SKIPPED.includes(n));
+  if (never.length > 0) return { ok: false, reason: 'install-e2e is never skipped on purpose (call 5008): only its macOS legs follow the macos input, inside it' };
   const foreign = skippedOnPurpose.filter((n) => !DELIBERATE_SKIPS.includes(n));
   if (foreign.length > 0) return { ok: false, reason: `only ${DELIBERATE_SKIPS.join(', ')} may be skipped on purpose, not ${foreign.join(', ')}` };
   const excused = (name, result) => result === 'skipped' && skippedOnPurpose.includes(name);
@@ -135,6 +143,67 @@ export function fullVerdict(needs, skippedOnPurpose = []) {
     ok: false,
     reason: `not green: ${notOk.map(([name, v]) => `${name}=${v.result}`).join(', ')}`,
   };
+}
+
+/** The legs `post-merge verify` needs and judges (fast-merge plan 3.4), in ci.yml's order: not the perf legs, not the
+ *  macOS call, and not the install proof, which a verify run skips (D-9696: its own macOS legs, and the daily run and
+ *  the stable gate already run it). ci-pipeline.test.ts holds the job's `needs:` equal to this list. */
+export const VERIFY_LEGS = Object.freeze(['select', 'server', 'server-shard', 'server-typecheck', 'test', 'pwa', 'build-pwa', 'node-floor', 'browser-pwa']);
+
+/**
+ * `post-merge verify`'s verdict (fast-merge plan 3.4): green iff every leg on VERIFY_LEGS is present and succeeded, and no
+ * other leg is named. Nothing is skipped on purpose in a verify run, so a skipped leg is red, as is a failed, cancelled
+ * or missing one.
+ *
+ * @param {Record<string, { result: string }>} needs
+ * @returns {{ ok: boolean, reason: string }}
+ */
+export function verifyVerdict(needs) {
+  const missing = VERIFY_LEGS.filter((n) => !(n in needs));
+  if (missing.length > 0) return { ok: false, reason: `not judged: ${missing.join(', ')} (every verify leg must report)` };
+  const foreign = Object.keys(needs).filter((n) => !VERIFY_LEGS.includes(n));
+  if (foreign.length > 0) return { ok: false, reason: `not a verify leg: ${foreign.join(', ')}` };
+  return fullVerdict(needs, []);
+}
+
+/**
+ * The verify run's report for the culprit finder (fast-merge plan 3.4): the server files the run left red. A file is
+ * red when a shard recorded it failed (the file-times reporter's `state`) and it did not pass on its one retry (the
+ * retry step's `retried` rows). Server files only (D-9697): the culprit's bisect runs the server suite, and the other
+ * packages' shards keep no per-file times. A name outside `server/test/` is left out, never guessed.
+ *
+ * @param {{ head: string, base: string, reports: Array<{ testResults?: Array<{ name: string, state?: string }> }>,
+ *   retried: Array<{ file: string, retryState: string }> }} args
+ * @returns {{ head: string, base: string, failedFiles: string[] }}
+ */
+export function verifyReport({ head, base, reports, retried }) {
+  const cured = new Set(retried.filter((r) => r.retryState === 'pass').map((r) => r.file));
+  const failed = new Set();
+  for (const report of reports) {
+    for (const r of report.testResults ?? []) {
+      if (r.state === 'pass' || r.state === 'skip') continue;
+      const at = r.name.lastIndexOf('/server/test/');
+      if (at < 0) continue;
+      const file = r.name.slice(at + 1);
+      if (!cured.has(file)) failed.add(file);
+    }
+  }
+  return { head, base, failedFiles: [...failed].sort() };
+}
+
+/** Every `*.json` under `dir`, recursively, parsed; a file that does not parse is named on stderr and skipped.
+ *  @param {string} dir @returns {unknown[]} */
+function jsonUnder(dir) {
+  /** @type {unknown[]} */
+  const out = [];
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true, recursive: true }); } catch { return out; }
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.json')) continue;
+    const p = path.join(e.parentPath ?? e.path, e.name);
+    try { out.push(JSON.parse(readFileSync(p, 'utf8'))); } catch { process.stderr.write(`verdict.mjs: ${p} is not JSON; left out\n`); }
+  }
+  return out;
 }
 
 function main() {
@@ -165,8 +234,31 @@ function main() {
     // without macos=true); empty for every other run.
     const purpose = (process.env.SKIPPED_ON_PURPOSE ?? '').split(/\s+/).filter(Boolean);
     verdict = malformed ? { ok: false, reason: `RESULTS has a malformed pair: ${malformed}` } : fullVerdict(needs, purpose);
+  } else if (sub === 'verify') {
+    /** @type {Record<string, { result: string }>} */
+    const needs = {};
+    let malformed = '';
+    for (const pair of (process.env.RESULTS ?? '').split(/\s+/).filter(Boolean)) {
+      const m = /^([\w-]+)=(\w*)$/.exec(pair);
+      if (m) needs[m[1]] = { result: m[2] };
+      else malformed = pair;
+    }
+    verdict = malformed ? { ok: false, reason: `RESULTS has a malformed pair: ${malformed}` } : verifyVerdict(needs);
+  } else if (sub === 'verify-report') {
+    // TIMES_DIR: the server shards' `times-*` artifacts; FLAKES_DIR: their `flakes-server-shard-*`; OUT: the report.
+    const reports = /** @type {Array<{ testResults?: Array<{ name: string, state?: string }> }>} */ (jsonUnder(process.env.TIMES_DIR ?? ''));
+    const retried = jsonUnder(process.env.FLAKES_DIR ?? '').flatMap((rows) => (Array.isArray(rows) ? rows : []))
+      .filter((r) => r && r.kind === 'retried' && typeof r.file === 'string');
+    const report = verifyReport({ head: process.env.HEAD_SHA ?? '', base: process.env.BASE_SHA ?? '', reports, retried });
+    const out = process.env.OUT ?? '';
+    if (!out) { process.stderr.write('verify-report: OUT is not set\n'); process.exitCode = 2; return; }
+    mkdirSync(path.dirname(out), { recursive: true });
+    writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+    process.stdout.write(`${report.failedFiles.length} server file(s) red\n`);
+    process.exitCode = 0;
+    return;
   } else {
-    process.stderr.write('usage: node verdict.mjs server|full\n');
+    process.stderr.write('usage: node verdict.mjs server|full|verify|verify-report\n');
     process.exitCode = 2;
     return;
   }

@@ -17,6 +17,7 @@ import { TESTBOX_BUILDS_TEXT } from '../src/fleet/TestBoxBuilds';
 import { SETTINGS_CARDS } from '../src/fleet/settingsText';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
+import { fleetSession } from '../test/fleetFixture';
 
 const VIEWS: readonly (AppView & { readonly band: 'phone' | 'laptop' | 'wide' })[] = [
   { band: 'phone', skin: REFINED, theme: PHOSPHOR, width: 390 },
@@ -52,8 +53,10 @@ const FIXTURE: AppFixture = {
     '/api/runs': { runs: [] },
     '/api/claims': [],
   },
+  // A session runs the build the queue tried last: the card reads the newest try among the builds the fleet's sessions run
+  // (overlord wave 197, fix round 1 F2), so with no session the card would say nothing above the list.
   fleetFrames: [
-    { type: 'fleet', sessions: [] },
+    { type: 'fleet', sessions: [fleetSession({ version: '2.1.320' })] },
     { type: 'runs', runs: [] },
     { type: 'coord', coord: { pause: 'clear' } },
   ],

@@ -50,9 +50,11 @@ _ci_held_wait -> _reg_get
 _ci_held_wait -> _reg_set
 _ci_resume_follow -> _reg_get
 _ci_resume_follow -> _reg_set
+_class_window_compose -> _lane_stated_window_to
 _compact_no_turns -> _reg_get
 _compact_note -> _reg_get
 _compact_note -> _reg_set
+_compact_pressure -> _reg_get_to
 _compact_text_to -> _reg_get_to
 _compact_text_to -> _route_get
 _dispatch_swap -> _svc_run_detached
@@ -65,6 +67,7 @@ _end_cause -> _tmx
 _end_note_gone -> _inflight_write
 _end_note_gone -> _reg_get
 _end_record -> _reg_set
+_fable_pin_to -> _ma_codex_to
 _follow_continued_in -> _reg_get
 _follow_continued_in -> _reg_set
 _fresh_pick_settle -> _typed_note
@@ -130,6 +133,7 @@ _profile_spawn_compose -> _route_note_floored
 _profile_spawn_compose -> _route_reject_note
 _profile_spawn_compose -> _route_unread_note
 _profile_workspace -> _reg_get
+_profile_workspace -> _ws_reclaim_contained
 _provider_hold_to -> _pane_box_read
 _provider_hold_to -> _tmux_t
 _redrive_after_spawn -> _reg_get
@@ -268,6 +272,7 @@ _swap_refuse -> _kit_launch_ok
 _swap_refuse -> _kit_refused
 _swap_refuse -> _profile_launch_ok
 _swap_refuse -> _profile_refused
+_swap_refuse -> _start_refused_say
 _swap_refuse -> _svc_reset_failed
 _swap_refuse -> _svc_start
 _swap_refuse -> cmd_ensure
@@ -445,7 +450,6 @@ _ws_unsupervise -> _lc_done
 _ws_unsupervise -> _lc_surface_norm
 _ws_unsupervise -> _reg_set
 cmd_account_pane -> _tmux_at
-cmd_account_pane -> _tmux_new_session
 cmd_attach -> _alive
 cmd_attach -> _id
 cmd_attach -> cmd_ensure
@@ -597,6 +601,7 @@ cmd_swap -> _operator_choice_keep
 cmd_swap -> _operator_choice_unmark
 cmd_swap -> _profile_launch_ok
 cmd_swap -> _profile_refused
+cmd_swap -> _start_refused_say
 cmd_swap -> _svc_run_detached
 cmd_swap -> _svc_start
 cmd_swap -> _svc_stop
@@ -615,6 +620,9 @@ cmd_ws_add -> _lc_dec_ok
 cmd_ws_add -> _lc_done
 cmd_ws_add -> _lc_surface_norm
 cmd_ws_add -> _place_for_class
+cmd_ws_add -> _product_id_valid
+cmd_ws_add -> _product_note
+cmd_ws_add -> _product_pool_source
 cmd_ws_add -> _reg_claim
 cmd_ws_add -> _reg_generation_init
 cmd_ws_add -> _reg_id_cap

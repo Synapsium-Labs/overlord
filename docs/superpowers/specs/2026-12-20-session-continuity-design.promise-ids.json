@@ -1,0 +1,44 @@
+{
+  "base": "4969451049baa5e022862d510a7336d8efeac9db",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "session-continuity",
+      "id": "CTX-1",
+      "tbd": "TBD-pressure"
+    },
+    {
+      "capability": "session-continuity",
+      "id": "CTX-2",
+      "tbd": "TBD-recall"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S1",
+      "tbd": "TBD-display"
+    },
+    {
+      "id": "OVD-S2",
+      "tbd": "TBD-threshold"
+    },
+    {
+      "id": "OVD-S3",
+      "tbd": "TBD-mismatch"
+    },
+    {
+      "id": "OVD-S4",
+      "tbd": "TBD-resume"
+    },
+    {
+      "id": "OVD-S5",
+      "tbd": "TBD-source"
+    },
+    {
+      "id": "OVD-S6",
+      "tbd": "TBD-idle"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-session-continuity-design.md"
+}

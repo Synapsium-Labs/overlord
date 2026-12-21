@@ -1,3 +1,4 @@
+import { ProgrammeTrail, type ConversationProgramme } from './ConversationProgramme';
 // Session header — the chat's sticky, safe-area-padded top strip, ONE line (session overview card, plan wave D): back
 // chevron, the session's live name (fleet `name`, falling back to project),
 // status meta (breathing dot + mono word; busy ticks a live elapsed clock) and
@@ -31,7 +32,8 @@ import { COORDINATOR_BADGE, WAITING_ON_WORKERS, type SessionFactSet } from '../f
 // W2 Task S7a (D-5471): every word, chip and state below is the view's (`sessionHeaderView`), the one derivation both
 // skins' session chrome render from. This part holds the hooks (the clock, the pointer query, the flows' doors) and
 // the markup, nothing else.
-import { headerChip, headerTickMs, sessionHeaderView, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
+import { headerChip, headerTickMs, sessionHeaderView, titleClickToggles, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
+import { useTitleCut } from './useTitleCut';
 
 export interface SessionHeaderProps {
   session: FleetSession | null;
@@ -71,7 +73,7 @@ export interface SessionHeaderProps {
   facts?: SessionFactSet | null;
   /** PL11 (D-7986): the session's programme slug (`sessionProgramme`) and title, for the overview card's Programme section.
    *  `null`/absent: in none. */
-  programme?: { readonly slug: string; readonly title: string } | null;
+  programme?: ConversationProgramme | null;
   /** Wave 231: the routing record's words for the model and effort (`routingLine`'s `chipMarks`), which their chips'
    *  pending marks say. Absent: nothing to say. */
   marks?: ChipMarks;
@@ -126,16 +128,24 @@ export function HeaderBack({ onBack }: { onBack: () => void }): ReactNode {
  *  mounts no TypedLabel, as before the title was the label (desktop polish T3c, D-6333).
  *
  *  ONE LINE, CUT (desktop polish wave 229, the console visual polish's round 2, row R2-C): the title is one line at every
- *  width, cut with an ellipsis (`chat.css`, `.chat-title > .chat-title-text`). Its node, `.chat-title-text`, is a box that
- *  carries the whole title as its `title`, so a pointer reads it on hover; a screen reader reads the heading's text, the
- *  title once (a `title` on the heading itself would be read again, as its description, where it differs from the heading's
- *  name: Instrument's heading holds the crumb too). A typed-in title is the label inside that box.
+ *  width, cut with an ellipsis (`chat.css`, `.chat-title > .chat-title-text`). Its node, `.chat-title-text`, is a box; where
+ *  it is a button it carries the whole title as its `title`, so a pointer reads it on hover; a screen reader reads the
+ *  heading's text, the title once (a `title` on the heading itself would be read again, as its description, where it differs
+ *  from the heading's name: Instrument's heading holds the crumb too). A typed-in title is the label inside that box.
  *
- *  THE WHOLE TITLE ON A TAP (review fix round 1): a touch screen has no hover, so that box is a real button. A tap, a click,
- *  Enter or Space shows the whole title, wrapped (`chat.css`, the `aria-expanded` rules), and the next cuts it to one line
- *  again; `aria-expanded` says which to a screen reader, and the header grows only while it is open. The state belongs to
- *  the session it was opened on: the session screen mounts afresh for another session, and a header handed another
- *  session's crumb and title starts cut too.
+ *  THE WHOLE TITLE ON A TAP, WHERE IT IS CUT (review fix round 1; review 4838 G2): a touch screen has no hover, so a cut
+ *  title is a real button. A tap, a click, Enter or Space shows the whole title, wrapped (`chat.css`, the `aria-expanded`
+ *  rules), and the next cuts it to one line again; `aria-expanded` says which to a screen reader, and the header grows only
+ *  while it is open. Where the heading is cut, the title or Instrument's in-heading crumb (D-9895: the crumb's ellipsis has
+ *  no other way to be read), the title is the toggle. A heading that is not cut has nothing to toggle, so the title is no
+ *  control: a plain span, with no tab stop, no `aria-expanded` and no hover title repeating what is drawn (where only the
+ *  crumb is cut, the button's hover title does repeat the drawn title). The box is a button only while the heading is cut
+ *  (`useTitleCut`), open
+ *  (the tap that closes it must find the node it opened) or focused (a ring is not swapped away under the keyboard):
+ *  `titleToggle`. The swap remounts the typed label (`TypedLabel`), so a rename typing into a title that becomes cut part
+ *  way shows the rest of the name at once: accepted, the typing is a flourish under a second long and the name is whole
+ *  either way. The state belongs to the session it was opened on: the session screen mounts afresh for another session, and a
+ *  header handed another session's crumb and title starts cut too.
  *
  *  A COORDINATOR'S BADGE SITS HERE (desktop polish C51, D-8834; the coordinator's ruling of 2026-11-20 on the operator's
  *  look at C50): on the title line, right after the name, in both skins. It is the same `RoleBadge` C50 drew in the details
@@ -151,20 +161,42 @@ export function HeaderTitleText({ view }: { view: SessionHeaderView }): ReactNod
   const [wholeFor, setWholeFor] = useState<string | null>(null);
   const which = `${view.crumb ?? ''}\u0000${view.title}`;
   const whole = wholeFor === which;
+  // The title's own node, which changes between a span and a button: a callback ref into state, so the cut read follows it.
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  // Whether the button has focus. `onBlur` clears it, except while the window itself is away: then the button is blurred but
+  // keeps focus within the document, and dropping it here would turn an uncut title into a span and leave focus on the body
+  // when the window comes back.
+  const [focused, setFocused] = useState(false);
+  // The crumb's node is replaced when `renames` flips (a span becomes a typed label) and inserted or removed with the crumb.
+  const cut = useTitleCut(el, whole, `${view.renames}|${view.crumb !== null}`);
   const name = view.renames && !view.coordinatorRole
     ? <TypedLabel className="chat-title-typed" text={view.title} />
     : view.title;
   return (
     <>
-      <button
-        type="button"
-        className="chat-title-text"
-        title={view.title}
-        aria-expanded={whole}
-        onClick={() => setWholeFor(whole ? null : which)}
-      >
-        {name}
-      </button>
+      {titleToggle({ open: whole, cut, focused }) ? (
+        <button
+          ref={setEl}
+          type="button"
+          className="chat-title-text"
+          title={view.title}
+          aria-expanded={whole}
+          onClick={(e) => {
+            const sel = getSelection();
+            const button = e.currentTarget;
+            const selectionInTitle = sel !== null && !sel.isCollapsed
+              && ((sel.anchorNode !== null && button.contains(sel.anchorNode))
+                || (sel.focusNode !== null && button.contains(sel.focusNode)));
+            if (titleClickToggles({ detail: e.detail, selectionInTitle })) setWholeFor(whole ? null : which);
+          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => { if (document.hasFocus()) setFocused(false); }}
+        >
+          {name}
+        </button>
+      ) : (
+        <span ref={setEl} className="chat-title-text">{name}</span>
+      )}
       {view.coordinatorRole && <RoleBadge {...COORDINATOR_BADGE} className="chat-title-role" />}
     </>
   );
@@ -183,7 +215,7 @@ export function HeaderCrumbText({ view, className = 'chat-crumb' }: { view: Sess
 export function HeaderTitle({ view }: { view: SessionHeaderView }): ReactNode {
   return (
     <h1 className="chat-title">
-      {view.crumb !== null && (
+      {!view.programme?.owner && view.crumb !== null && (
         <>
           <HeaderCrumbText view={view} />
           <span className="chat-crumb-sep" aria-hidden="true">
@@ -352,6 +384,7 @@ export function SessionHeader(props: SessionHeaderProps): ReactNode {
     <header className="chat-head">
       <HeaderBack onBack={props.onBack} />
       <div className="chat-title-wrap">
+        {view.programme?.owner && <ProgrammeTrail programme={view.programme} />}
         <HeaderTitle view={view} />
         <HeaderStatusLine view={view} />
       </div>

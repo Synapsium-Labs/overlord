@@ -6,6 +6,13 @@ import {
 } from '../../../shared/api.js';
 import { TIMER_MAIL_SENDER } from '../../../shared/continuity-timers.js';
 import { OVERLORD_IDENTITY } from '../roleOf.js';
+import { LANDING_WITHDRAW_NOTICE_WORDS } from '../../../shared/landingLine.js';
+import { DISPATCH_ABANDON_SUBJECT } from '../../../shared/dispatch-abandon.js';
+import { WAVE_BRIEF_SUBJECT } from './briefwatch.js';
+// A value import in a cycle (`stall.ts` imports `actsOnClaimant` from here): safe because `NO_WITNESS` is read only inside
+// `runNoticeDecision`'s body, never at module evaluation.
+import { NO_WITNESS } from './stall.js';
+import type { HeldReason, UnboundReason } from './stall.js';
 
 /**
  * Shared by `routes.ts` (the `POST /api/runs` open route, and
@@ -207,8 +214,8 @@ export const releaseIsSafe = (openSiblings: readonly OpenSibling[]): boolean =>
 export const survivorOf = (s: readonly OpenSibling[]): OpenSibling | null => s[s.length - 1] ?? null;
 
 /**
- * The two SYSTEM MAIL senders. Neither is a registry row: both are fixed ROLE
- * identities, the same way `coordinatorOfRun`'s own docstring already treats
+ * The SYSTEM MAIL senders. None is a registry row: each is a fixed ROLE
+ * identity, the same way `coordinatorOfRun`'s own docstring already treats
  * `toId:'coordinator'`. Enumerated once, here, and DERIVED into `MAIL_ROLE_IDS`
  * below rather than hand-listed twice — `watch.ts` is the second reader and a
  * second copy is exactly the drift `single-definition.test.ts` exists to refuse.
@@ -248,7 +255,14 @@ export const survivorOf = (s: readonly OpenSibling[]): OpenSibling | null => s[s
  * relay and kickoff mail speaks as the role: its own part, with the operator's words only as ids, rendered at fetch. It is
  * treated as `timer` is (no park notice to a session, no session can send as it, `runLastMoves` never counts it, record-only
  * for the operator), except that the revive lane revives it: a relay is owed work, so it is not in `REVIVE_SKIPPED_SENDERS`.
+ *
+ * `server` JOINED WITH OVERLAPS B (Overlord W2, plan w2-overlaps.md Task 5, question 9). The server's own measured notice,
+ * facts only and no one's words (a pair of programmes the overlaps arm saw). It is treated as `timer` is: no park notice,
+ * no session can send as it (`POST /api/mail` finds no registry row), `runLastMoves` never counts it, and it is record-only
+ * for the operator. Its mail is run-less, so the revive select never re-sends it. Its one mail today is the pair notice,
+ * whose recorded text (the paths) is quoted line by line (`overlaps.ts#pairNoticeBody`).
  */
+export const SERVER_MAIL_SENDER = 'server';
 const SYSTEM_MAIL_SENDER_MAP = {
   coordinator: "the program's own coordinator session, speaking as the role",
   operator: 'the operator — either through a PWA-surface route or raised by the ' +
@@ -257,6 +271,7 @@ const SYSTEM_MAIL_SENDER_MAP = {
     'words, untrusted',
   [OVERLORD_IDENTITY]: "the designated Overlord, through its relay and kickoff doors: its own part, and the operator's " +
     'words only as ids',
+  [SERVER_MAIL_SENDER]: "the server's own measured notice: facts only, no one's words",
 } as const;
 
 export type SystemMailSender = keyof typeof SYSTEM_MAIL_SENDER_MAP;
@@ -267,6 +282,7 @@ export type SystemMailSender = keyof typeof SYSTEM_MAIL_SENDER_MAP;
  *  shown, never pushed", so the Overlord's relays are record-only (RI14). */
 const SYSTEM_MAIL_SENDER_PUSH = {
   coordinator: 'push', operator: 'push', [TIMER_MAIL_SENDER]: 'record-only', [OVERLORD_IDENTITY]: 'record-only',
+  [SERVER_MAIL_SENDER]: 'record-only',
 } as const satisfies Record<SystemMailSender, 'push' | 'record-only'>;
 /** The one predicate `pushNewMail` asks of a mail's sender, in place of a name test. */
 export const isRecordOnlySystemSender = (id: string): boolean =>
@@ -356,4 +372,104 @@ export function actsOnClaimant(
   run: { readonly inPlace?: boolean; readonly sessionId: string | null; readonly claimedBy: string | null },
 ): boolean {
   return run.inPlace === true || (run.sessionId !== null && run.sessionId === run.claimedBy);
+}
+
+/** The run notices whose mail is bound to the run, programme and observation that were verified for it (desktop polish
+ *  wave 254, spec 2026-12-15 "Run notice provenance"), one word per producer: `admission-wake` is the admission wake's
+ *  (`admissionWakeTx.ts#queueAdmissionWake`), `stall` the stall watch's run notice (`rundefsTx.ts#queueStallNotice`),
+ *  `landing` every notice through `rundefsTx.ts#queueLandingNoticeTx` (the checks lane's mailed row, and the next-to-land and
+ *  head-held cues, `landingControlTx.ts`) and `turn-report` the turn-end report's send
+ *  (`turnReportTx.ts#turnReportAct`). A closed vocabulary, defined here once: no wire carries the words. The notice word is
+ *  a separate vocabulary from a lane's name (`TURN_REPORT_LANE` happens to spell the same) and from a mail's subject; one
+ *  never stands for another. Two of the words are the exception, by value: the brief's and the dispatch abandon's mail
+ *  subject constants (`WAVE_BRIEF_SUBJECT`, `DISPATCH_ABANDON_SUBJECT`) are used as both the subject and the stored word, so
+ *  a rename of either subject renames the word new evidence rows store (the column has no CHECK). The vocabulary test
+ *  (`run-notice-anchor.test.ts`) pins both literals for that reason. */
+export const RUN_NOTICE_WORDS = [
+  'admission-wake', 'stall', 'landing', 'turn-report',
+  WAVE_BRIEF_SUBJECT, 'work-close-refused', 'review-close-refused', 'advance-refused',
+  DISPATCH_ABANDON_SUBJECT, 'landing-merged', 'landing-dequeued', 'child-stale-reclaimed',
+  ...LANDING_WITHDRAW_NOTICE_WORDS,
+  'end-request-ask', 'review-kept-ask', 'close-refused-ask', 'end-request-withdrawn', 'end-request-declined',
+] as const;
+export type RunNoticeWord = (typeof RUN_NOTICE_WORDS)[number];
+/** What a word's evidence row anchors to: the four landed words read an observation row, the rest a run transition row
+ *  (run notice provenance remaining). Total over the words, so a new word is a compile error until it is classed. */
+export const RUN_NOTICE_ANCHOR: { readonly [W in RunNoticeWord]: 'observation' | 'transition' } = {
+  'admission-wake': 'observation', stall: 'observation', landing: 'observation', 'turn-report': 'observation',
+  [WAVE_BRIEF_SUBJECT]: 'transition', 'work-close-refused': 'transition', 'review-close-refused': 'transition',
+  'advance-refused': 'transition', [DISPATCH_ABANDON_SUBJECT]: 'transition', 'landing-merged': 'transition',
+  'landing-dequeued': 'transition', 'child-stale-reclaimed': 'transition', 'landing-withdrawn': 'transition',
+  'landing-held': 'transition', 'end-request-ask': 'transition', 'review-kept-ask': 'transition',
+  'close-refused-ask': 'transition', 'end-request-withdrawn': 'transition', 'end-request-declined': 'transition',
+};
+/** What a notice does when its run no longer matches: `hold` sends nothing, `send-unbound` sends with the reason recorded. */
+export const RUN_NOTICE_MODES = ['hold', 'send-unbound'] as const;
+export type RunNoticeMode = (typeof RUN_NOTICE_MODES)[number];
+export function isRunNoticeMode(token: string): token is RunNoticeMode {
+  return (RUN_NOTICE_MODES as readonly string[]).includes(token);
+}
+/** True for a run notice word. `mail-routes.test.ts`'s kebab scan admits the hyphenated ones through it. */
+export function isRunNoticeWord(token: string): boolean {
+  return (RUN_NOTICE_WORDS as readonly string[]).includes(token);
+}
+
+/** The identity a notice's caller read a run with: which column names its recipient (`claimedBy` for a coordinator's
+ *  notice, `sessionId` for a worker's) with that column's value, and the run's programme. Either part may be absent. */
+export interface RunIdentityWant {
+  readonly recipient?: { readonly column: 'claimedBy' | 'sessionId'; readonly id: string };
+  readonly program?: string;
+}
+
+/** THE ONE decider of whether a run still carries the identity a caller read (run notice provenance remaining): the
+ *  observation arms and the anchor read both route through it. Pure; the run is the one re-read by its caller. It asks
+ *  which column was wanted and compares only that one, so it decides no binding. The programme is judged first. */
+export function runIdentityDiff(
+  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
+  want: RunIdentityWant,
+): 'program' | 'recipient' | null {
+  if (want.program !== undefined && row.program !== want.program) return 'program';
+  const r = want.recipient;
+  if (r !== undefined) {
+    if (r.column === 'claimedBy' && row.claimedBy !== r.id) return 'recipient';
+    if (r.column === 'sessionId' && row.sessionId !== r.id) return 'recipient';
+  }
+  return null;
+}
+
+/** A run notice's binding less its handle (the store it reads): the producer's word, the run its evidence names, the identity
+ *  it read the run with and what to do when the run no longer carries it. */
+export interface RunNoticeBind<M extends RunNoticeMode = RunNoticeMode> {
+  readonly notice: RunNoticeWord;
+  readonly runId: number;
+  readonly want: RunIdentityWant;
+  readonly mode: M;
+}
+
+/** What a notice does with its run read: bind to a transition, send unbound with the reason, or hold. */
+export type RunNoticeDecision =
+  | { send: 'bound'; eventId: number }
+  | { send: 'unbound'; unbound: UnboundReason }
+  | { send: 'held'; held: HeldReason };
+
+/** THE send decision of the anchor form (run notice provenance remaining), pure. F-8's order: an absent run or a programme
+ *  diff is `run-gone`, a recipient diff `recipient-changed`, and only a matching run with no transition row is `no-witness`.
+ *  `hold` holds the first two and sends the third unbound; `send-unbound` sends every reason unbound. */
+export function runNoticeDecision(
+  read: { program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | null,
+  want: RunIdentityWant,
+  mode: RunNoticeMode,
+): RunNoticeDecision {
+  let reason: UnboundReason | null = null;
+  if (read === null) reason = 'run-gone';
+  else {
+    const diff = runIdentityDiff(read, want);
+    if (diff === 'program') reason = 'run-gone';
+    else if (diff === 'recipient') reason = 'recipient-changed';
+  }
+  if (reason !== null) {
+    return mode === 'hold' ? { send: 'held', held: reason } : { send: 'unbound', unbound: reason };
+  }
+  if (read === null || read.transitionId === null) return { send: 'unbound', unbound: NO_WITNESS };
+  return { send: 'bound', eventId: read.transitionId };
 }

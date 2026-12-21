@@ -4,7 +4,7 @@
 // L0's `LANE_ARM_TEXT`, read by name. The card at every width is `browser/shadow-lanes-card.browser.test.ts`.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ASK_CLASS_LANE, KIT_GATEWAY_LANE, KIT_GATEWAY_OAUTH_LANE, KIT_LAUNCH_LANE, KIT_LAUNCH_OVERLORD_LANE, KIT_LAUNCH_PLAIN_LANE, KIT_LAUNCH_SHADOW_LOG, KIT_LAUNCH_WORKER_LANE, LANE_ARM_CONFIRM_EXTRA, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT as T, ROSTER_CARD_SHADOW_LOG, TURN_REPORT_LANE, laneArmGate, type LaneArmQuizPending, type LaneArmQuizView, type LaneArmRowView, type LaneArmView } from '../../shared/lane-arm';
+import { ASK_CLASS_LANE, FLOWS_ENGINE_LANE, LANE_ARM_RECORD_MIN, KIT_GATEWAY_LANE, KIT_GATEWAY_OAUTH_LANE, KIT_LAUNCH_LANE, KIT_LAUNCH_OVERLORD_LANE, KIT_LAUNCH_PLAIN_LANE, KIT_LAUNCH_SHADOW_LOG, KIT_LAUNCH_WORKER_LANE, LANE_ARM_CONFIRM_EXTRA, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT as T, ROSTER_CARD_SHADOW_LOG, TURN_REPORT_LANE, laneArmGate, type LaneArmQuizPending, type LaneArmQuizView, type LaneArmRowView, type LaneArmView } from '../../shared/lane-arm';
 import { COORDINATOR_ROSTER_CARD_LIVE_MARKER } from '../../shared/switches';
 import { ShadowLanesSection } from '../src/fleet/ShadowLanesSection';
 import { asLaneArmConfirm, asLaneArmView, laneArmLines, laneArmQuizDate } from '../src/fleet/laneArmWords';
@@ -70,7 +70,7 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     expect((own.getByRole('radio', { name: T.live }) as HTMLInputElement).disabled).toBe(false);
   });
 
-  it('the anchor-slot row (Overlord W1a, the anchor piece) is listed last, in its own words, ungated, with no shadow record', async () => {
+  it('the anchor-slot row (Overlord W1a, the anchor piece) is listed after the launch-profile row, in its own words, ungated, with no shadow record', async () => {
     const P = T.rows['launch-profile'];
     const A = T.rows['anchor-slot'];
     vi.spyOn(api, 'laneArm').mockResolvedValue({ lanes: [row(), row({ lane: 'continuity', marker: null }),
@@ -119,7 +119,7 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     expect((own.getByRole('radio', { name: T.live }) as HTMLInputElement).disabled).toBe(false);
   });
 
-  it('the invariants row (the Overlord invariant monitor) is listed last, in its own words, ungated, with no shadow record', async () => {
+  it('the invariants row (the Overlord invariant monitor) is listed after the cap-counts-working row, in its own words, ungated, with no shadow record', async () => {
     const C = T.rows['cap-counts-working'];
     const I = T.rows.invariants;
     vi.spyOn(api, 'laneArm').mockResolvedValue({ lanes: [row(), row({ lane: 'continuity', marker: null }),
@@ -286,7 +286,7 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     expect(within(sheet).getByText(extra)).toBeInTheDocument();
   });
 
-  it('the ask list: the ask-class row is listed last, draws its notes, ungated, with no shadow log; its Live confirm has no extra line', async () => {
+  it('the ask list: the ask-class row is listed after the OAuth services row, draws its notes, ungated, with no shadow log; its Live confirm has no extra line', async () => {
     const R = T.rows[ASK_CLASS_LANE];
     expect(R.shadowNote).toContain('stored unclassed and still reaches you');
     expect(R.liveNote).toContain('refused class-required');
@@ -311,7 +311,7 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     for (const l of T.confirmLines(R.legend, null, null)) expect(within(sheet).getByText(l)).toBeInTheDocument();
   });
 
-  it('the turn report row (collaboration section 2): listed last, draws its notes, ungated, with no shadow log', async () => {
+  it('the turn report row (collaboration section 2): listed after the ask-class row, draws its notes, ungated, with no shadow log', async () => {
     const R = T.rows[TURN_REPORT_LANE];
     expect(R.legend).toBe('Turn reports to coordinators');
     expect(R.shadowNote).toBe('Records when a worker\'s turn would have been reported; no mail');
@@ -328,6 +328,42 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     expect(own.getByText(R.shadowNote)).toBeInTheDocument();
     expect(own.getByText(R.liveNote)).toBeInTheDocument();
     expect(own.queryByText(/Shadow record:/)).toBeNull();
+  });
+
+  // Review 6019 A7: it is listed after the ask-class row (the card keeps `LANE_ARM_LANES`' order, in which the two stall lanes come
+  // after it, and this case mocks only two rows), so that is what the title says and the assertion proves.
+  it('Kit wave 15: the flows-engine row is listed after the ask-class row, draws its notes, ungated, with no shadow log; its Live confirm carries its line, and shadow-record-short is said in the card\'s words', async () => {
+    const R = T.rows[FLOWS_ENGINE_LANE];
+    const extra = LANE_ARM_CONFIRM_EXTRA[FLOWS_ENGINE_LANE]!;
+    const min = LANE_ARM_RECORD_MIN[FLOWS_ENGINE_LANE]!;
+    expect(extra).toContain('read each programme\'s last outcome first');
+    expect(LANE_ARM_SHADOW_LOGS[FLOWS_ENGINE_LANE]).toBeNull();
+    expect(laneArmGate(FLOWS_ENGINE_LANE)).toBeNull();
+    vi.spyOn(api, 'laneArm').mockResolvedValue({ lanes: [row({ lane: ASK_CLASS_LANE, marker: null }), row({ lane: FLOWS_ENGINE_LANE, marker: null })] });
+    const set = vi.spyOn(api, 'setLaneArm');
+    set.mockRejectedValueOnce(new ApiError(409, {
+      ok: false, error: 'confirm-required', lane: FLOWS_ENGINE_LANE, confirmKey: `${FLOWS_ENGINE_LANE}:shadow:0`,
+      facts: { stored: 'shadow', updatedAt: 0, shadowLog: null },
+    }));
+    mount();
+    await waitFor(() => expect(screen.getByRole('group', { name: R.legend })).toBeInTheDocument());
+    const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label') ?? g.querySelector('legend')?.textContent);
+    expect(groups.indexOf(R.legend)).toBeGreaterThan(groups.indexOf(T.rows[ASK_CLASS_LANE].legend));
+    const own = within(screen.getByRole('group', { name: R.legend }).parentElement!);
+    expect(own.getByText(R.shadowNote)).toBeInTheDocument();
+    expect(own.getByText(R.liveNote)).toBeInTheDocument();
+    expect(own.queryByText(/Shadow record:/)).toBeNull();
+    fireEvent.click(within(screen.getByRole('group', { name: R.legend })).getByRole('radio', { name: T.live }));
+    const sheet = await screen.findByRole('dialog', { name: T.confirmTitle });
+    expect(T.confirmLines(R.legend, null, extra)).toHaveLength(T.confirmLines(R.legend, null, null).length + 1);
+    for (const l of T.confirmLines(R.legend, null, extra)) expect(within(sheet).getByText(l)).toBeInTheDocument();
+    expect(within(sheet).getByText(extra)).toBeInTheDocument();
+    // Go live: the server's record floor refuses, and the card says the server's detail in its own words.
+    const words = T.recordShort(1, min);
+    set.mockRejectedValueOnce(new ApiError(409, { ok: false, error: 'shadow-record-short', detail: words }));
+    fireEvent.click(within(sheet).getByRole('button', { name: T.confirmLabel }));
+    expect(set).toHaveBeenNthCalledWith(2, { lane: FLOWS_ENGINE_LANE, choice: 'live', confirm: `${FLOWS_ENGINE_LANE}:shadow:0` });
+    expect(await screen.findByText(`${T.refused} (${words})`)).toBeInTheDocument();
   });
 
   it('the continuity row carries no gate since the renewal act:its Live is enabled, and a lane-gated refusal from a server still says the server\'s reason (review 2003 F3)', async () => {

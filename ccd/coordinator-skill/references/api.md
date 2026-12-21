@@ -81,7 +81,7 @@ response said. The refusals you will actually meet are
 
 - `plan-missing`: the programme has no plan. Declare one with `plan put` (with
   `home`), then open again. Start at `references/plan.md`.
-- `wave-epic-mismatch`: the named `ticket` is not in a live epic that lists no waves
+- `wave-epic-mismatch`: the named `ticket` is a ticket of the plan that is not in a live epic that lists no waves
   (such a ticket opens at any wave), and either no live epic lists this wave or the ticket
   is in another epic than the one that lists it; or no `ticket` was named, no live epic
   lists this wave, and every live epic lists waves. Revise the plan so the wave and the
@@ -89,7 +89,8 @@ response said. The refusals you will actually meet are
   Both cases need a live epic: with none, the run is refused `plan-missing` when the
   programme needs a plan, else `ticket-unavailable` when it names a ticket, else it opens
   with no ticket; and at a wave a live epic lists, a named ticket that is unavailable
-  (below) answers `ticket-unavailable` first.
+  (below) answers `ticket-unavailable` first. A ticket the plan does not hold, by key or
+  Linear identifier, answers `ticket-unavailable` before any epic is chosen, at any wave.
 - `ticket-required`: no `ticket` was named, and either the plan has phases and the epic
   that lists this wave still has an open ticket with no run attached that is not an auto
   ticket, or no live epic lists this wave and a live epic lists no waves. Open again naming that ticket (in the
@@ -97,7 +98,10 @@ response said. The refusals you will actually meet are
 - `ticket-unavailable`: the ticket is done, dropped, held by another run (started, or open
   with a run attached, a planned run included), or an Upkeep ticket. A key that is not in this
   programme's plan is refused the same way. Name another, or open with none unless
-  `ticket-required` refuses that.
+  `ticket-required` refuses that. A run that works an existing Linear issue never opens
+  with none (that files a new ticket): name the issue's identifier (`"ticket":"AAA-12"`, any
+  letter case) once the issue is in the plan, and take it in first if it is not (`plan
+  triage` with `hand`, or `plan take`, in `references/plan.md`).
 - `plan-closed`: the programme has ended (Done or Abandoned, a decision: `plan close`, or the operator's end). Nothing opens
   under it until the operator or the Overlord reopens it.
 - `reserved-programme`: `linear-sync` is ccrc's own. Use your programme's slug.
@@ -191,7 +195,21 @@ To report an instruction or skill block's declared result, use
 `ccrc-api programme outcome <slug> --json -` with `{"block":"<block-id>","outcome":"<outcome>"}`.
 An attested gate's outcome takes the same command and adds `"evidence":"<what you checked and what it showed>"`,
 one to 2000 characters (else 400): the server runs nothing, records the evidence and who attested it, and never
-answers it back. Approval and PR-state gates still refuse. An instruction or skill block records no evidence.
+answers it back. An instruction or skill block records no evidence.
+A PR-state gate takes the same command with no evidence: the server reads the PR phase ccrc already measured
+for the programme's current work run and accepts the report only when it matches the gate (`open` passes on
+open or draft, `merged` on merged). A mismatch, or a programme with no current work run with a session,
+answers 409 with the measured phase or the reason (a session with no PR, such as a main checkout, or one the registry does not hold, is a 409 too); only an unreadable reading answers 503. The row records
+`pr #<n> <phase>`. This holds in Shadow and Live alike.
+An approval gate is the operator's: never report it (the door refuses it; the operator answers it). While the
+`flows-engine` row is Live, a report that leads into an approval gate raises one Waiting on you item for the
+operator, and the answer's `entered` reads `raised approval item <id>`. A second report into the same gate
+while its item waits reads `held open-item <id>`; a gate with more outcomes than an item offers reads
+`held too-many-outcomes <n>`. The operator's tick passes the gate and records it, and in Live enters the next
+step (a `flow-step` mail, as for any report). A flow gate's item settles on the tick: it is neither confirmed nor
+returned (both answer `not-open`), so there is nothing for you to confirm, and a flow that loops back to the gate
+raises a fresh item. In Shadow nothing is raised, so the gate never passes in the
+record: report the block after the gate yourself once the operator has answered by hand.
 The client appends this pane's `byId` and `byUuid`. The server checks the bound coordinator's
 current incarnation and pinned version, then records the next block, what the engine would do,
 and what it did (`entered`). It never changes a run's state. An older server's 404 is a refusal, not a

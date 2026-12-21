@@ -20,7 +20,7 @@ import { LANE_ARM_TEXT, laneArmGate, type LaneArmChoice, type LaneArmRowView } f
 import { LANE_ARM_ITEM_TAP, type LaneArmItemAction } from '../../../shared/ledgers.js';
 import { ACCOUNT_GATE_ISSUER, type ActorIssuer, type ActorKind, type ActorWire, type CallerStrength } from '../../../shared/overlord-identity.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
-import { LANE_ARM_UNREADABLE_DETAIL, decideLaneArmPost, type LaneArmBaseline, type LaneArmPostVerdict, type LaneArmRecordCount } from './laneArm.js';
+import { LANE_ARM_UNREADABLE_DETAIL, decideLaneArmPost, type LaneArmBaseline, type LaneArmKitRead, type LaneArmPostVerdict, type LaneArmRecordCount } from './laneArm.js';
 
 /** The actors that may perform a switch item: one row per kind of caller, matched on all three columns. */
 export const SWITCH_ITEM_ACTORS: readonly { readonly kind: ActorKind; readonly issuer: ActorIssuer; readonly strength: CallerStrength }[] = [
@@ -95,6 +95,9 @@ export function decideSwitchItemAct(i: {
   /** The floored rows' shadow record, REQUIRED here as in `decideLaneArmPost` (Kit wave 15, review 4868 N3): the act
    *  measures it at its door, so it can never pass a constant past the record floor. */
   readonly recorded: LaneArmRecordCount;
+  /** What the act's door learned of the fleet box's package store for a Kit launch row (Kit W24, D-9906), REQUIRED as `recorded`
+   *  is: the door awaits `kitArmReadFor` before it asks, outside any hold. */
+  readonly kit: LaneArmKitRead;
   readonly confirm: string | null; readonly gate?: string | null;
 }): SwitchItemVerdict {
   if (!isSwitchItemActor(i.actor)) {
@@ -104,6 +107,6 @@ export function decideSwitchItemAct(i: {
   if (laneArmReadsTarget(i.row, i.action.target)) return { kind: 'already', note: switchItemDoneNote(i.action, true) };
   return decideLaneArmPost({
     request: { lane: i.action.lane, choice: i.action.target, ...(i.confirm === null ? {} : { confirm: i.confirm }) },
-    row: i.row, signedIn: true, baseline: i.baseline, recorded: i.recorded, ...(i.gate === undefined ? {} : { gate: i.gate }),
+    row: i.row, signedIn: true, baseline: i.baseline, recorded: i.recorded, kit: i.kit, ...(i.gate === undefined ? {} : { gate: i.gate }),
   });
 }

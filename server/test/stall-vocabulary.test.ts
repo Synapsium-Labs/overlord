@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REVIEW_DONE_SUBJECT, WAVE_DONE_SUBJECT } from '../../shared/api.js';
 import { STALL_ARMS as L0_ARMS, isStallArm } from '../../shared/stall-watch.js';
+import { UNATTENDED_MAIL_PREFIX } from '../../shared/unattended.js';
 import {
   STALL_ARMS, STALL_CHECK_PREFIX, STALL_HOLDS, STALL_MARKERS, STALL_READ_FAILURES, STALL_REPLY_PREFIX,
   STALL_REPLY_WAITING_PREFIX, STALL_REPORT_PREFIX, STALL_WAIT_PREFIX, STALL_WRITE_MISSES,
@@ -49,6 +50,15 @@ describe('the prefixes are the spec’s spelling', () => {
     expect(STALL_REPLY_PREFIX.startsWith(STALL_CHECK_PREFIX)).toBe(false);
     expect(STALL_REPLY_PREFIX.startsWith(STALL_REPORT_PREFIX)).toBe(false);
   });
+
+  it('the unattended-step lane\'s nudge prefix starts no stall class and none starts it, so its mail is never a stall report (unattended work U5-2, spec §6.3)', () => {
+    expect(UNATTENDED_MAIL_PREFIX).toBe('unattended:');
+    for (const p of [STALL_CHECK_PREFIX, STALL_REPLY_PREFIX, STALL_REPORT_PREFIX, STALL_WAIT_PREFIX]) {
+      expect(UNATTENDED_MAIL_PREFIX.startsWith(p), p).toBe(false);
+      expect(p.startsWith(UNATTENDED_MAIL_PREFIX), p).toBe(false);
+    }
+    expect(stallMailClass({ fromId: 'operator', subject: `${UNATTENDED_MAIL_PREFIX}prog-a:7:1800000000000:r1`, runId: null } as never)).toBeNull();
+  });
 });
 
 describe('REVIEW_DONE_SUBJECT', () => {
@@ -61,11 +71,11 @@ describe('REVIEW_DONE_SUBJECT', () => {
 });
 
 describe('the arms, holds and markers are derived from their Records', () => {
-  it('waves 1 and 2 have fourteen arms, in the Record\'s order (coord-blocked, a wave-1 arm, last)', () => {
+  it('waves 1 and 2 have fifteen arms, in the Record\'s order (coord-blocked, a wave-1 arm, then asleep, D-9723, last)', () => {
     expect(STALL_ARMS).toEqual([
       'quiet', 'limit-cap', 'dialog-cap', 'coord-ball',
       'orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable',
-      'coord-blocked',
+      'coord-blocked', 'asleep',
     ]);
   });
   it('waves 1 and 2 have fifteen holds, wave 1 first, and the timer hold (Overlord §3.3.12, C65) is the sixteenth, once; a provider retry owed is the seventeenth', () => {
@@ -390,11 +400,12 @@ describe('the turn marker port: its state words, staleness and restart grace (wo
 // ── Wave 2's vocabulary (plan Task 10; design 2026-09-29 §5.1, §5.2, §10) ─────────────────────────────────────
 const W2_H = 3_600_000;
 const W2_MIN = 60_000;
-const WAVE2_ARMS: readonly StallArm[] = ['orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable'];
+// D-9723: `asleep` is a wave-2 arm, so it ships dark with the other nine.
+const WAVE2_ARMS: readonly StallArm[] = ['orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable', 'asleep'];
 
 describe('wave 2: stallNotifyDelivery (planning departure w2-arms-ship-dark (D-3605))', () => {
   const FULL: StallArming = { disabled: false, live: true, escalate: true };
-  it('STALL_ARM_WAVE is total: fully armed without w2Live, exactly the nine wave-2 arms stay shadow', () => {
+  it('STALL_ARM_WAVE is total: fully armed without w2Live, exactly the ten wave-2 arms stay shadow', () => {
     expect(STALL_ARMS.filter((arm) => stallNotifyDelivery(arm, 'operator', FULL) === 'shadow')).toEqual(WAVE2_ARMS);
     expect(STALL_ARMS.filter((arm) => stallNotifyDelivery(arm, 'operator', { ...FULL, w2Live: true }) === 'shadow')).toEqual([]);
   });
@@ -434,6 +445,7 @@ describe('wave 2: rungRecipient is one total per-arm table (planning departure r
     frozen: ['coordinator'], dead: ['coordinator'],
     'coord-deaf': ['operator'], 'mail-stuck': ['operator'], 'marker-unreadable': ['operator'],
     'coord-blocked': ['operator', 'operator'],
+    asleep: ['coordinator', 'operator'],   // D-9723: the report, then the operator push
   };
   it.each(STALL_ARMS)('%s: each rung it has goes to its recipient, and a rung it lacks throws', (arm) => {
     for (const rung of [1, 2, 3] as const) {

@@ -40,7 +40,8 @@ describe('SERVER_ITEM_CLASS: one row per action verb (D-9315)', () => {
     expect(SERVER_ITEM_CLASS).toEqual({
       'end-run': 'O1', 'close-refused': 'O1', 'release-review': 'O1', 'linear-map': 'O1', 'linear-report': 'O1',
       'linear-drift': 'O3', 'linear-initiatives': 'O4', 'linear-owner': 'O5', 'linear-team-workspace': 'O5',
-      'untrusted-build': 'O4', 'disk-lane-stall': 'O5', 'end-programme': 'O3', 'lane-arm': 'raiser-states',
+      'untrusted-build': 'O4', 'disk-lane-stall': 'O5', 'temp-cleanup-stop': 'O1', 'testbox-login-refused': 'O4', 'end-programme': 'O3',
+      'lane-arm': 'raiser-states',
     });
   });
   it('no server row is O7 or O8: their proof is the coordinator\'s to write', () => {
@@ -78,6 +79,7 @@ describe('a raise of each actionless builder stores its class', () => {
     const s = store();
     const r = raiseReadinessItem(s.db, { item: READINESS_ITEM_KINDS[0]!, key: 'k', text: { title: 'A fixture', why: 'w', how: ['h'] } }, NOW);
     if (!r.ok) throw new Error(r.error);
+    if ('cooling' in r) throw new Error('cooling');
     expect(itemById(s.db, r.itemId)?.operatorClass).toBe('O4');
   });
   it('the inbound scope item: O3', () => {
@@ -100,21 +102,24 @@ describe('a raise of each actionless builder stores its class', () => {
  *  comes from. Counted with the regex below over the tracked text, comments included, so a moved call changes nothing and a
  *  new one is red until it is listed here. */
 const RAISE_SITES: Record<string, { readonly n: number; readonly classFrom: string }> = {
-  'src/buildCaptureLane.ts': { n: 1, classFrom: 'untrusted-build (untrustedBuildItemsToRaise)' },
+  'src/buildCaptureLane.ts': { n: 2, classFrom: 'untrusted-build (untrustedBuildItemsToRaise) and testbox-login-refused (captureLoginItemMoves, overlord wave 197)' },
+  'src/collectNewClassStopLane.ts': { n: 1, classFrom: 'temp-cleanup-stop: Live lets the cleanup delete roots again (O1)' },
   'src/continuity/generationsLane.ts': { n: 1, classFrom: 'the item for a binding a renewal left behind (raiseStrandedItems) names O5' },
   'src/continuity/quizStore.ts': { n: 1, classFrom: 'the quiz lane port; quizLane.ts#runQuizLane names O5' },
   'src/continuity/renewalActs.ts': { n: 1, classFrom: 'the renewal-degraded item names O5' },
   'src/coord/endRequest.ts': { n: 1, classFrom: 'end-run' },
+  'src/coord/expireArchived.ts': { n: 1, classFrom: 'the archived coordinator held by the expiry lane (tellBoundHold, D-9773) names O3' },
   'src/coord/invariantFindingsStore.ts': { n: 1, classFrom: 'invariantItemOf names O5' },
   'src/coord/ledgersRoutes.ts': { n: 2, classFrom: 'the item door: the stated class, or unclassed in shadow (askClass.ts#classToStore)' },
-  'src/coord/ledgersStore.ts': { n: 2, classFrom: 'the definitions of raiseItem and raiseItemCheckedInTx' },
+  'src/coord/ledgersStore.ts': { n: 3, classFrom: 'the definitions of raiseItem, raiseItemCheckedInTx and raiseSubjectItemInTx (D-9770)' },
   'src/coord/overlordReadinessStore.ts': { n: 1, classFrom: 'raiseReadinessItem names O4' },
   'src/coord/overlordStartSteps.ts': { n: 1, classFrom: 'the foreign keep-awake marker names O6 (raiseForeignMarker, moved here by #4219)' },
   'src/coord/planRoutes.ts': { n: 1, classFrom: 'raisedItemInput names O3' },
   'src/coord/programmeLifecycleActs.ts': { n: 1, classFrom: 'end-programme' },
   'src/coord/reviewRelease.ts': { n: 1, classFrom: 'release-review' },
   'src/coord/runCloseRefusals.ts': { n: 1, classFrom: 'close-refused' },
-  'src/coord/store.ts': { n: 6, classFrom: 'CoordStore\'s delegates, which pass the input through (the sixth is the start lane\'s raise port; overlordAutoStartStore.ts#autoStartFailedItemInput names O4)' },
+  'src/coord/store.ts': { n: 6, classFrom: 'CoordStore\'s delegates, which pass the input through (the sixth is the start lane\'s raise port, on its subject since D-9770; overlordAutoStartStore.ts#autoStartFailedItemInput names O4)' },
+  'src/flows/flowsStore.ts': { n: 1, classFrom: 'the approval gate item (Kit wave 16): its input comes from flows/gatePass.ts#approvalItemOf, which names O8 with the operator reservation in classProof' },
   'src/diskLaneStallLane.ts': { n: 1, classFrom: 'disk-lane-stall (diskLaneStallItemOf)' },
   'src/linear/driftPass.ts': { n: 4, classFrom: 'linear-drift (its private raiseItem and its two calls)' },
   'src/linear/inboundLane.ts': { n: 2, classFrom: 'linear-team-workspace (sharedKeyItemInput) and linear-owner (ownerItemInput)' },
@@ -132,7 +137,7 @@ describe('the census of raise calls in server/src', () => {
     expect(ls.status).toBe(0);
     const found: Record<string, number> = {};
     for (const f of ls.stdout.split('\n').filter((x) => x.endsWith('.ts'))) {
-      const n = (readFileSync(path.join(SERVER, f), 'utf8').match(/\b(raiseItem|raiseItemWithMail|raiseItemCheckedInTx|raiseItemReached)\(/g) ?? []).length;
+      const n = (readFileSync(path.join(SERVER, f), 'utf8').match(/\b(raiseItem|raiseItemWithMail|raiseItemCheckedInTx|raiseItemReached|raiseSubjectItemInTx)\(/g) ?? []).length;
       if (n > 0) found[f] = n;
     }
     expect(found).toEqual(Object.fromEntries(Object.entries(RAISE_SITES).map(([f, v]) => [f, v.n])));

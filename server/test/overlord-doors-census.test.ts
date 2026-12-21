@@ -37,9 +37,12 @@ const READER_ROUTES = 'server/src/coord/overlordReaderRoutes.ts';
 const NAME_POOL_ROUTES = 'server/src/coord/overlordNamePoolRoutes.ts';
 // The research ask door (W2r PR 3, C93, C95): a routes file of its own.
 const RESEARCH_ROUTES = 'server/src/coord/overlordResearchRoutes.ts';
-const FILES = [OVERLORD_ROUTES, CONTINUITY_ROUTES, LEDGERS_ROUTES, NAME_LIST_ROUTES, LINKING_ROUTES, INBOX_ROUTES, HISTORY_ROUTES, SEQUENCE_ROUTES, BOARD_ROUTES, ACT_ROUTES, READER_ROUTES, NAME_POOL_ROUTES, RESEARCH_ROUTES] as const;
-/** Table 11.1d's server words (the later waves' words join here when their pieces land). */
-const SERVER_WORDS = ['continuity-v1', 'timers-v1', 'overlord-v1', 'overlord-readers-v1'];
+// The Overlord's four request doors (W2 request record PR B): a routes file of their own.
+const REQUEST_ROUTES = 'server/src/coord/overlordRequestRoutes.ts';
+const FILES = [OVERLORD_ROUTES, CONTINUITY_ROUTES, LEDGERS_ROUTES, NAME_LIST_ROUTES, LINKING_ROUTES, INBOX_ROUTES, HISTORY_ROUTES, SEQUENCE_ROUTES, BOARD_ROUTES, ACT_ROUTES, READER_ROUTES, NAME_POOL_ROUTES, RESEARCH_ROUTES, REQUEST_ROUTES] as const;
+/** Table 11.1d's server words (the later waves' words join here when their pieces land): `overlord-route-v1` with the request doors,
+ *  which no server advertises yet, so the gate refuses them `capability-missing` at step 2. */
+const SERVER_WORDS = ['continuity-v1', 'timers-v1', 'overlord-v1', 'overlord-readers-v1', 'overlord-route-v1'];
 const VERBS = new Set(['get', 'post', 'put', 'delete']);
 
 /** Every literal `app.<verb>('<path>'` registration of a source text, as `METHOD path`. */
@@ -159,6 +162,8 @@ describe('the table itself', () => {
       'name-pool-read', 'name-pool',
       // The research ask door (W2r PR 3): fenced; in shadow it performs no act kind.
       'research',
+      // The Overlord's four request doors (W2 request record PR B): fenced, each its own act kind, behind overlord-route-v1.
+      'open-request', 'drop-request', 'close-request', 'escalate-request',
       // The timer doors (W1, the Overlord's timers): every other session keeps W1a's path.
       'timer-set', 'timer-list', 'timer-cancel',
     ]);

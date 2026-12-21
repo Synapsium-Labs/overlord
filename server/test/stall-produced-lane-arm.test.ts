@@ -11,7 +11,8 @@ describe('the stall-produced Shadow lanes row', () => {
   it('is a lane the card knows, last, with no shadow log and no gate', () => {
     expect(STALL_PRODUCED_LANE).toBe('stall-produced');
     expect(isLaneArmLane(STALL_PRODUCED_LANE)).toBe(true);
-    expect(LANE_ARM_LANES[LANE_ARM_LANES.length - 1]).toBe(STALL_PRODUCED_LANE);
+    // It was last when it landed; the unattended-step lane's row (`stall-unattended`) follows it now.
+    expect(LANE_ARM_LANES[LANE_ARM_LANES.length - 2]).toBe(STALL_PRODUCED_LANE);
     expect(LANE_ARM_LANES.indexOf(STALL_PRODUCED_LANE)).toBeGreaterThan(LANE_ARM_LANES.indexOf(CAP_ADAPTIVE_LANE));
     expect(LANE_ARM_SHADOW_LOGS[STALL_PRODUCED_LANE]).toBeNull();
     expect(laneArmGate(STALL_PRODUCED_LANE)).toBeNull();

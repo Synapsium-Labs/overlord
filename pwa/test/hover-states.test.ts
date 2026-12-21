@@ -254,7 +254,7 @@ function hoverRules(src: string): { selector: string; guarded: boolean }[] {
 function cssFiles(dir: string): string[] {
   const out: string[] = [];
   for (const e of readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    const rel = path.join(dir, e.name);
+    const rel = path.posix.join(dir, e.name);
     if (e.isDirectory()) out.push(...cssFiles(rel));
     else if (e.name.endsWith('.css')) out.push(rel);
   }

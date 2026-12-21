@@ -46,6 +46,9 @@ describe("the operator's act and decline are not in ccrc-api's table", () => {
     for (const door of ['/api/items/:id/act', '/api/items/:id/decline']) {
       expect(paths, `${door} is a row of the client: a session could end a run`).not.toContain(door);
     }
+    // Programme console C2: "Decide this yourself" is the operator's ruling, so no session reaches it through the client either.
+    expect(paths, 'a session could send an item back in the operator\'s name').not.toContain('/api/items/:id/decide-yourself');
+    expect(client()).not.toContain('decide-yourself');
     // The coordinator's own decline of a request it owns (Overlord W2, `/api/requests/{id}/decline`) is another door: it ends no
     // run and keeps none, so its one row is taken out, by its whole path, before the text is read.
     const text = fs.readFileSync(CCRC_API, 'utf8').replaceAll('/api/requests/{id}/decline', '');
@@ -172,6 +175,7 @@ describe('the corpora no longer invoke curl', () => {
       'asks.answer',
       'asks.list',
       'asks.release',
+      'calls.record',
       'claims.release',
       'claims.take',
       'items.withdraw',
@@ -498,7 +502,12 @@ describe('the client stays closed', () => {
     // appended last).
     // The work state's two (collaboration section 3, Task 7) to one hundred and twenty-six: `work-state.set` takes the note
     // door's rule (a body naming either key refused, the pane's pair appended last) and `work-state.show` the pair in its query.
-    expect(routeKeys().size).toBe(126);
+    // The one attached-issues capture's row (linear-hierarchy wave 8) to one hundred and twenty-seven: `linking.capture` takes the
+    // linking doors' rule (a body naming either key refused, the pane's pair appended last).
+    // The Overlord's four request doors (request record PR B) to one hundred and thirty-one: `request.open`, `request.drop`,
+    // `request.close` and `request.escalate` take the coordinator's request rows' rule (a body naming either key refused, the
+    // pane's pair appended last).
+    expect(routeKeys().size).toBe(131);
     // The call record's fill is the one that REFUSES a caller's identity (D-8126): it tests the stripped copy for both keys and
     // refuses, then derives the pair from the pane and appends it LAST, byId then byUuid (review 2039 F7, review 3245 A2). Each
     // slice below ends at its own block's closing `fi`, so a later block's splice (`runs.review-rounds`) cannot satisfy it
@@ -534,7 +543,8 @@ describe('the client stays closed', () => {
     // `comments.read` the acknowledgement's (no body taken, one built from the pane's pair alone).
     // The Overlord's documents read (the reader doors, C94) joined them with the call record's rule, and the name pool door
     // (delegated rulings PR 13) with the documents read's.
-    expect(appendLast).toEqual(['calls.record', 'comments.answer', 'comments.read', 'goals.merged', 'goals.modify', 'goals.pin', 'linking.confirm', 'linking.suggest', 'note.add', 'note.close', 'note.handover', 'overlord.acknowledge', 'overlord.docs', 'overlord.name-pool', 'probe.answer', 'programme.outcome', 'programme.remaining', 'work-state.set']);
+    // The one attached-issues capture's door (linear-hierarchy wave 8) joined the linking doors' block with their rule.
+    expect(appendLast).toEqual(['calls.record', 'comments.answer', 'comments.read', 'goals.merged', 'goals.modify', 'goals.pin', 'linking.capture', 'linking.confirm', 'linking.suggest', 'note.add', 'note.close', 'note.handover', 'overlord.acknowledge', 'overlord.docs', 'overlord.name-pool', 'probe.answer', 'programme.outcome', 'programme.remaining', 'work-state.set']);
     const lastFirst = ['programme.outcome', 'programme.remaining', 'calls.record', 'linking.suggest', 'overlord.docs', 'overlord.name-pool'];
     expect(blocks.filter((x) => keysOf(x[1]!).some((k) => lastFirst.includes(k)))).toHaveLength(5);
     for (const b of blocks.filter((x) => keysOf(x[1]!).some((k) => lastFirst.includes(k)))) {

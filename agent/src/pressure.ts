@@ -4,20 +4,21 @@
 // The op takes no argument, so no path from a caller is ever read: the two files are fixed. They are kernel text,
 // never on a disk, so a stalled volume cannot hang this read. A file that cannot be read or parsed (no PSI in this
 // kernel, not a Linux box) throws, and the op answers an error: the server reads that as unmeasured, never as calm.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import type { PressureOpReply, ReadFailure } from '../../shared/agent-protocol.js';
-import { parsePressureText, readHostMachine, type HostMachine, type SessionMemLimit } from '../../shared/pressure.js';
+import { parsePressureText, readHostMachine, SCOPE_STALLS_MAX, type HostMachine, type ScopeStall, type SessionMemLimit } from '../../shared/pressure.js';
 
 /** The two files read, by resource. */
 export const PRESSURE_FILES = { memory: '/proc/pressure/memory', io: '/proc/pressure/io' } as const;
 
 /** Every read this op makes, so a test injects the answer. `totalmem` and `cores` are the machine's size
  *  (D-8920): the box's memory in bytes and the cores this process may run on. */
-export interface PressureSeams { readFile(p: string): string; totalmem(): number; cores(): number }
+export interface PressureSeams { readFile(p: string): string; readdir(p: string): string[]; totalmem(): number; cores(): number }
 
 const realSeams: PressureSeams = {
   readFile: (p) => readFileSync(p, 'utf8'),
+  readdir: (p) => readdirSync(p),
   totalmem: () => os.totalmem(),
   cores: () => os.availableParallelism(),
 };
@@ -158,10 +159,77 @@ export function measureMachine(given: Partial<PressureSeams> = {}): HostMachine 
   return machineOf(seams, findSessionTree(seams.readFile));
 }
 
-/** What the `pressure` op answers about the sessions beside the PSI: the slice's headroom and the machine's size, over
- *  ONE walk of the cgroup tree. Never throws; each is `null` when it could not be read. */
-export function measureSessions(given: Partial<PressureSeams> = {}): { headroomBytes: number | null; machine: HostMachine | null } {
+/** What the `pressure` op answers about the sessions beside the PSI: the slice's headroom and the machine's size, and,
+ *  given the registry's HOME, the most stalled session scopes (D-9702), over ONE walk of the cgroup tree. Never throws;
+ *  each is `null` when it could not be read. */
+export function measureSessions(given?: Partial<PressureSeams>): { headroomBytes: number | null; machine: HostMachine | null };
+export function measureSessions(given: Partial<PressureSeams>, home: string): { headroomBytes: number | null; machine: HostMachine | null; scopes: ScopeStall[] | null };
+export function measureSessions(given: Partial<PressureSeams> = {}, home?: string): { headroomBytes: number | null; machine: HostMachine | null; scopes?: ScopeStall[] | null } {
   const seams = { ...realSeams, ...given };
   const tree = findSessionTree(seams.readFile);
-  return { headroomBytes: headroomOf(seams.readFile, tree), machine: machineOf(seams, tree) };
+  const out = { headroomBytes: headroomOf(seams.readFile, tree), machine: machineOf(seams, tree) };
+  return home === undefined ? out : { ...out, scopes: scopesOf(seams, tree, home) };
+}
+
+// ── the session scopes' own stall (D-9702) ──────────────────────────────────────────────────────────────────────────
+// `/proc/pressure/memory` counts every stalled task on the box. One pane scope at its `memory.high`, holding most of the
+// box's runnable tasks (a runaway that keeps forking), makes that figure read as a fleet-wide stall while every other
+// session runs freely. So the op reads each child of the session slice (`claude-session@<id>.service` and the pane scopes
+// tmux makes, `tmux-spawn-<uuid>.scope`): its own `memory.pressure` `full avg10`, `memory.current` and `memory.high`, and
+// answers the `SCOPE_STALLS_MAX` most stalled, worst first. It decides nothing: whether one of them is the box's stall is
+// the server's (`server/src/pressure.ts#stallSourceOf`). The session a pane scope belongs to is read from the registry's
+// `<id>.panescope` (ccd's `_panescope_record`, its one writer, which holds the scope's unit name); a scope no marker
+// names, or a marker that cannot be read, has none (`null`). A child that is no cgroup with these files (it went away
+// between the listing and the read, or is no memory cgroup) is skipped. With no slice found, or a slice that cannot be
+// listed, the answer is `null`: unmeasured, never "no session stalls".
+
+const SESSION_UNIT = /^claude-session@(.+)\.service$/;
+const PANE_UNIT = /^tmux-spawn-[0-9a-f-]+\.scope$/;
+const PANESCOPE = /^(.+)\.panescope$/;
+
+/** One child of the slice, or null when it is not a scope this reads. */
+function scopeOf(read: (p: string) => string, slice: string, unit: string): Omit<ScopeStall, 'session'> | null {
+  if (!SESSION_UNIT.test(unit) && !PANE_UNIT.test(unit)) return null;
+  const dir = `${slice}/${unit}`;
+  let full: number; let current: number | null;
+  try {
+    const p = parsePressureText(read(`${dir}/memory.pressure`));
+    if (p === null) return null;
+    full = p.full.avg10;
+    current = nonNeg(read(`${dir}/memory.current`).trim());
+  } catch { return null; }
+  const high = limitFile(read, `${dir}/memory.high`);
+  if (current === null || high === 'absent' || high === 'unreadable') return null;
+  return { unit, fullAvg10: full, currentBytes: current, highBytes: high === 'none' || high === 0 ? null : high };
+}
+
+/** Each pane scope's session, from the registry's `<id>.panescope` markers (unit -> id). An unreadable registry is none. */
+function paneSessions(seams: PressureSeams, home: string): Map<string, string> {
+  const reg = `${home}/.cc-sessions`;
+  const out = new Map<string, string>();
+  let names: string[];
+  try { names = seams.readdir(reg); } catch { return out; }
+  for (const name of names) {
+    const m = PANESCOPE.exec(name);
+    if (m === null) continue;
+    try { const unit = seams.readFile(`${reg}/${name}`).trim(); if (PANE_UNIT.test(unit)) out.set(unit, m[1]!); } catch { /* none */ }
+  }
+  return out;
+}
+
+/** The session slice's most stalled scopes, worst first, or null when the slice could not be read. Never throws. */
+export function measureScopes(home: string, given: Partial<PressureSeams> = {}): ScopeStall[] | null {
+  const seams = { ...realSeams, ...given };
+  return scopesOf(seams, findSessionTree(seams.readFile), home);
+}
+
+function scopesOf(seams: PressureSeams, tree: SessionTree, home: string): ScopeStall[] | null {
+  const { slice } = tree;
+  if (slice === null) return null;
+  let units: string[];
+  try { units = seams.readdir(slice); } catch { return null; }
+  const read = units.map((u) => scopeOf(seams.readFile, slice, u)).filter((s): s is Omit<ScopeStall, 'session'> => s !== null);
+  const worst = read.sort((a, b) => b.fullAvg10 - a.fullAvg10 || a.unit.localeCompare(b.unit)).slice(0, SCOPE_STALLS_MAX);
+  const panes = worst.some((s) => PANE_UNIT.test(s.unit)) ? paneSessions(seams, home) : new Map<string, string>();
+  return worst.map((s) => ({ ...s, session: SESSION_UNIT.exec(s.unit)?.[1] ?? panes.get(s.unit) ?? null }));
 }

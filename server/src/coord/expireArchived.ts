@@ -12,7 +12,7 @@ import { childReclaimHasCoordinated } from './childReclaim.js';
 import { readSwitches } from '../../../shared/switches.js';
 import {
   EXPIRE_ASKS_AGAIN_CADENCE, EXPIRE_CHILD_LIVE_MARKER, EXPIRE_HALT_WORDS, EXPIRE_LANE_LIVE_MARKER, EXPIRE_TOKEN_KIND, archivedExpiryStoreSkip, expireKeptParts, parseExpireAudit,
-  archivedExpiryVerdict,
+  archivedExpiryVerdict, boundHoldItemOf, boundHoldItemStands,
   parseExpireResult, reviewKeeps,
   type ArchivedExpiryOutcome, type ExpireAuditRead, type ExpiryStoreRead,
 } from '../archivedExpiry.js';
@@ -40,8 +40,8 @@ import { retireAct, type RetireActPort } from '../retireLane.js';
  *   2. ONE registry listing: `reclaim-paused` — the fleet's one cleanup switch — stops it, and so does a listing that
  *      could not be taken;
  *   3. the STORE, re-read for this row (`readExpiryStore`, the destructive-grade reads child reclamation's executor
- *      takes at its act): a run that names it as worker or claimant, a review that still needs it, or a store that
- *      cannot say, defers it. The lane read these when its pass began; a run can bind the row since, and ccd cannot
+ *      takes at its act): a run that names it as worker or claimant, a review that still needs it, a programme that
+ *      has not ended and still names it as its coordinator (D-9773), or a store that cannot say, defers it. The lane read these when its pass began; a run can bind the row since, and ccd cannot
  *      see the coordination store, so this read is the only guard of the run conjuncts at the act;
  *   4. a person looking at the session defers it — WITHOUT a ceiling (spec §5.3: "Presence defers WITHOUT a
  *      ceiling" — that spec's "presence" is the viewer claim `Viewers` now holds);
@@ -158,11 +158,19 @@ export function readExpiryStore(coord: WatcherCoordPort, id: string, child?: { r
     if (openWorker || openClaimant) return { ok: true, openWorker, openClaimant, reviewing: false };
     const review = expiryReviewing(coord, id);
     if (!review.ok) return review;
-    return { ok: true, openWorker, openClaimant, reviewing: review.reviewing, ...(child === undefined ? {} : { coordinated: childEverCoordinated(coord, id, child.rowUuid) }) };
+    return { ok: true, openWorker, openClaimant, reviewing: review.reviewing, ...boundProgrammeOf(coord, id),
+      ...(child === undefined ? {} : { coordinated: childEverCoordinated(coord, id, child.rowUuid) }) };
   } catch (err) {
     return { ok: false, detail: err instanceof Error ? err.message : String(err) };
   }
 }
+
+/** D-9773: `boundProgramme` for an `ExpiryStoreRead` — the programme this session is still the bound coordinator of, or
+ *  nothing. Shared by the lane's pass and the act's re-read; a read that throws is the caller's store failure. */
+export const boundProgrammeOf = (coord: Pick<WatcherCoordPort, 'boundProgramme'>, id: string): { boundProgramme?: string } => {
+  const slug = coord.boundProgramme(id);
+  return slug === null ? {} : { boundProgramme: slug };
+};
 
 /** A child that EVER coordinated is never taken (spec §4): the reclaim lane's own fence, over terminal runs too.
  *  A read that throws is `null` — doubt keeps. */
@@ -205,6 +213,35 @@ async function expireAct(deps: Omit<ExpireArchivedDeps, 'coord'> & { coord: Watc
   // cut short" answer: `failed`, resumable — retried, and never a refusal, a box word or a composition error.
   if (res.ran === false) return { kind: 'failed' as const, resumable: true, detail: notRanSentence(argv[0] ?? 'ccd', res) };
   return parseExpireResult(sessionId, res.stdout, res.stderr);
+}
+
+// ── the programme-bound hold (D-9773) ───────────────────────────────────────
+
+/**
+ * D-9773: the lane held `sessionId`'s archive because it is still the bound coordinator of `slug`, a programme that has not
+ * ended (`programme-bound`): say so once in the log, and raise the operator's item on the programme unless one already
+ * stands for this archive (`boundHoldItemStands`). The item is raised in the archived session's name by the server
+ * (`ccrc`), through the one item writer. Answers whether the hold was told; a store that throws is logged and told again
+ * on a later pass.
+ */
+export function tellBoundHold(
+  coord: Pick<WatcherCoordPort, 'itemsTitledFrom' | 'raiseItem'>, sessionId: string, archivedAt: number, slug: string, now: number,
+): boolean {
+  console.warn(`ccrc-server: sweepArchivedExpiry: ${sessionId}'s archive is past its cleanup date but held: it is still the `
+    + `coordinator of programme ${slug}, which has not ended`);
+  try {
+    const item = boundHoldItemOf(slug, sessionId);
+    if (boundHoldItemStands(coord.itemsTitledFrom(slug, sessionId, item.title), item.title, archivedAt)) return true;
+    coord.raiseItem({ program: slug, runId: null, raisedBy: sessionId, kind: 'do', title: item.title, why: item.why, how: item.how,
+      options: null, neededBy: 'soon', soonLabel: item.soonLabel, secretSlot: null,
+      // Whether the programme goes on, and under whom, is the programme's direction: the operator's call.
+      operatorClass: 'O3' }, now, 'ccrc');
+    return true;
+  } catch (err) {
+    console.warn(`ccrc-server: sweepArchivedExpiry: the item for ${slug}'s archived coordinator ${sessionId} could not be raised `
+      + `(${err instanceof Error ? err.message : String(err)})`);
+    return false;
+  }
 }
 
 // ── the feed row ─────────────────────────────────────────────────────────────

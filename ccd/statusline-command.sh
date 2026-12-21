@@ -190,7 +190,23 @@ fi
 [ -n "$target" ] && segments+=("🎯 ${target}")
 
 # ── 4. Context usage — color-coded green(<50%) / yellow(50-80%) / red(>80%) ──
-used_pct=$(printf '%s' "$input" | jq -r '.context_window.used_percentage // empty' 2>/dev/null)
+# The client can report a percentage of its smaller auto-compact window.
+# Measure the current request once, including cached input. The lifetime total
+# below remains independent. A reset or incomplete sample has no pressure.
+client_window=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}
+ctx_input=""
+pressure_lib="${BASH_SOURCE[0]%/*}/lib"
+[[ -f "$pressure_lib/transcript.jq" ]] || pressure_lib="$HOME/.cc-sessions/lib"
+# During a rolling upgrade an older transcript library has no pressure
+# reader. Keep the existing display and publish no verified input then.
+if [[ "$client_window" =~ ^([1-9][0-9]{5}|1000000)$ ]] &&
+   pressure=$(printf '%s' "$input" | jq -L "$pressure_lib" -r '
+     include "transcript"; .context_window | current_pressure | @tsv' 2>/dev/null); then
+  read -r used_pct ctx_input <<< "$pressure"
+else
+  client_window=""
+  used_pct=$(printf '%s' "$input" | jq -r '.context_window.used_percentage // empty' 2>/dev/null)
+fi
 if [ -n "$used_pct" ]; then
   pct_int=$(printf "%.0f" "$used_pct")
   if   [ "$pct_int" -ge 80 ]; then ctx_color="$RED"
@@ -616,20 +632,25 @@ fi
 if [ -n "$ccd_id" ]; then
   if [ -n "$usage_file" ]; then
     usage_json=$(printf '%s' "$input" | jq -c \
+      --arg client "$client_window" --arg current "$ctx_input" --arg pressure "$used_pct" \
       --arg ts "$(date +%s)" --arg acct "$acct_id" --arg agent "$agent_name" "$sl_limits_def"'{
         ts: ($ts | tonumber),
         uuid: (.session_id // null),
         account: (if $acct == "" then null else $acct end),
         model: (.model.id // null),
         effort: (.effort.level // null),
-        ctxPct: (.context_window.used_percentage // null),
+        ctxPct: (if $client == "" then .context_window.used_percentage // null
+                 elif $current == "" then null else ($pressure | tonumber) end),
         ctxTokens: (.context_window.total_input_tokens // null),
         ctxWindow: (.context_window.context_window_size // null),
         cost: (.cost.total_cost_usd // null),
         cacheExpiresAt: (.prompt_cache.expires_at | if type == "number" then . else null end),
         agent: (if $agent == "" then null else $agent end),
         limits: limits
-      }' 2>/dev/null)
+      } + (if $client == "" then {} else {
+        compactWindow: ($client | tonumber),
+        ctxInput: (if $current == "" then null else ($current | tonumber) end)
+      } end)' 2>/dev/null)
     if [ -n "$usage_json" ]; then
       # atomic tmp-and-rename, the registry's own discipline (`_reg_set`)
       usage_tmp="$usage_target_dir/.$ccd_id.$$.tmp"

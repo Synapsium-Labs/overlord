@@ -35,7 +35,7 @@ export const ANCHOR_RENDER_SET: MutantSet<Anchor> = {
     // A1, the plan's: the canaries clipped before the role line (the role line takes the canaries' room).
     { id: 'A1', old: 'const room = ANCHOR_CEILING.start - utf8Bytes(head) - utf8Bytes(fixed) - 1;', new: 'const room = ANCHOR_CEILING.start - utf8Bytes(head) - 1;' },
     // A2, the plan's: the instruction dropped.
-    { id: 'A2', old: "form === 'start' ? [canaryLine(a, form), countsLine(f), instruction] :", new: "form === 'start' ? [canaryLine(a, form), countsLine(f)] :" },
+    { id: 'A2', old: "form === 'start' ? [canaryLine(a, form), countsLine(f), ...readyLine(f), instruction] :", new: "form === 'start' ? [canaryLine(a, form), countsLine(f), ...readyLine(f)] :" },
     // A3, the plan's: the prompt form past 600.
     { id: 'A3', old: "if (form === 'prompt') return `${ANCHOR_PREFIX} ${fixed}`;", new: '' },
     // A4, the plan's: `n` read for a start not yet minted.
@@ -56,9 +56,21 @@ export const ANCHOR_RENDER_SET: MutantSet<Anchor> = {
     // Door process A2, review 2735 F3: the Overlord's instruction names its card door, every other role's the client.
     { id: 'D5', old: "f.role === 'overlord' ? ANCHOR_INSTRUCTION_DOOR : ANCHOR_INSTRUCTION", new: 'ANCHOR_INSTRUCTION' },
     { id: 'D6', old: "f.role === 'overlord' ? ANCHOR_INSTRUCTION_DOOR : ANCHOR_INSTRUCTION", new: 'ANCHOR_INSTRUCTION_DOOR' },
+    // Coordinator unattended work R1: the ready line, its own line after the counts, held counted, unmeasured never zero.
+    { id: 'R1', old: "[canaryLine(a, form), countsLine(f), ...readyLine(f), instruction]", new: "[canaryLine(a, form), countsLine(f), instruction]" },
+    { id: 'R2', old: "return [held === 0 ? `ready ${steps}` : `ready ${steps} · ${held} held`];", new: "return [`ready ${steps}`];" },
+    { id: 'R3', old: "if (r.kind === 'unmeasured' || r.value.some((p) => p.list.kind === 'unmeasured')) return [`ready ${ANCHOR_UNMEASURED}`];", new: "if (r.kind === 'unmeasured') return [`ready ${ANCHOR_UNMEASURED}`];" },
   ],
   suite(m): Record<string, SuiteCase> {
     return {
+      'the ready line follows the counts, counts held programmes, and an unread list is unmeasured (R1)': () => {
+        const step = { ticketKey: 't1', title: null, epicKey: 'e1', phaseKey: 'p1', phaseNumber: 1, stepWord: null };
+        const readList = { kind: 'read', steps: [step, { ...step, ticketKey: 't2' }], hasCurrentPhase: true, unsequenced: 0 } as const;
+        const lines = (value: CardFacts['readyList']) => m.renderAnchor(facts({ readyList: value }), LIVE, 'start').split('\n');
+        expect(lines(read([{ programme: 'prog-a', list: readList }])).slice(2, 4)).toEqual(['counts: 0 runs · 0 open items and asks · 0 outstanding mail · 0 notes', 'ready 2']);
+        expect(lines(read([{ programme: 'prog-a', list: readList }, { programme: 'prog-b', list: { kind: 'held', hold: 'paused' } }]))).toContain('ready 2 · 1 held');
+        expect(lines(read([{ programme: 'prog-a', list: readList }, { programme: 'prog-b', list: { kind: 'unmeasured', why: 'pause-unread' } }]))).toContain('ready unmeasured');
+      },
       'the four parts, in order': () => {
         expect(m.renderAnchor(facts({ runs: read([run(1, 'prog-a')]) }), LIVE, 'start').split('\n'))
           .toEqual([`${m.ANCHOR_PREFIX} role: coordinator of prog-a`, CANARY, 'counts: 1 runs · 0 open items and asks · 0 outstanding mail · 0 notes', m.ANCHOR_INSTRUCTION]);

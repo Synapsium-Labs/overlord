@@ -21,7 +21,7 @@
 #     this process's caller does not supply. Absent, it REFUSES; it never guesses
 #     a host. (A worker guessed one on 2026-08-25 and reported success against
 #     nothing.)
-#   * The route comes from ROUTES below, one-hundred-and-twenty-six rows, and nothing else; the
+#   * The route comes from ROUTES below, one-hundred-and-thirty-one rows, and nothing else; the
 #     four claimant rows name the question door family's template, their only
 #     door since the old ones were retired (D-7324), refused here, unsent, when a
 #     current cap file says the server lacks `questions-v1` (D-7328); `runs
@@ -31,8 +31,9 @@
 #     `capability-missing` for `plan-phases-v1` (programme work map WM0), `plan ticket-done` the same for
 #     `plan-ticket-done-v1` (WM1), and `plan take` and `plan triage` the same for `plan-inbound-v1` (D-8736), these four rows
 #     from one table gate (D-8183), the three
-#     `timer` rows `capability-missing` for `timers-v1` (Overlord W1a, the timers piece), and the four
-#     `request` rows `capability-missing` for `overlord-route-v1` (Overlord W2, the coordinator's request doors);
+#     `timer` rows `capability-missing` for `timers-v1` (Overlord W1a, the timers piece), and the eight
+#     `request` rows `capability-missing` for `overlord-route-v1` (Overlord W2, the coordinator's request doors
+#     and the Overlord's);
 #     the two `gateway` rows carry the launch credential (below).
 #   * The only caller-supplied text that ever reaches a URL is an id or a query
 #     value the row itself declares, each validated against `SAFE_RE` BEFORE the
@@ -153,7 +154,7 @@ SAFE_RE='^[A-Za-z0-9_-]+$'
 # (`/api/questions/<ask|approval>-{id}/<rule|release>`): from Q3j it was their
 # fifth field, sent only while the server advertised `questions-v1` (D-7325), and
 # since the old doors were retired it is their path (D-7324). Every row has four.
-# One-hundred-and-twenty-six rows, and that word is SCANNED: `server/test/ccrc-api.test.ts`
+# One-hundred-and-thirty-one rows, and that word is SCANNED: `server/test/ccrc-api.test.ts`
 # derives the count from the table below and reds if this line or the bullet at
 # the top of this file states a different one. The original rows were chosen on
 # 2026-08-26 by measuring the skill corpora; the standing executable-corpus
@@ -319,6 +320,15 @@ declare -A ROUTES=(
   [request.decline]='POST|/api/requests/{id}/decline|yes|-'
   [request.blocked]='POST|/api/requests/{id}/blocked|yes|-'
   [request.failed]='POST|/api/requests/{id}/failed|yes|-'
+  # The Overlord's four request doors (Overlord W2, request record PR B): it opens a request (citing operator messages or none),
+  # and drops, closes or escalates one it holds. Each takes its body on `--json -`, attributed to this pane by the rule above (a
+  # body that names `byId` or `byUuid` is refused, unsent), and is refused unsent by the same `overlord-route-v1` gate. The `{id}`
+  # is the REQUEST's id. The door process calls them with the fence's headers; the server refuses each `capability-missing` until
+  # it advertises the word.
+  [request.open]='POST|/api/overlord/requests|no|-'
+  [request.drop]='POST|/api/overlord/requests/{id}/drop|yes|-'
+  [request.close]='POST|/api/overlord/requests/{id}/close|yes|-'
+  [request.escalate]='POST|/api/overlord/requests/{id}/escalate|yes|-'
   # Comments on a document section, the coordinator's side (spec 2026-11-30 §7, SC3): `comments list <programme>` lists the
   # programme's comments not yet answered (ids, documents, pins, lines, states, times: no words and no label); `comments read
   # <id>` prints the comment's envelope as served, its words inside a fence of their own, and records it Read; `comments answer
@@ -361,6 +371,10 @@ declare -A ROUTES=(
   # operator's name: the suggestion row's form (a body of `project`, `team` and `workspace`, the pane's pair spliced, a body naming
   # either refused). Its door is an Overlord door: the door process sends it fenced, and any other caller is refused by the gate.
   [linking.confirm]='POST|/api/linking/confirm|no|-'
+  # The one live capture of the attached-issues read (linear-hierarchy wave 8): a coordinator takes it for a project its programme
+  # is homed in, the suggestion row's form (a body of `project` and `programme`, the pane's pair spliced, a body naming either
+  # refused). The URLs are the server's own. Taken once: a second call answers `capture-taken`, with the stored capture.
+  [linking.capture]='POST|/api/linking/attached-capture|no|-'
   # The start report (Overlord W1a, spec §3.3.11): the session hook reports one SessionStart of its own session. `{id}` is the
   # session's id; the body (`fromId`, `fromUuid`, `startedUuid`, `reportId`, `source`, `model`, `rowIncarnation`, `reportedAt`) is
   # one JSON report, as the hook builds it or keeps it on one line of its spool.
@@ -606,6 +620,8 @@ usage() {
       printf '  %-18s %-5s %s%s\n' "${k/./ }" "$m" "$p" "$q"
     done
     printf '  %-18s %s\n' '' 'coordinators intent takes set|clear --session <this session'"'"'s id> and nothing else'
+    printf '  %-18s %s\n' '' 'calls record <slug> --json -: a block takes wakeOn and may name "ticket": <a ticket key of the'
+    printf '  %-18s %s\n' '' 'programme'"'"'s plan> and no runId, so that ticket alone waits until the block wakes or lapses'
     printf '  %-18s %s\n' 'whoami' 'this session'"'"'s {id,uuid}, from tmux + the registry'
     printf '  %-18s %s\n' 'card' 'this session'"'"'s card, one page per call (--page N --hash H; --door phrases the next step as a door call), as plain text'
     printf '  %-18s %s\n' 'card --anchor' 'its short part for the session hook (--form start|prompt|fork|delta): an anchor answer as it came, else exit 3'
@@ -1157,15 +1173,21 @@ cmd_inbox() {   # url of the read
   fi
 
   # The answer's shape, checked whole before anything is printed or acked: ids are positive integers and every text
-  # is a string with no NUL, so the NUL-separated read below splits exactly where the entries do.
+  # is a string with no NUL, so the NUL-separated read below splits exactly where the entries do. Its fourth word is a
+  # coordinator's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 Table 17): a safe whole number
+  # (at most 2^53-1: above it a JSON number is not exact, and jq prints some larger ones as `1E+17`), `unmeasured`, or
+  # `-` when the field is absent or not one of those, which prints no footer.
   shape=$(jq -r 'if (.ok == true and (.deliveries | type) == "array"
         and (.remaining | type) == "number" and (.abandoned | type) == "number"
         and all(.deliveries[]; type == "object" and (.deliveryId | type) == "number" and .deliveryId >= 1
           and .deliveryId == (.deliveryId | floor) and (.text | type) == "string" and (.text | contains("\u0000") | not)))
-      then "\(.remaining) \(.abandoned) \(.deliveries | length)" else "bad" end' "$REQ_OUT" 2>/dev/null) || shape='bad'
+      then "\(.remaining) \(.abandoned) \(.deliveries | length) \(if (.readySteps | type) == "number" and .readySteps >= 0
+        and .readySteps <= 9007199254740991 and .readySteps == (.readySteps | floor) then .readySteps elif .readySteps == "unmeasured" then "unmeasured" else "-" end)"
+      else "bad" end' "$REQ_OUT" 2>/dev/null) || shape='bad'
   local -a ids=() texts=()
-  if [[ "$shape" =~ ^([0123456789]+)\ ([0123456789]+)\ ([0123456789]+)$ ]]; then
-    remaining="${BASH_REMATCH[1]}"; abandoned="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"
+  local ready='-'
+  if [[ "$shape" =~ ^([0123456789]+)\ ([0123456789]+)\ ([0123456789]+)\ ([0123456789]+|unmeasured|-)$ ]]; then
+    remaining="${BASH_REMATCH[1]}"; abandoned="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"; ready="${BASH_REMATCH[4]}"
     # Read whole before the first ack: each ack's answer is written over this same temp file.
     mapfile -t ids < <(jq -r '.deliveries[].deliveryId' "$REQ_OUT" 2>/dev/null)
     # A mail from the Overlord's role carries its quote beside the text (request ids B, RI13): printed after the entry, one line
@@ -1211,6 +1233,11 @@ cmd_inbox() {   # url of the read
   fi
   (( remaining == 0 )) || printf 'inbox: %s more unacked; run mail inbox again\n' "$remaining"
   (( abandoned == 0 )) || printf 'inbox: %s abandoned deliveries are not shown; mail list --to %s lists them\n' "$abandoned" "$DERIVED_ID"
+  if [[ "$ready" == 'unmeasured' ]]; then
+    printf "inbox: the steps standing ready could not be counted; your card's ready list names them\n"
+  elif [[ "$ready" =~ ^[0123456789]+$ ]] && (( ready > 0 )); then
+    printf "inbox: %s steps stand ready; your card's ready list can name more while a run moves or the cap or a block holds\n" "$ready"
+  fi
   (( show_only == 0 )) || inbox_bare
   exit 0
 }
@@ -1724,11 +1751,11 @@ main() {
     query+="${query:+&}byId=$DERIVED_ID&byUuid=$DERIVED_UUID"
   fi
 
-  # THE SUGGESTION AND CONFIRM DOORS' IDENTITY (D-8808, D-8809), the `calls.record` rule: a suggestion or a confirm is attributed
-  # to this pane, so a body that names `byId` or `byUuid` is REFUSED, unsent, and both are appended LAST from `derive_identity`,
-  # byId then byUuid (review 2039 F7, review 3245 A2: a parser keeps the later of two duplicate keys, so a spelling the textual
-  # test misses never outranks the pane's); a bodyless call is refused.
-  if [[ "$key" == 'linking.suggest' || "$key" == 'linking.confirm' ]]; then
+  # THE SUGGESTION, CONFIRM AND CAPTURE DOORS' IDENTITY (D-8808, D-8809, linear-hierarchy wave 8), the `calls.record` rule: a
+  # suggestion, a confirm or a capture is attributed to this pane, so a body that names `byId` or `byUuid` is REFUSED, unsent, and
+  # both are appended LAST from `derive_identity`, byId then byUuid (review 2039 F7, review 3245 A2: a parser keeps the later of two
+  # duplicate keys, so a spelling the textual test misses never outranks the pane's); a bodyless call is refused.
+  if [[ "$key" == 'linking.suggest' || "$key" == 'linking.confirm' || "$key" == 'linking.capture' ]]; then
     [[ -n "$body" ]] || refuse 'no-body' "${key/./ } needs a body on --json"
     local sb="${body//[[:space:]]/}"
     case "$sb" in

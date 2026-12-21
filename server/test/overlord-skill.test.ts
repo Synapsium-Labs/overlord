@@ -251,7 +251,24 @@ function acceptedWords(wave: string, byWave: Map<string, string[]>): string[] {
   return wave === 'W1a' ? [...words, 'no word'] : words;
 }
 
-/** Every door row of the references: starting.md's door table, and each reference's doors line. */
+/** Each `**The doors.**` paragraph of one reference, read whole however it wraps (its lines up to the next blank line),
+ *  cut to its doors sentence: the text up to the first full stop after a bracket. A reader that took only the paragraph's
+ *  first line read no door once the paragraph wrapped (review 5905 F1). */
+function doorsSentences(text: string): string[] {
+  const out: string[] = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.startsWith('**The doors.**')) continue;
+    const para: string[] = [];
+    for (let j = i; j < lines.length && lines[j]!.trim() !== ''; j++) para.push(lines[j]!);
+    const whole = para.join(' ').slice('**The doors.**'.length);
+    const end = /\)\.(\s|$)/.exec(whole);
+    out.push(end ? whole.slice(0, end.index + 1) : whole);
+  }
+  return out;
+}
+
+/** Every door row of the references: starting.md's door table, and each reference's doors paragraph. */
 function doorRows(): Array<{ file: string; door: string; words: string[] }> {
   const out: Array<{ file: string; door: string; words: string[] }> = [];
   for (const file of REFERENCES) {
@@ -265,8 +282,8 @@ function doorRows(): Array<{ file: string; door: string; words: string[] }> {
         for (const d of door!.matchAll(/`([^`]+)`/g)) out.push({ file, door: d[1]!, words });
       }
     }
-    for (const line of lines.filter((l) => l.startsWith('**The doors.**'))) {
-      for (const group of line.slice('**The doors.**'.length).split(';')) {
+    for (const sentence of doorsSentences(text)) {
+      for (const group of sentence.split(';')) {
         const at = group.indexOf('(');
         if (at === -1) continue;
         const words = [...group.slice(at).matchAll(/`([a-z][a-z-]*-v\d+)`/g)].map((m) => m[1]!);
@@ -302,6 +319,18 @@ function steps(text: string): Array<{ n: number; text: string }> {
 // door name in starting.md to its row in server/src/coord/overlordDoors.ts, whose word it must carry (D-8809: the Linear
 // hierarchy's team confirm; delegated rulings PR 13: the name pool's read and door).
 const OUTSIDE_SPEC: Readonly<Record<string, string>> = { 'link team': 'link-team', 'name pool read': 'name-pool-read', 'name pool': 'name-pool' };
+// A door Table 11.1e has no row for, though another of its rows shares the door's first word, so the table's reader would
+// land it on the wrong row: `escalate request` is a W2 request door (w2-requests Task B4, its row `escalate-request` in
+// overlordDoors.ts, word `overlord-route-v1`), while the table's only escalate row is W3's "Answer and escalate", the
+// operator's escalate doors. It is checked against its own row's word instead (review 5905 F1).
+const TABLE_ROW_ELSEWHERE: Readonly<Record<string, string>> = { 'escalate request': 'escalate-request' };
+// Every door each reference's doors paragraph names, the census's floor: a reader that reads fewer reds here.
+const DOORS_PARAGRAPH: Readonly<Record<string, readonly string[]>> = {
+  'answering.md': ['attach-brief', 'propose-command', 'object', 'seal-prediction', 'propose-grant', 'answer', 'escalate',
+    'return-over-asked', 'state-a-fact', 'raise-item'],
+  'operator-model.md': ['model', 'model-write', 'messages'],
+  'routing.md': ['open request', 'drop request', 'close request', 'escalate request', 'relay', 'nudge-owner', 'start'],
+};
 
 describe('the Overlord skill: its references', () => {
   it('carries exactly the four references', () => {
@@ -325,8 +354,9 @@ describe('the Overlord skill: its references', () => {
     expect(rows.length, 'the references name no doors').toBeGreaterThan(20);
     const wrong: string[] = [];
     for (const { file, door, words } of rows) {
-      if (door in OUTSIDE_SPEC) {
-        const row = OVERLORD_DOORS[OUTSIDE_SPEC[door]!];
+      const ownRow = OUTSIDE_SPEC[door] ?? TABLE_ROW_ELSEWHERE[door];
+      if (ownRow !== undefined) {
+        const row = OVERLORD_DOORS[ownRow];
         if (!row || row.group !== 'overlord') { wrong.push(`${file}: ${door} has no Overlord row in overlordDoors.ts`); continue; }
         if (words.length !== 1 || words[0] !== row.word) wrong.push(`${file}: ${door} carries ${words.join(', ') || 'nothing'}; its row in overlordDoors.ts has the word ${row.word}`);
         continue;
@@ -344,6 +374,25 @@ describe('the Overlord skill: its references', () => {
     for (const door of Object.keys(OUTSIDE_SPEC)) {
       expect(() => waveOf(door), `Table 11.1e now names ${door}; drop it from OUTSIDE_SPEC`).toThrow(`Table 11.1e has no row for the door ${door}`);
       expect(doorRows().some((r) => r.file === 'starting.md' && r.door === door), `${door} is not in starting.md's door table`).toBe(true);
+    }
+  });
+
+  it('reads every door of each doors paragraph, however the paragraph wraps', () => {
+    const files = REFERENCES.filter((f) => doorsSentences(readRef(f)).length > 0);
+    expect(files.sort(), 'a reference gained or lost its doors paragraph').toEqual(Object.keys(DOORS_PARAGRAPH).sort());
+    for (const file of files) {
+      // starting.md, the one reference with a door table, has no doors paragraph, so these rows are the paragraph's alone.
+      const read = doorRows().filter((r) => r.file === file).map((r) => r.door);
+      expect(read, `${file}: the census read fewer or other doors than its doors paragraph names`).toEqual(DOORS_PARAGRAPH[file]);
+    }
+  });
+
+  it('gives a door whose first word lands on another row of Table 11.1e its own row instead', () => {
+    for (const [door, key] of Object.entries(TABLE_ROW_ELSEWHERE)) {
+      expect(OVERLORD_DOORS[key]?.group, `${door} has no Overlord row`).toBe('overlord');
+      // The table's reader does land it somewhere, on a row that is not its own, which is why it needs its own row here.
+      expect(waveOf(door), `Table 11.1e now gives ${door} its own wave; drop it from TABLE_ROW_ELSEWHERE`).not.toBe('W2');
+      expect(doorRows().some((r) => r.door === door), `${door} is in no reference's doors`).toBe(true);
     }
   });
 

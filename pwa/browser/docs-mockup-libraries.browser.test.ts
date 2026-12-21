@@ -15,10 +15,12 @@
 //                                 supporting evidence only, since a request the policy refuses never reaches it (the frame
 //                                 lists no CDN origin) and it can miss one the frame makes while it loads (measured in the F5
 //                                 rows below).
-//   Mermaid's defaults            (the coordinator's ruling of 2026-12-05 on the front module) the import alone draws;
-//                                 `initialize({startOnLoad: true})` draws; with `false` nothing is drawn until the page calls
-//                                 `run`, then it draws; the page's theme is kept; a page naming `elk` gets the build's own
-//                                 error and the frame goes on.
+//   Mermaid's defaults            (the front module is the reader library's, `mermaidPageModule`, library 1.3.0; the coordinator's
+//                                 ruling of 2026-12-05) the import alone draws; `initialize({startOnLoad: true})` draws; with
+//                                 `false` nothing is drawn until the page calls `run`, then it draws; the page's theme is kept;
+//                                 a mindmap and a swimlane-beta keep their own layouts under the site configuration's `dagre`;
+//                                 a layout the page names is kept; a page naming `elk` gets the build's own error and the
+//                                 frame goes on.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts
 // browser/docs-mockup-libraries.browser.test.ts )`, through `ccrc test`.
@@ -426,6 +428,63 @@ report(() => { const c = mermaid.mermaidAPI.getConfig(); return { theme: c.theme
     // Mermaid's theme, read on its own so the browser files' theme guard does not take it for a console theme.
     expect(out.theme).toBe('dark');
     expect(out).toMatchObject({ curve: 'step', layout: 'dagre' });
+  });
+
+  // What a drawn diagram reports: its role (Mermaid's `aria-roledescription` on the SVG), the classes of its groups, and the
+  // configuration Mermaid reports once it has drawn. The site configuration's `layout` is `dagre` (the library's module puts it
+  // there, through `mermaidAPI.updateSiteConfig`), so a diagram that keeps its own layout is told by what it drew.
+  const SHAPE = `report(() => {
+  const svg = document.querySelector('pre.mermaid svg');
+  const c = mermaid.mermaidAPI.getConfig();
+  return {
+    role: svg.getAttribute('aria-roledescription'),
+    groups: [...new Set([...svg.querySelectorAll('g')].map((g) => g.getAttribute('class')).filter(Boolean))],
+    layout: c.layout, mindmapLayout: c.mindmap.layoutAlgorithm, swimlaneLayout: c.swimlane.layout,
+  };
+});`;
+  interface Shape { role: string; groups: string[]; layout: string; mindmapLayout: string; swimlaneLayout: string }
+  /** Whether the diagram drew its groups with the swimlane layout (a lane's cluster) or the dagre graph's (a root group). */
+  const swimlaneDrawn = (s: Shape): boolean => s.groups.includes('cluster swimlane');
+
+  it('a mindmap keeps its own layout (cose-bilkent) while the site configuration says dagre', async () => {
+    const { frame } = await open(doc('', `<pre class="mermaid">mindmap\n  root((r))\n    a\n    b</pre><script type="module">import mermaid from '${MERMAID}';
+${DRAWN}
+${SHAPE}</script>`), 1);
+    const out = await outOf<Shape>(frame, 'the mindmap');
+    expect(out).toMatchObject({ role: 'mindmap', layout: 'dagre', mindmapLayout: 'cose-bilkent' });
+    // Its own renderer drew it: mindmap nodes, and none of the dagre graph's root and cluster groups.
+    expect(out.groups).toEqual(expect.arrayContaining(['node mindmap-node section-root section--1']));
+    expect(out.groups).not.toContain('root');
+    expect(out.groups).not.toContain('clusters');
+  });
+
+  it('a swimlane-beta keeps its own swimlane layout while the site configuration says dagre', async () => {
+    const { frame } = await open(doc('', `<pre class="mermaid">swimlane-beta\n  A --> B</pre><script type="module">import mermaid from '${MERMAID}';
+${DRAWN}
+${SHAPE}</script>`), 1);
+    const out = await outOf<Shape>(frame, 'the swimlane');
+    expect(out).toMatchObject({ role: 'swimlane', layout: 'dagre', swimlaneLayout: 'swimlane' });
+    expect(swimlaneDrawn(out)).toBe(true);
+  });
+
+  it('the page\'s options win: a layout the page names is kept, and a flowchart that names none is drawn with dagre', async () => {
+    const SUB = '<pre class="mermaid">flowchart LR\n  subgraph S\n    A --> B\n  end</pre>';
+    const draw = async (options: string, what: string): Promise<Shape> => {
+      const { frame } = await open(doc('', `${SUB}<script type="module">import mermaid from '${MERMAID}';
+${options}
+${DRAWN}
+${SHAPE}</script>`), 1);
+      return outOf<Shape>(frame, what);
+    };
+    const none = await draw("mermaid.initialize({ startOnLoad: true, theme: 'dark' });", 'the flowchart with no layout');
+    expect(none).toMatchObject({ role: 'flowchart-v2', layout: 'dagre' });
+    expect(swimlaneDrawn(none)).toBe(false);
+    const named = await draw("mermaid.initialize({ startOnLoad: true, layout: 'swimlane' });", 'the flowchart naming swimlane');
+    expect(named).toMatchObject({ role: 'flowchart-v2', layout: 'swimlane' });
+    expect(swimlaneDrawn(named)).toBe(true);
+    const dagre = await draw("mermaid.initialize({ startOnLoad: true, layout: 'dagre' });", 'the flowchart naming dagre');
+    expect(dagre).toMatchObject({ layout: 'dagre' });
+    expect(swimlaneDrawn(dagre)).toBe(false);
   });
 
   it('a page naming elk gets the build\'s own error, and the frame goes on', async () => {

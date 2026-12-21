@@ -240,6 +240,8 @@ describe('a test that scans ccd reads all of it', () => {
   const FILE_READERS = new Set(['ccd-lib-load.test.ts', 'ccd-entry-install.test.ts', 'ownership.test.ts', 'ccrc-restamp.test.ts', 'ccd-install-stamp.test.ts', 'ccdWsHelpers.ts',
     // W5-B8 builds an older ccd from the FILE (its `--base` arm removed) and sources it beside copies of the libraries.
     'ccd-ws-add-base.test.ts',
+    // Projects P2 builds an older ccd the same way (its `--product` arm removed), to prove the leading flag refuses loudly.
+    'ccd-product-pool.test.ts',
     // Kit W2 PR B fix round 1: the rig's kitLiveSettings row writes a mutated copy of the FILE into a tree beside links to
     // the libraries, to prove the rig runs ccd's own composition.
     'delegation-rig-w0.test.ts']);

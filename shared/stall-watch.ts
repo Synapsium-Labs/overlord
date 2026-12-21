@@ -55,6 +55,7 @@ const STALL_ARM_MAP = {
   'mail-stuck': 'a delivery to the session stayed queued MAIL_STUCK_MS after its main loop went idle (a live idle or shell word in every mode, the strict mode included, an accepted residual; or a finished turn under a live busy, which the `busy` mode delivers on only while the strict mode is absent), or behind a registry gate: one operator push per delivery',
   'marker-unreadable': 'the turn marker read unmeasured or malformed for MARKER_UNREADABLE_MS: one operator push per episode',
   'coord-blocked': 'mail to a coordinator (no child marker, claiming an open run) still queued COORD_BLOCKED_HELD_MS from its queue time, whatever word it reads: one operator push per episode naming the gate reason, rung 2 at a COORD_BLOCKED_STRETCH_MS busy or waiting stretch or a COORD_BLOCKED_OLD_MS old mail; it only reports (D-6942)',
+  asleep: 'the worker the waiting-worker sleep lane put to sleep has slept on an active run for ASLEEP_STALL_MS: one report to the run\'s coordinator asking it to close, abandon or wake the run, then one operator push ASLEEP_OPERATOR_MS later if the worker still sleeps on it (D-9723)',
 } as const;
 export type StallArm = keyof typeof STALL_ARM_MAP;
 export const STALL_ARMS = Object.keys(STALL_ARM_MAP) as StallArm[];

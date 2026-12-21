@@ -174,16 +174,14 @@
     },
     "rate-limit-dialog.ansi": {
       "draftOfMeasured": {
-        "box": "present",
-        "draft": "/rate-limit-options"
+        "box": "absent"
       },
       "_pane_box_draft": null,
       "_pane_box_read": "absent"
     },
     "rate-limit-dialog-mail-row.ansi": {
       "draftOfMeasured": {
-        "box": "present",
-        "draft": "ccrc-mail: 1 new message waiting; read it with the mail command"
+        "box": "absent"
       },
       "_pane_box_draft": null,
       "_pane_box_read": "absent"

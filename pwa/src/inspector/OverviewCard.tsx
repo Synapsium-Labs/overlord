@@ -50,6 +50,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Icon, Sheet } from '@ccrc/ui';
 import { commandDoor } from '../command/door';
+import { useProgrammeKeyDocs } from '../ledgers/useProgrammeKeyDocs';
 import { useSessionHeaderView, type SessionHeaderProps } from '../session/SessionHeader';
 import { focusShownLandmark } from '../skins/frame';
 import { LandingSection, useLandingVisit } from './LandingSection';
@@ -107,13 +108,22 @@ function inTextField(t: EventTarget | null): boolean {
   return el !== null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }
 
-export function OverviewCard({ inputs, placement, chatRef }: {
+export function OverviewCard({ inputs, placement, chatRef, docsProject = null }: {
   inputs: SessionHeaderProps;
   placement: OverviewPlacement;
   /** The chat beside the card: a pointer down in it closes a floating card. */
   chatRef: RefObject<HTMLElement | null>;
+  /** The project the session screen asks its programme's documents in (`sessionDocsProject`, wave 242): the programme's home
+   *  project, else the session's own; null when neither names one. */
+  docsProject?: string | null;
 }): ReactNode {
   const view = useSessionHeaderView(inputs);
+  // THE DOCS SECTION'S ONE READ (wave 242, spec §2.8): the programme screen's key documents read, held here, above the column,
+  // the float and the sheet, so the folded heading has its count, and a fold, a closed float or sheet, or a crossing reads
+  // nothing again. With no programme nothing is asked (`ready` false) and no section is drawn.
+  const programmeSlug = view.programme?.slug ?? null;
+  const keyDocs = useProgrammeKeyDocs({ slug: programmeSlug ?? '', project: docsProject, ready: programmeSlug !== null, epoch: 0 });
+  const docsRead = programmeSlug === null ? null : keyDocs;
   // The Landing slot (plan wave E2, wave 218): one element, handed to the column, the float and the sheet alike.
   const row = inputs.session;
   const landingVisit = useLandingVisit(row?.id ?? null);
@@ -209,7 +219,7 @@ export function OverviewCard({ inputs, placement, chatRef }: {
           data-placement="sheet"
           data-open="true"
         >
-          <OverviewSections view={view} strips={overviewHoldsStrips(placement)} landingSlot={landingSlot} />
+          <OverviewSections view={view} strips={overviewHoldsStrips(placement)} landingSlot={landingSlot} docsRead={docsRead} />
         </section>
       </Sheet>
     );
@@ -247,7 +257,7 @@ export function OverviewCard({ inputs, placement, chatRef }: {
       data-placement={placement}
       data-open="true"
     >
-      <OverviewSections view={view} strips={overviewHoldsStrips(placement)} landingSlot={landingSlot} />
+      <OverviewSections view={view} strips={overviewHoldsStrips(placement)} landingSlot={landingSlot} docsRead={docsRead} />
     </section>
   );
 }

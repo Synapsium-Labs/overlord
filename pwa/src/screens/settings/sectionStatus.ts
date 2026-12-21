@@ -166,7 +166,7 @@ export function sectionStatus(
   id: SettingsSectionId, view: SettingsView | null,
   facts: AppearanceFacts & { hostname: string; now: number; overlord: ReadState<DesignationView | null> },
 ): SectionStatus {
-  if (id === 'debug') return { kind: 'none' };
+  if (id === 'debug' || id === 'edit-as-json' || id === 'projects') return { kind: 'none' };
   if (view === null) return SKELETON;
   switch (id) {
     case 'updates': {

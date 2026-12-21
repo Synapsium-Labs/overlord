@@ -52,10 +52,19 @@
 # back. The unit-name addressing below is what made this script the one piece
 # of the guardrail that did not have to change.
 #
-# Effortless install wave 2: the three limits it sets are the pane scope's settings CCRC_PANE_SCOPE_MEMORY_HIGH, _MEMORY_MAX
+# Effortless install wave 2: the three memory limits it sets are the pane scope's settings CCRC_PANE_SCOPE_MEMORY_HIGH, _MEMORY_MAX
 # and _SWAP_MAX (built-in 8G, 12G, 2G), read once a tick through the installed settings library (ccrc.env, then the sizing's sized.env).
 # A library that is absent or unreadable, and a setting that cannot be measured or is no size the slice's check takes, leave the
 # built-in for that key, so a box that never sized itself is capped as it always was.
+#
+# The task cap (TasksMax, cgroup pids.max) is CCRC_PANE_SCOPE_TASKS_MAX, built-in 1024; it was a fixed 4096. A session's
+# Bash call once defined a shell function that called itself inside `$( )`, and the recursion held 1,740 subshells in one
+# pane scope for 72 minutes: the scope sat at its MemoryHigh, stalling about 83% of the time, and because its tasks were
+# most of the box's runnable tasks the box-wide memory pressure read about 60% while every other scope stalled under 5%.
+# The busiest normal scope on that box peaked at about 130 tasks, so 1024 leaves a real session ample room and makes a
+# runaway's fork fail in its own scope, long before its memory reaches the scope's MemoryHigh. A value its check refuses,
+# or a library without that check, keeps the built-in. Like the three memory limits, it is set when a scope is first
+# capped: a changed value reaches a pane at its next start.
 set -u
 
 # Unlike the other sweeps this one never exits for a library it cannot load (ccrc-settings-census.test.ts, TOLERANT_SWEEPS): its
@@ -70,8 +79,11 @@ _ccrc_knob CCRC_PANE_SCOPE_SWAP_MAX 2G && CCRC_PANE_SCOPE_SWAP_MAX="$KNOB" || { 
 _slice_limit_ok MemoryMax "$CCRC_PANE_SCOPE_MEMORY_HIGH" || CCRC_PANE_SCOPE_MEMORY_HIGH=8G
 _slice_limit_ok MemoryMax "$CCRC_PANE_SCOPE_MEMORY_MAX" || CCRC_PANE_SCOPE_MEMORY_MAX=12G
 _slice_limit_ok MemorySwapMax "$CCRC_PANE_SCOPE_SWAP_MAX" || CCRC_PANE_SCOPE_SWAP_MAX=2G
+_ccrc_knob CCRC_PANE_SCOPE_TASKS_MAX 1024 && CCRC_PANE_SCOPE_TASKS_MAX="$KNOB" || { CCRC_PANE_SCOPE_TASKS_MAX=1024; }
+# A library from before the task cap carries no `_pane_tasks_ok`: the built-in, never an unchecked value.
+{ declare -F _pane_tasks_ok >/dev/null 2>&1 && _pane_tasks_ok "$CCRC_PANE_SCOPE_TASKS_MAX"; } || CCRC_PANE_SCOPE_TASKS_MAX=1024
 else
-CCRC_PANE_SCOPE_MEMORY_HIGH=8G CCRC_PANE_SCOPE_MEMORY_MAX=12G CCRC_PANE_SCOPE_SWAP_MAX=2G
+CCRC_PANE_SCOPE_MEMORY_HIGH=8G CCRC_PANE_SCOPE_MEMORY_MAX=12G CCRC_PANE_SCOPE_SWAP_MAX=2G CCRC_PANE_SCOPE_TASKS_MAX=1024
 fi
 
 capped=0
@@ -82,7 +94,7 @@ for s in $(systemctl --user list-units --no-legend "tmux-spawn-*.scope" 2>/dev/n
   cur=$(systemctl --user show "$s" -p MemoryMax --value 2>/dev/null || true)
   [ "$cur" = "infinity" ] || continue
   systemctl --user set-property --runtime "$s" \
-    MemoryHigh="$CCRC_PANE_SCOPE_MEMORY_HIGH" MemoryMax="$CCRC_PANE_SCOPE_MEMORY_MAX" MemorySwapMax="$CCRC_PANE_SCOPE_SWAP_MAX" TasksMax=4096 2>/dev/null && capped=$((capped+1))
+    MemoryHigh="$CCRC_PANE_SCOPE_MEMORY_HIGH" MemoryMax="$CCRC_PANE_SCOPE_MEMORY_MAX" MemorySwapMax="$CCRC_PANE_SCOPE_SWAP_MAX" TasksMax="$CCRC_PANE_SCOPE_TASKS_MAX" 2>/dev/null && capped=$((capped+1))
 done
 [ "$capped" -gt 0 ] && echo "capped $capped new pane scope(s)"
 exit 0

@@ -19,6 +19,22 @@ import { TEST_ROSTER } from './rosterFixture';
 import { activity, frame, lease, unowned } from './delegationFixture';
 import { clearScreenCache } from '../src/lib/screenCache';
 
+// The fleet list leads with programmes (left-panel-programme-first, wave 250) when the screen mounts its programmes read and a
+// programme is open: the coordinator, its workers and its far workers are drawn in the programme's box, and the project cards
+// are the quiet group's, holding only what no programme draws. A case about a CARD's own drawing of a programme (where a bracket
+// crosses cards, where a pending spawn or an abroad line is drawn, what a card says of elsewhere) is about the list
+// `lead="projects"` draws, which Instrument's project mode and a fleet with no open programme still draw. That case calls
+// `cardsLeadList()`, which mounts the screen without the read (the list's own `lead: 'projects'` arm). The programme-led list
+// is pinned by `fleet-programme-lead.test.tsx` and `programme-box-card.test.tsx`.
+const programmeRead = vi.hoisted(() => ({ mounted: true }));
+vi.mock('../src/screens/FleetProgrammesRead', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/screens/FleetProgrammesRead')>();
+  return {
+    FleetProgrammesRead: (props: Parameters<typeof real.FleetProgrammesRead>[0]) =>
+      programmeRead.mounted ? <real.FleetProgrammesRead {...props} /> : props.children,
+  };
+});
+
 // foldState.ts persists to localStorage — clear it so one test's fold can
 // never leak into the next's initial (expanded) expectation. `resetAcks` for
 // the watermark's half: seen.ts holds its map for the document's lifetime and
@@ -26,6 +42,7 @@ import { clearScreenCache } from '../src/lib/screenCache';
 // back a tick later), so clearing the key alone leaves one test's acks
 // clearing the next test's badges.
 beforeEach(() => {
+  programmeRead.mounted = true;
   window.localStorage.clear();
   resetAcks();
   FleetSocket.instances = [];
@@ -181,6 +198,16 @@ const expandProject = (project: string): void => {
  *  through the stored per-device preference, before mount. */
 const openWorkersOf = (coordinatorId: string): void => {
   window.localStorage.setItem('ccrc.fleet-rollup.v1', JSON.stringify({ projects: {}, openChildren: [coordinatorId] }));
+};
+
+/** Draw the screen's list with `lead: 'projects'` for this case (see the mock above): call it before `renderFleet`. */
+const cardsLeadList = (): void => { programmeRead.mounted = false; };
+
+/** Open the quiet group ("Not in a programme") the way the operator does, with its head, where the project cards of a
+ *  programme-led list are. */
+const openQuietGroup = (): void => {
+  const head = document.querySelector<HTMLElement>('[data-lead="no-programme"] .fleet-lead-head');
+  if (head !== null && head.getAttribute('aria-expanded') === 'false') fireEvent.click(head);
 };
 
 // — FleetScreen —
@@ -481,7 +508,7 @@ describe('FleetScreen', () => {
     const pushing = makeStore();
     renderFleet(<FleetScreen store={pushing} />);
     seed(pushing, { conn: 'open', sessions: [], fleetFrameSeen: true });
-    expect(within(document.querySelector<HTMLElement>('.fleet-head-right')!).getByRole('button', { name: /^Notifications (on|off)$/ })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>('.fleet-head-right')!).getByRole('button', { name: /^Notifications(, \d+ waiting on you)?$/ })).toBeInTheDocument();
   });
 
   // The runs line says what it counts (T2d, D-6330): "N active" is the runs in `ACTIVE_RUN_STATES`, "N open" is what
@@ -2635,6 +2662,8 @@ describe('the programme tree on the fleet screen', () => {
     // The run names a coordinator on a different project. Both sessions are on
     // screen, so a screen that handed every card every run would draw an edge
     // between two cards; the tree is per card, and the child stays flat.
+    // (The programme-led list draws this child in its coordinator's box instead; this is the cards' list.)
+    cardsLeadList();
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
     seed(store, {
@@ -2776,6 +2805,7 @@ describe('the programme tree on the fleet screen', () => {
     // The wire, and only measurable here: the card cannot compute this list (it
     // is a fact about runs on OTHER projects, which its own `runs` filter has
     // already excluded by construction) and `nestFleet` must never see it.
+    cardsLeadList();
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
     seed(store, {
@@ -2816,6 +2846,7 @@ describe('the programme tree on the fleet screen', () => {
   });
 
   it('brackets a cross-repo worker under its coordinator ON THE COORDINATOR\'S CARD — the run follows the row (Task 4)', () => {
+    cardsLeadList();
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
     seed(store, {
@@ -2867,6 +2898,9 @@ describe('the programme tree on the fleet screen', () => {
       runsFrameSeen: true,
       fleetFrameSeen: true,
     });
+    // The worker is in no programme's box (a gone coordinator heads none of its workers), so its row is on beta's card,
+    // in the quiet group the programme-led list closes by default.
+    openQuietGroup();
     const cards = [...document.querySelectorAll('.proj-card')];
     const beta = cards.find((c) => c.querySelector('.proj-card-name')?.textContent === 'beta')!;
     // D-5545: the marker rides the row (`data-marker`), no longer a `.proj-crossing` line under it.
@@ -2885,6 +2919,7 @@ describe('the programme tree on the fleet screen', () => {
     // orphan spawn and routing by the coordinator puts it inside alpha, nested
     // under the row it belongs to. With `project: 'alpha'` — the old fixture —
     // both rules answer alpha and the case is blind.
+    cardsLeadList();
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
     seed(store, {
@@ -3375,6 +3410,7 @@ describe('cross-project nesting on the fleet screen (D-5527)', () => {
     [...document.querySelectorAll('.proj-card')].find((c) => c.querySelector('.proj-card-name')?.textContent === name)!;
 
   it('nests the child under its coordinator inside the coordinator’s project card, beside a same-project child', () => {
+    cardsLeadList();
     openWorkersOf('lane-a-project-a');
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);

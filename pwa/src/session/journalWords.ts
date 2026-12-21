@@ -154,6 +154,9 @@ export const HISTORY_WORDS = {
   title: 'What happened here',
   observed: 'Observed',
   declared: 'Declared',
+  // Said at rest on a closed row, in the screen-reader-only words beside its sentence (desktop polish wave 269, F20): it
+  // names what disagrees. The opened chip keeps `CORROBORATION_WORD.disagrees`, beside the two families it relates.
+  saidDisagrees: 'observed and declared disagree',
   reading: 'Reading the journal…',
   unread: "Couldn't read the journal",
   badShape: 'the box answered in a shape this build cannot read',

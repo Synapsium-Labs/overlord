@@ -187,7 +187,7 @@ describe('§1.5 — adoption, and everything that must NOT adopt', () => {
     expect(h.ccdCalls().some((c) => c[0] === 'ws-add')).toBe(false);
     expect(okRun(h.coord.run(h.runId))).toMatchObject({ state: 'planned', sessionId: null });
     // a store that cannot be read refuses too, instead of going on keyless
-    vi.spyOn(h.coord, 'linkingOf').mockImplementation(() => { throw new Error('db locked'); });
+    vi.spyOn(h.coord, 'linkingFor').mockImplementation(() => { throw new Error('db locked'); });   // the dispatch's read (Projects P2)
     expect(await h.dispatch()).toMatchObject({ ok: false, kind: 'registry-unmeasurable' });
     expect(h.ccdCalls().some((c) => c[0] === 'ws-add')).toBe(false);
     vi.restoreAllMocks();

@@ -13,8 +13,14 @@ import {
 } from './claudeBuildCapture.js';
 import { readBuildCaptureResult } from './claudeBuildTrust.js';
 import { isDeliveryPart, readDeliveryCaptureResult } from './deliveryResult.js';
+import type { FleetRole } from './fleetRoles.js';
 import { isFramesPart, readFramesCaptureResult } from './framesResult.js';
 import { isClaudeVersion } from './claudeVersion.js';
+import {
+  KIT_ACT_MAP, KIT_ACT_OUTCOME_MAP, KIT_FETCH_REFUSAL_MAP, KIT_STATE_WORD_MAP, readKitCheck, readKitInstallSource,
+  type KitActedFrame, type KitActFrame, type KitStateFrame, type KitSubmit,
+} from './kitInstall.js';
+import { isOwnListsRole, readOwnListsCaptureResult } from './ownListsResult.js';
 import { utf8Bytes } from './utf8.js';
 
 /** The test service's protocol version (spec §2.4's protocol row compares it with the wrapper's). */
@@ -63,10 +69,11 @@ export const TESTBOX_SYNC_STATE_MAP: Record<TestboxSyncState, true> = { idle: tr
  *  the two capture frames, `shared/claudeBuildCapture.ts`). */
 export type TestboxFrameType =
   | 'run.submit' | 'run.log' | 'run.summary' | 'run.cancel' | 'tools.sync' | 'status' | 'probe.submit' | 'probe.state'
-  | 'capture.submit' | 'capture.state';
+  | 'capture.submit' | 'capture.state' | 'kit.submit' | 'kit.state' | 'kit.act' | 'kit.acted';
 export const TESTBOX_FRAME_TYPE_MAP: Record<TestboxFrameType, true> = {
   'run.submit': true, 'run.log': true, 'run.summary': true, 'run.cancel': true, 'tools.sync': true, status: true,
   'probe.submit': true, 'probe.state': true, 'capture.submit': true, 'capture.state': true,
+  'kit.submit': true, 'kit.state': true, 'kit.act': true, 'kit.acted': true,
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -373,7 +380,8 @@ export interface ProbeAnswer {
 }
 
 export type TestboxFrame =
-  | RunSubmit | RunLog | RunSummary | RunCancel | ToolsSync | StatusAnswer | ProbeSubmit | ProbeAnswer | CaptureSubmit | CaptureAnswer;
+  | RunSubmit | RunLog | RunSummary | RunCancel | ToolsSync | StatusAnswer | ProbeSubmit | ProbeAnswer | CaptureSubmit | CaptureAnswer
+  | KitSubmit | KitStateFrame | KitActFrame | KitActedFrame;
 
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
 
@@ -624,13 +632,19 @@ const build = (v: unknown, at: string): string => (isClaudeVersion(v) ? v : refu
 const names = (o: Obj, k: string): boolean => typeof o === 'object' && o !== null && Object.prototype.hasOwnProperty.call(o, k);
 
 /** A submission with no `recipe` is build trust; with one, it must be `delivery` or `frames` and carry its `part`, a part
- *  of THAT recipe on this side (Desktop polish waves 178 and 187; the capture owner's calls 1148 and 1558). A `part`
- *  without the recipe is an unnamed field. */
+ *  of THAT recipe on this side (Desktop polish waves 178 and 187; the capture owner's calls 1148 and 1558), or `own-lists`
+ *  and carry its `role`, a role with a launch surface, and no `part` (own lists W1b, spec 2026-12-14 section 4.3). A `part`
+ *  without the recipe or beside `own-lists`, and a `role` without the recipe or beside another recipe, is an unnamed field. */
 function readCaptureSubmit(o: Obj): CaptureSubmit {
   const withRecipe = names(o, 'recipe');
-  const f = exact(o, 'capture.submit', withRecipe ? ['t', 'captureId', 'build', 'recipe', 'part'] : ['t', 'captureId', 'build']);
+  const own = withRecipe && o['recipe'] === 'own-lists';
+  const f = exact(o, 'capture.submit', !withRecipe ? ['t', 'captureId', 'build'] : own ? ['t', 'captureId', 'build', 'recipe', 'role'] : ['t', 'captureId', 'build', 'recipe', 'part']);
   const base = { t: 'capture.submit' as const, captureId: runId(f.captureId, 'captureId'), build: build(f.build, 'build') };
   if (!withRecipe) return base;
+  if (own) {
+    if (!isOwnListsRole(f.role)) refuse('role', 'not a surfaced role');
+    return { ...base, recipe: 'own-lists', role: f.role as FleetRole };
+  }
   if (f.recipe === 'frames') {
     if (!isFramesPart(f.part)) refuse('part', 'not a part of the frames recipe');
     return { ...base, recipe: 'frames', part: f.part as number };
@@ -649,8 +663,11 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
   // A frames capture's frames carry `frames` (Desktop polish wave 187), read by its one reader; a frame never names both.
   const withFrames = names(o, 'frames');
   if (withDelivery && withFrames) refuse('frames', 'beside delivery: a capture runs one recipe');
+  // An own-lists capture's frames carry `ownLists` (own lists W1b), read by its one reader; a frame never names two.
+  const withOwnLists = names(o, 'ownLists');
+  if (withOwnLists && (withDelivery || withFrames)) refuse('ownLists', `beside ${withDelivery ? 'delivery' : 'frames'}: a capture runs one recipe`);
   const keys = ['t', 'captureId', 'build', 'state', 'refusal', 'detail', 'position', 'result'];
-  const f = exact(o, 'capture.state', withDelivery ? [...keys, 'delivery'] : withFrames ? [...keys, 'frames'] : keys);
+  const f = exact(o, 'capture.state', withDelivery ? [...keys, 'delivery'] : withFrames ? [...keys, 'frames'] : withOwnLists ? [...keys, 'ownLists'] : keys);
   const b = build(f.build, 'build');
   const state = word(CAPTURE_STATE_WORD_MAP, f.state, 'state');
   const refusal = f.refusal === null ? null : word(CAPTURE_REFUSAL_MAP, f.refusal, 'refusal');
@@ -672,6 +689,16 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
     if (frames !== null && f.detail !== null) refuse('detail', 'present beside a frames result');
     return { ...answer, frames };
   }
+  if (withOwnLists) {
+    // As for frames: the result is read for the role it carries; the agent's op holds that role to the one it submitted.
+    const orole = typeof f.ownLists === 'object' && f.ownLists !== null ? (f.ownLists as Obj)['role'] : undefined;
+    const ownLists = f.ownLists === null ? null
+      : ((isOwnListsRole(orole) ? readOwnListsCaptureResult(f.ownLists, b, orole) : null) ?? refuse('ownLists', 'not an own-lists result for this build'));
+    if (result !== null) refuse('result', 'present on an own-lists capture');
+    if (state !== 'ended' && ownLists !== null) refuse('ownLists', `present on a ${state} capture`);
+    if (ownLists !== null && f.detail !== null) refuse('detail', 'present beside an own-lists result');
+    return { ...answer, ownLists };
+  }
   if (!withDelivery) return answer;
   // The frame names no submission, so the result is read for the part it carries; the agent's op holds that part to the
   // one it submitted.
@@ -684,10 +711,57 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
   return { ...answer, delivery };
 }
 
+// The package install frames (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md; vocabulary
+// `shared/kitInstall.ts`). Additive: no `TESTBOX_PROTO` bump, and a box that predates them closes on the frame.
+
+const hex64 = (v: unknown, at: string): string => (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : refuse(at, 'not 64 lowercase hex characters'));
+
+function readKitSubmit(o: Obj): KitSubmit {
+  const f = exact(o, 'kit.submit', ['t', 'installId', 'source']);
+  const source = readKitInstallSource(f.source);
+  if (source === null) return refuse('source', 'not an install source');
+  return { t: 'kit.submit', installId: runId(f.installId, 'installId'), source };
+}
+
+/** `detail` rides with a refusal (a refused fetch, or an ended one without a check) or with a check (what it left out); `check`
+ *  rides only on `ended`, which carries exactly one of a check and a refusal; a `refused` frame names its refusal; a queued or
+ *  running one names nothing. */
+function readKitState(o: Obj): KitStateFrame {
+  const f = exact(o, 'kit.state', ['t', 'installId', 'state', 'refusal', 'detail', 'check']);
+  const state = word(KIT_STATE_WORD_MAP, f.state, 'state');
+  const refusal = f.refusal === null ? null : word(KIT_FETCH_REFUSAL_MAP, f.refusal, 'refusal');
+  const detail = textOrNull(f.detail, 'detail');
+  const check = f.check === null ? null : (readKitCheck(f.check) ?? refuse('check', 'not a check'));
+  if (state === 'refused' && refusal === null) refuse('refusal', 'missing on a refused fetch');
+  if ((state === 'queued' || state === 'running') && refusal !== null) refuse('refusal', `present on a ${state} fetch`);
+  if (state !== 'ended' && check !== null) refuse('check', `present on a ${state} fetch`);
+  if (state === 'ended' && (refusal === null) === (check === null)) refuse('check', 'an ended fetch carries exactly one of a check and a refusal');
+  // A check may carry a `detail` (what it left out: a gitlink, truncated templates; plan Decisions 9 and 13).
+  if (refusal === null && check === null && detail !== null) refuse('detail', `present on a ${state} fetch with neither a refusal nor a check`);
+  return { t: 'kit.state', installId: runId(f.installId, 'installId'), state, refusal, detail, check };
+}
+
+function readKitAct(o: Obj): KitActFrame {
+  const f = exact(o, 'kit.act', ['t', 'installId', 'act', 'tarSha256']);
+  const act = word(KIT_ACT_MAP, f.act, 'act');
+  if (act === 'drop' && f.tarSha256 !== null) refuse('tarSha256', 'present on a drop');
+  const tarSha256 = act === 'release' ? hex64(f.tarSha256, 'tarSha256') : null;
+  return { t: 'kit.act', installId: runId(f.installId, 'installId'), act, tarSha256 };
+}
+
+function readKitActed(o: Obj): KitActedFrame {
+  const f = exact(o, 'kit.acted', ['t', 'installId', 'act', 'outcome']);
+  const act = word(KIT_ACT_MAP, f.act, 'act');
+  const outcome = word(KIT_ACT_OUTCOME_MAP, f.outcome, 'outcome');
+  if (act === 'drop' && outcome === 'mismatch') refuse('outcome', 'a drop has no hash to mismatch');
+  return { t: 'kit.acted', installId: runId(f.installId, 'installId'), act, outcome };
+}
+
 const FRAME_READERS: { readonly [K in TestboxFrameType]: (o: Obj) => TestboxFrame } = {
   'run.submit': readRunSubmit, 'run.log': readRunLog, 'run.summary': readRunSummary, 'run.cancel': readRunCancel,
   'tools.sync': readToolsSync, status: readStatusAnswer, 'probe.submit': readProbeSubmit, 'probe.state': readProbeAnswer,
   'capture.submit': readCaptureSubmit, 'capture.state': readCaptureAnswer,
+  'kit.submit': readKitSubmit, 'kit.state': readKitState, 'kit.act': readKitAct, 'kit.acted': readKitActed,
 };
 
 /** The frames' ONE reader: a frame's JSON text to its typed frame, or the reason it is refused. Every field is checked

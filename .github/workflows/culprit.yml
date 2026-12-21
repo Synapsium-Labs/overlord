@@ -1,0 +1,175 @@
+# The culprit finder (fast-merge plan PR 4, spec §7). REPORT ONLY: when a post-merge verify run on main goes red, it
+# bisects the merges since the last verified head and names the one that broke it, in its summary and a
+# `culprit-verdict` artifact. Nothing is reverted here; PR 5 adds the revert job behind AUTO_REVERT.
+#
+# It runs on `workflow_run`, so it always runs the definition on main, never a branch's. Every job reads only: the
+# workflow asks for `contents: read`, and the jobs that read another run's artifacts add `actions: read`. It reads no
+# secret. Each bisect checks out a commit already on main and runs its server tests, with main's own copy of
+# .github/ci (checked out apart from the tree under test) deciding what a run means.
+name: culprit
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# One finder per failing head; a second completion of the same run (a re-run) waits rather than racing.
+concurrency:
+  group: culprit-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    # Only a push on main of this repository (the post-merge verify run) that ended red. The verify job's own
+    # conclusion is read below: a cancelled or skipped verify is no evidence (spec §7.1).
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.repository.id == github.repository_id && github.event.workflow_run.head_repository.id == github.repository_id && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      count: ${{ steps.batch.outputs.count }}
+      matrix: ${{ steps.batch.outputs.matrix }}
+      files: ${{ steps.report.outputs.files }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Did post-merge verify fail?
+        id: failed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node .github/ci/culprit.mjs verify-failed
+      - name: Is the head unverified, and what is the last verified head?
+        id: base
+        if: steps.failed.outputs.failed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          verified=$(node .github/ci/main-artifact.mjs verified --repo "$REPO" --repo-id "$REPO_ID" --sha "$HEAD_SHA")
+          if [ "$verified" != found=false ]; then echo "::notice::$HEAD_SHA is verified after all ($verified); nothing to find"; echo "base=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(node .github/ci/main-artifact.mjs last-verified --repo "$REPO" --repo-id "$REPO_ID" --head "$HEAD_SHA")
+          echo "base=${last#sha=}" >> "$GITHUB_OUTPUT"
+      - name: The verify report
+        if: steps.base.outputs.base != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: verify-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/report
+      - name: The failing files
+        id: report
+        if: steps.base.outputs.base != ''
+        run: |
+          files=$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write((r.failedFiles||[]).join(" "))' "$RUNNER_TEMP/report/verify-report.json")
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - name: The batch
+        id: batch
+        if: steps.base.outputs.base != '' && steps.report.outputs.files != ''
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node .github/ci/culprit.mjs batch
+
+  bisect:
+    name: bisect ${{ matrix.role }} ${{ matrix.sha }}
+    needs: triage
+    if: needs.triage.outputs.count != '' && needs.triage.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.triage.outputs.matrix) }}
+    steps:
+      # Main's own deciders at the workspace root (only .github/ci), and the commit under test apart, in `tree`.
+      - name: Main's own deciders
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/ci
+      - name: The commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: tree
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      # Under main's deadline wrapper, as every install in the workflows is (D-7689).
+      - name: Install
+        run: .github/ci/bounded.sh 180 npm ci --prefix tree/server
+      # Each failing file, twice; a run's exit code is not the answer, its per-file report is.
+      - name: Run the failing files twice
+        working-directory: tree/server
+        env:
+          FILES: ${{ needs.triage.outputs.files }}
+        run: |
+          echo "$FILES" | tr ' ' '\n' | sed -n 's#^server/##p' > "$RUNNER_TEMP/list.txt"
+          for n in 1 2; do
+            CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/run$n.json" CCRC_TEST_LIST="$RUNNER_TEMP/list.txt" ./node_modules/.bin/vitest run --config vitest.select.config.ts --passWithNoTests --reporter=default --reporter="$GITHUB_WORKSPACE/.github/ci/file-times-reporter.mjs" || true
+          done
+      - name: The answer
+        env:
+          SHA: ${{ matrix.sha }}
+          FIRST: ${{ runner.temp }}/run1.json
+          SECOND: ${{ runner.temp }}/run2.json
+          OUT: ${{ runner.temp }}/answer/answer.json
+        run: node .github/ci/culprit.mjs answer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: answer-${{ matrix.sha }}
+          path: ${{ runner.temp }}/answer/answer.json
+          if-no-files-found: error
+          retention-days: 14
+
+  decide:
+    needs: [triage, bisect]
+    if: always() && needs.triage.result == 'success' && needs.triage.outputs.count != '' && needs.triage.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: answer-*
+          path: ${{ runner.temp }}/answers
+      - uses: actions/download-artifact@v8
+        with:
+          name: verify-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/report
+      - name: Decide
+        env:
+          REPORT: ${{ runner.temp }}/report/verify-report.json
+          MATRIX: ${{ needs.triage.outputs.matrix }}
+          ANSWERS_DIR: ${{ runner.temp }}/answers
+          OUT: ${{ runner.temp }}/verdict/culprit-verdict.json
+        run: node .github/ci/culprit.mjs decide
+      - uses: actions/upload-artifact@v7
+        with:
+          name: culprit-verdict
+          path: ${{ runner.temp }}/verdict/culprit-verdict.json
+          if-no-files-found: error
+          retention-days: 30

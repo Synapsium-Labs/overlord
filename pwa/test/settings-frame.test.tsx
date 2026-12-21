@@ -12,6 +12,8 @@ import { navigate } from '../src/lib/router';
 import { SETTINGS_SECTIONS } from '../src/lib/routes';
 import { SETTINGS_CARDS, SETTINGS_INDEX_TEXT, SETTINGS_SCOPE } from '../src/fleet/settingsText';
 import { SettingsDataProvider, useSettingsView } from '../src/screens/settings/SettingsDataProvider';
+import { EDIT_AS_JSON_READING } from '../src/screens/settings/editAsJsonWords';
+import { PROJECTS_TEXT } from '../src/screens/settings/projectsWords';
 import { SettingsScreen } from '../src/screens/settings/SettingsFrame';
 import { useFleetStore } from '../src/stores/fleet';
 import { useOverlordStore } from '../src/stores/overlord';
@@ -20,7 +22,8 @@ import { updatesView } from './settingsViewFixture';
 
 const SRC = path.join(import.meta.dirname, '..', 'src');
 /** The sections drawn while the server does not advertise `overlord-v1`: every one but the Overlord's (home C), seven since
- *  Debug (polish wave 214). These cases run without the word, as every server does today; the Overlord's own cases are at the end. */
+ *  Debug (polish wave 214) and eight since Edit as JSON (settings S1). These cases run without the word, as every server does
+ *  today; the Overlord's own cases are at the end. */
 const DRAWN = SETTINGS_SECTIONS.filter((s) => s.id !== 'overlord');
 
 afterEach(() => {
@@ -50,7 +53,7 @@ const index = (): HTMLElement => screen.getByRole('navigation', { name: 'Setting
 const row = (id: string): HTMLElement => index().querySelector<HTMLElement>(`a[data-section="${id}"]`)!;
 
 describe('the index and the section routes', () => {
-  it('/settings is the index: seven rows with icon, name, purpose and (but Debug) a status, each a link to its page', () => {
+  it('/settings is the index: eight rows with icon, name, purpose and (but Edit as JSON and Debug) a status, each a link to its page', () => {
     pendingReads();
     renderSettings(null);
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
@@ -77,6 +80,8 @@ describe('the index and the section routes', () => {
   it('/settings/<id> renders that section\'s bodies under its h2, and the h1 stays Settings', async () => {
     pendingReads();
     const marks: Record<string, () => Promise<unknown>> = {
+      // Projects P1: one card, reading its list.
+      projects: () => screen.findByText(PROJECTS_TEXT.reading),
       updates: () => screen.findByRole('status', { name: 'Loading' }),
       appearance: () => screen.findByRole('group', { name: 'Theme' }),
       notifications: () => screen.findByText(/Push notifications for this browser|This browser cannot receive Web Push\./),
@@ -94,6 +99,8 @@ describe('the index and the section routes', () => {
         expect(screen.getByRole('heading', { level: 3, name: 'Linear' })).toBeInTheDocument();
         expect(screen.getAllByRole('status', { name: 'Loading' })).toHaveLength(2);
       }),
+      // Settings plan S1 Task 5: no cards, one read; with every read pending it says it is reading (`editAsJsonWords.ts`).
+      'edit-as-json': () => screen.findByText(EDIT_AS_JSON_READING),
       // Polish wave 214: the moved cards, the first of them Shadow lanes.
       debug: () => screen.findByRole('heading', { level: 3, name: 'Shadow lanes' }),
     };
@@ -114,7 +121,8 @@ describe('the index and the section routes', () => {
     render(<SettingsDataProvider active><SettingsScreen /></SettingsDataProvider>);
     const line = screen.getByText('That section does not exist.');
     expect(line.compareDocumentPosition(index()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(Array.from(index().querySelectorAll('a[data-section]'))).toHaveLength(7);
+    // Nine since Projects P1.
+    expect(Array.from(index().querySelectorAll('a[data-section]'))).toHaveLength(9);
   });
 
   // Fourteen since polish wave 214: Shadow lanes, Work in transcript folders and Test box moved to Debug.
@@ -143,9 +151,9 @@ const indexDoor = (label: string): HTMLElement =>
 const lastCard = (): HTMLElement => screen.getAllByRole('heading', { level: 3 }).at(-1)!;
 
 describe('the two diagnostics, doors on the Debug page (library 1.1 take-up, Task 9; polish wave 214)', () => {
-  it('Settings has exactly eight sections, Integrations, the Overlord, then Debug the last (D-8932, Overlord W1 home C, polish wave 214)', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(8);
-    expect(SETTINGS_SECTIONS.map((x) => x.id)).toEqual(['updates', 'appearance', 'notifications', 'automation', 'security', 'integrations', 'overlord', 'debug']);
+  it('Settings has exactly ten sections, Projects the first, Integrations, the Overlord, Edit as JSON, then Debug the last (Projects P1, D-8932, Overlord W1 home C, settings plan S1 Task 5, polish wave 214)', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(10);
+    expect(SETTINGS_SECTIONS.map((x) => x.id)).toEqual(['projects', 'updates', 'appearance', 'notifications', 'automation', 'security', 'integrations', 'overlord', 'edit-as-json', 'debug']);
   });
 
   it('Reader lab is a door on the Debug page, after its cards', () => {
@@ -178,13 +186,13 @@ describe('the two diagnostics, doors on the Debug page (library 1.1 take-up, Tas
     expect(diagnosticRow('Reader lab').compareDocumentPosition(hl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('the index holds exactly one diagnostic-style row and eight links, the Kit place (Kit W1 B1) the last with no command of its own', () => {
+  it('the index holds exactly one diagnostic-style row and ten links, the Kit place (Kit W1 B1) the last with no command of its own', () => {
     pendingReads();
     renderSettings(null);
     expect(index().querySelectorAll('a[data-diagnostic]')).toHaveLength(1);
     const links = within(index()).getAllByRole('link');
-    expect(links).toHaveLength(8);
-    expect(links.slice(7).map((a) => a.getAttribute('data-diagnostic'))).toEqual(['kit']);
+    expect(links).toHaveLength(10);
+    expect(links.slice(9).map((a) => a.getAttribute('data-diagnostic'))).toEqual(['kit']);
     const kit = indexDoor('Kit');
     expect(kit).toHaveAttribute('href', '/kit');
     expect(kit).not.toHaveAttribute('data-command');
@@ -422,6 +430,7 @@ describe('the cards: scope and purpose, in order (spec §3.3)', () => {
   // Polish wave 214: Box settings (Updates), Shadow lanes, Work in transcript folders and Test box (Automation) and Permission
   // prompts (Security) moved to Debug, in the Debug note's order.
   const ORDER: Record<string, readonly string[]> = {
+    projects: [SETTINGS_CARDS.projects.list.title],
     updates: ['Fleet version', 'Nodes', 'Update policy'],
     appearance: ['Layout and theme', 'Character'],
     notifications: ['Push notifications', 'Release announcements'],
@@ -432,12 +441,13 @@ describe('the cards: scope and purpose, in order (spec §3.3)', () => {
   };
   const SCOPES: readonly string[] = Object.values(SETTINGS_SCOPE);
 
-  it('each card carries its scope word and purpose line, on all seven pages (the scope census)', async () => {
+  it('each card carries its scope word and purpose line, on all eight card pages (the scope census)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
     vi.spyOn(api, 'updates').mockResolvedValue(updatesView());
     vi.spyOn(api, 'stallWatch').mockReturnValue(new Promise(() => {}));
     vi.spyOn(api, 'collectLane').mockReturnValue(new Promise(() => {}));
-    for (const s of DRAWN) {
+    // Edit as JSON (settings plan S1 Task 5) is one document and no cards, so it has no scope words to census.
+    for (const s of DRAWN.filter((x) => x.id !== 'edit-as-json')) {
       renderSettings(s.id);
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
       const titles = screen.getAllByRole('heading', { level: 3 });
@@ -475,7 +485,8 @@ describe('Settings › Overlord, only under overlord-v1', () => {
     word(false);
     renderSettings(null);
     expect(row('overlord')).toBeNull();
-    expect(Array.from(index().querySelectorAll('a[data-section]'))).toHaveLength(7);
+    // Nine since Projects P1.
+    expect(Array.from(index().querySelectorAll('a[data-section]'))).toHaveLength(9);
     cleanup();
     renderSettings('overlord');
     expect(screen.queryByRole('heading', { level: 2 })).toBeNull();

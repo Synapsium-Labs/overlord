@@ -21,21 +21,29 @@ describe('FLEET_ROLES (Overlord spec §3.3.9, C49)', () => {
     }
     expect(FLEET_ROLE_NAMES.filter((r) => FLEET_ROLES[r].launchProfile.compaction !== null)).toEqual(['overlord', 'coordinator']);
     expect(FLEET_ROLE_NAMES.filter((r) => FLEET_ROLES[r].launchProfile.autoMemory === 'switch')).toEqual(['plain']);
-    for (const r of ['overlord', 'coordinator'] as const) {
-      expect(FLEET_ROLES[r].launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: 10 });
-    }
+    // C39 for the Overlord, 10 points above its hard cap; the coordinator compacts first, 10 below it (coordinator unattended
+    // work C1-1, spec §9.1, D-9614).
+    expect(FLEET_ROLES.overlord.launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: 10 });
+    expect(FLEET_ROLES.coordinator.launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: -10 });
     // W1 sandbox Task 2: the subagent-model pin (C55, W0-11) joins the overlord's env, and its settings carry the surface's
     // switches (proposal 5's acceptance, measured by Task 1's M3; inbound peer messages refused, §3.6 H1).
+    // Wave 393 (D-9864): both surfaced rows also skip plugin tool-server discovery, so a built-in plugin's server stays off.
     expect(FLEET_ROLES.overlord.launchProfile.env).toStrictEqual({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
-      CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' });
+      CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet', CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' });
     expect(FLEET_ROLES.overlord.launchProfile.settings).toStrictEqual({ enableWorkflows: false, switchModelsOnFlag: true,
       skipDangerousModePermissionPrompt: true, crossSessionInbound: 'refuse', remoteControlAtStartup: false });
     // The researcher (W2r PR 2, C89): the Overlord's switches, less the subagent-model pin (it declares no reader type and
     // denies the agent tool, so it starts no subagent), plus the official marketplace's auto-install off (Task 14, call 3258).
     expect(FLEET_ROLES.researcher.launchProfile.env).toStrictEqual({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
-      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' });
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' });
     expect(FLEET_ROLES.researcher.launchProfile.settings).toStrictEqual(FLEET_ROLES.overlord.launchProfile.settings);
-    for (const r of FLEET_ROLE_NAMES.filter((x) => x !== 'overlord' && x !== 'researcher')) expect(FLEET_ROLES[r].launchProfile.env, r).toStrictEqual({});
+    // D-9720: every fleet role a person never types into launches with Claude Code's file checkpointing off. Its per-prompt
+    // `file-history-snapshot` record carries the whole tracked-file map, so a long-lived session's transcript grew without
+    // bound (measured: one transcript of 2.19 GB, 3,983 snapshots of about 278 KB). `plain` keeps it for an operator's `/rewind`.
+    expect(FLEET_ROLES.plain.launchProfile.env).toStrictEqual({});
+    for (const r of ['auditor', 'replay', 'worker', 'reviewer', 'coordinator'] as const) {
+      expect(FLEET_ROLES[r].launchProfile.env, r).toStrictEqual({ CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: '1' });
+    }
     for (const r of FLEET_ROLE_NAMES.filter((x) => x !== 'overlord' && x !== 'researcher')) expect(FLEET_ROLES[r].launchProfile.settings, r).toStrictEqual({});
   });
   it('only the overlord and the researcher have a surface, and every word of each is argv-safe (W1 sandbox Task 2, index question 12; W2r PR 2)', () => {
@@ -68,6 +76,8 @@ describe('FLEET_ROLES (Overlord spec §3.3.9, C49)', () => {
     // The cron tools are denied (proposal 3), with every command, edit, web, peer-message and workflow tool.
     expect(s.deny).toEqual(expect.arrayContaining(['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'SendMessage',
       'ListAgents', 'Workflow', 'CronCreate', 'CronList', 'CronDelete']));
+    // D-9807: the built-in Claude Code offers beside `--tools` is denied too, so the closed tool list holds on a current build.
+    expect(s.deny).toContain('EndConversation');
     expect(FLEET_ROLES.overlord.launchProfile.settings.crossSessionInbound).toBe('refuse');
   });
   it('the researcher row (W2r PR 2, C89): a child, not long-lived, the null card, no probes, the least timer cap, memory off', () => {

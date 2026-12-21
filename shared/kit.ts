@@ -33,8 +33,10 @@ export interface KitPackage {
   /** The name of the `KitSource` it comes from. */
   source: string;
   kind: KitPackageKind;
-  /** `'unmeasured'`: a sighting at the selected version had unreadable parts. It is never empty parts: unmeasured parts
-   *  may conceal a hook (spec §10 fails closed, `mayCarryHook`). */
+  /** `'unmeasured'`: a sighting at the selected version had unreadable parts, or (Kit wave 25, D-9970) an installed
+   *  version's check left a manifest key unread or listed a code-running part the catalogue does not record (a script, a
+   *  workflow, an LSP server or a monitor: `CATALOGUE_PARTS` in `kitStore.ts`). It is never empty parts: unmeasured parts may conceal a hook (spec §10 fails
+   *  closed, `mayCarryHook`). */
   parts: KitPackageParts | 'unmeasured';
 }
 
@@ -89,15 +91,142 @@ export interface Kit {
 }
 
 /** Why a kit is not composed: each word has its own remedy, and none folds into another. */
-export type KitRefusal = 'unknown-package' | 'untrusted-source' | 'overlord-hook' | 'role-unmeasured' | 'store-unreadable';
+export type KitRefusal = 'unknown-package' | 'untrusted-source' | 'overlord-hook' | 'role-unmeasured' | 'store-unreadable' | 'flow-unreadable';
 const KIT_REFUSAL_MAP: Record<KitRefusal, true> = {
   'unknown-package': true, 'untrusted-source': true, 'overlord-hook': true, 'role-unmeasured': true, 'store-unreadable': true,
+  // Kit wave 19: the flow a session's programme pins could not be read, so no kit was composed (never a kit without its flow layer).
+  'flow-unreadable': true,
 };
 export const KIT_REFUSALS: readonly KitRefusal[] = Object.keys(KIT_REFUSAL_MAP) as KitRefusal[];
 
 export type KitDecision =
   | { kind: 'kit'; kit: Kit }
   | { kind: 'refused'; refusal: KitRefusal; packages: readonly string[] };
+
+// ─── The flow layer (Kit wave 19): what a pinned flow's package requirements add to a kit ──────────────────────────────
+
+/** Why a package a flow needs is not a name the kit can take (each its own remedy, none folded into another): the store holds none
+ *  (`absent`), holds it from more than one source and the flow names none (`ambiguous`), holds it from a source that is not trusted
+ *  (`untrusted-source`), or holds it only at another version than the flow names (`other-version`). A store that was never seeded
+ *  holds nothing, and its remedy is the seed, not an install: there a missing package is `not-seeded` (review 6213 F1). */
+export type FlowNeedWhy = 'absent' | 'not-seeded' | 'ambiguous' | 'untrusted-source' | 'other-version';
+const FLOW_NEED_WHY_MAP: Record<FlowNeedWhy, true> = {
+  absent: true, 'not-seeded': true, ambiguous: true, 'untrusted-source': true, 'other-version': true,
+};
+export const FLOW_NEED_WHYS: readonly FlowNeedWhy[] = Object.keys(FLOW_NEED_WHY_MAP) as FlowNeedWhy[];
+
+/** One package a pinned flow needs that the kit cannot take as it stands. `from` says where the flow named it: its `requires` list,
+ *  or a skill block (`<package>:<skill>`). `source` is null when the flow named none and the store does not decide one;
+ *  `candidates` are the full store names that hold it (`package-a@source-a`), when `ambiguous`. */
+export interface FlowNeed {
+  package: string;
+  source: string | null;
+  why: FlowNeedWhy;
+  from: 'requires' | 'skill';
+  candidates?: string[];
+}
+
+/** What one pinned flow adds to a kit: the package names it contributes, and the needs that are not met. */
+export interface FlowLayer {
+  packages: readonly string[];
+  needs: readonly FlowNeed[];
+}
+
+/** A flow's needs as the Flows screen reads them for a stored draft: read, or unreadable with the reason (never an empty list). */
+export type FlowNeedsView =
+  /** `overBudget` (kit-flow-budget-1): the flow's met packages alone make a route of `bytes`, past the launch limit `max`. Absent
+   *  means not measured over: an older peer omits it. Its one reader is the Flows doors' `needsRefusalOf`. */
+  | { state: 'read'; needs: readonly FlowNeed[]; overBudget?: { bytes: number; max: number } }
+  | { state: 'unreadable'; detail: string };
+
+/** One pinned flow version's layer: the flow, the programmes pinned to that version, and what it adds. On the Kit page (`flowLayers`)
+ *  the programmes are every programme not ended that pins the version, with no project filter; in a drift row they are only those of
+ *  the session's own open worker runs (`bindingsOf(id).worker()`) that pin it. */
+export interface KitFlowLayerRow {
+  flowId: number;
+  title: string;
+  version: number;
+  programmes: readonly string[];
+  packages: readonly string[];
+  needs: readonly FlowNeed[];
+}
+
+/** A drift row's flow reading: no flow pinned, the layers of the pinned flows, or the pinned flow could not be read. */
+export type DriftFlowView =
+  | { state: 'none' }
+  | { state: 'pinned'; layers: readonly KitFlowLayerRow[] }
+  | { state: 'unreadable'; detail: string };
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** The one reader of one `FlowNeed` off the wire (Kit wave 19): null for a value that is not one, an unknown `why` included, so a
+ *  newer server's word is never read as an older one's. */
+export function reviveFlowNeed(v: unknown): FlowNeed | null {
+  if (!isRec(v) || typeof v.package !== 'string') return null;
+  if (v.source !== null && typeof v.source !== 'string') return null;
+  if (typeof v.why !== 'string' || !(FLOW_NEED_WHYS as readonly string[]).includes(v.why)) return null;
+  if (v.from !== 'requires' && v.from !== 'skill') return null;
+  if (v.candidates !== undefined && !isStrList(v.candidates)) return null;
+  return {
+    package: v.package, source: v.source, why: v.why as FlowNeedWhy, from: v.from,
+    ...(v.candidates !== undefined ? { candidates: [...v.candidates] } : {}),
+  };
+}
+
+/** The one reader of a `FlowNeedsView` off the wire (Kit wave 19): `read` with a list (empty or not) whose every need revives, all or
+ *  nothing; `unreadable` with a string detail; null for anything else, so the caller drops the field and renders as an older server. */
+export function reviveFlowNeedsView(v: unknown): FlowNeedsView | null {
+  if (!isRec(v)) return null;
+  if (v.state === 'unreadable') return typeof v.detail === 'string' ? { state: 'unreadable', detail: v.detail } : null;
+  if (v.state !== 'read' || !Array.isArray(v.needs)) return null;
+  const needs: FlowNeed[] = [];
+  for (const n of v.needs) {
+    const need = reviveFlowNeed(n);
+    if (need === null) return null;
+    needs.push(need);
+  }
+  return { state: 'read', needs };
+}
+
+/** The default flow's needs (`FlowAnswer.defaultNeeds`): its newest version's needs, or `version-unreadable` when that version
+ *  cannot be had (a failed read, a missing row, a stored document that does not parse). That is the flow's own failure, not the
+ *  kit store's, so it is a state of its own, never `unreadable` (review 6213 F2). */
+export type FlowDefaultNeedsView = FlowNeedsView | { state: 'version-unreadable'; detail: string };
+
+/** The one reader of `FlowAnswer.defaultNeeds` off the wire: `version-unreadable` with its detail, else `reviveFlowNeedsView`. */
+export function reviveFlowDefaultNeedsView(v: unknown): FlowDefaultNeedsView | null {
+  if (isRec(v) && v.state === 'version-unreadable') return typeof v.detail === 'string' ? { state: 'version-unreadable', detail: v.detail } : null;
+  return reviveFlowNeedsView(v);
+}
+
+function reviveFlowLayerRow(v: unknown): KitFlowLayerRow | null {
+  if (!isRec(v) || typeof v.flowId !== 'number' || typeof v.title !== 'string' || typeof v.version !== 'number') return null;
+  if (!isStrList(v.programmes) || !isStrList(v.packages) || !Array.isArray(v.needs)) return null;
+  const needs: FlowNeed[] = [];
+  for (const n of v.needs) {
+    const need = reviveFlowNeed(n);
+    if (need === null) return null;
+    needs.push(need);
+  }
+  return { flowId: v.flowId, title: v.title, version: v.version, programmes: [...v.programmes], packages: [...v.packages], needs };
+}
+
+/** The one reader of a drift row's `flow` field off the wire (Kit wave 19). Null for anything that is none of the three shapes, so
+ *  the caller drops the field: an older server sends none, and a reading it cannot trust is no reading, never a guessed one. */
+export function reviveDriftFlowView(v: unknown): DriftFlowView | null {
+  if (!isRec(v)) return null;
+  if (v.state === 'none') return { state: 'none' };
+  if (v.state === 'unreadable') return typeof v.detail === 'string' ? { state: 'unreadable', detail: v.detail } : null;
+  if (v.state !== 'pinned' || !Array.isArray(v.layers)) return null;
+  const layers: KitFlowLayerRow[] = [];
+  for (const l of v.layers) {
+    const row = reviveFlowLayerRow(l);
+    if (row === null) return null;
+    layers.push(row);
+  }
+  return { state: 'pinned', layers };
+}
 
 // ─── The census wire (Task A6 prints it; Task A7 parses it) ────────────────────────────────────────────────────────
 
@@ -199,6 +328,13 @@ export type CcrcPackageState =
   | { state: 'absent' }
   | { state: 'unreadable' };
 
+/** The package store on the fleet box (Kit W24): each package name and the concrete versions staged under it, or why none is
+ *  read. `absent` (no store on disk) and `unreadable` (it could not be listed) are two answers, never one. */
+export type PackageStoreState =
+  | { state: 'read'; packages: readonly { name: string; versions: readonly string[] }[] }
+  | { state: 'absent' }
+  | { state: 'unreadable'; detail: string };
+
 export interface CensusLine {
   v: 1;
   verb: 'kit-homes';
@@ -206,6 +342,13 @@ export interface CensusLine {
   homes: readonly CensusHome[];
   /** Optional: a ccd from before Kit W2 sends none. */
   ccrcPackage?: CcrcPackageState;
+  /** Optional: a ccd from before Kit W24 sends none; read it through `packageStoreOf`, which answers `unmeasured` then. */
+  packageStore?: PackageStoreState;
+}
+
+/** The one reader of a census line's `packageStore`: an absent field is `unmeasured`, never an empty store. */
+export function packageStoreOf(line: CensusLine): PackageStoreState | { state: 'unmeasured' } {
+  return line.packageStore === undefined ? { state: 'unmeasured' } : line.packageStore;
 }
 
 /** The state of one launch's own settings file, as `ccd kit-launches --all` read it (Kit W3 PR B): a census part's words. */
@@ -251,6 +394,24 @@ export const KIT_ROUTE_MAX_BYTES = 1024;
  *  `.` or `..`: ccd builds a plugin directory `<store>/<name>/<version>` from them, and either would step out of it. */
 export const KIT_ROUTE_NAME_RE = /^(?!\.{1,2}$)[a-z0-9._@-]{1,96}$/;
 export const KIT_ROUTE_VERSION_RE = /^(?!\.{1,2}$)[A-Za-z0-9._+-]{1,64}$/;
+/** A concrete version (Kit W24): a number with an optional pre-release or build suffix, or a lowercase commit sha of 7 to 40
+ *  hex digits. Words such as `unknown`, `main` and `latest` name no staged tree. Use `isConcreteKitVersion`, which also holds
+ *  the route grammar. */
+export const KIT_CONCRETE_VERSION_RE = /^(?:[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?|[0-9a-f]{7,40})$/;
+/** The store's name rule (Kit W25), the twin of `_kit_store_name_ok` (`ccd/lib/ccrc-kit-store.sh`, whose `KIT_STORE_NAME_ERE` is
+ *  this source): STRICTER than the route's name grammar, because a name becomes a directory in the store, so it never starts
+ *  with `-` or `.`. */
+export const KIT_STORE_NAME_RE = /^[a-z0-9_@][a-z0-9._@-]{0,95}$/;
+/** True when `name` and `version` may be held in the store: the twin of `_kit_store_name_ok` and `_kit_store_version_ok` (a
+ *  concrete version of at most 64 bytes, holding no `..`). A parity test runs the bash functions against this one. */
+export function isKitStoreHoldable(name: string, version: string): boolean {
+  return KIT_STORE_NAME_RE.test(name) && isConcreteKitVersion(version) && !version.includes('..') && version.length <= 64;
+}
+
+/** True when `v` is a concrete version and also fits the route value's version class (so a 65-character number is refused). */
+export function isConcreteKitVersion(v: string): boolean {
+  return KIT_CONCRETE_VERSION_RE.test(v) && KIT_ROUTE_VERSION_RE.test(v);
+}
 
 /** A kit's entry list as the route value, the pin and a hand run's launch record all carry it, `name=version,…`: its one reader
  *  (Kit W4 fix round 1, review 4650 A2), which `server/src/kit/kitRoute.ts#parseKitRoute` and `shared/gateway.ts`'s launch-record
@@ -400,9 +561,20 @@ export interface DriftRow {
    *  ccrc's makes the row `differs`. Optional: only a live pin that composes carries it, and only while the fleet box's ccd
    *  advertises the census. */
   launchSettings?: { state: LaunchSettingsState | 'unmeasured'; foreignHooks: number };
+  /** What the flows pinned by the programmes of the session's own open worker runs add to its kit (Kit wave 19; no project is read).
+   *  Optional: an older server sends none, and a value the console's one reader (`reviveDriftFlowView`) cannot read drops the
+   *  field; either reads as "no flow reading", never as `none`. */
+  flow?: DriftFlowView;
 }
 
 // ─── The seed and the doors' read answers (Task B1: the console reads them, so the PWA imports no server file) ────────
+
+/** Why the seed left a majority package out of the layers (see `SeedPlan.leftOut`). */
+export type SeedLeftOutReason = 'untrusted-source' | 'version-not-concrete' | 'not-staged';
+/** The runtime list, derived from the type (`SESSION_ROLE_MAP`'s idiom): a reason added to the union without a key here is a
+ *  compile error, and a stray key is one too. The PWA's wire reader asks it, so an unknown reason is dropped, never guessed. */
+const SEED_LEFT_OUT_REASON_MAP: Record<SeedLeftOutReason, true> = { 'untrusted-source': true, 'version-not-concrete': true, 'not-staged': true };
+export const SEED_LEFT_OUT_REASONS: readonly SeedLeftOutReason[] = Object.keys(SEED_LEFT_OUT_REASON_MAP) as SeedLeftOutReason[];
 
 /** The seed's proposal, decided from one census by `seedOf` (`server/src/kit/seedOf.ts`) and served by `GET /api/kit/seed`. */
 export interface SeedPlan {
@@ -415,10 +587,12 @@ export interface SeedPlan {
   /** The package names the role layers carry: enabled and installed in strictly more than half of the read homes, and whose
    *  source is trusted by the seed (a package of an untrusted source is in `leftOut` instead). */
   majority: readonly string[];
-  /** The packages the majority rule would have put in a layer but whose source is untrusted (no read home lists its marketplace,
-   *  or its key has no `@`), sorted by name. They stay in `packages`; no seeded layer names them, since `decideKit` would
-   *  refuse every kit that did (`untrusted-source`). */
-  leftOut: readonly { name: string; reason: 'untrusted-source' }[];
+  /** The packages the majority rule would have put in a layer but did not, sorted by name, each with its one reason.
+   *  `untrusted-source`: no read home lists its marketplace, or its key has no `@`; it stays in `packages`, and no seeded layer
+   *  names it, since `decideKit` would refuse every kit that did. `not-staged`: its source is trusted but the package store holds
+   *  no `name@version` of it; it stays in `packages` and is named by no layer. `version-not-concrete` (Kit W24): its chosen version
+   *  is a word such as `unknown` or `main`, which names no staged tree, so it is not recorded at all (it is not in `packages`). */
+  leftOut: readonly { name: string; reason: SeedLeftOutReason }[];
 }
 
 /** Preview identity: counts plus a digest of the seed's proposed store rows, not census or display metadata. */
@@ -441,6 +615,9 @@ export interface KitStoreAnswer {
    *  call's (`pass`, `tool-error` when the tool answered its own error, or the refusal word) and, with an empty `tool`, a failed
    *  catalog fetch's, kept as `catalog:<word>` so it never counts as a call's outcome. */
   gatewayOAuth?: GatewayRecordView;
+  /** The flow layers the pinned flows add (Kit wave 19): one row per pinned flow version, or `unreadable` with the reason when the
+   *  flows could not be read. Absent from a server older than wave 19, which the console reads as "no reading". */
+  flowLayers?: readonly KitFlowLayerRow[] | { unreadable: string };
 }
 
 /** One verdict of the credential gateway, as its in-memory record keeps it (Kit W4): when, which launch, the service and tool the

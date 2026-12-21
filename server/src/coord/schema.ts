@@ -3264,7 +3264,9 @@ export const MIGRATIONS: readonly string[] = [
   // array), and the handover note's JSON or NULL (a hard trigger carries none). The card reads the row of the generation
   // that ended last. `continuity_renew_calls` holds one row per `SessionHost.renew` call the lane makes for a try of one
   // renewal (an episode: a generation that went back to active may renew again), inserted BEFORE the call (a crash then
-  // never repeats a try) and given its answer word after. `continuity_soft_renewals` holds one row per soft due the lane fed,
+  // never repeats a try) and given its answer word after (since Overlord wave 360, `refused` also answers a try the act held
+  // before the call, its pre-call re-read, and made no call for: `renewalPreCall.ts#heldCallAnswer`; a comment only, the
+  // SQL below is unchanged). `continuity_soft_renewals` holds one row per soft due the lane fed,
   // the soft budget's count across generations.
   //
   // NEW TABLES, nothing on an existing table: an older build opening a file at `user_version 78` takes rule 3 (it warns,
@@ -5078,7 +5080,8 @@ export const MIGRATIONS: readonly string[] = [
   // ── 147: user_version 146 -> 147 ──────────────────────────────────────────
   // Flows wave 2 (plan `2026-11-19-flows-w2.md`): the operator's default flow, and the flow a programme pins.
   // `flow_settings` is one row (`id = 1`); `defaultFlowId` NULL is "no default". `programs.flowId`/`flowVersion` are the
-  // programme's flow pin, written once in the row's first INSERT from the default's newest version and never updated; both
+  // programme's flow pin (its FIRST pin since Kit wave 17, whose `flow_pin_moves` below appends the operator's moves), written
+  // once in the row's first INSERT from the default's newest version and never updated; both
   // NULL is "no flow pinned" (today's method, as built in). Not the spec pin (`specPath`) and not the landing pin. Writers:
   // `flow_settings` by `server/src/flows/flowsStore.ts` alone; the two columns by the programme row's one creator
   // (`programmeLifecycleStore.ts#mintInTx`), which takes the value from `flows/flowPinSql.ts` when its caller asks for the
@@ -5124,7 +5127,7 @@ export const MIGRATIONS: readonly string[] = [
   // skill block of its pinned flow, each with the block the flow leads to and what the engine WOULD do there
   // (`flows/outcome.ts#wouldSendOf`). The engine's shadow: a row is evidence, and nothing reads it to act. Inserted once,
   // never updated. Writer: `server/src/flows/flowsStore.ts#recordFlowOutcome` alone (166 adds its `entry` and `clientKey`,
-  // the same writer). ONE NEW TABLE AND ITS INDEX: an older
+  // the same writer; 175 adds `gateItemId`, still that writer). ONE NEW TABLE AND ITS INDEX: an older
   // build at this `user_version` never names it. The slot is POSITIONAL: whoever lands later merges main and renumbers this
   // entry, its comment and the counts by position; RE-MEASURE (it must print 148 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
@@ -5509,7 +5512,7 @@ export const MIGRATIONS: readonly string[] = [
   // `held <why>` or `sent <role> <session> mail <id>`), defaulting `shadow` because every row written before was recorded in
   // shadow; `flow_outcomes.clientKey`, the report's key, unique per programme where it is set, so a repeated report answers
   // the first row and sends nothing again (D-9304); and the Shadow lanes card's `flows-engine` row, seeded `shadow`,
-  // `INSERT OR IGNORE` on 152's precedent. Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
+  // `INSERT OR IGNORE` on 152's precedent (175 later adds `gateItemId` beside them). Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
   // alone, which names its columns. TWO COLUMNS, ONE PARTIAL INDEX and ONE ROW: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and boots; its INSERT names its own columns, so its rows read `shadow` and a NULL
   // key, which the index admits any number of, and it reads the row as a lane it does not know. The slot is POSITIONAL
@@ -5574,6 +5577,439 @@ export const MIGRATIONS: readonly string[] = [
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   ALTER TABLE project_linking ADD COLUMN ticketDone TEXT;
+  `,
+
+  // ── 170: user_version 169 -> 170 ──────────────────────────────────────────
+  // The renewal seal's window (Overlord wave 358, ticket renewal-checkpointed-entry-column; the residual of wave 357's fix
+  // round 1, departure 4, calls 4627 and 4671): `continuity_generations.checkpointedAt`, the wall time the generation last
+  // stepped into `checkpointed`. `enteredAt` moves on to `clearing` before the seal reads it, so this column keeps the walk's
+  // own entry. ONE writer, `continuityStore.ts#stepGeneration`, in the step's own UPDATE: a step that enters `checkpointed`
+  // sets it, any other step keeps it, so a retry in `clearing` keeps the walk's entry and a later walk's entry overwrites it.
+  // NULL is a generation that has not entered `checkpointed` since this entry (or never): the seal then keeps wave 357's
+  // episode form (`renewalFeed.ts#handoverInRenewal`). ONE NULLABLE COLUMN, no default: an older build opening a file at this
+  // entry's version takes `db.ts` rule 3 and boots; its statements name their columns and never this one, so its steps leave
+  // the column as it stands, and a newer build's seal then reads an older entry, which only makes the window wider than the
+  // walk, never narrower than a note the walk wrote. The slot is POSITIONAL: it follows the done-ticket word's entry at 169
+  // (#4683); whoever lands later merges main and renumbers this entry, its comment and the counts by position; RE-MEASURE (it
+  // must print 169 before this entry is counted):
+  //     git fetch origin main
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_generations ADD COLUMN checkpointedAt INTEGER;
+  `,
+
+  // ── 171: user_version 170 -> 171 ──────────────────────────────────────────
+  // Temp-root cleanup spec 2026-12-02 §7, the stop's server half: the collector's own latch, ONE ROW. `cause` is the cause
+  // in a person's words while the stop stands, NULL otherwise; `at` is when it was last set or cleared (the journal rows
+  // before a clear are not counted again), NULL until the first. Its own table, not columns on `collect_lane_settings`
+  // (as the spec sketched): that row has one writer, `setCollectLane` (`collect-lane-writers.test.ts`), and the stop is
+  // another fact. Writer: `store.ts#writeCollectNewClassStop` alone. A NEW TABLE AND ITS SEED: an older build opening a file
+  // at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 170 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE collect_new_class_stop (
+    id    INTEGER PRIMARY KEY CHECK (id = 1),
+    cause TEXT,
+    at    INTEGER
+  );
+  INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL);
+  `,
+
+  // ── 172: user_version 171 -> 172 ──────────────────────────────────────────
+  // Coordinator unattended work, M1-3 (spec 2026-12-12 §13): the plan act record, one row per act a session did to a
+  // programme's plan (`kind` is `planActStore.ts`'s PLAN_ACT_KINDS), so the one reader of moves can tell a session's move
+  // from a sync's. ONE writer, `planActStore.ts#notePlanActInTx`, called inside each plan writer's own transaction. A NEW
+  // TABLE an older build never names: it takes `db.ts` rule 3 and boots. The slot is POSITIONAL (main may be ahead): whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 171 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_plan_acts (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, program TEXT NOT NULL,
+    kind TEXT NOT NULL, ticketId INTEGER, epicId INTEGER);
+  CREATE INDEX coord_plan_acts_session_at ON coord_plan_acts (session, at);
+  `,
+
+  // ── 173: user_version 172 -> 173 ──────────────────────────────────────────
+  // Overlord wave 197 (`docs/superpowers/programs/overlord/capture-new-builds-stall.md`): the test box refusing the admin
+  // lane's own login gets its own not-sent words instead of folding into `copy-failed` (which the console read as a failure
+  // ccrc retries within the hour), one for each refusal the lane tells apart, because each has its own remedy (fix round 1
+  // F4): `admin-login-refused` (the access key), `admin-host-key-changed` and `admin-host-key-unknown`. So
+  // `claude_builds.notSent`'s CHECK widens to `shared/claudeBuildTrust.ts#BUILD_CAPTURE_NOT_SENT_MAP`'s twelve words. SQLite cannot alter a CHECK, so the table is rebuilt
+  // as entry 124 rebuilt it: the same columns in the same order, every row copied as it stands, the old table dropped and the
+  // new one renamed. No index, trigger, view or foreign key names `claude_builds`. An older build opening a file at this
+  // entry's version takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing): it reads the word as no reason
+  // (`claudeBuildsStore.ts#claudeBuildRecords`), and every word it writes is still allowed. The slot is POSITIONAL (main may be
+  // ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 172 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE claude_builds_173 (
+    build         TEXT    PRIMARY KEY,
+    source        TEXT    NOT NULL CHECK (source IN ('rig', 'fleet')),
+    capture       TEXT    NOT NULL CHECK (capture IN ('queued', 'pass', 'fail')),
+    cwd           INTEGER NOT NULL DEFAULT 0,
+    seenAt        INTEGER NOT NULL,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    lastAttemptAt INTEGER,
+    notSent       TEXT    CHECK (notSent IS NULL OR notSent IN ('no-test-box', 'no-runner', 'build-absent', 'path-refused',
+                    'not-started', 'busy', 'copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused',
+                    'admin-host-key-changed', 'admin-host-key-unknown')),
+    verdictAt     INTEGER,
+    output        TEXT,
+    fails         INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO claude_builds_173 (build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails)
+    SELECT build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails FROM claude_builds;
+  DROP TABLE claude_builds;
+  ALTER TABLE claude_builds_173 RENAME TO claude_builds;
+  `,
+
+  // ── 174: user_version 173 -> 174 ──────────────────────────────────────────
+  // Coordinator unattended work, U1-5 (spec 2026-12-12 §6.4, Tables 9, 9b and 9c): the unattended-step lane's record. One row an
+  // episode, keyed `(program, ticketId, startedAt)` with `ticketId` the numeric `plan_tickets.id`; one row a programme (what §3 counts
+  // when no episode is open); and the history of each episode's step-side word, one row a change. The seed row `stall-unattended` =
+  // `shadow` adds the lane's switch to the Shadow lanes card (`OR IGNORE`, as entries 111 and 167 seed). ONE writer for the three
+  // tables, `unattendedStore.ts`. No CHECK: a word a newer build writes must not stop an older one opening the file. THREE NEW TABLES AND
+  // ONE SEED ROW: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is POSITIONAL
+  // (main may be ahead): slot 173 was another wave's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 173 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_unattended_episodes (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, ticketKey TEXT NOT NULL, source TEXT NOT NULL,
+    coordinator TEXT NOT NULL, endedAt INTEGER, endedBy TEXT, r1At INTEGER, r2At INTEGER, r3At INTEGER, viaCeiling INTEGER NOT NULL DEFAULT 0,
+    r1Mail TEXT, delivery TEXT, parkedRuns INTEGER NOT NULL DEFAULT 0, contextAtR1 TEXT, suspendedMs INTEGER NOT NULL DEFAULT 0,
+    blockSuspendedMs INTEGER NOT NULL DEFAULT 0, stepWord TEXT, lastBlockedAt INTEGER, rungsInLongTurn INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (program, ticketId, startedAt));
+  CREATE TABLE coord_unattended_programmes (
+    program TEXT PRIMARY KEY, lastJudgedAt INTEGER, unmeasured INTEGER NOT NULL DEFAULT 0, lastUnmeasuredWhy TEXT,
+    skippedEmpty INTEGER NOT NULL DEFAULT 0, unsequenced INTEGER NOT NULL DEFAULT 0, unsequencedActiveEpic INTEGER NOT NULL DEFAULT 0,
+    failedRetry INTEGER NOT NULL DEFAULT 0, lastReading TEXT, capFullFreedSlot INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE coord_unattended_step_words (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, at INTEGER NOT NULL, word TEXT,
+    PRIMARY KEY (program, ticketId, startedAt, at));
+  INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('stall-unattended', 'shadow', 0);
+  `,
+
+  // ── 175: user_version 174 -> 175 ──────────────────────────────────────────
+  // Kit wave 16, the Flows approval and PR-state gates (plan `docs/superpowers/plans/2026-12-14-kit-flows-w4b-gates.md`,
+  // Decision 5): `flow_outcomes.gateItemId`, the operator item an approval gate raised for the report (NULL for every other
+  // row, and for every row written before), with a partial unique index so one item belongs to one row. Writer:
+  // `server/src/flows/flowsStore.ts#recordFlowOutcome` alone, which names its columns. ONE COLUMN AND ONE PARTIAL INDEX: an
+  // older build opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its
+  // INSERT names its own columns, so its rows read NULL, which the index admits any number of. The slot is POSITIONAL (main
+  // may be ahead): slot 174 was the unattended-step lane's, so this entry moved up; whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 174 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER;
+  CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;
+  `,
+
+  // ── 176: user_version 175 -> 176 ──────────────────────────────────────────
+  // Coordinator unattended work, M2-3 (spec 2026-12-12 §13): the start scope record. One row a start of a coordinator in one
+  // bound programme, keyed by `moveScope.ts#startKeyOf`'s pair: the tickets the span starts with (JSON, ascending ids), whether
+  // the programme had no current phase, the ready list's unread word when it could not be read, and when the ready half was
+  // read. ONE writer, `unattendedStore.ts#noteStartScope`. No CHECK. ONE NEW TABLE AND ITS INDEX: an older build opening a
+  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): slot 175
+  // was Kit wave 16's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it must print 175
+  // before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_start_scopes (
+    session TEXT NOT NULL, program TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL, tickets TEXT NOT NULL,
+    noCurrentPhase INTEGER NOT NULL, readyRead TEXT, scopeReadAt INTEGER NOT NULL, PRIMARY KEY (session, program, startKind, at));
+  CREATE INDEX coord_start_scopes_at ON coord_start_scopes (session, program, at);
+  `,
+
+  // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
+  // D-9772: the coordinator-kickoff read in `CoordStore.runHealth` (`KICKOFF_PENDING_SQL`), which every `run(id)` of a
+  // claimed run makes, filters run-less operator mail by subject. Its only usable index was `mail_by_run`, so it walked every
+  // run-less mail row each call: measured 46 ms a call on one fleet's database (11,738 run-less rows), and hundreds of calls
+  // a tick held the server's event loop for seconds. This partial index serves the read's subject and sender: 0.1 ms on a
+  // copy of the same rows. ONE PARTIAL INDEX, no column: an older build opening a file at this `user_version` takes `db.ts`
+  // rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before
+  // merge (it must print 176 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX mail_runless_by_subject ON mail (subject, fromId) WHERE runId IS NULL;
+  `,
+
+  // ── 178: user_version 177 -> 178 ──────────────────────────────────────────
+  // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
+  // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
+  // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
+  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail` (since renamed `insertRunNoticeMail`, the run notice entry below), insert-only,
+  // called today only by `rundefsTx.ts#bindRunNoticeMailTx`, inside each producer's own transaction. A missing row means "no verified binding from this writer", never "another producer": mail an older build
+  // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
+  // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
+  // ahead): slot 175 was Kit wave 16's, 176 the start scope record's (M2-3) and 177 the kickoff read's index (D-9772), so this
+  // entry moved up three times; whoever lands later renumbers; RE-MEASURE before merge (it must print 177 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE admission_wake_mail (mailId INTEGER PRIMARY KEY REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL);
+  `,
+
+  // ── 179: user_version 178 -> 179 ──────────────────────────────────────────
+  // Coordinator unattended work, U4-1 (spec 2026-12-12 §3.3, §12.2): `coordinator_calls.ticketKey`, the one ticket of its
+  // programme's plan a block names, so that ticket alone waits while the block lives (NULL for every other call, and for every
+  // row written before). Writer: `coordCallsStore.ts#insertCall` alone, which names its columns. ONE COLUMN: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its INSERT names
+  // its own columns, so its rows read NULL, and it reads a block that names a ticket as a programme block. The slot is
+  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 178 before this entry
+  // is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE coordinator_calls ADD COLUMN ticketKey TEXT;
+  `,
+
+  // ── 180: user_version 179 -> 180 ──────────────────────────────────────────
+  // Kit wave 17, Move to vN (plan `docs/superpowers/plans/2026-12-15-kit-flows-move-vn.md`, Decision 1, D-9752): the flow
+  // pin's history. `programs.flowId`/`flowVersion` stay the programme's FIRST pin, written once by its creator (entry 147);
+  // each operator move appends one row here, and the current pin is the newest row's `toVersion`, else the first pin
+  // (`server/src/flows/flowPinSql.ts#CURRENT_FLOW_VERSION_SQL`, its one spelling). Writer:
+  // `server/src/flows/flowsStore.ts#recordFlowMoveInTx` alone, an INSERT, never an UPDATE or a DELETE. A move only goes
+  // forward, which the CHECK holds; that it stays within its flow is that writer's re-check, not the DDL's.
+  // ONE TABLE AND ONE INDEX: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names the table, so it reads a moved programme at its first pin until the
+  // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): it is the next slot after main's newest
+  // when it lands; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE flow_pin_moves (
+    id INTEGER PRIMARY KEY, program TEXT NOT NULL, flowId INTEGER NOT NULL, fromVersion INTEGER NOT NULL,
+    toVersion INTEGER NOT NULL, fromBlock TEXT, toBlock TEXT, picked INTEGER NOT NULL DEFAULT 0 CHECK (picked IN (0, 1)),
+    byId TEXT NOT NULL, at INTEGER NOT NULL, noticeMailId INTEGER, CHECK (toVersion > fromVersion));
+  CREATE INDEX flow_pin_moves_by_program ON flow_pin_moves (program, id);
+  `,
+
+  // ── 181: user_version 180 -> 181 ──────────────────────────────────────────
+  // D-9770, a server item's subject (plan `docs/superpowers/plans/2026-12-15-server-item-subject.md`): `operator_items.subject`,
+  // the machinery notice a server raise names (an account hold, the start lane's stop), NULL for every other row and for every
+  // row written before, with a partial index for the subject's one read. Writer: `ledgersStore.ts#raiseItemInTx` alone, behind
+  // `#raiseSubjectItemInTx` and its decider (`shared/ledgers.ts#subjectRaiseOf`). ONE COLUMN AND ONE PARTIAL INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3; its INSERT names its own columns, so its rows read NULL. The slot
+  // is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 180 before this
+  // entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE operator_items ADD COLUMN subject TEXT;
+  CREATE INDEX operator_items_subject ON operator_items (subject) WHERE subject IS NOT NULL;
+  `,
+
+  // ── 182: user_version 181 -> 182 ──────────────────────────────────────────
+  // D-9771, a degraded renewal's notice and its streak (plan `docs/superpowers/plans/2026-12-15-renewal-degrade-notice.md`):
+  // one row a stay of a generation in `degraded` (its id and the time it entered the state), with its session, its number,
+  // when the act noted it and why it degraded; `clearedAt` is set when a later live step of the same session proves a
+  // conversation. The session is told once a generation (the first row of a generation is the notice's claim), and the
+  // operator's item is raised only for a run of uncleared rows (`renewalFeed.ts#degradeItemOwed`). ONE writer module,
+  // `continuityStore.ts` (`noteDegradeStay`, and `stepGeneration`'s clear). No CHECK. ONE NEW TABLE AND ITS INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead):
+  // whoever lands later renumbers; RE-MEASURE before merge (it must print 181 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE continuity_degrade_stays (
+    genId INTEGER NOT NULL, stayAt INTEGER NOT NULL, sessionId TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL,
+    why TEXT NOT NULL, clearedAt INTEGER, PRIMARY KEY (genId, stayAt));
+  CREATE INDEX continuity_degrade_stays_session ON continuity_degrade_stays (sessionId, clearedAt);
+  `,
+
+  // ── 183: user_version 182 -> 183 ──────────────────────────────────────────
+  // The own-lists capture (Overlord own lists W2; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
+  // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
+  // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
+  // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the box faults (sent tries the
+  // box gave no answer to: no result, a deadline, a lost link or an op error; `shared/ownListsLane.ts#ownListsTryIsFault`)
+  // since the last stored result under recipe version `faultVersion` (the retry bound, review 6098 F1).
+  // A NEW TABLE only: an older build opening a file
+  // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
+  //     git fetch origin main
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE claude_build_own_lists (
+    build         TEXT    NOT NULL,
+    digest        TEXT    NOT NULL,
+    role          TEXT    NOT NULL,
+    version       TEXT,
+    word          TEXT,
+    skills        TEXT,
+    agents        TEXT,
+    builtInTypes  TEXT,
+    evidence      TEXT,
+    at            INTEGER,
+    attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    lastAttemptAt INTEGER,
+    notSent       TEXT,
+    faults        INTEGER NOT NULL DEFAULT 0 CHECK (faults >= 0),
+    faultVersion  TEXT,
+    PRIMARY KEY (build, digest)
+  );
+  `,
+
+  // ── 184: user_version 183 -> 184 ──────────────────────────────────────────
+  // Projects P1 (plan `docs/superpowers/plans/2026-12-16-projects-p1.md`; design `2026-12-15-programme-console-design.md` §5.0, pull
+  // request #5096): the operator's project, code name `product` (a `project` stays a repository everywhere). `products` (its
+  // name, and `poolOf`/`trackerOf`: the repository whose pool and Linear team the project keeps, recorded now and moved onto
+  // the project in P2), `product_repositories` (many-to-many: a repository may be in any number of products) and
+  // `programs.product` (NULL = unassigned, call P-e). THE ONE-TIME SEED is the INSERTs below: one product per repository
+  // coord.db knows (a programme's home, a run's repository, a linking row), named after it and holding it alone, and every
+  // programme with a home repository assigned that repository's product. A repository known only from the fleet box (an
+  // ad-hoc session, a pool file) is not here (D-9808): Settings › Projects offers it. A seeded product's `createdAt` is 0,
+  // because SQL never reads the clock (time ports, spec §11.5). After the seed the one writer of all three is
+  // `productsStore.ts`. `programs.product` has no REFERENCES clause and no index, so an undo can drop it; a merge moves
+  // programmes before it deletes its source. Two new tables and one column: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERT into programs names its own columns, so its rows
+  // read unassigned. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 182 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, createdAt INTEGER NOT NULL, poolOf TEXT, trackerOf TEXT);
+  CREATE TABLE product_repositories (
+    product INTEGER NOT NULL REFERENCES products(id), repository TEXT NOT NULL, PRIMARY KEY (product, repository));
+  CREATE INDEX product_repositories_by_repository ON product_repositories (repository);
+  ALTER TABLE programs ADD COLUMN product INTEGER;
+  INSERT INTO products (name, createdAt, poolOf, trackerOf)
+    SELECT repo, 0, repo, repo FROM (
+      SELECT homeProject AS repo FROM programs WHERE homeProject IS NOT NULL AND trim(homeProject) != ''
+      UNION SELECT project FROM runs WHERE trim(project) != ''
+      UNION SELECT project FROM project_linking WHERE trim(project) != '')
+    ORDER BY repo;
+  INSERT INTO product_repositories (product, repository) SELECT id, name FROM products;
+  UPDATE programs SET product = (SELECT r.product FROM product_repositories r WHERE r.repository = programs.homeProject)
+    WHERE homeProject IS NOT NULL;
+  `,
+
+  // ── 185: user_version 184 -> 185 ──────────────────────────────────────────
+  // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
+  // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
+  // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`
+  // alone (an INSERT OR IGNORE on hide, which keeps the first `at`, and a DELETE on show); the list is read by
+  // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
+  // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
+  // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
+  // D-9770 landed first at 181, D-9771 at 182, the own-lists capture at 183 and Projects P1 at 184, so this entry moved to
+  // 185; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  `,
+
+  // ── 186: user_version 185 -> 186 ──────────────────────────────────────────
+  // Programme console C7 (plan `docs/superpowers/plans/2026-12-16-programme-console-c7.md`, D-9816; design
+  // `2026-12-15-programme-console-design.md` §5.3a): a project's tracker link, `products.trackerKind` (`PRODUCT_TRACKERS`;
+  // NULL is unset and reads `linear`, today's behaviour), `trackerBase` and `trackerProjectKey` (Jira's and Keryx's base address
+  // and project key, NULL for the other two), and a plan ticket's key in that tracker, `plan_tickets.trackerKey` (NULL for none).
+  // ONE writer of each: `productsStore.ts` (`setSources`, and `mergeProducts`, which keeps the chosen side's with `trackerOf`)
+  // and `planStore.ts`'s ticket writers. No CHECK: the doors shape every value. FOUR NEW COLUMNS: an older build opening a file
+  // at this `user_version` takes `db.ts` rule 3 and never names them; its INSERTs name their own columns, so its rows read
+  // unset. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print
+  // 185 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE products ADD COLUMN trackerKind TEXT;
+  ALTER TABLE products ADD COLUMN trackerBase TEXT;
+  ALTER TABLE products ADD COLUMN trackerProjectKey TEXT;
+  ALTER TABLE plan_tickets ADD COLUMN trackerKey TEXT;
+  `,
+
+  // ── 187: user_version 186 -> 187 ──────────────────────────────────────────
+  // Run notice provenance, second slice (plan `docs/superpowers/plans/2026-12-16-run-notice-provenance-second-slice.md`; spec
+  // `2026-12-15-run-notice-provenance-design.md`): `admission_wake_mail.notice`, the word of the producing
+  // transaction that bound a NEW run notice's mail row (the vocabulary is `rundefs.ts#RUN_NOTICE_WORDS`: the admission wake, the
+  // stall watch, the landing notices and the turn report). The one writer is `store.ts#CoordStore.insertRunNoticeMail` (the
+  // admission arm's writer, renamed and widened), and the one helper that calls it is `rundefsTx.ts#bindRunNoticeMailTx`, inside
+  // the producer's own transaction. Every row written before this entry reads the default, `admission-wake`, which is true of
+  // it: that producer was the table's only writer. A mail with no row is "no verified binding", never another producer. NO CHECK:
+  // a word a later build writes must not stop this one opening the file or reading it. An older build's four-column INSERT
+  // still works against this file and is labelled by the default (it was the admission wake's, as it always was). The table
+  // must never be dropped or renamed: an older build's wake would throw on a missing table. ONE COLUMN: an older build opening
+  // a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): Kit
+  // wave 18's hidden templates list landed first at 185 and programme console C7's tracker links at 186, so this entry
+  // moved to 187; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';
+  `,
+
+  // ── 188: user_version 187 -> 188 ──────────────────────────────────────────
+  // D-9885: the run series' second index. `CoordStore.seriesRows` reads a session's runs as
+  // `sessionId … OR claimedBy …`, and only the worker arm had an index (`runs_by_session`), so every one-session series read
+  // (`bindingRunsOf`: the generations, renewal, coordinator-ball, card and lease lanes ask it per session) scanned the whole
+  // `runs` table. With both arms indexed SQLite plans the OR as a MULTI-INDEX OR: measured on a copy of one fleet's runs,
+  // 98 one-session reads 220 ms before, 47 ms after; the tick's batched read of every session is unchanged (about 35 ms,
+  // dominated by the rows it returns). ONE INDEX, no column: an older build opening a file at this `user_version` takes
+  // `db.ts` rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 187 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX runs_by_claimed ON runs (claimedBy);
+  `,
+
+  // ── 189: user_version 188 -> 189 ──────────────────────────────────────────
+  // Coordinator unattended work, A1 (spec 2026-12-12 §13): the resumption record. One row a start of a coordinator in one bound
+  // programme (`kind` start: its start kind and time, the ready count recorded then, the session's next start `untilAt`, the first
+  // move's time and the word that says it cannot be measured; `settledAt`: the first pass past its `untilAt` that found no move, after
+  // which the row is never asked again), a turn end (`kind` turn-end: `at` the turn's start, `untilAt` its stop, `counted`), or a
+  // gap (`kind` gap: a span the lane did not observe, `at` the programme's previous judgement and `untilAt` the pass that found it,
+  // `unmeasuredWhy` the word; no turn is judged across it). No scope column: each row reads its scope from `coord_start_scopes` by
+  // its own key. Three partial unique indexes are the keys: a start on (session, program, startKind, at), a turn end on (session,
+  // program, at), a gap on (program, at); the other partial indexes serve the hot reads (the fill list, the open rows, the
+  // compaction cursor). And `coord_unattended_programmes.watchDisabledAt`: the newest time the generations pass saw the stall watch
+  // disabled while the programme was bound, so a gap that spans it carries `stall-watch-disabled` (review 6326 F1). ONE writer
+  // module, `unattendedStore.ts`. No CHECK. ONE NEW TABLE AND ITS INDEXES, AND ONE COLUMN: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERTs into the programme table name their own columns, so its
+  // rows read the column unset. The slot is POSITIONAL (main may be ahead); whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 188 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_unattended_resumption (
+    id INTEGER PRIMARY KEY, session TEXT NOT NULL, program TEXT NOT NULL, kind TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL,
+    untilAt INTEGER, readyCount INTEGER, firstMoveAt INTEGER, unmeasuredWhy TEXT, counted INTEGER, settledAt INTEGER);
+  CREATE UNIQUE INDEX coord_unattended_resumption_start ON coord_unattended_resumption (session, program, startKind, at) WHERE kind = 'start';
+  CREATE UNIQUE INDEX coord_unattended_resumption_turn ON coord_unattended_resumption (session, program, at) WHERE kind = 'turn-end';
+  CREATE UNIQUE INDEX coord_unattended_resumption_gap ON coord_unattended_resumption (program, at) WHERE kind = 'gap';
+  CREATE INDEX coord_unattended_resumption_at ON coord_unattended_resumption (session, at);
+  CREATE INDEX coord_unattended_resumption_fill ON coord_unattended_resumption (session, program, at)
+    WHERE kind = 'start' AND firstMoveAt IS NULL AND unmeasuredWhy IS NULL AND settledAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_open ON coord_unattended_resumption (session, at) WHERE kind = 'start' AND untilAt IS NULL;
+  CREATE INDEX coord_unattended_resumption_cursor ON coord_unattended_resumption (session, startKind, at) WHERE kind = 'start';
+  ALTER TABLE coord_unattended_programmes ADD COLUMN watchDisabledAt INTEGER;
+  `,
+
+  // ── 190: user_version 189 -> 190 ──────────────────────────────────────────
+  // The own-lists unread bound (Overlord wave 400, review 6176 F2): `claude_build_own_lists.unreads` counts the sent tries whose
+  // answer this side's reader refused (`unread`; `shared/ownListsLane.ts#ownListsTryOutcome`) since the last stored result, under
+  // recipe version `unreadVersion`, beside `faults` and `faultVersion` and in their idiom. The one writer is still
+  // `coord/claudeBuildOwnListsStore.ts`; `shared/ownListsLane.ts#nextOwnListsJob` reads them. NO BACKFILL: a row written before
+  // this entry reads `unreads` 0 and no stamp, which the decider counts as none, as it does a row stamped under another version.
+  // TWO COLUMNS only: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them; its writes
+  // name their own columns, so its rows keep the defaults. The slot is POSITIONAL (main may be ahead); whoever lands later
+  // renumbers; RE-MEASURE before merge (it must print 189 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreads INTEGER NOT NULL DEFAULT 0 CHECK (unreads >= 0);
+  ALTER TABLE claude_build_own_lists ADD COLUMN unreadVersion TEXT;
+  `,
+
+  // ── 191: user_version 190 -> 191 ──────────────────────────────────────────
+  // Package install (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md, Decisions 9, 12, 13). `kit_installs`: one
+  // row per install the operator started from a GitHub repository (`source` the `KitInstallSource` JSON, `state` a `KitInstallState`
+  // word, `refusal` and `detail` when it ended without the store, `check` the box's `KitCheck` JSON once checked, `revision` the
+  // count of moves so a Confirm names the screen it read, `endedAt` when the check came back). `kit_package_templates`: the
+  // `flows/<stem>.json` texts of each installed package version, written with the catalogue row. ONE writer of both,
+  // `kit/kitStore.ts`. TWO NEW TABLES only: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names
+  // them, and boots. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must
+  // print 190 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE kit_installs (id TEXT PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL,
+    refusal TEXT, detail TEXT, "check" TEXT, revision INTEGER NOT NULL DEFAULT 0, endedAt INTEGER);
+  CREATE INDEX kit_installs_by_at ON kit_installs (at);
+  CREATE TABLE kit_package_templates (name TEXT NOT NULL, version TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
+    PRIMARY KEY (name, version, path));
   `,
 ];
 

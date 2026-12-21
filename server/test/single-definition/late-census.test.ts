@@ -1,10 +1,12 @@
 // Single-definition scanners, one area of the guard that used to be one file (see ./helpers.ts for the doctrine and the shared walkers).
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { callsIn, parsedFile, sourceOfSymbol, symbolOf } from '../scan/symbols.js';
-import { identifierReferences, parseSource, stringExpressions } from '../scan/parse.js';
+import { identifierReferences, parseSource, stringExpressions, ts } from '../scan/parse.js';
+import { SETTINGS_CATALOGUE } from '../../../shared/settingsCatalogue.js';
+import { documentValue } from '../../../shared/settingsDoc.js';
 import { hibernateActSites, sleepVerdictLadders } from '../census-w4/sleep.js';
 import { retirePortReaders, retireRowSteps } from '../census-w4/retire.js';
 import { RETIRE_STEPS } from '../../src/retire.js';
@@ -71,8 +73,13 @@ describe('the credential shapes and the egress mask each have one home (D-5513)'
     expect(holders(decl('shapeMatchers')), 'shapeMatchers').toEqual(['server/src/accounts/shapes.ts']);   // D-7513
   });
   it("maskSecretAssigns's file and mask.ts read the shapes from CREDENTIAL_MASKS, and no other file spells one", () => {
-    expect(holders(/\bcredentialMaskSource\('genericSk'\)/)).toEqual(['server/src/coord/redact.ts']);
-    expect(holders(/\bcredentialMaskSource\('jwt'\)/)).toEqual(['server/src/coord/redact.ts']);
+    // Settings S1 (review 5952's F4): the settings document's check reads the same two shapes for its `linear-egress`
+    // scan. Legitimately different (another ring): `shared/settingsDoc.ts` is L0, so it cannot import `coord/redact.ts`;
+    // it reads the shapes from `CREDENTIAL_MASKS` through `credentialMaskSource` and spells none (the last line below
+    // still holds it to that). The console imports it as a type only today; it bundles the check itself from settings
+    // wave S2, whose paste check runs in the browser (review 5959's F15).
+    expect(holders(/\bcredentialMaskSource\('genericSk'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
+    expect(holders(/\bcredentialMaskSource\('jwt'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
     // D-7513. The second reader is legitimately different (another host): the box frames reducer (Desktop polish wave
     // 187) runs on the test box, which cannot import `shapes.ts`, and asks only whether a frame holds a shape, to refuse it
     // whole; it masks nothing and spells no shape (the line below still holds it to that).
@@ -526,7 +533,8 @@ describe('fleet disk retention DR-15: the collector’s loose-arm marker has no 
   it('the files that name its constant are the definer and the executor, which reads it from the registry listing alone', () => {
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('COLLECT_LOOSE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/coord/collectTempRoot.ts', DEFINER]);
+    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    expect(holders).toEqual(['server/src/coord/collectTempRoot.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -572,7 +580,7 @@ describe('fleet disk retention: the stale-archive arm’s live switch has no wri
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('STALE_ARCHIVE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/staleArchive.ts', DEFINER]);
+    expect(holders).toEqual(['server/src/archivedExpiry.ts', 'server/src/coord/staleArchive.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -604,7 +612,7 @@ describe('ARCH-77: child reclaim’s off switch has no writer in the tree, and o
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('CHILD_RECLAIM_DISABLED_MARKER')).map(rel).sort();
-    expect(holders).toEqual([READER, DEFINER].sort());
+    expect(holders).toEqual([READER, DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 
@@ -1047,5 +1055,227 @@ describe('a PEM private-key block has one finder (overlord wave 168)', () => {
     expect(stallCode(path.join(ccrcRoot, 'shared/redact.mjs'))).toMatch(/function maskPemBlocks\([^)]*\) \{\n\s*const spans = pemBlockSpans\(text\);/);
     expect(callsIn(symbolOf('server/src/accounts/shapes.ts', 'shapeSpans')).map((c) => c.name ?? ''))
       .toEqual(expect.arrayContaining(['pemBlockSpans', 'pemRowSpans']));
+  });
+});
+
+// Settings S2, review 5961's F15 (the mechanical arm). The settings check judges a secret by the one shared masker alone:
+// `holdsSecret` and `maskText` call only `redactCount`, `maskedPath` reaches the masker only through those two, and
+// `shared/settingsDoc.ts` spells no secret shape of its own. Its regular expressions are a closed list, each named for what
+// it reads, so a secret-shaped one added beside the masker reds here. Review 5989's F7: the regular expressions are found
+// by the one TypeScript parser (`scan/parse.ts`'s `ts`), wherever an expression may stand, so a literal after `return`, `!`,
+// `&&`, `||`, `?` or `[`, or an arrow's body, is seen as one after `=` is. The text scan it replaces missed those, and its
+// own pattern backtracked without bound on a run of backslashes (F6, code-scanning's js/redos): it is gone.
+describe('the settings check asks the one shared masker, and spells no secret shape (review 5961 F15)', () => {
+  const FILE = 'shared/settingsDoc.ts';
+  const calls = (name: string): string[] => [...new Set(callsIn(symbolOf(FILE, name)).map((c) => c.name ?? c.callee))].sort();
+  /** Every regular-expression literal of a source, by its text, and every `new RegExp(…)` or `RegExp(…)`, by its arguments. */
+  const regexesIn = (src: string): string[] => {
+    const sf = ts.createSourceFile('scan.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const out: string[] = [];
+    const visit = (n: ts.Node): void => {
+      if (ts.isRegularExpressionLiteral(n)) out.push(n.text);
+      else if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === 'RegExp') {
+        out.push(`new RegExp(${(n.arguments ?? []).map((a) => a.getText(sf)).join(', ')})`);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return out.sort();
+  };
+  const ALLOWED = [
+    '/^[0-9a-f]{8}$/',                       // REVISION_SHAPE: an export's revision
+    '/line (\\d+) column (\\d+)/',           // parseErrorAt: JSON.parse's position words
+    '/position (\\d+)/',                     // parseErrorAt
+    'new RegExp(BOX_SETTING_VALUE_SHAPE)',   // VALUE_ENVELOPE: the box key's own value shape, from its one owner
+    '/^[A-Za-z0-9_+\\-/]{1,64}$/',           // ZONE_SHAPE: a time zone's name
+    '/<(?:node|id|name|row)>/',              // changeScanPath: the catalogue's placeholders
+    '/\\s/',                                 // WHITESPACE: the masker's own whitespace class, one character at a time (review 6018 F1)
+  ].sort();
+
+  it('CONTROL: the scan sees a literal, a class holding a slash, and a constructor, and passes over a division', () => {
+    expect(regexesIn('const a = /^sk-[A-Za-z0-9]{20,}$/;')).toEqual(['/^sk-[A-Za-z0-9]{20,}$/']);
+    expect(regexesIn('const z = /^[a/b]{1,2}$/u;')).toEqual(['/^[a/b]{1,2}$/u']);
+    expect(regexesIn('const r = new RegExp(SHAPE);')).toEqual(['new RegExp(SHAPE)']);
+    expect(regexesIn('const r = RegExp(SHAPE, "u");')).toEqual(['new RegExp(SHAPE, "u")']);
+    expect(regexesIn('const half = total / 2 / 3;')).toEqual([]);
+  });
+  it('CONTROL (review 5989 F7): a secret-shape literal after return, !, &&, ||, ? and [, and as an arrow body, is seen, so the closed list reds on it', () => {
+    const SK = '/^sk-[A-Za-z0-9]{20,}$/';
+    const file = readFileSync(path.join(ccrcRoot, FILE), 'utf8');
+    for (const src of [
+      `function f(v) { return ${SK}.test(v); }`,
+      `const f = (v) => !${SK}.test(v);`,
+      `const f = (v) => ok && ${SK}.test(v);`,
+      `const f = (v) => ok || ${SK}.test(v);`,
+      `const f = (v) => ok ? ${SK} : null;`,
+      `const shapes = [${SK}];`,
+      `const f = () => ${SK};`,
+    ]) {
+      expect(regexesIn(src), src).toEqual([SK]);
+      // Review 6005's F5 (iii): the file with the line appended is no longer its closed list, so the check below reds.
+      expect(regexesIn(`${file}\n${src}`), src).not.toEqual(ALLOWED);
+    }
+    // The reviewer's mutant, appended to the file: two literals the text scan passed over. Review 6005's F5 (iv), the real
+    // numbers: the closed list holds 7 (review 6018's F1 added the whitespace class), the mutant adds 2, and the file with it
+    // appended holds 9.
+    const mutant = 'export function looksLikeKey(v){ return /^sk-[A-Za-z0-9]{20,}$/.test(v) || !/^ghp_[A-Za-z0-9]{36}$/.test(v); }';
+    expect(regexesIn(mutant)).toEqual(['/^ghp_[A-Za-z0-9]{36}$/', SK]);
+    expect([ALLOWED.length, regexesIn(`${file}\n${mutant}`).length]).toEqual([7, 9]);
+  });
+  it('CONTROL (review 5989 F6): a long run of backslashes in a class is read at once', () => {
+    const started = performance.now();
+    expect(regexesIn(`const r = /[${'\\\\'.repeat(5000)}]/;`)).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+  it('holdsSecret and maskText call redactCount alone; maskedPath reaches the masker only through them', () => {
+    expect(calls('holdsSecret')).toEqual(['redactCount']);
+    expect(calls('maskText')).toEqual(['redactCount']);
+    expect(calls('maskedPath').filter((c) => !['split', 'findIndex', 'indexOf', 'slice', 'join'].includes(c))).toEqual(['holdsSecret', 'maskText']);
+  });
+  it('the file spells only its closed list of regular expressions, none of them a secret shape', () => {
+    expect(regexesIn(readFileSync(path.join(ccrcRoot, FILE), 'utf8'))).toEqual(ALLOWED);
+  });
+});
+
+// Settings S2, review 5989's F5 (call 5594): "null means the entry's catalogue default" has one reader, `documentValue` in
+// `shared/settingsDoc.ts`. The resolver, the planner, the direction, the export and the roll idle writer call it, and no
+// file of the settings lane spells the rule itself: a switch row's default (`SWITCHES[…].default`) or a value entry's
+// literal (`….default.value`, or `.value` of a name bound to `….default`) is read inside `documentValue` alone. A writer that
+// re-derives the default, as fix round 1's writer did, reds here.
+describe('one reader of "null means the entry\'s default" (review 5989 F5, call 5594)', () => {
+  const OWNER = 'shared/settingsDoc.ts';
+  const SETTINGS_SRC = 'server/src/settings';
+  const FILES = [
+    OWNER, 'server/src/coord/rollIdleDecide.ts', 'server/src/coord/rollIdleAct.ts',
+    // Settings S3 (part 2a): the coordination doors' deciders and acts, which read "null" through `documentValue` alone.
+    'server/src/coord/dispatchAbandonDecide.ts', 'server/src/coord/runCloseDecide.ts', 'server/src/coord/delegationAdoptDecide.ts',
+    'server/src/coord/coordSettingWriteDecide.ts', 'server/src/coord/coordSettingActs.ts',
+    // Settings S3 (part 2b): the launch-profile, workspace and pane-scope doors' deciders and acts, and the collect lane's decider.
+    'server/src/coord/plainAutoMemoryDecide.ts', 'server/src/coord/coordinatorAdvisorDecide.ts', 'server/src/coord/launchSettingActs.ts',
+    'server/src/coord/scopeSweepDecide.ts', 'server/src/coord/workspaceSettingActs.ts',
+    'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLaneSettingDecide.ts',
+    // Settings S3 (part 2c): renewal mode, the backstop and the update intent's deciders and acts.
+    'server/src/continuity/renewalModeDecide.ts', 'server/src/continuity/renewalBackstopDecide.ts',
+    'server/src/continuity/renewalSettings.ts', 'server/src/update/intentBody.ts', 'server/src/update/updateIntentSetting.ts',
+    // Settings S4: the accounts', the pools' and treat as public's deciders and writers.
+    'server/src/accounts/rosterFactsDecide.ts', 'server/src/accounts/settingWriters.ts', 'server/src/poolSettingDecide.ts',
+    'server/src/poolSettingWriters.ts', 'server/src/linking/policy.ts', 'server/src/linking/settingWriters.ts',
+    ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
+  ];
+  /**
+   * Each place a source reads an entry's default value, by its offset. Review 6005's F5 (i): a switch row's default is seen
+   * read through a name bound to the row (`const row = SWITCHES[…]; row.default`), in brackets (`SWITCHES[…]['default']`),
+   * and destructured (`const { default: d } = …`, whatever it is destructured from).
+   */
+  const defaultReads = (src: string): number[] => {
+    const sf = ts.createSourceFile('scan.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const boundToDefault = new Set<string>();
+    const boundToRow = new Set<string>();
+    const out: number[] = [];
+    /** What `x.default` or `x['default']` reads `default` of, or null for any other expression. */
+    const defaultOf = (e: ts.Expression): ts.Expression | null => {
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'default') return e.expression;
+      if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === 'default') return e.expression;
+      return null;
+    };
+    const isSwitchRow = (e: ts.Expression): boolean => (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'SWITCHES')
+      || (ts.isIdentifier(e) && boundToRow.has(e.text));
+    /** An entry's default: `x.default`, `x['default']`, or a name bound to one (review 6018's F5). */
+    const isDefault = (e: ts.Expression): boolean => defaultOf(e) !== null || (ts.isIdentifier(e) && boundToDefault.has(e.text));
+    /** `value` named by a property access or a string-literal element access, or null. */
+    const valueOf = (e: ts.Node): ts.Expression | null => {
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'value') return e.expression;
+      if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === 'value') return e.expression;
+      return null;
+    };
+    const visit = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
+        if (defaultOf(n.initializer) !== null) boundToDefault.add(n.name.text);
+        if (isSwitchRow(n.initializer)) boundToRow.add(n.name.text);
+      }
+      if (ts.isBindingElement(n)) {
+        const p = n.propertyName ?? n.name;
+        const named = (ts.isIdentifier(p) || ts.isStringLiteralLike(p)) ? p.text : null;
+        if (named === 'default') out.push(n.getStart(sf));
+        // `const { value } = entry.default` (or of a name bound to one): the literal, destructured (review 6018's F5).
+        const decl = n.parent.parent;
+        if (named === 'value' && ts.isObjectBindingPattern(n.parent) && ts.isVariableDeclaration(decl)
+          && decl.initializer !== undefined && isDefault(decl.initializer)) out.push(n.getStart(sf));
+      }
+      if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
+        const of = defaultOf(n);
+        const switchRow = of !== null && isSwitchRow(of);
+        // `….default.value`, `….default['value']`, and either read off a name bound to a default (review 6018's F5).
+        const valueBase = valueOf(n);
+        const literal = valueBase !== null && isDefault(valueBase);
+        if (switchRow || literal) out.push(n.getStart(sf));
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return out;
+  };
+  it('CONTROL: the scan sees a switch row\'s default and a value entry\'s literal, each way it is spelled', () => {
+    expect(defaultReads('const was = from === null ? SWITCHES[ROLL_IDLE_SWITCH].default : from;')).toHaveLength(1);
+    expect(defaultReads('const v = entry.default.value;')).toHaveLength(1);
+    expect(defaultReads('const d = entry.default; if (d.kind === "value") return d.value;')).toHaveLength(1);
+    expect(defaultReads('const v = change.to.value; const k = entry.default.kind;')).toEqual([]);
+  });
+  it('CONTROL (review 6005 F5 i): the scan sees a switch row\'s default read through a bound row, in brackets, and destructured', () => {
+    expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const was = from ?? row.default;')).toHaveLength(1);
+    expect(defaultReads("const was = from ?? SWITCHES[ROLL_IDLE_SWITCH]['default'];")).toHaveLength(1);
+    expect(defaultReads('const { default: was } = SWITCHES[ROLL_IDLE_SWITCH];')).toHaveLength(1);
+    expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const k = row.kind; const { kind } = row;')).toEqual([]);
+  });
+  it('CONTROL (review 6018 F5, settings S3 must-close): the scan sees a value entry\'s literal destructured, in brackets, and bound then indexed', () => {
+    expect(defaultReads('const { value } = entry.default;')).toHaveLength(1);
+    expect(defaultReads('const { value: v } = entry.default;')).toHaveLength(1);
+    expect(defaultReads("const v = entry.default['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry.default; return d['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry['default']; const { value } = d;")).toHaveLength(1);
+    // Not a default's literal: a value read off anything else, and a default's other fields.
+    expect(defaultReads("const { value } = change.to; const v = change.to['value']; const { kind } = entry.default;")).toEqual([]);
+    expect(defaultReads("const d = entry.default; const k = d['kind'];")).toEqual([]);
+  });
+  it('only documentValue reads an entry\'s default value, in every file of the settings lane', () => {
+    const owner = symbolOf(OWNER, 'documentValue');
+    const outside = FILES.flatMap((f) => defaultReads(readFileSync(path.join(ccrcRoot, f), 'utf8'))
+      .filter((at) => f !== OWNER || at < owner.start || at > owner.end).map((at) => `${f}@${at}`));
+    expect(outside).toEqual([]);
+    expect(defaultReads(owner.text)).toHaveLength(2);
+  });
+  it('the resolver, the planner, the direction, the export and the roll idle writer each call it', () => {
+    const callers: [string, string][] = [
+      [OWNER, 'resolveChange'], ['server/src/settings/planner.ts', 'planLine'], ['server/src/settings/planner.ts', 'unchanged'],
+      ['server/src/settings/direction.ts', 'settingDirection'], ['server/src/settings/compose.ts', 'defaultOf'],
+      ['server/src/coord/rollIdleDecide.ts', 'decideRollWrite'],
+      // Settings S3: every writer's moved check reads the change's `from` through it.
+      ['server/src/coord/dispatchAbandonDecide.ts', 'decideDispatchAbandonWrite'], ['server/src/coord/runCloseDecide.ts', 'decideRunCloseWrite'],
+      ['server/src/coord/delegationAdoptDecide.ts', 'decideDelegationAdoptWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideCapsWrite'], ['server/src/coord/coordSettingWriteDecide.ts', 'decideLaneArmWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideStallLevelWrite'],
+      ['server/src/coord/plainAutoMemoryDecide.ts', 'decidePlainAutoMemoryWrite'], ['server/src/coord/coordinatorAdvisorDecide.ts', 'decideFieldWrite'],
+      ['server/src/coord/scopeSweepDecide.ts', 'decideScopeSweepWrite'], ['server/src/coord/paneScopeStopDecide.ts', 'decidePaneScopeStopWrite'],
+      ['server/src/collectLaneSettingDecide.ts', 'decideCollectLaneSettingWrite'],
+      ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
+      // The update intent's decision reads `from` through its pure moved check, which the act asks again before `setIntent`.
+      ['server/src/update/intentBody.ts', 'updateIntentMoved'], ['server/src/update/intentBody.ts', 'updateIntentLiveOf'],
+      // Settings S4: the account, pool and treat-as-public deciders' moved checks.
+      ['server/src/accounts/rosterFactsDecide.ts', 'decideAccountEnabledWrite'], ['server/src/accounts/rosterFactsDecide.ts', 'decideCostliestWrite'],
+      ['server/src/poolSettingDecide.ts', 'decideAgainstLive'], ['server/src/linking/policy.ts', 'decideTreatAsPublicWrite'],
+    ];
+    for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
+  });
+  it('the update intent\'s writers decide in L1: the decider asks the moved check, and the act file reads no default itself (review 6231 F1)', () => {
+    const decider = callsIn(symbolOf('server/src/update/intentBody.ts', 'decideUpdateIntentWrite')).map((c) => c.name);
+    expect(decider).toEqual(expect.arrayContaining(['parseIntentBody', 'updateIntentMoved', 'updateIntentLiveOf']));
+    const writers = callsIn(symbolOf('server/src/update/updateIntentSetting.ts', 'updateIntentWriters')).map((c) => c.name);
+    expect(writers).toEqual(expect.arrayContaining(['decideUpdateIntentWrite', 'updateIntentMoved']));
+    expect(writers).not.toContain('documentValue');
+  });
+  it('the roll idle row\'s catalogue entry takes its default from its switch row, and reads it as that row\'s default', () => {
+    const entry = SETTINGS_CATALOGUE.find((e) => e.path === 'retiring.automation.rollIdle')!;
+    expect([entry.default.kind, entry.switch]).toEqual(['switch', 'roll-idle-targets']);
+    expect(documentValue(entry, null)).toBe(SWITCHES['roll-idle-targets'].default);
   });
 });

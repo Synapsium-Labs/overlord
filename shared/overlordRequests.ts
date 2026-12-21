@@ -258,3 +258,113 @@ export const FIRST_NEWS_MAX_MS = 7 * 24 * 3_600_000;
 export const READBACK_BOUNDS = {
   outcomeChars: 200, whyChars: 600, noteChars: 600, proposedBytes: 2_048, firstNewsMinutes: FIRST_NEWS_MAX_MS / 60_000,
 } as const;
+
+// THE OPERATOR'S REQUEST DOORS (plan `w2-operator-request-doors.md` Task 1, OD1 to OD10). The words only those doors and the
+// operator's requests read take; the deciders are `server/src/coord/operatorRequestTaps.ts`'s (L1).
+/** The five doors and the moves each one makes: a repeated tap is the operator's own last move made by the same door (OD3). */
+export const OPERATOR_REQUEST_DOOR_MAP = {
+  answer: ['answer', 'answer-recorded'],
+  confirm: ['confirm'],
+  withdraw: ['withdraw'],
+  take: ['take'],
+  'hand-back': ['hand-back-routed', 'hand-back-in-progress', 'hand-back-blocked'],
+} as const satisfies Readonly<Record<string, readonly RequestMove[]>>;
+export type OperatorRequestDoor = keyof typeof OPERATOR_REQUEST_DOOR_MAP;
+export const OPERATOR_REQUEST_DOORS = Object.keys(OPERATOR_REQUEST_DOOR_MAP) as OperatorRequestDoor[];
+export const isOperatorRequestDoor = (v: unknown): v is OperatorRequestDoor =>
+  typeof v === 'string' && Object.hasOwn(OPERATOR_REQUEST_DOOR_MAP, v);
+/** The moves one door makes, typed as the table's moves. */
+export const movesOfDoor = (door: OperatorRequestDoor): readonly RequestMove[] => OPERATOR_REQUEST_DOOR_MAP[door];
+
+/** The states in which a door's intent already holds (OD3): a tap there answers `satisfied` and writes no move. Hand back's also
+ *  needs `takenFrom` empty, which the decider reads beside it. An answer has none: only a recorded move carries it. */
+export const TAP_INTENT_STATES: Readonly<Record<OperatorRequestDoor, readonly RequestState[]>> = {
+  answer: [],
+  confirm: ['done'],
+  withdraw: TERMINAL_REQUEST_STATES,
+  take: ['needs-you'],
+  'hand-back': OPEN_REQUEST_STATES.filter((s) => s !== 'needs-you'),
+};
+
+/** The close notes the operator's doors write (OD6): fixed server lines, never the operator's words. */
+export const OPERATOR_REQUEST_NOTES = {
+  withdraw: 'Withdrawn by the operator.',
+  confirm: 'Confirmed by the operator.',
+} as const satisfies Readonly<Partial<Record<OperatorRequestDoor, string>>>;
+
+/** The owner's mail an operator move queues (OD7, F3), keyed by move: fixed server text naming the request id and nothing the
+ *  operator typed. An `answer-recorded` and a confirm queue none. */
+export const OPERATOR_REQUEST_MAIL = {
+  take: (id: number) => ({
+    subject: `request ${id}: the operator took it`,
+    body: `The operator took request ${id} over. Make no move on it until the operator hands it back.`,
+  }),
+  'hand-back-routed': (id: number) => ({
+    subject: `request ${id}: the operator handed it back`,
+    body: `The operator handed request ${id} back. It is routed to you again: acknowledge it, counter it or decline it.`,
+  }),
+  'hand-back-in-progress': (id: number) => ({
+    subject: `request ${id}: the operator handed it back`,
+    body: `The operator handed request ${id} back. It is in progress again: carry on with it.`,
+  }),
+  'hand-back-blocked': (id: number) => ({
+    subject: `request ${id}: the operator handed it back`,
+    body: `The operator handed request ${id} back. It is blocked again on the dependency it named.`,
+  }),
+  withdraw: (id: number) => ({
+    subject: `request ${id}: the operator withdrew it`,
+    body: `The operator withdrew request ${id}. Stop any work on it.`,
+  }),
+  answer: (id: number) => ({
+    subject: `request ${id}: the operator answered it`,
+    body: `The operator answered request ${id}. It is in progress again: carry on with it.`,
+  }),
+} as const satisfies Readonly<Partial<Record<RequestMove, (id: number) => { readonly subject: string; readonly body: string }>>>;
+export type OperatorMailMove = keyof typeof OPERATOR_REQUEST_MAIL;
+export const isOperatorMailMove = (v: unknown): v is OperatorMailMove =>
+  typeof v === 'string' && Object.hasOwn(OPERATOR_REQUEST_MAIL, v);
+
+/** Table 4b's groups, in the order the home shows them (spec §4; plan Table 3). */
+const REQUEST_GROUP_MAP = {
+  'needs-you': 'it waits on the operator: needs you, done but unverified, or declined',
+  review: 'a linked run waits on review',
+  landing: 'a linked run is merging or closing',
+  working: 'in progress with an active linked run',
+  idle: 'received, routed or blocked, or in progress with no active run',
+  done: 'it ended: done, failed or dropped',
+} as const;
+export type RequestGroup = keyof typeof REQUEST_GROUP_MAP;
+export const REQUEST_GROUPS = Object.keys(REQUEST_GROUP_MAP) as RequestGroup[];
+export const isRequestGroup = (v: unknown): v is RequestGroup => typeof v === 'string' && Object.hasOwn(REQUEST_GROUP_MAP, v);
+/** A request that ended this long ago or more is off the operator's requests read (OD10, F15): seven days. */
+export const REQUEST_DONE_SHOWN_MS = 7 * 24 * 3_600_000;
+
+/** Why a tap was refused `bad-transition` (OD3): `raced` when an act a race wrote left the row where the tap cannot apply, and
+ *  `state` when nothing raced it. Never the revision alone. */
+export type OperatorTapRefusalDetail = 'raced' | 'state';
+const OPERATOR_TAP_REFUSAL_DETAIL_MAP: Readonly<Record<OperatorTapRefusalDetail, true>> = { raced: true, state: true };
+export const OPERATOR_TAP_REFUSAL_DETAILS = Object.keys(OPERATOR_TAP_REFUSAL_DETAIL_MAP) as readonly OperatorTapRefusalDetail[];
+export const isOperatorTapRefusalDetail = (v: unknown): v is OperatorTapRefusalDetail =>
+  typeof v === 'string' && Object.hasOwn(OPERATOR_TAP_REFUSAL_DETAIL_MAP, v);
+
+/** One raced act's outcome, as a tap's answer names it (OD2): never `overturned`, the correction door's word. */
+export interface OperatorTapOutcome { readonly actId: number; readonly outcome: 'concurred' | 'superseded' }
+
+/** One row of `GET /api/requests` (plan §5): ids, words, times and the revision, never the operator's words. `news` is the
+ *  request's one masked line. */
+export interface RequestListRow {
+  readonly id: number; readonly state: string; readonly group: RequestGroup; readonly owner: string | null;
+  readonly news: string | null; readonly lastNewsAt: number | null; readonly openedAt: number; readonly closedAt: number | null;
+  readonly takenFrom: string | null; readonly revision: number; readonly parentRequestId: number | null;
+  readonly citedMessageIds: readonly number[];
+}
+/** A write door's answer (plan Table 1). `request` is the row after the tap (the client reads these fields of it); `outcomes` names
+ *  each raced act's outcome; `mailed` is `true` or `false` (the owner's coordinator could not be resolved) when the move mails the
+ *  owner, and absent when it sends none (no overloaded null). */
+export interface OperatorTapAnswer {
+  readonly ok: true; readonly applied: boolean;
+  readonly request: { readonly id: number; readonly state: string; readonly revision: number; readonly takenFrom: string | null };
+  readonly outcomes: readonly OperatorTapOutcome[]; readonly mailed?: boolean;
+}
+/** `GET /api/requests`'s answer. */
+export interface RequestsReadAnswer { readonly ok: true; readonly requests: readonly RequestListRow[]; readonly at: number }

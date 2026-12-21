@@ -294,6 +294,13 @@ renewal your card brings these back, and the summary may not. This rule lives
 here rather than in the contract because the contract has no room left inside
 the restore budget (collaboration section 3, D-9432).
 
+## Before the turn ends: the turn-close check
+
+A dispatch is not a turn end. After the steps above, and before every turn end that is not the operator's stop, run
+the check in `references/turn-close.md` for each programme you coordinate: every ready step is advanced, sequenced
+or handed over, every parked `working` run has its `wait:` mail and its wake, and the next work is a phased ticket.
+A soft renewal's handover note is written after the check, so it names what the check left.
+
 ## The brief and clause 5
 
 **Clause 5, read against a brief that no longer carries the protocol.** "The

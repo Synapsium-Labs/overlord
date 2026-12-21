@@ -245,10 +245,10 @@ describe('the one Archive — a workspace', () => {
       detail: 'ccd: status-unknown' });
   });
 
-  it('refuses a body whose programme word is not "end", reading nothing', async () => {
+  it('refuses a body whose programme word is not "end" or "keep", reading nothing', async () => {
     const b = await box();
     seed(b.home, 'demo-amber');
-    expect((await post(b.app, 'demo-amber', { programme: 'keep' })).statusCode).toBe(400);
+    expect((await post(b.app, 'demo-amber', { programme: 'retire' })).statusCode).toBe(400);
     expect(b.calls).toEqual([]);
   });
 });

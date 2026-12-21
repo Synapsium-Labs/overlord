@@ -61,6 +61,7 @@ const ACTS = 'server/src/coord/overlordActRoutes.ts';
 const READERS = 'server/src/coord/overlordReaderRoutes.ts';
 const NAME_POOL = 'server/src/coord/overlordNamePoolRoutes.ts';
 const RESEARCH = 'server/src/coord/overlordResearchRoutes.ts';
+const REQUESTS = 'server/src/coord/overlordRequestRoutes.ts';
 
 const operator = (method: HttpMethod, path: string, file: string, verbClass: VerbClass): OperatorDoorRow =>
   ({ group: 'operator', method, path, file, verbClass });
@@ -77,6 +78,11 @@ const timer = (method: HttpMethod, path: string, verbClass: VerbClass, write: bo
 const reader = (method: HttpMethod, path: string): OverlordDoorRow =>
   ({ group: 'overlord', method, path, file: READERS, verbClass: 'view', write: false, word: 'overlord-readers-v1', others: 'refuse',
     ladderClass: 'other', act: 'read', unmeasuredDesignation: 'refuse' });
+/** A request door (W2, request record PR B): an `operate` write, fenced, others refused, step 10's cell its own act kind, behind
+ *  `overlord-route-v1` (the advise rung's word, `shared/overlord-ladder.ts`). */
+const request = (method: HttpMethod, path: string, act: OverlordActKind): OverlordDoorRow =>
+  ({ group: 'overlord', method, path, file: REQUESTS, verbClass: 'operate', write: true, word: 'overlord-route-v1', others: 'refuse',
+    ladderClass: 'other', act, unmeasuredDesignation: 'refuse' });
 
 export const OVERLORD_DOORS: Readonly<Record<string, DoorRow>> = {
   designate: operator('POST', '/api/overlord/designate', OVERLORD, 'admin'),
@@ -191,6 +197,13 @@ export const OVERLORD_DOORS: Readonly<Record<string, DoorRow>> = {
     group: 'overlord', method: 'POST', path: '/api/overlord/research', file: RESEARCH, verbClass: 'operate', write: true,
     word: 'overlord-v1', others: 'refuse', ladderClass: 'other', act: null, unmeasuredDesignation: 'refuse',
   },
+  // The Overlord's four request doors (W2, request record PR B; plan w2-requests §8, Table 8): fenced writes, others refused, each
+  // performing its own act kind. Each carries `overlord-route-v1`, which no server advertises yet, so the gate refuses every call
+  // `capability-missing` at step 2 until the word ships (task note w2-request-record-b2 §5).
+  'open-request': request('POST', '/api/overlord/requests', 'open-request'),
+  'drop-request': request('POST', '/api/overlord/requests/:id/drop', 'drop-request'),
+  'close-request': request('POST', '/api/overlord/requests/:id/close', 'close-request'),
+  'escalate-request': request('POST', '/api/overlord/requests/:id/escalate', 'escalate-request'),
   // The timer doors (Overlord W1, the Overlord's timers): the set and the cancel are writes (the fence, the witness and the
   // counter, which `DOOR_TOOLS`' fenced rows present); the list is a read.
   'timer-set': timer('POST', '/api/timers', 'operate', true),

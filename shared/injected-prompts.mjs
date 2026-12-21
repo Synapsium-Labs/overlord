@@ -51,12 +51,35 @@ export const INJECTED_PROMPTS = Object.freeze({
   'renewal-first-prompt': Object.freeze({
     text: 'Read your card with `ccrc-api card`, then answer your probes with `ccrc-api probe`.', match: 'exact', typer: 'server',
   }),
+  // A renewed generation's line once its probes pass (D-9704): the first prompt asks only for the card and the probes, so
+  // without it a session whose mail is quiet sat idle after every renewal until the next mail came. Typed by the renewal act's
+  // `resume-work` (`RESUME_PROMPT_OF_ROLE`), for every role but the Overlord. Its last sentence is the idle-compact nudge's
+  // guard: a session that is waiting on someone says so in one line and stops.
+  'renewal-continue': Object.freeze({
+    text: 'Your probes passed. Carry on with your work from the next step your card names. If you are waiting on someone, say who in one line and stop.',
+    match: 'exact', typer: 'server',
+  }),
   // A new Overlord body's first turn, sent by the designate door after the create (Overlord W1, designation A, X4:
   // `overlordRoutes.ts` through `SessionHost.deliver`), and a renewed Overlord generation's (the renewal act's
   // `FIRST_PROMPT_OF_ROLE`). The Overlord has no shell, so it names the door tools (door process A2): the card door is the
   // generation's first tool call, inside which the door process claims its act key. The key is never in the line.
   'overlord-first-prompt': Object.freeze({
     text: 'Read your card with your card door, then answer your probes with your probe door.',
+    match: 'exact', typer: 'server',
+  }),
+  // A renewed coordinator's first turn (coordinator unattended work M2-2, spec §10.3): the card and the probes, then the next
+  // steps the card ends with in the same turn, and the turn-close check before it ends. `carded`'s re-nudge keeps the shared
+  // `renewal-first-prompt` for every role.
+  'coordinator-renewal-first-prompt': Object.freeze({
+    text: 'Read your card with `ccrc-api card` and answer your probes with `ccrc-api probe`, then, in this same turn, take the next '
+      + 'steps your card ends with and run your turn-close check before the turn ends.',
+    match: 'exact', typer: 'server',
+  }),
+  // The continue nudge (coordinator unattended work M2-3, spec §10.4 and §11.4): typed once after a coordinator's probes pass, a
+  // late proof, a proven failed walk, or ccd's compaction, while its card's next steps hold work it has not taken. The second
+  // sentence is `idle-compact-nudge`'s guard against a session that ended its turn on a question.
+  'renewal-continue-nudge': Object.freeze({
+    text: 'Continue with the next steps your card ends with. If they all wait on the operator, say so in one line and stop.',
     match: 'exact', typer: 'server',
   }),
 });

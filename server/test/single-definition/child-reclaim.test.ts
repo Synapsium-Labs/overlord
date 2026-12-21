@@ -75,7 +75,8 @@ describe('child reclamation wave 9: the collector lane’s live switch has no wr
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('COLLECT_LANE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/collectLane.ts', 'server/src/coord/collectTempRoot.ts', DEFINER]);
+    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    expect(holders).toEqual(['server/src/collectLane.ts', 'server/src/coord/collectTempRoot.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -259,14 +260,21 @@ describe('child reclamation wave 10: the collector switch has one writer, one jo
     expect(SERVER.map(rel)).toContain(STORE);
   });
 
-  it('setCollectLane is defined in store.ts and called only in the route’s POST and collectRetireLatch', () => {
+  // Settings S3 (Task 2) lifted the door's store write out of routes.ts into `applyCollectLane` (the one act the route's POST and
+  // the settings writer share), so the door-side caller is that function, and the route's POST calls the act, never the store.
+  it('setCollectLane is defined in store.ts and called only in applyCollectLane (the door’s act) and collectRetireLatch', () => {
+    const ACTS = 'server/src/coord/workspaceSettingActs.ts';
     expect(sitesOf(/\bsetCollectLane\s*\(/g), 'a second caller, or a second definition')
-      .toEqual([`${EXECUTOR}:1`, `${ROUTES}:1`, `${STORE}:1`]);
+      .toEqual([`${EXECUTOR}:1`, `${STORE}:1`, `${ACTS}:1`]);
     expect(code(STORE), 'the store’s one spelling is not the single-line method head')
       .toMatch(/^[ \t]*setCollectLane\s*\([^)]*\)\s*:\s*CollectLaneWrite\s*\{[ \t]*$/m);
+    const act = bodyAfter(code(ACTS), /^export function applyCollectLane\(/m);
+    expect(act, 'the act is gone — this scan is over nothing').not.toBe('');
+    expect(count(act, /\bsetCollectLane\s*\(/g), 'the acts file’s call is not in applyCollectLane').toBe(1);
     const post = postSlice(code(ROUTES));
     expect(post, 'the POST registration is gone — this scan is over nothing').toContain("app.post('/api/coord/collect-lane'");
-    expect(count(post, /\bsetCollectLane\s*\(/g), 'the routes.ts call is not in the POST handler').toBe(1);
+    expect(count(post, /\bapplyCollectLane\s*\(/g), 'the POST handler does not write through the act').toBe(1);
+    expect(count(post, /\bsetCollectLane\s*\(/g), 'the routes.ts POST calls the store itself').toBe(0);
     expect(count(bodyAfter(code(EXECUTOR), /^export function collectRetireLatch\(/m), /\bsetCollectLane\s*\(/g),
       'the executor file’s call is not in the latch helper').toBe(1);
   });
@@ -350,8 +358,10 @@ describe('child reclamation wave 10: the collector switch has one writer, one jo
     // D-5855: the definer is the marker's switchboard row; `collectLane.ts` re-exports it.
     expect(ALL.filter((f) => stallCode(f).includes('collect-lane-live')).map(rel).sort(), 'the marker spelled outside its definer')
       .toEqual(['shared/switches.ts']);
-    expect(ALL.filter((f) => stallCode(f).includes('COLLECT_LANE_LIVE_MARKER')).map(rel).sort(), 'a fourth holder of its constant')
-      .toEqual([LANE, EXECUTOR, 'shared/switches.ts']);
+    // Settings S1 admits the settings catalogue as a fourth holder (its read-only retiring row). The no-write arm below
+    // checks the executor only; the wave 9 pin above holds the catalogue to no write.
+    expect(ALL.filter((f) => stallCode(f).includes('COLLECT_LANE_LIVE_MARKER')).map(rel).sort(), 'a fifth holder of its constant')
+      .toEqual([LANE, EXECUTOR, 'shared/settingsCatalogue.ts', 'shared/switches.ts'].sort());
     expect(code(EXECUTOR), 'the executor reaches a file write').not.toMatch(WRITE);
     expect(count(code(EXECUTOR), /\.setCollectLane\s*\(/g), 'the executor’s one write is the latch, through the store').toBe(1);
     expect(code(EXECUTOR), 'the executor appends to the journal itself').not.toMatch(/\.appendGeneration\s*\(/);

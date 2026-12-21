@@ -9,11 +9,11 @@
 // again. The epoch is the row's id and the newest row is never deleted, so the comparison is by epoch, never by time.
 //
 // THE START LANE'S ARM (C85). The start lane may set a lane live only when the confirmed record ticked it, the lane is not spent
-// for that record, and the two Live doors' shared rule (`laneArm.ts#laneArmRowRefusal`) passes. A lane already live is marked
+// for that record, and the two Live doors' shared rule (`laneArm.ts#laneArmBaseRefusal`) passes. A lane already live is marked
 // spent without a write, so a lane the operator later sets back to shadow is never armed again under the same record.
 import { ANCHOR_SLOT_LANE, laneArmGate, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { ConsentLane } from '../../../shared/overlord-consent.js';
-import type { AttemptOutcome, DesignationRead, DesignationView, OverlordModelClass } from '../../../shared/overlord-designation.js';
+import { ATTEMPT_OUTCOME_MAP, type AttemptOutcome, type DesignationRead, type DesignationView, type OverlordModelClass } from '../../../shared/overlord-designation.js';
 import type { ActorWire } from '../../../shared/overlord-identity.js';
 import type { PoolSet } from '../../../shared/poolset.js';
 import {
@@ -24,7 +24,8 @@ import {
 } from '../../../shared/overlord-autostart.js';
 import { isW1aArmRow } from '../continuity/quiz.js';
 import type { PoolAnswerRead } from '../poolrule.js';
-import { laneArmRowRefusal, type LaneArmBaseline, type LaneArmRecordCount } from './laneArm.js';
+import { classifyAddFailure } from '../workspaceCreate.js';
+import { laneArmBaseRefusal, type LaneArmBaseline, type LaneArmRecordCount } from './laneArm.js';
 import { consentStartValuesOf, type AutoStartCountsRow, type AutoStartRowSeen, type ConsentRead } from './overlordConsent.js';
 import {
   createSteps, DESIGNATE_LANES, laneReadingOf, restartVerdict,
@@ -95,8 +96,13 @@ const AUTOSTART_KEBABS: ReadonlySet<string> = new Set(
   [AUTOSTART_VERDICT_MAP, AUTOSTART_STOP_MAP, AUTOSTART_CAUSE_MAP, AUTOSTART_GATE_MAP].flatMap((m) => Object.keys(m)).filter((w) => w.includes('-')),
 );
 /** The lane's own two words and every kebab word of its four maps (`shared/overlord-autostart.ts`): verdicts, stops, causes and
- *  gates, which the decider spells as literals and the lane's reading carries; none is sent as a refusal. */
-export const isStartLaneKebab = (word: string): boolean => Object.hasOwn(START_LANE_WORD_MAP, word) || AUTOSTART_KEBABS.has(word);
+ *  gates, which the decider spells as literals and the lane's reading carries; none is sent as a refusal. With them, the words
+ *  that name why a create failed (`AUTOSTART_CREATE_REFUSAL_MAP`, below), each of which picks the stop item's phrase. Three are
+ *  new admissions: `instruction-file-above`, `profile-refused` and `no-answer`; `account-refused` and `slug-taken` were
+ *  admitted already, through the designation's and the programme door's words (review 5992 F9). The map is read at the call,
+ *  not at load, since it is declared further down. */
+export const isStartLaneKebab = (word: string): boolean =>
+  Object.hasOwn(START_LANE_WORD_MAP, word) || AUTOSTART_KEBABS.has(word) || Object.hasOwn(AUTOSTART_CREATE_REFUSAL_MAP, word);
 
 /** Beside `decideLaneArmPost` and `decideLaneArmCoordLive`, on their shared rule: a W1a row only, never one whose gate stands,
  *  never over an unreadable row, only once the replay quiz's baseline exists, and never below a floored row's shadow record
@@ -113,7 +119,8 @@ export function decideLaneArmStartLane(i: {
   if (!isW1aArmRow(i.lane)) return { kind: 'not-w1a' };
   const gate = i.gate === undefined ? laneArmGate(i.lane) : i.gate;
   if (gate !== null) return { kind: 'gated', reason: gate };
-  const refused = laneArmRowRefusal(i.lane, i.row, true, i.baseline, i.recorded);
+  // No Kit launch row is a W1a row (`not-w1a` answered above), so this lane asks the shared rule less its package store arm.
+  const refused = laneArmBaseRefusal(i.lane, i.row, true, i.baseline, i.recorded);
   if (refused !== null) return refused;
   if (!i.ticked) return { kind: 'not-ticked' };
   if (i.spent) return { kind: 'spent' };
@@ -617,6 +624,115 @@ export const AUTOSTART_FAILED_ITEM_WORDS: Readonly<Record<AutoStartStop, { reado
     why: 'The start lane tried to restart or replace the Overlord six times inside 24 hours. It will not try a seventh until you ask it to.',
   },
 };
+/** The create's step that failed (`overlordStartSteps.ts#createBody`): the project made ready, ccd's create, the generation bound,
+ *  the set written, keep-awake on. */
+export type CreateBodyStep = 'project' | 'create' | 'bind' | 'set' | 'awake';
+const CREATE_STEP_MAP: Readonly<Record<Exclude<CreateBodyStep, 'project' | 'create'>, string>> = {
+  bind: 'binding its generation', set: 'writing its account set', awake: 'keeping it awake',
+};
+
+/** Why a create failed, in the server's words (#4932, review 5982 F1): a closed set, chosen from ccd's line by its fixed
+ *  sentences, so the stop item never carries ccd's own text, which names a path, an account or a worktree. `no-answer` is a
+ *  `ws-add` that did not run or whose answer was lost, whose words are the runner's (review 5992 F7); `other` is every other
+ *  failure, ccd's own answer or the server's step around it (the generation read, a ccd without the create's capabilities), so
+ *  its phrase claims no answer of ccd's (review 5992 F4). */
+export type AutoStartCreateRefusal = 'instruction-file-above' | 'profile-refused' | 'account-refused' | 'slug-taken' | 'no-answer' | 'other';
+export const AUTOSTART_CREATE_REFUSAL_MAP: Readonly<Record<AutoStartCreateRefusal, string>> = {
+  'instruction-file-above': 'its launch profile was refused because an instruction file stands above the workspace',
+  'profile-refused': 'its launch profile was refused',
+  'account-refused': 'the account was refused',
+  'slug-taken': 'the workspace name is taken',
+  'no-answer': 'ccd gave no answer',
+  other: 'its reason is not one this item names',
+};
+/** ccd's launch-profile refusal, as `_profile_refused` prints it after the session id: `ccd: error: <id>: launch profile refused:
+ *  <why>`. The spawn's `die` after it prints `ccd: <id>: launch profile refused, no pane started …`, with no `error:`; the body
+ *  keeps ccd's first line, which is `_profile_refused`'s, so that line alone reads `other` (review 5992 F5). */
+const PROFILE_REFUSED = /ccd: error: \S+: launch profile refused: /;
+/** `_profile_workspace`'s reason for an instruction file above the workspace (`a CLAUDE.md stands above the workspace: <path>`). */
+const INSTRUCTION_ABOVE = /ccd: error: \S+: launch profile refused: a CLAUDE\.md stands above the workspace/;
+
+/** The refusal word of a create's failure. Words that did not come from ccd (`ran` false) are `no-answer`, never read for a
+ *  refusal; ccd's own line by the launch-profile family's fixed sentence, then by the workspace create's one reader of ccd's
+ *  `ws-add` refusals (`classifyAddFailure`, handed `ran`); anything else `other`. Pure. */
+export function autoStartCreateRefusalOf(detail: string, ran: boolean): AutoStartCreateRefusal {
+  if (ran && INSTRUCTION_ABOVE.test(detail)) return 'instruction-file-above';
+  if (ran && PROFILE_REFUSED.test(detail)) return 'profile-refused';
+  const f = classifyAddFailure({ ran, stderr: detail });
+  return f.kind === 'account-refused' ? 'account-refused' : f.kind === 'slug-taken' ? 'slug-taken' : ran ? 'other' : 'no-answer';
+}
+
+/** A property of the start's report that is not `held`, read again: its state and the sandbox check's own detail. */
+export interface AutoStartUnheldProperty { readonly property: string; readonly state: 'failed' | 'unmeasured'; readonly detail: string }
+
+/** The latest failed start, as the stop item names it (#4932, slug autostart-item-names-the-failure). Each arm carries what it
+ *  knows apart from what it does not (review 5982 F2, F6):
+ *  - `sandbox`: the report read again (`read`), with every property that is not `held`, or not read again;
+ *  - `create`: the step that failed, whether ccd made the session, and ccd's refusal as a closed word (the create step only), or
+ *    `cause: null` when the pass did not keep them (another door's create, or a server restart since);
+ *  - `other`: the outcome's meaning. */
+export type AutoStartLastFailure =
+  | { readonly kind: 'sandbox'; readonly sessionId: string;
+      readonly report: { readonly read: false } | { readonly read: true; readonly unheld: readonly AutoStartUnheldProperty[] } }
+  | { readonly kind: 'create'; readonly sessionId: string;
+      readonly cause: { readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly refusal: AutoStartCreateRefusal | null } | null }
+  | { readonly kind: 'other'; readonly sessionId: string; readonly outcome: AttemptOutcome };
+
+/** The latest failed start from the designation's last attempt (any door's: the item names the latest failure, whoever started
+ *  it), the sandbox verdict of that attempt's newest start (null: not read), and the create failure the pass kept, used only when it
+ *  names the same session. ccd's words are read for their refusal word and dropped here. A last attempt that is not a failure
+ *  (none, `retired`, `consent-off`) names none. Pure. */
+export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: {
+  readonly sandbox: readonly { readonly property: string; readonly state: 'held' | 'failed' | 'unmeasured'; readonly detail: string }[] | null;
+  readonly create: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly ran: boolean;
+    readonly detail: string } | null;
+}): AutoStartLastFailure | null {
+  if (last === null || !FAILING_OUTCOMES.has(last.outcome)) return null;
+  const sessionId = last.sessionId;
+  if (last.outcome === 'overlord-sandbox-unmet') {
+    if (i.sandbox === null) return { kind: 'sandbox', sessionId, report: { read: false } };
+    const unheld = i.sandbox.flatMap((p) => p.state === 'held' ? [] : [{ property: p.property, state: p.state, detail: p.detail }]);
+    return { kind: 'sandbox', sessionId, report: { read: true, unheld } };
+  }
+  if (last.outcome === 'create-failed') {
+    const c = i.create?.sessionId === sessionId ? i.create : null;
+    return { kind: 'create', sessionId, cause: c === null ? null
+      : { step: c.step, made: c.made, refusal: c.step === 'create' ? autoStartCreateRefusalOf(c.detail, c.ran) : null } };
+  }
+  return { kind: 'other', sessionId, outcome: last.outcome };
+}
+
+/** The create arm's sentence: whether ccd made the session, then why the create failed, in the server's words only. At the create
+ *  step `yes` is the body's "ccd may have made the session" (`overlordRoutes.ts#CreateAnswer`): a create ccd answered with a zero
+ *  exit whose generation read failed, an account refusal that left a worktree but no row, and a lost answer re-read to a row all
+ *  answer it, so the sentence says "may have" (review 5992 F4). Only the bind, set and awake steps follow a made session. */
+function createFailureLine(id: string, c: Extract<AutoStartLastFailure, { kind: 'create' }>['cause']): string {
+  if (c === null) return `The latest start's create (${id}) failed; why, and whether ccd made its session, were not kept.`;
+  if (c.step === 'project') return `The latest start (${id}) failed before its session was made: the Overlord's project could not be made ready.`;
+  if (c.step !== 'create') return `ccd made the latest start's session (${id}), but ${CREATE_STEP_MAP[c.step]} failed.`;
+  const why = AUTOSTART_CREATE_REFUSAL_MAP[c.refusal ?? 'other'];
+  switch (c.made) {
+    case 'no': return `ccd did not create the latest start's session (${id}): ${why}.`;
+    case 'yes': return `The latest start's create step failed: ${why}; ccd may have made its session (${id}).`;
+    case 'unknown': return `The latest start's create step failed: ${why}; whether ccd made its session (${id}) is not known.`;
+  }
+}
+
+/** The item's sentence for the latest failed start. */
+export function autoStartLastFailureLine(f: AutoStartLastFailure): string {
+  switch (f.kind) {
+    case 'sandbox':
+      if (!f.report.read) return `The latest start (${f.sessionId}) failed the sandbox check; its report could not be read again.`;
+      return f.report.unheld.length === 0
+        ? `The latest start (${f.sessionId}) failed the sandbox check; read again now, its report holds every property.`
+        : `The latest start (${f.sessionId}) failed the sandbox check: ${f.report.unheld.map((p) => `${p.property} ${p.state}: ${p.detail}`).join('; ')}.`;
+    case 'create':
+      return createFailureLine(f.sessionId, f.cause);
+    case 'other':
+      return `The latest start (${f.sessionId}) failed: ${ATTEMPT_OUTCOME_MAP[f.outcome]}.`;
+  }
+}
+
 /** What the operator can do about any stop. */
 export const AUTOSTART_FAILED_ITEM_HOW: readonly string[] = [
   'Open Settings, The Overlord, and read the start lane\'s cause and the last start\'s outcome.',

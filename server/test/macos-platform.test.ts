@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CCD, ccdSource, stripCcrcKnobs, touchAtSh, TOUCH_AT_MAX_EPOCH_S } from './ccdWsHelpers.js'; import { mkTmp } from './tmpHelpers.js';
 import { itLinux } from './platformFixtures.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 
 const IS_DARWIN = process.platform === 'darwin';
 const ccdRoot = path.dirname(CCD);
@@ -344,7 +345,7 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     const src = name === 'ccd' ? ccdSource() : readFileSync(path.join(ccdRoot, name), 'utf8');
     if (name === HOOK) return executableText(src.replace(HOOK_EPOCH_COPY, ''));
     if (name === 'ccrc-testbox-admin') return executableText(src.replace(BOX_SIDE, '').replace(BOX_LINE, ''));
-    if (name === 'testbox-build-copy' || name === 'testbox-user-write') return executableText(src.replace(BOX_SIDE, ''));
+    if (name === 'testbox-build-copy' || name === 'testbox-user-write' || name === 'testbox-kit-pull') return executableText(src.replace(BOX_SIDE, ''));
     return executableText(name === 'ccd' ? src.replace(COLLECT_MV, '').replace(LIB_LOAD, '').replace(LIB_HASH_TOOLS, '') : src);
   }
 
@@ -536,6 +537,18 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_BUILD_COPY_SH', 'TBA_BUILD_WRITE_SH']);
     expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
     expect(gnuHits(executableText(region)).map((h) => h.split(':')[0]).sort()).toEqual(['mv -T', 'sha256sum']);
+    expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
+  });
+
+  // The kit pull's two box programs (Kit wave 25, ccd/testbox-kit-pull) run on the test box too, in one marked region cut by the same
+  // BOX_SIDE expression: exactly its two programs and exactly one GNU spelling (the reader's hash of the tar it streams).
+  it('ccd/testbox-kit-pull\'s box-side region holds exactly its two programs and one GNU line, and the cut leaves none outside it', () => {
+    const src = readFileSync(path.join(ccdRoot, 'testbox-kit-pull'), 'utf8');
+    const region = BOX_SIDE.exec(src)?.[0] ?? '';
+    expect(region, 'the BOX-SIDE COMMANDS region is not in ccd/testbox-kit-pull').not.toBe('');
+    expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_KIT_PULL_SH', 'TBA_KIT_READ_SH']);
+    expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
+    expect(gnuHits(executableText(region)).map((h) => h.split(':')[0])).toEqual(['sha256sum']);
     expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
   });
 
@@ -1973,5 +1986,38 @@ describe('backups: creating ~/.cc-secrets excludes it from Time Machine on darwi
     const r = writeTwice('linux');
     expect(r.status, r.stderr).toBe(0);
     expect(r.calls).toEqual([]);
+  });
+
+  // Effortless install wave 13 (D-9640). On a fresh Mac the directory does not exist at install time, and the console's
+  // server makes it later, at 0700, to write the box token into, and excludes nothing (install-e2e run 49138952327: the
+  // install's doctor skipped the check with no directory, and the final doctor failed it as included). So on darwin the
+  // install backfill makes the directory itself when it is absent, at 0700, and excludes it; the server then writes into
+  // a directory that is already excluded. Linux makes nothing and calls nothing, as before.
+  it('the install backfill makes an absent `~/.cc-secrets` at 0700 on darwin and excludes it; on Linux it makes nothing', () => {
+    for (const os of ['darwin', 'linux'] as const) {
+      const home = mkTmp(`ccrc-w13-tmutil-inst-${os}-`);
+      const bin = path.join(home, '.stub-bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, 'tmutil'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/tmutil-calls"\nexit 0\n',
+        { mode: 0o755 });
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env['PATH'] ?? ''}` };
+      stripCcrcKnobs(env);
+      env['A11_CCRC_SRC'] = path.join(ccdRoot, 'ccrc');
+      env['A11_OS'] = os;
+      const r = spawnSyncGroup('bash', ['-c', '. "$A11_CCRC_SRC"; CCD_OS="$A11_OS"; _inst_lane_state'],
+        { env, encoding: 'utf8', timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      const dir = path.join(home, '.cc-secrets');
+      const log = path.join(home, 'tmutil-calls');
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+      if (os === 'darwin') {
+        expect(existsSync(dir), 'darwin: the directory is made').toBe(true);
+        expect(statSync(dir).mode & 0o777, 'darwin: 0700').toBe(0o700);
+        expect(calls).toEqual([`addexclusion ${dir}`]);
+      } else {
+        expect(existsSync(dir), 'linux: nothing is made').toBe(false);
+        expect(calls).toEqual([]);
+      }
+    }
   });
 });

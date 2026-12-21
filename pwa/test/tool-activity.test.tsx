@@ -387,11 +387,11 @@ const list = (set: SkinSet, events: ChatEvent[], o: MountOpts = {}) => (
 );
 
 describe.each(SETS)('%s draws one collapsed row per stretch', (_name, set) => {
-  it('draws one row per stretch, collapsed, with every prose turn visible outside them', () => {
+  it('draws one row per turn, collapsed, with each update visible outside it', () => {
     const s = longSession();
     const { container } = render(list(set, s.events, { askPending: true, askWait: asking('Ship it now?'), busy: true }));
     const rows = rowsOf(container);
-    expect(rows).toHaveLength(s.stretches.length);
+    expect(rows).toHaveLength(TURNS + 1);
     for (const row of rows) expect(row.getAttribute('aria-expanded')).toBe('false');
     for (let i = 0; i < TURNS; i += 1) {
       for (const text of [`Reading for step ${i}.`, `Editing for step ${i}.`, `Step ${i} done.`]) {
@@ -487,8 +487,8 @@ describe.each(SETS)('%s draws one collapsed row per stretch', (_name, set) => {
     fireEvent.click(row);
     expect(row.getAttribute('aria-expanded')).toBe('true');
     const body = row.closest('.tool-activity')!.querySelector('.tool-activity-body')!;
-    // Both skins: the three tool cards, each its own row, and no grouped row around them.
-    expect(body.querySelectorAll('.toolcard')).toHaveLength(3);
+    // Both skins include all six calls before and after the progress message.
+    expect(body.querySelectorAll('.toolcard')).toHaveLength(6);
     expect(body.querySelectorAll('.ref-tool-group')).toHaveLength(0);
     fireEvent.click(row);
     expect(row.closest('.tool-activity')!.querySelector('.tool-activity-body')).toBeNull();
@@ -574,6 +574,27 @@ describe.each(SETS)('%s draws one collapsed row per stretch', (_name, set) => {
     expect(body.querySelector('[aria-expanded]'), 'a second disclosure inside the row').toBeNull();
     expect(body.textContent).toContain('no answer');
     expect(body.querySelector('.tool-ask-well')?.textContent, 'the outcome is not drawn in place').toBe('ok');
+  });
+
+  it('an opened declined question alone in its stretch keeps its outcome open, on the same nodes, when a second call joins (review 4857 F1)', () => {
+    const t = transcript();
+    t.user('Ask me.');
+    t.call('AskUserQuestion', { questions: [{ question: 'Ship it now?', header: 'Pick', options: [{ label: 'Ink' }] }] }, true);
+    const { container, rerender } = render(list(set, [...t.events], { busy: true }));
+    fireEvent.click(rowsOf(container)[0]!);
+    const body = (): HTMLElement => container.querySelector<HTMLElement>('.tool-activity-body')!;
+    expect(body().querySelector('.tool-ask-outrow--in-place'), 'the outcome was not drawn in place alone').not.toBeNull();
+    const well = body().querySelector<HTMLElement>('.tool-ask-well')!;
+    expect(well.textContent).toBe('ok');
+    t.call('Read', { file_path: '/repo/a.ts' });
+    rerender(list(set, [...t.events], { busy: true }));
+    expect(rowsOf(container)[0]!.getAttribute('aria-expanded'), 'a joining call closed the row').toBe('true');
+    expect(body().querySelector('.tool-ask-outrow--in-place'), 'the outcome stayed in place after a second call joined').toBeNull();
+    const outcome = body().querySelector<HTMLElement>('button.tool-ask-outrow')!;
+    expect(outcome, 'the outcome is not a disclosure of its own once the card is an ordinary one').not.toBeNull();
+    expect(outcome.getAttribute('aria-expanded'), 'the outcome the reader was reading closed on the join').toBe('true');
+    expect(well.isConnected, 'the outcome the reader was reading was drawn again from scratch').toBe(true);
+    expect(well.textContent).toBe('ok');
   });
 
   it('an opened stretch of one call that gains a second call keeps the output the reader was reading, and its focus (F3)', () => {
@@ -756,7 +777,7 @@ describe.each(SETS)('%s draws one live control, open or closed (review 3478 F1-F
     const s = longSession();
     const { container } = render(list(set, s.events, { askPending: true, askWait: asking('Ship it now?'), onAnswer: () => {}, busy: true }));
     expect(answers(container), 'closed').toHaveLength(1);
-    const staleRow = rowsOf(container)[s.stretches.findIndex((ids) => ids.includes(s.stale.toolId))]!;
+    const staleRow = rowsOf(container)[7]!;
     fireEvent.click(staleRow);
     expect(within(staleRow.closest('.tool-activity') as HTMLElement).getByText('A question nobody answered?')).toBeTruthy();
     expect(answers(container), 'the stale ask\'s row opened').toHaveLength(1);
@@ -919,13 +940,13 @@ describe('a stretch ends at anything that is not a tool entry (review 3478 A2)',
 });
 
 describe('the jsdom renderer and the heights', () => {
-  it('ChatListInner takes the same path: one row per stretch, collapsed', () => {
+  it('ChatListInner takes the same path: one row per turn, collapsed', () => {
     const s = longSession();
     for (const [, set] of SETS) {
       const { container, unmount } = render(
         <SkinSetProvider set={set}><ChatListInner id="s" events={s.events} pending={[]} /></SkinSetProvider>,
       );
-      expect(rowsOf(container)).toHaveLength(s.stretches.length);
+      expect(rowsOf(container)).toHaveLength(TURNS + 1);
       unmount();
     }
   });

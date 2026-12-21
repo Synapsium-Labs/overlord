@@ -565,32 +565,20 @@
    ]
   },
   "synth-empty-and-bad-arguments": {
-   "blocks": [
-    {
-     "id": "call_fx0",
-     "input": {},
-     "json": "{}",
-     "name": "needs_args",
-     "type": "tool_use"
-    },
-    {
-     "id": "call_fx1",
-     "input": {},
-     "json": "{}",
-     "name": "needs_args",
-     "type": "tool_use"
-    }
-   ],
-   "committable": true,
+   "blocks": [],
+   "committable": false,
    "continue": false,
    "counted": {
     "counts": {
-     "emptyArguments": 2,
      "invalidArguments": 2
     },
     "names": []
    },
-   "error": null,
+   "error": {
+    "message": "no valid tool arguments in the response",
+    "status": 502,
+    "type": "api_error"
+   },
    "phases": {},
    "reasoning": [],
    "setup": {
@@ -599,7 +587,7 @@
      "needs_args"
     ]
    },
-   "stop": "tool_use",
+   "stop": null,
    "usage": {
     "cache_creation_input_tokens": 0,
     "cache_read_input_tokens": 0,

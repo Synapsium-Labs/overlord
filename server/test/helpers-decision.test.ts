@@ -286,6 +286,12 @@ describe('Figure 2: the decision, strongest measured fact first', () => {
       });
       expect(row(arm, A)).toMatchObject({ effort: null, model: 'claude-opus-5-5' });
     });
+    it('a meta with no effort key carries effortInherited to the row (D-9781); a measured or unreadable effort never does', () => {
+      const inherited = run({ roster: usable([A]), metas: { [A]: meta({ effort: null, effortInherited: true }) } });
+      expect(row(inherited, A)).toMatchObject({ effort: null, effortInherited: true });
+      expect(row(run({ roster: usable([A]), metas: { [A]: meta({ effort: null }) } }), A)).not.toHaveProperty('effortInherited');
+      expect(row(run({ roster: usable([A]), metas: { [A]: meta() } }), A)).not.toHaveProperty('effortInherited');
+    });
     it('its start is the launch result\'s time, else the roster\'s startedAt', () => {
       const withLaunch = run({ roster: usable([A]), metas: { [A]: meta() }, facts: { [A]: facts({ launch: asyncLaunch(NOW - 7 * MIN) }) } });
       expect(row(withLaunch, A).startedAt).toBe(NOW - 7 * MIN);

@@ -20,6 +20,9 @@ import { workspaceId } from '../../../shared/slug.js';
 import { accountOriginClass } from '../accounts/gate.js';
 import type { CallerIdentity } from '../auth/callerIdentity.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
+import { sandboxVerdict } from '../continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
+import type { DesignationView } from '../../../shared/overlord-designation.js';
 import { inventoryBuilds } from '../fleetstate.js';
 import { projectHome } from '../limits.js';
 import type { PoolAnswerRead } from '../poolrule.js';
@@ -28,8 +31,8 @@ import type { BuildInfo } from '../../../shared/buildinfo.js';
 import type { ItemReachOf } from './pushOutboxStore.js';
 import type { CoordStore } from './store.js';
 import {
-  autoStartDigestOf, autoStartMayAskProbe, autoStartSignInOf, autoStartVerdict, type AutoStartAct, type AutoStartActVerdict, type AutoStartFacts,
-  type AutoStartVerdict,
+  autoStartDigestOf, autoStartLastFailureOf, autoStartMayAskProbe, autoStartSignInOf, autoStartVerdict, type AutoStartAct, type AutoStartActVerdict,
+  type AutoStartFacts, type AutoStartVerdict, type CreateBodyStep,
 } from './overlordAutoStart.js';
 import { consentKeyOf } from './overlordConsent.js';
 import { overlordMembers } from './overlordDesignation.js';
@@ -42,7 +45,9 @@ import { PENDING_DEADLINE_MS, createBody, readAccountFacts, restartBody, startFa
  *  records' keys are minted from. */
 export interface StartPassDeps extends Pick<OverlordRouteDeps, 'serial' | 'clock' | 'host' | 'kitRoute' | 'journal'> {
   readonly coord: OverlordCoord & Pick<CoordStore, 'autoStartRow' | 'recordActIntent' | 'recordRestartOutcome' | 'consumeTryAgainUnderKey'
-    | 'armLaneUnderConsent' | 'quizBaseline' | 'flowShadowSends' | 'nodes'>;
+    | 'armLaneUnderConsent' | 'quizBaseline' | 'flowShadowSends' | 'nodes' | 'claudeBuildOwnLists'>
+    // The failed attempt's stored loads report, which the stop item names (#4932); absent, the item names the outcome alone.
+    & Partial<Pick<CoordStore, 'startLoadsOfNewestStart'>>;
   readonly body: OverlordBody;
   readonly facts: OverlordRouteDeps['facts'];
   readonly chat?: Pick<NonNullable<OverlordRouteDeps['chat']>, 'links'>;
@@ -54,7 +59,9 @@ export interface StartPassDeps extends Pick<OverlordRouteDeps, 'serial' | 'clock
 /** What the pass did with its second decision: nothing (`none`, with the second decision's word, or `no-actor` when the consent
  *  actor could not be minted), or the act and how its writer answered. */
 export type StartPassActed =
-  | { readonly act: 'none'; readonly why: Extract<AutoStartActVerdict, { act: 'none' }>['why'] | 'not-recorded' | 'no-actor' }
+  | { readonly act: 'none'; readonly why: Extract<AutoStartActVerdict, { act: 'none' }>['why'] | 'no-actor' }
+  /** The intent write refused: the writer's own detail rides along, so a reader of the pass sees why (review 6027 A4). */
+  | { readonly act: 'none'; readonly why: 'not-recorded'; readonly detail: string }
   | { readonly act: AutoStartAct['word']; readonly ok: boolean; readonly detail?: string };
 
 /** What one pass did: the verdict it recorded, whether it asked the probe, what the writer answered, whether it consumed a Try
@@ -85,6 +92,22 @@ const REPAIR = 'Retire the Overlord, or switch the automatic start off, to rewri
 export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Promise<StartPassAnswer> {
   let probe: { readonly read: PoolAnswerRead; readonly at: number } | null = null;
   let unreadableWarned = false;
+  // The lane's own latest create that failed (#4932): its step, whether ccd made the session, and ccd's words, which the decider
+  // reads for a closed refusal word and drops (review 5982 F1). The attempt row keeps the outcome alone, so the stop item names
+  // them only while this process holds them; another door's create, or a restart since, names the outcome alone. `ran` false: the
+  // words are the runner's, not ccd's (review 5992 F7).
+  let createFailed: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown';
+    readonly ran: boolean; readonly detail: string } | null = null;
+  /** The sandbox verdict's properties of a failed attempt's newest start, read again from its stored report, or null when it is
+   *  not read. The workspace is not read here, so that property reads unmeasured, and the item names it so beside the others that
+   *  are not held. The check runs against this server's surface and the own-lists table's lists, not the settle's (`recheck-uses-current-surface`). */
+  const sandboxOf = (last: DesignationView['lastAttempt']) => {
+    if (last === null || last.outcome !== 'overlord-sandbox-unmet' || d.coord.startLoadsOfNewestStart === undefined) return null;
+    const expected = overlordExpectedSurface(d.coord);
+    const r = d.coord.startLoadsOfNewestStart(last.sessionId);
+    if (expected === null || !r.ok || r.newest === null || r.newest.report === null) return null;
+    return sandboxVerdict(expected, r.newest.report, { kind: 'unmeasured', reason: 'not read by the start lane' }, r.newest.carry).properties;
+  };
   const steps: StartStepsDeps = { coord: d.coord, body: d.body, clock: d.clock, host: d.host, kitRoute: d.kitRoute, facts: d.facts };
   return (itemReach) => d.serial(async () => {
     const now = d.clock.wall();
@@ -133,8 +156,10 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
     const view = read.kind === 'unmeasured' ? null : read.row;
     const binding = read.kind === 'designated' ? view?.bound ?? null : null;
     const consentSeen = consentKeyOf(consent);
+    const last = view?.lastAttempt ?? null;
+    const lastFailure = autoStartLastFailureOf(last, { sandbox: sandboxOf(last), create: createFailed });
     const r = d.coord.recordActIntent({
-      consentSeen, verdict, at: now, newId,
+      consentSeen, verdict, at: now, newId, lastFailure,
       facts: { now, lastAttempt: view?.lastAttempt ?? null, binding, body: facts.body, probeAskedAt: probedAt },
     }, itemReach);
     // One line when the writer says the write is worth one (`autoStartRecordLine`, plan open choice 3 (a), review 4897 A2): a new
@@ -150,7 +175,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
       unreadableWarned = false;
       if (r.line !== null) console.warn(`ccrc-server: overlord start lane: recorded ${r.line}`);
     }
-    const acted: StartPassActed = !r.ok ? { act: 'none', why: 'not-recorded' }
+    const acted: StartPassActed = !r.ok ? { act: 'none', why: 'not-recorded', detail: r.detail }
       : r.act.act === 'none' ? { act: 'none', why: r.act.why } : await act(r.act.verdict, { newId, slug, now, consentSeen, binding, itemReach });
     if (acted.act !== 'none') console.warn(`ccrc-server: overlord start lane: ${acted.act} ${acted.ok ? 'done' : `refused: ${acted.detail ?? ''}`}`);
     return { verdict, probed: probedAt !== null, recorded: !r.ok ? 'refused' : r.changed ? 'changed' : 'unchanged', consumed, acted };
@@ -175,6 +200,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
         });
         if (!p.ok) return { act: 'start', ok: false, detail: refusalOf(p) };
         const made = await createBody(steps, { id: i.newId, slug: i.slug, verdict: { act: 'create', wrapper: v.wrapper, acctorder: v.acctorder, poolset: v.poolset }, model: v.model, dec: null });
+        if (!made.ok) createFailed = { sessionId: made.sessionId, step: made.step, made: made.made, ran: made.ran, detail: made.detail };
         return made.ok ? { act: 'start', ok: true } : { act: 'start', ok: false, detail: made.detail };
       }
       case 'rebind': {
@@ -182,6 +208,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
         const p = d.coord.rebindPending({ sessionId: i.newId, deadlineAt, actor, at: i.now });
         if (!p.ok) return { act: 'rebind', ok: false, detail: refusalOf(p) };
         const made = await createBody(steps, { id: i.newId, slug: i.slug, verdict: { act: 'create', wrapper: v.wrapper, acctorder: v.acctorder, poolset: v.poolset }, model: v.model, dec: null });
+        if (!made.ok) createFailed = { sessionId: made.sessionId, step: made.step, made: made.made, ran: made.ran, detail: made.detail };
         return made.ok ? { act: 'rebind', ok: true } : { act: 'rebind', ok: false, detail: made.detail };
       }
       case 'restart': {

@@ -5,7 +5,7 @@ import { SESSION_COOKIE, expireCookie, parseCookies } from './cookie.js';
 import type { SessionStore } from './sessions.js';
 
 /**
- * THE GATE. One `onRequest` hook stands in front of all 408 routes, the static
+ * THE GATE. One `onRequest` hook stands in front of all 440 routes, the static
  * wildcard, the SPA fallback and all three websocket upgrades.
  *
  * ONE HOOK, NOT A PER-ROUTE CHECK, and that is the whole design: a route added
@@ -72,19 +72,19 @@ import type { SessionStore } from './sessions.js';
  *     the moment the operator arms the flag. It publishes an `ok` and a build
  *     stamp and nothing about the fleet.
  *
- *  2. The one hundred and twenty-seven box-token machine lanes (the coordination routes, the Linear proxy's routes, #1444, the credential
+ *  2. The one hundred and thirty-two box-token machine lanes (the coordination routes, the Linear proxy's routes, #1444, the credential
  *     gateway's doors (Kit W4), and the programme
- *     ledgers' coordinator lanes, the coordinator call record's one, the remaining-work door's one, the flow outcome door's one, the request doors', the plan verbs', the linking standard's read, suggestion and confirm, the hook's start report and its
+ *     ledgers' coordinator lanes, the coordinator call record's one, the remaining-work door's one, the flow outcome door's one, the request doors', the plan verbs', the linking standard's read, suggestion, confirm and one attached-issues capture, the hook's start report and its
  *     loads report, the door process's act-key claim, the hook's reports, the card door, the note door's lanes, the timer doors, the probe door's lanes, the replay quiz's record
  *     door, its unattended confirmation, the timer's tick report and the coordinator's Live on its baseline, the Overlord's inbox doors,
- *     its history door, its cursor read of the sequence, its board, its reader doors, its name pool doors and its research ask door, the act read, the programme lifecycle's end proposal and its reads, the
+ *     its history door, its cursor read of the sequence, its board, its reader doors, its name pool doors, its research ask door and its request doors, the act read, the programme lifecycle's end proposal and its reads, the
  *     section comments' coordinator doors, and the test box's frames read) plus
  *     `/api/notify`, `/api/pools/epoch`
  *     and `/api/updates/intent/:nodeId` — the fleet host's ingress. These callers
  *     are `curl` inside a Claude Code session, ccd's `notify.sh`, `ccd-pool-sync.timer`
  *     (account-pool-membership wave 1, T7, D-3084), from update-management W4,
  *     `ccd-update-sync.timer`, the operator's own shell on the fleet box (`ccrc quiz-record`, through `ccrc-api`), and `ccd-quiz-weekly.timer`;
- *     none of them has a cookie jar and never will. All one hundred and thirty CHECK the box token (`checkMailToken`), and the mail pair
+ *     none of them has a cookie jar and never will. All one hundred and thirty-five CHECK the box token (`checkMailToken`), and the mail pair
  *     records every refusal — but "checks" is not "requires", and the difference is
  *     worth stating rather than rounding off, in BOTH directions rather than only
  *     one (D-1242: this paragraph used to say it in one, and was wrong in kind
@@ -397,6 +397,11 @@ export const EXEMPT: ReadonlyMap<string, string> = new Map([
     '`ccrc-api landing show` before the coordinator enqueues, and the console reads it with a session. The handler ' +
     'requires one of those credentials before revealing even `501 not-configured`, so this entry gives the console its ' +
     'read without making the line anonymous; there is no attribution to check'],
+  ['GET /api/settings',
+    'EXEMPT-BUT-AUTHENTICATED (settings plan 2026-12-13, wave S1), the `GET /api/landing` arrangement: the console reads the ' +
+    'settings document with a session, and the settings CLI will read it COOKIELESS from the fleet host through `ccrc-api` ' +
+    '(its `ccrc-api` row is wave S6\'s). The handler requires one of those credentials before any read, so this entry gives ' +
+    'the box token its read without making the document anonymous; it writes nothing and has no attribution to check'],
   ['POST /api/landing/entries',
     'a session records a landing entry it is about to enqueue (landing order wave 5f) — box-token gated (the mandatory ' +
     'requireMailToken, no cookie fallback), attribution checked against the registry as the claim lanes check it; the ' +
@@ -675,6 +680,13 @@ export const EXEMPT: ReadonlyMap<string, string> = new Map([
     'the Overlord confirms one current team candidate for a project with no key — box-token gated in its own onRequest whatever ' +
     'the flag, no cookie accepted, then the Overlord gate (the designated session alone, its act key and generation, at the full ' +
     'rung); the link is recorded as a big call in the operator\'s name, which the operator sees and overturns in the console'],
+  // Linear-hierarchy wave 8 (#3123): a coordinator takes the one live capture of the attached-issues read the operator allowed.
+  ['POST /api/linking/attached-capture',
+    'a coordinator takes the one capture of which Linear issues are attached to a project\'s recent merged pull requests — ' +
+    'box-token gated in its own onRequest whatever the flag, no cookie accepted, attribution checked against the registry, then ' +
+    'ownership (the coordinator bound to the named programme, homed in the named project; any other is refused ' +
+    'not-your-programme); the URLs are the server\'s own, the answer is scrubbed before it is stored or answered, and a second ' +
+    'call is refused capture-taken; it reads Linear only and changes no team link'],
   // The Overlord's inbox doors (Overlord W1, inbox piece), from `coord/overlordInboxRoutes.ts`: box-token machine lanes behind the gate.
   ['GET /api/overlord/inbox',
     "the Overlord's work, in its order, ids and server words only: the box token and attribution, then the gate order with the fence"],
@@ -728,6 +740,21 @@ export const EXEMPT: ReadonlyMap<string, string> = new Map([
   ['POST /api/overlord/research',
     "the Overlord's research question, recorded in shadow and answered research-shadow with its id: the box token and " +
     'attribution, then the gate order with the fence and the witness, then the checks, the egress throttle and one read-ledger line'],
+  // The Overlord's four request doors (W2 request record PR B), from `coord/overlordRequestRoutes.ts`: box-token machine lanes
+  // behind the gate, each fenced by its row and each refused `capability-missing` at step 2 until `overlord-route-v1` ships, so a
+  // forger of the attribution opens, drops, closes or escalates nothing.
+  ['POST /api/overlord/requests',
+    "the Overlord's open of a request, citing operator messages or none: the box token and attribution, then the gate order with " +
+    'the fence and the witness, then the citing reads, the shortlist and the decision checks, then one transaction with its act'],
+  ['POST /api/overlord/requests/:id/drop',
+    "the Overlord's drop of a request it holds, at the revision it read: the box token and attribution, then the gate order with " +
+    'the fence and the witness, then one transaction that writes its act and its move, the reason masked'],
+  ['POST /api/overlord/requests/:id/close',
+    "the Overlord's close of a request no owner took, at the revision it read: the box token and attribution, then the gate order " +
+    'with the fence and the witness, then the close guards and one transaction that writes its act and its move'],
+  ['POST /api/overlord/requests/:id/escalate',
+    "the Overlord's move of a request to the operator, at the revision it read, with one reason and no mail: the box token and " +
+    'attribution, then the gate order with the fence and the witness, then one transaction that writes its act and its move'],
 
   // The continuity routes (Overlord §3.3.11, W1a): the hook reports every SessionStart of a session that is not a child.
   ['POST /api/sessions/:id/start',
@@ -1272,8 +1299,8 @@ export function originVerdict(origin: unknown, expected: string): OriginVerdict 
  * clause. Checking reads would additionally refuse `<img>`/`<link>` style
  * same-site loads of the SPA shell for no gain.
  *
- * EXEMPT ROUTES ARE SKIPPED, and it costs nothing: the one hundred and twenty-seven box-token machine
- * lanes plus `/api/notify`, `/api/pools/epoch` and `/api/updates/intent/:nodeId` — one hundred and thirty in all — are `curl` inside a Claude Code session (no `Origin`
+ * EXEMPT ROUTES ARE SKIPPED, and it costs nothing: the one hundred and thirty-two box-token machine
+ * lanes plus `/api/notify`, `/api/pools/epoch` and `/api/updates/intent/:nodeId` — one hundred and thirty-five in all — are `curl` inside a Claude Code session (no `Origin`
  * at all, hence `'absent'`, hence permitted even if they were checked), and
  * their real guard is a header a cross-site page cannot add without triggering a
  * preflight it will fail. (ORDER-PINNED, like reason 2 above and for the same

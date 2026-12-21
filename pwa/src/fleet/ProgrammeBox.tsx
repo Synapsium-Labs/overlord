@@ -22,7 +22,7 @@
 import { Fragment } from 'react';
 import type { ReactNode } from 'react';
 import { BareRow, Door, RoleBadge, TextLink, useNow } from '@overlord/ui';
-import type { RunSummary } from '../../../shared/api';
+import { boardHome, type RunSummary } from '../../../shared/api';
 import { SpecLink } from '../ledgers/GoalsPanel';
 import { programmeSpecHref } from '../ledgers/ledgerLinks';
 import { programmeWaitingCount } from '../ledgers/ledgerWords';
@@ -34,8 +34,10 @@ import { WAITING_BADGE_UNIT, badgePrint } from './navBadges';
 import { inAppClick } from './settingsText';
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import {
-  footerWords, movementWords, progressWords, type BoxState, type ProgHue, type ProgrammeBoxView, type Tray,
+  footerWords, movementWords, programmeProgress, reposWords, type BoxState, type ProgHue, type ProgrammeBoxView, type Tray,
 } from './programmeBoxes';
+import { useFleetProgramme } from './FleetProgrammes';
+import type { PanelProgramme, ProgrammeKickerFacts } from './programmePanel';
 import './programmeBox.css';
 
 /** No runs heard: the Spec link's home project is looked for in none. */
@@ -44,7 +46,9 @@ const NO_RUNS: readonly RunSummary[] = [];
 /** Keyed on the box's state where it is drawn, so when the state turns (a box crossing its stall boundary, Task G1b) its
  *  clock starts again at that instant: the readout agrees with the state from the boundary on (spec §2.5), never "no
  *  move 1h 59m" on a stalled box for up to 30 s. */
-function Movement({ view, state, nowMs }: { view: ProgrammeBoxView; state: BoxState; nowMs: number | undefined }): ReactNode {
+function Movement({ view, state, nowMs }: {
+  view: Pick<ProgrammeBoxView, 'lastMoveAt' | 'waiting'>; state: BoxState; nowMs: number | undefined;
+}): ReactNode {
   const tick = useNow(30_000, nowMs === undefined && view.lastMoveAt !== null);
   const words = movementWords(view, state, nowMs ?? tick);
   return words === '' ? null : <span className="pg-moved" data-state={state}>{words}</span>;
@@ -102,7 +106,79 @@ function WaitingChip({ slug, title }: { slug: string; title: string }): ReactNod
   );
 }
 
-export function ProgrammeBox({ view, state, tray, drawRow, drawAbroad, hueOf, onToggleChildren, nowMs, mode }: {
+/** The box's progress, on a leaf of its own: the board's row for the slug (`useFleetProgramme`, the one provider's answer)
+ *  through `programmeProgress`, else the frame's own waves, which is all a render outside a provider reads. It is the kicker's
+ *  ONLY reader of that context, so a new answer from the board re-renders this leaf and not the card around it. */
+function BoxProgress({ slug, frame }: { slug: string; frame: ProgrammeKickerFacts['frame'] }): ReactNode {
+  const progress = programmeProgress(useFleetProgramme(slug), frame);
+  if (progress === null) return null;
+  return (
+    <span className="pg-prog">
+      {progress.share !== null && (
+        <span className="pg-bar" aria-hidden="true">
+          <i style={{ width: `${Math.round(progress.share * 100)}%` }} />
+        </span>
+      )}
+      <span className="pg-count">{progress.text}</span>
+    </span>
+  );
+}
+
+/** A programme's kicker: the title door, the waiting chip and the Spec link, then its progress, the repositories its runs
+ *  work in (less `except`, the project the surface already names) and, for a programme with no coordinator row of its own
+ *  (a second or an orphaned one), the coordinator's words with the programme's move after them. A led box draws the same
+ *  kicker with `coordinatorWords` null: its coordinator row says both. `more` and `project` are the box's own extras (the
+ *  "+ N more" word; the Status view's project name). */
+export function BoxKicker({ facts, state, except, now, more = 0, project }: {
+  facts: ProgrammeKickerFacts;
+  state: BoxState;
+  /** The project to leave out of the repositories line: the card's own, which the card already names. */
+  except: string | null;
+  /** A test's clock for the move; absent, it ticks its own. */
+  now?: number;
+  more?: number;
+  project?: string;
+}): ReactNode {
+  const repos = reposWords(facts.repos, except);
+  return (
+    <div className="pg-kicker" data-hue={facts.hue}>
+      {/* D-8817: the icon, the hue and the waves bar say programme, so the word is not drawn; the icon keeps its name and a
+          hover title (the badge primitive the coordinator's mark uses, so a mouse user still gets the word on hover). */}
+      <RoleBadge icon="workflow" label="Programme" title="Programme" className="pg-ico" />
+      <Title slug={facts.slug} title={facts.title} />
+      <WaitingChip slug={facts.slug} title={facts.title} />
+      <BoxSpec slug={facts.slug} title={facts.title} />
+      {more > 0 && <span className="pg-also">{`+ ${more} more`}</span>}
+      {project !== undefined && (
+        <>
+          <span className="pg-sep" aria-hidden="true">·</span>
+          <span className="pg-project">{project}</span>
+        </>
+      )}
+      <BoxProgress slug={facts.slug} frame={facts.frame} />
+      {repos !== null && <div className="pg-repos">{repos}</div>}
+      {facts.coordinatorWords !== null && (
+        <div className="pg-coordline">
+          <span className="pg-coordwords">{facts.coordinatorWords}</span>
+          <Movement key={state} view={facts} state={state} nowMs={now} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A programme with no box of its own, a coordinator's second programme or an orphaned one (`PanelProgramme.kind`): its kicker
+ *  alone, in the box's frame, its repositories' line naming every project (`except` null). Both skins draw it, so the one
+ *  component says how (the caller keys it). */
+export function ProgrammeRowKicker({ programme }: { programme: PanelProgramme }): ReactNode {
+  return (
+    <section className="pg-box" data-hue={programme.kicker.hue} data-state={programme.state} data-kind={programme.kind}>
+      <BoxKicker facts={programme.kicker} state={programme.state} except={null} />
+    </section>
+  );
+}
+
+export function ProgrammeBox({ view, state, tray, drawRow, drawAbroad, hueOf, onToggleChildren, nowMs, mode, except, repos }: {
   view: ProgrammeBoxView;
   state: BoxState;
   /** The rollup's fold of this box's children (`trayOf`). */
@@ -118,37 +194,25 @@ export function ProgrammeBox({ view, state, tray, drawRow, drawAbroad, hueOf, on
   nowMs?: number;
   /** The Status view's box (Task G3): the tray only as handed in, no footer, no far workers, the project named. */
   mode?: { readonly folded: 'needs-only'; readonly project: string };
+  /** The project the repositories line leaves out. Absent: the project the box is drawn under, which its surface already
+   *  names: the Status view's project name, else the coordinator's own (the card's). The panel passes `null`, so its
+   *  box's own project is named too. */
+  except?: string | null;
+  /** The repositories to name, when the surface draws another list than the view's (the panel's `reposOf(card.open, box.project)`). */
+  repos?: readonly string[];
 }): ReactNode {
-  const progress = progressWords(view.progress);
-  const foot = mode === undefined ? footerWords(view, tray) : null;
+  const facts: ProgrammeKickerFacts = {
+    slug: view.lead.slug, title: view.lead.title, hue: view.lead.hue, frame: view.progress, waiting: view.waiting,
+    repos: repos ?? view.repos, lastMoveAt: view.lastMoveAt, coordinatorWords: null,
+  };
+  const foot = mode === undefined ? footerWords(tray) : null;
   const abroad = mode === undefined ? view.abroad : [];
   return (
     <section className="pg-box" data-hue={view.lead.hue} data-state={state}>
-      <div className="pg-kicker" data-hue={view.lead.hue}>
-        {/* D-8817: the icon, the hue and the waves bar say programme, so the word is not drawn; the icon keeps its name and a
-            hover title (the badge primitive the coordinator's mark uses, so a mouse user still gets the word on hover). */}
-        <RoleBadge icon="workflow" label="Programme" title="Programme" className="pg-ico" />
-        <Title slug={view.lead.slug} title={view.lead.title} />
-        <WaitingChip slug={view.lead.slug} title={view.lead.title} />
-        <BoxSpec slug={view.lead.slug} title={view.lead.title} />
-        {view.more > 0 && <span className="pg-also">{`+ ${view.more} more`}</span>}
-        {mode !== undefined && (
-          <>
-            <span className="pg-sep" aria-hidden="true">·</span>
-            <span className="pg-project">{mode.project}</span>
-          </>
-        )}
-        {progress !== null && (
-          <span className="pg-prog">
-            {progress.share !== null && (
-              <span className="pg-bar" aria-hidden="true">
-                <i style={{ width: `${Math.round(progress.share * 100)}%` }} />
-              </span>
-            )}
-            <span className="pg-count">{progress.text}</span>
-          </span>
-        )}
-      </div>
+      <BoxKicker
+        facts={facts} state={state} except={except === undefined ? (mode?.project ?? boardHome(view.coordinator)) : except}
+        more={view.more} project={mode?.project}
+      />
       <div className="pg-coord">
         {drawRow({ kind: 'session', depth: 0, session: view.coordinator })}
         <Movement key={state} view={view} state={state} nowMs={nowMs} />

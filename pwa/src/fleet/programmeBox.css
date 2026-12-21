@@ -3,7 +3,7 @@
    adds only its frame, its kicker and its hue. One hue per programme (`data-hue`, `assignHues`): the `--prog-*`
    aliases of the four cool lane hues (tokens.css), always beside the programme's title in words, never a glow.
 
-   GROUNDS. Hue text sits only on the hue's own tint (the kicker band, a pair the lane hues are already gated on) or
+   GROUNDS. Hue text on the kicker sits
    on the card's surface (the coordinator band, the tray, the workers of programmes elsewhere). The coordinator band
    is NOT tinted, unlike prototype v6: the session row's own inks fail on the four tints in several palettes
    (measured: --ink-tertiary 3.70:1 on the cyan tint in tokyo-night), and a red pair is fixed by its ground. Every
@@ -22,45 +22,44 @@
   display: flex;
   flex-direction: column;
   margin: var(--sp-1) 0 var(--sp-2);
-  border: 1px solid var(--edge-strong);
-  border-left: 4px solid var(--pg);
-  border-radius: var(--r-md);
+  border: 1px solid var(--edge-subtle);
+  border-left: 3px solid var(--pg);
+  border-radius: var(--r-lg);
   background: var(--bg-surface);
   overflow: hidden;
 }
 /* The state rides the outline, never the hue: needs is the attention edge, stalled the stall edge. No glow. */
 .pg-box[data-state='needs'] {
   border-top-color: var(--status-attention);
-  border-right-color: var(--status-attention);
-  border-bottom-color: var(--status-attention);
 }
 .pg-box[data-state='stalled'] {
   border-top-color: var(--status-dead);
-  border-right-color: var(--status-dead);
-  border-bottom-color: var(--status-dead);
 }
 
-/* The kicker: the hue on its own tint, the gated pair. Its words, icon, count and bar inherit the one colour. */
+/* The kicker uses the programme hue on the same neutral surface as the rows. Its words, icon, count and bar inherit the one colour. */
 .pg-kicker {
   --pg: var(--ink-secondary);
   --pg-tint: var(--bg-surface);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--sp-1);
+  gap: 0 var(--sp-2);
   min-width: 0;
-  padding: var(--sp-1) var(--sp-2);
-  background: var(--pg-tint);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-surface);
   color: var(--pg);
-  font-family: var(--family-mono);
-  font-size: var(--fs-2xs);
+  font-family: var(--family-ui);
+  font-size: var(--fs-xs);
 }
 .pg-kicker[data-hue='cyan'] { --pg: var(--prog-cyan); --pg-tint: var(--prog-cyan-tint); }
 .pg-kicker[data-hue='violet'] { --pg: var(--prog-violet); --pg-tint: var(--prog-violet-tint); }
 .pg-kicker[data-hue='magenta'] { --pg: var(--prog-magenta); --pg-tint: var(--prog-magenta-tint); }
 .pg-kicker[data-hue='blue'] { --pg: var(--prog-blue); --pg-tint: var(--prog-blue-tint); }
+.pg-title { font-weight: var(--weight-semibold); font-size: var(--fs-sm); }
 .pg-ico { flex: none; }
-.pg-sep,
+/* In Status, use the decorative separator as a line break so the project
+   and progress stay together below the title and its actions. */
+.pg-sep { flex: 0 0 100%; height: 0; overflow: hidden; }
 .pg-also { flex: none; }
 /* The title before the progress: in a narrow column the progress wraps below it, and only a title longer than the
    whole line is cut. The Status view's project name (Task G3) is cut the same way. */
@@ -71,7 +70,12 @@
    kicker's ink on the kicker's tint, the gated pair. */
 .pg-title-door,
 .pg-spec { display: inline-flex; align-items: center; min-width: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-.pg-title-door { flex: 0 1 auto; }
+.pg-title-door { flex: 0 1 auto; text-decoration: none; }
+@media (hover: hover) {
+  .pg-title-door:hover { text-decoration: underline; }
+}
+.pg-kicker .pg-waiting { margin-inline-start: auto; border-color: transparent; }
+.pg-kicker .pg-prog { gap: var(--sp-2); }
 .pg-spec { flex: none; }
 @media (pointer: coarse) {
   .pg-title-door,
@@ -79,9 +83,22 @@
 }
 .pg-prog { margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); flex: none; }
 .pg-count { white-space: nowrap; }
+/* The repositories the programme's runs work in, and a programme with no coordinator row's coordinator line: each on a line of
+   its own under the title and the progress (the kicker wraps before them, title and chip first, then the bar and its words,
+   then these), in the kicker's own ink on its tint, the gated pair. A long list is cut, not wrapped. */
+.pg-repos,
+.pg-coordline { flex: 0 0 100%; min-width: 0; }
+.pg-repos { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words wrap rather than clip: "coordinated by coord-p, under port-api" names the programme the coordinator leads, which an
+   ellipsis would cut first in Instrument's 320 px column. The move stays on the words' last line, pushed to its end. */
+.pg-coordline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-1); }
+.pg-coordwords { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* Its move, after the words and pushed to the line's end. Here the readout sits on the kicker's tint, so it keeps the kicker's
+   ink (the quiet ink `.pg-coord .pg-moved` uses is measured on the card's surface, not on a tint); the state is the words. */
+.pg-coordline .pg-moved { margin-left: auto; flex: none; white-space: nowrap; color: inherit; }
 /* The waiting chip (desktop-polish PL5b): "N waiting on you", a `Door` that opens the Waiting on you list filtered to this
    programme (PL11, D-7986). It is NOT tinted and not the
-   hue's text: it states its own ground and ink (`--bg-surface` under `--ink-primary`, the page's own pair), with the hue as its
+   hue's text: it states its own ground and ink (`--bg-surface` under `--ink-primary`, the page's own pair), with a subtle
    non-text outline, so the audit measures one pair in every palette whatever the programme's hue. Never wider than its words
    ("99+ waiting on you" is the widest it prints): it does not shrink, and the kicker wraps before it would overflow. A slug the
    programme view would refuse is told as the same count in a plain span (`.pg-waiting-plain`), not a door: a class worn by a
@@ -89,9 +106,10 @@
 .pg-waiting,
 .pg-waiting-plain {
   flex: none;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--pg);
-  border-radius: var(--r-full);
+  padding: calc(var(--sp-1) / 2) var(--sp-2);
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--r-md);
+  font: var(--weight-medium) var(--fs-xs) / var(--lh-tight) var(--family-ui);
   background: var(--bg-surface);
   color: var(--ink-primary);
   white-space: nowrap;
@@ -107,7 +125,7 @@
 .pg-coord {
   display: flex;
   flex-direction: column;
-  padding: 0 var(--sp-1);
+  padding: var(--sp-1);
   background: var(--bg-surface);
   color: var(--ink-primary);
 }
@@ -119,10 +137,9 @@
 .pg-tray {
   display: flex;
   flex-direction: column;
-  margin-left: var(--sp-2);
-  padding: 0 var(--sp-1);
-  border-top: 1px solid var(--edge-subtle);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--pg) 55%, transparent);
+  margin-left: var(--sp-4);
+  padding: var(--sp-1);
+  border-inline-start: 1px solid var(--edge-subtle);
   background: var(--bg-surface);
   color: var(--ink-primary);
 }
@@ -161,3 +178,31 @@
   background: var(--bg-surface);
 }
 .pg-sub { text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* Left panel, programme first (desktop polish wave 250): the list led by programmes is three sections (`FleetCards`), each
+   under a head that is the Status view's group head at list scale (`.ins-group-head`): the chevron, the label and the
+   count, on the list's ground. A head is a row of the list, so it takes the tap floor, as the no-sessions toggle beside it
+   does. Needs you's head is held open (`aria-disabled`, never `disabled`): it stays focusable, its tap is ignored and the
+   pointer says so. A section's body keeps the list's own gap. None of these rules declares a colour: each reads the page's
+   own ink, so the contrast audit's census (which lists every colour-bearing rule it cannot ground, `design/audit.mjs`)
+   gains nothing. They live with the programme's own styles, which `FleetCards` imports itself (as `ProgrammeBox` does), so
+   the fleet stylesheet stays within its growth cap and no new stylesheet joins the audit's closed list. */
+.fleet-lead { display: grid; gap: var(--sp-2); min-width: 0; }
+.fleet-lead-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--tap-min);
+  padding: 0;
+  font-family: var(--family-mono);
+  font-size: var(--fs-sm);
+}
+.fleet-lead-head[aria-disabled='true'] { cursor: default; }
+.fleet-lead-count { font-variant-numeric: tabular-nums; }
+.fleet-lead-body { display: grid; gap: var(--sp-3); min-width: 0; }
+/* A row in no programme that asks the operator, lifted into Needs you: its project is named above it. */
+.fleet-lone { display: grid; gap: var(--sp-1); min-width: 0; }
+.fleet-lone-project {
+  font-family: var(--family-mono);
+  font-size: var(--fs-2xs);
+}

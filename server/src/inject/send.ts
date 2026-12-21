@@ -3,7 +3,7 @@ import { autoContinueArmed, editHintShown, freeTextRow, hasMenu, parseDialog, st
 import { PROMPT_GLYPH } from '../../../shared/pane-glyph.js';
 import type { KeyedQueue } from './queue.js';
 import {
-  composePrompt, isDialogMultiIndexes, isDialogTab, isDialogText, MAIL_ENVELOPE_FENCE,
+  composePrompt, isDialogMultiIndexes, isDialogTab, isDialogText,
   type Dialog, type DialogAnswered, type DialogMultiRefuseCode, type DialogRefuseCode, type DialogTabMoved,
   type DialogTabRefuseCode, type DialogTextRefuseCode, type FleetSession, type InterruptRefusalBody,
 } from '../../../shared/api.js';
@@ -39,9 +39,16 @@ export type SendResult =
         // any other token here and needs its own name. Measured on a live fleet
         // pane 2026-09-18: a draft ~326 visual rows tall in a 50-row pane
         // scrolls its OWN marker row out of `capture-pane`'s window, so every
-        // reader in this file — `draftOf` and `continuationRows` alike, both
-        // anchored on the same last-`❯` scan — answers "empty box" for a box
-        // holding 2.8 KB of the operator's text. It is not `draft-present` (we
+        // reader in this file — `draftOf` and `continuationRows` alike, then
+        // both anchored on the same last-`❯` scan — answered "empty box" for a
+        // box holding 2.8 KB of the operator's text. They are anchored on
+        // `boxSpanOf` now, which answers null (the box reads absent) when the
+        // capture shows a first-column rule and its last glyph row has no plain
+        // or titled top rule directly above it, when the first first-column
+        // rule below it is a labelled one, or when another first-column rule
+        // follows the closing one. A capture with no first-column rule at all
+        // is read with main's reading, a span with no top rule (D-9841).
+        // It is not `draft-present` (we
         // cannot read the draft), not `verify-failed` (on the guard arm nothing
         // was typed), and emphatically not success.
         //
@@ -289,50 +296,96 @@ export type BoxRead =
  */
 export const draftOfMeasured = (ansiPane: string): BoxRead => {
   const lines = ansiPane.split('\n');
-  const marker = boxMarkerIndex(lines);
-  if (marker === -1) return { box: 'absent' };
-  return { box: 'present', draft: stripSgr(undim(lines[marker]!)).slice(1).trim() };
+  const span = boxSpanOf(lines);
+  if (span === null) return { box: 'absent' };
+  return { box: 'present', draft: stripSgr(undim(lines[span.marker]!)).slice(1).trim() };
 };
 
-/**
- * Desktop polish wave 185. A LABELLED RULE: a row, SGR stripped and NOT trimmed, that starts at the pane's first column
- * with a run of three or more rule characters and is not a plain rule (`isRuleRow`). The operator's picture of Claude
- * Code 2.1.332 shows the top rule of a box taller than its row cap drawn with words on it ("↑ 156 more") and no prompt
- * glyph on the first row in view. THE GRAMMAR IS UNCONFIRMED: no capture of that build's box is on record yet (task note
- * `docs/superpowers/programs/desktop-polish/tall-draft-submit.md`), so this is a SHAPE, not the row's bytes. If the real
- * row is drawn otherwise, this never fires and nothing changes.
- *
- * THE FIRST COLUMN is what tells the box's own rule from a row of a draft, ours included (a message holding "─── notes
- * ───" or a table's crossing line): measured on every recorded pane, each of the 280 rules starts at the first column,
- * and none of the 124 draft rows below a marker row in the 61 input boxes does. The marker row starts with the glyph,
- * and every row below it is indented, wrapped rows too. No recorded pane carries a labelled rule at all. A rule's width
- * is not used: the box corpus records rules shorter than the pane.
- */
-const LABELLED_RULE_START = /^─{3,}/;
-const isLabelledRule = (row: string): boolean => !isRuleRow(row) && LABELLED_RULE_START.test(row);
+/** A row, SGR stripped and undimmed, as every reader of the box reads it. */
+const boxRowText = (line: string): string => stripSgr(undim(line));
+/** A rule row at the pane's FIRST COLUMN: the row starts with `─`. The box's own rules start there; a draft's rows do not. */
+const firstColumnRule = (line: string): boolean => boxRowText(line).startsWith('─');
+/** A PLAIN rule: only rule characters, eight or more, right-trimmed (a row with words on it, or a count, is not one). */
+const PLAIN_RULE_ROW = /^─{8,}$/;
+const plainRule = (line: string): boolean => PLAIN_RULE_ROW.test(boxRowText(line).trimEnd());
 
 /**
- * THE ONE ANSWER to "which row is the box's marker row", for `draftOfMeasured`, `boxRows` and `continuationRows`: the
- * LAST row that starts with the prompt glyph (past user turns above the box start with it too, so the box is the last),
- * or -1 when there is none.
+ * A TITLED TOP (D-9844): the box's top border when Claude Code titles it at its right end (ultracode, for one): a run of eight or
+ * more `─`, a space, the title, a space and ONE closing `─` (`────…──── ultracode ─`), the glyph directly under it. The
+ * status line reads the same border every tick (`pane/statusline.ts#TITLED_RULE_RE`, the shape of a real fleet capture,
+ * 2.1.280), and main types into such a box.
  *
- * Wave 185: also -1 when a LABELLED RULE (`isLabelledRule`) lies between that row and the plain rule that closes it.
- * Then the glyph row is not inside the box: it is a past user turn above a box whose own marker is not in view, and
- * reading it as the box made every reader describe the wrong text (a past turn read as the draft) and let the mail
- * lane's resume press Enter on a person's draft. The box reads absent instead, so every caller refuses `box-unreadable`
- * and nothing is typed, cleared or pressed. A person's draft holding such a row inside a real box is refused the same
- * way: the safe direction.
+ * NARROWER THAN `TITLED_RULE_RE` (`/^─{2,} (.+?) ─+$/`) ON PURPOSE. That pattern also reads the recorded 2.1.348 count rule of
+ * a box over its cap (`─── ↑ N more ─────…`, a short leading run and a long closing run) as a title, and this file must
+ * refuse that one: its glyph row is a past turn above a tall box. So the leading run here is eight or more and the closing
+ * run is exactly one. The bottom border is never titled in any capture or source reading on record, so the close
+ * (`boxSpanOf` step 4) stays a plain rule.
  */
-function boxMarkerIndex(lines: readonly string[]): number {
+const TITLED_TOP_ROW = /^─{8,} \S.*? ─$/;
+const titledTop = (line: string): boolean => TITLED_TOP_ROW.test(boxRowText(line).trimEnd());
+
+/**
+ * Where the input box is in one capture: its marker row (the row the glyph is on), the rule that closes it (`close`, or
+ * `null` when the capture shows none). `null` from `boxSpanOf` means the capture does not show the box in the recorded
+ * grammar.
+ */
+interface BoxSpan { marker: number; close: number | null }
+
+/**
+ * THE ONE ANSWER to "where is the input box", for `draftOfMeasured` (reads `marker`), `boxRows` (reads `marker` to
+ * `close`, and refuses a `null` one) and `continuationRows` (reads below `marker` to `close`, or to the capture's end).
+ * Wave 257 (#3482), replacing wave 185's last-glyph-row scan guarded by a labelled rule below it.
+ *
+ * THE RULE. The marker row is the LAST row that starts with the prompt glyph (past user turns above the box start with it
+ * too). It is the box's own only when the row directly above it is a PLAIN rule at the first column or a TITLED top,
+ * the box's first-column rule below it is a plain one (`close`), and no first-column rule follows that close:
+ *  1. no glyph row: `null`;
+ *  2. a capture with no first-column rule row at all keeps main's reading of such a pane, whole: `close` is the first row
+ *     below the marker that `isRuleRow` reads as a rule (any indent, eight or more rule characters and spaces), or
+ *     `null`. A hand-made pane, and any pane whose box is drawn between indented rules, is read
+ *     as it always was (D-9841);
+ *  3. otherwise the row above the marker must be a plain first-column rule or a titled top (`titledTop`), or `null`;
+ *  4. `close` is the first first-column rule row below the marker. It must be a plain rule, or `null`: a box taller than
+ *     its row cap draws a labelled top (`─── ↑ N more ───`) and no glyph on its first row in view, so a labelled rule
+ *     below the glyph row means the glyph row is a past turn (wave 185's guard, kept). With none below, `close` is `null`;
+ *  5. when `close` is set, no first-column rule row may follow it, or `null`: a rule below the closing one is the top of
+ *     a box that is not the one this marker row heads.
+ * A past turn of ours above a tall box, which reads as the box on a last-glyph scan, has no plain rule above it, or a
+ * rule below it that is not the box's close. `null` makes every caller refuse (`box-unreadable`): nothing is typed,
+ * cleared or pressed in a box this file cannot read. A person's draft holding a first-column rule row is refused the same
+ * way, the safe direction.
+ *
+ * WHAT IT RESTS ON (measured). Every box of the 52 recorded 2.1.348 frames (220x50 and 220x40) has exactly two rule
+ * rows, both at the first column and full width, and the row above a box's top is never a rule. A box within its cap has
+ * a plain top and the glyph directly under it; a box over its cap has a top `─── ↑ N more ───…` and no glyph in its rows.
+ * The 2.1.303 capped box (`fixtures/panes/box/box-capped-tall.ansi`) draws the glyph directly under a plain top too. On
+ * every recorded pane each of the 280 rules starts at the first column and none of the 124 draft rows below a marker row
+ * in the 61 input boxes does: the marker row starts with the glyph and every row below it is indented, wrapped rows too. A
+ * rule's width is not used: the box corpus records rules shorter than the pane. THE TALL GRAMMAR OF 2.1.332 IS NOT ON
+ * RECORD; this is the 2.1.348 shape and nothing else is claimed.
+ *
+ * `stashHeld` keeps its own read of the marker row and is not asked here: on a span with a plain or titled top the two
+ * agree, and off one a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
+ * Under a titled top `stashHeld` reads the same titled top (D-9845), through `titledTop`.
+ */
+function boxSpanOf(lines: readonly string[]): BoxSpan | null {
   let marker = -1;
   for (let i = 0; i < lines.length; i++) if (startsWithPromptGlyph(stripSgr(lines[i]!))) marker = i;
-  if (marker === -1) return -1;
-  for (let i = marker + 1; i < lines.length; i++) {
-    const row = stripSgr(undim(lines[i]!));
-    if (isRuleRow(row)) break;
-    if (isLabelledRule(row)) return -1;
+  if (marker === -1) return null;
+  if (!lines.some(firstColumnRule)) {
+    for (let i = marker + 1; i < lines.length; i++) if (isRuleRow(boxRowText(lines[i]!))) return { marker, close: i };
+    return { marker, close: null };
   }
-  return marker;
+  if (marker === 0 || !(plainRule(lines[marker - 1]!) || titledTop(lines[marker - 1]!))) return null;
+  let close: number | null = null;
+  for (let i = marker + 1; i < lines.length; i++) {
+    if (!firstColumnRule(lines[i]!)) continue;
+    if (!plainRule(lines[i]!)) return null;
+    close = i;
+    break;
+  }
+  if (close !== null) for (let i = close + 1; i < lines.length; i++) if (firstColumnRule(lines[i]!)) return null;
+  return { marker, close };
 }
 
 /**
@@ -381,6 +434,42 @@ async function submitted(
 type SubmitSeen = 'ours' | 'gone' | 'maybe-restored';
 
 /**
+ * What one post-Enter capture is: `failed` (no capture came back), `blind` (a capture with no box in it), or `seen`: a
+ * reading of our text, with the box's marker-row `draft` and the `pane` it came from.
+ */
+type AfterEnter =
+  | { read: 'failed' }
+  | { read: 'blind' }
+  | { read: 'seen'; seen: SubmitSeen; pane: string; draft: string };
+
+/**
+ * THE ONE READING of a capture taken after our Enter, for `watchSubmit` and for `enterIgnored`'s final read (D-9843).
+ *
+ * THE BOX IS READ FIRST. A capture that failed is `failed`. A capture whose box reads present is the caller's own
+ * `classify` of that box, whatever else the capture shows: a box that still holds our text reads `ours` (or
+ * `maybe-restored` on the stash path), so the retry Enter stands as it always did, and a box that does not hold our text
+ * reads `gone` through `classify`. A menu-shaped capture whose box still holds our text is judged by the box. Such
+ * captures exist: a quoted "Enter to select" in scrollback with the statusline row hidden, a past numbered-cursor turn in
+ * scrollback, or our own message shaped like a menu on a pane with no statusline (the menu's text arms scan the whole
+ * capture unless the statusline row sits under the box). The stash path reads through this same function, so a false
+ * `gone` can no longer reach `verifyRestore` while the box holds our text.
+ *
+ * ONLY WHEN THE BOX READS ABSENT does a menu up (`hasMenu` on the SGR-stripped capture) read `gone` (D-9843). Claude Code
+ * draws a dialog in place of the input box only while a turn runs, and the permission menu and the ask menu both read the
+ * box absent, so the dialog belongs to a turn: the one our Enter started, or a running turn our message was queued
+ * behind. Any further key would answer the dialog, so no caller presses a retry Enter after it: the plain submit answers
+ * `ok`, and the stash paths take their `gone` arm (`verifyRestore`, whose reads refuse a menu and press nothing while it
+ * is up). With no menu either, the capture is `blind`, never proof of departure (see `watchSubmit`).
+ */
+function readAfterEnter(pane: string | null, classify: (pane: string, draft: string) => SubmitSeen): AfterEnter {
+  if (pane === null) return { read: 'failed' };
+  const read = draftOfMeasured(pane);
+  if (read.box === 'present') return { read: 'seen', seen: classify(pane, read.draft), pane, draft: read.draft };
+  if (hasMenu(stripSgr(pane))) return { read: 'seen', seen: 'gone', pane, draft: '' };
+  return { read: 'blind' };
+}
+
+/**
  * `submitted`'s poll, with the reading made a parameter so the stash path shares it. Answers `gone` on the first
  * capture that reads gone; otherwise `maybe-restored` if any capture read that, else `ours`. `pane` is the last
  * capture that held a box, `null` if none did. D-6366: `unseenAfterRead` is true when any capture after the last box
@@ -404,21 +493,20 @@ async function watchSubmit(
   for (let i = 0; i < SUBMIT_TRIES; i++) {
     await sleep(SUBMIT_POLL_MS);
     const askedAt = now();
-    const pane = await d.tmux.captureAnsi(id);
+    const after = readAfterEnter(await d.tmux.captureAnsi(id), classify);
     // D-6366: a failed capture is a blind poll, as an absent box is (neither reads the box); unlike an absent box, it
     // counts against the blind deadline. One dropped read (a link drop) used to end the whole watch with the box
     // unread; the poll count (`SUBMIT_TRIES`) bounds it, and `SUBMIT_BLIND_MS` the time of one blind run: the run's
     // failed captures and the sleeps between them, from the ask of its first failed capture (that capture's own time
     // included, so a hung tmux ends at its first). A run of 3 failures at 200 ms per capture, or 2 at 400 ms, keeps the
     // watch's polls.
-    if (pane === null) {
+    if (after.read === 'failed') {
       failedSinceRead = true;
       if (runStart === null) runStart = askedAt;
       if (now() - runStart >= SUBMIT_BLIND_MS) break;
       continue;
     }
     runStart = null; // any capture that returns ends the blind run, an absent box too: tmux answered, so it is not hung
-    const read = draftOfMeasured(pane);
     // ABSENCE IS NOT PROOF OF DEPARTURE, and this is the one place where the
     // collapse read as the OPPOSITE of the truth: with no box in the capture
     // `draftOf` answers '', `!''.startsWith(needle)` is true, and this function
@@ -426,13 +514,14 @@ async function watchSubmit(
     // unsubmitted. Reachable exactly when our own typing grows the box past the
     // window between the echo poll and this one. Skip the poll instead; if every
     // poll is blind the loop falls out below and the caller refuses.
-    if (read.box === 'absent') { absentSinceRead = true; continue; }
-    last = pane;
+    if (after.read === 'blind') { absentSinceRead = true; continue; }
+    last = after.pane;
     failedSinceRead = false;
     absentSinceRead = false;
-    const seen = classify(pane, read.draft);
-    if (seen === 'gone') return { seen, pane, unseenAfterRead: false };
-    if (seen === 'maybe-restored') maybe = true;
+    // D-9843: `readAfterEnter` reads a menu as `gone` only when the box reads absent, so the first capture with a dialog
+    // in place of the box ends the watch here; a box that still holds our text is judged by the box.
+    if (after.seen === 'gone') return { seen: after.seen, pane: after.pane, unseenAfterRead: false };
+    if (after.seen === 'maybe-restored') maybe = true;
   }
   return { seen: maybe ? 'maybe-restored' : 'ours', pane: last, unseenAfterRead: failedSinceRead || absentSinceRead };
 }
@@ -525,14 +614,14 @@ async function pressEnterAndConfirm(
 async function enterIgnored(
   d: SendDeps,
   id: string,
-  judge?: { classify: (pane: string, draft: string) => SubmitSeen; onGone: () => Promise<SendResult> },
+  judge: { classify: (pane: string, draft: string) => SubmitSeen; onGone: () => Promise<SendResult> },
 ): Promise<SendResult> {
   const stuck = await d.tmux.capture(id);
-  const lastPane = await d.tmux.captureAnsi(id);
-  const last = draftOfMeasured(lastPane ?? '');
-  const seen = judge !== undefined && lastPane !== null && last.box === 'present' ? judge.classify(lastPane, last.draft) : 'ours';
-  if (seen === 'gone') return judge!.onGone();
-  if (seen === 'maybe-restored') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
+  // The one post-Enter reading (`readAfterEnter`, D-9843): the box is read first, and a menu reads `gone` only with the
+  // box absent, so no key is pressed into a dialog.
+  const last = readAfterEnter(await d.tmux.captureAnsi(id), judge.classify);
+  if (last.read === 'seen' && last.seen === 'gone') return judge.onGone();
+  if (last.read === 'seen' && last.seen === 'maybe-restored') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
   // THE NAME STAYS `enter-ignored` — we pressed twice and the text never left,
   // which is what that token reports and is true whatever the last capture
   // shows. What CANNOT survive an absent box is the CLAIM beside it:
@@ -542,7 +631,7 @@ async function enterIgnored(
   // them '' — a rescue button wired to a reading of nothing. Withhold the
   // claim, keep the diagnosis. (The PWA gates its button on a non-blank
   // `draft` as well, so this is the second lock on the same door.)
-  if (last.box === 'absent') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
+  if (last.read !== 'seen') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
   return {
     ok: false, error: 'enter-ignored',
     draft: last.draft,
@@ -752,52 +841,19 @@ function matchesOwnDraft(ansiPane: string, parts: readonly string[]): boolean {
 }
 
 /**
- * Draft shapes only THIS system's OLD typed-envelope lane could ever have
- * produced: a Claude Code paste-chip collapse of a multi-line envelope it
- * typed (`[Pasted text #N …]`), or a stranded ```ccrc-mail fence opener —
- * `renderEnvelope`'s own first rendered line — left un-submitted by a lost
- * Enter. The reference-nudge lane (robust-mail-delivery spec §1) never types
- * a multi-line payload again, so once every corrupted box has been migrated
- * past, this matches nothing new — it exists to recover what the old lane
- * already left behind, not to widen what counts as "ours" going forward.
- *
- * Deliberately narrow: a genuine human draft matches NEITHER shape — no
- * human mid-sentence thought starts with a literal `[Pasted text #` chip or
- * opens a ```ccrc-mail fence — so `clearMailResidue`'s gate on this function
- * can never clear a human's own text (F2).
- *
- * AND IT STAYS A PURE TEXT PREDICATE. Task 407 wanted the stranded `/clear`
- * `dispatch.ts` leaves behind cleared too, and the obvious place looked like a
- * third rung here. It is not: `/clear` is four characters a human plausibly
- * types and leaves sitting, so no property of the STRING distinguishes ours
- * from theirs, and this function's whole guarantee above — "matches nothing a
- * human would write" — would have become false. The distinction that actually
- * exists is PROVENANCE, and provenance is not in this function's arguments.
- * See `isStrandedClear` and `sendPrompt`'s `ownStrandedClear` below.
- *
- * The fence comes from `MAIL_ENVELOPE_FENCE` (`shared/api.ts`) rather than a
- * hand-spelled literal — `single-definition.test.ts`'s own recorded gap,
- * taking the invitation its comment left by name.
- */
-/**
  * Claude Code's input box COLLAPSES a large burst of typed text into a chip —
  * `[Pasted text #1]`, or `[Pasted text #1 +54 lines]` when the payload carried
  * newlines. It is the widget's own rendering of text it holds in full, not a
  * truncation: pressing Enter submits the whole thing.
  *
- * Named for the shape rather than for one caller, because it now has two with
- * opposite questions. `isMailResidue` asks "could a human have written this?"
- * (no — so the old lane's residue is safe to clear). The echo check asks "is
- * this our own message, collapsed?" and answers it from PROVENANCE, not from
- * the string: see the ordinary `verify-failed` arm.
+ * Named for the shape rather than for one caller. The box diagnostics ask only
+ * "does this row start like a chip" (a word on the log line), and the echo
+ * check's `submittable` asks "is this our own message, collapsed?" and answers it
+ * from PROVENANCE, not from the string: see the ordinary `verify-failed` arm.
+ * Nothing treats the shape alone as permission to clear: a person can paste a
+ * chip, so a chip the lane cannot prove it typed is a draft like any other.
  */
 const PASTE_CHIP = /^\[Pasted text #\d+/;
-export function isMailResidue(draft: string): boolean {
-  if (draft === '') return false;
-  if (PASTE_CHIP.test(draft)) return true;
-  if (draft.startsWith('```') && draft.includes(MAIL_ENVELOPE_FENCE)) return true;
-  return false;
-}
 
 /**
  * ONE chip and nothing else on the row, in the two shapes Claude Code 2.1.300
@@ -828,7 +884,7 @@ const PASTE_COLLAPSE_FLOOR = 800;
  * half of D-5087. `proven-empty`: the clobber guard read an
  * empty box (no marker-row text, no rows below it). `cleared-by-us`: the box
  * held something and this call's own clear emptied it (`onDraft: 'replace'`,
- * `clearMailResidue`, `ownStrandedClear`), or this call's own `C-s` stashed it and
+ * `ownStrandedClear`), or this call's own `C-s` stashed it and
  * the box was verified empty after (`onDraft: 'stash'`, D-5911). `unproven` is the starting value, so a
  * path that forgets to establish the proof submits nothing.
  */
@@ -914,15 +970,11 @@ const boxRowCap = (paneRows: number): number => Math.floor((paneRows - 10) / 2);
  */
 function boxRows(ansiPane: string): string[] | null {
   const lines = ansiPane.split('\n');
-  const marker = boxMarkerIndex(lines);
-  if (marker === -1) return null;
-  const rows = [stripSgr(undim(lines[marker]!)).slice(1).trim()];
-  for (let i = marker + 1; i < lines.length; i++) {
-    const row = stripSgr(undim(lines[i]!));
-    if (isRuleRow(row)) return rows;
-    rows.push(row.trim());
-  }
-  return null;
+  const span = boxSpanOf(lines);
+  if (span === null || span.close === null) return null;
+  const rows = [boxRowText(lines[span.marker]!).slice(1).trim()];
+  for (let i = span.marker + 1; i < span.close; i++) rows.push(boxRowText(lines[i]!).trim());
+  return rows;
 }
 
 /**
@@ -1046,8 +1098,9 @@ const STRANDED_CLEAR = INJECTED_PROMPTS.clear.text;
  * `/clear` sitting in a box is equally consistent with an operator having
  * typed one and walked away. `sendPrompt` only consults this when the caller
  * has separately PROVEN the send was its own (`ownStrandedClear`), and a
- * caller with no proof gets the ordinary `draft-present` refusal — the
- * default, not a fallback.
+ * caller with no proof gets the ordinary `onDraft` path (`draft-present` by
+ * default) — the default, not a fallback. It is the only text gate left on a
+ * clear: a paste chip or a fence has none (wave 266).
  *
  * THE WHOLE BOX, not the marker row: the stranded send was one line, so a box
  * with rows below the marker is not the box we left, and a C-u fired at it
@@ -1077,6 +1130,11 @@ export const STASH_KEY = 'C-s';
  * reads it as "the stash has not popped, so the box is ours" and presses the retry Enter, which would submit a
  * restored human draft that starts with our needle. So a transcript, todo or spinner row that merely says
  * "stashed" (`git stash` output, "Restore the stashed changes") never answers, and a scrollback turn never does.
+ *
+ * D-9845: the rule over the marker row is a plain rule (`RULE_ROW`, trimmed) or a TITLED TOP (`titledTop`, the one
+ * predicate `boxSpanOf` step 3 reads, D-9844). A stash held above a titled box is held: reading it "not held" let the
+ * stash path press C-s over it, which pops and destroys it. Nothing else about this read changes: it keeps its own scan
+ * of the last glyph row (see `boxSpanOf` for why it is not joined to the span).
  */
 const STASH_HELD_RE = /(?:^|\s)›\s+stashed(?:\s+·|\s*$)/;
 const RULE_ROW = /^─+$/;
@@ -1084,7 +1142,7 @@ function stashHeld(ansiPane: string): boolean {
   const lines = ansiPane.split('\n').map((l) => stripSgr(l));
   let marker = -1;
   for (let i = 0; i < lines.length; i++) if (startsWithPromptGlyph(lines[i]!)) marker = i;
-  if (marker < 2 || !RULE_ROW.test(lines[marker - 1]!.trim())) return false;
+  if (marker < 2 || !(RULE_ROW.test(lines[marker - 1]!.trim()) || titledTop(lines[marker - 1]!))) return false;
   return STASH_HELD_RE.test(lines[marker - 2]!);
 }
 
@@ -1357,14 +1415,13 @@ export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly 
  * because the earlier send may have landed and nothing is ever retyped. It types, clears and
  * stashes nothing (`onDraft` is not consulted).
  *
- * `clearMailResidue` (robust-mail-delivery spec §2.2): a caller that sets
- * this is stating "if the box holds MACHINE residue this system's own old
- * lane left behind (`isMailResidue`), clear it and proceed — never a human
- * draft, which `isMailResidue` structurally cannot match." Checked AFTER
- * `resumeIfOwn` (an own stale nudge is resumed, not cleared and retyped) and
- * BEFORE the ordinary `onDraft: 'replace'`/`draft-present` fork, so a caller that
- * sets both gets: resume own draft > clear+type over recognized residue >
- * `onDraft` (refuse, replace or stash).
+ * A paste chip or a ```ccrc-mail fence in the box is a draft like any other
+ * (desktop polish wave 266): a person can paste a chip, and nothing in the string
+ * says who typed it, so there is no clear that goes by its shape. It takes the
+ * caller's `onDraft` path (the mail lane stashes it, `C-s`, and gives it back
+ * after the send). The one chip this call may submit is its OWN, proved in the
+ * call (`ownPasteChip`). An older arm that cleared residue by shape, behind an
+ * option named for it, is gone.
  *
  * `ownStrandedClear` (Task 407, operator ruling): a caller that sets this is
  * stating "I HAVE PROOF this system typed a `/clear` into this box and the
@@ -1378,8 +1435,8 @@ export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly 
  * FLAG, not the string, is what opens the clear. `watch.ts` sets it from
  * `CoordStore.strandedClear` — a durable `clear-refused:enter-ignored` run
  * event — and a caller with nothing to read passes nothing and gets the
- * ordinary refusal. Same rung as `clearMailResidue`, and both still lose to
- * `resumeIfOwn`.
+ * ordinary `onDraft` path. It is checked after `resumeIfOwn` and before `onDraft`,
+ * and still loses to `resumeIfOwn`.
  *
  * `holdIfAutoContinueArmed` (D-2368): a caller that sets this is stating "if
  * Claude Code's own limit recovery is armed on this pane, refuse rather than
@@ -1409,7 +1466,7 @@ export function sendPrompt(
   id: string,
   text: string,
   opts: { onDraft?: OnDraft; attachments?: readonly string[]; resumeIfOwn?: boolean | 'whole';
-          clearMailResidue?: boolean; ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
+          ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
           refuseIfTurnRunning?: boolean;
           /** Asked inside the session's queue slot, before the first key: `stop` returns `target-moved` and types nothing. */
           recheck?: () => 'go' | 'stop' } = {},
@@ -1462,7 +1519,7 @@ export function sendPrompt(
 
     // THE BOX HAS TO BE IN THE CAPTURE BEFORE ANY READING BELOW MEANS ANYTHING.
     // Both halves of the clobber guard — `draftOf` and `hasContentBelowMarker`
-    // — are anchored on the same last-`❯` scan, so a capture without one fails
+    // — are anchored on the same `boxSpanOf` answer, so a capture without one fails
     // them OPEN TOGETHER and the type loop appends onto whatever is really
     // there. This is the one keystroke-free refusal that keeps that from being
     // reachable, and it is deliberately the FIRST box reading in the function.
@@ -1560,23 +1617,15 @@ export function sendPrompt(
         // D-6011: the resume goes through the same `submit`, so a held stash gates its retry Enter too.
         return submit(stillStartsWith(needle));
       }
-      // `clearMailResidue`: the box holds MACHINE residue this system's OLD
-      // typed-envelope lane left behind (a paste-chip collapse or a stranded
-      // ```ccrc-mail fence — `isMailResidue`'s own docstring), and the caller
-      // has said it is safe to clear it. Checked before the ordinary
-      // `onDraft: 'replace'`/`draft-present` fork so a residue-aware caller need not
-      // also pass `onDraft: 'replace'` — clearing recognized machine debris is not
-      // the same permission as clearing whatever a human is mid-typing.
-      //
-      // `ownStrandedClear` rides the SAME clear, deliberately: the act is
-      // identical (C-u the box, then type), and only the permission differs.
-      // `isMailResidue` answers "no human writes this"; `ownStrandedClear`
-      // answers "this system PROVED it wrote this one" — a `/clear` with no
-      // proof behind it falls through to the refusal below, untouched, which
-      // is what keeps the refuse-only ruling true for an operator who typed
-      // the same four characters.
-      if ((opts.clearMailResidue === true && isMailResidue(draft))
-          || (opts.ownStrandedClear === true && isStrandedClear(pane))) {
+      // `ownStrandedClear`: the one clear that is not `onDraft: 'replace'`. It is
+      // the caller's PROOF, not the box's shape, that opens it: "this system
+      // PROVED it typed this `/clear`" (`isStrandedClear` is the text half). A
+      // `/clear` with no proof behind it falls through to the `onDraft` fork
+      // below, untouched, which is what keeps the refuse-only ruling true for an
+      // operator who typed the same four characters. A paste chip or a
+      // ```ccrc-mail fence gets no clear of its own: no string tells our chip from
+      // a person's, so it takes that same fork (wave 266).
+      if (opts.ownStrandedClear === true && isStrandedClear(pane)) {
         const cleared = await clearBox(d, id, sleep, { blind: 1, look: REPLACE_MAX_PRESSES - 1 });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         if (cleared.state === 'menu') return { ok: false, error: 'dialog-open' };
@@ -1831,8 +1880,12 @@ export function sendPrompt(
         // make a claim about; `draft` would be '' from the collapse, which the
         // PWA renders as "the session never echoed it back" — false, and it
         // sends the operator looking in the wrong place. The text is in the box
-        // and untouched either way; only the name changes, and the name is what
-        // tells them to go clear an over-tall draft.
+        // and untouched either way; only the name changes, and the name tells
+        // them the box could not be read in the capture, so nothing was pressed
+        // after the typing. It does not say the draft is over-tall (a box that
+        // `boxSpanOf` does not read is not always one), so it argues for no
+        // clear: a key fired into a box this file cannot read is the one this
+        // name exists to prevent.
         if (lastBox.box === 'absent') return { ok: false, error: 'box-unreadable', pane: (after ?? '').slice(-PANE_TAIL) };
         const lastDraft = lastBox.draft;
         // THE FOURTH SHAPE, and the one the flag's own docstring called
@@ -1937,18 +1990,20 @@ const isRuleRow = (line: string): boolean => {
  * chrome (chrome is only ever seen AFTER that rule — and shares the box's
  * own two-space indent, which is why indentation alone cannot tell a
  * continuation row from chrome: only the rule boundary can). This proves
- * PRESENCE (of each row), not identity beyond the row's own text — a pasted
- * separator line could itself look like a rule and cut the scan short
- * (under-detecting, the safe direction).
+ * PRESENCE (of each row), not identity beyond the row's own text. Since wave 257
+ * the box's close is `boxSpanOf`'s: the first rule at the first column, so a
+ * separator line a person pasted into the box (indented, as every row below the
+ * marker row is) no longer cuts the scan short. On a capture with no
+ * first-column rule at all, the reading is today's: the first row `isRuleRow`
+ * takes for a rule, at any indent.
  */
 function continuationRows(ansiPane: string): string[] {
   const lines = ansiPane.split('\n');
-  const markerIdx = boxMarkerIndex(lines);   // the same marker row as draftOf
-  if (markerIdx === -1) return [];
+  const span = boxSpanOf(lines);   // the same marker row as draftOf
+  if (span === null) return [];
   const rows: string[] = [];
-  for (let i = markerIdx + 1; i < lines.length; i++) {
-    const stripped = stripSgr(undim(lines[i]!));
-    if (isRuleRow(stripped)) break;
+  for (let i = span.marker + 1; i < (span.close ?? lines.length); i++) {
+    const stripped = boxRowText(lines[i]!);
     if (stripped.trim() !== '') rows.push(stripped.trim());
   }
   return rows;

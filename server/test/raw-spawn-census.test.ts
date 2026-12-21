@@ -695,7 +695,9 @@ function envOf(s: Src, open: number, close: number, bs: Binding[], member: strin
  *  `'sh'`, a `'timeout'`) is a decision, never a default. */
 // `bashPath` is `ccrc-token-sync.test.ts`'s `command -v bash`, read before PATH is narrowed (D-5256 made its joined
 // command line a script spawn).
-const RUNNERS = new Set(["'bash'", 'BASH', 'DEADLINE_BIN', 'DOCTOR_DEADLINE_BIN', 'bashPath']);
+// `TIMEOUT_BIN` (`timeout`/`gtimeout`, ccd-tmproot-mint) runs its argv like `DEADLINE_BIN` (D-9549).
+// `FLOCK` (`flock <lock> <cmd>`, ccrc-settings-set's busy case, settings S5) holds the lock and runs its argv as its child.
+const RUNNERS = new Set(["'bash'", 'BASH', 'DEADLINE_BIN', 'DOCTOR_DEADLINE_BIN', 'FLOCK', 'TIMEOUT_BIN', 'bashPath']);
 // `git show <rev>:<path>` and `git ls-files <path>` name the script as a path; `'node'` is
 // `hook-helpers-generated.test.ts`'s `node shared/hook-helpers.mjs --check <hook> <ccd>`, which only reads ccd's text.
 const READERS = new Set(["'git'", "'node'"]);

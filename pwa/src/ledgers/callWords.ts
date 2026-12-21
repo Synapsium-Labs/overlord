@@ -1,75 +1,39 @@
-// The words and the reader for "Calls made for you" (D-8126; ring L1: no fetch, no store, no component). A call is a
-// decision a coordinator made on the operator's behalf and recorded; the console shows the big ones under their
-// programme, lets the operator mark one Seen or Overturn it, and never counts one as blocking.
+// The words and the readers of a coordinator's calls (D-8126; ring L1: no fetch, no store, no component). A call is a
+// decision a coordinator made on the operator's behalf and recorded; the console shows them on their programme's Decisions tab
+// (programme console C3, `decisionsWords.ts`), lets the operator mark a big one Seen or Overturn it, and never counts one as
+// blocking. They are no longer on Waiting on you, whose route only forwards a call's address to that tab.
 import type { CallView } from '../../../shared/api';
 import type { WaitingView } from '../../../shared/ledgers';
 import { LEDGER_REFUSAL_TEXT, refusalText } from '../lib/refusalWords';
-import { ageWords, clearedTrail } from './ledgerWords';
+import { programmeIsOpenable } from '../lib/routes';
+import { ageWords } from './ledgerWords';
 
 export const OVERTURN_WORD = 'Overturn…';
 export const SEEN_WORD = 'Seen';
 
-/** The collapsed group's heading. */
-export const CALLS_GROUP_WORDS = (n: number): string => `Calls made for you (${n})`;
-
-/** One programme's calls still to see, from the waiting view. An older server omits the field, which reads as none. */
+/** One programme's big calls still to see, from the waiting view: the Decisions tab's count. An older server omits the field,
+ *  which reads as none. */
 export function openCallsOf(view: WaitingView, program: string): CallView[] {
   return (view.calls ?? []).filter((c) => c.program === program);
 }
 
-/** The list's filter as the calls read it: the sessions in no programme (which hold no calls), one programme, or every one. */
-export interface CallFilter { readonly noProgramme: boolean; readonly programme: string | null }
-
-/** Whether the list's filter shows a programme's calls: the ONE predicate, so the rows drawn and the target a link names (D-8808,
- *  review 3217 F3) cannot disagree. */
-export const callFilterShows = (filter: CallFilter, program: string): boolean =>
-  !filter.noProgramme && (filter.programme === null || filter.programme === program);
-
-/** The programmes that draw their calls apart (review 2792 F7): those with calls still to see and no row of their own, each
- *  once, in the order its first call is listed, under the filter that shows them. A call never makes a group on the rows'
- *  account. */
-export function callsApartOf(view: WaitingView, rowPrograms: readonly (string | null)[], filter: CallFilter): string[] {
-  if (filter.noProgramme) return [];
-  return [...new Set((view.calls ?? []).map((c) => c.program))]
-    .filter((p) => !rowPrograms.includes(p) && callFilterShows(filter, p));
+/** Where a call's address (`?call=<id>` on the Waiting on you route, D-8808, D-8809) leads since the calls moved to their
+ *  programme's Decisions tab (programme console C3, spec 2026-12-15 §6 call 7):
+ *  - `to`: the programme of a call the waiting view holds (still to see, or cleared inside the window), whose tab it opens;
+ *  - `gone`: on the live list, a call in neither list (it cleared long ago, or is not a big call): its programme is not known
+ *    here; and a call whose programme has no page (`programmeIsOpenable`);
+ *  - `unheard`: on the device's saved list, which may not have heard it yet. */
+export type CallRedirect = { at: 'to'; program: string } | { at: 'gone' } | { at: 'unheard' };
+export function callRedirectOf(view: WaitingView, id: number, live: boolean): CallRedirect {
+  const call = [...(view.calls ?? []), ...(view.callsCleared ?? [])].find((c) => c.id === id);
+  if (call !== undefined) return programmeIsOpenable(call.program) ? { at: 'to', program: call.program } : { at: 'gone' };
+  return { at: live ? 'gone' : 'unheard' };
 }
 
-/** The cleared calls the Recently cleared trail is given under the filter (review 2792 F7). */
-export function clearedCallsOf(view: WaitingView, filter: CallFilter): CallView[] {
-  return (view.callsCleared ?? []).filter((c) => callFilterShows(filter, c.program));
-}
-
-/** What a call's address (`?call=<id>`, D-8808, D-8809) names on the list, over what the screen draws:
- *  - `open`: the call is still to see and the filter shows it;
- *  - `cleared`: it is on the Recently cleared trail (inside the trail's own 48-hour window, asked of `clearedTrail`) and the
- *    filter shows it;
- *  - `hidden`: it is on the list but the filter hides its programme;
- *  - `gone`: it has truly cleared (outside the window), or, on the live list, it is in neither list;
- *  - `unheard`: it is in neither list and the list is the device's saved copy, which may not have heard it yet.
- *  An older view with no `calls` fields reads as `gone` on a live list. */
-export type CallTarget =
-  | { at: 'open'; call: CallView } | { at: 'cleared'; call: CallView } | { at: 'hidden' } | { at: 'gone' } | { at: 'unheard' };
-
-/** What the target is read against: whether the VIEW is the live list (only the device's saved list is not), the page clock, and
- *  the list's filter. */
-export interface CallTargetAt { readonly live: boolean; readonly now: number; readonly filter: CallFilter }
-
-export function callTargetOf(view: WaitingView, id: number, at: CallTargetAt): CallTarget {
-  const open = (view.calls ?? []).find((c) => c.id === id);
-  if (open !== undefined) return callFilterShows(at.filter, open.program) ? { at: 'open', call: open } : { at: 'hidden' };
-  // The trail's own window rule (`clearedTrail`), never a copy of it.
-  const onTrail = clearedTrail([], at.now, [], view.callsCleared ?? []).flatMap((e) => (e.kind === 'call' && e.call.id === id ? [e.call] : []))[0];
-  if (onTrail !== undefined) return callFilterShows(at.filter, onTrail.program) ? { at: 'cleared', call: onTrail } : { at: 'hidden' };
-  if ((view.callsCleared ?? []).some((c) => c.id === id)) return { at: 'gone' };
-  return { at: at.live ? 'gone' : 'unheard' };
-}
-
-/** The one-line notices over the list for a call whose address is not an open call the list draws (D-8808). */
-export const CALL_TARGET_WORDS = {
-  cleared: 'That call has cleared. It is marked below, in Recently cleared.',
-  gone: 'That call has cleared and is no longer on this list.',
-  unheard: 'That call is not in the list saved on this device. It shows here once the list is current.',
-  hidden: 'The filter on this list hides that call. Choose All programmes to see it.',
+/** The one-line notice on Waiting on you for an address whose call it cannot place. */
+export const CALL_REDIRECT_WORDS = {
+  gone: 'That call is no longer on this list. Its programme\'s Decisions tab still records it.',
+  unheard: 'That call is not in the list saved on this device. It opens on its programme\'s Decisions tab once the list is current.',
 } as const;
 
 /** The line of one call: the question (when it asked one), the option chosen, the reason, and the age. */

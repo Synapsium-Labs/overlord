@@ -2,7 +2,7 @@
 // the Finished fold, each row's facts with where each came from or why it is absent, the plan read's ticket join and the suite.
 import { describe, expect, it } from 'vitest';
 import type { RunHit, RunSignals, RunSummary } from '../../shared/api';
-import type { WorkItemView, WorkMapView } from '../../shared/plan';
+import type { WorkItemRun, WorkItemView, WorkMapView } from '../../shared/plan';
 import { runRowFacts, runTicketsOf, runsTableOf, suiteReadOf, ticketsByRun, type SuiteRead } from '../src/ledgers/runsTable';
 import { NO_TICKET_TITLE } from '../src/ledgers/runsClaimsWords';
 import type { WorkMapRead } from '../src/ledgers/workRead';
@@ -62,6 +62,26 @@ describe('ticketsByRun', () => {
     expect(m.get(10)).toEqual([{ key: 'T-1', epic: 'E-1' }, { key: 'T-2', epic: null }, { key: 'T-3', epic: null }]);
     expect(m.get(12)).toEqual([{ key: 'T-3', epic: null }]);
     expect(m.get(99)).toBeUndefined();
+  });
+
+  const hist = (...ids: number[]): WorkItemRun[] =>
+    ids.map((runId) => ({ runId, wave: runId, state: 'failed', closedBy: 'coordinator', closeDetail: null }));
+
+  it('R1 every run in a ticket\'s history joins that ticket', () => {
+    const m = ticketsByRun(view([item('T-4', { runId: null, runHistory: hist(20, 21) })]));
+    expect(m.get(20)).toEqual([{ key: 'T-4', epic: null }]);
+    expect(m.get(21)).toEqual([{ key: 'T-4', epic: null }]);
+    // The join reads the whole history, not the newest pills the Work map draws.
+    const long = ticketsByRun(view([item('T-4', { runId: null, runHistory: hist(...Array.from({ length: 13 }, (_, i) => i + 1)) })]));
+    expect(long.get(1)).toEqual([{ key: 'T-4', epic: null }]);
+    expect(long.get(13)).toEqual([{ key: 'T-4', epic: null }]);
+  });
+
+  it('R2 with a history, a last failed run it does not hold joins nothing, and the item\'s own run joins', () => {
+    const m = ticketsByRun(view([item('T-4', { runId: 30, lastFailedRunId: 9, runHistory: hist(20) })]));
+    expect(m.get(9)).toBeUndefined();
+    expect(m.get(30)).toEqual([{ key: 'T-4', epic: null }]);
+    expect(m.get(20)).toEqual([{ key: 'T-4', epic: null }]);
   });
 
   it('answers nothing with no view, and nothing on the no-plan fallback, whose rows are runs, not tickets', () => {
@@ -140,6 +160,9 @@ describe('runRowFacts', () => {
       .toEqual({ word: 'stuck', tone: 'danger' });
     expect(runRowFacts({ live: true, run: live(2, { state: 'awaiting-review', waitsOn: 'coordinator' }) }, ctx).state)
       .toEqual({ word: 'reviewed', tone: 'warning' });
+    // A run someone ended reads neutral on a live row too: an abandon is not a failure.
+    expect(runRowFacts({ live: true, run: live(3, { state: 'failed', closedBy: 'operator', closeDetail: null }) }, ctx).state)
+      .toEqual({ word: 'closed by you', tone: 'neutral' });
   });
 
   it('draws a closed run with its close word, and the fields find does not carry as absent with the reason', () => {

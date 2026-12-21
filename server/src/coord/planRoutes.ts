@@ -25,20 +25,19 @@ import { refuseOtherLane, refuseRoute, refuseRun } from '../refuse.js';
 import type { OtherLane, OtherLaneReads } from './otherLanes.js';
 import {
   LINEAR_SYNC_PROGRAMME, UPKEEP_DUE_PREFIX, isPlanKey,
-  type CheckpointView, type EpicView, type InboundState, type PhaseView, type PlanPutBody, type PlanRefusal, type PlanView, type TicketView,
+  type InboundState, type PlanPutBody, type PlanRefusal, type PlanView,
 } from '../../../shared/plan.js';
 import { programmeNameFromSlug } from '../../../shared/api.js';
-import { publicTextVerdict } from '../linking/policy.js';
-import { textFactOfTeam } from '../linear/planSyncPolicy.js';
+import { textFactsOfTeam, textVerdictOf } from '../linear/planSyncPolicy.js';
 import { MAIL_TOKEN_HEADER, checkMailToken, type BoxTokenHolder } from './token.js';
 import type { AttributionRead } from './openRun.js';
 import { evidenceLinksOf } from './planRunFacts.js';
 import type { CoordStore } from './store.js';
 import type { CoordRoutesHandle } from './routes.js';
-import type { BindingRow, InboundRow, PhaseRow, PlanStorePort, StoredPlan } from './planStore.js';
+import type { InboundRow, PlanStorePort, StoredPlan } from './planStore.js';
 import {
   diffPhases, diffPlan, parsePlanClose, parsePlanEpicDrop, parsePlanMet, parsePlanPhaseRef, parsePlanPut, parsePlanTake, parsePlanTicketAdd,
-  parsePlanTicketDone, parsePlanTicketMove, parsePlanTriage, dropEpicInto, linearOwnerOfTeam, phaseNumbers, phaseRefVerdict,
+  parsePlanTicketDone, parsePlanTicketMove, parsePlanTriage, dropEpicInto, linearOwnerOfTeam, phaseRefVerdict,
   planCallerVerdict, teamOwnerProject, teamOwnerDiagnostic, ticketDoneVerdict, ticketIsHeld, landedFactOf, triageVerdict, handedRowOf,
   triageLookup, triageChoice, teamHolders, type TicketDoneFacts,
   followUpTicketMail,
@@ -46,8 +45,8 @@ import {
 import { inboundRetirable } from '../linear/inboundRetire.js';
 import { NO_PLAN_CHANGES } from './planStore.js';
 import type { RunVerdicts } from './runVerdicts.js';
-import { withLastMoves } from './runWire.js';
-import { doneEvidenceVerdict, verdictsReadOf, workMapOf, type DoneEvidenceFacts, type EvidenceVerdict } from './workMap.js';
+import { verdictsReadOf, workMapOf } from './workMap.js';
+import { readPlanView, workMapFactsOf, workMapThrewLine } from './workMapFacts.js';
 import { WORK_READ_FAILED, type WorkAnswer } from '../../../shared/plan.js';
 import { raiseEndProposal } from './programmeLifecycleRoutes.js';
 import type { ProgrammeDoorRefusal } from '../../../shared/programmeLifecycle.js';
@@ -120,69 +119,9 @@ const maskPut = (p: PlanPutBody): PlanPutBody => ({
 
 // ── The view ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-type Sync = { sync: EpicView['sync']; syncWord: string | null };
-const syncOf = (rows: readonly BindingRow[] | undefined): Sync => {
-  if (rows === undefined || rows.length === 0) return { sync: 'none', syncWord: null };
-  const failed = rows.find((r) => r.state === 'failed');
-  if (failed !== undefined) return { sync: 'failed', syncWord: failed.failedWord };
-  if (rows.some((r) => r.state === 'pending')) return { sync: 'pending', syncWord: null };
-  return { sync: 'bound', syncWord: null };
-};
-
-/** The phases as the wire says them, in order: each reference by its object's key, a carry by its target phase's key, and the
- *  number `phaseNumbers` derives. A reference whose object is not in the plan any more is left out. */
-function phaseViewsOf(stored: StoredPlan, phases: readonly PhaseRow[]): PhaseView[] {
-  const numbers = phaseNumbers(phases.map((p) => ({ key: p.key, dropped: p.droppedWhy !== null })));
-  const epicKey = new Map(stored.epics.map((e) => [e.id, e.key]));
-  const ticketKey = new Map(stored.epics.flatMap((e) => e.tickets.map((t) => [t.id, t.key] as const)));
-  const phaseKey = new Map(phases.map((p) => [p.id, p.key]));
-  return phases.map((p) => ({
-    key: p.key, number: numbers.get(p.key) ?? null, title: p.title, summary: p.summary, dropped: p.droppedWhy !== null,
-    refs: p.refs.flatMap((r) => {
-      const key = (r.kind === 'epic' ? epicKey : ticketKey).get(r.refId);
-      return key === undefined ? [] : [{
-        kind: r.kind, key, carriedTo: r.carriedTo === null ? null : (phaseKey.get(r.carriedTo) ?? null), carriedAt: r.carriedAt,
-      }];
-    }),
-  }));
-}
-
-/** One programme's plan as the wire says it (`PlanView`): the stored plan, each object's sync word from its bindings, and its
- *  phases when it declares any (absent otherwise, so a plan with no phases reads exactly as before WM0). */
-export function planViewOf(
-  stored: StoredPlan, doneWhen: readonly string[], bindings: readonly BindingRow[], teamKeyOf?: (project: string) => string | null,
-  phases: readonly PhaseRow[] = [],
-): PlanView {
-  /** A record whose project has no team key reads `unsynced`: the sync sends nothing for it, its bindings stay untouched. */
-  const syncFor = (project: string, rows: readonly BindingRow[] | undefined): Sync =>
-    teamKeyOf !== undefined && teamKeyOf(project) === null ? { sync: 'unsynced', syncWord: null } : syncOf(rows);
-  const by = new Map<string, BindingRow[]>();
-  for (const b of bindings) by.set(`${b.localKind}:${b.localId}`, [...(by.get(`${b.localKind}:${b.localId}`) ?? []), b]);
-  const epics: EpicView[] = stored.epics.map((e) => {
-    const checkpoints: CheckpointView[] = e.checkpoints.map((c) => ({
-      key: c.key, title: c.title, kind: c.kind, state: c.state, proves: c.proves, metAt: c.metAt, evidence: c.evidence, url: null,
-      ...syncFor(e.project, by.get(`checkpoint:${c.id}`)),
-    }));
-    const tickets: TicketView[] = e.tickets.map((t) => ({
-      key: t.key, kind: t.kind, title: t.title, project: t.project,
-      checkpoint: e.checkpoints.find((c) => c.id === t.checkpointId)?.key ?? null, source: t.source, state: t.state,
-      runId: t.runId, identifier: by.get(`ticket:${t.id}`)?.[0]?.identifier ?? null, url: null, ...syncFor(t.project, by.get(`ticket:${t.id}`)),
-    }));
-    return {
-      key: e.key, title: e.title, summary: e.summary, project: e.project, waves: e.waves, state: e.state, url: null,
-      ...syncFor(e.project, by.get(`epic:${e.id}`)), checkpoints, tickets,
-    };
-  });
-  const live = stored.epics.filter((e) => e.state !== 'dropped');
-  return {
-    program: stored.program, planned: stored.epics.length > 0, initiatives: [], epics,
-    doneWhen: doneWhen.map((text, i) => {
-      const proving = live.flatMap((e) => e.checkpoints).filter((c) => c.state !== 'dropped' && c.proves.includes(i));
-      return { text, proved: proving.length > 0 && proving.every((c) => c.state === 'met') };
-    }),
-    ...(phases.length === 0 ? {} : { phases: phaseViewsOf(stored, phases) }),
-  };
-}
+// The view builder and the work map's facts are `workMapFacts.ts`'s (coordinator unattended work U0): the routes call
+// `readPlanView` and `workMapFactsOf`, and `planViewOf` is re-exported here for the callers that import it from this file.
+export { planViewOf } from './workMapFacts.js';
 
 // ── Registration ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -220,13 +159,14 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   };
 
   /** Each project's workspace id, from its team key and the Linear store: null where either is unknown. */
-  const workspaces = async (projects: ReadonlySet<string>): Promise<{ ws: Map<string, string | null>; routes: TeamRoutes | null }> => {
+  const workspaces = async (projects: ReadonlySet<string>, programme: string | null): Promise<{ ws: Map<string, string | null>; routes: TeamRoutes | null }> => {
     const out = new Map<string, string | null>();
     // The store is read whenever a coord store stands, even for no project: a readable store never answers `unreachable` (F10).
     if (opts.coord === undefined) return { ws: out, routes: null };
     const { routes } = await readTeamSnapshot();
     for (const p of projects) {
-      const l = opts.coord.linkingOf(p);
+      // Projects P2 (D-9814): a programme's door reads each repository's team as its project keeps it.
+      const l = opts.coord.linkingFor(p, programme);
       if (l.teamKey === null) { out.set(p, null); continue; }
       const r = measuredProjectTeam(routes, { teamKey: l.teamKey, workspaceId: l.teamWorkspace ?? null });
       out.set(p, r.kind === 'slot' ? r.slot.workspaceId : null);
@@ -249,69 +189,6 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     return found;
   };
 
-  const viewOf = (plan: PlanStorePort, coord: CoordStore, slug: string): PlanView =>
-    planViewOf(plan.planOf(slug), coord.goalsFor(slug).doneWhen ?? [], plan.bindingsOf(slug), (p) => coord.linkingOf(p).teamKey,
-      plan.phasesOf(slug));
-
-  /** The plan read's `work` (programme work map WM2, D-8779; spec §7, D2 and D19): every read behind the map, gathered here and
-   *  handed to `workMapOf`, which decides. The plan itself is `view`, read already. A read that fails answers its word, and
-   *  the plan is still served (F15). */
-  const workOf = (plan: PlanStorePort, coord: CoordStore, slug: string, view: PlanView): WorkAnswer => {
-    try {
-      const stored = plan.planOf(slug);
-      const read = coord.programmeWorkRuns(slug);
-      if (!read.ok) {
-        console.warn(`ccrc-server: the work map of ${slug} could not read its runs (${read.kind}: ${read.detail})`);
-        return { unreadable: read.kind };
-      }
-      const runs = withLastMoves(coord, read.runs, (d) => console.warn(`ccrc-server: the work map of ${slug} could not read the runs' last moves (${d})`));
-      const verdicts = verdictsReadOf(opts.runVerdicts?.all());
-      const open = coord.itemsFor(slug, opts.now()).open;
-      const openIds = new Set(open.map((i) => i.id));
-      const checkpointItems = new Map<string, number>();
-      for (const e of stored.epics) {
-        for (const c of e.checkpoints) if (c.itemId !== null && openIds.has(c.itemId)) checkpointItems.set(`${e.key}/${c.key}`, c.itemId);
-      }
-      const facts = plan.doneFactsOf(slug);
-      const storedEvidence = facts.flatMap((d) => (d.evidence === null ? [] : [{ project: d.project, evidence: d.evidence }]));
-      const evidence = new Map<string, EvidenceVerdict>();
-      const prLinks = new Map<string, TicketDoneFacts['links']>();
-      for (const d of facts) {
-        if (d.evidence === null) continue;
-        let run: DoneEvidenceFacts['run'] = null;
-        let landed: DoneEvidenceFacts['landed'] = null;
-        if (d.evidence !== 'malformed' && 'runId' in d.evidence) {
-          const r = coord.run(d.evidence.runId);
-          if (!r.ok) {
-            console.warn(`ccrc-server: the work map of ${slug} could not read evidence run ${d.evidence.runId} (${r.kind}: ${r.detail})`);
-            return { unreadable: r.kind };
-          }
-          run = r.run === null ? null
-            : { program: r.run.program, kind: r.run.kind, state: r.run.state, ticketKey: plan.ticketOfRun(r.run.id)?.key ?? null };
-        } else if (d.evidence !== 'malformed') {
-          const l = coord.readLanding(d.project);
-          landed = l.ok ? landedFactOf(l.facts.entries, d.evidence.pr) : { kind: 'unreadable', detail: l.error };
-          // The runs that carried this pull request, each with the ticket it holds, for the fold (review 2795 F2).
-          prLinks.set(d.key, evidenceLinksOf(coord, plan, d.evidence, d.project, storedEvidence));
-        }
-        evidence.set(d.key, doneEvidenceVerdict({ program: slug, ticketKey: d.key, evidence: d.evidence, run, landed }));
-      }
-      return workMapOf({
-        plan: {
-          ...view, declared: stored.planBy !== null, end: plan.planEndOf(slug),
-          done: new Map(facts.map((d) => [d.key, { at: d.doneAt, evidence: d.evidence }])),
-        },
-        runs, verdicts, openItems: open.map((i) => ({ id: i.id, runId: i.runId })), checkpointItems, evidence, prLinks,
-        // The hierarchy's close with a reason (its Task 4.3, F10) stores no programme ticket apart from a drop yet
-        // (`plan take`'s close drops an Upkeep ticket), so no ticket reads closed until it does (D-8779).
-        closed: new Map(),
-      });
-    } catch (e) {
-      console.warn(`ccrc-server: the work map of ${slug} could not be read (${e instanceof Error ? e.message : String(e)})`);
-      return { unreadable: WORK_READ_FAILED };
-    }
-  };
-
   // Programme lifecycle W1 (R11 rule 4): `owns-another-programme` is the open route's own word, answered as it answers it.
   const refuse = (reply: FastifyReply, word: Refused['refuse'], detail: string): FastifyReply =>
     word === 'owns-another-programme' ? refuseRun(reply, word, { detail }) : refuseRoute(reply, word, { detail });
@@ -319,13 +196,15 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   /** D-8181 (design §4.3): the public-text check on every text a plan verb is about to store, each judged by its own
    *  project's linking mode and team key (a project with no reading is `unknown`, which is public). Runs before the write, so
    *  a refused text stores nothing. The detail names the class (and a tracker id's ids), never the text. */
-  const textRefusal = (coord: CoordStore, texts: ReadonlyArray<readonly [project: string | null, text: string | undefined, teamKey?: string]>): Refused | null => {
+  const textRefusal = (coord: CoordStore, texts: ReadonlyArray<readonly [project: string | null, text: string | undefined, teamKey?: string]>,
+    programme: string | null): Refused | null => {
     for (const [project, text, issueTeam] of texts) {
       if (text === undefined || text === '') continue;
-      // no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
-      // issue's own team key stands for the project's
-      const l = textFactOfTeam(project === null ? null : coord.linkingOf(project), issueTeam ?? null);
-      const v = publicTextVerdict(text, l.teamKey, l.mode, opts.privateTrackerKeys);
+      // With no project to read a linking mode from (round 5 A5): the mode is `unknown`, which design §6.1 treats as public; the
+      // issue's own team key stands for the project's; with a project, the issue's differing team is judged too (D-9886)
+      // Projects P2 (D-9814): judged by the team the programme's project keeps, the repository's own mode.
+      // D-9886: every team key that speaks for the issue is asked (the project's and the issue's own).
+      const v = textVerdictOf([text], textFactsOfTeam(project === null ? null : coord.linkingFor(project, programme), issueTeam ?? null), opts.privateTrackerKeys ?? []);
       if (!v.ok) return { refuse: v.word, detail: v.ids === undefined ? v.class : `${v.class}: ${v.ids.join(', ')}` };
     }
     return null;
@@ -410,7 +289,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (!(await refuseOtherLane(reply, lane, id, opts.otherLaneReads))) return reply;
     if (slug === LINEAR_SYNC_PROGRAMME) return refuseRun(reply, 'reserved-programme');
     // The Linear store is read here, outside the mutex; the work below reads each project's workspace from it.
-    const { ws, routes } = await workspaces(projectsIn(req.body, plan.planOf(slug), coord.programHome(slug)));
+    const { ws, routes } = await workspaces(projectsIn(req.body, plan.planOf(slug), coord.programHome(slug)), slug);
     // The re-read of a stored inbound row's issue is made here, outside the mutex: it waits on the rate service (review 2457 F4).
     const rechecks = work.candidates === undefined ? new Map<string, InboundRecheck>() : await recheckRows(work.candidates({ coord, plan, slug, caller: id, body: req.body, ws, routes }));
     try {
@@ -439,7 +318,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const projects = new Set<string>(named === null ? [] : plan.planOf(named).epics.map((e) => e.project));
     // every holder of the key (D-8808, final review I1): a key two workspaces share is triaged in the workspace of the issue's row
     for (const holder of teamHolders(team, plan.hierarchyProjectsOf())) projects.add(holder.project);
-    const { ws, routes } = await workspaces(projects);
+    const { ws, routes } = await workspaces(projects, null);
     const rechecks = work.candidates === undefined ? new Map<string, InboundRecheck>() : await recheckRows(work.candidates({ coord, plan, team, caller: id, body: req.body, ws, routes }));
     try {
       return await opts.serial(async () => {
@@ -527,7 +406,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
         texts.push([tp, t.title], [tp, t.body]);
       }
     }
-    const unfit = textRefusal(coord, texts);
+    const unfit = textRefusal(coord, texts, slug);
     if (unfit !== null) return unfit;
     const put = maskPut(parsed.put);
     const d = diffPlan(stored, put, { home, doneWhenCount: (coord.goalsFor(slug).doneWhen ?? []).length, workspaceOfProject: (p) => ws.get(p) ?? null });
@@ -536,7 +415,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (!ph.ok) return { refuse: ph.word, detail: ph.detail };
     const newRow = exists ? null : { home, title: put.title ?? programmeNameFromSlug(slug), byUuid: callerUuid };
     plan.applyPlanChanges(slug, ph.changes === undefined ? d.changes : { ...d.changes, phases: ph.changes }, caller, opts.now(), newRow);
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan met`
@@ -555,10 +434,10 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const cp = matches[0]!;
     if (cp.state === 'dropped') return { refuse: 'plan-bad-body', detail: `checkpoint ${checkpoint} was dropped` };
     const metUnfit = 'path' in evidence
-      ? textRefusal(coord, [[stored.epics.find((e) => e.checkpoints.some((c) => c.id === cp.id))!.project, evidence.path]]) : null;
+      ? textRefusal(coord, [[stored.epics.find((e) => e.checkpoints.some((c) => c.id === cp.id))!.project, evidence.path]], slug) : null;
     if (metUnfit !== null) return metUnfit;
     if (cp.state === 'open') plan.markCheckpointMet(cp.id, 'path' in evidence ? { path: mask(evidence.path) } : evidence, opts.now());
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan ticket-add`
@@ -580,19 +459,20 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${ticket.checkpoint} in epic ${epicKey}` };
     }
     const project = ticket.project ?? epic.project;
-    const addUnfit = textRefusal(coord, [[project, ticket.title], [project, ticket.body]]);
+    const addUnfit = textRefusal(coord, [[project, ticket.title], [project, ticket.body]], slug);
     if (addUnfit !== null) return addUnfit;
     if (workspaceClash(ws, project, epic.project)) return { refuse: 'ticket-workspace-mismatch', detail: `ticket ${ticket.key} is in another workspace than epic ${epicKey}` };
     plan.insertTicket({
       program: slug, epicKey, checkpointKey: ticket.checkpoint ?? null, key: ticket.key, kind: ticket.kind, title: mask(ticket.title),
       body: mask(ticket.body ?? ''), project, source: caller === owner || owner === null ? 'plan' : 'worker',
+      ...(typeof ticket.trackerKey === 'string' ? { trackerKey: ticket.trackerKey } : {}),
     }, opts.now());
     // Wave 6 review 3 F4, carried to wave 7 (D-8186): a worker's follow-up is told to the programme's coordinator, once.
     const told = followUpTicketMail({ slug, key: ticket.key, title: mask(ticket.title), epic: epicKey, caller, owner });
     if (told !== null) {
       plan.inTransaction(() => insertSystemMailTx(coord, { program: slug }, { fromId: 'operator', toId: told.to, runId: null, kind: 'status', subject: told.subject, body: told.body }));
     }
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan ticket-move`
@@ -614,10 +494,10 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const movesStarted = ticket.state === 'started' && ticket.source === 'fleet' && m.drop === undefined;
     if (ticket.state !== 'open' && !movesStarted) return { refuse: 'plan-bad-body', detail: `ticket ${m.ticket} is ${ticket.state}: only an open ticket moves or drops` };
     if (m.drop !== undefined) {
-      const dropUnfit = textRefusal(coord, [[ticket.project, m.drop.why]]);
+      const dropUnfit = textRefusal(coord, [[ticket.project, m.drop.why]], slug);
       if (dropUnfit !== null) return dropUnfit;
       plan.updateTicket(ticket.id, { state: 'dropped', droppedWhy: mask(m.drop.why) }, opts.now());
-      return { ok: true, plan: viewOf(plan, coord, slug) };
+      return { ok: true, plan: readPlanView(plan, coord, slug) };
     }
     const target = m.epic === undefined ? found.epic : epicOf(stored, m.epic);
     if (target === undefined) return { refuse: 'unknown-epic', detail: `no epic ${m.epic}` };
@@ -632,12 +512,12 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (m.project !== undefined) {
       patch.project = m.project;
       // a move to another project re-judges the stored text by the target project (every plan verb refuses before it stores)
-      const moveUnfit = textRefusal(coord, [[m.project, ticket.title], [m.project, ticket.body]]);
+      const moveUnfit = textRefusal(coord, [[m.project, ticket.title], [m.project, ticket.body]], slug);
       if (moveUnfit !== null) return moveUnfit;
     }
     if (workspaceClash(ws, project, target.project)) return { refuse: 'ticket-workspace-mismatch', detail: `ticket ${m.ticket} would be in another workspace than epic ${target.key}` };
     plan.updateTicket(ticket.id, patch, opts.now());
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan ticket-done` (programme work map WM1, D-8727; spec §4.1 D11): a ticket finished another way is recorded done with
@@ -677,8 +557,8 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       stored: storedEvidence, links: evidenceLinksOf(coord, plan, evidence, t.project, storedEvidence),
     });
     if (!v.ok) return { refuse: v.word, detail: v.detail };
-    plan.markTicketDone(t.id, evidence, opts.now());
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    plan.markTicketDone(t.id, evidence, caller, opts.now());
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan epic-drop`
@@ -694,14 +574,14 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const epic = stored.epics.find((e) => e.key === parsed.drop.epic);
     if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${parsed.drop.epic}` };
     if (epic.state !== 'dropped') {
-      const epicUnfit = textRefusal(coord, [[epic.project, parsed.drop.why]]);
+      const epicUnfit = textRefusal(coord, [[epic.project, parsed.drop.why]], slug);
       if (epicUnfit !== null) return epicUnfit;
       const changes = NO_PLAN_CHANGES();
       const held = dropEpicInto(changes, epic, mask(parsed.drop.why));
       if (held !== null) return { refuse: held.word, detail: held.detail };
       plan.applyPlanChanges(slug, changes, caller, opts.now(), null);
     }
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan phase-ref` (programme work map WM0, D17): add or remove one reference of a phase, or carry a ticket to a later one.
@@ -716,8 +596,8 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (plan.programmeEnded(slug)) return { refuse: 'plan-closed', detail: 'the programme has ended' };
     const v = phaseRefVerdict(parsed.move, stored, plan.phasesOf(slug));
     if (!v.ok) return { refuse: v.word, detail: v.detail };
-    if (v.write.kind !== 'none') plan.writePhaseRef(v.write, opts.now());
-    return { ok: true, plan: viewOf(plan, coord, slug) };
+    if (v.write.kind !== 'none') plan.writePhaseRef(v.write, caller, opts.now());
+    return { ok: true, plan: readPlanView(plan, coord, slug) };
   }));
 
   // `plan close`
@@ -737,7 +617,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     // a legacy row with no home has no project to judge by; its `why` is judged by the strictest reading of every project the
     // plan touches instead of being skipped
     const closeProjects = home === null ? [...new Set(plan.planOf(slug).epics.flatMap((e) => [e.project, ...e.tickets.map((t) => t.project)]))] : [home];
-    const closeUnfit = textRefusal(coord, closeProjects.map((p) => [p, parsed.close.why] as const));
+    const closeUnfit = textRefusal(coord, closeProjects.map((p) => [p, parsed.close.why] as const), slug);
     if (closeUnfit !== null) return closeUnfit;
     // Programme lifecycle W2 (spec §8, D-8987): the close no longer ends anything. It raises the end proposal, with the close's
     // own outcome, why and evidence, for the operator or the Overlord to confirm; nothing writes `planEnd` here.
@@ -745,14 +625,14 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       why: parsed.close.why === undefined ? 'the plan is complete' : mask(parsed.close.why), evidence: (parsed.close.evidence ?? []).map(mask),
       via: 'plan' }, opts.now());
     if (!proposed.ok) return { refuse: proposed.why as Refused['refuse'], detail: proposed.detail };
-    return { ok: true, plan: viewOf(plan, coord, slug), proposal: proposed.id };
+    return { ok: true, plan: readPlanView(plan, coord, slug), proposal: proposed.id };
   }));
 
   // ── The inbound path (D-8183, design §7.5) ──
 
   /** The row's text as it is judged and stored on a ticket: shape-redacted for Linear, as every plan text is. */
-  const rowTextUnfit = (coord: CoordStore, project: string, row: InboundRow): Refused | null =>
-    textRefusal(coord, [[project, row.title], [project, row.body ?? '']]);
+  const rowTextUnfit = (coord: CoordStore, project: string, row: InboundRow, programme: string | null): Refused | null =>
+    textRefusal(coord, [[project, row.title], [project, row.body ?? '']], programme);
   /** An issue in another workspace than the destination project's cannot be bound there (the sync would fail it). */
   const wsClash = (ws: ReadonlyMap<string, string | null>, project: string, workspaceId: string): boolean => {
     const w = ws.get(project) ?? null;
@@ -763,8 +643,9 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
   });
 
   /** Guard the existing workspace of a Linear binding before it follows a ticket into an epic. */
-  const destinationRefusal = (coord: CoordStore, project: string, epic: string, issue: string, workspaceId: string, routes: TeamRoutes | null): Refused | null => {
-    const link = coord.linkingOf(project);
+  const destinationRefusal = (coord: CoordStore, project: string, epic: string, issue: string, workspaceId: string, routes: TeamRoutes | null,
+    programme: string | null): Refused | null => {
+    const link = coord.linkingFor(project, programme);
     if (link.teamKey === null) return null;
     const route = measuredProjectTeam(routes, { teamKey: link.teamKey, workspaceId: link.teamWorkspace ?? null });
     if (route.kind === 'unmeasured') return { refuse: 'unreachable', detail: `the workspace of epic ${epic} could not be measured` };
@@ -784,9 +665,9 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${c.epic}` };
     const cp = c.checkpoint === undefined ? null : epic.checkpoints.find((x) => x.key === c.checkpoint && x.state !== 'dropped') ?? null;
     if (c.checkpoint !== undefined && cp === null) return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${c.checkpoint} in epic ${c.epic}` };
-    const unfit = rowTextUnfit(c.coord, epic.project, c.row);
+    const unfit = rowTextUnfit(c.coord, epic.project, c.row, c.slug);
     if (unfit !== null) return unfit;
-    const destination = destinationRefusal(c.coord, epic.project, c.epic, c.row.identifier, c.row.workspaceId, c.routes);
+    const destination = destinationRefusal(c.coord, epic.project, c.epic, c.row.identifier, c.row.workspaceId, c.routes, c.slug);
     if (destination !== null) return destination;
     const done = c.plan.takeInboundIntoEpic({ linearId: c.row.linearId, program: c.slug, epicId: epic.id, checkpointId: cp?.id ?? null, project: epic.project, now: opts.now(), mask });
     return done.ok ? { ok: true, state: 'taken' } : { refuse: done.refused, detail: `issue ${c.row.identifier} is no longer inbound` };
@@ -834,7 +715,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
         return { ok: true, state: 'handed' };
       }
       case 'upkeep': {
-        const unfit = rowTextUnfit(coord, owner.project, row);
+        const unfit = rowTextUnfit(coord, owner.project, row, null);   // a team's triage: the repository's own team (no programme)
         if (unfit !== null) return unfit;
         if (wsClash(ws, owner.project, row.workspaceId)) return { refuse: 'ticket-workspace-mismatch', detail: `issue ${row.identifier} is in another workspace than project ${owner.project}` };
         const done = plan.placeInboundInUpkeep({ linearId: row.linearId, project: owner.project, now, mask });
@@ -842,7 +723,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       }
       case 'close': {
         const reason = t.reason!;
-        const unfit = textRefusal(coord, [[owner.project, reason]]);
+        const unfit = textRefusal(coord, [[owner.project, reason]], null);
         if (unfit !== null) return unfit;
         plan.setInboundState(row.linearId, { state: 'closed', reason: mask(reason) });
         return { ok: true, state: 'closed' };
@@ -928,7 +809,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const parked = handed === null ? plan.upkeepTicketByIdentifier(lookupIn, t.issue) : null;
     const upkeep = parked !== null && parked.state === 'open' ? parked : null;
     if (handed === null && upkeep === null) return { refuse: 'issue-not-inbound', detail: `${t.issue} was not handed to ${slug} and is not an Upkeep ticket` };
-    const ok = (): { ok: true; plan: PlanView } => ({ ok: true, plan: viewOf(plan, coord, slug) });
+    const ok = (): { ok: true; plan: PlanView } => ({ ok: true, plan: readPlanView(plan, coord, slug) });
     if ('epic' in t) {
       if (plan.programmeEnded(slug)) return { refuse: 'plan-closed', detail: 'the programme has ended' };
       if (handed !== null) {
@@ -939,11 +820,11 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       if (epic === undefined) return { refuse: 'unknown-epic', detail: `no epic ${t.epic}` };
       const cp = t.checkpoint === undefined ? null : epic.checkpoints.find((x) => x.key === t.checkpoint && x.state !== 'dropped') ?? null;
       if (t.checkpoint !== undefined && cp === null) return { refuse: 'unknown-checkpoint', detail: `no checkpoint ${t.checkpoint} in epic ${t.epic}` };
-      const unfit = textRefusal(coord, [[epic.project, upkeep!.title], [epic.project, upkeep!.body]]);
+      const unfit = textRefusal(coord, [[epic.project, upkeep!.title], [epic.project, upkeep!.body]], slug);
       if (unfit !== null) return unfit;
       const bound = plan.bindingsOf(`${UPKEEP_DUE_PREFIX}${upkeep!.project}`).find((b) => b.localKind === 'ticket' && b.localId === upkeep!.id);
       if (bound !== undefined) {
-        const destination = destinationRefusal(coord, epic.project, t.epic, t.issue, bound.workspaceId, routes);
+        const destination = destinationRefusal(coord, epic.project, t.epic, t.issue, bound.workspaceId, routes, slug);
         if (destination !== null) return destination;
       }
       plan.takeUpkeepTicket({ ticketId: upkeep!.id, program: slug, epicId: epic.id, checkpointId: cp?.id ?? null, now });
@@ -953,7 +834,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       // a handed issue's project is its team's owning project in the issue's own workspace (D-8808, final review I1)
       const project = upkeep?.project ?? (teamOwner?.kind === 'owner' ? teamOwner.project : null);
       // a handed row's team that no project claims is judged as unknown, public (round 5 A5, review 2834 F1): never the programme home's mode
-      const unfit = textRefusal(coord, [[project, t.close.why, handed?.teamKey]]);
+      const unfit = textRefusal(coord, [[project, t.close.why, handed?.teamKey]], slug);
       if (unfit !== null) return unfit;
       if (handed !== null) plan.setInboundState(handed.linearId, { state: 'closed', reason: mask(t.close.why) });
       else plan.updateTicket(upkeep!.id, { state: 'dropped', droppedWhy: mask(t.close.why) }, now);
@@ -996,8 +877,21 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (slug === null) return refuseRoute(reply, 'bad-request', { detail: 'slug' });
     const { coord, plan } = opts;
     if (coord === undefined || plan === undefined) return refuseRoute(reply, 'unavailable');
-    const view = viewOf(plan, coord, slug);
-    return reply.code(200).send({ ok: true, plan: view, work: workOf(plan, coord, slug, view) });
+    // Programme console C7: the programme's project and its tracker link, what a ticket's name opens; this read alone serves it.
+    const tracker = coord.programmeTracker(slug);
+    const view: PlanView = { ...readPlanView(plan, coord, slug), ...(tracker === null ? {} : { tracker }) };
+    // `workMapFactsOf` gathers the facts and answers a failed read's word; `workMapOf` decides the map. The clock, the verdicts
+    // read and the decider sit inside this try as they sat inside the old closure's, so a throw anywhere answers `read-failed`
+    // with the same warning line, and the plan is served either way (U0's review F1).
+    let work: WorkAnswer;
+    try {
+      const facts = workMapFactsOf(plan, coord, slug, view, opts.now(), verdictsReadOf(opts.runVerdicts?.all()), (line) => console.warn(line));
+      work = facts.ok ? workMapOf(facts.input) : { unreadable: facts.unreadable };
+    } catch (e) {
+      console.warn(workMapThrewLine(slug, e));
+      work = { unreadable: WORK_READ_FAILED };
+    }
+    return reply.code(200).send({ ok: true, plan: view, work });
   });
 
 }

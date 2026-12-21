@@ -53,8 +53,18 @@ describe('testboxBuildCopy: one sub, mapped onto the copy port (spec §2.2)', ()
     expect(await copy(refusedWith(c))).toBe('no-admin-lane');
   });
 
+  // Overlord wave 197 (capture-new-builds-stall): the box refusing the lane's own login is a lasting refusal, never a failed copy
+  // ccrc tries again within the hour. Each code keeps its own word (fix round 1 F4: an adapter may not narrow a distinction it
+  // received), so the console and the capture lane's item name the remedy that code needs.
+  it.each([
+    ['auth-refused', 'admin-login-refused'], ['host-key-changed', 'admin-host-key-changed'], ['host-key-unknown', 'admin-host-key-unknown'],
+  ])('refused %s: %s', async (c, word) => {
+    expect(await copy(refusedWith(c))).toBe(word);
+  });
+
   it('every other code the verb can answer is copy-failed', async () => {
-    const mapped = new Set(['build-not-on-fleet', 'build-not-regular', 'build-too-large', 'not-connected', 'no-access-key']);
+    const mapped = new Set(['build-not-on-fleet', 'build-not-regular', 'build-too-large', 'not-connected', 'no-access-key',
+      'auth-refused', 'host-key-changed', 'host-key-unknown']);
     for (const c of TESTBOX_ADMIN_CODES.filter((x) => !mapped.has(x))) expect(await copy(refusedWith(c)), c).toBe('copy-failed');
   });
 

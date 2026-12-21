@@ -24,6 +24,8 @@ import { matchRoute, SETTINGS_SECTIONS, type SettingsSectionId } from '../../lib
 import { AppearanceSection } from './AppearanceSection';
 import { AutomationSection } from './AutomationSection';
 import { DebugSection } from './DebugSection';
+import { EditAsJsonSection } from './EditAsJsonSection';
+import { ProjectsSection } from './ProjectsSection';
 import { IntegrationsSection } from './IntegrationsSection';
 import { NotificationsSection } from './NotificationsSection';
 import { OverlordSection } from './OverlordSection';
@@ -60,10 +62,13 @@ function SectionBody({ id, view }: { id: SettingsSectionId; view: SettingsPageVi
       return <SecuritySection poll={view.updates} auth={view.auth} passkeys={view.passkeys} refreshAuth={view.refreshAuth} />;
     case 'integrations': return <IntegrationsSection linear={view.linear} />;
     case 'overlord': return <OverlordSection />;
+    case 'projects': return <ProjectsSection />;
+    case 'edit-as-json': return <EditAsJsonSection />;
     case 'debug': return <DebugSection view={view} />;
   }
 }
 
+// @promise SFOC-1
 export function SettingsScreen(): ReactNode {
   const { path } = useLocation();
   const at = settingsAt(path, useOverlordShown());
@@ -83,12 +88,22 @@ export function SettingsScreen(): ReactNode {
   // A layout effect: focus moves in the commit that drew the page, before the pane reset's paint (app.tsx, D-161).
   const sectionId = section?.id ?? null;
   useLayoutEffect(() => {
-    if (sectionId !== null) {
-      heading.current?.focus({ preventScroll: true });
-    } else if (from.current !== null) {
-      indexRowOf(from.current)?.focus({ preventScroll: true });
-    }
+    const target = sectionId !== null ? heading.current : from.current === null ? null : indexRowOf(from.current);
     from.current = sectionId;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    // The parent resets the desktop pane later in this commit. Reveal once on the next
+    // frame, after the reset, without following subsequent status changes or scrolling.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== target) return;
+      const label = target.querySelector('.settings-index-name');
+      const pane = target.closest('.shell-detail');
+      const height = Math.min(window.innerHeight, pane?.clientHeight || window.innerHeight);
+      const available = height - (parseFloat(getComputedStyle(target).scrollMarginBottom) || 0);
+      const anchor = label && target.getBoundingClientRect().height > available ? label : target;
+      anchor.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [sectionId]);
 
   // The first child of the scaffold on every route, so React keeps one banner node across the index and the sections.

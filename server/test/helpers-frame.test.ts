@@ -277,6 +277,13 @@ describe('the reads\' two small parsers (cases added after the first mutation ro
       .toEqual({ agentType: 'Explore', description: 'd', model: 'm', effort: 'high', finished: false });
   });
 
+  it('parseHelperMeta: a meta with NO effort key inherits the session\'s effort (D-9781); a key that is there never does', () => {
+    expect(parseHelperMeta(JSON.stringify({ agentType: 'Explore', description: 'd', model: 'm' })))
+      .toEqual({ agentType: 'Explore', description: 'd', model: 'm', effort: null, effortInherited: true, finished: false });
+    expect(parseHelperMeta(JSON.stringify({ agentType: 'Explore', effort: null }))).not.toHaveProperty('effortInherited');
+    expect(parseHelperMeta(JSON.stringify({ agentType: 'Explore', effort: '' }))).not.toHaveProperty('effortInherited');
+  });
+
   it('lastLineTime: the NEWEST line with a readable timestamp; an unreadable timestamp after it is skipped, not returned', () => {
     const text = [
       JSON.stringify({ type: 'user', timestamp: '2026-11-20T10:00:00.000Z' }),

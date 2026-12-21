@@ -154,7 +154,7 @@ describe('the mail table carries the two peer-lane codes (landed with wave 0)', 
 });
 
 describe('L0 stays import-free: the PWA bundles this file', () => {
-  it('shared/api.ts has exactly twenty-eight import lines: twenty-two types, and six values from import-free L0 siblings (D-3021)', () => {
+  it('shared/api.ts has exactly twenty-nine import lines: twenty-three types, and six values from import-free L0 siblings (D-3021)', () => {
     // Account-pool membership, release rollout, the box-token console card and
     // the node role each added an L0 sibling shape, and the session's workflow
     // rows (D-5560) a sixth, and the lane state's wire words (D-6058 (3)) a seventh, and the fleet health's disk block (D-6615) an eighth, and the landing checks mail token (a type-only import, `typeof import(...)` being forbidden) a tenth: no duplicate wire types.
@@ -228,9 +228,16 @@ describe('L0 stays import-free: the PWA bundles this file', () => {
       "import type { BackupHealth } from './backup.js';",
       "import type { TestboxAct, TestboxActOutcome, TestboxAdminCode, TestboxAdminStatus, TestboxSettingChange } from './testbox-admin.js';",
       "import type { TeamCandidateWire, TeamLinkWire } from './linking.js';",
+      // The run's worker facts (programme console C5) a twenty-third type line: `RunSummary` and `RunRecordAnswer` extend field
+      // sets held in `runWorker.ts` because this file is growth-capped (`RunWorkerTurn` moved there with them). Type-only, so
+      // erased at compile; runWorker.ts's one import is the `StallArm` type from stall-watch.ts, also erased (pinned below).
+      "import type { RunRecordMailFacts, RunStallEscalationField, RunWorkerTurn } from './runWorker.js';",
     ]);
     const retry = readFileSync(apiPath.replace(/api\.ts$/, 'provider-retry-wire.ts'), 'utf8');
     expect(retry.split('\n').filter((l) => /^\s*(import|export .* from)\b/.test(l)), 'provider-retry-wire.ts imports nothing').toEqual([]);
+    const runWorker = readFileSync(apiPath.replace(/api\.ts$/, 'runWorker.ts'), 'utf8');
+    expect(runWorker.split('\n').filter((l) => /^\s*(import|export .* from)\b/.test(l)), 'runWorker.ts imports one type, nothing at run time')
+      .toEqual(["import type { StallArm } from './stall-watch.js';"]);
     const generation = readFileSync(apiPath.replace(/api\.ts$/, 'sessionGeneration.ts'), 'utf8');
     expect(generation.split('\n').filter((l) => /^\s*(import|export .* from)\b/.test(l)), 'sessionGeneration.ts imports nothing').toEqual([]);
   });

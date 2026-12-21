@@ -25,11 +25,11 @@ import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
 import { isInbound } from './driftPolicy.js';
 import {
   answeredMail, closeCommentBody, closeRefusedCommentBody, closeRefusedMail, closeTextRefusedMail, closeCommentSeedOf, closeIdOf, givenUpReason, inboundActVerdict, inboundHeld, inboundNoteMail, inboundRecheckDue, inboundRecheckStops, inboundRecheckOf, inboundRetireVerdict,
-  keyWaitMail, noCancelMail, ownerItemInput, sharedKeyItemInput, SHARED_KEY_SETTLED_NOTE, type InboundHold, type InboundRecheck, type RetireWhy,
+  keyWaitMail, noCancelMail, ownerItemInput, settledLeftIds, sharedKeyItemInput, SHARED_KEY_SETTLED_NOTE, type InboundHold, type InboundRecheck, type RetireWhy,
 } from './inboundPolicy.js';
 import { LINEAR_VIA_FLEET_MAX_ITEMS } from './journal.js';
 import { statusOfType } from './ops.js';
-import { textFactOfTeam, textRefusalOf, uuidOf } from './planSyncPolicy.js';
+import { textFactsOfTeam, textRefusalOf, uuidOf } from './planSyncPolicy.js';
 import { PLAN_SYNC_BACKOFF_MS, slotsOf, type SlotInfo } from './planSync.js';
 import type { DriftPassDeps } from './driftPass.js';
 import type { LinearStoreRead } from './store.js';
@@ -72,9 +72,12 @@ export class InboundLane {
    *  row was retired returns to `waiting`. `bound` is read once; `viaFleet` is asked in chunks of at most
    *  `LINEAR_VIA_FLEET_MAX_ITEMS` identifiers (a larger ask answers empty). */
   detect(workspaceId: string, nodes: readonly Node[], managed: ReadonlySet<string>, now: number): void {
-    // D-9537: a finished issue a migration's close left open is ccrc's mapped work, never inbound.
-    const bound = new Set([...ccrcIssueIds(this.deps.plan.bindingsInWorkspace(workspaceId)), ...this.deps.plan.finishedLeftIdsOf(workspaceId)]);
     const facts = nodes.flatMap((n) => { const f = factsOf(n); return f === null ? [] : [f]; });
+    // D-9537: a finished issue a migration's close left open is ccrc's mapped work, never inbound, until a read finds it closed
+    const left = new Set(this.deps.plan.finishedLeftIdsOf(workspaceId));
+    const settled = settledLeftIds(facts, left);
+    if (settled.length > 0) this.deps.plan.settleFinishedLeft(workspaceId, settled, now);   // read closed now, so not inbound in this pass either
+    const bound = new Set([...ccrcIssueIds(this.deps.plan.bindingsInWorkspace(workspaceId)), ...left]);
     const unbound = facts.filter((f) => !bound.has(f.linearId));
     const viaFleet = new Set<string>();
     const identifiers = [...new Set(unbound.map((f) => f.identifier))];
@@ -338,8 +341,8 @@ export class InboundLane {
    *  that refused it, or null. */
   private textRefusal(row: InboundRow, project: string | null): string | null {
     const { coord, planSync } = this.deps;
-    const fact = textFactOfTeam(project === null ? null : coord.linkingOf(project), row.teamKey);
-    return textRefusalOf([row.reason ?? ''], [fact], planSync.privateKeys());
+    const facts = textFactsOfTeam(project === null ? null : coord.linkingOf(project), row.teamKey);   // D-9886: every team key that speaks
+    return textRefusalOf([row.reason ?? ''], facts, planSync.privateKeys());
   }
 
   /** A refused close write, as `inboundActVerdict` rules. A retry word holds the workspace on the plan sync's failure-hold

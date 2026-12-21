@@ -12,7 +12,8 @@
 // build copied; the runner; the write guard; and last, at queueing, a capture id already used. The standing refusals are
 // judged again when a waiting capture starts (a link may have moved while it waited). A capture that waited too long to
 // answer before the fleet agent stops waiting, by the timing contract the runner itself was built from
-// (`capture.ts#captureStartsLate`), is ended with no verdict and a word, never run (F8). While the box admits no work (a
+// (`capture.ts#captureStartsLate`, or `deliveryStartsLate`, `framesStartsLate` or `ownListsStartsLate` for the recipe's own worst
+// case: the decision is per recipe), is ended with no verdict and a word, never run (F8). While the box admits no work (a
 // tool sync's takeover, or a drain: gate G2) no capture starts: every waiting one is ended with no verdict and a word,
 // so none is started only to be cut off, and none holds a drain open.
 //
@@ -21,7 +22,7 @@
 import path from 'node:path';
 import { CAPTURE_REFUSAL_SENTENCE, captureRecipeOf, type CaptureAnswer, type CaptureRecipe, type CaptureRefusal, type CaptureStateWord, type CaptureSubmit } from '../../../shared/claudeBuildCapture.js';
 import {
-  CAPTURE_CLOSED_DETAIL, CAPTURE_LATE_DETAIL, CAPTURE_TIMINGS, captureBuildsDir, capturedBuildUsable, captureStartsLate, captureWrites, capturePaths,
+  CAPTURE_CLOSED_DETAIL, CAPTURE_LATE_DETAIL, CAPTURE_TIMINGS, captureBuildsDir, capturedBuildUsable, captureStartsLate, captureWrites, capturePaths, ownListsStartsLate,
   type BuildFileFacts, type CaptureTimings,
 } from './capture.js';
 import { deliveryStartsLate } from './captureDelivery.js';
@@ -31,12 +32,16 @@ import type { CaptureRun } from './captureRunner.js';
 import { writeRefusal, type ProbeRole } from './probes.js';
 import { admit, cancel, EMPTY_QUEUE, enqueue, finish, positions, type QueueState } from './queue.js';
 
-/** The runner as the desk sees it. `recipe` and `part` are the submission's (absent: build trust, as every caller before
- *  the delivery recipe calls it). `delivers`: whether it runs the delivery recipe (absent: it does not). */
+/** The runner as the desk sees it. `recipe`, `part` and `role` are the submission's (absent: build trust, as every caller before
+ *  the delivery recipe calls it; `role` is the own-lists recipe's, and its only argument beside the build). `delivers`: whether
+ *  it runs the delivery recipe (absent: it does not). */
 export interface CaptureRunnerLike {
-  run(captureId: string, build: string, recipe?: CaptureRecipe, part?: number): Promise<CaptureRun>;
+  run(captureId: string, build: string, recipe?: CaptureRecipe, part?: number, role?: string): Promise<CaptureRun>;
   readonly delivers?: boolean;
   readonly frames?: boolean;
+  /** Whether it runs the own-lists recipe (own lists W1b; absent: it does not). `CaptureRunner` sets it when its own-lists reads
+   *  are wired (own lists W1c). */
+  readonly ownLists?: boolean;
 }
 
 /** Where a capture's frames go. */
@@ -97,11 +102,11 @@ export class CaptureDesk {
     return captureWrites(paths).map((p) => writeRefusal(this.d.realPath(p), fleet)).some((r) => r !== null) ? 'path-refused' : null;
   }
 
-  private answer(f: CaptureSubmit, sink: CaptureSink, state: CaptureStateWord, rest: Partial<Pick<CaptureAnswer, 'refusal' | 'detail' | 'position' | 'result' | 'delivery' | 'frames'>> = {}): void {
-    // A delivery capture's every frame carries `delivery` (null until its result), a frames capture's `frames`; a
-    // build-trust frame carries neither.
+  private answer(f: CaptureSubmit, sink: CaptureSink, state: CaptureStateWord, rest: Partial<Pick<CaptureAnswer, 'refusal' | 'detail' | 'position' | 'result' | 'delivery' | 'frames' | 'ownLists'>> = {}): void {
+    // A delivery capture's every frame carries `delivery` (null until its result), a frames capture's `frames`, an
+    // own-lists capture's `ownLists`; a build-trust frame carries none.
     const r = captureRecipeOf(f);
-    const own = r === 'delivery' ? { delivery: null } : r === 'frames' ? { frames: null } : {};
+    const own = r === 'delivery' ? { delivery: null } : r === 'frames' ? { frames: null } : r === 'own-lists' ? { ownLists: null } : {};
     sink.send({ t: 'capture.state', captureId: f.captureId, build: f.build, state, refusal: null, detail: null, position: null, result: null, ...own, ...rest });
   }
 
@@ -109,7 +114,8 @@ export class CaptureDesk {
   private late(f: CaptureSubmit, waited: number): boolean {
     const t = this.d.timings ?? CAPTURE_TIMINGS;
     const r = captureRecipeOf(f);
-    return r === 'delivery' ? deliveryStartsLate(waited, t) : r === 'frames' ? framesStartsLate(waited, t, f.part ?? 0) : captureStartsLate(waited, t);
+    return r === 'delivery' ? deliveryStartsLate(waited, t) : r === 'frames' ? framesStartsLate(waited, t, f.part ?? 0)
+      : r === 'own-lists' ? ownListsStartsLate(waited, t) : captureStartsLate(waited, t);
   }
 
   private refuse(f: CaptureSubmit, sink: CaptureSink, refusal: CaptureRefusal): void {
@@ -124,6 +130,11 @@ export class CaptureDesk {
    *  process, the tree that would run the recipe, never by the fleet agent that forwards the job). False, the service
    *  refuses the submission at the frame, which the server's lane records as not run. */
   frames(complete: boolean = FRAMES_RECIPE_COMPLETE): boolean { return complete && this.d.runner?.frames === true; }
+
+  /** Whether this desk runs the own-lists recipe: its runner says it does (own lists W1b; `CaptureRunner#ownLists`, W1c). False
+   *  for a desk whose runner does not (or has none): the service refuses the submission at the frame, which the fleet agent
+   *  answers `not-taken`. */
+  ownLists(): boolean { return this.d.runner?.ownLists === true; }
 
   submit(f: CaptureSubmit, sink: CaptureSink): void {
     const standing = this.standing(f);
@@ -162,7 +173,8 @@ export class CaptureDesk {
     const runner = this.d.runner;
     if (standing === null && runner !== null && this.late(h.f, this.now() - h.at)) {
       // Its verdict would come after the fleet agent stopped waiting: ended with no verdict and the word, never run
-      // (review 3226 F8). The decision is `capture.ts#captureStartsLate`'s.
+      // (review 3226 F8). The decision is per recipe, `late()`'s: build trust's `capture.ts#captureStartsLate`, and each other
+      // recipe's own (`deliveryStartsLate`, `framesStartsLate`, `ownListsStartsLate`).
       this.answer(h.f, h.sink, 'ended', { detail: CAPTURE_LATE_DETAIL });
     } else if (standing === null && runner !== null) {
       this.answer(h.f, h.sink, 'running');
@@ -172,6 +184,12 @@ export class CaptureDesk {
         try { run = await runner.run(captureId, h.f.build, 'frames', h.f.part); } catch { run = { result: null, frames: null, detail: RUNNER_FAILED }; }
         const fr = run.frames ?? null;
         this.answer(h.f, h.sink, 'ended', fr !== null ? { frames: fr } : { detail: run.detail ?? RUNNER_FAILED });
+      } else if (captureRecipeOf(h.f) === 'own-lists') {
+        // The own-lists recipe (own lists W1c): the submission's role is the runner's only argument beside the build, and its
+        // result rides `ownLists`, never `result`.
+        try { run = await runner.run(captureId, h.f.build, 'own-lists', undefined, h.f.role); } catch { run = { result: null, ownLists: null, detail: RUNNER_FAILED }; }
+        const ol = run.ownLists ?? null;
+        this.answer(h.f, h.sink, 'ended', ol !== null ? { ownLists: ol } : { detail: run.detail ?? RUNNER_FAILED });
       } else if (captureRecipeOf(h.f) === 'delivery') {
         // The delivery recipe (Desktop polish wave 178): its result rides `delivery`, never `result`.
         try { run = await runner.run(captureId, h.f.build, 'delivery', h.f.part); } catch { run = { result: null, delivery: null, detail: RUNNER_FAILED }; }

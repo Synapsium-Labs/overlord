@@ -136,9 +136,14 @@ describe('the six doors and the table agree (a door this file does not drive wou
     // and on the role's path in `continuity-timers-route.test.ts`. The five reader doors (W2r PR 1, C94: `docs`, `item`,
     // `programme-story`, `landing`, `feed`) are driven through the real gate in `overlord-reader-doors.test.ts`, and the name
     // pool's two (`name-pool-read`, `name-pool`; delegated rulings PR 13) in `overlord-name-pool-doors.test.ts`, and the research
-    // ask door (`research`, W2r PR 3) in `overlord-research-route.test.ts`.
+    // ask door (`research`, W2r PR 3) in `overlord-research-route.test.ts`. The four request doors (W2 request record PR B:
+    // `open-request`, `drop-request`, `close-request`, `escalate-request`) are the exception: their handlers are driven behind a
+    // gate double in `overlord-request-open.test.ts` and `overlord-request-moves.test.ts`, and the real gate's step 2
+    // `capability-missing` for their rows is pinned at the runner's level, in `overlord-op-key-no-header.test.ts` and
+    // `overlord-act-ceiling.test.ts`.
     expect(rows.sort()).toEqual([...DOORS.map((d) => d.key), 'card-record', 'link-team', 'inbox', 'messages', 'acknowledge', 'history', 'sequence', 'board',
-      'timer-set', 'timer-list', 'timer-cancel', 'docs', 'item', 'programme-story', 'landing', 'feed', 'name-pool-read', 'name-pool', 'research'].sort());
+      'timer-set', 'timer-list', 'timer-cancel', 'docs', 'item', 'programme-story', 'landing', 'feed', 'name-pool-read', 'name-pool', 'research',
+      'open-request', 'drop-request', 'close-request', 'escalate-request'].sort());
   });
 });
 

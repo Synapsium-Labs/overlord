@@ -1256,12 +1256,15 @@ export function createQuestions(deps: QuestionsDeps, rules?: QuestionRules): Que
    * Fix round 1, item 2 (Important): `parentOfSession` and everything `hold`
    * does (`openRunsForSession`, the WRITE `insertAsk`, `queueSystemMail`'s own
    * `tx()`/`BEGIN IMMEDIATE`, plus `hold`'s own throw on a key-derivation
-   * drift) reach `node:sqlite` directly, unguarded — and `tick()` is fired as
+   * drift) reach `node:sqlite` directly, unguarded — and `tick()` was fired as
    * `void this.tick()` with no `unhandledRejection` handler anywhere in this
-   * tree, so an unguarded throw here would kill the whole process. ANY FAILURE
+   * tree, so an unguarded throw here would have killed the whole process. ANY FAILURE
    * ANSWERS `none`, so the caller falls back to `raise()`: the lane degrades to
    * today's ordinary immediate push rather than losing the question or the
-   * process.
+   * process. Since fleet-tick-catch-1 the watcher's `start()` dispatches each
+   * tick through `dispatchTick`, which catches, so such a throw would end the
+   * tick, not the process; the `none` answer stays, so it does not end the
+   * tick either.
    */
   const raise = async (
     r: SessionRecord, dialog: Dialog, hs: HookState | null, actions: PushPayload['actions'] | null, recs: readonly SessionRecord[],
@@ -1533,8 +1536,10 @@ export function createQuestions(deps: QuestionsDeps, rules?: QuestionRules): Que
       questionHolds.delete(held[0]);
       // Guarded: a synchronous `node:sqlite` UPDATE sitting directly on
       // the 2 s poll, and `detectDialogs` is AWAITED by `tick()`, which
-      // has no `catch` of its own (`void this.tick()` in the timer) —
-      // an unguarded throw here would kill the whole process. Never
+      // has no `catch` of its own (`void this.tick()` in the timer, until
+      // fleet-tick-catch-1's `dispatchTick`, which catches) — an unguarded
+      // throw here would have killed the whole process, and now ends the
+      // tick, which is why the guard stays. Never
       // pushes: a cleared dialog is a question that no longer exists,
       // so there is nothing to notify the operator about.
       try {

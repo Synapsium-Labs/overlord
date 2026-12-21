@@ -115,6 +115,13 @@
   .ref-frame > .shell-detail {
     grid-row: 3;
   }
+  /* Waiting on you is a wide screen beside Runs (the browser test's `PAGES` kind), so it takes the skin's wide column, not
+     the ledgers' 72rem: above 1440 the two then centre at one width and their text starts on one line. Instrument keeps
+     `--wl-measure`, its `--page-max-wide` being `none`. The hook is the `.wl` that holds a `.wl-head` (the unscoped list
+     alone; a programme's held list and every other ledger root keep the measure). */
+  .ref-frame .wl:has(> .wl-head) {
+    --wl-measure: var(--page-max-wide);
+  }
 }
 @media (min-width: 1600px) {
   .app-shell.ref-frame {
@@ -152,29 +159,14 @@
    - below 1000px (6px tab padding, 12px gap) from 943px with five tabs, and from 918px with the Overlord's and the
      Fleet's seven, so it is compact below 960;
    - from 1000px (full padding and gap) from 1011px with five tabs and 1010px with seven, so it is compact to 1023;
-   - from 1200px (whole words, Flows a tab) from 1253px with the Overlord's eight tabs; six tabs leave 124px free at
-     1200, so only a bar holding eight tabs is compact, to 1279.
+   - from 1200px the line had room for every bar it drew; the band that made an eight-tab bar compact to 1279 retired
+     with programme console C6, whose bar is two tabs and the Machinery menu at most.
    Everywhere else the line has room and the full lockup stays. */
 @media (max-width: 959px), (min-width: 1000px) and (max-width: 1023px) {
   .ref-bar-mark {
     padding-inline-start: calc(var(--lockup-t) * 1.6);
   }
   .ref-bar-mark > [data-wordmark] {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-@media (min-width: 1200px) and (max-width: 1279px) {
-  .ref-bar:has(> .ref-tabs > :nth-child(8)) > .ref-bar-mark {
-    padding-inline-start: calc(var(--lockup-t) * 1.6);
-  }
-  .ref-bar:has(> .ref-tabs > :nth-child(8)) > .ref-bar-mark > [data-wordmark] {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -213,8 +205,10 @@
     padding-right: 6px;
   }
 }
-/* The 2px the underline takes at the foot is given back at the head, so the current tab's word does not move. */
-.ref-tab[aria-current='page'] {
+/* The 2px the underline takes at the foot is given back at the head, so the current tab's word does not move. The Machinery
+   menu's button is drawn so while the page is one of its rows (`data-here`, programme console C6): it is no page itself. */
+.ref-tab[aria-current='page'],
+.ref-tab[data-here] {
   padding-top: 2px;
   border-bottom: 2px solid var(--accent);
 }
@@ -235,9 +229,9 @@
   min-width: var(--tap-min);
   padding: 0 var(--sp-2);
 }
-/* The bell is the fleet head's own control, 28 square there; in the bar it is a finger's square like its neighbours
+/* The bell (the Waiting on you counter since programme console C2) is a finger's square in the bar like its neighbours
    (W2 Task S4b review: Door is one tap tall already, the icon doors and the bell were narrower). */
-.ref-bar-doors > .bell {
+.ref-bar-doors > .waiting-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;

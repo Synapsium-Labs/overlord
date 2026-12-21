@@ -26,7 +26,9 @@ import { localIO } from '../src/io.js';
 import { degradedReadIO } from './ioDoubles.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
+
+const findTemplate = (id: string, version?: number) => findIn(templateCatalogueOf([]), id, version);
 import { WORKER_KICKOFF_PREFIX } from '../src/coord/dispatch.js';
 import { FLOW_BRIEF_FAILED } from '../src/flows/briefShadow.js';
 
@@ -279,6 +281,33 @@ describe('the flow brief shadow on a dispatch', () => {
     expect(h.details().find((d) => d?.startsWith('flow-brief:'))).toMatch(new RegExp(`^flow-brief:composed ${pinned.flowId}@1 `));
     expect(briefBodies(plain.coord)).toEqual([`${WORKER_KICKOFF_PREFIX}go`]);
     expect(briefBodies(h.coord)).toEqual(briefBodies(plain.coord));
+  });
+
+  // Kit wave 17 Task 1: the harness opens the run (minting and pinning the row) before it returns, so versions 2 and 3
+  // published after that move nothing: a real dispatch still names the first pin.
+  it('a real dispatch names the first pin after newer versions of the flow publish', async () => {
+    const pinned = { flowId: 0 };
+    const h = await harness({ installed: true, beforeOpen: pinCcrc(pinned) });
+    const doc = structuredClone(findTemplate('ccrc')!.doc);
+    expect(h.coord.publishFlow(pinned.flowId, doc, 3)).toEqual({ ok: true, version: 2 });
+    expect(h.coord.publishFlow(pinned.flowId, doc, 4)).toEqual({ ok: true, version: 3 });
+    expect(await h.dispatch()).toMatchObject({ ok: true, briefQueued: true });
+    expect(h.details().find((d) => d?.startsWith('flow-brief:'))).toMatch(new RegExp(`^flow-brief:composed ${pinned.flowId}@1 `));
+  });
+
+  // Kit wave 17 Task 4 (Review Focus 4): after the operator moves the pin 1 -> 3, a real dispatch composes against the
+  // CURRENT pin, so the shadow's word names version 3.
+  it('a real dispatch after a move names the moved-to version', async () => {
+    const pinned = { flowId: 0 };
+    const h = await harness({ installed: true, beforeOpen: pinCcrc(pinned) });
+    const doc = structuredClone(findTemplate('ccrc')!.doc);
+    expect(h.coord.publishFlow(pinned.flowId, doc, 3)).toEqual({ ok: true, version: 2 });
+    expect(h.coord.publishFlow(pinned.flowId, doc, 4)).toEqual({ ok: true, version: 3 });
+    const slug = (h.coord.db.prepare('SELECT slug FROM programs WHERE flowId = ?').get(pinned.flowId) as { slug: string }).slug;
+    expect(h.coord.recordFlowMove({ program: slug, flowId: pinned.flowId, fromVersion: 1, toVersion: 3, fromBlock: null, toBlock: null,
+      picked: false, byId: 'operator', at: 5 }, null)).toMatchObject({ kind: 'written' });
+    expect(await h.dispatch()).toMatchObject({ ok: true, briefQueued: true });
+    expect(h.details().find((d) => d?.startsWith('flow-brief:'))).toMatch(new RegExp(`^flow-brief:composed ${pinned.flowId}@3 `));
   });
 
   // Flows wave 3a, carried from wave 2's review: the decider's call sits inside the shadow's try, so a decider that throws

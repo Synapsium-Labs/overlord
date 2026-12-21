@@ -26,8 +26,10 @@ const SHARED_FNS: Readonly<Record<string, { readonly home: string; readonly call
   relayFactsOf: { home: 'server/src/coord/overlaps.ts', callers: ['server/src/coord/relay.ts'] },
   readExpectedPath: { home: 'server/src/coord/overlordRequests.ts', callers: ['server/src/coord/relayBody.ts'] },
 };
-/** Each later caller's file. Empty at this tip: nothing is reachable at merge. */
-export const RELAY_CALLERS: readonly string[] = [];
+/** Each later caller's file. The request record's open door (W2 request record PR B): its deciders read the body through the
+ *  relay body's field readers and each expected path through them, rather than keeping a second copy; behind `overlord-route-v1`,
+ *  so nothing is reachable at merge. */
+export const RELAY_CALLERS: readonly string[] = ['server/src/coord/overlordRequestDoors.ts'];
 
 /** A relative specifier of `file`, resolved to a repository path with its `.ts` extension. */
 const resolve = (file: string, spec: string): string | null =>

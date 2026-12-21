@@ -121,6 +121,34 @@ describe('the gate: a current cap file without overlord-route-v1 refuses locally
   });
 });
 
+// The Overlord's four request doors (request record PR B): the same splice and the same gate, on `/api/overlord/requests…`.
+describe('ccrc-api request open|drop|close|escalate (the Overlord\'s request doors)', () => {
+  const OVERLORD: readonly (readonly [string[], string])[] = [
+    [['request', 'open', '--json', '-'], '/api/overlord/requests'],
+    [['request', 'drop', '7', '--json', '-'], '/api/overlord/requests/7/drop'],
+    [['request', 'close', '7', '--json', '-'], '/api/overlord/requests/7/close'],
+    [['request', 'escalate', '7', '--json', '-'], '/api/overlord/requests/7/escalate'],
+  ];
+  const runRow = (argv: string[], body: string): Promise<Run> =>
+    runClient(home, argv, body, { TMPDIR: tmp, TMUX_PANE: '%7', CCRC_API_STATUS: undefined });
+
+  it('each posts to its door with the token and the pane\'s pair appended last', async () => {
+    for (const [argv] of OVERLORD) expect((await runRow(argv, '{"revision":0}')).status, argv.join(' ')).toBe(0);
+    expect(seen.map((s) => [s.method, s.path, s.token])).toEqual(OVERLORD.map(([, p]) => ['POST', p, TOKEN]));
+    for (const s of seen) expect(JSON.parse(s.body)).toEqual({ revision: 0, byId: PANE_ID, byUuid: PANE_UUID });
+  });
+
+  it('each refuses a body that names byId, unsent, and answers capability-missing on a current file without the word', async () => {
+    for (const [argv] of OVERLORD) expect(answer(await runRow(argv, '{"byId":"lane-b-project-a"}'))).toEqual({ status: 2, error: 'bad-body' });
+    writeCaps(SERVER_CAPS.filter((w) => (w as string) !== WORD));
+    for (const [argv] of OVERLORD) {
+      const r = await runRow(argv, '{"revision":0}');
+      expect({ status: r.status, body: JSON.parse(r.stdout) as unknown }, argv.join(' ')).toEqual({ status: 2, body: CAPABILITY_MISSING });
+    }
+    expect(seen).toEqual([]);
+  });
+});
+
 describe('the token rides curl\'s stdin, never a stream', () => {
   it('the token appears on neither stream of a send or a refusal', async () => {
     const outs = [await run('ack', '7', '{"note":"n"}')];

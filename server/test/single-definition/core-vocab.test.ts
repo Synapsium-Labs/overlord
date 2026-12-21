@@ -876,7 +876,8 @@ describe('Build 7 nouns', () => {
     // The one sequence (Overlord W1, §10.4): `overlordSequenceStore.ts` is `overlord_sequence`'s SQL, in the same idiom.
     // The box frames recipe (Desktop polish wave 187): `claudeBuildFramesStore.ts` is `claude_build_frames`' SQL, in the
     // delivery store's idiom, behind `CoordStore`'s delegates.
-    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts','store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
+    // The own-lists capture (Overlord own lists W2): `claudeBuildOwnListsStore.ts` is `claude_build_own_lists`' SQL, in the frames store's idiom.
+    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts', 'claudeBuildOwnListsStore.ts', 'store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
       'responsesStore.ts', 'claimCollisions.ts', 'programmePairsStore.ts', 'decisionModelStore.ts',
       'programmeFactsStore.ts', 'overlordDesignationStore.ts', 'approvalCensusStore.ts', 'overlordGateStore.ts', 'approvalParkStore.ts', 'admissionWakeTx.ts', 'skillRolloutTx.ts', 'overlordSequenceStore.ts',
       'overlordRestoreState.ts', 'lifecycleLaneRows.ts',
@@ -893,6 +894,12 @@ describe('Build 7 nouns', () => {
       'limitSamplesStore.ts',
       // The produced clock's tip row (collaboration 6.1 A): `runTipStore.ts` is the one writer and reader of `run_tip_seen`; the handle comes by argument.
       'runTipStore.ts',
+      // The plan act record (coordinator unattended work M1-3): `planActStore.ts` is `coord_plan_acts`' one writer, inside the
+      // plan writers' transactions, and its one reader of moves; it names the handle by `import type`, and takes it as an argument.
+      'planActStore.ts',
+      // The unattended lane's record (coordinator unattended work U1-5): `unattendedStore.ts` is the one writer and reader of the three
+      // `coord_unattended_*` tables; it names the handle by `import type`, and every function takes it as an argument.
+      'unattendedStore.ts',
       // The programme lifecycle (W1, D-8983): `programmeLifecycleStore.ts` is the decision's, the binding's and the events' one
       // writer, inside its caller's transaction; it names the handle by `import type`, and every function takes it as an argument.
       'programmeLifecycleStore.ts',
@@ -934,6 +941,10 @@ describe('Build 7 nouns', () => {
       // `applyRequestMoveInTx`, `stampRequestNewsInTx`), as `routes.ts` does for the run doors, so it imports `./db.js` for `tx`
       // and names the handle on its `CoordStore`. A recorded departure from "a routes file never holds the handle".
       'requestRoutes.ts',
+      // The Overlord's request doors (W2 request record PR B, plan Figure 3): `overlordRequestRoutes.ts` runs each door's plan, its
+      // act and its apply in a single `tx(coord.db, …)` through the record's and the act journal's in-transaction writers, as
+      // `requestRoutes.ts` does, for the same reason; a recorded departure of the same kind.
+      'overlordRequestRoutes.ts',
       // Comments on a document section (spec 2026-11-30, SC1): `docCommentsStore.ts` is the comments' SQL, `coordCallsStore.ts`'s
       // idiom: every function takes the store's handle by argument and names it by `import type`. The doors reach it only through
       // the composition root's binding, never by a handle of their own.
@@ -949,7 +960,18 @@ describe('Build 7 nouns', () => {
       // Page memory (Docs interactive pages M1.2): `pageMemoryStore.ts` is the one writer of `docs_page_memory_pages` and
       // `docs_page_memory` and their reads, in `docCommentsStore.ts`' idiom: it takes the handle by argument and names it by
       // `import type`; the doors reach it through the composition root's binding.
-      'pageMemoryStore.ts']);
+      'pageMemoryStore.ts',
+      // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
+      // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
+      'pairMailTx.ts',
+      // The operator's projects (Projects P1): `productsStore.ts` is the one writer of `products`, `product_repositories` and
+      // `programs.product` and their reads, in `programmeLifecycleStore.ts`' idiom: it takes the handle by argument and names it
+      // by `import type`; the doors reach it through the port the composition root binds (`productsStoreOver`).
+      'productsStore.ts',
+      // The tick's batched reads (D-9884): `runBatchStore.ts` holds run hydration's two batch reads (the work-item tally and the
+      // unread-mail count), moved out of `store.ts` in `reviewCapStore.ts`' idiom: it takes the handle by argument and names it
+      // by `import type`, and `CoordStore` keeps the delegates.
+      'runBatchStore.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {
@@ -1227,5 +1249,94 @@ describe('the Overlord gate words have one home (W1 gates B, Task 6)', () => {
     const t = "// refuseRoute(reply, 'card-unread')\n/** 'card-unread' */\nexport const x = 1;\n";
     expect(literalsIn(t).has('card-unread')).toBe(false);
     expect(literalsIn("export const y = 'card-unread';").has('card-unread')).toBe(true);
+  });
+});
+
+describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 2026-12-14 section 4.3)', () => {
+  const SRC = sources(path.join(ccrcRoot, 'server', 'src'));
+  const STORE = 'server/src/coord/claudeBuildOwnListsStore.ts';
+  const SCHEMA = 'server/src/coord/schema.ts';
+  const WRITE = /\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+claude_build_own_lists\b/;
+  const CREATE = /CREATE\s+TABLE\s+claude_build_own_lists(?![A-Za-z0-9_])/;
+  const callOf = (name: string): RegExp => new RegExp(`\\b${name}\\(`);
+  const LANE = 'server/src/buildCaptureLane.ts';
+  const COORD_STORE = 'server/src/coord/store.ts';
+  /** The files of the real sources (plus `planted`, path to text, the control's) whose text matches `re`. */
+  const holdersOfPattern = (re: RegExp, planted: Readonly<Record<string, string>> = {}): string[] => [
+    ...SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel),
+    ...Object.entries(planted).filter(([, text]) => re.test(text)).map(([p]) => p),
+  ].sort();
+  /** The one caller each writing method has beside the store file and `CoordStore`: the capture lane for the two it drives, and the
+   *  operator's Capture again door (`coord/routes.ts`) for the reset (own lists W3 step 1). */
+  const ROUTES = 'server/src/coord/routes.ts';
+  const CALLER: Readonly<Record<string, string>> = { markOwnListsAttempt: LANE, recordOwnLists: LANE, resetOwnListsFaults: ROUTES };
+  const strayCallers = (name: string, planted: Readonly<Record<string, string>> = {}): string[] =>
+    holdersOfPattern(callOf(name), planted).filter((h) => h !== STORE && h !== COORD_STORE && h !== CALLER[name]);
+
+  it('its INSERT, UPDATE, DELETE and REPLACE statements are in the store file alone, and its CREATE TABLE in schema.ts', () => {
+    expect(SRC.map(rel)).toContain(STORE);
+    expect(holdersOfPattern(WRITE)).toEqual([STORE]);
+    expect(holdersOfPattern(CREATE)).toEqual([SCHEMA]);
+  });
+
+  it('its three writing methods are called from their one caller and CoordStore alone (the store file defines them): the capture lane for two, the Capture again door for the reset', () => {
+    for (const name of Object.keys(CALLER)) expect(strayCallers(name), name).toEqual([]);
+    // The reset's one real caller is the door, so a door that stops calling it (or a second caller) is seen here.
+    expect(holdersOfPattern(callOf('resetOwnListsFaults'))).toEqual([ROUTES, STORE, COORD_STORE].sort());
+  });
+
+  // CONTROLS: the same patterns over the real sources plus a planted text in another path must name the planted path, so a
+  // pattern that stops matching (a spelling it misses) turns these red, not the guards above silently green.
+  it('CONTROL: a planted write in any spelling is reported, in the store file or not', () => {
+    const spellings = [
+      'INSERT INTO claude_build_own_lists (build) VALUES (?)', 'INSERT OR REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'UPDATE claude_build_own_lists SET attempts = 0', 'DELETE FROM claude_build_own_lists', 'REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'INSERT\n    INTO   claude_build_own_lists (build) VALUES (?)',
+    ];
+    for (const sql of spellings) {
+      expect(holdersOfPattern(WRITE, { 'server/src/planted.ts': `db.exec(\`${sql}\`);` }), sql).toEqual(['server/src/planted.ts', STORE].sort());
+    }
+    expect(holdersOfPattern(CREATE, { 'server/src/planted.ts': 'CREATE TABLE claude_build_own_lists (a TEXT);' })).toEqual(['server/src/planted.ts', SCHEMA].sort());
+  });
+
+  it('CONTROL: a planted call of any writing method elsewhere is reported, and the one allowed caller is not', () => {
+    for (const name of Object.keys(CALLER)) {
+      expect(strayCallers(name, { 'server/src/planted.ts': `coord.${name}(a, b);` }), name).toEqual(['server/src/planted.ts']);
+      expect(strayCallers(name, { [CALLER[name]!]: `coord.${name}(a, b);` }), name).toEqual([]);
+    }
+    // The reset is not the lane's, and the lane's two are not the door's.
+    expect(strayCallers('resetOwnListsFaults', { [LANE]: 'coord.resetOwnListsFaults(a, b);' })).toEqual([LANE]);
+    expect(strayCallers('recordOwnLists', { [ROUTES]: 'coord.recordOwnLists(a, b);' })).toEqual([ROUTES]);
+  });
+});
+
+// Overlord wave 397 (review 6204 F8): the title an Overlord body's workspace is created with is told apart by the console's
+// list (`server/src/roleOf.ts#fleetListed` reads it), so the create and the list must read ONE value. The body adapter kept a
+// private copy beside the shared one; if the two drifted, the list would stop hiding bodies the designation no longer holds.
+describe('the Overlord body title has one home (Overlord wave 397)', () => {
+  const HOME = 'shared/overlord-designation.ts';
+  const BODY = 'server/src/coord/overlordBody.ts';
+  const DECLARES = /\b(?:const|let|var)\s+OVERLORD_TITLE\b/;
+  /** The files that declare the title, with some files' text replaced (a planted copy). */
+  const declarers = (replaced: Record<string, string> = {}): string[] => {
+    const files = ALL.map(rel);
+    for (const f of Object.keys(replaced)) if (!files.includes(f)) files.push(f);
+    return files.filter((f) => DECLARES.test(f in replaced ? replaced[f]! : readFileSync(path.join(ccrcRoot, f), 'utf8'))).sort();
+  };
+
+  it('OVERLORD_TITLE is declared in exactly one file, and that file is the shared designation vocabulary', () => {
+    expect(declarers()).toEqual([HOME]);
+  });
+
+  it('the body adapter imports the shared title and passes it to the named create', () => {
+    const text = readFileSync(path.join(ccrcRoot, BODY), 'utf8');
+    expect(text).toMatch(/import\s*\{[^}]*\bOVERLORD_TITLE\b[^}]*\}\s*from\s*'\.\.\/\.\.\/\.\.\/shared\/overlord-designation\.js'/);
+    expect(text).toMatch(/wsAddNamed\([^)]*\btitle:\s*OVERLORD_TITLE\b/);
+  });
+
+  it('CONTROL: a planted private copy, in the adapter or anywhere else, is reported beside the home', () => {
+    const body = readFileSync(path.join(ccrcRoot, BODY), 'utf8');
+    expect(declarers({ [BODY]: `${body}\nconst OVERLORD_TITLE = 'Overlord';\n` })).toEqual([HOME, BODY].sort());
+    expect(declarers({ 'server/src/planted.ts': "export const OVERLORD_TITLE = 'Overlord';" })).toEqual([HOME, 'server/src/planted.ts'].sort());
   });
 });

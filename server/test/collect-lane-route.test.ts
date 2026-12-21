@@ -16,12 +16,14 @@
  * adapter.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Deps } from '../src/server.js';
 import { registerCoordRoutes } from '../src/coord/routes.js';
+import { sourceOfSymbol } from './scan/symbols.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { NotifyLog } from '../src/notifylog.js';
@@ -30,7 +32,8 @@ import { NO_SESSION, type GateDecision } from '../src/auth/gate.js';
 import type { FleetWatcher } from '../src/watch.js';
 import type { FleetIO } from '../src/io.js';
 import type { FleetState } from '../src/fleetstate.js';
-import { COLLECT_CAP, RECLAIM_PAUSE_CAP } from '../src/ccdargv.js';
+import { COLLECT_CAP, COLLECT_NEWCLASS_STOP_CAP, RECLAIM_PAUSE_CAP } from '../src/ccdargv.js';
+import { COLLECT_NEW_CLASS_BOX_LATCH } from '../src/collectNewClassStop.js';
 import { RECLAIM_PAUSE_MARKER } from '../src/coord/rundefs.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { FleetIdentityCell } from '../src/fleetidentity.js';
@@ -88,6 +91,8 @@ interface RigOpts {
   counts?: CollectLaneCounts | null;
   mailToken?: string;
   bootNonce?: string;
+  /** The ccd runner the routes are handed; absent, the fixture's own. */
+  runCcd?: Deps['runCcd'];
 }
 /** Run inside the registry listing, before it reads. It may await, change the world, or answer `null`. */
 type Listing = () => Promise<'null' | void>;
@@ -123,7 +128,7 @@ const rig = async (o: RigOpts = {}) => {
     },
   };
   const deps: Deps = {
-    ...base, io, notifyLog, fleetState: state, fleetIdentity: cell,
+    ...base, io, notifyLog, fleetState: state, fleetIdentity: cell, ...(o.runCcd === undefined ? {} : { runCcd: o.runCcd }),
     cfg: { ...base.cfg, authEnabled: o.authEnabled ?? false },
     ...(o.coord === false ? {} : { coord }),
     ...(o.collectLane === false ? {}
@@ -432,6 +437,60 @@ describe('GET and POST /api/coord/collect-lane (path-identity spec §5.6)', () =
     expect(viewOf(res).stored).toMatchObject({ choice: 'live', fleetNodeId: NODE_A, generation: 1 });
     expect(journalText(t)).toBe('{"generation":1}\n');
     expect(t.coord.feedEvents(10)).toHaveLength(1);
+  });
+
+  it('temp-root cleanup §7: a confirmed Live clears the cleanup’s server stop, a no-op Live included; Off does not', async () => {
+    const t = await rig({ authEnabled: true });
+    t.coord.writeCollectNewClassStop({ kind: 'stop', cause: 'two move-backs' }, WALL);
+    retire(t);
+    expect((await post(t.app, { choice: 'off' })).statusCode).toBe(200);
+    expect(t.coord.collectNewClassStopRead().kind, 'Off leaves the stop').toBe('stopped');
+    const k = await keyFor(t.app);
+    expect((await post(t.app, { choice: 'live', confirm: k.confirmKey })).statusCode).toBe(200);
+    expect(t.coord.collectNewClassStopRead().kind).toBe('clear');
+    t.coord.writeCollectNewClassStop({ kind: 'stop', cause: 'again' }, WALL + 1);
+    const k2 = await keyFor(t.app);
+    expect((await post(t.app, { choice: 'live', confirm: k2.confirmKey })).statusCode).toBe(200);
+    expect(t.coord.collectNewClassStopRead().kind, 'the no-op Live clears it too').toBe('clear');
+  });
+
+  it('temp-root cleanup §7: the view carries the stop, the GET and the 200 re-read alike, so Settings can offer its clear', async () => {
+    const t = await rig({ authEnabled: true });
+    retire(t);
+    expect(viewOf(await getView(t.app)).collectStop).toEqual({ state: 'clear' });
+    t.coord.writeCollectNewClassStop({ kind: 'stop', cause: 'two move-backs' }, WALL);
+    expect(viewOf(await getView(t.app)).collectStop).toEqual({ state: 'stopped', cause: 'two move-backs', at: WALL });
+    const off = await post(t.app, { choice: 'off' });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(viewOf(off).collectStop, 'Off leaves it, and its re-read says so').toMatchObject({ state: 'stopped' });
+    const k = await keyFor(t.app);
+    const live = await post(t.app, { choice: 'live', confirm: k.confirmKey });
+    expect(live.statusCode, live.body).toBe(200);
+    expect(viewOf(live).collectStop, 'the confirmed Live\'s re-read reads it cleared').toEqual({ state: 'clear' });
+  });
+
+  it('temp-root cleanup §7: a confirmed Live clears the fleet box’s stop too, on the digest of the bytes it read; Off and an absent latch send nothing', async () => {
+    const sent: string[][] = [];
+    const runCcd: Deps['runCcd'] = async (a) => {
+      sent.push([...a]);
+      return { ok: true, ran: true, stdout: '{"newclassStop":"cleared"}\n', stderr: '', killed: false, signal: null };
+    };
+    const t = await rig({ authEnabled: true, runCcd });
+    t.state.ccdVerbs = [...FULL_CAPS, COLLECT_NEWCLASS_STOP_CAP];
+    const body = '1790000000 /fixture/pkg/.git\n';
+    writeFileSync(path.join(t.reg, COLLECT_NEW_CLASS_BOX_LATCH), body);
+    retire(t);
+    expect((await post(t.app, { choice: 'off' })).statusCode).toBe(200);
+    expect(sent, 'Off clears neither stop').toEqual([]);
+    const k = await keyFor(t.app);
+    expect((await post(t.app, { choice: 'live', confirm: k.confirmKey })).statusCode).toBe(200);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual(['ws-collect', '--expect', createHash('sha256').update(body).digest('hex'), '--newclass-stop']);
+    rmSync(path.join(t.reg, COLLECT_NEW_CLASS_BOX_LATCH));
+    const k2 = await keyFor(t.app);
+    expect((await post(t.app, { choice: 'live', confirm: k2.confirmKey })).statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent, 'an absent latch sends nothing').toHaveLength(1);
   });
 
   it('Off wins: Live\'s listing held while Off completes; Live then answers confirm-stale; the row is off, node null', async () => {
@@ -796,10 +855,16 @@ describe('the feed event: on a change only, with its actor, flushed in finally',
 });
 
 describe('the handler never branches on the device label', () => {
-  it('the POST slice holds exactly one deviceActor(sessionAuth(req).device)', () => {
+  // Settings S3 (Task 2) moved the actor read into the file's one helper `doorActorOf(req)` (shared by every door; not `actorOf`,
+  // the account audit's own name), so the intent of this pin, exactly one actor read in the POST and no device branching, is now:
+  // one `doorActorOf(req)` in the slice, and the helper defined once in routes.ts as `deviceActor(sessionAuth(req).device)` or `flag-off`.
+  it('the POST slice holds exactly one doorActorOf(req), the one helper over deviceActor(sessionAuth(req).device)', () => {
     const body = stripComments(sliceTo(ROUTES_SRC(), POST_DECL));
     expect(body.length).toBeGreaterThan(400);
-    expect(body.split('deviceActor(sessionAuth(req).device)').length - 1).toBe(1);
+    expect(body.split('doorActorOf(req)').length - 1).toBe(1);
+    // Keyed on the symbol (ARCH-06's counting rule), which also throws when the helper is declared twice.
+    const helper = sourceOfSymbol('server/src/coord/routes.ts', 'registerCoordRoutes.doorActorOf');
+    expect(helper).toBe("const doorActorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');");
   });
 
   it('no other device word in code', () => {

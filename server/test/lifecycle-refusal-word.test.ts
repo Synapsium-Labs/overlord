@@ -26,7 +26,7 @@ const ALL_TOKENS: Record<LcRefusalToken, true> = {
   'purge-refused': true, 'purge-incomplete': true, 'purge-mechanism-absent': true,
   'pin-failed': true, 'unit-still-active': true, 'branch-unmeasured': true, 'probe-unmeasured': true,
   'token-malformed': true, 'run-id-malformed': true, 'containment-refuted': true,
-  'witness-mismatch': true, 'quarantine-kept': true,
+  'witness-mismatch': true, 'quarantine-kept': true, 'rescue-kept': true,
   'not-witnessed': true, 'registered': true, 'changed-recently': true,
   'hibernated': true,
   'roll-fresh-unproven': true,
@@ -37,7 +37,7 @@ describe('the journal-only refusal vocabulary', () => {
   it.each(TOKENS)('isLcRefusalToken(%s)', (t) => { expect(isLcRefusalToken(t)).toBe(true); });
 
   it('covers the whole union and derives its list from the map', () => {
-    expect(TOKENS.length).toBe(27);
+    expect(TOKENS.length).toBe(28);
     expect([...LC_REFUSAL_TOKENS].sort()).toEqual([...TOKENS].sort());
   });
 

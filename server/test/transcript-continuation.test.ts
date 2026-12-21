@@ -2,7 +2,7 @@
 // synthetic; no file is read.
 import { timingSafeEqual } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { CONTINUATION_MAX_CHARS, ContinuationKey, type OpenedContinuation } from '../src/transcript/continuation.js';
+import { CONTINUATION_MAX_CHARS, ContinuationKey, type OpenedPage } from '../src/transcript/continuation.js';
 import { WITNESS_MAX_BYTES } from '../src/transcript/tail.js';
 
 const IDENT = 'a'.repeat(64);
@@ -20,9 +20,10 @@ vi.mock('node:crypto', async (importOriginal) => {
   return { ...real, timingSafeEqual: vi.fn(real.timingSafeEqual) };
 });
 
-const opened = (key: ContinuationKey, token: string): OpenedContinuation => {
+const opened = (key: ContinuationKey, token: string): OpenedPage => {
   const r = key.open(token);
   if (!r.ok) throw new Error(`refused: ${r.reason}`);
+  if (r.value.kind !== 'page') throw new Error('an entry, not a page');
   return r.value;
 };
 
@@ -40,7 +41,7 @@ describe('the continuation codec', () => {
     const key = new ContinuationKey();
     const token = key.issue(facts);
     expect(opened(key, token)).toEqual({
-      session: facts.session, pathTag: key.tag('path', PATH), identTag: key.tag('ident', IDENT),
+      kind: 'page', generation: null, session: facts.session, pathTag: key.tag('path', PATH), identTag: key.tag('ident', IDENT),
       cursor: facts.cursor, witness: { at: facts.witness.at, len: facts.witness.len, tag: key.tag('witness', SHA) },
     });
     const payload = Buffer.from(token.split('.')[2]!, 'hex').toString('utf8');

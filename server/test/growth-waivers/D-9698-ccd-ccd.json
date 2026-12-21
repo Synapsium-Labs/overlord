@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccd",
+  "maxDelta": 66,
+  "d": "D-9698",
+  "reason": "the temp-root collector's box-move release M2b (D-9698): `_ws_collect_fsroot_born`, which finds the witnessed device's root mount line through the one mount-table seam, checks the mount point stats to that device and reads its birth time, and the release's new arm in `_ws_collect_moved_host` that accepts a witness only when this host's filesystem on that device was born more than 600 s after the witnessed directory, with the token's `fsborn=` binding re-proved under the verb's lock; measured against the merge-base with the check's own counter, +66 net code lines; kept in ccd/ccd because the collector's witness rungs and the one mount-table seam live there and leave the file together, never one alone",
+  "added": "2026-12-14",
+  "createdAt": "2026-12-14"
+}

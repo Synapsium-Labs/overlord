@@ -186,10 +186,41 @@ describe('3. the consent turned off or held between the verdict and the act refu
       vi.spyOn(g.r.coord as CoordStore, 'recordActIntent').mockImplementation((i) => { moveConsent(g.r, how); return original(i); });
       const a = await startPassOf(g.deps)();
       expect(a).toMatchObject({ verdict: { word: 'restart' }, recorded: 'refused', acted: { act: 'none', why: 'not-recorded' } });
+      // Review 6027 A4: the answer keeps the writer's detail, word for word (only the consent key's digest is the rig's).
+      const moved = how === 'off' ? 'off:op-moved-off' : 'unconfirmed:consent-[0-9a-f]{32}';
+      if (a.acted.act !== 'none' || a.acted.why !== 'not-recorded') throw new Error(`expected the not-recorded answer, got ${JSON.stringify(a.acted)}`);
+      expect(a.acted.detail)
+        .toMatch(new RegExp(`^the start consent read on:consent-[0-9a-f]{32} at the pass and reads ${moved} now$`));
       expect(g.calls).toEqual([]);
       expect(g.delivered).toEqual([]);
     });
   }
+
+  // Review 6058 A4: the other refusal of the record write, an unreadable lane row, keeps the store's detail word for word too.
+  it('restart, the lane row unreadable: the not-recorded answer carries the store\'s unreadable detail word for word', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const state: OverlordBodyState = { kind: 'gone', cause: 'stopped' };
+      const g = await passRig({ act: true, bodyState: () => state });
+      bindOld(g.r);
+      const original = g.r.coord.recordActIntent.bind(g.r.coord);
+      let stored: ReturnType<typeof original> | null = null;
+      vi.spyOn(g.r.coord as CoordStore, 'recordActIntent').mockImplementation((i) => {
+        // The lane's item column holding a value that is no item id: the write's own read of it refuses `unreadable`.
+        g.r.db.exec('INSERT INTO overlord_autostart (id, failedItemId, updatedAt) VALUES (1, -5, 1) ON CONFLICT(id) DO UPDATE SET failedItemId = -5');
+        stored = original(i);
+        return stored;
+      });
+      const a = await startPassOf(g.deps)();
+      expect(a).toMatchObject({ recorded: 'refused', acted: { act: 'none', why: 'not-recorded' } });
+      const refused = stored as ReturnType<typeof original> | null;
+      if (refused === null || refused.ok) throw new Error(`expected the write to refuse, got ${JSON.stringify(refused)}`);
+      expect(refused.reason).toBe('unreadable');
+      expect(refused.detail).toBe('failedItemId is not an item id');
+      expect(a.acted).toEqual({ act: 'none', why: 'not-recorded', detail: refused.detail });
+      expect(g.calls).toEqual([]);
+    } finally { warn.mockRestore(); }
+  });
 
   it('CONTROL: with the consent left on, each act goes through (start creates its body)', async () => {
     const g = await passRig({ act: true });

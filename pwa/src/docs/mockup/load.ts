@@ -1100,7 +1100,7 @@ export function buildMockupSrcdoc(
 
   // LIB.2 (design §3.2): the listed libraries, written from the result's checked texts. A module is a `data:` module named
   // by the frame's import map at its map name, written once, its relative imports rewritten to the map names of the files
-  // they name (a `data:` module cannot resolve a relative import); Mermaid is the console's front module wherever the page
+  // they name (a `data:` module cannot resolve a relative import); Mermaid is the reader library's page module wherever the page
   // names it (`MOCKUP_MERMAID_FRONT`), with the checked build once under `MOCKUP_MERMAID_BUILD_KEY` (the coordinator's ruling
   // of 2026-12-05). A classic script is its own element's text. Each write is charged against today's cap as it is made, so
   // a module both a page `src` and imported is charged for each, and the cut keeps a listed row out as it does any other.

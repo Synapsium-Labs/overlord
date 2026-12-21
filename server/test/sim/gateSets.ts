@@ -717,8 +717,10 @@ export function overlordGateCases(m: OverlordGateModule): Record<string, SuiteCa
     'gateReads: what each door reads': () => {
       for (const key of GATE_DOOR_KEYS) for (const write of [true, false]) for (const cls of ['card-probe-note', 'other'] as const) {
         const d = door(key, { write, ladderClass: cls });
-        // Every W1 door's kind has its bound held by an owner (or names none), so no door of today asks a count.
-        expect(m.gateReads(d), `${key} ${write} ${cls}`).toEqual({ ladder: cls === 'other', authority: cls === 'other', card: cls === 'other', fence: write, ceiling: null });
+        // Every W1 door's kind has its bound held by an owner (or names none), so it asks no count; W2's request doors (request
+        // record PR B) ask their act's counted group at a door that is not a start door, read from the catalogue's data.
+        const ceiling = cls === 'other' ? countedGroup(d.act) : null;
+        expect(m.gateReads(d), `${key} ${write} ${cls}`).toEqual({ ladder: cls === 'other', authority: cls === 'other', card: cls === 'other', fence: write, ceiling });
       }
     },
     'gateReads: the act\'s count is asked only at a door that is not a start door and whose act\'s ceiling is counted, naming its group': () => {

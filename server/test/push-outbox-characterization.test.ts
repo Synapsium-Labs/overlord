@@ -1352,6 +1352,20 @@ describe('record-only writers and notifyEach callers send nothing', () => {
     expect(noDisk(seam.sent)).toHaveLength(1);
   });
 
+  it('#2b a pair mail from the role server is recorded and never pushed (Overlord W2 overlaps B); the same mail from a session is pushed', async () => {
+    const seam = pushSeam();
+    const r = await watcherRig(envOf(seam, false), { sessions: [`${PROJECT}/${SID}`, `${PROJECT}/${SID_B}`], coord: true });
+    await r.tick();
+    const m = r.coord!.insertMail({ fromId: 'server', fromUuid: 'x', toId: SID, runId: null, kind: 'finding', subject: 'pair: overlap:prog-a:prog-b#1', body: 'b', artifacts: [] });
+    r.coord!.queueDelivery(m.id, SID, 'envelope');
+    await r.tick();
+    expect(noDisk(seam.sent)).toStrictEqual([]);
+    const control = r.coord!.insertMail({ fromId: SID_B, fromUuid: `u-${SID_B}`, toId: SID, runId: null, kind: 'finding', subject: 'pair: overlap:prog-a:prog-b#1', body: 'b', artifacts: [] });
+    r.coord!.queueDelivery(control.id, SID, 'envelope');
+    await r.tick();
+    expect(noDisk(seam.sent)).toHaveLength(1);
+  });
+
   it('#19 the clear to normal is recorded and never pushed', async () => {
     const seam = pushSeam();
     const r = await diskRig(envOf(seam, false), [reading(40), reading(40), reading(86), reading(86), reading(40), reading(40)]);

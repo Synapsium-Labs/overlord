@@ -20,6 +20,7 @@ import { END_PROGRAMME_VERB, OPEN_ITEM_STATES, isEndProgrammeAction } from '../.
 import { itemById, moveItemInTx, type ItemRow } from './ledgersStore.js';
 import type { RebindWriteRefusal } from './incarnationRebindPolicy.js';
 import { PROGRAM_FLOW_PIN_COLUMNS, PROGRAM_FLOW_PIN_VALUES } from '../flows/flowPinSql.js';
+import { inferProductInTx } from './productsStore.js';
 
 const TERMINAL_SQL = `('${TERMINAL_RUN_STATES.join("','")}')`;
 /** The end set as SQL, built from `PROGRAMME_ENDED_STATES` (the one spelling), as `TERMINAL_SQL` is from its list. */
@@ -70,6 +71,26 @@ export function programmeRowOf(db: DatabaseSync, slug: string): ProgrammeLifecyc
     'SELECT slug, state, planEnd, coordinator, coordinatorUuid, placeholder, filedInto FROM programs WHERE slug = ?',
   ).get(slug) as ProgrammeLifecycleRow | undefined;
   return r ?? null;
+}
+
+/** A programme the unattended lane judges: its slug, the bound coordinator's session id and its incarnation. */
+export interface ActiveBoundProgramme {
+  readonly program: string;
+  readonly coordinator: string;
+  readonly coordinatorUuid: string | null;
+}
+
+/** The programmes whose stored `state` is `active`, whose `placeholder` is null and whose `coordinator` is bound (unattended
+ *  work U1-3, spec §3.6): the one list the stall pass reads for its fill and the lane for its subjects. It is not
+ *  `programmeOf`, which keys on one incarnation, answers one row and admits paused and placeholder rows. Plural, slug order;
+ *  the lanes filter by session id only, so an older incarnation's row that is still active counts with the new one. A stored
+ *  state that reads `unknown` is listed too (spec Table 12, C4): an undecidable state is never folded into "not active", so the
+ *  lane counts it unmeasured. */
+export function activeBoundProgrammesOf(db: DatabaseSync): ActiveBoundProgramme[] {
+  return db.prepare(
+    "SELECT slug AS program, coordinator, coordinatorUuid FROM programs WHERE state IN ('active', 'unknown') AND placeholder IS NULL "
+    + 'AND coordinator IS NOT NULL ORDER BY slug',
+  ).all() as unknown as ActiveBoundProgramme[];
 }
 
 /** One `programme_events` row. Append-only: nothing in the tree updates or deletes one. */
@@ -218,7 +239,8 @@ export function mintInTx(db: DatabaseSync, input: MintInput, now: number): MintR
     if (owned !== null && programmeRowOf(db, input.slug) === null) return { ok: false, kind: 'owns-another-programme', by: owned };
   }
   // The flow pin is evaluated inside the INSERT, so it is the default standing at this statement, and the conflict clause
-  // makes it write-once: nothing after the row's first write moves it (Flows wave 2).
+  // makes it write-once: these columns are the FIRST pin and never move. The operator's move appends to `flow_pin_moves`
+  // instead (`flows/flowsStore.ts`; Kit wave 17, D-9752).
   const pin = input.flowPin === 'none' ? 'NULL, NULL' : PROGRAM_FLOW_PIN_VALUES;
   const res = input.planRequired === undefined
     ? db.prepare(`INSERT INTO programs (slug, title, createdAt, state, homeProject, placeholder, ${PROGRAM_FLOW_PIN_COLUMNS}) ` +
@@ -228,6 +250,8 @@ export function mintInTx(db: DatabaseSync, input: MintInput, now: number): MintR
       `VALUES (?, ?, ?, ?, ?, ?, ?, ${pin}) ON CONFLICT(slug) DO NOTHING`)
       .run(input.slug, input.title, now, input.state, input.homeProject ?? null, input.placeholder ?? null, input.planRequired);
   if (Number(res.changes) === 0) return { ok: true, minted: false };
+  // Projects P1 (call P-e): the new row's project, when its home repository is in exactly one; else it stays unassigned.
+  if (input.homeProject != null) inferProductInTx(db, input.slug, input.homeProject);
   appendEventInTx(db, {
     program: input.slug, edge: 'started', fromState: null, toState: input.state, actor: input.actor, why: input.why,
     detail: input.placeholder === undefined ? null : { placeholder: input.placeholder },

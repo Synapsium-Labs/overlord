@@ -26,7 +26,18 @@ describe('the server types these texts, byte for byte', () => {
       + 'lane-a-project-a ; then per row use its deliveryId, NOT id: ~/.local/bin/ccrc-api mail fetch <deliveryId> and '
       + '~/.local/bin/ccrc-api mail ack <deliveryId> --json - with body {"fromId":"lane-a-project-a","fromUuid":"<your '
       + 'uuid>"}. Invoke by that exact path — ~/.local/bin is not on this unit\'s PATH. The client resolves the server '
-      + 'address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl.');
+      + 'address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl. '
+      + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.');
+  });
+
+  // D-9707: a session that took the nudge literally listed, fetched and acked its mail and ended the turn there, with
+  // "no status reply was sent", for days, while its peer and its workers waited on it. The nudge now says the ack is
+  // not the answer.
+  it('the mail nudge asks for the work, not only the ack (D-9707)', () => {
+    const n = renderMailNudge(ID);
+    expect(n).toContain('Then act on each message');
+    expect(n).toContain('an ack alone answers nothing.');
+    expect(n.indexOf('mail ack')).toBeLessThan(n.indexOf('Then act on each message'));
   });
 
   it('the mail nudge\'s fixed head, and the id lands after the 24-character echo needle', () => {
@@ -75,8 +86,12 @@ const callersOf = (name: string): string[] => {
 };
 
 describe('the server\'s typers, by parsedFile', () => {
-  it('sendPrompt has eight callers (renewalHostOf types renewal-first-prompt and overlord-first-prompt, one call each; the paste delivery recipe\'s driver one, and the box frames recipe\'s step one, each on a capture\'s own session)', () => {
+  // D-9704: renewalHostOf types the carry-on line through a call of its own; coordinator unattended work M2 adds two more.
+  it('sendPrompt has eleven callers (renewalHostOf types renewal-first-prompt, renewal-continue, overlord-first-prompt, coordinator-renewal-first-prompt and renewal-continue-nudge, one call each; the paste delivery recipe\'s driver one, and the box frames recipe\'s step one, each on a capture\'s own session)', () => {
     expect(callersOf('sendPrompt')).toEqual([
+      'server/src/continuity/renewalWiring.ts#renewalHostOf',
+      'server/src/continuity/renewalWiring.ts#renewalHostOf',
+      'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/inject/deliveryDrive.ts#driveCase',

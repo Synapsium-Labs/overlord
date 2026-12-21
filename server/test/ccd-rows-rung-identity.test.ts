@@ -662,13 +662,14 @@ describe.skipIf(!LINUX)('parity: the walk’s mount point arm answers what `_ws_
   });
 });
 
-describe('the mount table has exactly four readers, all through its one seam (R13)', () => {
+describe('the mount table has exactly five readers, all through its one seam (R13)', () => {
   // The third is the collector's box-move release (cleanup un-wedge, Task R4), which asks the rows rung's own `D`
   // parser through `_ws_reclaim_idwalk`, never a parser of its own. The fourth is the one owner of "a recorded device
-  // is gone from this box" (`_ws_collect_dev_gone`, D-8948), which asks that same `D` request.
-  it('four readers: the call graph’s callers of `_ws_collect_mountinfo` are `_ws_collect_mounts_clear`, the collector’s box-move release, the gone-device proof and the rows rung', () => {
+  // is gone from this box" (`_ws_collect_dev_gone`, D-8948), which asks that same `D` request. The fifth is the box-move
+  // release's M2b (D-9698): `_ws_collect_fsroot_born` reads the device's root mount line to date this host's filesystem.
+  it('five readers: the call graph’s callers of `_ws_collect_mountinfo` are `_ws_collect_mounts_clear`, the collector’s box-move release, its M2b filesystem-birth reading, the gone-device proof and the rows rung', () => {
     const callers = ccdCallGraph().filter((e) => e.callee === '_ws_collect_mountinfo').map((e) => e.caller).sort();
-    expect(callers).toEqual(['_ws_collect_dev_gone', '_ws_collect_mounts_clear', '_ws_collect_moved_host', '_ws_reclaim_workdir_shared']);
+    expect(callers).toEqual(['_ws_collect_dev_gone', '_ws_collect_fsroot_born', '_ws_collect_mounts_clear', '_ws_collect_moved_host', '_ws_reclaim_workdir_shared']);
   });
 
   it('the gone-device proof has one caller, the composer the two absence arms ask, and the block listing one reader', () => {

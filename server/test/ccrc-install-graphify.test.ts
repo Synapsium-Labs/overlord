@@ -19,14 +19,15 @@
 // them and registers no suite. One install in this fixture is about 9.8 s on
 // the test box (its closing doctor about 5.2 s of it), so a two-install case
 // sat at 19 to 20 s on the 20 s default and timed out under load; the family's
-// one formula gives it 45 s and fails it if its install count changes.
+// one formula gives it 80 s (45 s before follow-up budget-1, D-9623) and
+// fails it if its install count changes.
 //
 // HOME is a throwaway `mkTmp` directory in every test, exactly as in
 // `ccrc-install-*.test.ts`: this verb writes `~/.ccrc/*` and, as of this task,
 // `~/.ccrc/graphify-venv/` and `~/.ccrc/graphify.pin`. Nothing here may ever
 // run against a real $HOME.
 import { describe, it, expect } from 'vitest';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import {
   copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync,
   chmodSync, readdirSync, rmSync, renameSync, symlinkSync, lstatSync, realpathSync, readlinkSync,
@@ -39,7 +40,7 @@ import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
 import { PKG_DESCRIPTION, installedSkillMd, skillMd } from './graphifySkillFixture.js';
 import { installFixtureTree, rsyncRecorder } from './installTreeFixture.js';
-import { countInstallerRun, itInstalls } from './ccrc-installFixture.js';
+import { countInstallerRun, itInstalls, installBudgetMs } from './ccrc-installFixture.js';
 import { itLinux } from './platformFixtures.js';
 import { scaled } from './timeScale.js';
 import { MANUAL_PATH } from './manualText.js';
@@ -475,7 +476,7 @@ const noNetEnv = (): NodeJS.ProcessEnv => Object.fromEntries(
   [...NET_NAMES, ...Object.keys(process.env).filter((k) => k.startsWith('PIP_'))].map((k) => [k, undefined]));
 
 describe('ccrc install: graphify engine step', () => {
-  it('a ready engine (the venv answers the pin, no marker) is stamped and starts no job, no pip', () => {
+  itInstalls(1)('a ready engine (the venv answers the pin, no marker) is stamped and starts no job, no pip', () => {
     const home = freshBox('ccrc-inst-gfx-');
     plantFakeVenv(home);
     runInstall(home, ['install'], {}, { manager: true, stubs: { 'systemd-run': RUN_RECORDER } });
@@ -485,7 +486,7 @@ describe('ccrc install: graphify engine step', () => {
     expect(readFileSync(path.join(home, '.ccrc', 'graphify.pin'), 'utf8')).toBe('0.9.9\n');
   });
 
-  it('a venv whose engine is not the pin starts a build job instead of dying the install (wave 6)', () => {
+  itInstalls(1)('a venv whose engine is not the pin starts a build job instead of dying the install (wave 6)', () => {
     const home = freshBox('ccrc-inst-gfx-bad-');
     plantFakeVenv(home, '0.9.50');
     writeFileSync(path.join(home, '.ccrc', 'graphify.pin'), '0.9.50\n');
@@ -495,7 +496,7 @@ describe('ccrc install: graphify engine step', () => {
     expect(existsSync(path.join(home, '.ccrc', 'graphify.pin')), 'the old pin stamp stands over a venv about to change').toBe(false);
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-server-');
     plantFakeVenv(home);
     runInstall(home, ['install', '--role', 'server']);
@@ -720,6 +721,102 @@ describe('ccrc install: the engine builds in the background (wave 6)', { timeout
   });
 });
 
+// Bundles-3 task 2: the engine library sourced alone (`ccd/lib/ccrc-graphify-engine.sh`), `_ge_job_env` and `_ge_start`'s unit arm.
+// `_svc_have_user_manager` lives in ccd/ccrc, so each snippet defines its own stub.
+describe('the engine library, sourced (bundles-3)', () => {
+  const LIB = path.join(REPO, 'ccd', 'lib', 'ccrc-graphify-engine.sh');
+  const GREP = realPath('grep');
+  const START = 'CCD_OS=linux; _svc_have_user_manager() { return 0; }\n'
+    + '_ge_start "$HOME/v" 0.9.9 "$HOME/.ccrc/graphify-venv.building" "$HOME/log" /x/script graphifyy==0.9.9; exit $?\n';
+  const box = (prefix: string): { home: string; bin: string } => {
+    const home = mkTmp(prefix);
+    mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+    const bin = path.join(home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'systemd-run'), RUN_RECORDER, { mode: 0o755 });
+    writeFileSync(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    return { home, bin };
+  };
+  const sh = (b: { home: string; bin: string }, snippet: string, env: Record<string, string> = {}, flags: string[] = []) => {
+    const r = spawnSync(BASH, [...flags, '-c', `. "${LIB}"\n${snippet}`], {
+      env: { PATH: `${b.bin}:${process.env['PATH'] ?? ''}`, HOME: b.home, ...env }, encoding: 'buffer',
+    });
+    return { code: r.status ?? -1, out: r.stdout ?? Buffer.alloc(0), err: (r.stderr ?? Buffer.alloc(0)).toString('latin1') };
+  };
+
+  // Linux only (review 5659, F6): macOS has no /dev/full, so there the redirection fails before the function runs and the
+  // case would pass without `|| return 1`.
+  itLinux('_ge_job_env returns non-zero when a write fails', () => {
+    const b = box('ccrc-gfx-lib-full-');
+    const r = sh(b, '_ge_job_env > /dev/full; exit $?', { https_proxy: 'http://p.example.invalid:3128/' });
+    expect(r.code, r.err).not.toBe(0);
+  });
+
+  it('a values file that cannot be written leaves no file, no marker and starts no unit', () => {
+    const b = box('ccrc-gfx-lib-envfail-');
+    const r = sh(b, '_ge_job_env() { echo "https_proxy=\'x\'"; return 1; }\n' + START);
+    expect(r.code, r.err).toBe(1);
+    expect(existsSync(VALUES(b.home)), 'the values file was left').toBe(false);
+    expect(existsSync(MARKER(b.home)), 'a marker was written').toBe(false);
+    expect(runCalls(b.home), 'a unit was started').toEqual([]);
+  });
+
+  it('a failed marker write leaves no values file and no marker, and starts no unit', () => {
+    const b = box('ccrc-gfx-lib-markfail-');
+    mkdirSync(path.join(b.home, '.ccrc', 'graphify-venv.building.tmp'));   // the write of the marker's tmp file fails
+    const r = sh(b, START, { https_proxy: 'http://p.example.invalid:3128/' });
+    expect(r.code, r.err).toBe(1);
+    expect(existsSync(VALUES(b.home)), 'the values file was left').toBe(false);
+    expect(existsSync(MARKER(b.home)), 'a marker was written').toBe(false);
+    expect(runCalls(b.home), 'a unit was started').toEqual([]);
+  });
+
+  it('a trace (bash -x) of the start never shows a value', () => {
+    const b = box('ccrc-gfx-lib-trace-');
+    const secret = 'http://user:TRACE-SECRET-4711@proxy.example.invalid:3128/';
+    const r = sh(b, START, { https_proxy: secret }, ['-x']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err, 'the proxy value reached the trace').not.toContain('TRACE-SECRET-4711');
+    expect(readFileSync(VALUES(b.home), 'utf8')).toContain('TRACE-SECRET-4711');   // and the file does hold it
+  });
+
+  it('a value that is not UTF-8 is written unchanged (the residual: systemd refuses such a file)', () => {
+    const b = box('ccrc-gfx-lib-bytes-');
+    const r = sh(b, 'https_proxy=$\'a\\xffb\'; export https_proxy; _ge_job_env');
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.equals(Buffer.concat([Buffer.from('https_proxy=\'a'), Buffer.from([0xff]), Buffer.from('b\'\n')]))).toBe(true);
+  });
+
+  itLinux('the values file is 0600 and empty at the moment it is created, before any value is written', () => {
+    const b = box('ccrc-gfx-lib-mode-');
+    writeFileSync(path.join(b.bin, 'grep'), [
+      '#!/bin/sh',
+      'f="$HOME/.ccrc/graphify-venv.env"',
+      'if [ -e "$f" ] && [ ! -e "$HOME/grep-seen" ]; then printf \'%s %s\\n\' "$(stat -c %a "$f")" "$(stat -c %s "$f")" > "$HOME/grep-seen"; fi',
+      `exec ${GREP} "$@"`,
+    ].join('\n') + '\n', { mode: 0o755 });
+    const r = sh(b, `umask 022\n${START}`, { https_proxy: 'http://p.example.invalid:3128/' });
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(path.join(b.home, 'grep-seen'), 'utf8').trim(), 'mode and size when the file was created').toBe('600 0');
+  });
+
+  it('_ge_job_alive reads a pid marker\'s live build script as alive under a narrow COLUMNS', () => {
+    const b = box('ccrc-gfx-lib-cols-');
+    const dir = path.join(b.home, 'a-long-directory-name-to-pass-ten-columns');
+    mkdirSync(dir);
+    const script = path.join(dir, 'graphify-engine-build.sh');
+    writeFileSync(script, 'sleep 30\ntrue\n');
+    const child = spawn(BASH, [script], { detached: true, stdio: 'ignore' });
+    try {
+      writeFileSync(MARKER(b.home), `pid=${child.pid}\nlog=x\n`);
+      const r = sh(b, `_ge_job_alive "${MARKER(b.home)}"; exit $?`, { COLUMNS: '10' });
+      expect(r.code, r.err).toBe(0);
+    } finally {
+      try { process.kill(-child.pid!); } catch { /* already gone */ }
+    }
+  });
+});
+
 // D-996/D' (graphify Task 4): the install-side half of the exclude writer.
 // `makeFixtureRepo` is exported — Task 10 uses it too, for the doctor check
 // this same writer is a precondition for.
@@ -740,7 +837,7 @@ export function makeFixtureRepo(home: string, rel: string): string {
 }
 
 describe('ccrc install: the default noise list (_inst_graph_noise, D-1160)', () => {
-  it('converges ccrc\'s own footprint into ~/.ccrc/graph-noise/_default.list', () => {
+  itInstalls(1)('converges ccrc\'s own footprint into ~/.ccrc/graph-noise/_default.list', () => {
     // ccrc's tooling writes `.remember/`, `.superpowers/`, `.claude/` and a
     // `CLAUDE.local.md` into every repo a session touches. The sweep's corpus
     // guard then held those untracked files against the repo and refused its
@@ -764,7 +861,7 @@ describe('ccrc install: the default noise list (_inst_graph_noise, D-1160)', () 
       "a '!' in the default would refuse every build on this box").toEqual([]);
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-noise-server-');
     plantFakeVenv(home);
     runInstall(home, ['install', '--role', 'server']);
@@ -772,7 +869,7 @@ describe('ccrc install: the default noise list (_inst_graph_noise, D-1160)', () 
       'a server box runs no sweep, so it is owed no noise list').toBe(false);
   });
 
-  it('lands ATOMICALLY at 644, replacing a symlink rather than writing through it (D-1161)', () => {
+  itInstalls(1)('lands ATOMICALLY at 644, replacing a symlink rather than writing through it (D-1161)', () => {
     // The first draft used a bare `cp` after an unchecked `mkdir -p` and printed
     // "converged" whatever happened — the one install-time converger in this
     // file that bypassed `_inst_atomic`, while its own sibling on the deploy
@@ -1476,7 +1573,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     return existsSync(d) ? readdirSync(d) : [];
   };
 
-  it('removes a well-formed block from mid-file, byte-identically around it', () => {
+  itInstalls(1)('removes a well-formed block from mid-file, byte-identically around it', () => {
     const home = freshBox('ccrc-inst-gfx-off-mid-');
     plantFakeVenv(home);
     const f = seed(home, `# head\n\n- operator line\n\n${BLOCK}\n\n## OPERATOR TAIL\n- keep me\n`);
@@ -1487,7 +1584,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(r.stdout).toMatch(/always-on read rule — 1 home\(s\) cleared/);
   });
 
-  it('removes a block that sits at LINE 1 without eating the line after it', () => {
+  itInstalls(1)('removes a block that sits at LINE 1 without eating the line after it', () => {
     // `sed -n "1,0p"` does NOT print nothing — an addr2 at or below addr1 makes
     // sed match the ONE line at addr1 — and line 1 is exactly where the append
     // path put the block for a home that had no CLAUDE.md at all.
@@ -1530,7 +1627,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(readFileSync(f, 'utf8')).toBe('## OPERATOR\n- keep me\n');
   });
 
-  it('removes a block that ends the file, leaving the operator text intact', () => {
+  itInstalls(1)('removes a block that ends the file, leaving the operator text intact', () => {
     const home = freshBox('ccrc-inst-gfx-off-eof-');
     plantFakeVenv(home);
     const f = seed(home, `# head\n\n- keep me\n\n${BLOCK}\n`);
@@ -1538,7 +1635,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(readFileSync(f, 'utf8')).toBe('# head\n\n- keep me\n');
   });
 
-  it('leaves a HALF block in place, reports it, and degrades the install', () => {
+  itInstalls(1)('leaves a HALF block in place, reports it, and degrades the install', () => {
     const home = freshBox('ccrc-inst-gfx-off-half-');
     plantFakeVenv(home);
     const text = `# head\n\n${START}\nstale\n\n## OPERATOR TAIL\n- keep me\n`;
@@ -1559,7 +1656,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(r.stdout).toMatch(/degraded step/);
   });
 
-  it('leaves TWO blocks in place rather than guessing which one is ccrc\'s', () => {
+  itInstalls(1)('leaves TWO blocks in place rather than guessing which one is ccrc\'s', () => {
     const home = freshBox('ccrc-inst-gfx-off-two-');
     plantFakeVenv(home);
     const text = `# head\n\n${BLOCK}\n\n${BLOCK}\n\n# tail\n`;
@@ -1570,7 +1667,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(r.stderr).toMatch(/2 start and 2 end markers/);
   });
 
-  it('leaves a CHAINED file — end marker before start — in place', () => {
+  itInstalls(1)('leaves a CHAINED file — end marker before start — in place', () => {
     const home = freshBox('ccrc-inst-gfx-off-chained-');
     plantFakeVenv(home);
     const text = `# head\n${END}\nsomething\n${START}\n# tail\n`;
@@ -1581,7 +1678,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(r.stderr).toMatch(/end marker before its start marker/);
   });
 
-  it('treats markers QUOTED in the operator\'s prose as prose, not as markers', () => {
+  itInstalls(1)('treats markers QUOTED in the operator\'s prose as prose, not as markers', () => {
     const home = freshBox('ccrc-inst-gfx-off-quoted-');
     plantFakeVenv(home);
     const text = `# head\n\nccrc wrote between ${START} and ${END} in this file.\n\n- keep\n`;
@@ -1600,7 +1697,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
       .toMatch(/always-on read rule — 0 home\(s\) cleared, 0 left in place/);
   });
 
-  it('SKIPS a symlink this box cannot resolve — never writes through one', () => {
+  itInstalls(1)('SKIPS a symlink this box cannot resolve — never writes through one', () => {
     const home = freshBox('ccrc-inst-gfx-off-badlink-');
     plantFakeVenv(home);
     mkdirSync(join(home, '.claude'), { recursive: true });
@@ -1612,7 +1709,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(r.stderr).toMatch(/symlink this box cannot resolve/);
   });
 
-  it('writes through a RESOLVABLE symlink to the TARGET, and the link stays a link', () => {
+  itInstalls(1)('writes through a RESOLVABLE symlink to the TARGET, and the link stays a link', () => {
     const home = freshBox('ccrc-inst-gfx-off-link-');
     plantFakeVenv(home);
     const target = join(home, 'dotfiles', 'CLAUDE.md');
@@ -1625,7 +1722,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(readFileSync(target, 'utf8')).toBe('# shared\n');
   });
 
-  it('preserves the file\'s own mode instead of widening it to 644', () => {
+  itInstalls(1)('preserves the file\'s own mode instead of widening it to 644', () => {
     const home = freshBox('ccrc-inst-gfx-off-mode-');
     plantFakeVenv(home);
     const f = seed(home, `# private\n\n${BLOCK}\n`, 0o600);
@@ -1634,7 +1731,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
     expect(statSync(f).mode & 0o777, 'a 0600 CLAUDE.md was silently widened').toBe(0o600);
   });
 
-  it('leaves no CLAUDE.md.tmp.<pid> behind on the WRITE path', () => {
+  itInstalls(1)('leaves no CLAUDE.md.tmp.<pid> behind on the WRITE path', () => {
     // THE SUCCESS ARM ONLY, and the title now says so (D-1360). On this path
     // the tmp is consumed by `mv -f "$tmp" "$f"`, never by either `rm -f
     // "$tmp"`, so both cleanup lines can be deleted with this row green
@@ -1647,7 +1744,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
       'a temp file was left in the operator\'s config directory').toEqual([]);
   });
 
-  it('leaves no CLAUDE.md.tmp.<pid> behind when the SPLICE fails after the tmp exists (D-1360)', () => {
+  itInstalls(1)('leaves no CLAUDE.md.tmp.<pid> behind when the SPLICE fails after the tmp exists (D-1360)', () => {
     // THE REFUSAL ARM THE ROW ABOVE CANNOT REACH. `> "$tmp"` is set up before
     // the group runs, so the temp file EXISTS the moment the redirection is
     // opened; if a piece of the splice then fails, the only thing that takes
@@ -1700,7 +1797,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
       'a half-written temp file was left in the operator\'s config directory').toEqual([]);
   });
 
-  it('REFUSES to rewrite a file it could not back up, and degrades the install', () => {
+  itInstalls(1)('REFUSES to rewrite a file it could not back up, and degrades the install', () => {
     // THE BACKUP IS THE ONLY COPY of the operator's CLAUDE.md that exists
     // before a destructive delete, so the guard that refuses the rewrite when
     // the backup fails needs a fixture in which it CAN fail — without one, the
@@ -1809,7 +1906,7 @@ describe('ccrc install: the always-on block is REMOVED (_inst_graph_always_on_of
       .not.toMatch(/(^|[^a-z])awk\s/m);
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-off-server-');
     plantFakeVenv(home);
     const f = seed(home, `# head\n\n${BLOCK}\n`);
@@ -1892,7 +1989,7 @@ describe('ccrc install: EVERY rostered home, measured against two of them (D-145
     return /^CCRC_ACCOUNTS=(.*)$/m.exec(sh)?.[1] ?? '';
   };
 
-  it('clears the always-on block from BOTH homes, and its count line says 2', () => {
+  itInstalls(1)('clears the always-on block from BOTH homes, and its count line says 2', () => {
     const home = freshBox('ccrc-inst-gfx-two-off-');
     plantFakeVenv(home);
     const [a, b] = seedTwoAccountRoster(home);
@@ -1918,7 +2015,7 @@ describe('ccrc install: EVERY rostered home, measured against two of them (D-145
     expect(r.stdout).toMatch(/^install: done — every step above converged$/m);
   });
 
-  it('converges the worker skill and the graphify skill into BOTH homes', () => {
+  itInstalls(1)('converges the worker skill and the graphify skill into BOTH homes', () => {
     // `_inst_skills` and `_inst_graphify_skill` both enumerate homes out of
     // `accounts.sh` (`install-worker-skill.sh`, `install-graphify-skill.sh`:
     // `for _a in "${CCRC_ACCOUNTS[@]}"; do homes+=("$(_ccrc_cfg_dir "$_a")")`),
@@ -1944,7 +2041,7 @@ describe('ccrc install: EVERY rostered home, measured against two of them (D-145
     }
   });
 
-  it('counts ONE physical file once when two homes share it through a symlink', () => {
+  itInstalls(1)('counts ONE physical file once when two homes share it through a symlink', () => {
     // THE CASE D-1244 NAMED AND COULD NOT REACH. Two rostered homes, one
     // physical CLAUDE.md: the second home's path is a symlink to the first's
     // file, which is the live fleet's own shape ("Two homes on this fleet ARE
@@ -1995,7 +2092,7 @@ describe('ccrc install: EVERY rostered home, measured against two of them (D-145
 // AN EXPLICIT BOUND on these two blocks, whose cases each run the real installer: 8.7 s to 16.1 s alone, and past the
 // 20 s default in a loaded shard (the exclude case twice, the hook-removal second run once).
 describe('ccrc install: graphify exclude writer (_inst_graph_excludes)', { timeout: scaled(60_000) }, () => {
-  it('converges the common-dir exclude for a project AND its worktree, ignored from the worktree', () => {
+  itInstalls(2)('converges the common-dir exclude for a project AND its worktree, ignored from the worktree', () => {
     const home = freshBox('ccrc-inst-gfx-excl-');
     plantFakeVenv(home);
     const repoA = makeFixtureRepo(home, 'projects/repoA');
@@ -2048,7 +2145,7 @@ describe('ccrc install: graphify exclude writer (_inst_graph_excludes)', { timeo
     expect(readFileSync(join(target, 'graph.json'), 'utf8')).toBe('{}\n');
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1, it, 60_000)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-excl-server-');
     plantFakeVenv(home);
     const repoA = makeFixtureRepo(home, 'projects/repoA');
@@ -2083,7 +2180,7 @@ describe('ccrc install: legacy graphify hook removal (_inst_graph_hooks_off, O6b
     + '"$_PINNED" -m graphify.hooks.post_checkout "$@" || true\n'
     + '# graphify-checkout-hook-end\n';
 
-  it('O6(b): removes a wholly-graphify post-commit hook, refuses a chained one', () => {
+  itInstalls(1, it, 60_000)('O6(b): removes a wholly-graphify post-commit hook, refuses a chained one', () => {
     const home = freshBox('ccrc-inst-gfx-hooks-');
     plantFakeVenv(home);
     const repo = makeFixtureRepo(home, 'projects/hooked');
@@ -2125,7 +2222,7 @@ describe('ccrc install: legacy graphify hook removal (_inst_graph_hooks_off, O6b
       .toBe(HOOK_COMMIT_WHOLLY);
   });
 
-  it('is idempotent: a second run finds nothing left to remove', () => {
+  itInstalls(2)('is idempotent: a second run finds nothing left to remove', () => {
     const home = freshBox('ccrc-inst-gfx-hooks-idem-');
     plantFakeVenv(home);
     const repo = makeFixtureRepo(home, 'projects/hooked');
@@ -2141,7 +2238,7 @@ describe('ccrc install: legacy graphify hook removal (_inst_graph_hooks_off, O6b
       /^install: graphify: legacy git hooks — 0 removed \(backed up\), 0 chained ones reported$/m);
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1, it, 60_000)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-hooks-server-');
     plantFakeVenv(home);
     const repo = makeFixtureRepo(home, 'projects/hooked');
@@ -2167,7 +2264,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
   const SHIM = '#!/usr/bin/python3\n# -*- coding: utf-8 -*-\nimport sys\n'
     + 'from graphify.__main__ import main\nsys.exit(main())\n';
 
-  it('WRITES the link when nothing is there', () => {
+  itInstalls(1)('WRITES the link when nothing is there', () => {
     const home = freshBox('ccrc-inst-gfx-path-new-');
     plantFakeVenv(home);
     rmSync(link(home), { force: true });
@@ -2177,7 +2274,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     expect(realpathSync(link(home))).toBe(realpathSync(venv(home)));
   });
 
-  it('REPLACES a pip console-script shim — detected by content, not assumed', () => {
+  itInstalls(1)('REPLACES a pip console-script shim — detected by content, not assumed', () => {
     const home = freshBox('ccrc-inst-gfx-path-shim-');
     plantFakeVenv(home);
     writeFileSync(link(home), SHIM, { mode: 0o755 });
@@ -2200,7 +2297,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     expect(bin.filter((f) => f.startsWith('.graphify.tmp')), 'a staged temp link leaked').toEqual([]);
   });
 
-  it('is a NO-OP on a link that already points into the venv, and cuts no backup', () => {
+  itInstalls(1)('is a NO-OP on a link that already points into the venv, and cuts no backup', () => {
     const home = freshBox('ccrc-inst-gfx-path-noop-');
     plantFakeVenv(home);
     rmSync(link(home), { force: true });
@@ -2212,7 +2309,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
       'a converged link was backed up as if it had been replaced').toEqual([]);
   });
 
-  it('REPLACES a shim reached THROUGH a symlink, and orphans nothing (D-1351)', () => {
+  itInstalls(1)('REPLACES a shim reached THROUGH a symlink, and orphans nothing (D-1351)', () => {
     // THE COMMONEST REAL STATE, and the one no fixture reached: a box that ran
     // `pipx install graphify` has a LINK on PATH pointing into a pipx venv,
     // and the file at the end of it is a console-script shim. "Symlink" is not
@@ -2250,7 +2347,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
       .toBe(SHIM);
   });
 
-  it('REFUSES a symlink at a NON-SHIM engine — the state the no-op arm used to swallow', () => {
+  itInstalls(1)('REFUSES a symlink at a NON-SHIM engine — the state the no-op arm used to swallow', () => {
     // A moved venv, an older layout's link, anything whose target is a real
     // engine that is NOT a console-script shim: the file is a SYMLINK, so the
     // arm that judges links is the one that answers, and what it points at is
@@ -2275,8 +2372,8 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     // is asserted below) and its closing `ccrc doctor` then FAILed
     // `graphify-path`, because this box really does answer `graphify` with an
     // engine ccrc does not pin. Same shape as the hand-written-launcher case
-    // below, which has never asserted a zero either.
-    expect(r.code, r.stderr).toBe(1);
+    // below, which has never asserted a zero either. 3 is the install's word for it (every step done, doctor failed).
+    expect(r.code, r.stderr).toBe(3);
     expect(r.stdout, 'a link at a different engine was called converged')
       .not.toMatch(/already points at the pinned venv/);
     expect(realpathSync(link(home)), 'the link ccrc refused was repointed anyway')
@@ -2285,7 +2382,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     expect(r.stdout).toMatch(/degraded step/);
   });
 
-  it('LEAVES a link this box cannot resolve in place, degraded — empty is not "equal"', () => {
+  itInstalls(1)('LEAVES a link this box cannot resolve in place, degraded — empty is not "equal"', () => {
     // macOS below 12.3 has no `readlink -f` (`macos-platform.test.ts`: a floor
     // this repo accepts rather than shims). Both resolutions come back EMPTY
     // there, and an inline `[ "$(readlink -f a)" = "$(readlink -f b)" ]`
@@ -2303,11 +2400,11 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
       readlink: '#!/bin/sh\ncase "$1" in\n  -f) echo "readlink: illegal option -- f" >&2; exit 1 ;;\nesac\n'
         + `exec ${realPath('readlink')} "$@"\n`,
     } });
-    // Exit 1 for the reason the case above states: the closing doctor resolves
+    // Exit 3 for the reason the case above states: the closing doctor resolves
     // with the REAL `realpath` (this stub only breaks `readlink -f`), sees the
     // stale engine, and FAILs `graphify-path`. The install step's own answer —
     // left in place, said out loud, counted degraded — is what is asserted.
-    expect(r.code, r.stderr).toBe(1);
+    expect(r.code, r.stderr).toBe(3);
     expect(r.stdout, 'an unresolved comparison was reported as converged')
       .not.toMatch(/already points at the pinned venv/);
     expect(r.stderr).toMatch(/is a symlink this box cannot resolve/);
@@ -2348,7 +2445,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     }
   });
 
-  it('REFUSES a hand-written launcher with a remedy, and does not fail the install', () => {
+  itInstalls(1)('REFUSES a hand-written launcher with a remedy, and does not fail the install', () => {
     // A launcher ccrc did not write is the operator's, and this verb has no
     // --force: the `cmd_wrappers` rule, which refuses rather than destroying
     // something on the strength of a judgement it never made.
@@ -2363,7 +2460,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     expect(r.stdout).toMatch(/degraded step/);
   });
 
-  it('never touches /usr/local/bin/graphify', () => {
+  itInstalls(1)('never touches /usr/local/bin/graphify', () => {
     // THE SLICE STARTS AT THE SIGNATURE, so the function's HEADER comment —
     // which does name that path, and should, since it is the reason the write
     // side resolves the engine absolutely — is outside it. Everything from
@@ -2384,7 +2481,7 @@ describe('ccrc install: ~/.local/bin/graphify converges onto the pinned venv (R3
     expect(body, 'the converge names a path outside $HOME').not.toMatch(/\/usr\/local\/bin/);
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-inst-gfx-path-server-');
     plantFakeVenv(home);
     rmSync(link(home), { force: true });
@@ -2525,7 +2622,7 @@ describe('N14: the sweep\'s timer and service are rendered from the graph settin
     expect(code.match(/_inst_graph_timer "\$tree\/deploy\/systemd\/ccd-graph-sweep\.timer" "\$dir\/ccd-graph-sweep\.timer"/g) ?? []).toHaveLength(1);
   });
 
-  itLinux('install renders the box\'s period, and a later install (update\'s spine) re-renders when the setting changes', () => {
+  itInstalls(2, itLinux)('install renders the box\'s period, and a later install (update\'s spine) re-renders when the setting changes', () => {
     const home = freshBox('ccrc-inst-gfx-units-');
     plantFakeVenv(home);
     const unit = (n: string): string => join(home, '.config', 'systemd', 'user', n);
@@ -2543,7 +2640,7 @@ describe('N14: the sweep\'s timer and service are rendered from the graph settin
     // 7.0 s to 10.7 s in green PR and queue shards; 20.1 s in a 2-worker PR shard whose change touched no part of
     // the install, the single-spine cases beside it at their usual 5.2 s — past the 20 s Linux default though
     // nothing here was wrong.
-  }, scaled(60_000));
+  });
 });
 
 /** deploy.sh's AGENT_BUILD_CMD, split the way slice-limits-config.test.ts splits it. */
@@ -2640,8 +2737,9 @@ describe('install and update: the graph store and the sweep\'s hold (D-7360, D-7
     expect(readFileSync(join(foreign, 'keep.txt'), 'utf8')).toBe('mine\n');
     const doctorLine = r.stdout.split('\n').find((l) => /^(PASS|WARN|FAIL) graphify:/.test(l)) ?? '';
     expect(doctorLine, r.stdout).toMatch(doctorFail);
-    expect(r.code, r.stdout + r.stderr).toBe(1);
-  });
+    expect(r.code, r.stdout + r.stderr).toBe(3);
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
   itInstalls(2, itLinux)('install (and so update, whose spine it is) leaves ~/.ccrc/graph-sweep-paused in place while it enables the timer', () => {
     const home = freshBox('ccrc-inst-gfx-paused-');
@@ -2660,7 +2758,7 @@ describe('install and update: the graph store and the sweep\'s hold (D-7360, D-7
 });
 
 describe('N20: ccrc uninstall removes a marked store and its links, and nothing else (D-7354, spec §9.2)', () => {
-  it('a marked store goes, read-only builds included, with every in-tree link into it; a link elsewhere stays', () => {
+  itInstalls(1)('a marked store goes, read-only builds included, with every in-tree link into it; a link elsewhere stays', () => {
     const home = freshBox('ccrc-uninst-gfx-store-');
     plantFakeVenv(home);
     const repoA = makeFixtureRepo(home, 'projects/repoA');
@@ -2689,7 +2787,7 @@ describe('N20: ccrc uninstall removes a marked store and its links, and nothing 
     expect(r.stdout).toMatch(/^uninstall: graphify: the graph store .* removed, and 2 link\(s\) into it$/m);
   });
 
-  it('a store root without the .ccrc-graph-store marker is refused: it and every file in it stay', () => {
+  itInstalls(1)('a store root without the .ccrc-graph-store marker is refused: it and every file in it stay', () => {
     const home = freshBox('ccrc-uninst-gfx-nomark-');
     plantFakeVenv(home);
     expect(runInstall(home, ['install']).code).toBe(0);

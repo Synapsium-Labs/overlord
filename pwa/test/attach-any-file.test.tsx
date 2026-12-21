@@ -247,6 +247,11 @@ describe('paste and drop stage a non-picture as a chip', () => {
   });
 });
 
+/** A File with real bytes, for a case where the picture rule renames it: the
+ *  rename copies the BYTES into a new File, so a size faked onto the original
+ *  would not survive it, and the downscale is compared with the real size. */
+const real = (name: string, size: number, type = ''): File => new File([new Uint8Array(size)], name, { type });
+
 /** The hook on its own, with the downscale injectable. */
 function Harness({ files, then, downscale }: { files: File[]; then?: File[]; downscale?: (f: File) => Promise<Blob> }): React.ReactNode {
   const s = useStagedImages(ID, downscale);
@@ -353,7 +358,7 @@ describe('the limits that remain', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 10, height: 10, close: () => {} }));
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(ZIP_CLIP);
     const downscale = vi.fn().mockResolvedValue(new Blob(['small'], { type: 'image/jpeg' }));
-    render(<Harness files={[sized('', 15 * 1024 * 1024, 'image/jpeg')]} downscale={downscale} />);
+    render(<Harness files={[real('', 15 * 1024 * 1024, 'image/jpeg')]} downscale={downscale} />);
     fireEvent.click(screen.getByText('add'));
     await waitFor(() => expect(screen.getByTestId('state-pasted-1000.jpg')).toHaveTextContent('staged'));
     expect(downscale).toHaveBeenCalledTimes(1);
@@ -365,7 +370,7 @@ describe('the limits that remain', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 10, height: 10, close: () => {} }));
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(ZIP_CLIP);
     const big = new Blob([new Uint8Array(CLIP_MAX_BYTES + 1)], { type: 'image/jpeg' });
-    render(<><Harness files={[sized('', 15 * 1024 * 1024, 'image/jpeg')]} downscale={async () => big} /><ToastHost /></>);
+    render(<><Harness files={[real('', 15 * 1024 * 1024, 'image/jpeg')]} downscale={async () => big} /><ToastHost /></>);
     fireEvent.click(screen.getByText('add'));
     await waitFor(() => expect(screen.getByTestId('state-pasted-1000.jpg')).toHaveTextContent('failed'));
     expect(screen.getByTestId('error-pasted-1000.jpg')).toHaveTextContent('pasted-1000.jpg is still 12.1 MB after shrinking — 12 MB per file is the limit');
@@ -409,7 +414,7 @@ describe('the limits that remain', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 10, height: 10, close: () => {} }));
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(ZIP_CLIP);
     const downscale = vi.fn().mockResolvedValue(new Blob(['small'], { type: 'image/jpeg' }));
-    render(<><Harness files={[sized('photo.jfif', 20 * 1024 * 1024, 'image/jpeg')]} downscale={downscale} /><ToastHost /></>);
+    render(<><Harness files={[real('photo.jfif', 20 * 1024 * 1024, 'image/jpeg')]} downscale={downscale} /><ToastHost /></>);
     fireEvent.click(screen.getByText('add'));
     await waitFor(() => expect(screen.getByTestId('state-photo.jfif.jpg')).toHaveTextContent('staged'));
     expect(downscale).toHaveBeenCalledTimes(1);

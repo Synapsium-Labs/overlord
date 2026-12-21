@@ -9,6 +9,17 @@ added tests and words only: no line of the three deploy files changed after e0cd
 (review 3533, on PR #3253's tip) were corrected after the merge by run 3538, in tests and words only, in a commit of their
 own: section 5's "Review 3533's corrections" lists them.
 
+**Superseded in part (wave 401, run 6344).** Ruling 5's machinery below is no longer the code's. Run 4809
+(`quiz-runs-itself.md`) replaced `repilotOf`, the one-act permission and the same-directory re-pilot with a fresh attempt
+in a directory of its own (`reopenOf`, at most two attempts a week), counted against a pilot key rather than a release, and
+the runner no longer passes `--repilot`. Wave 401 (`quiz-repilot-kill-window.md`) then counts the week's first pilot before
+its spawn too, and holds the driver to what was counted until its first pin. Read ruling 5 and fix round 1's F1 and F2 in
+"In short", section 3, and section 6's `repilot-same-directory`, `repilot-every-failed-release`,
+`pilots-counted-at-start`, `permission-one-act`, `bare-flag-for-true` and `repilot-legacy-row` as the record of run 3514's
+design, not of today's; section 3 and the bullets of section 7 are marked where they stand. Rulings 1 to 4 and 6, the
+pin's composer and its round, and `repilot-release-moved` (a word the driver still refuses a hand `--repilot` with) still
+hold, and so do the pin's two readers, the runner's now `pinnedPilotOf` in place of `pinnedReleaseOf`.
+
 ## In short
 
 - **Ruling 1, tools.** The build reports the Agent tool under its wire name `Task`. A one-row table,
@@ -81,6 +92,11 @@ changes.
 
 ## 3. Ruling 5 in detail
 
+Superseded (see the top of this note): this table describes run 3514's design. Today a closed week is reopened by
+`reopenOf` into `weeks/<week>.a2`, keyed by the pilot key; every first and fresh-attempt pilot is counted, and its row
+saved, before its spawn (a placement is still counted at its closure; review 6392 F3); and
+the runner reads the pin through `pinnedPilotOf`, which answers a release and a key.
+
 | Question | Answer |
 |---|---|
 | Where the decision lives | `repilotOf({ week, pilots, release })`, which is pure. The runner calls it once per tick, for the current ISO week only, before the first act. |
@@ -91,7 +107,7 @@ changes.
 | Where the pilot runs | In the same week directory, through `arms --repilot`, so its spend lands on the week's one ledger. |
 | What `--repilot` does | With no failed result on the `--out`, it does nothing. With one, it first refuses `out-refused` if any arm batch was ever planned there, because the week's arms would then span two releases. It also refuses `out-refused` if the pin is not this setup's: the kind and setup check stays on the pin it replaces. If the pin already names the round after the failed one, that round is under way: it stopped before its result was written. It is resumed only on the release it was pinned to; on any other release it refuses `repilot-release-moved`, so one pilot result never mixes two releases. Otherwise it keeps the failed result as `quiz/step0b/<mode>.failed.r<round>.json`, writes the pin for the next round on the release it measures, and runs step 0b as that round. It makes no decision of its own. |
 | Why the pin has two write sites | The first start writes the pin and every later `arms` verifies it (`pinArmsRelease`). After a failed pilot, the pin is replaced on purpose for the round it starts (`repilotPrepare`). Both read the pin through `armsPinOf` and compose it with `releasePinText`. The reviewer's words for the replacement's safety: "the overwrite is gated on a verified failed pilot of this setup with no arm batch planned; `pinArmsRelease` re-reads the new pin on the next line; setup and frozen list are verified independently". The kind and setup check is kept on the replaced pin anyway (F3). |
-| Why the pin has two readers | The single-arm module reads the pin through `armsPinOf`: it checks the kind and the setup's hash, reads through the bounded regular-file read (`readPlain`: no link followed, a size bound, never blocked on a FIFO), answers the round, and refuses. The runner reads it through `pinnedReleaseOf`, only to label a week's first pilot: it wants `v` 1 and a non-empty string release, reads only its own week folder and answers nothing on any failure, so a pin it cannot read keeps the week closed; it does not check the setup's hash, and it reads the file plainly, so it follows a link, has no size bound and could block on a FIFO. Each checks something the other does not, so neither is the stricter. The difference between them is the failure contract (one refuses, the other answers nothing), which is not one of the repository's recorded reasons for a second mechanism: they are a duplication, to consolidate into one pure parser as a follow-up (review 3533, F3). |
+| Why the pin has two readers | (Superseded in its runner half: `pinnedReleaseOf` is gone; the runner now reads the pin through `pinnedPilotOf`, for the release and key of any pilot it counted with no key, and wave 401 reads its absence as proof that no pilot ran. The two readers and the follow-up to consolidate them stand.) The single-arm module reads the pin through `armsPinOf`: it checks the kind and the setup's hash, reads through the bounded regular-file read (`readPlain`: no link followed, a size bound, never blocked on a FIFO), answers the round, and refuses. The runner reads it through `pinnedReleaseOf`, only to label a week's first pilot: it wants `v` 1 and a non-empty string release, reads only its own week folder and answers nothing on any failure, so a pin it cannot read keeps the week closed; it does not check the setup's hash, and it reads the file plainly, so it follows a link, has no size bound and could block on a FIFO. Each checks something the other does not, so neither is the stricter. The difference between them is the failure contract (one refuses, the other answers nothing), which is not one of the repository's recorded reasons for a second mechanism: they are a duplication, to consolidate into one pure parser as a follow-up (review 3533, F3). |
 | A pass | The week carries on into arms, judge, report and record, as a first pass would. |
 | Status wire | No change. `last` keeps its fields, and a closed week reads `act: done, outcome: refused, word: pilot-failed` as before (see the first known limit in section 7). |
 
@@ -322,24 +338,39 @@ another release. It is a stand-in: no process is killed.
 
 ## 7. Known limits
 
+Wave 401 measured these against `main` (its note's section 1). The re-pilot bullets, the unreadable stamp, A5, A7, the
+two kill windows, the first pilot's count and the two readings describe run 3514's design: run 4809 changed the windows'
+shape, and wave 401 counts the first pilot before its spawn and holds the driver to the counted release and key. Each such
+bullet is marked below.
+
 - **Nothing here has been proven on the fleet box.** The pilot is expected to stop again with `pilot-failed`, on the
   plugins check (the marketplace entry), the persistence check (the Agent probe's leftover) and the skill check (absent
   under `restricted`). Each of those is now measured precisely: by the refused entry's name and source, by the leftover's
   shape, and by the skill list in each run's stream.
 - The re-pilot fires only on a release change, which includes the release that carries this change. It fires at most
-  twice more in a week, and only for the current ISO week.
+  twice more in a week, and only for the current ISO week. (Superseded by run 4809: one fresh attempt a week, on a changed
+  pilot key, or with no key compared after an attempt that ran nothing or closed on `release-moved`.)
 - A week whose re-pilot fails after an arm batch was planned stays closed with `out-refused`. That cannot happen while
-  the pilot fails before any arm runs, as it does today.
+  the pilot fails before any arm runs, as it does today. (Superseded by run 4809: the runner no longer passes `--repilot`,
+  and a fresh attempt runs in a directory of its own, where no earlier round planned an arm batch.)
 - A release stamp that cannot be read on the box (`absent`, `untagged`, unreadable) keeps every failed week closed.
+  (Superseded by run 4809: the reopening is decided on the pilot key, not on the release stamp, and a key that cannot be
+  measured keeps the week closed, `key-unmeasured`; since wave 401 a stamp that cannot be read only means no counted
+  release is passed to the driver.) (That last clause is superseded by wave 401's fix round 2: before a first pin, a stamp
+  the runner cannot read spawns no `arms` act at all. Nothing is counted, saved or overwritten, the attempt stays open, and
+  the tick waits on the runner's word `release-unread` until a later tick reads the stamp.)
 - **A second or third pilot that fails again is quiet** (A5). It ends the same week on the same word, `pilot-failed`, and
   the status mail is keyed on week and word, so pilots 2 and 3 mail the coordinator nothing new. They show only on the
-  Shadow lanes card (the status `last`) and in the runner's journal (`piloted again: pilot N of 3`).
+  Shadow lanes card (the status `last`) and in the runner's journal (`piloted again: pilot N of 3`). (Superseded by run
+  4809: a week runs at most two attempts, and the journal line is now `week <key> reopened: attempt N of 2 in <dir>`.)
 - **A reopened week can end on another word** (A7). A week closed on `pilot-failed` by a mid-week re-probe on a new build,
   after arm batches had run, is reopened by `repilotOf`, which cannot see arm batches. The single-arm module then refuses
-  it `out-refused`, so the week's word changes. Nothing is spent.
+  it `out-refused`, so the week's word changes. Nothing is spent. (Superseded by run 4809: `repilotOf` is gone; `reopenOf`
+  opens a fresh attempt in a directory of its own, so no arm batch of the closed attempt lies under it.)
 - **A re-pilot whose release moves mid-pilot ends the week's re-pilots.** If the re-pilot stopped resumably and the
   installed release then moved, forward or back, the permission is not passed. The driver refuses `release-moved`, and
-  the week stays closed on that word, with no further pilot this week.
+  the week stays closed on that word, with no further pilot this week. (Superseded by run 4809: there is no permission,
+  and a first attempt closed on `release-moved` opens the week's one fresh attempt with no key compared.)
 - **`--repilot` by hand decides nothing** (F2). Outside the runner the flag stays a permission: it applies no cap and no
   same-release rule. It only refuses a pin that is not this setup's, an arm batch already planned, and a round under way
   on another release.
@@ -358,9 +389,19 @@ another release. It is a stand-in: no process is killed.
     round's box run and probe runs had already spent stays in the week's ledger with no result; nothing more is spent.
     One later release reopens the week once, takes the last pilot slot and is refused with the round's own word,
     `repilot-release-moved`; nothing after that reopens it.
+  - (Superseded: both windows now behave as `quiz-repilot-kill-window.md` section 4 says. With no permission, a kill
+    before the pin leaves a directory with no pin, which proves the pilot unrun, and the next tick counts it again and runs
+    it, unless its key moved to one the week already piloted; a kill after the pin leaves the pilot spent as counted.
+    An attempt counted with no key whose release read now is one the week already piloted is not run: the runner closes
+    it `release-moved` with no spawn and the list as counted (`release-taken`, fix round 1). And while the runner cannot
+    read the release stamp, no `arms` act is spawned before a first pin: nothing is counted, saved or overwritten, the
+    attempt stays open, and the tick waits on `release-unread` until a later tick reads it (fix round 2).)
 - **The week's first pilot is counted when its refusal returns** (fix round 2, A1). A kill after the driver wrote its failed
   result and before that save, followed by a release move, closes the week on the `release-moved` word, and the week is
-  not piloted again. This is fail-closed: nothing is spent.
+  not piloted again. This is fail-closed: nothing is spent. (Superseded by wave 401: the first pilot is counted, and its
+  row saved, before its spawn, and takes its pin's key when the week closes.)
 - **Two readings of the release** (fix round 2, A2). The pilot is counted against the runner's reading of the installed
   release, and the driver pins its own reading seconds later. An update that lands between the two readings can let one
-  more pilot run on a release already piloted. The cap of three and the week's one budget still hold.
+  more pilot run on a release already piloted. The cap of three and the week's one budget still hold. (Superseded by
+  wave 401: the runner passes the counted release, and the counted key, to the driver, which refuses `release-moved` and
+  pins nothing when its own reading differs; the pin is then what was counted.)

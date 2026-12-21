@@ -1345,6 +1345,27 @@ describe('links and excludes', () => {
     expect(fs.readlinkSync(path.join(repo, 'graphify-out'))).toBe(path.join(keyDir(repo), 'current'));
   });
 
+  // A repository whose key changed (its project renamed) keeps a link into the store under its OLD key, which no longer
+  // exists: the doctor reads it dangling for good. The sweep re-points a dangling link of its own form (`<store>/<key>/current`)
+  // at this key's current; a link it did not make (outside the store, or one that resolves) is left as the operator's.
+  it('a dangling link into the store under another key is re-pointed at this key\'s current; a link outside the store is left', { timeout: T }, () => {
+    const repo = makeRepo();
+    sweep();
+    const tgt = path.join(keyDir(repo), 'current');
+    fs.unlinkSync(path.join(repo, 'graphify-out'));
+    fs.symlinkSync(path.join(STORE(), 'old-name-0c8e7e71', 'current'), path.join(repo, 'graphify-out'));
+    sweep();
+    expect(fs.readlinkSync(path.join(repo, 'graphify-out'))).toBe(tgt);
+    expect(rowOf(repo).linked).toBe(1);
+    // the operator's own link, dangling but outside the store: never touched
+    fs.unlinkSync(path.join(repo, 'graphify-out'));
+    const own = j('elsewhere', 'graphs', 'current');
+    fs.symlinkSync(own, path.join(repo, 'graphify-out'));
+    sweep();
+    expect(fs.readlinkSync(path.join(repo, 'graphify-out'))).toBe(own);
+    expect(rowOf(repo).linked).toBe(0);
+  });
+
   // GR6 (D-7352): a real directory is no longer left once the repository publishes; it is migrated in that pass and
   // linked (graph-migrate.test.ts holds the migration's rows). What stays of this row is the wait before the publish.
   it('a tree whose graphify-out is a real directory is left for migration until the repository publishes, counted as pending; then migrated and linked', { timeout: T }, () => {

@@ -52,17 +52,18 @@ describe('shownRows', () => {
 });
 
 describe('the section fold (wave H, spec §2.7, D10; wave 231, spec §2.8)', () => {
-  it('SECTION_FOLDED_BY_DEFAULT: Worktrees, Work state, Mail and Helpers start folded, the rest open (Timers included), Overview not foldable', () => {
+  it('SECTION_FOLDED_BY_DEFAULT: Worktrees, Work state, Docs, Mail and Helpers start folded, the rest open (Timers included), Overview not foldable', () => {
     // Wave 231 (spec §2.8): Routing and Lane are no longer sections, and Worktrees is one, right after Session, folded.
     // Wave 232 (spec §2.8, the operator's ruling of 2026-12-04): Pull requests is no longer a section either.
     // Wave 241 (spec §2.9): Work state, folded (its body is long), right after Programme; Timers, open (a pending timer is
     // short and has a Cancel), right after Tasks.
+    // Wave 242 (spec §2.8): Docs, the programme's documents, folded (its pill carries the count), right after Work state.
     expect(SECTION_FOLDED_BY_DEFAULT).toEqual({
-      session: false, worktrees: true, programme: false, 'work-state': true, 'landing-line': false, tasks: false,
+      session: false, worktrees: true, programme: false, 'work-state': true, docs: true, 'landing-line': false, tasks: false,
       timers: false, mail: true, helpers: true,
     });
     expect(FOLDABLE_SECTIONS).toEqual([
-      'session', 'worktrees', 'programme', 'work-state', 'landing-line', 'tasks', 'timers', 'mail', 'helpers',
+      'session', 'worktrees', 'programme', 'work-state', 'docs', 'landing-line', 'tasks', 'timers', 'mail', 'helpers',
     ]);
     expect(FOLDABLE_SECTIONS).not.toContain('overview');
   });

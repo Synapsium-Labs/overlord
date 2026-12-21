@@ -384,9 +384,12 @@ describe('the child the server composes is the child real ccd records (child-wor
     const created = eventsOf(h.home, 'create');
     expect(created).toHaveLength(1);
     expect(decOf(created[0]!)).toEqual({ surface: 'agent', actor: 'probe:dec parity' });
-    // And the first spawn already made its root: `_spawn_start` ran before the
-    // fixture's contained tmux refused, and the root is made before the pane.
-    const root = path.join(h.home, '.cc-tmp', id);
+    // And the create act minted its own root, `~/.cc-tmp/<id>+<inc>` named by `$REG/<id>.tmpinc` (temp-root
+    // cleanup PR 6, D-9548), never the flat `<id>` an earlier session of the name may have left.
+    const inc = fs.readFileSync(path.join(h.home, '.cc-sessions', `${id}.tmpinc`), 'utf8').trim();
+    expect(inc).toMatch(/^[0-9a-z]{4}$/);
+    expect(fs.existsSync(path.join(h.home, '.cc-tmp', id)), 'no flat root').toBe(false);
+    const root = path.join(h.home, '.cc-tmp', `${id}+${inc}`);
     expect(fs.statSync(root).isDirectory()).toBe(true);
     expect(fs.statSync(root).mode & 0o777).toBe(0o700);
   });

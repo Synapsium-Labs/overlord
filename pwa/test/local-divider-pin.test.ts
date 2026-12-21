@@ -46,10 +46,12 @@ describe('isLocalDivider', () => {
   });
 
   it('holds for a divider the store mints on a rotation', () => {
+    // A rotation draws its row only with a row above it (Overlord wave 375, review round 2, F3).
+    const notice: SessionStreamMsg = { type: 'notice', message: 'a notice' };
     const rotated: SessionStreamMsg = { type: 'rotated', uuid: 'u2' };
-    const s = applySessionMsg(emptySnap(), rotated);
-    expect(s.events).toHaveLength(1);
-    const divider = s.events[0];
+    const s = applySessionMsg(applySessionMsg(emptySnap(), notice), rotated);
+    expect(s.events).toHaveLength(2);
+    const divider = s.events[1];
     expect(divider).toBeDefined();
     expect(isLocalDivider(divider as ChatEvent)).toBe(true);
   });

@@ -62,7 +62,7 @@ import {
   diffForeignKeys, ftsTablesHealthy, FTS_REBUILD_STEP, decideCounterResets, decideIntegrity,
   RECOVER_PHASES, RECOVER_JOURNAL_PHASES, formatRecoverCursor, parseRecoverCursor, orderJournalFiles, indexRecord, replayStep, nextUnmovedTicks, HEALTH_META,
   mergeJournalByTime, decideBind, restoreNameOk,
-  EXPORT_DIR, EXPORT_SEGMENT_MAX_BYTES, EXPORT_SEGMENT_FORMAT, segmentName, nextSegmentSeq, planSegment, budgetHeldPass, CLAUDE_CODE_DEFAULT_RETENTION_DAYS,
+  EXPORT_DIR, EXPORT_SEGMENT_MAX_BYTES, EXPORT_SEGMENT_MAX_MEMBERSHIPS, EXPORT_SEGMENT_FORMAT, segmentName, nextSegmentSeq, planSegment, budgetHeldPass, CLAUDE_CODE_DEFAULT_RETENTION_DAYS,
   shortestRetention, exportHorizonDays, decideExportPass, planExportRoom, exportPassIntervalMs, exportMarkFailsOf, decideMarkOutcome,
   decideMarkCheck, missingSegmentNames, deadFileSourceKey, decideSegmentReplay, orderSegmentNames, entryMayHoldMark, segmentMayMarkEntry,
   decideSegmentWhole, decideSegmentOwn, readSegmentNameList,
@@ -8348,13 +8348,25 @@ function transcriptFiles(db, homes, homeDays) {
  *  - `transcripts`: EVERY transcript, a file-less one included (no clock: due at once), `{ key, files }`, ready for lib's
  *    dueTranscriptKeys, the default per-copy rule's prefilter (B2's D-4735 history-export-due-per-copy).
  *  `homeDays` is home to retention days; with no home at all, a file's home is undefined, which fileDueMs reads as the
- *  harness default, as it reads null. */
-function exportFileClock(db, homeDays) {
+ *  harness default, as it reads null.
+ *  `filesOf` builds each transcript's list ONCE and answers that same frozen list on every later call: the export pass puts
+ *  it on every candidate row, so a transcript that lives in many lane homes (a session moved across accounts keeps a copy in
+ *  each) cost one list per ROW and ran the pass out of heap (about 400 MB live for 122,000 rows of four transcripts,
+ *  measured on a fleet). Frozen, because every row now shares it: lib only reads it. */
+export function exportFileClock(db, homeDays) {
   const homes = Object.keys(homeDays);
   const minDays = shortestRetention(homeDays);
   const minHome = homes.find((h) => homeDays[h] === minDays);
   const files = transcriptFiles(db, homes, homeDays);
-  const filesOf = (pk) => (files.get(pk) ?? []).map((f) => ({ home: f.home ?? minHome, mtimeMs: f.mtimeMs, present: f.present }));
+  const lists = new Map();
+  const filesOf = (pk) => {
+    let list = lists.get(pk);
+    if (list === undefined) {
+      list = Object.freeze((files.get(pk) ?? []).map((f) => Object.freeze({ home: f.home ?? minHome, mtimeMs: f.mtimeMs, present: f.present })));
+      lists.set(pk, list);
+    }
+    return list;
+  };
   const transcripts = db.prepare('SELECT transcript_pk FROM transcripts ORDER BY transcript_pk').all()
     .map((r) => ({ key: r.transcript_pk, files: filesOf(r.transcript_pk) }));
   return { minDays, files, filesOf, transcripts };
@@ -9612,6 +9624,11 @@ const EXPORT_SEQ_META = 'export_seq';
  *  wall clock stepped back after the attempt) never outlives the next completed pass. A killed pass writes nothing here,
  *  and the next tick retries it. */
 const EXPORT_ATTEMPT_META = 'export_attempt_ms';
+/** meta: when the export pass now running started, written just before it and deleted when it returns or throws
+ *  (D-9739). One left behind at the next step is a pass the run ended inside it (the unit's
+ *  deadline kills the process, and no catch runs): that step counts it as an attempt, so the cadence waits its interval rather
+ *  than run the same pass into the same deadline every tick. */
+const EXPORT_RUNNING_META = 'export_pass_running_ms';
 /** Names tried past a taken one before the pass fails: a directory whose names keep appearing under the lock is a fault,
  *  never a loop (§9.15 "Write"). */
 const EXPORT_SEQ_RETRIES = 8;
@@ -9799,26 +9816,33 @@ function exportSelect(db, ctx, nowMs, homeDays, boundBytes) {
     const pk = Number(r.transcript_pk);
     const ids = new Set(s.rowBlobs.all(id, id, id).map((b) => Number(b.blob_id)));
     for (const sc of linkedOf(pk).get(id) ?? []) ids.add(sc.blobId);
-    return { kind: 'entry', id, pks: [pk], cand: { key: `e${id}`, tsMs: r.ts_ms === null ? null : Number(r.ts_ms), files: filesOf(pk), blobs: blobsFor(ids) } };
+    // One membership a copy: a row of a transcript kept in many lane homes is in each of its files (D-9739).
+    const files = filesOf(pk);
+    return { kind: 'entry', id, pks: [pk], cand: { key: `e${id}`, tsMs: r.ts_ms === null ? null : Number(r.ts_ms), files, blobs: blobsFor(ids), memberships: files.length } };
   };
   const sidecarCand = (r) => {
     const id = Number(r.blob_id);
     const pks = [...new Set(s.unlinkedOf.all(id).map((x) => Number(x.transcript_pk)))];
-    return { kind: 'sidecar', id, pks, cand: { key: `s${id}`, tsMs: null, files: pks.flatMap(filesOf), blobs: blobsFor([id]) } };
+    return { kind: 'sidecar', id, pks, cand: { key: `s${id}`, tsMs: null, files: pks.flatMap(filesOf), blobs: blobsFor([id]), memberships: 0 } };   // an unlinked sidecar has no memberships
   };
   let left = boundBytes;
+  // The segment's bound in memberships (lib EXPORT_SEGMENT_MAX_MEMBERSHIPS), or an in-process test's ctx.deps.exportMaxMemberships (D-4247).
+  let leftMembers = Number.isSafeInteger(ctx.deps?.exportMaxMemberships) && ctx.deps.exportMaxMemberships >= 0
+    ? ctx.deps.exportMaxMemberships : EXPORT_SEGMENT_MAX_MEMBERSHIPS;
   /** One page through planSegment. False when a due row is left behind (the bound) or its slice of the run's budget ends the selection.
    *  Once an earlier page took a row, this page's first row must fit what is left (takenBefore): only the pass's first row
    *  is taken whatever its size. No reducer is passed: planSegment's default is the census's (B2's per-copy reducer), so the
    *  pass and the census answer one clock (RD1). */
   const decide = (cands) => {
     if (cands.length > 0) {
-      const plan = planSegment({ nowMs, homeRetentionDays: homeDays, rows: cands.map((c) => c.cand), boundBytes: left, takenBefore: sel.taken.length > 0 });
+      const plan = planSegment({ nowMs, homeRetentionDays: homeDays, rows: cands.map((c) => c.cand), boundBytes: left, boundMemberships: leftMembers,
+        takenBefore: sel.taken.length > 0 });
       const byKey = new Map(cands.map((c) => [c.cand.key, c]));
       for (const k of plan.take) {
         const c = byKey.get(k);
         sel.taken.push(c);
         for (const pk of c.pks) sel.transcripts.add(pk);
+        leftMembers = Math.max(0, leftMembers - c.cand.memberships);
       }
       for (const k of plan.carry) sel.carry.add(Number(k));
       for (const k of plan.stubs) sel.stubs.add(Number(k));
@@ -9880,17 +9904,8 @@ function writeSegmentRows(db, ctx, seg, sel) {
   const s = exportStmts(db);
   const ins = segmentInserts(seg);
   const out = { entries: [], blobs: [], rows: 0, bytes: 0, stopped: null };
-  // Every membership of the taken entries in ONE scan: schema v1 has no index led by memberships.entry_id, and one scan
-  // a segment costs less than one a row.
-  const want = new Set(sel.taken.filter((t) => t.kind === 'entry').map((t) => t.id));
-  const held = new Map();
-  for (const m of s.memberships.iterate()) {
-    const id = Number(m.entry_id);
-    if (!want.has(id)) continue;
-    const list = held.get(id) ?? [];
-    list.push({ fileId: Number(m.file_id), line: Number(m.line) });
-    held.set(id, list);
-  }
+  // The uuid of every entry written, for its memberships, which go in after the last entry (below).
+  const written = new Map();
   const keys = new Map();
   const files = new Map();
   const done = { families: new Set(), epochs: new Set(), blobs: new Set() };
@@ -9971,7 +9986,6 @@ function writeSegmentRows(db, ctx, seg, sel) {
     const struct = ensureFile(segInt(e.struct_file_id));
     const variants = s.variants.all(id);
     const firsts = variants.map((v) => ensureFile(Number(v.first_file_id)));
-    const copies = (held.get(id) ?? []).map((m) => ({ ...ensureFile(m.fileId), line: m.line }));
     const bd = s.boundary.get(id);
     const sidecars = sel.linked.get(pk)?.get(id) ?? [];
     const keptId = bd !== undefined && bd.kept_blob_id !== null ? Number(bd.kept_blob_id) : null;
@@ -10000,7 +10014,7 @@ function writeSegmentRows(db, ctx, seg, sel) {
       });
     }
     for (const sc of sidecars) ins.sidecar({ ...k, name: sc.name, blob_sha256: shaOf(sc.blobId), uuid: e.uuid, first_seen_ms: sc.firstSeenMs });
-    for (const c of copies) ins.membership({ path: c.path, dev: c.dev, ino: c.ino, uuid: e.uuid, line: c.line });
+    written.set(id, e.uuid);
   };
   for (const t of sel.taken) {
     if (!budgetLeft(ctx.budget)) { out.stopped = 'budget'; break; }
@@ -10012,6 +10026,20 @@ function writeSegmentRows(db, ctx, seg, sel) {
       ensureBlob(t.id);
     }
     out.rows += 1;
+  }
+  // Every membership of the written entries, in ONE scan after the last of them: schema v1 has no index led by
+  // memberships.entry_id, and one scan a segment costs less than one a row. Each copy goes straight into the segment, after its
+  // entry and its file (ensureFile), so replay, which applies a segment's rows in order, places it as before. Nothing is
+  // held: collecting every copy of every taken entry first held one object a copy, and a row of a transcript kept in many
+  // lane homes has one copy per home, so a segment of such rows held tens of millions of them (about 150 MB live for 3.7
+  // million copies, measured on a fleet). A row the budget or history-off left unwritten has no copy here either.
+  if (written.size > 0) {
+    for (const m of s.memberships.iterate()) {
+      const uuid = written.get(Number(m.entry_id));
+      if (uuid === undefined) continue;
+      const f = ensureFile(Number(m.file_id));
+      ins.membership({ path: f.path, dev: f.dev, ino: f.ino, uuid, line: Number(m.line) });
+    }
   }
   return out;
 }
@@ -10279,6 +10307,19 @@ export async function exportStep(db, ctx) {
     const v = getMeta(db, k);
     return v !== null && /^[0-9]{1,16}$/.test(v) ? Number(v) : null;
   };
+  // D-9739: a running mark left behind is a pass the run ended inside it. Its start is an attempt
+  // (the later of it and any standing one), the mark is spent, and it is counted and said once; the cadence below then waits.
+  // A mark that is not a time is still a pass that did not finish, timed at now.
+  if (getMeta(db, EXPORT_RUNNING_META) !== null) {
+    const started = msOf(EXPORT_RUNNING_META) ?? nowMs;
+    withTx(db, 'NORMAL', () => {
+      const prior = msOf(EXPORT_ATTEMPT_META);
+      if (prior === null || started > prior) setMeta(db, EXPORT_ATTEMPT_META, String(started));
+      db.prepare('DELETE FROM meta WHERE k = ?').run(EXPORT_RUNNING_META);
+      bump(db, 'export_pass_killed');
+    });
+    process.stderr.write(`history-sweep: the export pass started at ${new Date(started).toISOString()} did not finish (the run ended inside it); it counts as an attempt, and the next pass waits its interval\n`);
+  }
   // The meta text is measured here; which of the two clocks governs the wait is lib's decision (RD2).
   const first = db.prepare('SELECT ts_ms FROM ticks ORDER BY tick_id LIMIT 1').get();
   const verdict = decideExportPass({
@@ -10313,7 +10354,14 @@ export async function exportStep(db, ctx) {
   // D-6974: the pass runs on its own slice of the run's ONE budget, made fresh here at the pass's start, on a step whose cadence and
   // preflight admitted it. Every byte charged to it is the run's; a step that waits or pauses makes none. Handed on through a spread
   // context, so every ctx.budget read inside exportPass reads the slice.
-  return exportPass(db, { ...ctx, budget: exportPassSlice(ctx) });
+  // D-9739: the running mark brackets the pass, so a run killed inside it leaves the mark for the next step.
+  withTx(db, 'NORMAL', () => { setMeta(db, EXPORT_RUNNING_META, String(nowMs)); });
+  try {
+    return await exportPass(db, { ...ctx, budget: exportPassSlice(ctx) });
+  } finally {
+    // A delete that meets busy leaves the mark, and the next step counts this pass as an attempt: a one-interval wait, never a loss.
+    try { withTx(db, 'NORMAL', () => { db.prepare('DELETE FROM meta WHERE k = ?').run(EXPORT_RUNNING_META); }); } catch { /* the residual above */ }
+  }
 }
 
 // ── W1-B4 Task 8: the marks after a bind (spec §9.15 "After a bind"; D-4226) ───────────────

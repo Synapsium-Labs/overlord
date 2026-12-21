@@ -720,15 +720,17 @@ for (const view of MAIN) {
           return a instanceof HTMLAnchorElement ? a.textContent ?? '' : a?.tagName.toLowerCase() ?? 'null';
         });
         // Chrome takes the frame's own focus off its link when the sheet takes the page's (a focusout with no related target in
-        // the frame, at the sheet's open: measured, with and without this wave's change), so the frame's element while the sheet
-        // is open is what Cancel gives the focus back to inside it. The give-back moves nothing inside the frame.
+        // the frame, at the sheet's open: measured, with and without this wave's change), so while the sheet is open the frame's
+        // active element is its body. Library 1.3.0 gives a link the reader activated with the keyboard and handed to the host
+        // back its focus once the window has it again (D-9278), so after Cancel the frame's active element is the link.
         const whileOpen = await frameActive();
+        expect(whileOpen, 'while the sheet is open, Chrome has taken the frame\'s focus off its link: the frame\'s body is active').toBe('body');
         await sheet.getByRole('button', { name: 'Cancel' }).click();
         await sheet.waitFor({ state: 'detached', timeout: 15_000 });
         expect(await drawerCount(page), 'the drawer stays').toBe(1);
         await expectFocusBackOnFrame(page, frame, 'after Cancel the reader frame is the page\'s active element');
         const trace = (await focusState(frame)).trace.map((e) => e.join(' ')).join(' | ');
-        expect(await frameActive(), `inside the frame, the element it held while the sheet was open (frame events: ${trace})`).toBe(whileOpen);
+        expect(await frameActive(), `inside the frame, the link the Enter opened has the focus back, which the body held while the sheet was open (frame events: ${trace})`).toBe('outside');
       });
     }, T);
 

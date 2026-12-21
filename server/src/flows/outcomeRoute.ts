@@ -7,7 +7,8 @@
 // THE ORDER (the call record's, `coord/coordCallsRoute.ts`): not configured; the box token, before any await; the slug;
 // `byId`/`byUuid`; attribution; ownership (a throw is 503 `run-unreadable`, else 403 `not-your-programme`); the pin and
 // its version (a store that cannot be read is 503 `unavailable`, apart from a version that is absent or unparseable, a 409
-// from the verdict); the verdict; the `flows-engine` row and, only when it is Live and the next block is one the engine
+// from the verdict); for a PR-state gate, the report screened as the verdict would (`refusedBeforePrRead`: a refused report
+// reads no PR), then the one PR read; the verdict; the `flows-engine` row and, only when it is Live and the next block is one the engine
 // enters, the programme's run facts (unreadable: 503 `unavailable`); the entry (a live send with no `key`: 400, nothing
 // written); the ONE write, the row and any mail in one transaction (a throw is 503 `unavailable`; a key naming another
 // report is 409 `conflict`); the answer. A refusal at any step writes nothing.
@@ -15,7 +16,9 @@
 // SHADOW OR LIVE, BY THE ROW (Decision 1): in Shadow the answer names the block the flow leads to and what the engine would
 // do there, and nothing is sent. Live, an instruction or skill block is entered: its prompt is mailed, once, to the session
 // its role names, and the answer's `entered` says so (`sent <role> <session> mail <id>`), or why it was held. A protocol step
-// or a gate stays an observation either way, and no run is written. A repeat of a keyed report answers the first row
+// or a gate stays an observation either way, and no run is written, with two gates the door itself acts on (Kit wave 16): a
+// report into a PR-state gate is accepted only when the server's own PR read (`prOf`, one call, Shadow or Live) matches it,
+// and Live, a report into an approval gate raises the operator's item with the row in one transaction. A repeat of a keyed report answers the first row
 // (`repeat: true`) and sends nothing (Decision 3).
 //
 // Only the programme's bound coordinator reports, this incarnation by its uuid (one per programme, D-8985; a worker's outcome
@@ -25,13 +28,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { refuseRoute } from '../refuse.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
 import { shapeProgramSlug } from '../../../shared/api.js';
-import type { FlowDoc, FlowParse } from '../../../shared/flows.js';
-import { FLOWS_ENGINE_LANE } from '../../../shared/lane-arm.js';
-import { laneArmRowViewOf } from '../coord/laneArm.js';
+import type { FlowDoc, FlowParse, PrGateRead } from '../../../shared/flows.js';
+import type { RaiseItemInput } from '../coord/ledgersStore.js';
+import type { BoundOf } from '../coord/pushOutboxStore.js';
+import { currentWorkRun } from './position.js';
 import type { CoordStore } from '../coord/store.js';
-import { decideEntry, entersStep, type FlowEntryInput } from './entry.js';
-import type { FlowEntryWriteInput } from './flowsStore.js';
-import { decideOutcome } from './outcome.js';
+import { decideEntry, entryWriteOf } from './entry.js';
+import { readEngine } from './engineRead.js';
+import { decideOutcome, refusedBeforePrRead } from './outcome.js';
 
 /** The store as this door sees it (review 4899 F3): the reads it makes and its one write, and nothing else, so no run writer
  *  of `CoordStore` (`advance`, `closeRun`, …) is reachable from here, by the compiler. Declared by its consumer, this door;
@@ -46,6 +50,12 @@ export interface FlowOutcomeRouteDeps {
   now: () => number;
   /** Each role's kickoff prefix (`coord/dispatch.ts#kickoffPrefixFor`), handed in: nothing under `flows/` imports a run writer. */
   prefixFor: (kind: 'work' | 'review') => string;
+  /** The server's own reading of a session's PR (Decision 1), handed in: async because the registry read is. It makes no exec
+   *  and no `gh` call; `routes.ts` builds it from the registry row and the watcher's PR sweep. Asked at most once a report. */
+  prOf: (sessionId: string) => Promise<PrGateRead>;
+  /** The push outbox's bound write for a raised approval item (R6), as the coordinator's raise reaches the operator; absent in a
+   *  composition with no outbox, where the item is raised and no push is armed. */
+  itemBound?: (item: RaiseItemInput) => BoundOf;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -69,13 +79,19 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
       return bad(reply, 'byId and byUuid are required strings');
     }
     if (!(await deps.requireAttribution(reply, byId, byUuid, 'byUuid'))) return;
-    try {
-      if (!coord.claimsProgramme(byId, slug, byUuid)) {
-        return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.notYourProgramme, { detail: `${byId} is not the coordinator of programme ${slug}` });
+    // Ownership is asked twice when the report awaits the PR read (final review I3): once here, once after the await.
+    const ownership = (): FastifyReply | null => {
+      try {
+        if (!coord.claimsProgramme(byId, slug, byUuid)) {
+          return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.notYourProgramme, { detail: `${byId} is not the coordinator of programme ${slug}` });
+        }
+      } catch (err) {
+        return refuseRoute(reply, 'run-unreadable', { detail: err instanceof Error ? err.message : String(err) });
       }
-    } catch (err) {
-      return refuseRoute(reply, 'run-unreadable', { detail: err instanceof Error ? err.message : String(err) });
-    }
+      return null;
+    };
+    const notOwner = ownership();
+    if (notOwner !== null) return notOwner;
     // A database that cannot be read is `unavailable` (503), never folded into "the pinned version cannot be read" (409): the
     // first is the store's failure, the second the programme's state, and a caller retries one and not the other.
     let pin: ReturnType<FlowOutcomeStore['readProgrammeFlowPin']>;
@@ -85,35 +101,63 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     const read = pin === null ? null : coord.readFlowVersion(pin.flowId, pin.version);
     if (read !== null && !read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     const doc = read !== null && read.value !== null ? read.value.doc : null;
-    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug });
+    // A report into a PR-state gate (Kit wave 16, Decision 1) needs the server's own PR read: the facts for the programme's
+    // current work run, then its session's PR once through `prOf` (a run with no session is `no-run`, never asked), Shadow or
+    // Live alike. The facts are read before the PR read's await; the live entry below reads them again after it (`readEngine`),
+    // so a move during the await is seen.
+    let pr: PrGateRead | undefined;
+    let prRunId: number | undefined;
+    const reported = isObject(body) ? body['block'] : undefined;
+    if (doc !== null && doc.ok && typeof reported === 'string'
+      && doc.doc.blocks.some((b) => b.id === reported && b.kind === 'gate' && b.gate?.kind === 'pr-state')) {
+      // A report the verdict would refuse anyway (a bad key, an unknown outcome, an outcome with no edge) reads no PR (review 6019 A1).
+      const early = refusedBeforePrRead(doc, pin !== null, body);
+      if (early !== null) return refuseRoute(reply, early.refusal, { detail: early.detail });
+      const read = coord.flowEntryFacts(slug);
+      if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
+      if (read.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
+      const facts = read.value;
+      const run = currentWorkRun(facts.works);
+      const sessionId = run === null ? null : facts.works.find((w) => w.id === run.id)?.sessionId ?? null;
+      if (sessionId === null) pr = { kind: 'no-run' };
+      else {
+        prRunId = run?.id;
+        // A throw is the read failing, never a 500: it answers `unavailable` like an unreadable registry.
+        try { pr = await deps.prOf(sessionId); } catch (err) {
+          pr = { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      // What was checked before the await may be stale after it (final review I3; in remote mode the read crosses the agent
+      // link): ownership and the pin are asked again, and the entry below reads the facts again, with no await between that
+      // read and the write.
+      const lost = ownership();
+      if (lost !== null) return lost;
+      let pinNow: ReturnType<FlowOutcomeStore['readProgrammeFlowPin']>;
+      try { pinNow = coord.readProgrammeFlowPin(slug); } catch (err) {
+        return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
+      }
+      if (pinNow?.flowId !== pin?.flowId || pinNow?.version !== pin?.version) {
+        return refuseRoute(reply, 'conflict', { detail: `the flow pin of programme ${slug} changed while its PR was read: report again` });
+      }
+    }
+    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug }, pr, prRunId);
     if (!v.ok) return refuseRoute(reply, v.refusal, { detail: v.detail });
     // `pin!` and the parsed doc: `decideOutcome` refuses an unpinned programme and an unreadable version before any ok verdict.
     const flow: FlowDoc = (doc as Extract<FlowParse, { ok: true }>).doc;
-    // The row's state (an unreadable or unknown row is Shadow: doubt never arms a lane), and the run facts only for a step
-    // the engine enters while Live (`entersStep`): a protocol step or a gate is an observation whatever the row says.
-    const live = laneArmRowViewOf(FLOWS_ENGINE_LANE, coord.laneArmSetting(FLOWS_ENGINE_LANE)).live;
-    let engine: FlowEntryInput['engine'] = { live: false };
-    if (live && entersStep(flow, v.next)) {
-      const facts = coord.flowEntryFacts(slug);
-      if (!facts.ok) return refuseRoute(reply, 'unavailable', { detail: facts.detail });
-      if (facts.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
-      engine = { live: true, facts: facts.value };
-    }
-    const decided = decideEntry({ doc: flow, next: v.next, flowId: pin!.flowId, version: pin!.version, engine, reporter: byId,
+    // The engine's state, read by the one reader both doors share (`engineRead.ts`), the facts read now and never before the await.
+    const eng = readEngine(coord, flow, v.next, slug);
+    if (!eng.ok) return refuseRoute(reply, eng.refusal, { detail: eng.detail });
+    const decided = decideEntry({ doc: flow, next: v.next, flowId: pin!.flowId, version: pin!.version, engine: eng.engine, reporter: byId,
       slug, hasKey: v.key !== null, prefixes: { worker: deps.prefixFor('work'), reviewer: deps.prefixFor('review') } });
     if ('refuse' in decided) return refuseRoute(reply, 'bad-request', { detail: decided.detail });
-    let input: FlowEntryWriteInput;
-    if (decided.entry === 'send') {
-      const { entry: _send, ...mail } = decided;
-      input = { kind: 'send', ...mail };
-    } else {
-      input = { kind: 'record', entered: decided.entered };
-    }
+    // The raise (Kit wave 16, Decision 2): the item and the row in one transaction; the push outbox's reach rides it when the
+    // composition has one (`itemBound`).
+    const input = entryWriteOf(decided);
     let w: ReturnType<FlowOutcomeStore['recordFlowEntry']>;
     try {
       w = coord.recordFlowEntry({ program: slug, flowId: pin!.flowId, version: pin!.version, blockId: v.blockId,
         outcome: v.outcome, nextBlock: v.next, wouldSend: v.wouldSend, byId, at: deps.now(), evidence: v.evidence,
-        clientKey: v.key }, input);
+        clientKey: v.key }, input, input.kind === 'raise' ? deps.itemBound?.(input.item) : undefined);
     } catch (err) {
       return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
     }

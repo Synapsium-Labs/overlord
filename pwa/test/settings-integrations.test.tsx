@@ -101,13 +101,14 @@ describe('the section', () => {
 describe('its entry on the Settings index', () => {
   const entry = (): HTMLElement => screen.getByRole('navigation', { name: SETTINGS_INDEX_TEXT.navLabel }).querySelector<HTMLElement>('a[data-section="integrations"]')!;
 
-  // Polish wave 214: Debug follows it, drawn always and last (`settings-debug.test.tsx`).
-  it('is the last section before Debug, with its icon, its one-line summary and a measured status', async () => {
+  // Polish wave 214: Debug follows it, drawn always and last (`settings-debug.test.tsx`); settings S1 puts Edit as JSON, the
+  // whole document, between them, just before Debug.
+  it('is the last section before Edit as JSON and Debug, with its icon, its one-line summary and a measured status', async () => {
     reads();
     renderSettings(null);
     await settle();
     const rows = [...document.querySelectorAll('a[data-section]')].map((a) => a.getAttribute('data-section'));
-    expect(rows.slice(-2)).toEqual(['integrations', 'debug']);
+    expect(rows.slice(-3)).toEqual(['integrations', 'edit-as-json', 'debug']);
     expect(entry()).toHaveAttribute('href', '/settings/integrations');
     expect(entry().querySelector('.settings-index-name')?.textContent).toBe('Integrations');
     expect(entry().querySelector('.settings-index-purpose')?.textContent).toBe(SETTINGS_INDEX_TEXT.purpose.integrations);

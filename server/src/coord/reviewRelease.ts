@@ -20,7 +20,8 @@ import { ITEM_TITLE_MAX, isReleaseReviewAction, itemRunName, releaseReviewAction
 import { CHILD_RECLAIM_SKIP, type ChildReclaimSweepVerdict } from '../childReclaimSweep.js';
 import { readCoordinatorOfRun } from './bindingReads.js';
 import type { WatcherCoordPort } from './ports.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { sendRunNoticeTx } from './rundefsTx.js';
+import { RunNoticeHeld } from './stall.js';
 import type { ItemReachOf } from './pushOutboxStore.js';
 
 /** One review child the pass judged `review-report-stale`: the child, the review run that minted it and the run it reviewed. */
@@ -153,8 +154,13 @@ export function routeReviewReleases(
         if (coordinator === null) return null;
         const mail = reviewReleaseAskMail({ itemId, sessionId: s.sessionId, reviewRunId: s.reviewRunId, reviewedRunId: s.reviewedRunId,
           reviewName, graceSeconds: askGraceSeconds() });
-        return insertSystemMailTx(coord, null, { fromId: 'operator', toId: coordinator, runId: null, kind: 'status',
+        // `hold`: a coordinator changed under the raise holds the notice, and the throw rolls the item back with it; the
+        // next pass raises both again, so a mail that names no longer-current recipient never goes out.
+        const a = sendRunNoticeTx(coord, { notice: 'review-kept-ask', runId: s.reviewedRunId, want: { recipient: { column: 'claimedBy', id: coordinator } },
+          mode: 'hold', handle: coord }, null, { fromId: 'operator', toId: coordinator, runId: null, kind: 'status',
           subject: mail.subject, body: mail.body, wake: 'never' });
+        if (!a.queued) throw new RunNoticeHeld(a.held);
+        return a;
       }, deps.itemReach?.(input));
       raised.push(out);
     } catch (err) {

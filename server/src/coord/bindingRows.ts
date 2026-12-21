@@ -54,3 +54,12 @@ export const openRows = (rows: readonly SeriesRow[]): SeriesRow[] => {
   const runs = runsOf(rows);
   return rows.filter((_, i) => isOpen(runs[i]!));
 };
+
+/** The rows of many series read in one statement (`CoordStore.seriesRows('either', ids)`), split by id (D-9884): each id's
+ *  series is the rows that name it as worker or as claimant, each row once, in the statement's id order; an id no row names
+ *  has an empty series. The statement's OR, split: no rule of the binding is decided here. */
+export function seriesByIds<R extends Pick<SeriesRow, 'sessionId' | 'claimedBy'>>(rows: readonly R[], ids: readonly string[]): Map<string, R[]> {
+  const out = new Map<string, R[]>(ids.map((id) => [id, []]));
+  for (const r of rows) for (const named of new Set([r.sessionId, r.claimedBy])) if (named !== null) out.get(named)?.push(r);
+  return out;
+}

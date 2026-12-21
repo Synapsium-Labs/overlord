@@ -39,6 +39,7 @@ const MAIL_QUIET_MS = 60_000;
 const MAIL_MAX_ATTEMPTS = 6;
 const TIMER = 'timer';
 const OVERLORD = 'overlord';
+const SERVER = 'server';
 
 const seedRegistry = (home: string, id: string): void => {
   const reg = path.join(home, '.cc-sessions');
@@ -113,8 +114,15 @@ describe('the role overlord is a role, treated as timer is (Overlord W2, request
   it('is a role id, in the map\'s order, and a relay from it is still revived', () => {
     expect(OVERLORD_IDENTITY).toBe(OVERLORD);
     expect(MAIL_ROLE_IDS.has(OVERLORD)).toBe(true);
-    expect([...MAIL_ROLE_IDS]).toEqual(['coordinator', 'operator', TIMER, OVERLORD]);
+    expect([...MAIL_ROLE_IDS]).toEqual(['coordinator', 'operator', TIMER, OVERLORD, SERVER]);
     expect(REVIVE_SKIPPED_SENDERS).not.toContain(OVERLORD);
+  });
+
+  it('the role server (overlaps B) is a role id, record-only, and not a revive-skipped sender', () => {
+    expect(MAIL_ROLE_IDS.has(SERVER)).toBe(true);
+    expect(isRecordOnlySystemSender(SERVER)).toBe(true);
+    for (const id of ['coordinator', 'operator', ID]) expect(isRecordOnlySystemSender(id), id).toBe(false);
+    expect(REVIVE_SKIPPED_SENDERS).not.toContain(SERVER);
   });
 
   it('isRecordOnlySystemSender: true for timer and overlord, false for every other id', () => {
@@ -171,6 +179,21 @@ describe('FleetWatcher.mailSender: a timer mail resolves to no sender', () => {
     expect(parkNoticesTo(coord, OVERLORD)).toBe(0);
     expect(sent.map((p) => p.sessionId)).not.toContain(OVERLORD);
     expect(sent.map((p) => p.sessionId)).toEqual([ID]);
+  });
+
+  it('a parked server mail mails no park notice to the role', async () => {
+    const h = harness('❯ half-typed draft\n');
+    const coord = store(h.home);
+    const sent: PushPayload[] = [];
+    const w = await primedWatcher(h, coord, sent);
+    seedRecipient(h.home);
+    const { id } = queueFrom(coord, SERVER, null);
+    coord.db.prepare('UPDATE mail_deliveries SET attempts = ? WHERE id = ?').run(MAIL_MAX_ATTEMPTS - 1, id);
+
+    await w.sweepMail();
+    expect((coord.db.prepare('SELECT state FROM mail_deliveries WHERE id = ?').get(id) as { state: string }).state).toBe('queued');
+    expect(parkNoticesTo(coord, SERVER)).toBe(0);
+    expect(sent.map((p) => p.sessionId)).not.toContain(SERVER);
   });
 
   it('a session sender is still told and pushed (the control)', async () => {
@@ -256,6 +279,25 @@ describe('CoordStore.runLastMoves: an overlord mail never moves a run either', (
   });
 });
 
+describe('CoordStore.runLastMoves: a server mail never moves a run either', () => {
+  it('reads the run worker\'s own mail and never the server\'s', () => {
+    const coord = store(mkTmp('ccrc-role-senders-'));
+    const opened = coord.openRun({ program: 'prog-a', title: 'T', project: 'project-a', wave: 1, waveOf: 3,
+      claimedBy: 'lane-b-project-a' });
+    if (!('id' in opened)) throw new Error('fixture openRun refused');
+    coord.db.prepare('UPDATE runs SET sessionId = ? WHERE id = ?').run(ID, opened.id);
+    const mailAt = (at: number, fromId: string): void => {
+      coord.db.prepare("INSERT INTO mail (at, fromId, fromUuid, toId, runId, kind, subject, body) VALUES (?, ?, 'u', ?, ?, 'status', 's', 'b')")
+        .run(at, fromId, ID, opened.id);
+    };
+    mailAt(NOW - 3_600_000, ID);
+    mailAt(NOW - 60_000, SERVER);
+    const read = coord.runLastMoves([opened.id]);
+    if (!read.ok) throw new Error(read.detail);
+    expect(read.moves.get(opened.id)).toBe(NOW - 3_600_000);
+  });
+});
+
 describe('POST /api/mail: no session sends as the role', () => {
   let app: FastifyInstance | null = null;
   afterEach(async () => { await app?.close(); app = null; });
@@ -267,6 +309,17 @@ describe('POST /api/mail: no session sends as the role', () => {
     app = await buildServer({ ...testDeps(home), mailToken: TOKEN, coord });
     const res = await app.inject({ method: 'POST', url: '/api/mail', headers: { 'x-ccrc-mail-token': TOKEN },
       payload: { fromId: TIMER, fromUuid: UUID, toId: ID, kind: 'status', subject: 's', body: 'b', artifacts: [] } });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unknown-sender' });
+  });
+
+  it('refuses fromId server as unknown-sender: it has no registry row', async () => {
+    const home = mkTmp('ccrc-role-senders-');
+    seedRegistry(home, ID);
+    const coord = store(home);
+    app = await buildServer({ ...testDeps(home), mailToken: TOKEN, coord });
+    const res = await app.inject({ method: 'POST', url: '/api/mail', headers: { 'x-ccrc-mail-token': TOKEN },
+      payload: { fromId: SERVER, fromUuid: UUID, toId: ID, kind: 'status', subject: 's', body: 'b', artifacts: [] } });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ ok: false, error: 'unknown-sender' });
   });

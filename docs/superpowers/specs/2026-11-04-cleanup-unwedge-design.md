@@ -258,6 +258,7 @@ by path only when all of these hold:
 |---|---|
 | M1 | the witness carries a birth time (as today) and a real recorded device (major not 0) |
 | M2 | no line of this host's mount table carries that device, asked through the one table seam (`_ws_collect_mountinfo`) and its existing parser; an unreadable or empty table is unmeasured |
+| M2b | or, the device being mounted here (D-9698): the root of the file system this host mounts on that device (a mount table line of the device with root `/`, nothing mounted over it, its mount point on that device) was born more than 600 s after the witnessed birth time, so the witnessed directory cannot be on it; anything unproven keeps M2's refusal, and the token binds that birth (`fsborn=`) |
 | M3 | the leaf is a real directory at `~/.cc-tmp/<id>` (lstat, never followed), owned by this user |
 | M4 | the leaf is on the device of the physical `~/.cc-tmp` (`_ws_collect_root_dev`), so it is not a mount |
 | M5 | the leaf's birth time is readable and not earlier than the witnessed birth time (a copy is born after its original) |

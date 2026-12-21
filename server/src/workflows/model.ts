@@ -668,6 +668,8 @@ export interface HelperMeta {
   description: string | null;
   model: string | null;
   effort: string | null;
+  /** D-9781: the meta has no `effort` key at all, so the helper runs at the session's effort (a subagent inherits it). */
+  effortInherited?: true;
   /** The meta's own `finished` marker, the only on-disk end marker. */
   finished: boolean;
   /** The helper transcript's last line's `timestamp`, epoch ms: its last write, and a `finished` row's end time. */
@@ -901,6 +903,7 @@ export function decideAgentHelpers(i: AgentArmInput): AgentArm {
       agentType: capChars(m?.agentType ?? null, HELPER_LABEL_MAX),
       model: capChars(m?.model ?? helperDisplayText(launch?.model), HELPER_LABEL_MAX),
       effort: capChars(m?.effort ?? null, HELPER_LABEL_MAX),
+      ...(m?.effortInherited === true ? { effortInherited: true as const } : {}),
       state,
       startedAt: fromLaunch ?? entryById.get(id)?.startedAt ?? null,
       endedAt, // only a final branch above sets it
@@ -980,8 +983,10 @@ export function rosterInputOf(raw: HookRosterRead | null, at: number | null, now
 }
 
 /** An Agent helper's meta file (`subagents/agent-<id>.meta.json`), narrowed: the facts a row shows and the one on-disk end
- *  marker, `finished` (true only when the file says `true`). Null for bytes that are not a JSON object. */
-export function parseHelperMeta(raw: string): { agentType: string | null; description: string | null; model: string | null; effort: string | null; finished: boolean } | null {
+ *  marker, `finished` (true only when the file says `true`). Null for bytes that are not a JSON object. A meta with NO
+ *  `effort` key (a Workflow's agents write none) carries `effortInherited: true` (D-9781): the helper runs at the session's
+ *  effort, which is not "unknown". A key that is there and unreadable stays a bare null. */
+export function parseHelperMeta(raw: string): { agentType: string | null; description: string | null; model: string | null; effort: string | null; effortInherited?: true; finished: boolean } | null {
   let o: unknown;
   try { o = JSON.parse(raw); } catch { return null; }
   if (o === null || typeof o !== 'object' || Array.isArray(o)) return null;
@@ -989,6 +994,7 @@ export function parseHelperMeta(raw: string): { agentType: string | null; descri
   return {
     agentType: helperDisplayText(r.agentType), description: helperDisplayText(r.description),
     model: helperDisplayText(r.model), effort: helperDisplayText(r.effort), finished: r.finished === true,
+    ...(Object.hasOwn(r, 'effort') ? {} : { effortInherited: true as const }),
   };
 }
 

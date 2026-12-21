@@ -4,14 +4,19 @@
 // (`.github/ci/reach.mjs` READS, pinned by `ci-reach-census.test.ts`). This suite holds the fixture equal to the
 // server's own renderers, so a renderer that changes its words reds here and the fixture is rendered again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { NOW, ID, PEER, emptyBox, echoedBox, sendCalls, literalSends, primed, designate, queueMail, queueBuilt, sweepMany, mailForHeldRow } from './helpers/reportHoldSweep.js';
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
-import { renderInboxWakeLine, renderSpotProbeLine } from '../../shared/overlordInbox.js';
+import { renderInboxWakeBody, renderInboxWakeLine, renderSpotProbeLine } from '../../shared/overlordInbox.js';
 import { renderProviderRetryLine } from '../../shared/provider-retry.js';
-import { FIXED_LINE_MAIL, renderMailNudge, renderOperatorMessageNudge, renderTimerFiredLine } from '../src/coord/envelope.js';
+import { PROGRAM_SLUG_MAX_CHARS } from '../../shared/api.js';
+import { operatorMessageSubject } from '../../shared/operatorMessages.js';
+import {
+  FIXED_LINE_MAIL, renderMailNudge, renderOperatorMessageNudge, renderPairStandsLine, renderTimerFiredLine, type FixedLineMailRow,
+} from '../src/coord/envelope.js';
 import fixture from './fixtures/mail-prompt-forms.json' with { type: 'json' };
 
 // The forms census reads the rows by the HOLD COLUMN, never by a row's name: a row held until acked is never typed, so it
@@ -31,6 +36,8 @@ describe('the mail prompt forms fixture is what the server types', () => {
       spotProbe: renderSpotProbeLine(),
       timerFired: renderTimerFiredLine('timer: 2 due (7, 8)'),
       timerFiredUncounted: renderTimerFiredLine(''),
+      pairStands: renderPairStandsLine('pair: overlap:prog-a:prog-b#2'),
+      pairStandsUnreadable: renderPairStandsLine(''),
       providerRetry: renderProviderRetryLine(),
     });
   });
@@ -53,16 +60,16 @@ describe('the mail prompt forms fixture is what the server types', () => {
     }
     expect(renderMailNudge(fixture.self).startsWith(`${head} `)).toBe(true);
     const FORM_OF: Record<string, string> = { 'operator-message': 'operatorMessage', 'spot-probe': 'spotProbe', 'inbox-wake': 'inboxWake',
-      'provider-retry': 'providerRetry', timer: 'timerFired' };
+      'provider-retry': 'providerRetry', timer: 'timerFired', pair: 'pairStands' };
     expect(FORMS_CENSUS.map((r) => FORM_OF[r.name] ?? `no fixture form for the row ${r.name}`).sort())
       .toEqual(Object.keys(FORM_OF).map((k) => FORM_OF[k]!).sort());
   });
 
   // The census's other direction, in this same suite: every row the forms census leaves out is a row the lane never types, so
   // "left out of the forms" and "never typed" are held equal. The list is the filter's complement, never a name.
-  it('the census is not widened by a second hold word: the timer row, the one `card` row, is in it', () => {
+  it('the census is not widened by a second hold word: the timer and pair rows, the `card` rows, are in it', () => {
     const card = FIXED_LINE_MAIL.filter((r) => r.hold === 'card');
-    expect(card.map((r) => r.name)).toEqual(['timer']);
+    expect(card.map((r) => r.name)).toEqual(['timer', 'pair']);
     for (const r of card) expect(FORMS_CENSUS).toContain(r);
     expect(FORMS_CENSUS.map((r) => r.hold)).not.toContain('acked');
     expect(HELD_ROWS.length + FORMS_CENSUS.length).toBe(FIXED_LINE_MAIL.length);
@@ -103,4 +110,75 @@ describe('a row left out of the forms census is a row the mail lane never types'
       });
     }
   }
+});
+
+// The mail lane never clears a paste chip or a ccrc-mail fence by its shape (desktop polish wave 266): that is safe only while
+// the lane cannot draw one itself. Claude Code folds a typed read into a paste chip only above PASTE_COLLAPSE_FLOOR characters,
+// and no line the lane types opens with a fence. This pins both, so a line that grows past the floor goes red here.
+describe('up to an 80-character id, no line the mail lane types can collapse into a paste chip, and none opens a fence (desktop polish wave 266)', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const SEND_TS = readFileSync(path.join(here, '../src/inject/send.ts'), 'utf8');
+  // Read from the sender's own source line (as paste-pointer-send.test.ts reads it), so send.ts gains no export.
+  const FLOOR = Number(/^const PASTE_COLLAPSE_FLOOR = (\d+);$/m.exec(SEND_TS)?.[1]);
+  const MAX = Number.MAX_SAFE_INTEGER;
+  /** The id length at which the generic nudge first passes the floor: 80 characters fit, 81 do not. */
+  const CROSSING = 81;
+
+  const wake = renderInboxWakeBody({ keys: [], waiting: MAX, firstDue: { kind: 'by', at: MAX } });
+  // A total map: a new row name is a compile error until it has an entry. Each entry is the mail that makes its row's line longest.
+  const LONGEST: Record<FixedLineMailRow['name'], { readonly subject: string; readonly body: string }> = {
+    // The pair line prints both slugs; its figure (266 today) rests on the slug writers' 56-character bound (`shapeProgramSlug`
+    // in shared/api.ts enforces it), since neither the pair-key parser nor the renderer bounds a slug.
+    pair: { subject: `pair: goal-conflict:${'p'.repeat(PROGRAM_SLUG_MAX_CHARS)}:${'q'.repeat(PROGRAM_SLUG_MAX_CHARS)}#${MAX}`, body: '' },
+    timer: { subject: `timer: ${MAX} due`, body: '' },
+    'operator-message': { subject: operatorMessageSubject(MAX), body: '' },
+    'inbox-wake': { subject: 'inbox-wake', body: wake },
+    // The rows whose line takes no input: the empty mail.
+    'spot-probe': { subject: '', body: '' },
+    'provider-retry': { subject: '', body: '' },
+    'overlord-report': { subject: '', body: '' },
+  };
+
+  it('the floor read from the sender is 800', () => {
+    expect(FLOOR).toBe(800);
+  });
+
+  it('the longest-input map names exactly the table\'s rows', () => {
+    expect(Object.keys(LONGEST).sort()).toEqual(FIXED_LINE_MAIL.map((r) => r.name).sort());
+  });
+
+  it('the rows whose line reads its input are given input the line reads, so the map exercises the variable part', () => {
+    const line = (name: FixedLineMailRow['name']): string => FIXED_LINE_MAIL.find((r) => r.name === name)!.line(LONGEST[name], 0);
+    expect(PROGRAM_SLUG_MAX_CHARS).toBe(56);
+    expect(line('pair')).toContain(`goal conflict between ${'p'.repeat(PROGRAM_SLUG_MAX_CHARS)} and ${'q'.repeat(PROGRAM_SLUG_MAX_CHARS)}, episode ${MAX}.`);
+    expect(line('timer')).toContain(`${MAX} of your timers came due`);
+    expect(line('operator-message')).toContain(`Operator message ${MAX}:`);
+    expect(line('inbox-wake')).toContain(`${MAX} waiting in your inbox`);
+    expect(line('inbox-wake')).toContain(`the first lapses in ${Math.ceil(MAX / 1000)} s`);
+  });
+
+  // The known limit: at CROSSING and above, Claude Code can fold the generic nudge into a chip of the lane's own, and the in-call chip
+  // proof then submits it; a leftover one is stashed and given back, never cleared (pinned by the lane rig's 81-character
+  // case in `lane-draft-never-blocks.test.ts`).
+  it('the generic nudge stays at or under the collapse floor up to an 80-character id, and first exceeds it at 81', () => {
+    expect(renderMailNudge('a'.repeat(CROSSING - 1)).length).toBeLessThanOrEqual(FLOOR);
+    expect(renderMailNudge('a'.repeat(CROSSING)).length).toBeGreaterThan(FLOOR);
+  });
+
+  it('every fixed line, rendered by its own row at its longest inputs, stays at or under the floor and is one line', () => {
+    for (const row of FIXED_LINE_MAIL) {
+      const line = row.line(LONGEST[row.name], 0);
+      expect(line.length, row.name).toBeLessThanOrEqual(FLOOR);
+      expect(line.includes('\n'), row.name).toBe(false);
+    }
+  });
+
+  it('no line opens with a fence', () => {
+    const lines = [renderMailNudge('a'.repeat(CROSSING - 1)), ...FIXED_LINE_MAIL.map((row) => row.line(LONGEST[row.name], 0))];
+    for (const line of lines) {
+      // A fence is three or more backticks, then its info string (the mail envelope's is `ccrc-mail`). The line's head,
+      // `ccrc-mail:`, begins with the info string's word but is no fence, so the backticks are what is refused here.
+      expect(line.startsWith('```'), line.slice(0, 40)).toBe(false);
+    }
+  });
 });

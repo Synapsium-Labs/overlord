@@ -46,14 +46,26 @@
 .ph-sheet .ph-refusal { margin: 0; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); color: var(--status-dead-text); background: var(--status-dead-tint-solid); overflow-wrap: anywhere; }
 .ph-sheet .ph-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 
-/* The tabs: one row that wraps, the selected tab underlined in the accent; the count beside each name. A tab is the ghost button
-   with its hairline taken away at rest (the ghost's `border-edge-strong`), so the row reads as tabs, not a row of boxed buttons;
-   only the selected tab's underline is drawn. */
+/* The tabs: one row that wraps at a desk (a phone's scrolls, below), the selected tab underlined in the accent; the count beside
+   each name. A tab is the ghost button with its hairline taken away at rest (the ghost's `border-edge-strong`), so the row reads as
+   tabs, not a row of boxed buttons; only the selected tab's underline is drawn. */
 .ph-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; border-bottom: 1px solid var(--edge-subtle); margin-block: var(--sp-2); }
 .ph-tabs .ph-tab { height: auto; min-height: var(--tap-min); gap: var(--sp-1); border-radius: var(--r-sm) var(--r-sm) 0 0; border-color: transparent; border-bottom: 2px solid transparent; color: var(--ink-secondary); }
 .ph-tabs .ph-tab[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--ink-primary); font-weight: var(--weight-medium); }
 .ph-tabs .ph-tab-count { font: var(--fs-xs) var(--family-mono); color: var(--ink-secondary); }
 .ph-tabs .ph-tab-count[data-tone='danger'] { color: var(--status-dead-text); }
+/* On a phone (the shell's step, shell.css) the five tabs are one line that scrolls sideways inside itself, never the page, with
+   no bar drawn (spec 2026-12-15 §5.5): each tab keeps its words' width on one line, and the screen scrolls the selected tab into
+   view (`Tabs`, ProgrammeScreen.tsx). A scroller clips what is drawn outside it, so a tab's focus ring is drawn inside the tab.
+   At a desk the row is the rule above, unchanged. */
+@media (max-width: 899.98px) {
+  /* The tabs' wrapper is an item of the page's grid (`.wl`), whose track would otherwise take the one line's whole width and push
+     the page sideways; at zero minimum the track is the page's width and the row scrolls inside it. */
+  .ph-tabs-row { min-width: 0; }
+  .ph-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .ph-tabs .ph-tab { flex: 0 0 auto; white-space: nowrap; }
+  .ph-tabs .ph-tab:focus-visible { outline-offset: -2px; }
+}
 .ph-panel { display: grid; gap: var(--sp-3); min-width: 0; }
 
 /* The goals panel's strip, facts, bars and numbered definition of done (spec §3.1). Each ink names the panel (`.pg-goals`,
@@ -105,7 +117,10 @@
 .pw-map .pw-waves,
 .pw-map .pw-sync,
 .pw-map .pw-carried,
+.pw-map .pw-earlier,
 .pw-map .pw-identifier { font-size: var(--fs-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
+/* The earlier-runs count leads the pills; it sits on the middle of their line, not its top. */
+.pw-map .pw-earlier { align-self: center; }
 /* The linked identifier is a TextLink and wears its own hook class, so the plain identifier's colour never lands on it
    over the component's utilities (the hook-class guard): it keeps the link's own colour. */
 .pw-map .pw-identifier-link { font-size: var(--fs-xs); overflow-wrap: anywhere; }
@@ -194,3 +209,107 @@
   text-align: start; line-height: var(--lh-tight); overflow-wrap: anywhere; }
 .pw-map .pw-docs-all { justify-self: start; font-size: var(--fs-meta); }
 .pw-map .pw-docs-note { margin: 0; font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
+
+/* Programme console C5: the run drawer's and the brief drawer's layout (`RunDrawer.tsx`, `BriefDrawer.tsx`), on the sheet's own
+   ground and ink, so they paint nothing; a ticket's name as a control (`.wk-ticket-name`, on the work map and the epic page) and the live chip
+   (`.pw-chip`) and its fallback act (`.pw-chip-abandon`, D-9877) hold the tap floor; the brief's text wraps, never scrolls sideways. */
+.run-drawer,
+.brief-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
+.run-drawer .rdw-facts,
+.brief-drawer .rdw-facts { display: grid; gap: var(--sp-1); margin: 0; }
+.run-drawer .rdw-fact,
+.brief-drawer .rdw-fact { display: grid; grid-template-columns: minmax(0, 8rem) minmax(0, 1fr); gap: var(--sp-2); }
+.run-drawer .rdw-fact dd,
+.brief-drawer .rdw-fact dd { margin: 0; overflow-wrap: anywhere; }
+.run-drawer .rdw-links,
+.run-drawer .rdw-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin: 0; }
+.run-drawer .rdw-link,
+.run-drawer .rdw-claims,
+.run-drawer .rdw-abandon,
+.run-drawer .rdw-reclaim,
+.pw-map .pw-chip,
+.pw-map .pw-chip-abandon { width: auto; min-width: var(--tap-min); min-height: var(--tap-min); padding-inline: var(--sp-2); }
+.brief-drawer .brief-title { margin: 0; overflow-wrap: anywhere; }
+.brief-drawer .brief-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm) var(--family-mono); }
+.wk-ticket-name { min-width: 0; overflow-wrap: anywhere; text-align: start; min-height: var(--tap-min); }
+.wk-ticket-link { min-width: 0; overflow-wrap: anywhere; }
+
+/* The workspace responds to the width left after navigation and split panes. */
+.wl.ph-workspace {
+  --wl-measure: 104rem;
+  container: programme / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  margin-inline: auto;
+}
+.ph-workspace .ph-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border: 1px solid var(--edge-subtle);
+  gap: var(--sp-2);
+}
+.ph-head .ph-context {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-width: 0;
+  font-size: var(--fs-sm); color: var(--ink-secondary); overflow-wrap: anywhere;
+}
+.ph-workspace .pb-figure { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.ph-workspace .pb-figure > [aria-hidden] { display: none; }
+.ph-workspace .pb-link { border-color: transparent; padding-inline: var(--sp-1); font-size: inherit; width: auto; }
+.ph-workspace .ph-refresh { padding: 0; min-width: var(--tap-min); width: var(--tap-min); }
+.ph-workspace .ph-context > * { width: auto; }
+.ph-head .ph-context a { border-color: transparent; font-size: inherit; min-width: 0; white-space: normal; height: auto; padding-inline: var(--sp-1); color: var(--ink-primary); font-weight: var(--weight-medium); }
+.ph-context .ph-slug { font-size: var(--fs-meta); }
+.ph-workspace .ph-name { grid-column: 1 / -1; flex-wrap: nowrap; }
+.ph-workspace .pv-ico { flex: none; font-size: var(--fs-page); }
+.ph-workspace .pv-title { font-size: var(--fs-page); letter-spacing: var(--ls-tight); min-width: 0; }
+.ph-workspace .ph-picker { flex: none; }
+.ph-workspace .pv-sub { grid-area: 1 / 2; }
+.ph-workspace .ph-bar, .ph-workspace .pv-facts { grid-column: 1 / -1; }
+.ph-workspace .ph-bar { justify-content: flex-start; }
+.ph-workspace .ph-counters { flex: 1; max-width: 30rem; gap: 0; }
+.ph-workspace .ph-counters li + li { border-inline-start: 1px solid var(--edge-subtle); }
+.ph-workspace .ph-counters li { min-width: 0; flex: 1; }
+.ph-workspace .ph-counter {
+  width: 100%; padding: var(--sp-1); border: 0; white-space: normal; overflow-wrap: anywhere;
+  gap: var(--sp-2); font-size: var(--fs-sm);
+}
+.ph-workspace .ph-counter-value { font: var(--weight-semibold) var(--fs-base) var(--family-ui); font-variant-numeric: tabular-nums; }
+.ph-workspace .pv-facts {
+  padding-block-start: var(--sp-2); border-top: 1px solid var(--edge-subtle);
+  align-items: center; gap: var(--sp-2) var(--sp-3);
+}
+.ph-workspace .pv-facts :is(.pv-coordinator, .pv-counts, .pv-lamp) {
+  font: var(--fs-sm) / var(--lh-normal) var(--family-ui); font-variant-numeric: tabular-nums;
+}
+.ph-head .pv-facts :is(.pv-line, .pv-pending) {
+  flex: 1 1 55%; font-size: var(--fs-sm); color: var(--ink-primary);
+}
+.ph-workspace .pv-pending {
+  border-inline-start: 2px solid var(--status-attention);
+  padding: var(--sp-2); background: color-mix(in srgb, var(--status-attention) 6%, transparent);
+}
+.ph-workspace .pv-resume { width: auto; min-height: var(--tap-min); margin-inline-start: auto; }
+.ph-workspace .ph-tabs { margin-block: 0 var(--sp-2); }
+.ph-workspace .ph-tab { padding-inline: calc(var(--nav-target) / 3); }
+.ph-workspace .ph-tab[aria-selected='true'] { background: var(--accent-tint); }
+.ph-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; min-width: 0; }
+.ph-current { display: none; }
+@container programme (max-width: 46rem) {
+  .ph-workspace .ph-head { padding: var(--sp-2); gap: var(--sp-1); }
+  .ph-workspace .pv-ico, .ph-workspace .pv-title { font-size: var(--fs-lg); }
+  .ph-workspace .ph-counters { flex: 1 1 70%; }
+  .ph-workspace .ph-acts:has(button + button) { flex-basis: 100%; }
+  .ph-workspace .ph-counter { flex-direction: column-reverse; gap: 0; font-size: var(--fs-xs); }
+  .ph-workspace .pv-resume { width: 100%; }
+  .ph-workspace .ph-acts { gap: var(--sp-1); }
+}
+@container programme (min-width: 72rem) {
+  .ph-body:has(.ph-current) { grid-template-columns: minmax(0, 1fr) 21rem; gap: var(--sp-4); }
+  .ph-current {
+    display: grid; background: var(--bg-surface); color: var(--ink-primary); padding: var(--sp-3);
+    border: 1px solid var(--edge-subtle); border-radius: var(--r-md);
+  }
+  .ph-current h2 { font-size: var(--fs-base); margin: 0 0 var(--sp-2); }
+  .ph-current button { display: flex; gap: var(--sp-2); justify-content: flex-start; min-height: var(--nav-target); }
+  .ph-current button span:last-child { margin-inline-start: auto; color: var(--ink-secondary); }
+}

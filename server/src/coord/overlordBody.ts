@@ -13,7 +13,7 @@
 // shell would carry the variable down to every child, so `withoutClaudeCode` takes it out of the environment for the one
 // synchronous moment the child is started (an `execFile` reads the environment as it spawns), and puts it back.
 import { isRegistryId, type ChildReclaimGeneration, type RouteFields } from '../../../shared/api.js';
-import { OVERLORD_PROJECT, type OverlordModelClass } from '../../../shared/overlord-designation.js';
+import { OVERLORD_PROJECT, OVERLORD_TITLE, type OverlordModelClass } from '../../../shared/overlord-designation.js';
 import {
   CCD_ARGV, WS_TITLE_CAP, WS_WRAPPER_CAP, capSupported, ccdCan, type ActorFlags, type CcdArgv,
 } from '../ccdargv.js';
@@ -23,11 +23,9 @@ import { parsePoolAnswer, type PoolAnswerRead } from '../poolrule.js';
 import { classifyProjectAddFailure } from '../projectAdd.js';
 import type { SessionRecord, SingleRead } from '../registry.js';
 import type { CcdResult, RunCcd } from './ports.js';
+import { redactCommand } from './redact.js';
 import { classifyAddFailure } from '../workspaceCreate.js';
 import type { BodyAnswer, CreateAnswer, KeepAwakeAnswer, OverlordBody, StopAnswer } from './overlordRoutes.js';
-
-/** The Overlord's display title, passed to `ws-add --title` (the named create's mark, which the sweep exempts). */
-const OVERLORD_TITLE = 'Overlord';
 
 /** `$REG/<id>.generation`, as `childReclaimGenerationRead` answers it (L0's one shape): the value, a proven absence, or a
  *  read that failed. */
@@ -56,12 +54,19 @@ export interface OverlordBodyDeps {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+/** The first line that is not one of ccd's warnings (`ccd: warn: …` or `warn: …`), else the first line: a warning printed
+ *  before the refusal (a missing deny file, a failed fetch) is not why the call failed (overlord-start-own-repo). */
+const WARNING = /^(ccd: )?warn: /;
+const firstSaid = (s: string): string =>
+  s.split('\n').map((l) => l.trim()).find((l) => l !== '' && !WARNING.test(l)) ?? firstLine(s);
 
-/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line. */
+/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line that is not a
+ *  warning. Every token-shaped string in it is masked (`redactCommand`, the one egress redactor): the detail is answered to the
+ *  console and written to the log, and ccd's words are text it did not choose (overlord-start-own-repo). */
 function detailOf(verb: string, r: CcdResult): string {
-  if (r.ran === false) return `${verb} did not run (${r.reason}): ${r.detail}`;
-  const said = firstLine(r.stderr) || firstLine(r.stdout);
-  return `${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`;
+  if (r.ran === false) return redactCommand(`${verb} did not run (${r.reason}): ${r.detail}`);
+  const said = firstSaid(r.stderr) || firstSaid(r.stdout);
+  return redactCommand(`${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`);
 }
 
 /** `run`, with `CLAUDECODE` out of `env` while the child starts. The runner starts its child before its first await, so the
@@ -116,11 +121,12 @@ export function ccdOverlordBody(deps: OverlordBodyDeps): OverlordBody {
     if (!res.ok) {
       const detail = detailOf('ws-add', res);
       // A call that never started is a call that made nothing; a call cut short, or lost, may have made the session.
-      if (res.ran === false && res.reason === 'spawn') return { ...refuse(detail), created: 'no' };
+      // Either way `detail` is the runner's words, not ccd's answer: `lost` says so (review 5992 F7).
+      if (res.ran === false && res.reason === 'spawn') return { ...refuse(detail), created: 'no', lost: true };
       if (res.ran === false || cutShort(res) !== false) {
         // A lost answer whose re-measure reads absent still owes the stop: ccd may yet make the session (review 2349 F3).
         const seen = await remeasured(id);
-        return { ...refuse(`ws-add's answer was lost: ${detail}`), created: seen === 'no' ? 'unknown' : seen };
+        return { ...refuse(`ws-add's answer was lost: ${detail}`), created: seen === 'no' ? 'unknown' : seen, lost: true };
       }
       // ccd answered. Only its refusals made before the row exists answer `no`; ccd's own `spawn failed` (rc 3 to 6) says the session
       // exists, is claimed and is supervised, so it answers `yes`; every other failure is re-measured from the registry (review 2349 F1).
@@ -144,7 +150,10 @@ export function ccdOverlordBody(deps: OverlordBodyDeps): OverlordBody {
     if (!isRegistryId(id)) return refuse('the session id is not a registry id');
     if (!ccdCan(state(), 'routeSet')) return refuse('the deployed ccd cannot write a route (route-v1)');
     const res = await ran(CCD_ARGV.routeSet(id, fields));
-    return res.ok ? { ok: true } : refuse(detailOf('route', res));
+    if (res.ok) return { ok: true };
+    // Wave 361: a call that never ran or was cut short (or whose ending cannot be measured) keeps that distinction (`lost`), so
+    // the renewal's write-set can tell a passing refusal from ccd's own answer (`renewalPreCall.ts#writeRefusalLasts`).
+    return res.ran === false || cutShort(res) !== false ? { ...refuse(detailOf('route', res)), lost: true } : refuse(detailOf('route', res));
   }
 
   async function writeSet(id: string, set: { poolset: string; acctorder: string }): Promise<BodyAnswer> {

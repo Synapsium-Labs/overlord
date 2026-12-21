@@ -348,10 +348,10 @@ describe('Box settings card: what the library calls a fold (characterization, tw
 });
 
 describe('Box settings card: families (D17)', () => {
-  it('F1: families from the L0 table, in BOX_SETTING_FAMILIES order, all closed, 73 rows', () => {
+  it('F1: families from the L0 table, in BOX_SETTING_FAMILIES order, all closed, 74 rows', () => {
     const { container } = renderCard([fleet(ok(v2doc()))]);
     const expected = [
-      'Backups and updates: 7 settings, none set', 'Session slice: 5 settings, none set', 'Test runs: 8 settings, none set',
+      'Backups and updates: 7 settings, none set', 'Session slice: 6 settings, none set', 'Test runs: 8 settings, none set',
       'Graph: 23 settings, none set', 'Keepalive: 3 settings, none set', 'Usage sweep: 1 setting, none set',
       'Test box: 16 settings, none set', 'Carry copies: 1 setting, none set', 'Browser tools: 2 settings, none set',
       'Memory gate: 4 settings, none set', 'Limit rescue: 2 settings, none set', 'Admin merge: 1 setting, none set',
@@ -361,7 +361,7 @@ describe('Box settings card: families (D17)', () => {
     expect(summaries(block('fleet'))).toEqual(expected);
     for (const d of container.querySelectorAll<HTMLDetailsElement>('details')) expect(d.open).toBe(false);
     expect(container.querySelectorAll('.box-settings-row')).toHaveLength(v2Rows().length);
-    expect(v2Rows()).toHaveLength(73);
+    expect(v2Rows()).toHaveLength(74);
   });
 
   it('F2: a row sits in its table family', () => {
@@ -487,7 +487,7 @@ describe('Box settings card: a server-role node (D21)', () => {
       expect(familyEl(container, f), f).toBeNull();
       for (const k of familyKeys(f)) expect(within(b).queryByText(k), k).toBeNull();
     }
-    expect(lines).toContain('Session slice: 5 settings, not used on this role');
+    expect(lines).toContain('Session slice: 6 settings, not used on this role');
     expect(lines).toContain('Carry copies: 1 setting, not used on this role');
     expect(familyEl(container, 'updates')).not.toBeNull();
     const budget = rowOf(b, 'CCRC_MODELS_ADVANCE_BUDGET_S');

@@ -40,7 +40,15 @@ const NO_ANSWER_LINE = "no answer: the operator ticked it with no note (a do ite
 /** The body: what the item was, what the operator answered (a do item's note is its answer; with none, the line that says
  *  so), and the standing instruction. The coordinator never takes a tick as proof; it measures, as it does a worker's
  *  wave-done (spec Figure 3). */
-export function itemMailBody(item: Pick<ItemRow, 'id' | 'program' | 'kind' | 'title'>, answer: string | null): string {
+export function itemMailBody(item: Pick<ItemRow, 'id' | 'program' | 'kind' | 'title'>, answer: string | null, gate = false): string {
+  // An approval gate's item settles on the tick (D-9735): confirm and return both answer `not-open`, so the standing
+  // instruction would send the coordinator to a verb that refuses. The gate form says there is nothing to do with the item.
+  if (gate) {
+    return [
+      `The operator answered approval gate item ${item.id}${answer === null ? '' : `: ${answer}`}. The answer is final and the item is settled (D-9735); there is nothing to confirm or return.`,
+      `Programme ${item.program}: ${item.title}`,
+    ].join('\n');
+  }
   return [
     `The operator ticked item ${item.id} (${item.kind}) of programme ${item.program}: ${item.title}`,
     answer === null ? NO_ANSWER_LINE : `The operator's answer: ${answer}`,
@@ -51,9 +59,9 @@ export function itemMailBody(item: Pick<ItemRow, 'id' | 'program' | 'kind' | 'ti
 /** The tick's subject and body, bounded in bytes (review 1335 F6): the ingress bounds a peer's mail
  *  (`MAIL_BODY_MAX_BYTES`), `insertMail` does not, and the body is typed into a pane, so a body past the cap is refused here
  *  with its measured size rather than queued. The subject is cut to fit by `itemMailSubject`. */
-export function tickMail(item: Pick<ItemRow, 'id' | 'program' | 'kind' | 'title'>, answer: string | null):
+export function tickMail(item: Pick<ItemRow, 'id' | 'program' | 'kind' | 'title'>, answer: string | null, gate = false):
   { ok: true; subject: string; body: string } | { ok: false; bytes: number; limit: number } {
-  const body = itemMailBody(item, answer);
+  const body = itemMailBody(item, answer, gate);
   const bytes = bytesOf(body);
   if (bytes > MAIL_BODY_MAX_BYTES) return { ok: false, bytes, limit: MAIL_BODY_MAX_BYTES };
   return { ok: true, subject: itemMailSubject(item), body };

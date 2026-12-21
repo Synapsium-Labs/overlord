@@ -3,13 +3,14 @@
 // trace job's 1560 s budget under `strace -f`; the fixtures the parts share are in `ccrc-doctorFixture.ts`.
 import { describe, it, expect } from 'vitest';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { writeFileSync, mkdirSync, symlinkSync, rmSync, chmodSync, utimesSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, symlinkSync, rmSync, chmodSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { seedAccountsSh } from './ccdWsHelpers.js';
 import { writeShippedTimer } from './shippedTimers.js';
 import { describeLinux, itLinux } from './platformFixtures.js';
-import { installDoctorHooks, REPO, CHECKS_SRC, BASH, stubBin, linkReal, shq, writeCcrcEnv, unitDirOf, unitFileOf, writeUnitFile, removeUnitFile, doctorEnv, runDoctor, healthy, lineFor, anyVerdictFor, HEALTHY_SKIPS } from './ccrc-doctorFixture.js';
+import { installDoctorHooks, REPO, CHECKS_SRC, BASH, stubBin, linkReal, shq, writeCcrcEnv, unitDirOf, unitFileOf, writeUnitFile, removeUnitFile, doctorEnv, runDoctor, healthy, lineFor, anyVerdictFor, HEALTHY_SKIPS, itDoctors, doctorBudgetMs, DOCTOR_SLOWEST_MS } from './ccrc-doctorFixture.js';
+import { SUITE_CASE_MS, TIME_SCALE } from './timeScale.js';
 
 // Each case's homes go when the case ends, not in a file-wide end sweep (R100, review 518's S1): that sweep overran vitest's 20 s
 // hook timeout on the one file this family was split from. Registered before `installDoctorHooks()`'s root `afterEach` (the codex
@@ -155,7 +156,7 @@ describe('ccrc doctor: transcripts', () => {
     // No overall-`.code` assertion — see the same note on the test above.
   });
 
-  it('passes vacuously on a box with no sessions', () => {
+  itDoctors(2)('passes vacuously on a box with no sessions', () => {
     // The doctor's own healthy fixture has no `$HOME/.cc-sessions` at all — a
     // SKIP there is a check that cannot be counted (`_check_routing`'s rule:
     // it must state its own PASS in the same words a populated registry
@@ -167,7 +168,7 @@ describe('ccrc doctor: transcripts', () => {
     expect(runDoctor(home).code).toBe(0);
   });
 
-  it.skipIf(process.getuid?.() === 0)('fails when the registry cannot be searched', () => {
+  itDoctors(2, it.skipIf(process.getuid?.() === 0))('fails when the registry cannot be searched', () => {
     const home = healthy('ccrc-doctor-transcripts-unsearchable-');
     seedAccountsSh(home, TRANSCRIPT_ROSTER);
     const reg = join(home, '.cc-sessions');
@@ -186,7 +187,7 @@ describe('ccrc doctor: transcripts', () => {
     }
   });
 
-  it('warns when the roster projection cannot be read but sessions exist to measure', () => {
+  itDoctors(2)('warns when the roster projection cannot be read but sessions exist to measure', () => {
     // The reordering that keeps the vacuous-PASS case above vacuous: an
     // unreadable/absent roster is only this check's business once there is
     // at least one session for `_ccrc_cfg_dir` to have resolved. `healthy()`
@@ -426,7 +427,7 @@ describe('ccrc doctor: transcripts', () => {
     });
   }
 
-  it('fails when the registry path is a file, or a symlink to nothing (D-4941)', () => {
+  itDoctors(2)('fails when the registry path is a file, or a symlink to nothing (D-4941)', () => {
     for (const shape of ['file', 'dangling'] as const) {
       const home = healthy(`ccrc-doctor-transcripts-${shape}-`);
       seedAccountsSh(home, TRANSCRIPT_ROSTER);
@@ -723,7 +724,7 @@ describe('ccrc doctor: transcripts', () => {
 // needs a FLEET box, and the "no puller by configuration" SKIP is the one
 // `healthy()` already proves on its own.
 describe('ccrc doctor: update-sync', () => {
-  it('SKIPs — no puller by configuration — on a box with no ccd-update-sync.timer installed at all', () => {
+  itDoctors(3)('SKIPs — no puller by configuration — on a box with no ccd-update-sync.timer installed at all', () => {
     const home = healthy('ccrc-doctor-update-sync-no-unit-');
     const line = lineFor(runDoctor(home).stdout, 'update-sync');
     expect(line).toBeUndefined();   // lineFor is PASS/WARN/FAIL only
@@ -801,7 +802,7 @@ describe('ccrc doctor: update-sync', () => {
     expect(r.code).toBe(1);
   });
 
-  itLinux('PASSes when the timer is installed and the projection is fresh', () => {
+  itDoctors(2, itLinux)('PASSes when the timer is installed and the projection is fresh', () => {
     const home = healthy('ccrc-doctor-update-sync-fresh-');
     writeUnitFile(home, 'ccd-update-sync.timer');
     writeFileSync(join(home, 'fixture-unit-ccd-update-sync.timer'), 'active\n');
@@ -875,7 +876,7 @@ describe('ccrc doctor: update-sync', () => {
 //     the branch's own comment claims.
 
 describe('ccrc doctor: config', () => {
-  it('warns, and names ccrc install, when the box has no ccrc.env at all', () => {
+  itDoctors(2)('warns, and names ccrc install, when the box has no ccrc.env at all', () => {
     const home = healthy('ccrc-doctor-config-none-');
     rmSync(join(home, '.ccrc', 'ccrc.env'), { force: true });
     const lines = runDoctor(home).stdout.split('\n');
@@ -1128,7 +1129,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(home)).toContain('store +17 objects');
   });
 
-  it('PASSes a red or a pending base: that is the repository\'s fact, which the line states, not the probe\'s fault', () => {
+  itDoctors(2)('PASSes a red or a pending base: that is the repository\'s fact, which the line states, not the probe\'s fault', () => {
     const red = healthy('ccrc-doctor-land-probe-red-');
     plant(red, 'proj-a', { main: mainDoc(60, { state: 'red', failing: ['build'] }) });
     expect(verdict(red)).toMatch(/^PASS land-probe: proj-a: 3 heads, 1 conflicting with main, main red; /);
@@ -1152,7 +1153,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(home)).toMatch(/^SKIP land-probe: this box records CCRC_ROLE=server/);
   });
 
-  it('SKIPs with no conf: nobody opted in, which is every box until the operator does', () => {
+  itDoctors(2)('SKIPs with no conf: nobody opted in, which is every box until the operator does', () => {
     const home = healthy('ccrc-doctor-land-probe-noconf-');
     expect(verdict(home)).toMatch(/^SKIP land-probe: no project is opted in /);
     mkdirSync(join(home, '.ccrc', 'landing'), { recursive: true });
@@ -1167,7 +1168,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(home)).toMatch(/^SKIP land-probe: paused by the operator /);
   });
 
-  it('SKIPs when every opted-in project is paused, and measures the one that is not', () => {
+  itDoctors(2)('SKIPs when every opted-in project is paused, and measures the one that is not', () => {
     const home = healthy('ccrc-doctor-land-probe-project-paused-');
     const a = plant(home, 'proj-a', { probe: probeDoc(86400) });
     writeFileSync(join(a, 'paused'), '');
@@ -1178,7 +1179,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(line, 'a paused project is not measured').not.toContain('proj-a');
   });
 
-  it('WARNs land-probe-not-yet inside ten minutes of the timer unit landing, and land-probe-never after', () => {
+  itDoctors(3)('WARNs land-probe-not-yet inside ten minutes of the timer unit landing, and land-probe-never after', () => {
     const fresh = healthy('ccrc-doctor-land-probe-notyet-');
     plant(fresh, 'proj-a', { probe: null, main: null });
     ageUnit(fresh, 30);
@@ -1203,7 +1204,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(none), 'no timer unit file at all is a radar that was never installed').toContain('land-probe-never: proj-a');
   });
 
-  it('WARNs land-probe-unreadable for a file that is not a v1 record, a missing main-health, a symlink and a future time', () => {
+  itDoctors(8)('WARNs land-probe-unreadable for a file that is not a v1 record, a missing main-health, a symlink and a future time', () => {
     const cases: Array<[string, { probe?: object | string | null; main?: object | string | null }, RegExp]> = [
       ['garbled', { probe: '{not json' }, /land-probe-unreadable: proj-a: the probe file under .* is not a regular v1 record with a readable time/],
       ['later-format', { probe: probeDoc(60, { v: 2 }) }, /land-probe-unreadable: proj-a: the probe file/],
@@ -1228,7 +1229,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(link), 'a symlink is not a regular file').toContain('land-probe-unreadable: proj-a: the probe file');
   });
 
-  it('WARNs land-probe-stale past CCRC_LAND_PROBE_STALE_S (default four periods of the shipped timer, 1200 s), for either file, and the knob moves the line', () => {
+  itDoctors(6)('WARNs land-probe-stale past CCRC_LAND_PROBE_STALE_S (default four periods of the shipped timer, 1200 s), for either file, and the knob moves the line', () => {
     const home = healthy('ccrc-doctor-land-probe-stale-');
     plant(home, 'proj-a', { probe: probeDoc(1500) });
     const out = runDoctor(home).stdout.split('\n');
@@ -1250,7 +1251,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(edge), 'inside the bound is fresh').toMatch(/^PASS land-probe: /);
   });
 
-  it('an unreadable ccd-land-probe.timer: the bounds it would have set are not invented, and the WARN names the unit (D-7054, OA-C8c (a))', () => {
+  itDoctors(5)('an unreadable ccd-land-probe.timer: the bounds it would have set are not invented, and the WARN names the unit (D-7054, OA-C8c (a))', () => {
     // The shipped unit file is gone from the box's tree (the same fixture seam the other cadence rows use), so no period can be read.
     const noTimer = (prefix: string): string => {
       const h = healthy(prefix);
@@ -1293,7 +1294,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(n.join('\n')).toContain(unreadSentence("the not-yet window (two of the timer's periods; the not-yet arm did not run)"));
   });
 
-  it('F2 counts the heads that came back unmeasured on the PASS line, and WARNs land-probe-unmeasured when every head did', () => {
+  itDoctors(4)('F2 counts the heads that came back unmeasured on the PASS line, and WARNs land-probe-unmeasured when every head did', () => {
     const heads = (states: Array<object>): object[] => states.map((base, n) => ({ pr: 20 + n, head: SHA, branch: `feature/${n}`, id: null, base }));
     const some = healthy('ccrc-doctor-land-probe-some-unmeasured-');
     plant(some, 'proj-a', { probe: probeDoc(60, { heads: heads([{ state: 'clean' }, { state: 'conflict', paths: ['x'], pathsCut: false }, { state: 'unmeasured', why: 'budget' }, { state: 'unmeasured', why: 'timeout' }]) }) });
@@ -1312,7 +1313,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(verdict(zero), 'no heads at all is nothing to measure, not an unmeasured radar').toMatch(/^PASS land-probe: proj-a: 0 heads, 0 conflicting with main, main green; /);
   });
 
-  it('F3 reads a conf written under ten minutes ago as not-yet, never land-probe-never', () => {
+  itDoctors(2)('F3 reads a conf written under ten minutes ago as not-yet, never land-probe-never', () => {
     const fresh = healthy('ccrc-doctor-land-probe-newconf-');
     plant(fresh, 'proj-a', { probe: null, main: null }, 30);
     ageUnit(fresh, 3 * 3600);   // the timer is old: only the conf is new
@@ -1337,7 +1338,7 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(out[i + 1]).toMatch(/an invalid conf or a missing checkout under .*\/projects also stops them, and the journal names it$/);
   });
 
-  it('WARNs land-probe-unmeasured when the probe ran and could not measure, with the why it gave', () => {
+  itDoctors(4)('WARNs land-probe-unmeasured when the probe ran and could not measure, with the why it gave', () => {
     const home = healthy('ccrc-doctor-land-probe-unmeasured-');
     plant(home, 'proj-a', { probe: probeDoc(60, { state: 'unmeasured', why: 'fetch-failed', heads: [], pairs: [] }) });
     const out = runDoctor(home).stdout.split('\n');
@@ -1397,5 +1398,57 @@ describeLinux('ccrc doctor: land-probe', () => {
     expect(lines[i]).toContain('the weekly replay quiz is not run, recorded or confirmed');
     expect(lines[i]).not.toContain('the job it fires is not running');
     expect(lines[i + 1]).toMatch(/^ {2}remedy: systemctl --user enable --now ccd-quiz-weekly\.timer$/);
+  });
+});
+
+// Effortless install follow-up budget-1 (D-9624): the doctor-run wrapper is a guard, and a guard owes a red when it is deleted.
+// `itDoctors` (ccrc-doctorFixture.ts) gives a case that runs `ccrc doctor` several times a bound derived from its run count and
+// fails the case when the measured count differs. This pin holds the wrapper's shape, the size of its bound against the slowest
+// measured case, and that each converted case still opens through it with the count it was written from.
+describe('the doctor-run wrapper (follow-up budget-1, D-9624)', () => {
+  it('passes the one bound, asserts the count, counts both runners, and the converted cases still open through it', () => {
+    const fixture = readFileSync(join(REPO, 'server', 'test', 'ccrc-doctorFixture.ts'), 'utf8');
+    const wrapper = /export const itDoctors = [\s\S]*?\n\};\n/.exec(fixture)?.[0] ?? '';
+    expect(wrapper, 'no `itDoctors` definition this pin can read — re-anchor it').not.toBe('');
+    expect(wrapper, 'the opener no longer passes the one bound function as its timeout').toMatch(/\},\s*Math\.max\(doctorBudgetMs\(runs\), platformDeadline\(atLeastMs\)\)\);/);
+    expect(wrapper, 'the count assertion is gone').toMatch(/expect\(doctorRuns - before, [^\n]*\)\.toBe\(runs\);/);
+    expect(fixture, 'countDoctorRun no longer counts the doctor verb').toMatch(/if \(args\[0\] === 'doctor'\) doctorRuns\+\+;/);
+    for (const runner of ['runDoctor', 'runDoctorBounded']) {
+      const body = new RegExp(`export function ${runner}\\([\\s\\S]*?\\n\\}\\n`).exec(fixture)?.[0] ?? '';
+      expect(body, `${runner} no longer reports its run to countDoctorRun`).toMatch(/countDoctorRun\(/);
+    }
+    expect(fixture, 'the bound is no longer held at the suite default').toMatch(/Math\.max\(platformDeadline\([^\n]*\), SUITE_CASE_MS\)/);
+    expect(doctorBudgetMs(3), 'more runs are bounded no higher than fewer').toBeGreaterThanOrEqual(doctorBudgetMs(2));
+    expect(doctorBudgetMs(8), 'eight runs sit at the suite default again').toBeGreaterThan(SUITE_CASE_MS);
+    if (process.platform === 'linux' && TIME_SCALE === 1) {
+      const [runs, ms] = DOCTOR_SLOWEST_MS;
+      expect(doctorBudgetMs(runs), `${runs} doctor runs are bounded under twice the slowest measured ${ms} ms`).toBeGreaterThanOrEqual(2 * ms);
+    }
+    const converted: Array<[string, number]> = [
+      ['passes vacuously on a box with no sessions', 2],
+      ['fails when the registry cannot be searched', 2],
+      ['warns when the roster projection cannot be read but sessions exist to measure', 2],
+      ['fails when the registry path is a file, or a symlink to nothing (D-4941)', 2],
+      ['SKIPs — no puller by configuration — on a box with no ccd-update-sync.timer', 3],
+      ['PASSes when the timer is installed and the projection is fresh', 2],
+      ['warns, and names ccrc install, when the box has no ccrc.env at all', 2],
+      ['PASSes a red or a pending base', 2],
+      ['SKIPs with no conf: nobody opted in', 2],
+      ['SKIPs when every opted-in project is paused', 2],
+      ['WARNs land-probe-not-yet inside ten minutes of the timer unit landing', 3],
+      ['WARNs land-probe-unreadable for a file that is not a v1 record', 8],
+      ['WARNs land-probe-stale past CCRC_LAND_PROBE_STALE_S', 6],
+      ['an unreadable ccd-land-probe.timer: the bounds it would have set are not invented', 5],
+      ['F2 counts the heads that came back unmeasured on the PASS line', 4],
+      ['F3 reads a conf written under ten minutes ago as not-yet', 2],
+      ['WARNs land-probe-unmeasured when the probe ran and could not measure', 4],
+    ];
+    const src = readFileSync(join(REPO, 'server', 'test', 'ccrc-doctor-core-state.test.ts'), 'utf8');
+    const wrapped = [...src.matchAll(/^\s*itDoctors\((\d+)(?:, [^\n]*?)?\)\('(.*)$/gm)].map((m) => [m[2]!, Number(m[1])] as const);
+    const bare = [...src.matchAll(/^\s*(?:it|itLinux)(?:\.skipIf\([^\n]*?\))?\('(.*)$/gm)].map((m) => m[1]!);
+    for (const [stem, runs] of converted) {
+      expect(bare.filter((t) => t.startsWith(stem)), `'${stem}' is a bare case again`).toEqual([]);
+      expect(wrapped.filter(([t]) => t.startsWith(stem)).map(([, n]) => n), `'${stem}' does not open through itDoctors(${runs})`).toEqual([runs]);
+    }
   });
 });

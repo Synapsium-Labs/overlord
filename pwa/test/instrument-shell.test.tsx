@@ -245,7 +245,7 @@
 //   7 `.ins-command`'s min-width raised to 280px ....... "the command field takes the rest, with its floor at the tap square and --sp-10";
 //                                                         SURVIVED by the browser's "the bar fits on one line with every badge at 99+" (24 of 24 green):
 //                                                         the field is 329 px at 900, so a 280 px floor never binds there and the bar keeps 49 px
-//   8 the `.ins-bar-doors > .bell` rule deleted ........ "the bell in the bar is at the tap floor"; control-census "every twin exemption …";
+//   8 the `.ins-bar-doors > .waiting-bell` rule deleted "the bell in the bar is at the tap floor"; control-census "every twin exemption …";
 //                                                         browser "a touch screen keeps the floor" at 900 and 1280 ("Notifications off: 28 x 28")
 //   9 the 52px track put back .......................... "the grid has two tracks …"; browser instrument-desk "the tracks follow the width …"
 //  10 the tip's :focus-visible rule deleted ............ "a door's tip shows on hover and on focus-visible, …"; browser "… by hover and by Tab" (8 of 8, "Tab: opacity")
@@ -269,6 +269,12 @@ import { withRunBinding } from './runBindingFixture';
 import { seventeenLanes } from './seventeenLanes';
 import { itemView, waitingView } from './ledgersFixture';
 import { labelInName, labelWords, namesWithoutTheirLabel, shownText } from './labelInName';
+
+/** A thin run for the shell's counts. The fleet list's programme read (`openCards`) names each open run's programme, so a
+ *  run with no `program` throws on its title; every case here counts runs and none is about a programme, so they all
+ *  belong to the one programme this names. */
+const thinRun = (r: Record<string, unknown>): RunSummary =>
+  ({ program: 'programme-a', programTitle: 'Programme A', wave: 1, waveOf: null, ...r }) as unknown as RunSummary;
 
 // The bell renders only where the browser can push; this one can, so the doors' census counts it (T2e).
 vi.mock('../src/lib/push', () => ({
@@ -302,7 +308,7 @@ const { deskDoorsFor, DOOR_WORDS_QUERY, HOME_DOOR_NAME } = await import('../src/
 const { deskPlacesFor } = await import('../src/lib/places');
 const { useOverlordStore } = await import('../src/stores/overlord');
 /** The desk doors with no Overlord (Overlord W1 home): the places every desk bar draws before `overlord-v1`. */
-const DESK_DOORS = deskDoorsFor(deskPlacesFor(false, { kind: 'none' }, { place: 'fleet', why: 'none' }, 'not-served'));
+const DESK_DOORS = deskDoorsFor(deskPlacesFor(false, { kind: 'none' }, 'not-served'));
 const { fleetSummary } = await import('../src/fleet/fleetSummary');
 const { ack, FEED_ACK_KEY, resetAcks } = await import('../src/lib/seen');
 const { ShellFrame } = await import('../src/skins/frame');
@@ -402,8 +408,13 @@ afterEach(() => {
 // Desk-nav Task A Step 0 (D-8100): the desk doors' names, counts and current door, pinned on main against the rail
 // before the move, so the move commit changes only where `deskDoors()` finds them.
 describe('the desk doors, characterized', () => {
-  /** The desk's place doors, in order. */
-  const deskDoors = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('header.shell-accounts .ins-door:not(.ins-home)')];
+  /** The desk's place doors, in order: the bar's, and the Machinery menu's rows, opened (programme console C6). */
+  const deskDoors = (): HTMLElement[] => {
+    const bar = [...document.querySelectorAll<HTMLElement>('header.shell-accounts .ins-door:not(.ins-home)')];
+    const button = bar.find((d) => d.getAttribute('aria-label') === 'Machinery')!;
+    if (screen.queryByRole('menu', { name: 'Machinery' }) === null) fireEvent.click(button);
+    return [...bar, ...within(screen.getByRole('menu', { name: 'Machinery' })).getAllByRole('menuitem')];
+  };
   // `/settings` is the bare path: Settings is the current door there as on `/settings/updates` (desk-nav Task A review 1646 A3;
   // desktop-polish Task C14, D-8110).
   const PATHS = ['/', '/runs', '/settings', '/settings/updates', '/docs/project-a/specs/a.md', `/s/${S.id}`, '/waiting/1'] as const;
@@ -412,9 +423,9 @@ describe('the desk doors, characterized', () => {
    *  Inbox and Runs all count. */
   function countedFleet(): FleetSession[] {
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-      { id: 2, state: 'working', closedAt: null, sessionId: 'ask-1', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+      thinRun({ id: 2, state: 'working', closedAt: null, sessionId: 'ask-1', claimedBy: null }),
+    ];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true, fleetFrameSeen: true, waiting: waitingView({ items: [itemView({ id: 1 })] }) }));
     return withRunBinding([
       S,
@@ -431,8 +442,11 @@ describe('the desk doors, characterized', () => {
     for (const at of PATHS) {
       mount(at, countedFleet());
       expect(deskDoors().map((d) => d.getAttribute('aria-label')), at).toEqual([
-        // The Docs door is a link at a desk (desktop polish wave 174) that moves this tab, so its name is its word alone.
-        'Waiting on you, 4 waiting on you', 'Inbox, 3 waiting for you', 'Runs, 2 needs you', 'Flows', 'Accounts', 'Archive', 'Docs', 'Settings',
+        // Programme console C6: Projects, the Machinery menu and Settings in the bar (Waiting on you is the bell's, C2); the
+        // menu's rows after them, each with its count. The Docs door is a link at a desk (desktop polish wave 174) that moves
+        // this tab, so its name is its word alone.
+        'Programmes', 'Machinery', 'Settings',
+        'Runs, 2 needs you', 'Inbox, 3 waiting for you', 'Flows', 'Archive', 'Accounts', 'Docs',
       ]);
       cleanup();
     }
@@ -440,9 +454,10 @@ describe('the desk doors, characterized', () => {
 
   it('which door is current', () => {
     stubAt(1280);
+    // A Machinery page's current door is its menu row (programme console C6); Waiting has no bar door at a desk (the bell's, C2).
     const want: Record<(typeof PATHS)[number], string | null> = {
       '/': null, '/runs': 'go-runs', '/settings': 'go-settings', '/settings/updates': 'go-settings', '/docs/project-a/specs/a.md': 'go-docs',
-      [`/s/${S.id}`]: null, '/waiting/1': 'go-waiting',
+      [`/s/${S.id}`]: null, '/waiting/1': null,
     };
     for (const at of PATHS) {
       mount(at, countedFleet());
@@ -457,7 +472,7 @@ describe('the desk doors, characterized', () => {
 
 /** The bar's line, and its controls in DOM order: every `[data-command]` and the bell. */
 const barLine = (): HTMLElement => topBar().querySelector<HTMLElement>('.ins-topbar')!;
-const barControls = (root: Element = topBar()): Element[] => [...root.querySelectorAll('[data-command], .bell')];
+const barControls = (root: Element = topBar()): Element[] => [...root.querySelectorAll('[data-command], .waiting-bell, [aria-haspopup="menu"]')];
 /** The wordmark door, and the six place doors. */
 const homeDoor = (): HTMLElement => topBar().querySelector<HTMLElement>('.ins-door.ins-home')!;
 const placeDoors = (): HTMLElement[] => within(primary()).getAllByRole('button').filter((b) => !b.classList.contains('ins-home'));
@@ -466,38 +481,38 @@ const doorNamed = (name: string): HTMLElement => within(topBar()).getByRole('but
 
 /** One path per `ROUTES` row, and one outside the table. */
 const ROUTE_PATHS: Record<string, string> = {
-  session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1',
+  session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1', 'waiting-legacy': '/programmes/all/waiting',
   programme: '/programmes/prog-a', run: '/runs/410', 'runs-advanced': '/runs/advanced',
   epic: epicPath('prog-a', 'e1'), upkeep: upkeepPath('project-a'), flow: '/flows/1',
+  project: '/projects/1', 'programme-tab': '/programmes/prog-a/runs',
 };
 
 describe('the desk top bar (desk-nav Task A)', () => {
   it("the bar's DOM order is its focus order", () => {
     stubAt(1280);
     mount('/fleet');
-    const order = barControls().map((el) => el.getAttribute('data-command') ?? '(bell)');
-    expect(order.slice(0, 12)).toEqual([
-      'go-home', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs', 'open-palette', '(bell)', 'go-settings',
-      'new-session',
+    const order = barControls().map((el) => el.getAttribute('data-command') ?? (el.matches('.waiting-bell') ? '(bell)' : el.getAttribute('aria-label')));
+    expect(order.slice(0, 7)).toEqual([
+      'go-home', 'go-projects', 'Machinery', 'open-palette', '(bell)', 'go-settings', 'new-session',
     ]);
-    // The twelve are the bar's line (Flows joined the desk places, flows design 2026-11-19 §9), and every control after them
-    // is the lanes row's, under the line.
-    for (const el of barControls().slice(0, 12)) expect(barLine().contains(el), el.outerHTML.slice(0, 60)).toBe(true);
+    // The seven are the bar's line (Projects leads its places since programme console C1, and the Machinery menu follows them
+    // since C6), and every control after them is the lanes row's, under the line.
+    for (const el of barControls().slice(0, 7)) expect(barLine().contains(el), el.outerHTML.slice(0, 60)).toBe(true);
     const strip = topBar().querySelector('.accounts-strip')!;
-    for (const el of barControls().slice(12)) expect(strip.contains(el), el.outerHTML.slice(0, 60)).toBe(true);
+    for (const el of barControls().slice(7)) expect(strip.contains(el), el.outerHTML.slice(0, 60)).toBe(true);
     // The bar is the frame's first chrome after the skip link, and no other landmark sits before the list column.
     const frame = document.querySelector('.app-shell')!;
     const kids = [...frame.children].map((c) => c.tagName.toLowerCase() + (c.getAttribute('aria-label') ? `:${c.getAttribute('aria-label')}` : ''));
     expect(kids.slice(0, 4)).toEqual(['a', 'header', 'div', 'main']);
   });
 
-  it('the Primary nav holds the wordmark door and the six doors, and nothing else', () => {
+  it('the Primary nav holds the wordmark door, the Projects door and the Machinery menu, and nothing else', () => {
     stubAt(1280);
     mount('/fleet');
     const nav = primary();
     expect(nav.closest('.ins-topbar')).not.toBeNull();
-    expect([...nav.children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+    expect([...nav.children].map((c) => c.getAttribute('data-command') ?? c.getAttribute('aria-label')))
+      .toEqual(['go-home', 'go-projects', 'Machinery']);
     // Activity is held in the registry, reserved, and draws nothing: no control that does nothing ships.
     expect(DESK_DOORS.find((i) => i.id === 'activity')).toEqual({ id: 'activity', reserved: 'F4, W4' });
     expect(within(nav).queryByRole('button', { name: /activity/i })).toBeNull();
@@ -537,13 +552,14 @@ describe('the desk top bar (desk-nav Task A)', () => {
     }
     mount('/runs');
     fireEvent.click(homeDoor());
-    expect(window.location.pathname).toBe('/fleet');
+    // Programme console C1: the home with no Overlord to open on is Projects.
+    expect(window.location.pathname).toBe('/projects');
   });
 
   // Overlord W1 home, Task 3 (ruled F5, plan question 14): with the Overlord designated and the home the Overlord, the bar draws
   // the Overlord's door and the Fleet's; the Fleet door is current on /fleet and on a session, the wordmark nowhere, so every
   // path marks at most one door. With the rung off the home is the Fleet again: no Fleet door, and the wordmark is current.
-  it('with the Overlord: /fleet marks the Fleet door alone, and the wordmark runs go-home to the place', () => {
+  it('with the Overlord: the Throne Room door follows Projects, /fleet marks the wordmark alone, and the wordmark runs go-home to the place', () => {
     stubAt(1280);
     const at = 1_700_000_000_000;
     const row = {
@@ -559,9 +575,10 @@ describe('the desk top bar (desk-nav Task A)', () => {
     for (const where of ['/fleet', `/s/${S.id}`]) {
       withRung('chat');
       mount(where);
-      expect([...primary().children].map((c) => c.getAttribute('data-command')), where)
-        .toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
-      expect(currents(), where).toEqual(['go-fleet']);
+      expect([...primary().children].map((c) => c.getAttribute('data-command') ?? c.getAttribute('aria-label')), where)
+        .toEqual(['go-home', 'go-projects', 'go-overlord', 'Machinery']);
+      // Programme console C1 retires F5's desk Fleet door: the wordmark is current on the Fleet and on a session again.
+      expect(currents(), where).toEqual(['go-home']);
       cleanup();
     }
     withRung('chat');
@@ -572,15 +589,15 @@ describe('the desk top bar (desk-nav Task A)', () => {
     cleanup();
     withRung('off');
     mount('/fleet');
-    expect([...primary().children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+    expect([...primary().children].map((c) => c.getAttribute('data-command') ?? c.getAttribute('aria-label')))
+      .toEqual(['go-home', 'go-projects', 'go-overlord', 'Machinery']);
     expect(currents()).toEqual(['go-home']);
     act(() => useOverlordStore.setState({ caps: { state: 'loading' }, designation: { state: 'loading' }, ladder: { state: 'loading' } }));
   });
 
   // Auto-start PR 4 (spec §4, "Its door"): with the start consent on and nothing bound, the Overlord's door is drawn and the
   // home is the Throne Room, so the desk gains its Fleet door and the wordmark leads to the place.
-  it('with the start consent on and nothing bound: the Overlord and Fleet doors are drawn and the wordmark leads to the place', () => {
+  it('with the start consent on and nothing bound: the Overlord door is drawn and the wordmark leads to the place', () => {
     stubAt(1280);
     const at = 1_700_000_000_000;
     const consent = {
@@ -591,8 +608,8 @@ describe('the desk top bar (desk-nav Task A)', () => {
       ladder: { state: 'answered', value: { operatorRung: 'chat' } as never, at }, consent,
     }));
     mount('/fleet');
-    expect([...primary().children].map((c) => c.getAttribute('data-command')))
-      .toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+    expect([...primary().children].map((c) => c.getAttribute('data-command') ?? c.getAttribute('aria-label')))
+      .toEqual(['go-home', 'go-projects', 'go-overlord', 'Machinery']);
     fireEvent.click(homeDoor());
     expect(window.location.pathname).toBe('/overlord');
     cleanup();
@@ -601,7 +618,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
 
   it('it is current nowhere else', () => {
     stubAt(1280);
-    for (const at of ['/runs', '/mail', '/settings', '/settings/updates', '/docs', '/waiting', '/waiting/1', '/archive', '/digest', '/nope']) {
+    for (const at of ['/runs', '/mail', '/settings', '/settings/updates', '/docs', '/programmes/all/waiting', '/waiting/1', '/archive', '/digest', '/nope']) {
       mount(at);
       expect(homeDoor().getAttribute('aria-current'), at).toBeNull();
       cleanup();
@@ -646,32 +663,38 @@ describe('the desk top bar (desk-nav Task A)', () => {
   it('label in name at 1280, and in the icon form at 900 and 1279', () => {
     stubAt(1280);
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+    ];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true, fleetFrameSeen: true, waiting: waitingView({ items: [itemView({ id: 1 })] }) }));
+    /** The Machinery menu's rows, opened (programme console C6): the counted doors since the bar's own carry no count (call 6). */
+    const rows = (): HTMLElement[] => {
+      if (screen.queryByRole('menu', { name: 'Machinery' }) === null) fireEvent.click(doorNamed('Machinery'));
+      return within(screen.getByRole('menu', { name: 'Machinery' })).getAllByRole('menuitem');
+    };
     try {
       mount('/fleet', withRunBinding([fleetSession({ id: 'ask-0', project: 'proj', bucket: 'attention' })], runs));
-      const counted = placeDoors().filter((d) => d.querySelector('.ins-door-count') !== null).map((d) => d.getAttribute('data-command'));
-      expect(counted, 'the counted doors').toEqual(['go-waiting', 'go-inbox', 'go-runs']);
-      for (const d of [homeDoor(), ...placeDoors()]) {
+      expect(placeDoors().filter((d) => d.querySelector('.ins-door-count') !== null), 'no bar door counts').toEqual([]);
+      const counted = rows().filter((d) => d.querySelector('.machinery-row-count') !== null).map((d) => d.getAttribute('data-command'));
+      expect(counted, 'the counted rows').toEqual(['go-runs', 'go-inbox']);
+      for (const d of [homeDoor(), ...placeDoors(), ...rows()]) {
         const name = d.getAttribute('aria-label')!;
         expect(labelInName(shownText(d), name), `${JSON.stringify(shownText(d))} in ${JSON.stringify(name)}`).toBe(true);
       }
       // The visible words start the name: the wordmark's prompt and cursor are no word, and "Overlord" starts
       // "Overlord, Home".
       expect(labelWords(shownText(homeDoor()))).toEqual(['overlord']);
-      expect(shownText(doorNamed('Inbox, 1 waiting for you'))).toBe('Inbox 1');
-      // The icon form shows the same words: the tip's word, a space, the pill (review 1638 A2).
+      expect(shownText(screen.getByRole('menuitem', { name: 'Inbox, 1 waiting for you' }))).toBe('Inbox 1');
+      // The icon form shows the same words: the tip's word (review 1638 A2), and the rows are the same at every desk width.
       for (const width of [900, 1279]) {
         cleanup();
         stubAt(width);
         mount('/fleet', withRunBinding([fleetSession({ id: 'ask-0', project: 'proj', bucket: 'attention' })], runs));
-        expect(placeDoors().filter((d) => d.querySelector('.ins-door-count') !== null), `${width}: counted`).toHaveLength(3);
-        for (const d of [homeDoor(), ...placeDoors(), doorNamed('Settings')]) {
+        expect(rows().filter((d) => d.querySelector('.machinery-row-count') !== null), `${width}: counted`).toHaveLength(2);
+        for (const d of [homeDoor(), ...placeDoors(), doorNamed('Settings'), ...rows()]) {
           const name = d.getAttribute('aria-label')!;
           expect(labelInName(shownText(d), name), `${width}: ${JSON.stringify(shownText(d))} in ${JSON.stringify(name)}`).toBe(true);
         }
-        expect(shownText(doorNamed('Inbox, 1 waiting for you')), `${width}`).toBe('Inbox 1');
+        expect(shownText(screen.getByRole('menuitem', { name: 'Inbox, 1 waiting for you' })), `${width}`).toBe('Inbox 1');
       }
     } finally {
       act(() => useFleetStore.setState({ runs: [], runsFrameSeen: false }));
@@ -682,14 +705,15 @@ describe('the desk top bar (desk-nav Task A)', () => {
   // carries the real count, by design (`badgePrint`), so label in name is read on the door's word, not on its pill.
   it('at a count of 100 or more the pill prints 99+, the name the real count, and the word is in the name', () => {
     stubAt(1280);
-    const items = Array.from({ length: 120 }, (_, i) => itemView({ id: i + 1 }));
-    act(() => useFleetStore.setState({ fleetFrameSeen: true, waiting: waitingView({ items }) }));
-    mount('/fleet');
-    // 120 open items and the suite's own asking session: a three-digit count, whatever it is exactly.
-    const d = within(topBar()).getByRole('button', { name: /^Waiting on you, 1\d\d waiting on you$/ });
+    // 120 sessions ask the operator: the Inbox row of the Machinery menu counts them (programme console C6).
+    const asking = Array.from({ length: 120 }, (_, i) => fleetSession({ id: `ask-${i}`, project: 'proj', bucket: 'attention' }));
+    act(() => useFleetStore.setState({ fleetFrameSeen: true }));
+    mount('/fleet', asking);
+    fireEvent.click(doorNamed('Machinery'));
+    const d = screen.getByRole('menuitem', { name: 'Inbox, 120 waiting for you' });
     const name = d.getAttribute('aria-label')!;
-    expect(d.querySelector('.ins-door-count')).toHaveTextContent(/^99\+$/);
-    expect(labelInName(d.querySelector('.ins-door-word')!.textContent!, name)).toBe(true);
+    expect(d.querySelector('.machinery-row-count')).toHaveTextContent(/^99\+$/);
+    expect(labelInName(d.querySelector('.machinery-row-word')!.textContent!, name)).toBe(true);
     expect(labelInName(shownText(d), name), 'the pill is read out of the check, by design').toBe(false);
   });
 
@@ -742,8 +766,8 @@ describe('the desk top bar (desk-nav Task A)', () => {
   it('the bell in the bar is at the tap floor', () => {
     stubAt(1280);
     mount('/fleet');
-    expect(topBar().querySelector('.ins-bar-doors > .bell')).not.toBeNull();
-    const rule = declsOf('.ins-bar-doors > .bell');
+    expect(topBar().querySelector('.ins-bar-doors > .waiting-bell')).not.toBeNull();
+    const rule = declsOf('.ins-bar-doors > .waiting-bell');
     expect(rule).toMatch(/min-height:\s*var\(--tap-min\)/);
     expect(rule).toMatch(/min-width:\s*var\(--tap-min\)/);
   });
@@ -775,6 +799,10 @@ describe('the desk top bar (desk-nav Task A)', () => {
   // The walk reads each page's heading, so it reads it once the page has drawn: a lazy screen's chunk can still be loading
   // at the first read (#2780, the `/digest` row on a loaded runner), and the loading line says nothing. `settled()` waits
   // for the pane to leave it; the assertion below is as strict as it was.
+  // ITS OWN BUDGET, 20 s (follow-up bundles-3, T2): the walk mounts every route, and vitest's 5 s default is what a loaded
+  // shard measures. Measured in CI's pwa shard 1/3 on 2026-12-10: 3692 ms and 4975 ms (two merge-queue runs, green) and
+  // killed at the 5 s default once (5147 ms, a pull request's fast run); it also left #4522 from the merge queue on
+  // 2026-12-09. 20 s is four times the slowest green reading and lies above one `settled()` wait's own 15 s.
   it('every route says where you are', async () => {
     stubAt(1280);
     // A server without `overlord-v1` (Overlord W1 home): the home, `/`, lands on the Fleet and `/overlord` replaces to it.
@@ -795,9 +823,11 @@ describe('the desk top bar (desk-nav Task A)', () => {
       const current = topBar().querySelectorAll('[aria-current="page"]');
       const detail = document.querySelector('main.shell-detail')!;
       const heading = detail.querySelector('h1, .chat-title');
-      const says = current.length === 1 || (heading !== null && (heading.textContent ?? '').trim() !== '');
+      // A Machinery page (programme console C6) is said by the menu's button, which holds it (`data-here`), and by its row.
+      const held = topBar().querySelector('[aria-haspopup="menu"][data-here]') !== null;
+      const says = current.length === 1 || held || (heading !== null && (heading.textContent ?? '').trim() !== '');
       expect(current.length, `${at}: at most one current door`).toBeLessThanOrEqual(1);
-      expect(says, `${at}: a current door or the page's own heading`).toBe(true);
+      expect(says, `${at}: a current door, the menu holding the page, or the page's own heading`).toBe(true);
       cleanup();
     }
     // A path outside the table (`unknown-path-is-the-placeholder`, ruled 2026-11-07): the desk draws the fleet's placeholder,
@@ -805,14 +835,15 @@ describe('the desk top bar (desk-nav Task A)', () => {
     mount('/nope');
     expect(topBar().querySelectorAll('[aria-current="page"]'), '/nope: no current door').toHaveLength(0);
     expect(document.querySelector('main.shell-detail .shell-placeholder-copy')?.textContent, '/nope').toBe('Select a session');
-  });
+  }, 20_000);
 
   it('the chords reach their places from a bar door', () => {
     stubAt(1280);
     mount('/runs');
-    const runsDoor = placeDoors().find((d) => d.getAttribute('data-command') === 'go-runs')!;
+    // A bar door: Projects (Runs is a row of the Machinery menu since programme console C6).
+    const runsDoor = placeDoors().find((d) => d.getAttribute('data-command') === 'go-projects')!;
     // `r` runs last, from `/`, so it moves the page: from `/runs` itself `g r` would change nothing (review 1646 A3; Task C14, D-8110).
-    for (const [key, where] of [['i', '/mail'], ['a', '/accounts'], ['s', '/settings'], ['f', '/fleet'], ['h', '/fleet'], ['r', '/runs']] as const) {
+    for (const [key, where] of [['i', '/mail'], ['a', '/accounts'], ['s', '/settings'], ['f', '/fleet'], ['h', '/projects'], ['r', '/runs']] as const) {
       act(() => { runsDoor.focus(); });
       expect(document.activeElement, key).toBe(runsDoor);
       fireEvent.keyDown(runsDoor, { key: 'g' });
@@ -822,7 +853,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
     cleanup();
     mount('/runs');
     fireEvent.click(homeDoor());
-    expect(window.location.pathname).toBe('/fleet');
+    expect(window.location.pathname).toBe('/projects');
   });
 
   it('the command field opens the palette, and is not a text field', () => {
@@ -839,10 +870,11 @@ describe('the desk top bar (desk-nav Task A)', () => {
     expect(screen.getByRole('combobox', { name: 'Command palette' })).toBeInTheDocument();
   });
 
-  it('a door runs its command: Runs goes to /runs', () => {
+  it('a door runs its command: Runs, a row of the Machinery menu, goes to /runs', () => {
     stubAt(900);
     mount('/fleet');
-    fireEvent.click(placeDoors().find((b) => b.getAttribute('data-command') === 'go-runs')!);
+    fireEvent.click(doorNamed('Machinery'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Runs' }));
     expect(window.location.pathname).toBe('/runs');
   });
 
@@ -926,7 +958,7 @@ describe('the status bar', () => {
   });
 
   it('runs are counted only after a runs frame has arrived', () => {
-    const runs = [{ state: 'working' }] as unknown as RunSummary[];
+    const runs = [thinRun({ state: 'working' })];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: false }));
     mount('/fleet');
     const summary = (): string => footer().querySelector('.ins-status-summary')!.textContent ?? '';
@@ -1052,6 +1084,15 @@ function stubAt(width: number): void {
  *  carry different names for one destination, and the meters' door to /accounts is not a second Accounts door. The
  *  rail's `Inbox` (`Inbox, N waiting for you`) and the list head's `Mail — N waiting for you` are told apart, so a desk
  *  that has the second back, or a rail door that lost its count, is a different census (T2e fix round 1, F1; T2d). */
+/** The Machinery menu's rows at a desk, or the More sheet's on a phone, opened (programme console C6). */
+function openMachinery(): HTMLElement {
+  const open = screen.queryByRole('menu', { name: 'Machinery' }) ?? screen.queryByRole('dialog', { name: 'Machinery' });
+  if (open !== null) return open;
+  const more = document.querySelector<HTMLElement>('nav.shell-phone-nav [aria-label="More"]');
+  fireEvent.click(more ?? within(topBar()).getByRole('button', { name: 'Machinery' }));
+  return screen.queryByRole('menu', { name: 'Machinery' }) ?? screen.getByRole('dialog', { name: 'Machinery' });
+}
+
 function doorCounts(): Record<string, number> {
   const named = [...document.querySelectorAll<HTMLElement>('[aria-label]')];
   const count = (re: RegExp): number => named.filter((el) => re.test(el.getAttribute('aria-label') ?? '')).length;
@@ -1064,7 +1105,8 @@ function doorCounts(): Record<string, number> {
     inbox: count(/^Inbox\b/),
     mail: count(/^Mail\b/),
     waiting: count(/\d+ waiting for you$/),
-    bell: count(/^Notifications (on|off)$/),
+    // The bar's bell is the Waiting on you counter since programme console C2 ("Notifications", with its count once above zero).
+    bell: count(/^Notifications(, \d+ waiting on you)?$/),
   };
 }
 
@@ -1116,6 +1158,9 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
       stubAt(width);
       mount('/fleet');
       expect(document.querySelector('.shell-nav section[aria-label="Fleet"]'), `${width}px: the fleet column is mounted`).not.toBeNull();
+      // The Docs, Accounts and Inbox doors are rows of the Machinery menu (programme console C6), drawn while it is open.
+      expect(doorCounts(), `${width}px, fleet, the menu closed`).toEqual({ wordmark: 1, docs: 0, accounts: 0, settings: 1, inbox: 0, mail: 0, waiting: 0, bell: 1 });
+      openMachinery();
       expect(doorCounts(), `${width}px, fleet`).toEqual({ wordmark: 1, docs: 1, accounts: 1, settings: 1, inbox: 1, mail: 0, waiting: 0, bell: 1 });
       // The list column's head drops its chrome and, with no count line (T2g) and no lag in this fixture, is not drawn.
       expect(document.querySelector('.shell-nav .fleet-head'), `${width}px`).toBeNull();
@@ -1128,8 +1173,11 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     // 2026-11-04): one door per place.
     stubAt(899);
     mount('/fleet');
+    // The bottom bar: Projects, Waiting, the Fleet and Search run commands; More opens the sheet holding the Docs, Accounts and
+    // Inbox doors (programme console C6).
+    expect(document.querySelectorAll('.shell-phone-nav [data-command]'), '899px: the bottom bar').toHaveLength(4);
+    openMachinery();
     expect(doorCounts(), '899px').toEqual({ wordmark: 1, docs: 1, accounts: 1, settings: 1, inbox: 1, mail: 0, waiting: 0, bell: 1 });
-    expect(document.querySelectorAll('.shell-phone-nav [data-command]'), '899px: the bottom bar').toHaveLength(7);
     expect(document.querySelector('.shell-nav .fleet-head [data-wordmark]')).not.toBeNull();
   });
 
@@ -1146,85 +1194,82 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     ];
   }
 
-  // Desk-nav Task A (D-8100): a badged door draws one CountBadge, aria-hidden, printing badgePrint, in both forms: with its
-  // word from 1280, and with its tip below it from 900 to 1279.
-  it("the bar's Inbox door says 'waiting for you' with Refined's count, in both forms", () => {
+  // Desk-nav Task A (D-8100): a badged door draws one CountBadge, aria-hidden, printing badgePrint. Since programme console C6
+  // the Inbox door is a row of the Machinery menu, the same at every desk width, and the menu's button counts nothing (call 6).
+  it("the menu's Inbox row says 'waiting for you' with Refined's count", () => {
     for (const width of [900, 1280, 1920]) {
       stubAt(width);
       mount('/fleet', waitingFleet(2));
-      const door = within(primary()).getByRole('button', { name: 'Inbox, 2 waiting for you' });
+      expect(doorNamed('Machinery').querySelector('.ins-door-count'), `${width}px: the button counts nothing`).toBeNull();
+      const door = within(openMachinery()).getByRole('menuitem', { name: 'Inbox, 2 waiting for you' });
       expect(door, `${width}px`).toHaveAttribute('data-command', 'go-inbox');
-      // The word reads in both forms, as the label from 1280 and as the tip below it, and the pill prints the number.
-      const words = width >= 1280;
-      expect(door.querySelector(words ? '.ins-door-word' : '.ins-door-tip')?.textContent, `${width}px`).toBe('Inbox');
-      expect(door.textContent, `${width}px: the word or the tip, then the count`).toBe('Inbox 2');
-      expect(door.querySelectorAll('.ins-door-count'), `${width}px: one pill`).toHaveLength(1);
-      expect(door.querySelector('.ins-door-count'), `${width}px`).toHaveAttribute('aria-hidden', 'true');
+      expect(door.querySelector('.machinery-row-word')?.textContent, `${width}px`).toBe('Inbox');
+      expect(door.textContent, `${width}px: the word, then the count`).toBe('Inbox 2');
+      expect(door.querySelectorAll('.machinery-row-count'), `${width}px: one pill`).toHaveLength(1);
+      expect(door.querySelector('.machinery-row-count'), `${width}px`).toHaveAttribute('aria-hidden', 'true');
       // Nothing else in the frame names or draws the count: the list head's Mail door is gone at a desk.
       expect(doorCounts(), `${width}px`).toEqual({ wordmark: 1, docs: 1, accounts: 1, settings: 1, inbox: 1, mail: 0, waiting: 1, bell: 1 });
       expect(document.querySelector('.mail-badge'), `${width}px`).toBeNull();
-      expect(document.querySelectorAll('.ins-door-count, .mail-badge-count'), `${width}px: count pills`).toHaveLength(1);
+      expect(document.querySelectorAll('.ins-door-count, .machinery-row-count, .mail-badge-count'), `${width}px: count pills`).toHaveLength(1);
       cleanup();
     }
-    // Refined's tab counts the same fleet the same way (R32's F1): one function, so no skin's door counts for itself.
+    // Refined's menu counts the same fleet the same way (R32's F1): one function, so no skin's door counts for itself.
     act(() => { setSkin(REFINED); });
     stubAt(1280);
     mount('/fleet', waitingFleet(2));
-    expect(screen.getByRole('button', { name: 'Inbox, 2 waiting for you' })).toHaveAttribute('data-command', 'go-inbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Machinery' }));
+    expect(screen.getByRole('menuitem', { name: 'Inbox, 2 waiting for you' })).toHaveAttribute('data-command', 'go-inbox');
     cleanup();
     act(() => { setSkin(INSTRUMENT); });
     // The printed count is capped like the sibling doors' and the name carries the real number.
     stubAt(1280);
     mount('/fleet', waitingFleet(120));
-    const capped = within(primary()).getByRole('button', { name: 'Inbox, 120 waiting for you' });
-    expect(capped.textContent).toBe('Inbox 99+');
-    cleanup();
-    stubAt(900);
-    mount('/fleet', waitingFleet(120));
-    expect(within(primary()).getByRole('button', { name: 'Inbox, 120 waiting for you' }).textContent).toBe('Inbox 99+');
+    expect(within(openMachinery()).getByRole('menuitem', { name: 'Inbox, 120 waiting for you' }).textContent).toBe('Inbox 99+');
   });
 
-  // Desktop-polish PL5a (D-7712): the bar's Waiting on you door counts the open items plus the sessions' questions.
-  it("the bar's Waiting on you door says 'waiting on you' with its count, never counting an item being checked", () => {
+  // Desktop-polish PL5a (D-7712): the Waiting door counts the open items plus the sessions' questions. Since programme console
+  // C6 the desk bar draws no Waiting door (the bell is its way there, C2); the phone bar's door counts.
+  it("the desk bar draws no Waiting door; the phone bar's says 'waiting on you' with its count, never counting an item being checked", () => {
     stubAt(1280);
     const sessions = waitingFleet(1);
     act(() => useFleetStore.setState({ waiting: waitingView({ items: [itemView({ id: 1 }), itemView({ id: 2, state: 'checking' })] }) }));
     mount('/fleet', sessions);
-    const door = within(primary()).getByRole('button', { name: 'Waiting on you, 2 waiting on you' }); // 1 open item + 1 question
+    expect(topBar().querySelector('[data-command="go-waiting"]')).toBeNull();
+    cleanup();
+    stubAt(899);
+    mount('/fleet', sessions);
+    const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav')!;
+    const door = within(bar).getByRole('button', { name: 'Waiting, 2 waiting on you' }); // 1 open item + 1 question
     expect(door).toHaveAttribute('data-command', 'go-waiting');
-    expect(door.querySelector('.ins-door-word')?.textContent).toBe('Waiting on you');
-    expect(door.querySelector('.ins-door-count')?.textContent).toBe('2');
     fireEvent.click(door);
-    expect(window.location.pathname).toBe('/waiting');
+    expect(window.location.pathname).toBe('/programmes/all/waiting');
   });
 
   // Review 1466 F4 (desktop-polish PL10, fix round 1): the bar's badges are `placeBadge`'s, the one decision the phone bar and
   // Refined's desk bar read, so the bar's Runs door counts the open runs that need the operator as theirs do.
-  it("the bar's Runs door says 'needs you' with the count the phone bar and Refined's tab show", () => {
+  it("the menu's Runs row says 'needs you' with the count the phone bar's sheet and Refined's menu show", () => {
     stubAt(1280);
     const runs = [
-      { id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null },
-      { id: 2, state: 'working', closedAt: null, sessionId: 'held-child', claimedBy: null },
-    ] as unknown as RunSummary[];
+      thinRun({ id: 1, state: 'working', closedAt: null, sessionId: 'ask-0', claimedBy: null }),
+      thinRun({ id: 2, state: 'working', closedAt: null, sessionId: 'held-child', claimedBy: null }),
+    ];
     const sessions = withRunBinding(waitingFleet(1), runs);
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true }));
     try {
-      mount('/fleet', sessions);
-      const door = within(primary()).getByRole('button', { name: 'Runs, 1 needs you' });
-      expect(door).toHaveAttribute('data-command', 'go-runs');
-      expect(door.querySelector('.ins-door-word')?.textContent).toBe('Runs');
-      expect(door.querySelector('.ins-door-count')?.textContent).toBe('1');
-      cleanup();
-      stubAt(1279);
-      mount('/fleet', sessions);
-      const tipped = within(primary()).getByRole('button', { name: 'Runs, 1 needs you' });
-      expect(tipped.querySelector('.ins-door-tip')?.textContent).toBe('Runs');
-      expect(tipped.querySelector('.ins-door-count')?.textContent).toBe('1');
-      cleanup();
+      for (const width of [1280, 1279, 899]) {
+        stubAt(width);
+        mount('/fleet', sessions);
+        const door = within(openMachinery()).getByRole(width < 900 ? 'button' : 'menuitem', { name: 'Runs, 1 needs you' });
+        expect(door, `${width}`).toHaveAttribute('data-command', 'go-runs');
+        expect(door.querySelector('.machinery-row-word')?.textContent, `${width}`).toBe('Runs');
+        expect(door.querySelector('.machinery-row-count')?.textContent, `${width}`).toBe('1');
+        cleanup();
+      }
       stubAt(1280);
       act(() => { setSkin(REFINED); });
       mount('/fleet', sessions);
-      expect(screen.getByRole('button', { name: 'Runs, 1 needs you' })).toHaveAttribute('data-command', 'go-runs');
+      fireEvent.click(screen.getByRole('button', { name: 'Machinery' }));
+      expect(screen.getByRole('menuitem', { name: 'Runs, 1 needs you' })).toHaveAttribute('data-command', 'go-runs');
     } finally {
       act(() => { setSkin(INSTRUMENT); });
       act(() => useFleetStore.setState({ runs: [], runsFrameSeen: false }));
@@ -1235,10 +1280,10 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     for (const width of [900, 1920]) {
       stubAt(width);
       mount('/fleet', waitingFleet(0));
-      const door = within(primary()).getByRole('button', { name: 'Inbox' });
+      const door = within(openMachinery()).getByRole('menuitem', { name: 'Inbox' });
       expect(door.textContent, `${width}px`).toBe('Inbox');
-      expect(door.querySelector('.ins-door-count'), `${width}px`).toBeNull();
-      expect(document.querySelectorAll('.ins-door-count, .mail-badge-count'), `${width}px: no count pill anywhere`).toHaveLength(0);
+      expect(door.querySelector('.machinery-row-count'), `${width}px`).toBeNull();
+      expect(document.querySelectorAll('.ins-door-count, .machinery-row-count, .mail-badge-count'), `${width}px: no count pill anywhere`).toHaveLength(0);
       expect(doorCounts(), `${width}px`).toMatchObject({ inbox: 1, mail: 0, waiting: 0 });
       cleanup();
     }
@@ -1247,7 +1292,7 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     const sessions = waitingFleet(2);
     act(() => useFleetStore.setState({ fleetFrameSeen: false }));
     mount('/fleet', sessions);
-    expect(within(primary()).getByRole('button', { name: 'Inbox' }).textContent).toBe('Inbox');
+    expect(within(openMachinery()).getByRole('menuitem', { name: 'Inbox' }).textContent).toBe('Inbox');
   });
 
   it('the pool-lag readout shows once at the desk when the epochs differ', () => {

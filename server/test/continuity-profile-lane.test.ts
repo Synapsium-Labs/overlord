@@ -276,7 +276,8 @@ describe('the launch-profile lane, one pass (Task 5)', () => {
       windows: { 'lane-a-project-a': 200_000 } });
     const r = await profilePass(h.deps, [row('lane-a-project-a', null), row('lane-a-project-b', null), row('lane-a-project-c', null)]);
     expect(h.sent.map(sets)).toEqual([
-      ['compact=60', 'profile=coordinator', 'automem=off', 'compactwindow=154000'],   // routeSet walks ROUTE_WRITABLE_FIELDS' order
+      // routeSet walks ROUTE_WRITABLE_FIELDS' order; a coordinator's point sits below its hard cap (C1-1, spec §9.1): 40 and 114000
+      ['compact=40', 'profile=coordinator', 'automem=off', 'compactwindow=114000'],
       ['profile=coordinator', 'automem=off'],                                // an unmeasured window leaves both alone
       ['profile=plain', 'automem=off'],
     ]);
@@ -288,7 +289,7 @@ describe('the launch-profile lane, one pass (Task 5)', () => {
     const h = harness({ lanes: { ...LIVE, continuity: armed('live') }, coordinators: ['lane-a-project-a'], windows: { 'lane-a-project-a': 200_000 } });
     const r = await profilePass(h.deps, [row('lane-a-project-a', null)]);
     expect(r.continuityLive).toBe(true);
-    expect(h.sent.map(sets)).toEqual([['compact=60', 'profile=coordinator', 'automem=off', 'compactwindow=154000']]);
+    expect(h.sent.map(sets)).toEqual([['compact=40', 'profile=coordinator', 'automem=off', 'compactwindow=114000']]);
   });
 
   it('a session carrying the history W3 steer marker, or whose marker cannot be read, is left alone; the others are written', async () => {

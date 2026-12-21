@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { makeCcdHarness, ghContainedEnv, stubContainedTool } from './ccdWsHelpers.js';
 import { assertNoRealTool, takePoisonRecord } from './containedTools.js';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 
@@ -591,5 +591,204 @@ describe('ccd-pool-sync', () => {
     expect(takePoisonRecord(h.home, 'curl').length, 'the poison answered the curl').toBeGreaterThan(0);
     // Taken (D-8394) for the suite's poison teardown, and removed for this file's own guard below, which reads it.
     rmSync(path.join(h.home, 'curl-poison'));
+  });
+});
+
+// Projects P2 (D-9812): the products projection, `$REG/product-pools`, from the same answer. Fail safe, never shut: a bad
+// product row leaves the products file as it was and never touches the account document or fails the run.
+describe('ccd-pool-sync: the products projection (Projects P2)', () => {
+  beforeEach(seedConfig);
+  const products = (): string => readFileSync(path.join(h.home, '.cc-sessions', 'product-pools'), 'utf8');
+  const productsExist = (): boolean => existsSync(path.join(h.home, '.cc-sessions', 'product-pools'));
+  const repos = (): string => readFileSync(path.join(h.home, '.cc-sessions', 'product-repos'), 'utf8');
+
+  it('writes each project and its source repository, in id order; a project with none is `-`', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{},"products":{"12":{"poolOf":"repo-b","repositories":["repo-b"]},"7":{"poolOf":null,"repositories":[]},"9":{"poolOf":"repo-a","repositories":["repo-a","repo-c"]}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 4\nissued 10\nlease 1900\nprod 7 -\nprod 9 repo-a\nprod 12 repo-b\nend\n');
+    expect(doc(), 'the account document is the one it always was').toBe('epoch 4\nissued 10\nlease 1900\nend\n');
+  });
+
+  it('pins the exact bytes of the products file for one project with repositories and one with none', () => {
+    const bin = stubCurl('{"epoch":6,"issuedAt":20,"leaseUntil":2000,"accounts":{},"products":{"3":{"poolOf":"repo-a","repositories":["repo-a","repo-b"]},"4":{"poolOf":null,"repositories":[]}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 6\nissued 20\nlease 2000\nprod 3 repo-a\nprod 4 -\nend\n');
+  });
+
+  it('an answer with no products (an older control plane) writes no products file', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{}}');
+    expect(run(bin).rc).toBe(0);
+    expect(productsExist()).toBe(false);
+  });
+
+  it('a source off ccd\'s project grammar renders `-` (that project places by each session\'s repository)', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{},"products":{"7":{"poolOf":"../repo-a"},"8":{"poolOf":"repo-a\\nprod 9 repo-b"}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 4\nissued 10\nlease 1900\nprod 7 -\nprod 8 -\nend\n');
+  });
+
+  it.each([
+    ['a product id that is not one', '{"x7":{"poolOf":"repo-a"}}'],
+    ['a row that is not an object', '{"7":"repo-a"}'],
+    ['products that are not an object', '["repo-a"]'],
+  ])('%s: the products file is unchanged, the account document is still written, and the run succeeds', (_n, bad) => {
+    expect(run(stubCurl('{"epoch":1,"issuedAt":1,"leaseUntil":1900,"accounts":{},"products":{"7":{"poolOf":"repo-a"}}}')).rc).toBe(0);
+    const before = products();
+    const r = run(stubCurl(`{"epoch":2,"issuedAt":2,"leaseUntil":2900,"accounts":{"acct-a":{"pools":["pool-a"]}},"products":${bad}}`));
+    expect(r.rc).toBe(0);
+    expect(products()).toBe(before);
+    expect(doc()).toBe('epoch 2\nissued 2\nlease 2900\nacct acct-a pool-a\nend\n');
+  });
+
+  it('a refused account document writes no products file either (the products ride the same accepted answer)', () => {
+    const bin = stubCurl('{"epoch":2,"issuedAt":1,"leaseUntil":9999999999,"accounts":{"acct-a":{"pools":["Bad_Name"]}},"products":{"7":{"poolOf":"repo-a"}}}');
+    expect(run(bin).rc).not.toBe(0);
+    expect(productsExist()).toBe(false);
+  });
+
+  it('what it writes is what ccd reads: the projection names project 7 with repo-a', () => {
+    expect(run(stubCurl('{"epoch":1,"issuedAt":1,"leaseUntil":9999999999,"accounts":{},"products":{"7":{"poolOf":"repo-a","repositories":["repo-a"]},"8":{"poolOf":null,"repositories":[]}}}')).rc).toBe(0);
+    // A harness of its own for ccd's reader: this file's module-level one loses its planted tools at every cleanup.
+    const reader = makeCcdHarness('pool-sync-reader');
+    try {
+      mkdirSync(path.join(reader.home, '.cc-sessions'), { recursive: true });
+      writeFileSync(path.join(reader.home, '.cc-sessions', 'product-pools'), products());
+      writeFileSync(path.join(reader.home, '.cc-sessions', 'product-repos'), repos());
+      expect(reader.sh('_product_pool_source 7 repo-a; printf "%s|%s" "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"')).toBe('repo-a|');
+      expect(reader.sh('_product_pool_source 8 repo-a; printf "%s|%s" "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"')).toBe("|keeps no repository's pool");
+    } finally { reader.cleanup(); }
+  });
+});
+
+// Project membership (Ruling 4): `$REG/product-repos`, a sibling of the products file, from the same accepted answer.
+// The products file is pinned byte for byte above and never changes with it.
+describe('ccd-pool-sync: the project membership file', () => {
+  beforeEach(seedConfig);
+  const repos = (): string => readFileSync(path.join(h.home, '.cc-sessions', 'product-repos'), 'utf8');
+  const reposExist = (): boolean => existsSync(path.join(h.home, '.cc-sessions', 'product-repos'));
+  const products = (): string => readFileSync(path.join(h.home, '.cc-sessions', 'product-pools'), 'utf8');
+  const productsExist = (): boolean => existsSync(path.join(h.home, '.cc-sessions', 'product-pools'));
+  const ANSWER = '{"epoch":6,"issuedAt":20,"leaseUntil":2000,"accounts":{},"products":{"3":{"poolOf":"repo-a","repositories":["repo-a","repo-b"]},"4":{"poolOf":null,"repositories":[]}}}';
+
+  it('(P) names every project and one repo line per membership, with the answer\'s epoch, issued and lease', () => {
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    expect(repos()).toBe('epoch 6\nissued 20\nlease 2000\nproduct 3\nrepo 3 repo-a\nrepo 3 repo-b\nproduct 4\nend\n');
+  });
+
+  it('(4) with the epoch unchanged and the file absent, one pull writes it', () => {
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    rmSync(path.join(h.home, '.cc-sessions', 'product-repos'));
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    expect(reposExist()).toBe(true);
+  });
+
+  it('(4) with the epoch unchanged and new repositories, one pull rewrites it', () => {
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    const next = ANSWER.replace('["repo-a","repo-b"]', '["repo-a","repo-c"]');
+    expect(run(stubCurl(next)).rc).toBe(0);
+    expect(repos()).toContain('repo 3 repo-c\n');
+    expect(repos()).not.toContain('repo-b');
+  });
+
+  it('(P) repositories that are not a list leave the file as it was and still write the products file and the epoch document', () => {
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    const before = repos();
+    const bad = '{"epoch":7,"issuedAt":21,"leaseUntil":2100,"accounts":{},"products":{"3":{"poolOf":"repo-a","repositories":"x"}}}';
+    expect(run(stubCurl(bad)).rc).toBe(0);
+    expect(repos()).toBe(before);
+    expect(products()).toBe('epoch 7\nissued 21\nlease 2100\nprod 3 repo-a\nend\n');
+    expect(doc()).toBe('epoch 7\nissued 21\nlease 2100\nend\n');
+  });
+
+  it('(P) a row with no repositories key leaves the file as it was', () => {
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    const before = repos();
+    expect(run(stubCurl('{"epoch":7,"issuedAt":21,"leaseUntil":2100,"accounts":{},"products":{"3":{"poolOf":"repo-a"}}}')).rc).toBe(0);
+    expect(repos()).toBe(before);
+  });
+
+  it('(P) a repository off the grammar is skipped', () => {
+    const bin = stubCurl('{"epoch":6,"issuedAt":20,"leaseUntil":2000,"accounts":{},"products":{"3":{"poolOf":null,"repositories":["../x","repo-a","repo-a","a b"]}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(repos()).toBe('epoch 6\nissued 20\nlease 2000\nproduct 3\nrepo 3 repo-a\nend\n');
+  });
+
+  it('(P) an answer without products writes neither file', () => {
+    expect(run(stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{}}')).rc).toBe(0);
+    expect(reposExist()).toBe(false);
+    expect(productsExist()).toBe(false);
+  });
+
+  // The byte bound: a membership document of 65536 bytes or more is refused whole, because the reader reads at most 65536
+  // bytes and takes a file that fills them for malformed. The repositories are built in Node, so the size is a property of the
+  // loop, and the body reaches the curl stub as a file, as the account document's byte-cap case above does.
+  /** The membership document the writer renders for an accepted answer of project 3 (epoch 7, issued 21, lease 2100): the
+   *  three header lines, `product 3`, one `repo 3 <repository>` line each, then `end`, each newline-terminated. */
+  const renderedMembership = (repositories: string[]): string =>
+    ['epoch 7', 'issued 21', 'lease 2100', 'product 3', ...repositories.map((r) => `repo 3 ${r}`), 'end', ''].join('\n');
+  /** Distinct repositories on the writer's grammar (`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`) whose rendered document is exactly
+   *  `size` bytes: names of the grammar's longest length, the last one shorter to land on the size. */
+  const repositoriesForSize = (size: number): string[] => {
+    const prefix = 'repo 3 ';
+    const room = size - Buffer.byteLength(renderedMembership([]), 'utf8');
+    const perLine = prefix.length + 128 + 1;
+    const full = Math.floor(room / perLine);
+    const last = room - full * perLine;
+    const name = (n: number, len: number): string => `r${String(n).padStart(4, '0')}`.padEnd(len, 'x');
+    const repositories = Array.from({ length: full }, (_v, n) => name(n, 128));
+    if (last > 0) repositories.push(name(full, last - prefix.length - 1));
+    return repositories;
+  };
+  /** The stub's directory for an accepted answer carrying these repositories. Planted afresh at each call: every curl stub of
+   *  this file lands at the one path, so a stub planted between two runs replaces this one. */
+  const membershipAnswer = (repositories: string[]): (() => string) => {
+    writeFileSync(path.join(h.home, 'membership-answer.json'), JSON.stringify({
+      epoch: 7, issuedAt: 21, leaseUntil: 2100, accounts: {}, products: { '3': { poolOf: 'repo-a', repositories } },
+    }), 'utf8');
+    return () => path.dirname(stubContainedTool(h.home, 'curl',
+      `${CURL_STUB_HEAD}cat "$HOME/membership-answer.json" > "$outfile"\nprintf '200'\n`));
+  };
+  /** The membership file's size on disk, in bytes. */
+  const reposBytes = (): number => statSync(path.join(h.home, '.cc-sessions', 'product-repos')).size;
+  /** An answer these repositories make is refused for the membership file only: none is written when none stood, the
+   *  previous bytes stand when one did, and the products file and the epoch document are written as for any accepted answer. */
+  const expectRefusedWhole = (repositories: string[]): void => {
+    const answer = membershipAnswer(repositories);
+    // None stood: the answer leaves no membership file.
+    expect(run(answer()).rc).toBe(0);
+    expect(reposExist(), 'no previous file: none is written').toBe(false);
+    expect(products()).toBe('epoch 7\nissued 21\nlease 2100\nprod 3 repo-a\nend\n');
+    expect(doc()).toBe('epoch 7\nissued 21\nlease 2100\nend\n');
+
+    // One stood: the answer leaves its bytes as they were.
+    expect(run(stubCurl(ANSWER)).rc).toBe(0);
+    const before = repos();
+    expect(before).toBe('epoch 6\nissued 20\nlease 2000\nproduct 3\nrepo 3 repo-a\nrepo 3 repo-b\nproduct 4\nend\n');
+    expect(run(answer()).rc).toBe(0);
+    expect(repos(), 'the previous membership file stands, byte for byte').toBe(before);
+    expect(products()).toBe('epoch 7\nissued 21\nlease 2100\nprod 3 repo-a\nend\n');
+  };
+
+  it('(P) a membership document past 65535 bytes leaves the file as it was (or absent), and still writes the products file and the epoch document', () => {
+    const repositories = Array.from({ length: 700 }, (_v, n) => `repo-${String(n).padStart(4, '0')}-${'x'.repeat(100)}`);
+    expect(Buffer.byteLength(renderedMembership(repositories), 'utf8'), 'the fixture must render past the bound').toBeGreaterThanOrEqual(65536);
+    expectRefusedWhole(repositories);
+  });
+
+  // The bound's own edge: the renderer refuses a document of 65536 bytes or more, so 65535 is the longest it writes.
+  it('(P) a membership document of exactly 65535 bytes is written whole', () => {
+    const repositories = repositoriesForSize(65535);
+    const rendered = renderedMembership(repositories);
+    expect(Buffer.byteLength(rendered, 'utf8'), 'the premise: the document is exactly one byte under the bound').toBe(65535);
+    expect(run(membershipAnswer(repositories)()).rc).toBe(0);
+    expect(reposExist(), 'the file is written').toBe(true);
+    expect(reposBytes()).toBe(65535);
+    expect(repos()).toBe(rendered);
+  });
+
+  it('(P) a membership document of exactly 65536 bytes leaves the file as it was (or absent), and still writes the products file and the epoch document', () => {
+    const repositories = repositoriesForSize(65536);
+    expect(Buffer.byteLength(renderedMembership(repositories), 'utf8'), 'the premise: the document is exactly the bound').toBe(65536);
+    expectRefusedWhole(repositories);
   });
 });

@@ -17,12 +17,13 @@ import type { RecordedActor } from '../auth/callerIdentity.js';
 import { consentRefOf, isConsentActor } from '../auth/attributionIdentity.js';
 import {
   AUTOSTART_FAILED_ITEM_HOW, AUTOSTART_FAILED_ITEM_WORDS, autoStartActOf, autoStartBootVerdict, autoStartIntentOf, autoStartItemOf, autoStartRecordFromRow, autoStartRecordLine, autoStartRecordOf,
-  autoStartRestartOutcomeOf, decideLaneArmStartLane,
-  type AutoStartActVerdict, type AutoStartRecord, type AutoStartRecordFacts, type AutoStartVerdict, type LaneArmStartLaneVerdict,
+  autoStartLastFailureLine, autoStartRestartOutcomeOf, decideLaneArmStartLane,
+  type AutoStartActVerdict, type AutoStartLastFailure, type AutoStartRecord, type AutoStartRecordFacts, type AutoStartVerdict,
+  type LaneArmStartLaneVerdict,
 } from './overlordAutoStart.js';
 import type { AutoStartStop, AutoStartVerdictWord } from '../../../shared/overlord-autostart.js';
 import { OVERLORD_PROJECT } from '../../../shared/overlord-designation.js';
-import type { RaiseItemInput } from './ledgersStore.js';
+import type { SubjectRaiseInput } from './ledgersStore.js';
 import { consentKeyOf } from './overlordConsent.js';
 import { autoStartRowRead, clearTryAgainInTx, consentRead } from './overlordConsentStore.js';
 import { laneArmRowViewOf, type LaneArmBaseline, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
@@ -72,33 +73,41 @@ export type RecordStartPassResult =
 export type RecordActIntentInput = RecordStartPassInput & {
   /** The id the pass minted for a body a start or a rebind would make (D-9341): the intent names it as the lane's `attemptId`. */
   readonly newId: string;
+  /** The latest failed start (`autoStartLastFailureOf`, #4932), which a stop this write raises names; absent or null names none. */
+  readonly lastFailure?: AutoStartLastFailure | null;
 };
 export type RecordActIntentResult =
   | (Extract<RecordStartPassResult, { ok: true }> & { readonly act: AutoStartActVerdict })
   | Extract<RecordStartPassResult, { ok: false }>;
 
-/** The one `failed` item's two writes (D-9344), handed in by the store's delegation (`ledgersStore.ts#raiseItemCheckedInTx` and
+/** The one `failed` item's two writes (D-9344), handed in by the store's delegation (`ledgersStore.ts#raiseSubjectItemInTx` and
  *  `#settleItemCheckedInTx`), so this module names no other table. Each runs inside the caller's transaction: a raise that throws
  *  rolls the lane's record back with it. The raise carries the push outbox's reach when the pass was given one (the watcher's
- *  item reach, as the readiness item's and the invariant findings' raises do), so the item pushes once, at its raise. */
+ *  item reach, as the readiness item's and the invariant findings' raises do), so the item pushes once, at its raise. It answers
+ *  the item's id (a new one, or the subject's open one kept), or null while the subject cools after its last item closed
+ *  (D-9770): no item is raised and the next pass asks again. */
 export interface LaneItemPorts {
-  readonly raise: (input: RaiseItemInput, at: number) => number;
+  readonly raise: (input: SubjectRaiseInput, at: number) => number | null;
   readonly settle: (id: number, note: string, at: number) => void;
 }
 
 /** The one `do` item a stop raises (plan "One item on `failed`"): the stop's own words (`AUTOSTART_FAILED_ITEM_WORDS`) and what
  *  lifts it. Raised as `ccrc` and needed `blocking`, so the raise's reach pushes once (C86: "It pushes once"; review 4992 F3): while
  *  the lane recovers a body, C23's dead-body push is held, so this is the one push. */
-export function autoStartFailedItemInput(stop: AutoStartStop): RaiseItemInput {
+export function autoStartFailedItemInput(stop: AutoStartStop, failure: AutoStartLastFailure | null = null): SubjectRaiseInput {
   const w = AUTOSTART_FAILED_ITEM_WORDS[stop];
+  // The latest failed start, named after the stop's own words (#4932): what failed, not only that three starts did.
+  const why = failure === null ? w.why : `${w.why} ${autoStartLastFailureLine(failure)}`;
   return {
-    program: OVERLORD_PROJECT, runId: null, raisedBy: 'ccrc', kind: 'do', title: w.title, why: w.why, how: [...AUTOSTART_FAILED_ITEM_HOW],
+    program: OVERLORD_PROJECT, runId: null, raisedBy: 'ccrc', kind: 'do', title: w.title, why, how: [...AUTOSTART_FAILED_ITEM_HOW],
     options: null, neededBy: 'blocking', soonLabel: null, secretSlot: null,
     // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class. As the readiness item's, what
     // the lane waits on before it starts again is a setup or a sign-in only the operator can give.
-    operatorClass: 'O4',
+    operatorClass: 'O4', subject: AUTOSTART_ITEM_SUBJECT,
   };
 }
+/** The stop item's subject (D-9770): one for every stop, so a stop after a lift, inside the cool-down, raises no second item. */
+export const AUTOSTART_ITEM_SUBJECT = 'overlord-autostart:stopped';
 /** The settle's note: the stop it waited on is no longer stored (a lift, a new setup or the lane's own go-live). */
 export const AUTOSTART_FAILED_ITEM_SETTLED = 'the start lane no longer holds a stop';
 
@@ -138,12 +147,13 @@ export function recordStartPassInTx(db: DatabaseSync, i: RecordStartPassInput): 
  *  The answer carries `act`; the pass acts on `act` only, after this transaction commits. */
 export function recordActIntentInTx(db: DatabaseSync, i: RecordActIntentInput, items: LaneItemPorts): RecordActIntentResult {
   if (!db.isTransaction) throw new Error('recordActIntentInTx: only inside the caller\'s tx()');
-  return laneWrite(db, i, { newId: i.newId, items });
+  return laneWrite(db, i, { newId: i.newId, items, lastFailure: i.lastFailure ?? null });
 }
 
 /** The pass's write of the lane's columns, through its two doors `recordStartPassInTx` and `recordActIntentInTx`. The one SQL write
  *  of those columns is `writeLaneInTx`, which has three doors: these two and `recordRestartOutcomeInTx` (review 5013 S5). */
-function laneWrite(db: DatabaseSync, i: RecordStartPassInput, acting: { readonly newId: string; readonly items: LaneItemPorts } | null): RecordActIntentResult {
+function laneWrite(db: DatabaseSync, i: RecordStartPassInput,
+  acting: { readonly newId: string; readonly items: LaneItemPorts; readonly lastFailure: AutoStartLastFailure | null } | null): RecordActIntentResult {
   const key = consentKeyOf(consentRead(db));
   if (key !== i.consentSeen) return { ok: false, reason: 'consent-changed', detail: `the start consent read ${i.consentSeen} at the pass and reads ${key} now` };
   const row = autoStartRowRead(db);
@@ -155,7 +165,8 @@ function laneWrite(db: DatabaseSync, i: RecordStartPassInput, acting: { readonly
   const stands = recorded ?? autoStartRecordFromRow(was);
   const act: AutoStartActVerdict = acting === null ? { act: 'none', why: 'no-act' } : autoStartActOf(i.verdict, stands.counts, i.facts.now);
   const next = acting !== null && act.act === 'act' ? autoStartIntentOf(act.verdict, stands, { now: i.facts.now, newId: acting.newId }) : stands;
-  const moved = acting === null ? { move: 'none' as const, failedItemId: item.id } : itemMoveInTx(next, item.id, i.verdict.word, acting.items, i.at);
+  const moved = acting === null ? { move: 'none' as const, failedItemId: item.id }
+    : itemMoveInTx(next, item.id, i.verdict.word, acting.items, i.at, acting.lastFailure);
   if (recorded === null && next === stands && moved.move === 'none') return { ok: true, changed: false, line: null, act };
   writeLaneInTx(db, next, moved.failedItemId, i.at);
   return { ok: true, changed: true, line: autoStartRecordLine(was, next), act };
@@ -163,10 +174,14 @@ function laneWrite(db: DatabaseSync, i: RecordStartPassInput, acting: { readonly
 
 /** The one item's move (`autoStartItemOf`, D-9344) for the record about to be written: raised when a stop is stored and none is
  *  open, settled when one is open and no stop is stored. Answers the move and the item column to write with the row. */
-function itemMoveInTx(next: AutoStartRecord, open: number | null, word: AutoStartVerdictWord, items: LaneItemPorts, at: number):
-  { readonly move: 'raise' | 'settle' | 'none'; readonly failedItemId: number | null } {
+function itemMoveInTx(next: AutoStartRecord, open: number | null, word: AutoStartVerdictWord, items: LaneItemPorts, at: number,
+  lastFailure: AutoStartLastFailure | null = null): { readonly move: 'raise' | 'settle' | 'none'; readonly failedItemId: number | null } {
   const move = autoStartItemOf(next.counts.stopped, open, word);
-  if (move === 'raise' && next.counts.stopped !== null) return { move, failedItemId: items.raise(autoStartFailedItemInput(next.counts.stopped), at) };
+  if (move === 'raise' && next.counts.stopped !== null) {
+    // A subject cooling after its last item closed raises nothing (D-9770): the column stays empty, and a later pass asks again.
+    const raised = items.raise(autoStartFailedItemInput(next.counts.stopped, lastFailure), at);
+    return raised === null ? { move: 'none', failedItemId: null } : { move, failedItemId: raised };
+  }
   if (move === 'settle' && open !== null) { items.settle(open, AUTOSTART_FAILED_ITEM_SETTLED, at); return { move, failedItemId: null }; }
   return { move: 'none', failedItemId: open };
 }

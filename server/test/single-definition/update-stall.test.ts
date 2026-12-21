@@ -728,6 +728,18 @@ describe('the stall watch spells its prefixes, its detail heads and the review-d
     ['review-done', 'shared/api.ts'],
   ];
 
+  // ONE EXEMPTION, BY NAME, AND IT IS A DIFFERENT VOCABULARY (desktop polish wave 254, design 2026-12-15 Decision 1).
+  // The stall watch's observation DETAIL word `stall` (the stall watch's `STALL_DETAIL_LIVE` and its report kinds) and the
+  // RUN NOTICE word `stall` (the evidence table's `notice` column: which producer's transaction wrote a mail) spell the
+  // same letters for two different facts, and neither derives from the other: the notice words name a producer, the detail
+  // words name an observation's head. So `rundefs.ts` declares the notice words in `RUN_NOTICE_WORDS`, and `rundefsTx.ts`
+  // hands one to `bindRunNoticeMailTx` as the first argument after the store. The exemption is those TWO SYNTACTIC HOMES,
+  // not either file: the array literal, and the quoted notice word right after the store argument of a call. A copy of the
+  // detail word anywhere else in those two files, or in any other, still trips the scan.
+  const EXEMPT_RUN_NOTICE_WORDS = /export const RUN_NOTICE_WORDS = \[[\s\S]*?\] as const;/;
+  const EXEMPT_NOTICE_ARGUMENT = /(\bbindRunNoticeMailTx\(\s*\w+,\s*)(['"])[a-z-]+\2/g;
+  const scannable = (src: string): string => src.replace(EXEMPT_RUN_NOTICE_WORDS, '').replace(EXEMPT_NOTICE_ARGUMENT, '$1');
+
   it('CONTROL: a quote-anchored needle finds either quote, and never a longer sibling or a backticked mention', () => {
     expect(quoted('stall-check:').test(`x = 're stall-check:'`)).toBe(false);
     expect(quoted('re stall-check:').test(`x = 're stall-check: waiting'`)).toBe(false);
@@ -739,10 +751,33 @@ describe('the stall watch spells its prefixes, its detail heads and the review-d
     expect(quoted('wait:').test('a docstring naming `wait:`')).toBe(false);
   });
 
+  // THE EXEMPTIONS ARE CHECKED, not assumed (the ROUTE_WRITABLE_FIELDS describe's lesson): a rename or a move turns
+  // these red instead of exempting nothing.
+  it('the RUN_NOTICE_WORDS exemption is live: rundefs.ts trips the raw scan and not the exempted one', () => {
+    const src = readFileSync(path.join(ccrcRoot, 'server/src/coord/rundefs.ts'), 'utf8');
+    expect(src.match(EXEMPT_RUN_NOTICE_WORDS), 'RUN_NOTICE_WORDS no longer matches: delete the exemption above it').not.toBeNull();
+    expect(quoted('stall').test(src), 'rundefs.ts no longer spells the word: delete the exemption above it').toBe(true);
+    expect(quoted('stall').test(scannable(src)), 'rundefs.ts spells it somewhere OTHER than RUN_NOTICE_WORDS').toBe(false);
+  });
+
+  it('the notice-word argument exemption is live: rundefsTx.ts trips the raw scan and not the exempted one', () => {
+    const src = readFileSync(path.join(ccrcRoot, 'server/src/coord/rundefsTx.ts'), 'utf8');
+    expect(src.match(EXEMPT_NOTICE_ARGUMENT), 'no bindRunNoticeMailTx call with a quoted notice word: delete the exemption above it').not.toBeNull();
+    expect(quoted('stall').test(src), 'rundefsTx.ts no longer spells the word: delete the exemption above it').toBe(true);
+    expect(quoted('stall').test(scannable(src)), 'rundefsTx.ts spells it somewhere OTHER than a bindRunNoticeMailTx call argument').toBe(false);
+  });
+
+  it('CONTROL: the exemption strips the array literal and the call argument, and nothing beside them', () => {
+    expect(quoted('stall').test(scannable("export const RUN_NOTICE_WORDS = ['a', 'stall'] as const;\nconst X = 'stall';"))).toBe(true);
+    expect(quoted('stall').test(scannable("bindRunNoticeMailTx(coord, 'stall', q.mailId);"))).toBe(false);
+    expect(quoted('stall').test(scannable("bindRunNoticeMailTx(coord, 'stall', q.mailId);\nconst X = 'stall';"))).toBe(true);
+    expect(quoted('stall').test(scannable("other(coord, 'stall', q.mailId);"))).toBe(true);
+  });
+
   for (const [needle, home] of ONE_HOME) {
     it(`'${needle}' is a quoted literal in exactly one source file, ${home}`, () => {
       const re = quoted(needle);
-      const holders = ALL.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel);
+      const holders = ALL.filter((f) => re.test(scannable(readFileSync(f, 'utf8')))).map(rel);
       expect(holders).toEqual([home]);
     });
   }
@@ -867,7 +902,7 @@ describe('the archive door\'s refusal codes are spelled once, in L0 (workspace l
   // The codes as test DATA, bound to the declaration by the first case: a scan driven by `Object.values` alone would
   // scan nothing, and stay green, on a tree where the declaration is gone.
   const CODES = ['run-open', 'session-busy', 'coordinator-has-open-runs', 'programme-partly-ended', 'worktree-gone',
-    'status-unknown', 'manifest-unbuildable', 'claims-not-moved'];
+    'status-unknown', 'manifest-unbuildable', 'claims-not-moved', 'coordinator-of-programme'];
 
   it('scans every code the declaration holds', () => {
     expect(Object.values(ARCHIVE_REFUSALS ?? {}).sort()).toEqual([...CODES].sort());

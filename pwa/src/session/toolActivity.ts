@@ -1,18 +1,5 @@
-// One collapsed row per stretch of a turn's tool activity (desktop polish wave 168, chat readability part 1).
-//
-// WHAT IT IS. A pure fold over the items `buildChatItems` produces: each maximal stretch of consecutive tool entries
-// becomes one `tool-activity` item, a disclosure row that reads "Tool activity · N calls" with the stretch's running state
-// and its latest call's one-line summary (`toolSummary`). Opened, it is one row per call, in transcript order, in every
-// set: no run group in between (desktop polish wave 228, spec 2026-12-01 §3.1 R2-B; until then Refined's `groupToolRun`
-// drew a second disclosure inside the first). A stretch of ONE call is that call's own row (`oneCall`): its title is the
-// call in plain words, and opened it draws the call's input and result in place, so one call is one disclosure, not three
-// nested ones.
-//
-// PER STRETCH, NOT PER TURN (`docs/superpowers/programs/desktop-polish/chat-readability.md`). A turn's prose stays
-// visible, in order, outside every disclosure, so one disclosure for a whole turn would have to stand either above
-// prose that followed some of its calls or below prose that preceded them: either reorders the chronology. A stretch
-// ends at anything that is not a tool entry (assistant prose, a user prompt, a mail or task card, a divider, a pending
-// send, the working pulse), so every item keeps its place.
+// Both skins collect a turn's actions at its first call. Conversation prose stays outside,
+// in order. Readers of the lower-level stretch fold can still request adjacent groups.
 //
 // A FETCHED MAIL CARD BELONGS WITH ITS FETCH (desktop polish wave 176). The live mail lane's card is derived from the
 // result of the session's own mail fetch, so it sits among that stretch's calls: it joins the stretch open when it
@@ -30,6 +17,8 @@
 //
 // L1: pure, no I/O, no React.
 import { askQuestions } from '@overlord/ui';
+import { isBoundaryRow, isRotationRow } from './localDivider';
+import { isGapMarker } from './olderPages';
 import type { AskSource } from './askLive';
 import type { ChatItem } from './chatItems';
 import { hiddenAsks, NO_CHOICE, type Choice } from './mailRows';
@@ -63,6 +52,9 @@ export interface ToolActivityItem {
    *  no result yet, whichever of them it is (parallel calls finish out of order). A resultless call of an earlier turn
    *  is never running. */
   live: boolean;
+  /** Busy between calls as well as while a call is unresolved. */
+  working?: boolean;
+  runningCount?: number;
   /** The newest entry's one-line summary (`toolSummary`). */
   latest: string;
   /** The entries that want the reader: the question the session is asking now first, then the failures, each in
@@ -111,6 +103,7 @@ export function waitKey(wait: LiveWait): string {
 /** What the fold reads besides the items: the session's live wait (`liveWaitOf`), and whether it is working a turn (the
  *  list's `busy`). No set's grouping: an opened stretch is one row per call in every set (wave 228). */
 export interface ActivityFold {
+  readonly perTurn?: boolean;
   readonly wait: LiveWait;
   readonly busy: boolean;
   /** Desktop polish wave 175: the index of the first item that is not an older page's (`olderPages.ts#liveFromOf`), in
@@ -156,8 +149,10 @@ function asks(entry: ToolItem, questions: readonly string[]): boolean {
  *  first call) the transcript draws none: the session's own surfaces carry it. So one live wait is drawn once, never
  *  twice. */
 export function foldToolActivity(items: readonly ChatItem[], fold: ActivityFold): (ChatItem | ToolActivityItem)[] {
+  const boundary = (item: ChatItem): boolean => isPrompt(item) || (fold.perTurn === true && item.kind === 'message' &&
+    (isGapMarker(item.event) || isBoundaryRow(item.event) || isRotationRow(item.event)));
   let turnStart = 0;
-  items.forEach((item, i) => { if (isPrompt(item)) turnStart = i + 1; });
+  items.forEach((item, i) => { if (boundary(item)) turnStart = i + 1; });
   turnStart = Math.max(turnStart, fold.liveFrom ?? 0);
   const openAsks: ToolItem[] = [];
   let newestCurrent = -1; // the index of the current turn's newest tool entry
@@ -176,6 +171,7 @@ export function foldToolActivity(items: readonly ChatItem[], fold: ActivityFold)
   let stretch: ToolItem[] = [];
   let at: number[] = []; // each tool entry's own item index, beside `stretch` only (never beside a joined card)
   let members: (ToolItem | MailItem)[] = []; // the stretch's tool entries and cards, in order
+  let anchor = 0;
   let from = 0; // the index of the stretch's first entry
   const close = (to: number): void => {
     const first = stretch[0];
@@ -184,19 +180,24 @@ export function foldToolActivity(items: readonly ChatItem[], fold: ActivityFold)
     // A stretch can span `liveFrom` (an older page's calls joined to the backlog's): it is current by its newest entry,
     // and only its entries from `turnStart` on can be running. A prompt never falls inside a stretch, so without
     // `liveFrom` this is `from >= turnStart`, as before.
-    const current = to > turnStart;
+    const current = at[at.length - 1]! >= turnStart;
     const attention: Attention[] = [
       ...stretch.filter((e) => e === question).map((entry) => ({ kind: 'question' as const, entry })),
       ...stretch.filter(failed).map((entry) => ({ kind: 'failed' as const, entry })),
     ];
     const mail = members.filter((m): m is MailItem => m.kind === 'mail');
-    out.push({
+    const runningCount = fold.busy && current
+      ? stretch.reduce((n, e, k) => n + Number(at[k]! >= turnStart && e.result == null), 0)
+      : 0;
+    out.splice(anchor, 0, {
       kind: 'tool-activity',
       key: `activity-${first.key}`,
       entries: stretch,
       mail,
       inner: [...members],
-      live: fold.busy && current && stretch.some((e, k) => at[k]! >= turnStart && e.result == null),
+      ...(fold.perTurn && current && fold.busy && wait.kind === 'none' ? { working: true } : {}),
+      live: runningCount > 0,
+      ...(fold.perTurn ? { runningCount } : {}),
       latest: toolSummary(last).sentence,
       attention,
       // The stretch holding the current turn's newest call; no stretch spans a prompt, so it is in the current turn.
@@ -209,7 +210,7 @@ export function foldToolActivity(items: readonly ChatItem[], fold: ActivityFold)
   };
   items.forEach((item, i) => {
     if (item.kind === 'tool') {
-      if (stretch.length === 0) from = i;
+      if (stretch.length === 0) { from = i; anchor = out.length; }
       stretch.push(item);
       at.push(i);
       members.push(item);
@@ -217,6 +218,12 @@ export function foldToolActivity(items: readonly ChatItem[], fold: ActivityFold)
     }
     if (stretch.length > 0 && joinsStretch(item)) {
       members.push(item);
+      return;
+    }
+    if (fold.perTurn && !boundary(item)) {
+      // A live turn already has a status line once its first action arrives.
+      if (item.kind === 'working' && stretch.length && at[at.length - 1]! >= turnStart) return;
+      out.push(item);
       return;
     }
     close(i);

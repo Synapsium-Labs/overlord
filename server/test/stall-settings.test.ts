@@ -742,6 +742,7 @@ describe('M17 and M17b: stallNoticeCounts tallies by role, live and shadow apart
     'orphan-e': ['wakes'],
     failed: ['wakes', 'reports'],
     frozen: ['reports'], dead: ['reports'],
+    asleep: ['reports', 'pushes'],   // D-9723: a report to the coordinator, then an operator push
   };
   const row = (mode: 'live' | 'shadow', arm: StallArm, rung: 1 | 2 | 3, key = 7) => ({ at: AT, detail: stallDetail(mode, arm, rung, key) });
   const zero = Object.keys(STALL_NOTICE_TEXT).map((r) => ({ row: r, sent: 0, shadow: 0 }));

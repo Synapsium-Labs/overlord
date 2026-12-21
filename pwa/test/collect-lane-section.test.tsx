@@ -15,9 +15,10 @@ import { CollectLaneSection, PauseAllCleanup } from '../src/fleet/CollectLaneSec
 import { useCollectLaneView } from '../src/fleet/useCollectLaneView';
 import {
   COLLECT_OFF_NOTE_TEXT, COLLECT_PAUSE_TEXT, COLLECT_REFUSAL_TEXT, COLLECT_SECTION_TEXT, COLLECT_STATE_TEXT,
-  COLLECT_WARN_TEXT, collectConfirmLines, collectCountLine, collectOffNote, collectOffersReconfirm, collectStateHead,
-  collectUnmeasurableLines,
+  COLLECT_STOP_TEXT, COLLECT_WARN_TEXT, collectConfirmLines, collectCountLine, collectOffNote, collectOffersReconfirm,
+  collectOffersStopClear, collectStateHead, collectStopLine, collectUnmeasurableLines,
 } from '../src/fleet/collectLaneWords';
+import { asCollectLaneView } from '../src/fleet/collectLaneRead';
 import { COORD_CONFIRM_MS } from '../src/fleet/coordWords';
 import { ApiError, COORD_UNSUPPORTED_TEXT, api, apiErrorText } from '../src/lib/api';
 import { ToastHost, buttonVariants } from '@overlord/ui';
@@ -702,6 +703,71 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
       expect(link).not.toHaveAttribute('target');
       expect(within(pauseCard()).getByText(COLLECT_PAUSE_TEXT.paused).closest('p')).toHaveClass('settings-catalogue--amber');
       expect(pause).not.toHaveBeenCalledWith('off');
+    });
+  });
+
+  describe('temp-root cleanup §7: the cleanup stop, and its clear with Live already stored', () => {
+    const STOPPED = { state: 'stopped', cause: 'a collection moved a temp root back twice (containment-unproven)', at: 1_900 } as const;
+
+    it('Live stored and the stop standing: its cause in amber and "Clear the stop", which posts {choice:\'live\'} with no key', async () => {
+      const v = cv({ ...LIVE_HERE, collectStop: STOPPED });
+      expect(collectOffersStopClear(v)).toBe(true);
+      await mount(v);
+      const line = within(section()).getByText(collectStopLine(v)!);
+      expect(line.textContent).toContain(STOPPED.cause);
+      expect(line).toHaveClass('settings-catalogue--amber');
+      expect(radio('live')).toBeChecked();
+      expect(within(section()).getByText(COLLECT_STOP_TEXT.clearWhen)).toBeInTheDocument();
+      const write = vi.spyOn(api, 'setCollectLane').mockReturnValue(new Promise(() => {}));
+      fireEvent.click(within(section()).getByRole('button', { name: COLLECT_STOP_TEXT.clear }));
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write.mock.calls[0]![0]).toStrictEqual({ choice: 'live' });
+    });
+
+    it('the clear goes through the confirm sheet: a 409 opens it, and Set re-posts the key', async () => {
+      await mount(cv({ ...LIVE_HERE, collectStop: STOPPED }));
+      const write = vi.spyOn(api, 'setCollectLane').mockRejectedValueOnce(confirm409('confirm-required', 'abcd1234'))
+        .mockReturnValue(new Promise(() => {}));
+      fireEvent.click(within(section()).getByRole('button', { name: COLLECT_STOP_TEXT.clear }));
+      fireEvent.click(await screen.findByRole('button', { name: COLLECT_SECTION_TEXT.confirmLabel }));
+      expect(write.mock.calls[1]![0]).toStrictEqual({ choice: 'live', confirm: 'abcd1234' });
+    });
+
+    it('offered only while the stop stands with Live stored: not when clear, absent, Off stored or beside "Confirm Live again"', async () => {
+      expect(collectOffersStopClear(cv({ ...LIVE_HERE, collectStop: { state: 'clear' } }))).toBe(false);
+      expect(collectOffersStopClear(LIVE_HERE), 'a server older than the field').toBe(false);
+      expect(collectStopLine(LIVE_HERE)).toBeNull();
+      expect(collectOffersStopClear(cv({ ...LIVE_HERE, collectStop: { state: 'unreadable', detail: 'x' } }))).toBe(false);
+      const offStopped = cv({ ...OFF_LATCHED, collectStop: STOPPED });
+      expect(collectOffersStopClear(offStopped), 'with Off stored, the Live radio clears it').toBe(false);
+      expect(collectOffersStopClear(cv({ ...OTHER_NODE, collectStop: STOPPED })), '"Confirm Live again" clears it too').toBe(false);
+      expect(collectOffersStopClear(cv({ ...MISMATCH, collectStop: STOPPED }))).toBe(false);
+      await mount(offStopped);
+      expect(within(section()).getByText(collectStopLine(offStopped)!)).toBeInTheDocument();
+      expect(within(section()).queryByRole('button', { name: COLLECT_STOP_TEXT.clear })).toBeNull();
+      cleanup();
+      vi.restoreAllMocks();
+      await mount(LIVE_HERE);
+      expect(within(section()).queryByRole('button', { name: COLLECT_STOP_TEXT.clear })).toBeNull();
+      expect(within(section()).queryByText(COLLECT_STOP_TEXT.stopped, { exact: false })).toBeNull();
+    });
+
+    it('an unreadable stop says so, with its detail, and offers no clear', async () => {
+      const v = cv({ ...LIVE_HERE, collectStop: { state: 'unreadable', detail: 'the stop row is absent' } });
+      await mount(v);
+      expect(within(section()).getByText(collectStopLine(v)!).textContent).toContain('the stop row is absent');
+      expect(within(section()).queryByRole('button', { name: COLLECT_STOP_TEXT.clear })).toBeNull();
+    });
+
+    it('the guard reads the field absent (an older server) or whole, and refuses a part of one', () => {
+      expect(asCollectLaneView(LIVE_HERE)).not.toBeNull();
+      for (const stop of [{ state: 'clear' }, STOPPED, { state: 'unreadable', detail: '' }]) {
+        expect(asCollectLaneView({ ...LIVE_HERE, collectStop: stop }), JSON.stringify(stop)).not.toBeNull();
+      }
+      for (const bad of [null, {}, { state: 'stopped', at: 1 }, { state: 'stopped', cause: '', at: 1 },
+        { state: 'stopped', cause: 'c', at: -1 }, { state: 'unreadable' }, { state: 'held' }]) {
+        expect(asCollectLaneView({ ...LIVE_HERE, collectStop: bad }), JSON.stringify(bad)).toBeNull();
+      }
     });
   });
 

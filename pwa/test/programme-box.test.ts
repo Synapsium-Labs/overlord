@@ -2,12 +2,12 @@
 // programme, its progress, its hue, its state and its movement words. Pure, skin-independent; the card that draws it
 // is pinned in `programme-box-card.test.tsx`.
 import { describe, expect, it } from 'vitest';
-import type { FleetSession, RunSummary } from '../../shared/api';
+import type { FleetSession, ProgrammeRow, RunSummary } from '../../shared/api';
 import { cardsOf, fleetTree } from '../src/fleet/fleetTree';
 import { nestFleet } from '../src/fleet/nestFleet';
 import {
-  PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextStallBoundary,
-  programmeBoxes, rankBoxes, type BoxState, type ProgrammeBoxView,
+  PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextProgrammeStallBoundary,
+  nextStallBoundary, programmeBoxes, programmeProgress, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
 } from '../src/fleet/programmeBoxes';
 import { runCard, runLastMove } from '../src/fleet/runWords';
 import { HOUR, MIN, NOW, asking, run, sess } from './rollupFixture';
@@ -36,7 +36,7 @@ const only = (b: ReturnType<typeof programmeBoxes>): ProgrammeBoxView => {
 const view = (over: Partial<ProgrammeBoxView> = {}): ProgrammeBoxView => ({
   coordinatorId: 'coord', coordinator: coord,
   lead: { slug: 'port-api', title: 'Port the API', hue: 'blue' }, more: 0,
-  progress: { wave: 1, waveOf: 3 }, children: [], abroad: [], lastMoveAt: null, waiting: null, ...over,
+  progress: { wave: 1, waveOf: 3 }, children: [], abroad: [], lastMoveAt: null, waiting: null, repos: [], ...over,
 });
 
 describe('assignHues', () => {
@@ -403,6 +403,88 @@ describe('nextStallBoundary', () => {
   });
 });
 
+// Characterization (fix round 1, F1 precondition): what the boxes' wake answers today, over the shapes a programme-wide
+// wake will sit beside. Green on the code before `nextProgrammeStallBoundary` joins the clock, and unchanged by it.
+describe('nextStallBoundary, characterized before the programme wake joins it', () => {
+  const QUIET = 2 * HOUR;
+  const at = (id: number, claimedBy: string | null, worker: string, moved: number | null, over: Partial<RunSummary> = {}): RunSummary =>
+    run(id, claimedBy as string, worker, { lastMoveAt: moved, claimedBy, ...over });
+  const next = (runs: RunSummary[], quiet: number | null = QUIET, paused = false): number | null =>
+    nextStallBoundary(runs, runLastMove, NOW, quiet, paused);
+
+  it('two claimants: the earliest of their own boundaries still ahead', () => {
+    expect(next([at(1, 'coord-a', 'w1', NOW - 30 * MIN), at(2, 'coord-b', 'w2', NOW - 90 * MIN)])).toBe(NOW + 30 * MIN);
+  });
+
+  it('a claimant with two programmes: one boundary, from the newest move over all its runs', () => {
+    const runs = [
+      at(1, 'coord-a', 'w1', NOW - 100 * MIN, { program: 'docs-sweep' }),
+      at(2, 'coord-a', 'w2', NOW - 20 * MIN, { program: 'port-api' }),
+    ];
+    expect(next(runs)).toBe(NOW - 20 * MIN + QUIET);
+  });
+
+  it('runs with no claimant are skipped', () => {
+    expect(next([at(1, null, 'w1', NOW - 30 * MIN)])).toBeNull();
+    expect(next([at(1, null, 'w1', NOW - 30 * MIN), at(2, 'coord-a', 'w2', NOW - 90 * MIN)])).toBe(NOW + 30 * MIN);
+  });
+
+  it("a coordinator's run on itself is skipped: the box's boundary is its workers' newest move", () => {
+    const runs = [at(1, 'coord-a', 'coord-a', NOW - 5 * MIN), at(2, 'coord-a', 'w2', NOW - 90 * MIN)];
+    expect(next(runs)).toBe(NOW + 30 * MIN);
+  });
+
+  it('paused, no quiet time, or every boundary past: null', () => {
+    const runs = [at(1, 'coord-a', 'w1', NOW - 30 * MIN)];
+    expect(next(runs, QUIET, true)).toBeNull();
+    expect(next(runs, null)).toBeNull();
+    expect(next([at(1, 'coord-a', 'w1', NOW - 3 * HOUR), at(2, 'coord-b', 'w2', NOW - QUIET)])).toBeNull();
+  });
+});
+
+// Fix round 1, F1: a programme with no box (a second programme, a claimant-less orphan) stalls at its OWN threshold, which
+// the boxes' wakes do not name. Per open programme: the newest move over its runs, whoever claims them, plus the quiet time.
+describe('nextProgrammeStallBoundary', () => {
+  const QUIET = 2 * HOUR;
+  const at = (id: number, program: string, claimedBy: string | null, moved: number | null): RunSummary =>
+    run(id, claimedBy as string, `w${id}`, { program, lastMoveAt: moved, claimedBy });
+  const next = (runs: RunSummary[], quiet: number | null = QUIET, paused = false): number | null =>
+    nextProgrammeStallBoundary(runs, runLastMove, NOW, quiet, paused);
+
+  it("a second programme older than its lead gives the second's own boundary", () => {
+    const runs = [at(1, 'port-api', 'coord-a', NOW - 2 * MIN), at(2, 'docs-sweep', 'coord-a', NOW - 100 * MIN)];
+    expect(next(runs)).toBe(NOW + 20 * MIN);
+    // The box wake alone names the claimant's newest move, which is the lead's.
+    expect(nextStallBoundary(runs, runLastMove, NOW, QUIET, false)).toBe(NOW - 2 * MIN + QUIET);
+  });
+
+  it('a programme whose runs have no claimant gives its own boundary', () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN)];
+    expect(next(runs)).toBe(NOW + 20 * MIN);
+    expect(nextStallBoundary(runs, runLastMove, NOW, QUIET, false)).toBeNull();
+  });
+
+  it("a programme's boundary is the newest move over all its runs", () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN), at(2, 'docs-sweep', 'coord-a', NOW - 30 * MIN)];
+    expect(next(runs)).toBe(NOW - 30 * MIN + QUIET);
+  });
+
+  it('is the earliest boundary still ahead, and a programme already past its threshold is skipped', () => {
+    const runs = [at(1, 'billing', null, NOW - 3 * HOUR), at(2, 'port-api', null, NOW - 90 * MIN), at(3, 'docs-sweep', null, NOW - 10 * MIN)];
+    expect(next(runs)).toBe(NOW + 30 * MIN);
+    expect(next([runs[0]!])).toBeNull();
+    expect(next([at(4, 'billing', null, NOW - QUIET)])).toBeNull();
+  });
+
+  it('is null with no quiet time, with no known move, and under the operator\'s pause', () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN)];
+    expect(next(runs, null)).toBeNull();
+    // An older server sends no `lastMoveAt` at all, which reads null (`runLastMove`).
+    expect(next([run(2, 'coord-a', 'w2', { program: 'docs-sweep', claimedBy: null })])).toBeNull();
+    expect(next(runs, QUIET, true)).toBeNull();
+  });
+});
+
 describe('motionState', () => {
   const quiet = 2 * HOUR;
   it('is the pure state step: paused, then stalled, then moving, and never stalled without a threshold and a move', () => {
@@ -419,5 +501,129 @@ describe('motionState', () => {
       expect(boxState(b, false, NOW, quiet, paused)).toBe(motionState(b.lastMoveAt, NOW, quiet, paused));
       expect(boxState(b, true, NOW, quiet, paused)).toBe('needs');
     }
+  });
+});
+
+describe('reposOf', () => {
+  const inRepo = (id: number, project: string): RunSummary => run(id, 'coord', `w${id}`, { project });
+
+  it('names the distinct projects, the first one first and the rest in alphabetical order', () => {
+    const runs = [inRepo(1, 'project-c'), inRepo(2, 'project-b'), inRepo(3, 'project-c')];
+    expect(reposOf(runs, null)).toEqual(['project-b', 'project-c']);
+    expect(reposOf(runs, 'project-c')).toEqual(['project-c', 'project-b']);
+  });
+
+  it('puts the first project nowhere when no run is in it', () => {
+    expect(reposOf([inRepo(1, 'project-b')], 'project-a')).toEqual(['project-b']);
+  });
+
+  it('is empty for no runs', () => {
+    expect(reposOf([], 'project-a')).toEqual([]);
+  });
+});
+
+describe('programmeBoxes repos', () => {
+  /** A card on `card`: the coordinator and its workers all render there, as the fleet tree nests them. */
+  const onCard = (card: string, runs: RunSummary[], coordOver: Partial<FleetSession> = {}): ProgrammeBoxView => {
+    const sessions = withRunBinding(
+      [sess('coord', card, { role: 'coordinator', status: 'busy', bucket: 'working', ...coordOver }),
+        ...runs.flatMap((r) => (r.sessionId === null ? [] : [sess(r.sessionId, card, { role: 'child' })]))],
+      runs,
+    );
+    const cards = cardsOf(sessions);
+    const here = runs.filter((r) => runCard(r, cards) === card);
+    const far = runs.filter((r) => runCard(r, cards) !== card);
+    return only(programmeBoxes(nestFleet(sessions, here), here, far, () => null, fleetHues(runs)));
+  };
+  const inRepo = (id: number, project: string): RunSummary => run(id, 'coord', `w${id}`, { project });
+
+  it("lists the box's own project first, then the others", () => {
+    const b = onCard('project-a', [inRepo(1, 'project-b'), inRepo(2, 'project-a')]);
+    expect(b.repos).toEqual(['project-a', 'project-b']);
+  });
+
+  it('lists only the projects its runs work in when none is its own', () => {
+    const b = onCard('project-a', [inRepo(1, 'project-c'), inRepo(2, 'project-c')]);
+    expect(b.repos).toEqual(['project-c']);
+  });
+
+  it('counts a run whose worker renders on another card', () => {
+    const sessions = withRunBinding(
+      [sess('coord', 'project-a', { role: 'coordinator', status: 'busy', bucket: 'working' }),
+        sess('w1', 'project-b', { role: 'child' })],
+      [inRepo(1, 'project-b')],
+    );
+    const runs = [inRepo(1, 'project-b')];
+    const cards = cardsOf(sessions);
+    const here = runs.filter((r) => runCard(r, cards) === 'project-a');
+    const far = runs.filter((r) => runCard(r, cards) !== 'project-a');
+    expect(far).toHaveLength(1);
+    const b = only(programmeBoxes(nestFleet(sessions.filter((s) => s.id === 'coord'), here), here, far, () => null, fleetHues(runs)));
+    expect(b.abroad.map((r) => r.id)).toEqual([1]);
+    expect(b.repos).toEqual(['project-b']);
+  });
+
+  it("puts the coordinator's card first when the board homes it elsewhere than its project", () => {
+    const b = onCard('project-a', [inRepo(1, 'project-b'), inRepo(2, 'project-c')], { boardProject: 'project-c' });
+    expect(b.repos).toEqual(['project-c', 'project-b']);
+  });
+});
+
+describe('programmeProgress', () => {
+  const row = (done: number, waveOf: number | null, over: Partial<ProgrammeRow> = {}): ProgrammeRow => ({
+    slug: 'billing', title: 'Billing', currentWave: null, waveOf, claimedBy: 'coord',
+    waves: { working: 0, waiting: 0, queued: 0, done, failed: 0 }, lastMoveAt: null, ending: null, ...over,
+  });
+  const frame = { wave: 3, waveOf: 6 };
+
+  it('row: 3 of 8 waves done', () => {
+    expect(programmeProgress(row(3, 8), frame)).toEqual({ text: '3 of 8 waves done', share: 0.375 });
+  });
+
+  it('row with a failure adds the failed count', () => {
+    const r = row(3, 8, { waves: { working: 0, waiting: 0, queued: 0, done: 3, failed: 1 } });
+    expect(programmeProgress(r, frame)).toEqual({ text: '3 of 8 waves done · 1 failed', share: 0.375 });
+  });
+
+  it('the clamp: more done than declared fills the bar and no more', () => {
+    expect(programmeProgress(row(9, 8), frame)!.share).toBe(1);
+  });
+
+  it('row, no total: the count alone, no bar', () => {
+    expect(programmeProgress(row(2, null), frame)).toEqual({ text: '2 waves done', share: null });
+    expect(programmeProgress(row(1, null), frame)).toEqual({ text: '1 wave done', share: null });
+  });
+
+  it('no row: frame waves', () => {
+    expect(programmeProgress(undefined, frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('ended row: frame waves', () => {
+    const ended = row(8, 8, { ending: { outcome: 'complete', waves: 8, neverStarted: 0, closedBy: null } });
+    expect(programmeProgress(ended, frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('empty row: frame waves', () => {
+    expect(programmeProgress(row(0, null), frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('a landed row with nothing done of its declared waves: an empty bar, not the frame waves', () => {
+    expect(programmeProgress(row(0, 8), frame)).toEqual({ text: '0 of 8 waves done', share: 0 });
+  });
+
+  it('no row, no wave: null', () => {
+    expect(programmeProgress(undefined, { wave: 0, waveOf: null })).toBeNull();
+  });
+});
+
+describe('reposWords', () => {
+  it('joins the repositories less the excepted one', () => {
+    expect(reposWords(['project-a', 'project-b'], 'project-a')).toBe('project-b');
+    expect(reposWords(['project-a', 'project-b'], null)).toBe('project-a · project-b');
+  });
+
+  it('is null when none is left', () => {
+    expect(reposWords(['project-a'], 'project-a')).toBeNull();
+    expect(reposWords([], null)).toBeNull();
   });
 });

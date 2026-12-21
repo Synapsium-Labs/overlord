@@ -85,6 +85,28 @@ describe('create', () => {
     expect(await bodyOf(f).create(SLUG, ID, 'lane-a', ROUTE, null)).toMatchObject({ ok: false, created: 'no' });
   });
 
+  it('the detail is ccd\'s refusal line, not a warning printed before it; warnings alone still say something (overlord-start-own-repo)', async () => {
+    const why = `ccd: error: ${ID}: launch profile refused: the workspace's .gitignore is not ccd's: its first line is not ccd's mark`;
+    const warned = fake(() => refused(`ccd: warn: ${ID}: the deny file is missing\nwarn: fetch failed; basing on the last known origin\n${why}\nccd: ${ID}: launch profile refused, no pane started\n`));
+    expect(await bodyOf(warned).create(SLUG, ID, 'lane-a', ROUTE, null)).toMatchObject({ ok: false, detail: `ws-add exited 1: ${why}` });
+    const only = fake(() => refused(`\nccd: warn: ${ID}: the deny file is missing\n`));
+    expect(await bodyOf(only).create(SLUG, ID, 'lane-a', ROUTE, null))
+      .toMatchObject({ ok: false, detail: `ws-add exited 1: ccd: warn: ${ID}: the deny file is missing` });
+  });
+
+  it('a token ccd printed is masked before the detail leaves the adapter, on the answered arm and the not-ran arm', async () => {
+    const token = 'not-a-real-secret-0123';
+    const said = await bodyOf(fake(() => refused(`ccd: error: ${ID}: fetch refused: https://lane-a:${token}@example.invalid/r.git\n`)))
+      .create(SLUG, ID, 'lane-a', ROUTE, null);
+    expect(said).toMatchObject({ ok: false });
+    expect(JSON.stringify(said)).not.toContain(token);
+    expect((said as { detail: string }).detail).toMatch(/^ws-add exited 1: ccd: error: overlord-a1b2c3d4: fetch refused: .*\[REDACTED\]/);
+    const lostAnswer: CcdResult = { ran: false, ok: false, stdout: '', stderr: '', killed: 'unmeasured', signal: 'unmeasured', reason: 'spawn',
+      detail: `spawn failed for https://lane-a:${token}@example.invalid/r.git` };
+    const notRan = await bodyOf(fake(() => lostAnswer)).create(SLUG, ID, 'lane-a', ROUTE, null);
+    expect(JSON.stringify(notRan)).not.toContain(token);
+  });
+
   it('a ws-add that ccd answered with rc 3 to 6 and "spawn failed" made the session, whatever the registry reads (review 2349 F1)', async () => {
     for (const rc of [3, 4, 5, 6]) {
       const f = fake(() => refused(`ccd: ws-add spawn failed for ${ID} (spawn rc ${rc}) — see /reg/${ID}.spawn`, rc));
@@ -131,6 +153,15 @@ describe('create', () => {
       expect(await created(answer, async () => ({ kind: 'unmeasurable' })), 'a row that cannot be assembled').toBe('unknown');
       expect(await created(answer, async () => { throw new Error('registry broke'); }), 'a throwing reader').toBe('unknown');
     }
+  });
+
+  it('a ws-add that did not run or whose answer was lost is marked lost; ccd\'s own answer and the steps after it are not (review 5992 F7)', async () => {
+    const answer = async (r: CcdResult | Error, deps: Partial<OverlordBodyDeps> = {}): Promise<unknown> =>
+      (await bodyOf(fake(() => r), { rowOf: async () => ({ kind: 'found' }), ...deps }).create(SLUG, ID, 'lane-a', ROUTE, null) as { lost?: true }).lost;
+    for (const r of [lost('spawn'), lost('timeout'), lost('transport'), cutShort(), new Error('link dropped')]) expect(await answer(r)).toBe(true);
+    expect(await answer(refused('ccd: --wrapper refused — lane-a is busy; the account was named'))).toBeUndefined();
+    expect(await answer(refused('ccd: could not write the registry row', 2))).toBeUndefined();
+    expect(await answer(ok(), { generationOf: async () => ({ kind: 'unreadable' }) })).toBeUndefined();
   });
 
   it('a runner that rejects is a lost answer, never a throw', async () => {

@@ -323,8 +323,9 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'programme_events', 'programme_picks', 'continuity_timer_refusals',
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
-  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'work_state_entries',
-  'run_tip_seen'] as const;
+  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'flow_hidden_templates', 'work_state_entries',
+  'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
+  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -455,10 +456,10 @@ describe(TABLES_PIN, () => {
       response_settings: ['server/src/coord/responsesStore.ts#setResponseRetention', 'server/src/coord/schema.ts#(module)'],
       // Overlaps and goal conflicts (Overlord W2, plan w2-overlaps.md Task 3): a refused claim's record, prune included, written
       // only after the claim's own transaction committed; the pairs' rows by the arm's apply, and their goals stamps by the one
-      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is PR
-      // B's stage 2.
+      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is
+      // `markPairMailedInTx`, the arm's mail step (PR B, Task 5).
       claim_collisions: ['server/src/coord/claimCollisions.ts#recordCollisions'],
-      programme_pairs: ['applyPairMoves', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
+      programme_pairs: ['applyPairMoves', 'markPairMailedInTx', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
       // The renewal hand-offs (Overlord W1a): the Renew now door's request, the prompt route's mark and the lane's quiet of it.
       continuity_renew_requests: ['server/src/continuity/continuityStore.ts#insertRenewRequest'],
       operator_marks: ['server/src/continuity/continuityStore.ts#putOperatorMark'],
@@ -536,10 +537,34 @@ describe(TABLES_PIN, () => {
         ...['deleteFlow', 'setDefaultFlow'].map((f) => `server/src/flows/flowsStore.ts#${f}`)],
       // Flows wave 3b: a coordinator's reported outcome, recorded in shadow, inserted once.
       flow_outcomes: ['server/src/flows/flowsStore.ts#recordFlowOutcome'],
+      // Kit wave 17: the operator's moves of a programme's flow pin, one INSERT, never updated or deleted.
+      flow_pin_moves: ['server/src/flows/flowsStore.ts#recordFlowMoveInTx'],
+      // Kit wave 18 (D-9801): the operator's hidden templates, one INSERT OR IGNORE on hide and one DELETE on show.
+      flow_hidden_templates: ['server/src/flows/flowsStore.ts#setTemplateHidden'],
       // Collaboration section 3 (plan 2026-12-05 Task 2): a session's work state entries, appended once by one writer.
       work_state_entries: ['server/src/continuity/workStateStore.ts#appendWorkStateEntry'],
       // The produced clock's tip row (collaboration 6.1 A, D-9387): one writer, the stall lane's, through `CoordStore.noteRunTip`.
       run_tip_seen: ['server/src/coord/runTipStore.ts#noteRunTip'],
+      // The plan act record (coordinator unattended work M1-3): one writer, called inside each plan writer's own transaction.
+      coord_plan_acts: ['server/src/coord/planActStore.ts#notePlanActInTx'],
+      // The unattended lane's record (coordinator unattended work U1-5, Tables 9, 9b and 9c): `unattendedStore.ts` is the one
+      // writer of all three. An episode's row: its open, its end, a kept pass's suspended time and step word, a rung's mark and the
+      // after-r1 write. The programme's row: the judged pass and the unmeasured count (the count-only pass shares the latter's
+      // writer). The history: one row a change of the step-side word, from the open and from a kept pass.
+      coord_unattended_episodes: ['endInTx', 'keepInTx', 'markUnattendedRungs', 'noteCarryAfter', 'openInTx'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      // A1 (review 6326 F1): `noteWatchDisabled` stamps the time the generations pass saw the stall watch disabled, an UPDATE only.
+      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured', 'noteWatchDisabled'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      coord_unattended_step_words: ['server/src/coord/unattendedStore.ts#noteStepWord'],
+      // The start scope record (coordinator unattended work M2-3, spec §13): one writer, idempotent on its key, which the renewal
+      // lane's `startScopesOf` calls at a coordinator's mint and at each compaction end it first reads, and the unattended lane's
+      // `turnStartsOf` (A1-1) calls at a `working` line of a coordinator's marker with no `turn` row yet.
+      coord_start_scopes: ['server/src/coord/unattendedStore.ts#noteStartScope'],
+      // The resumption record (coordinator unattended work A1-1, spec §13): one writer module, `unattendedStore.ts`: a start row
+      // (`openResumption`, whose `boundEarlierRows` lowers the earlier rows' bounds in the same transaction), the first move's time,
+      // the word of a span found blind after its start, a start row's settled mark, a turn end, and a gap (a span the lane did not observe).
+      coord_unattended_resumption: ['boundEarlierRows', 'noteFirstMove', 'noteGap', 'noteResumptionUnmeasured', 'noteSettled', 'noteTurnEnd', 'openResumption'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      // A degraded renewal's stays (D-9771): the act's note, and the clear a live step that proves a conversation makes.
+      continuity_degrade_stays: ['noteDegradeStay', 'stepGeneration'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
     });
   });
 
@@ -594,12 +619,13 @@ describe(TABLES_PIN, () => {
       check(f);
     } finally { rmSync(d, { recursive: true, force: true }); }
   };
-  // Renewal readings C, Task 5: count statements that write the class, not readers or other columns' writers.
-  const designatedClassWrites = (files: readonly string[]): string[] => {
+  // Renewal readings C, Task 5: count statements that write the class, not readers or other columns' writers. Wave 358 asks
+  // the same of `checkpointedAt`, so the column is a parameter.
+  const generationColumnWrites = (name: string) => (files: readonly string[]): string[] => {
     const table = 'continuity_generations';
     const insert = new RegExp(`\\b(INSERT|REPLACE)(?:\\s+OR\\s+\\w+)?\\s+INTO\\s+${tableRefSource(table)}\\s*(?:\\(([^)]*)\\))?`, 'i');
-    const column = /^["`\[]?designatedClass["`\]]?$/i;
-    const assignment = /(?:\bSET\s+|,\s*)["`\[]?designatedClass["`\]]?\s*=/i;
+    const column = new RegExp(`^["\`\\[]?${name}["\`\\]]?$`, 'i');
+    const assignment = new RegExp(`(?:\\bSET\\s+|,\\s*)["\`\\[]?${name}["\`\\]]?\\s*=`, 'i');
     return sqlWrites(files, [table]).flatMap(({ writer, sql }) => {
       const m = insert.exec(sql);
       const sites: string[] = [];
@@ -610,6 +636,21 @@ describe(TABLES_PIN, () => {
       return sites;
     }).sort();
   };
+  const designatedClassWrites = generationColumnWrites('designatedClass');
+  const checkpointedAtWrites = generationColumnWrites('checkpointedAt');
+  it('CONTROL: the checkpointedAt census finds the step\'s assignment and a second writer, not a read, a filter or another column', async () => {
+    await plant('a.ts', [
+      "export function step() { db.prepare(`UPDATE continuity_generations SET ${col} = ?, checkpointedAt = COALESCE(?, checkpointedAt) WHERE id = ?`); }",
+      "export function other() { db.prepare('UPDATE continuity_generations SET term = ?, [checkpointedAt] = ? WHERE id = ?'); }",
+      "export function filter() { db.prepare('UPDATE continuity_generations SET term = ? WHERE checkpointedAt = ?'); }",
+      "export function read() { db.prepare('SELECT checkpointedAt FROM continuity_generations'); }",
+      "export function mint() { db.prepare('INSERT INTO continuity_generations (id, designatedClass) VALUES (?, ?)'); }",
+    ].join('\n'), (f) => expect(checkpointedAtWrites([f]).map((s) => s.replace(/^.*#/, ''))).toEqual(['other SET', 'step SET']));
+  });
+  it('the checkpointedAt column (wave 358, migration 170) is written by the step\'s UPDATE alone', () => {
+    expect(checkpointedAtWrites(ALL.filter((f) => !rel(f).startsWith('pwa/'))))
+      .toEqual(['server/src/continuity/continuityStore.ts#stepGeneration SET']);
+  });
   it('CONTROL: the designatedClass census finds an insert and a second writer, not a read or an unrelated update', async () => {
     await plant('a.ts', [
       "export function mint() { db.prepare('INSERT INTO continuity_generations (id, designatedClass) VALUES (?, ?)'); }",
@@ -785,7 +826,9 @@ describe(TABLES_PIN, () => {
 // `_ws_tomb_children`, a `-s` test or a `sed -n`), and no line writes through `$tomb`. MAY ONLY SHRINK: a new function
 // naming the path reds until it is classified. KNOWN WIDTH: a path handed to a Python writer through a reader's
 // variable is a read here. `_ws_collect_rescue_of` (D-9254) joined as a read: the collector's rescue reads the project
-// and run from the tombstone through a `tomb=` binding.
+// and run from the tombstone through a `tomb=` binding. `_ws_retired_uuids` (temp-root cleanup PR 7, spec 2026-12-02 §4.4)
+// joined as a read: `ccd ws-audit --retired-uuids` hands the folder to one Python reader through a `tomb=` binding, so the
+// temp sweep's dead pass asks ccd and never names the path itself (the last pin below still holds it to that).
 const TOMB_WRITERS = ['_ws_tombstone', '_ws_tombstone_patch', '_ws_tombstone_reclip'];
 const TOMB_READ = /\btomb=|_ws_tomb_str |_ws_tomb_children |\[\[ ! -s |\bsed -n /;
 
@@ -805,7 +848,7 @@ describe(TOMB_PIN, () => {
   it('the ccd functions naming the tombstone path, may only shrink', () => {
     expect([...new Set(sites().map((s) => s.fn))].sort()).toEqual([
       '_attic_project', '_ws_collect_rescue_of', '_ws_expire_locked', '_ws_expire_resume_eval', '_ws_reap_eval', '_ws_reap_locked', '_ws_reap_tail',
-      '_ws_reclaim_locked', '_ws_reclaim_recorded_crumb', '_ws_reclaim_resume_eval', '_ws_reclaim_tail',
+      '_ws_reclaim_locked', '_ws_reclaim_recorded_crumb', '_ws_reclaim_resume_eval', '_ws_reclaim_tail', '_ws_retired_uuids',
       // A generated slug's leftover check: whether an earlier session of the id left its tombstone (plan
       // 2026-12-02-unique-session-names.md). An existence test, a read.
       '_ws_slug_leftover',
@@ -1007,6 +1050,11 @@ describe('programme_pairs\' ruled and goals columns: each written by its one wri
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     for (const col of ['ruled', 'ruledAt', 'ruledBy']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#rulePair SET`]);
     for (const col of ['goalsA', 'goalsB']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#stampPairGoalsInTx SET`]);
+  });
+
+  it('mailedAt is set by markPairMailedInTx alone (the arm\'s mail step, Task 5)', () => {
+    const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
+    expect(columnWrites(files, 'programme_pairs', 'mailedAt')).toEqual([`${store}#markPairMailedInTx SET`]);
   });
 });
 

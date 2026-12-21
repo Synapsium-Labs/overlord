@@ -1,5 +1,6 @@
 import { CALL_CLASSES, CALL_WAKES, type CallView, type CallWake, type CallWakeCondition, type CoordCallClass } from '../../../shared/api.js';
 import type { DiskLevel } from '../../../shared/disk.js';
+import { isPlanKey } from '../../../shared/plan.js';
 import { MAIL_DISABLED_MARKER, STALL_WATCH_DISABLED_MARKER } from '../../../shared/switches.js';
 import { redactCommand } from './redact.js';
 import { CARD_TEXT_PREFACE, UNTRUSTED_CAP_BYTES, untrustedBlock } from './untrusted.js';
@@ -36,9 +37,12 @@ export interface NewCall {
   why: string;
   reversible: boolean;
   wakeOn: CallWake | null;
+  /** The one ticket of the programme's plan a block names (unattended work U4-1): that ticket alone waits while the block
+   *  lives. Optional, so older literals stay valid; `undefined` reads as null everywhere. Only a block carries one. */
+  ticketKey?: string | null;
 }
 
-/** A stored call: `NewCall` plus the columns the store writes. */
+/** A stored call: `NewCall` plus the columns the store writes. The row reader always sets `ticketKey` (a string or null). */
 export interface CallRow extends NewCall {
   id: number;
   program: string;
@@ -136,14 +140,19 @@ export const blockWakesHeld = (names: readonly string[]): boolean =>
 
 /** The wake mail a parked thread's coordinator gets: from the operator (the plan's A6-5 sender), naming the call, its
  *  programme and the condition it waited on. `chosen` is the coordinator's own earlier words, returned to it fenced as
- *  data (`untrustedBlock` under `CARD_TEXT_PREFACE`), as the timer lane returns a note (C63; review 2817 R6). */
+ *  data (`untrustedBlock` under `CARD_TEXT_PREFACE`), as the timer lane returns a note (C63; review 2817 R6). A block that
+ *  names a ticket (U4-1) is woken on its own, so its mail says which: the ticket's key is the coordinator's own text too,
+ *  so it rides first inside the same fenced block (unattended work U5 step 0, review 6066's third minor). */
 export function blockWakeMail(row: CallRow): { readonly subject: string; readonly body: string } {
   const what = row.wakeOn?.startsWith('time:') === true ? 'the time you set' : `the ${row.wakeOn ?? 'condition'} you named`;
   const where = row.program === '' ? '' : ` on programme ${row.program}`;
+  const ticket = row.ticketKey ?? null;
+  const parked = ticket === null ? row.chosen : `ticket: ${ticket}\n\n${row.chosen}`;
   return {
     subject: `wake: call ${row.id} (${row.wakeOn ?? ''})`,
     body: `The thread you parked${where} (call ${row.id}) is ready to pick up. It waited on ${what}, and that has come. `
-      + `Continue it now. What you chose when you parked it:\n\n${untrustedBlock(row.chosen, UNTRUSTED_CAP_BYTES, 'on the call row', CARD_TEXT_PREFACE)}`,
+      + `Continue it now. ${ticket === null ? '' : 'It held one ticket, named first below. '}What you chose when you parked it:\n\n`
+      + untrustedBlock(parked, UNTRUSTED_CAP_BYTES, 'on the call row', CARD_TEXT_PREFACE),
   };
 }
 
@@ -213,6 +222,14 @@ export function callBodyOf(raw: unknown, now: number): { ok: true; call: NewCall
     runId = raw.runId;
   }
 
+  let ticketKey: string | null = null;
+  if (raw.ticket !== undefined) {
+    if (callClass !== 'block') return refuse('ticket belongs to a block call only');
+    if (!isPlanKey(raw.ticket)) return refuse('ticket must be a plan ticket key (letters, digits, _ and -)');
+    if (runId !== null) return refuse('a block names a run or a ticket, not both');
+    ticketKey = raw.ticket;
+  }
+
   if (callClass === 'block') {
     if (raw.question !== undefined) return refuse('a block call takes no question');
     if (raw.options !== undefined) return refuse('a block call takes no options');
@@ -224,7 +241,7 @@ export function callBodyOf(raw: unknown, now: number): { ok: true; call: NewCall
       const when = Number(wake.slice(5));
       if (when <= now || when > now + BLOCK_TIME_WAKE_MAX_MS) return refuse('a time wakeOn must be in the future and at most 7 days out');
     }
-    return { ok: true, call: { class: callClass, runId, question: null, options: null, chosen, why, reversible: raw.reversible, wakeOn: wake } };
+    return { ok: true, call: { class: callClass, runId, question: null, options: null, chosen, why, reversible: raw.reversible, wakeOn: wake, ...(ticketKey === null ? {} : { ticketKey }) } };
   }
 
   if (raw.wakeOn !== undefined) return refuse('wakeOn belongs to a block call only');

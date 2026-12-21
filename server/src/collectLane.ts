@@ -1,8 +1,9 @@
 // The temp-root collector's server lane: its PURE half (child reclamation spec 2026-09-22 §5.10; attention, §5.9).
 //
-// L1. This file imports `shared/api.js` and `./childReclaimSweep.js` only (L1 to L1, one way: `childReclaimSweep.ts`
-// never imports this file), ONE import statement each, and every later block merges its names into those two.
-// The readers need the first alone. It reaches no file, process, timer or clock: every instant and interval
+// L1. This file imports L0 `shared/*.js` files (`api`, `switches`, `ccd-refusal`, `workspaceTransitions`) and L1 files
+// (`./childReclaimSweep.js`, `./journalKernel.js`, `./heldByRead.js`), one way: none of them imports this file, and neither
+// does an L0 file. `collectLaneSettingDecide.ts` (the settings writer's decider) imports this file, never the reverse.
+// The readers need `shared/api.js` alone. It reaches no file, process, timer or clock: every instant and interval
 // a rule here decides with is an argument. The executor (`coord/collectTempRoot.ts`, L3) runs ccd and hands its answers
 // here, and the watcher (`watch.ts`, L4) wires the pass and decides nothing.
 //
@@ -77,12 +78,15 @@ export function collectProbeClass(probe: string): CollectProbeClass {
  *  A word this table does not know is a `retry`, never `terminal`. */
 export type CollectRefusalClass = 'terminal' | 'retry';
 
-/** Every word `ws-collect` prints as `refused`: the collector's five journal words, declared in L0's `LcRefusalToken`,
- *  and the five shared tokens `wsaudit.ts` words. The audit's refusal verdicts are the same words, save `state-changed`.
+/** Every word `ws-collect` prints as `refused`: the collector's six journal words, declared in L0's `LcRefusalToken`,
+ *  and the five shared tokens `wsaudit.ts` words. The audit's refusal verdicts are the same words, save `state-changed`
+ *  and `rescue-kept`, which only the verb's removal answers: a repository in the root that its rescue could not fetch
+ *  and its raw archive could not keep (operator, 2026-12-14). It is terminal, listed for the operator, and the stop's
+ *  move-back count (`collectNewClassStop.ts`) never counts it.
  *  The words are the collect edges of `WORKSPACE_TRANSITIONS` (ARCH-41): the table below must name exactly those, or it
  *  does not compile. `collect-readers.test.ts` holds the keys equal to ccd's text, both ways. */
 const COLLECT_REFUSAL_CLASS_TABLE = {
-  'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal',
+  'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal', 'rescue-kept': 'terminal',
   'not-witnessed': 'retry', registered: 'retry', 'changed-recently': 'retry',
   'state-changed': 'retry', 'in-use': 'retry', 'in-progress': 'retry', paused: 'retry',
 } as const satisfies Readonly<Record<WorkspaceRefusal<'collect'>, CollectRefusalClass>>;
@@ -122,7 +126,9 @@ const WITNESS_AT_SHAPE = /^[0-9]{13}$/;
 export type CollectAudit =
   | { readonly kind: 'collectable'; readonly token: CollectToken; readonly resume: string | null;
       readonly witnessRun: number | null; readonly witnessAt: number | null; readonly leaf: string | null;
-      readonly detail: string }
+      readonly detail: string;
+      /** Temp-root cleanup spec 2026-12-02 §7: only the relaxed checkout rule released the leaf; absent otherwise. */
+      readonly newClass?: true }
   | { readonly kind: 'verdict'; readonly verdict: string; readonly idleAt: number | null;
       readonly witnessRun: number | null; readonly leaf: string | null; readonly detail: string }
   | { readonly kind: 'unmeasured'; readonly probe: string; readonly witnessRun: number | null;
@@ -207,7 +213,7 @@ export function parseCollectAudit(sessionId: string, ok: boolean, stdout: string
     return {
       kind: 'collectable', token: v.token as CollectToken, resume,
       witnessRun: wit.kind === 'run' ? wit.run : null, witnessAt: wit.kind === 'run' ? wit.at : null,
-      leaf, detail,
+      leaf, detail, ...(v.newClass === true ? { newClass: true as const } : {}),
     };
   }
   if (typeof v.verdict !== 'string' || v.verdict === '' || v.verdict === 'unmeasured') {
@@ -429,8 +435,9 @@ export function parseCollectAsideName(name: string): string | null {
  *    is the gate before any argv: a name that fails it is never audited and never composed.
  *  - THE PRE-FILTER is economy, never permission: an id is not a candidate while its EXACT `<id>.child` or `<id>.uuid`
  *    is among `registryNames`, unless a record in the measured `tmpquarantine` names it, because a kept record is
- *    never silent. An aside lifts nothing: its id is filtered as a witnessed one is. Never a prefix: a row of `a.b`
- *    filters nothing of `a`. A row's absence licenses nothing: ccd's own `registered` rung decides. */
+ *    never silent, or the census classes it `superseded` (spec 2026-12-02 §5.2: ccd proved it an earlier incarnation's,
+ *    and ccd judges it again under the lock). An aside lifts nothing: its id is filtered as a witnessed one is. Never a
+ *    prefix: a row of `a.b` filters nothing of `a`. A row's absence licenses nothing: ccd's own `registered` rung decides. */
 export function collectPopulation(input: {
   readonly tmproots: CollectListing;
   readonly tmpquarantine: CollectListing;
@@ -477,17 +484,24 @@ export function collectPopulation(input: {
   for (const id of looseIn.recordIds) recordIds.add(id);
   const ids = [...new Set([...witnessed, ...recordIds, ...asides, ...looseIn.ids])].sort();
   const looseSet = new Set(looseIn.ids);
-  const candidates = ids.filter((id) => recordIds.has(id) || looseSet.has(id) || !collectRowStands(input.registryNames, id));
+  const superseded = new Set(input.loose?.kind === 'measured' ? (input.loose.supersededHex ?? []).map(collectHexName) : []);
+  const candidates = ids.filter((id) => recordIds.has(id) || looseSet.has(id) || superseded.has(id)
+    || !collectRowStands(input.registryNames, id));
   // The field rides only a pass that asked a census, so a population built without one keeps its shape.
   return { ids, candidates, recordIds, refusedNames, unmeasured, bothMeasured: unmeasured.length === 0,
     ...(input.loose === undefined ? {} : { looseDoubt: looseIn.doubt }) };
 }
 
 /** Does `id`'s registry row stand in the tick's listing (spec §5.10, the pre-filter)? Its EXACT `<id>.child` or
- *  `<id>.uuid`, never a prefix: a row of `a.b` says nothing of `a`. The ONE spelling of the rule, which the pre-filter
- *  and attention's projection both read. */
+ *  `<id>.uuid`, never a prefix: a row of `a.b` says nothing of `a`. An incarnation root `<id>+<inc>` (spec 2026-12-02
+ *  §5.1) is read by its id, the part before its one `+`. The ONE spelling of the rule, which the pre-filter and
+ *  attention's projection both read. */
 export const collectRowStands = (registryNames: ReadonlySet<string>, id: string): boolean =>
-  registryNames.has(`${id}.child`) || registryNames.has(`${id}.uuid`);
+  registryNames.has(`${id.split('+')[0]}.child`) || registryNames.has(`${id.split('+')[0]}.uuid`);
+
+/** The name a census hex spells, read as ccd's census writes it (each byte two lowercase hex digits); a byte past ASCII
+ *  reads as no temp-root name, which `isTmpRootId` refuses, so it matches no listed id. */
+const collectHexName = (hex: string): string => hex.replace(/../g, (b) => String.fromCharCode(parseInt(b, 16)));
 
 /** Is `id` forgotten this pass, its pacing and feed episodes dropped without a feed row (spec §5.10)? Only when BOTH
  *  listings were measured and neither names it: an unmeasured listing never says an id is gone. */
@@ -525,12 +539,14 @@ export const collectIsLoose = (id: unknown): boolean => collectLooseHexOf(id) !=
  *  - `unmeasured`: the census was asked and measured nothing (`why` is ccd's or the runner's text);
  *  - `measured`: `looseHex` are the entries classed `loose`; `recordHex` are the loose quarantine records' entries, which
  *    the listing cannot show (a killed verb's entry sits in the quarantine); `truncated` is a listing past the bound,
- *    and `recordsUnmeasured` counts the records ccd could not read. */
+ *    and `recordsUnmeasured` counts the records ccd could not read. `supersededHex` (temp-root cleanup spec 2026-12-02
+ *    §5.2), present when ccd classed any, are the witnessed roots beside a row of their id that ccd proved are not that
+ *    row's: an earlier incarnation's. */
 export type CollectLooseCensus =
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'unmeasured'; readonly why: string }
   | { readonly kind: 'measured'; readonly truncated: boolean; readonly looseHex: readonly string[];
-      readonly recordHex: readonly string[]; readonly recordsUnmeasured: number };
+      readonly recordHex: readonly string[]; readonly recordsUnmeasured: number; readonly supersededHex?: readonly string[] };
 
 /** The loose ids one census gives, pure. FAIL TOWARD KEEPING: a census that is unmeasured, or truncated, gives no
  *  ENTRY name (a name beyond the bound was never classed), and the doubt is said. A record's entry is a candidate
@@ -581,16 +597,19 @@ export function parseCollectCensus(ok: boolean, stdout: string, stderr: string):
     return bad('ccd printed a census this build cannot read');
   }
   const looseHex: string[] = [];
+  const supersededHex: string[] = [];
   for (const e of entries) {
     if (!isObject(e) || typeof e.hex !== 'string' || typeof e.class !== 'string') return bad('ccd printed a census entry this build cannot read');
     if (e.class === 'loose') looseHex.push(e.hex);
+    else if (e.class === 'superseded') supersededHex.push(e.hex);
   }
   const recordHex: string[] = [];
   for (const r of records) {
     if (!isObject(r) || typeof r.hex !== 'string') return bad('ccd printed a census record this build cannot read');
     recordHex.push(r.hex);
   }
-  return { kind: 'measured', truncated: v.truncated, looseHex, recordHex: [...new Set(recordHex)], recordsUnmeasured: v.recordsUnmeasured };
+  return { kind: 'measured', truncated: v.truncated, looseHex, recordHex: [...new Set(recordHex)], recordsUnmeasured: v.recordsUnmeasured,
+    ...(supersededHex.length === 0 ? {} : { supersededHex }) };
 }
 
 /** `ws-audit --loose-hex <hex> --collect`'s answer, read as the witnessed audit is, by the SAME reader: the document is
@@ -696,7 +715,7 @@ export interface CollectObservation { readonly token: CollectToken; readonly arr
  *  a fresh collectable document names no witness run; or a store read failed. Spelled once, as a total table's keys. */
 const COLLECT_HOLD_WHY_TABLE = {
   'run-open': true, 'run-absent': true, 'run-after-witness': true, 'id-in-open-run': true, 'no-witness-run': true,
-  'store-unreadable': true,
+  'store-unreadable': true, 'new-class-stop': true,
 } as const satisfies Readonly<Record<string, true>>;
 export type CollectHoldWhy = keyof typeof COLLECT_HOLD_WHY_TABLE;
 export const COLLECT_HOLD_WHYS: readonly CollectHoldWhy[] = Object.keys(COLLECT_HOLD_WHY_TABLE) as CollectHoldWhy[];
@@ -1248,8 +1267,9 @@ export const collectRecordsInDoubt = (doubts: readonly CollectListingDoubt[]): b
  *  MEASURED `tmpquarantine` names no record of it. Such an id (a reused slug) is never asked and never forgotten, and
  *  while its row stands it projects NO per-id item (a terminal word, a failed verb, a die, a failing probe, in-use,
  *  a hold, in-progress, registered, presence, changed-recently or would-collect), because each would describe what is
- *  now a live workspace. A record keeps it listed, as it keeps it a candidate: a kept record is never silent. Pacing
- *  memory is KEPT, untouched: once the row goes, the item returns as it stood.
+ *  now a live workspace. A record keeps it listed, as it keeps it a candidate: a kept record is never silent. So does
+ *  the census's `superseded` class (spec 2026-12-02 §5.2): the hide reads the population's candidates, so the two never
+ *  disagree. Pacing memory is KEPT, untouched: once the row goes, the item returns as it stood.
  *  - While `tmpquarantine` is in doubt (`collectRecordsInDoubt`: unmeasured, or over its cap) the hide is OFF for every
  *    id, because a record's absence from a listing that could not be read is no absence. For each id whose row
  *    stands, that restores the `quarantine-kept` terminal item, its second clause on a reclaim item over that id (a
@@ -1268,7 +1288,7 @@ export function collectAttentionViews(entries: ReadonlyMap<string, CollectEntry>
   if (pop === null) return out;
   const recordsInDoubt = collectRecordsInDoubt(pop.unmeasured);
   for (const [id, e] of entries) {
-    if (!recordsInDoubt && collectRowStands(registryNames, id) && !pop.recordIds.has(id)) continue;
+    if (!recordsInDoubt && collectRowStands(registryNames, id) && !pop.candidates.includes(id)) continue;
     out.set(id, collectAttentionViewOf(e));
   }
   return out;
@@ -1408,6 +1428,7 @@ const COLLECT_HOLD_WHY: Readonly<Record<CollectHoldWhy, string>> = {
   'id-in-open-run': 'an open run names this id',
   'no-witness-run': 'ccd’s audit named no run for it',
   'store-unreadable': 'the coordination database could not be read',
+  'new-class-stop': 'only the relaxed checkout rule released it, and temp-root cleanup has fallen back to the strict rule',
 };
 /** The holds the coordination database cannot vouch for: one box-wide line, never per id (spec §5.10). */
 const COLLECT_HOLD_UNVOUCHED: readonly CollectHoldWhy[] = ['run-absent', 'run-after-witness'];
@@ -2451,12 +2472,12 @@ const COLLECT_LANE_REQUEST_KEYS = ['choice', 'confirm'] as const satisfies reado
 /** A confirm key as `collectConfirmKey` writes it. A `confirm` of any other shape is refused before anything is read. */
 const COLLECT_CONFIRM_KEY_RE = /^[0-9a-f]{8}$/;
 /** How many code points a sentence quotes of an unknown body key or a stored choice token, and of a node id. */
-const COLLECT_LANE_WORD_MAX = 32;
+export const COLLECT_LANE_WORD_MAX = 32;
 const COLLECT_LANE_NODE_MAX = 64;
 
 /** `text` as one plain bounded line: `childReclaimDetailText` turns every control, format and separator character into
  *  a space and trims the ends, then at most `max` code points are kept, an ellipsis marking a cut. */
-function collectBoundedWords(text: string, max: number): string {
+export function collectBoundedWords(text: string, max: number): string {
   const cps = [...childReclaimDetailText(text)];
   return cps.length <= max ? cps.join('') : `${cps.slice(0, max).join('')}…`;
 }
@@ -2491,6 +2512,13 @@ export function decideCollectLaneBody(body: unknown): CollectLaneBody {
     return { ok: false, detail: 'confirm must be the eight lowercase hex characters a 409 answered with' };
   }
   return { ok: true, request: { choice, confirm } };
+}
+
+/** The POST's sign-in refusal (path-identity spec §5.6; review 1665 N8): `live` from a caller that is not a signed-in operator
+ *  is `sign-in-unarmed`, because arming unattended deletion needs one; `off` never is. Decided from the parsed choice alone,
+ *  before any I/O. The route and the settings writer's check (settings S3) both ask it; each supplies its own "signed in". */
+export function collectLaneSignInRefusal(choice: CollectLaneChoice, signedIn: boolean): 'sign-in-unarmed' | null {
+  return choice === 'live' && !signedIn ? 'sign-in-unarmed' : null;
 }
 
 /** Every fact a Live confirm stands on (path-identity spec §5.6): the server process (`boot`, a nonce minted once per
@@ -2703,6 +2731,8 @@ export interface CollectLaneViewInput {
   readonly journal: Exclude<CollectLaneJournalRead, { kind: 'not-configured' }>;
   readonly switches: CollectLaneSwitches; readonly epoch: CollectEpochPair; readonly node: CollectCurrentNode;
   readonly caps: CollectLaneCaps; readonly counts: CollectLaneCounts | null; readonly notice: string | null;
+  /** The temp-root cleanup's server stop, as `collectNewClassStop.ts#collectCleanupStopView` maps the store's read. */
+  readonly collectStop: NonNullable<CollectLaneView['collectStop']>;
 }
 
 type CollectViewState = CollectLaneView['effective']['state'];
@@ -2826,5 +2856,6 @@ export function collectLaneView(i: CollectLaneViewInput): CollectLaneView {
     attention: i.counts === null ? null : { wouldCollect: i.counts.wouldCollect, held: i.counts.held, boxLines: i.counts.boxLines },
     remedy: collectLaneRemedy(control, listing, effective),
     notice: i.notice,
+    collectStop: i.collectStop,
   };
 }

@@ -11,7 +11,7 @@
 //   an unruled refresh) and by `rulePair`, the ruling's own stamp. One function writes the columns, so two callers cannot
 //   disagree on how a stamp is written.
 // - `ruled`, `ruledAt` and `ruledBy`: `rulePair`, called only by the ruling door (PR B, Task 7).
-// `mailedAt` is PR B's Task 5.
+// - `mailedAt`: `markPairMailedInTx`, called only by the overlaps arm's mail step, in the mail's own transaction.
 //
 // THE READS keep every distinction they read. A stored `kind` outside `PAIR_KIND_MAP` is listed apart, never read as a
 // known kind; an `evidence` that does not parse to the shape reads `'unreadable'`; a `ruled` word outside
@@ -97,32 +97,52 @@ interface PairDbRow {
   ruledAt: number | null; ruledBy: string | null;
 }
 
-function rulingOf(r: PairDbRow): StandingPairRow['ruled'] {
+function rulingOf(r: Pick<PairDbRow, 'ruled' | 'ruledAt' | 'ruledBy'>): StandingPairRow['ruled'] {
   if (r.ruled === null && r.ruledAt === null && r.ruledBy === null) return null;
   if (r.ruled === null || !isGoalConflictChoice(r.ruled) || r.ruledAt === null || r.ruledBy === null) return 'unreadable';
   return { choice: r.ruled, at: r.ruledAt, by: r.ruledBy };
 }
 
+const PAIR_COLUMNS = 'id, pairKey, kind, progA, progB, episode, firstSeenAt, lastSeenAt, evidence, goalsA, goalsB, ruled, ruledAt, ruledBy';
+
+/** The ONE per-row guard of the standing reads: a row read through it, or the reason it is unreadable. */
+function guardedPair(r: PairDbRow): { row: StandingPairRow } | { bad: UnreadablePairRow } {
+  if (!isPairKind(r.kind)) return { bad: { id: r.id, key: r.pairKey, why: 'kind' } };
+  const k = parsePairKey(r.pairKey);
+  if (k === null || k.kind !== r.kind || k.a !== r.progA || k.b !== r.progB) return { bad: { id: r.id, key: r.pairKey, why: 'key' } };
+  return { row: {
+    id: r.id, key: r.pairKey, kind: r.kind, a: r.progA, b: r.progB, episode: r.episode, firstSeenAt: r.firstSeenAt,
+    lastSeenAt: r.lastSeenAt, evidence: readEvidence(r.evidence), goalsA: r.goalsA, goalsB: r.goalsB, ruled: rulingOf(r),
+  } };
+}
+
 /** Every standing episode in `pairKey` order, each word re-read through its guard. */
 export function standingPairs(db: DatabaseSync): StandingPairsRead {
   try {
-    const raw = db.prepare('SELECT id, pairKey, kind, progA, progB, episode, firstSeenAt, lastSeenAt, evidence, goalsA, goalsB, ' +
-      'ruled, ruledAt, ruledBy FROM programme_pairs WHERE closedAt IS NULL ORDER BY pairKey').all() as unknown as PairDbRow[];
+    const raw = db.prepare(`SELECT ${PAIR_COLUMNS} FROM programme_pairs WHERE closedAt IS NULL ORDER BY pairKey`)
+      .all() as unknown as PairDbRow[];
     const rows: StandingPairRow[] = [];
     const unreadable: UnreadablePairRow[] = [];
     for (const r of raw) {
-      if (!isPairKind(r.kind)) { unreadable.push({ id: r.id, key: r.pairKey, why: 'kind' }); continue; }
-      const k = parsePairKey(r.pairKey);
-      if (k === null || k.kind !== r.kind || k.a !== r.progA || k.b !== r.progB) { unreadable.push({ id: r.id, key: r.pairKey, why: 'key' }); continue; }
-      rows.push({
-        id: r.id, key: r.pairKey, kind: r.kind, a: r.progA, b: r.progB, episode: r.episode, firstSeenAt: r.firstSeenAt,
-        lastSeenAt: r.lastSeenAt, evidence: readEvidence(r.evidence), goalsA: r.goalsA, goalsB: r.goalsB, ruled: rulingOf(r),
-      });
+      const g = guardedPair(r);
+      if ('bad' in g) unreadable.push(g.bad); else rows.push(g.row);
     }
     return { ok: true, rows, unreadable };
   } catch (e) {
     return { ok: false, detail: detailOf(e) };
   }
+}
+
+/** Every episode of one pair key, oldest first, each with its ruling through `rulingOf`; a closed episode keeps its ruling (label
+ *  queue PR B, Task 7: the `goals.conflict` row's `operator-answer` reader joins a record to the episode it was asked under). A
+ *  ruling whose time is not a safe integer is `unreadable`. A read that fails throws: the label port reads a throw as unmeasured, never as no episode. */
+export function pairEpisodeRulings(db: DatabaseSync, key: string): readonly { episode: number; ruled: StandingPairRow['ruled'] }[] {
+  const rows = db.prepare('SELECT episode, ruled, ruledAt, ruledBy FROM programme_pairs WHERE pairKey = ? ORDER BY episode')
+    .all(key) as unknown as Pick<PairDbRow, 'episode' | 'ruled' | 'ruledAt' | 'ruledBy'>[];
+  // A ruling time that is not a safe integer makes the episode unreadable, never a ruling at a bad time (review 5865 A2, as
+  // `movesMeasuredOf` reads move times). Checked here, not in `rulingOf`, which also serves `standingPairs` and `rulePair`.
+  return rows.map((r) => ({ episode: r.episode,
+    ruled: r.ruledAt !== null && !Number.isSafeInteger(r.ruledAt) ? 'unreadable' : rulingOf(r) }));
 }
 
 /** The highest episode the table holds for each key, closed ones included. */
@@ -213,4 +233,33 @@ export function programmeLandedSince(db: DatabaseSync, slug: string, at: number)
   } catch {
     return 'unmeasured';
   }
+}
+
+export type UnmailedPairsRead = { ok: true; rows: readonly StandingPairRow[]; unreadable: number } | { ok: false; detail: string };
+
+/**
+ * PR B, Task 5: the standing episodes no mail has gone out for (`mailedAt IS NULL`), oldest `firstSeenAt` first, at most
+ * `cap`. The cap is applied AFTER the per-row guard, in code, so a row this build cannot read never uses up a slot; such
+ * rows are counted in `unreadable` and skipped. A throw is `{ ok: false }`, never an empty list.
+ */
+export function unmailedPairs(db: DatabaseSync, cap: number): UnmailedPairsRead {
+  try {
+    const raw = db.prepare(`SELECT ${PAIR_COLUMNS} FROM programme_pairs WHERE closedAt IS NULL AND mailedAt IS NULL ` +
+      'ORDER BY firstSeenAt, id').all() as unknown as PairDbRow[];
+    const rows: StandingPairRow[] = [];
+    let unreadable = 0;
+    for (const r of raw) {
+      const g = guardedPair(r);
+      if ('bad' in g) unreadable += 1; else if (rows.length < cap) rows.push(g.row);
+    }
+    return { ok: true, rows, unreadable };
+  } catch (e) {
+    return { ok: false, detail: detailOf(e) };
+  }
+}
+
+/** The one writer of `mailedAt`, inside its caller's transaction (the mail's own). Throws when the row no longer stands or was mailed. */
+export function markPairMailedInTx(db: DatabaseSync, id: number, at: number): void {
+  const r = db.prepare('UPDATE programme_pairs SET mailedAt = ? WHERE id = ? AND closedAt IS NULL AND mailedAt IS NULL').run(at, id);
+  if (Number(r.changes) !== 1) throw new Error(`programme_pairs: row ${id} no longer stands or was already mailed`);
 }

@@ -267,7 +267,7 @@ export const SCAN_LOOKBACK_LINES = 12;
 /** `DEFAULT_TEST_ROSTER` with the two H16 facts set on named lanes: `fableBilling` and a continuity record's `recordedAt`.
  *  Pass the result to `seedAccountsSh` and `seedRoster` so both twins read one roster. */
 export function rosterWithFacts(
-  facts: Record<string, { fableBilling?: 'included' | 'credits'; continuity?: number }>,
+  facts: Record<string, { fableBilling?: 'included' | 'credits'; continuity?: number; telemetry?: 'codex' }>,
 ): typeof DEFAULT_TEST_ROSTER {
   return {
     ...DEFAULT_TEST_ROSTER,
@@ -275,6 +275,7 @@ export function rosterWithFacts(
       const f = facts[a.id];
       return f === undefined ? a : {
         ...a,
+        ...(f.telemetry !== undefined ? { telemetry: f.telemetry } : {}),
         ...(f.fableBilling !== undefined ? { fableBilling: f.fableBilling } : {}),
         ...(f.continuity !== undefined ? { continuity: { recordedAt: f.continuity } } : {}),
       };
@@ -565,11 +566,35 @@ function containedReleaseAnswer(env: NodeJS.ProcessEnv, home: string): { CCRC_MO
   return { CCRC_MODELS_PROBE_RELEASE_FIXTURE: typeof named === 'string' && named !== '' ? named : path.join(home, 'no-codex-release-answer') };
 }
 
+/** The console `ccd`'s `_svc_domain` reads for every contained env (final fix wave of install wave 11, D-9472): the
+ *  caller's own CCRC_SVC_CONSOLE when it names one, else a file under HOME this user owns. A simulated Mac runs on a
+ *  Linux box, where the runner does not own /dev/console, and without this `_svc_domain` would probe launchd (the
+ *  fallback for a user with no desktop login) and answer `user/<uid>`, where a macOS runner, which owns its console,
+ *  answers `gui/<uid>` with no probe. The harness takes the macOS path; a case that measures the fallback names its own
+ *  console (a path another user owns) or removes the key. Unset or EMPTY the function reads the real /dev/console, so
+ *  an empty caller value names none. */
+function containedSvcConsole(env: NodeJS.ProcessEnv, home: string): { CCRC_SVC_CONSOLE: string } {
+  const named = env['CCRC_SVC_CONSOLE'];
+  if (typeof named === 'string' && named !== '') return { CCRC_SVC_CONSOLE: named };
+  const file = path.join(home, 'svc-console');
+  fs.mkdirSync(home, { recursive: true });
+  if (!fs.existsSync(file)) fs.writeFileSync(file, '');
+  return { CCRC_SVC_CONSOLE: file };
+}
+
+/** The OS name the login-lane deciders read (`CCRC_LOGIN_OS`): Linux unless a case names another, so a contained test is the same
+ *  on a macOS test runner and never asks a launcher whether it is signed in. */
+function containedLoginOs(env: NodeJS.ProcessEnv): { CCRC_LOGIN_OS: string } {
+  const named = env['CCRC_LOGIN_OS'];
+  return { CCRC_LOGIN_OS: typeof named === 'string' && named !== '' ? named : 'Linux' };
+}
+
 /** The CCRC_ names a contained env sets as CONTAINMENT rather than as a knob (D-8743): a test that strips the ccrc knobs
- *  from a contained env keeps these, or the containment they carry is gone with the knobs. Both values `ghContainedEnv`
- *  sets, the probe's release seam (`containedReleaseAnswer`) and the codex auth library's endpoint (`containedAuthBase`,
- *  fix round 2); `ccd-harness-integrity.test.ts` checks this list against what `ghContainedEnv` sets. */
-export const CONTAINED_CCRC_SEAMS: readonly string[] = ['CCRC_MODELS_PROBE_RELEASE_FIXTURE', 'CCRC_CODEX_AUTH_BASE'];
+ *  from a contained env keeps these, or the containment they carry is gone with the knobs. Every value `ghContainedEnv`
+ *  sets: the probe's release seam (`containedReleaseAnswer`), the codex auth library's endpoint (`containedAuthBase`,
+ *  fix round 2) and the console `_svc_domain` reads (`containedSvcConsole`); `ccd-harness-integrity.test.ts` checks this
+ *  list against what `ghContainedEnv` sets. */
+export const CONTAINED_CCRC_SEAMS: readonly string[] = ['CCRC_MODELS_PROBE_RELEASE_FIXTURE', 'CCRC_CODEX_AUTH_BASE', 'CCRC_SVC_CONSOLE', 'CCRC_LOGIN_OS'];
 
 /** Deletes every CCRC_ name from `env`, in place, except the containment seams (`CONTAINED_CCRC_SEAMS`) and the names in
  *  `keep`, and returns it. THE ONE STRIP: `ccd-harness-integrity.test.ts` refuses a hand-written one-line `CCRC_` delete
@@ -604,7 +629,7 @@ export function ghContainedEnv(
     XDG_RUNTIME_DIR: path.join(home, 'no-runtime-dir'),
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(home, 'no-bus')}`,
   };
-  if (!opts.systemd && !opts.tmux && !opts.net) return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), PATH: `${bin}:${env['PATH'] ?? ''}` };
+  if (!opts.systemd && !opts.tmux && !opts.net) return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), ...containedLoginOs(env), PATH: `${bin}:${env['PATH'] ?? ''}` };
   // THE SECOND STRUCTURAL BOUNDARY for the ccd runners, and the reason it is a
   // poison rather than an absence: `_have_systemctl` is `command -v systemctl`,
   // so REMOVING systemctl would send every ccd test down `_supervised_start`'s
@@ -667,7 +692,7 @@ export function ghContainedEnv(
   // Prepended to whatever the caller passed, never the other way round: a
   // snippet that supplies its own PATH must not be able to displace the poison,
   // which is the difference between structural and advisory.
-  return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), PATH: `${bin}:${env['PATH'] ?? ''}` };
+  return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), ...containedLoginOs(env), PATH: `${bin}:${env['PATH'] ?? ''}` };
 }
 
 /** The one reader every append-only call log in this file goes through: absent
@@ -891,8 +916,10 @@ export function makeCcdHarness(prefix: string): CcdHarness {
   // `CCRC_BROWSER_MCP_DEFAULT=on` (D-8121): the box default is `off`, which adds the browser servers' denial to every
   // spawn's one `--settings`; the suites that pin a spawn argv byte for byte predate it and measure everything else, so
   // the harness keeps the servers on and `ccd-browser-spawn.test.ts` measures the default (an empty value is unset).
+  // `CCD_CHILD_TMPDIR_SUN_MAX`: a fixture HOME is longer than a box's, so a child's incarnation root would pass the
+  // 108-byte socket-path limit and every spawn would fall back (temp-root cleanup spec 2026-12-02 §5.6, D-9549).
   const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv =>
-    ghContainedEnv(home, { ...inheritedEnv(), HOME: home,
+    ghContainedEnv(home, { ...inheritedEnv(), HOME: home, CCD_CHILD_TMPDIR_SUN_MAX: '4096',
       CCD_MOUNTINFO: path.join(home, FIXTURE_MOUNTINFO), CCRC_BROWSER_MCP_DEFAULT: 'on', ...extra }, { systemd: true, tmux: true, net: true });
   // The ccd path and the caller's snippet ride the ENVIRONMENT, not argv (wave 18 fix round 3, D-5259): CodeQL reads
   // every argv element of a `bash -c` as part of the command (js/shell-command-injection-from-environment), and a

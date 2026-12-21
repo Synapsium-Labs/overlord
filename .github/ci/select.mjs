@@ -24,14 +24,15 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readMap, FAILED_UNDER_TRACE } from './testmap.mjs';
 import { readChanges, liveTestFiles, unsafeTestPaths, gitExistsAt, selectTests, gitStaleChanges, selectIgnoringUncertainty, uncertainTests, vitestFollows, RULE_NAMES } from './select-tests.mjs';
-import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile } from './shards.mjs';
+import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile, shardLowerBound } from './shards.mjs';
 import { queueScope } from './reach.mjs';
+import { quarantinedFiles } from './quarantine.mjs';
 
 /** @typedef {import('./testmap.mjs').TestMap} TestMap */
 /** @typedef {import('./select-tests.mjs').Selection} Selection */
 
 /**
- * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean }} ModeDecision
+ * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean, verify?: true, deferred?: true }} ModeDecision
  */
 
 /**
@@ -51,24 +52,37 @@ import { queueScope } from './reach.mjs';
  *                                                 which ci.yml passes when the change touches `.github/` (a
  *                                                 plain-bash check, so a PR cannot talk its own selector out of a
  *                                                 full run) or the PR carries the `full-ci` label.
+ *   1c. `push` with no `inputMode`               -> full / none / verify: a merge to `main`, the post-merge verify run
+ *                                                 (fast-merge plan 3.2). A push WITH a mode is release-stable's call
+ *                                                 (the caller's event is its push to `stable`, mode `full`), which
+ *                                                 falls through to rule 4 and is no verify run. ci.yml adds no mode
+ *                                                 on a push: its pipeline check runs for a pull request or the queue.
+ *                                                 With the merge queue busy (`queueBusy`, verify-yield.mjs) it is
+ *                                                 none / none / verify / deferred instead (D-9736): every verify leg
+ *                                                 skips and the catch-up re-runs it once the queue is idle.
  *   2. `inputMode === 'refresh'`                 -> none / refresh (ci.yml passes it on the refresh schedule, and a
- *                                                 manual dispatch can; D-6769)
+ *                                                 manual dispatch can; D-6769). A push never reaches it.
  *   3. `schedule`                                -> fullGreen ? none/none/skip : full/rebuild
  *   4. `inputMode === 'full'`                    -> full / none
  *   5. `inputMode === 'rebuild'`                  -> none / rebuild
  *   6. anything else                              -> full / none
  *
- * @param {{ event: string, inputMode?: string, fullGreen: boolean, queueDocsOnly?: boolean }} args
+ * @param {{ event: string, inputMode?: string, fullGreen: boolean, queueDocsOnly?: boolean, queueBusy?: boolean }} args
  * @returns {ModeDecision}
  */
-export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false }) {
+export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false, queueBusy = false }) {
   if (event === 'merge_group') return { tests: queueDocsOnly ? 'selected' : 'full', trace: 'none', skip: false };
   if (event === 'pull_request') {
     return inputMode === 'full'
       ? { tests: 'full', trace: 'none', skip: false }
       : { tests: 'selected', trace: 'none', skip: false };
   }
-  if (inputMode === 'refresh' || (event === 'push' && !inputMode)) {
+  if (event === 'push' && !inputMode) {
+    return queueBusy
+      ? { tests: 'none', trace: 'none', skip: false, verify: true, deferred: true }
+      : { tests: 'full', trace: 'none', skip: false, verify: true };
+  }
+  if (inputMode === 'refresh') {
     return { tests: 'none', trace: 'refresh', skip: false };
   }
   if (event === 'schedule') {
@@ -83,6 +97,19 @@ export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false 
     return { tests: 'none', trace: 'rebuild', skip: false };
   }
   return { tests: 'full', trace: 'none', skip: false };
+}
+
+/**
+ * The routing's one input from the plan (fast-merge spec §15.8, D-9683): `full` for a merge-queue group whose plan runs
+ * the whole suite, which stays on hosted runners, and `light` for every other run. The spot routing in `ci.yml` reads
+ * it only for events `CI_POOL_EVENTS` names, never for a pull request.
+ *
+ * @param {string} event
+ * @param {'selected'|'full'|'none'} tests
+ * @returns {'full'|'light'}
+ */
+export function routeWeight(event, tests) {
+  return event === 'merge_group' && tests === 'full' ? 'full' : 'light';
 }
 
 /**
@@ -470,7 +497,10 @@ function main() {
 
   // A docs-only merge-queue group selects as a pull request does, from the queue's base (D-7868).
   const queueDocsOnly = event === 'merge_group' && queueGroupDocsOnly(repoDir, opt.base);
-  const decide = decideMode({ event, inputMode, fullGreen, queueDocsOnly });
+  // The merge queue's load, asked by ci.yml's `Is the merge queue busy?` step on a push only (verify-yield.mjs, D-9736):
+  // only `busy` defers; `idle`, `unmeasured` and no answer run the verify as before.
+  const queueBusy = opt.queue === 'busy';
+  const decide = decideMode({ event, inputMode, fullGreen, queueDocsOnly, queueBusy });
   const violation = modeInvariantViolation(event, inputMode, decide.tests, queueDocsOnly);
   if (violation) throw new Error(`select.mjs: ${violation} — refusing (ruling T2)`);
   const liveTestsAll = liveTestsOrRefuse(repoDir);
@@ -553,10 +583,13 @@ function main() {
   // full run (D-8265, D-9360, overlord waves 343 and 349).
   const macosProfile = event !== 'pull_request' && testsOut === 'full' ? PROFILES.macosFull : PROFILES.macosSelected;
 
-  // A dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event
-  // keeps PROFILES.linux (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
-  const linuxProfile = serverProfile(event, opt.workers);
-  const serverPlan = planShards(testFileList, durations, linuxProfile);
+  // A full plan packs with PROFILES.linuxFull, a selected one with PROFILES.linux (fast-merge plan task 2.1); a
+  // dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event keeps
+  // the profile's (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
+  const linuxProfile = serverProfile(event, opt.workers, testsOut);
+  // A quarantined file runs alone after its shard's Test step, so it is packed as solo (D-9878). The macOS shards
+  // quarantine nothing, so their plan does not.
+  const serverPlan = planShards(testFileList, durations, linuxProfile, { solo: quarantinedFiles(repoDir) });
   const macosPlan = planMacosShards(testFileList, durations, macosTimes, macosProfile);
   // `durations ?? {}`, never null: trace-run.mjs takes an exact list and has
   // no --shard, so the trace plan must always be a real partition (LPT at
@@ -586,6 +619,12 @@ function main() {
   writeOutputs({
     floor: String(floor),
     tests: testsOut,
+    // The post-merge verify run (fast-merge plan 3.2): ci.yml's `post-merge verify` job runs on it, and the macOS
+    // call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite skip it.
+    verify: String(decide.verify === true),
+    // D-9736: a verify run that yielded to a busy merge queue; ci.yml skips every verify leg and `post-merge verify`.
+    deferred: String(decide.deferred === true),
+    weight: routeWeight(event, testsOut),
     trace: decide.trace,
     shadow: String(shadowFlag),
     count: String(testFileList.length),
@@ -624,8 +663,13 @@ function main() {
     const total = queued.unmapped.length + queued.uncertain.length;
     if (total > 0) process.stdout.write(`::notice::this light run left ${total} server test(s) to the merge queue's full run (${queued.unmapped.length} unmapped, ${queued.uncertain.length} uncertain); the step summary lists them\n`);
   }
-  if (linuxProfile !== PROFILES.linux) {
+  if (linuxProfile.workers !== PROFILES.linux.workers) {
     notes.push(`server shards planned at ${linuxProfile.workers} vitest workers each (this dispatch's workers input; the profile's is ${PROFILES.linux.workers})`);
+  }
+  // The plan's lower bound (fast-merge plan task 2.2): no shard finishes before its longest file does.
+  const floorFile = shardLowerBound(testFileList, durations, linuxProfile);
+  if (floorFile) {
+    notes.push(`server shards: ${serverPlan.length} (max ${linuxProfile.max}); lower bound ${Math.round(floorFile.ms / 1000)} s, the longest file \`${floorFile.file}\``);
   }
   const nowMs = opt.now ? Date.parse(opt.now) : Date.now();
   // Main's head, where this run can name it: a pull request's base, or the checked-out main of a refresh.

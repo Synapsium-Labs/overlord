@@ -32,7 +32,7 @@ import { KeyedQueue } from '../src/inject/queue.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
-import { findTemplate } from '../src/flows/templates.js';
+import { findTemplate as findIn, templateCatalogueOf } from '../src/flows/templates.js';
 import { NO_TICK, SessionStream } from '../src/sessionws.js';
 import { createSpawnPty } from '../src/remote/pty.js';
 import type { FleetClient } from '../src/remote/client.js';
@@ -940,7 +940,7 @@ describe('the review findings: every egress of session text is masked (D-5995)',
   /** A published copy of the shipped ccrc template, made through the store: since Kit wave 15 PR A the Flows writes ask the
    *  account gate, which this dark fixture server refuses, and these cases test the read's mask, not the writes. */
   const seedPublishedFlow = (coord: CoordStore): number => {
-    const t = findTemplate('ccrc');
+    const t = findIn(templateCatalogueOf([]), 'ccrc');
     if (t === undefined) throw new Error('the ccrc template is not shipped');
     const id = coord.createFlow(t.doc, { template: t.id, version: t.version }, 1);
     expect(coord.publishFlow(id, t.doc, 2)).toMatchObject({ ok: true, version: 1 });
@@ -964,6 +964,26 @@ describe('the review findings: every egress of session text is masked (D-5995)',
     expect(leaksNone(res.body, OAT), res.body.slice(0, 300)).toBe(true);
   });
 
+  // Kit W25: the Flows list now carries a stored package's template text (its note and prompts, a third party's), so the one
+  // answer hook masks it. The case stores a template whose note holds an assembled credential and reads the list back.
+  it('GET /api/flows masks an assembled credential in a stored package template', async () => {
+    expect(answerMasked('GET', '/api/flows')).toBe(true);
+    const home = mkTmp('ccrc-mask-flows-list-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    app = await buildServer({ ...testDeps(home), coord });
+    await app.ready();
+    const t = findIn(templateCatalogueOf([]), 'ccrc')!;
+    const text = JSON.stringify({ ...t.doc, template: { version: 1, note: `rotate ${OAT} today` } });
+    coord.db.prepare("INSERT INTO kit_packages (name, version, source, kind, parts, origin, addedAt) VALUES ('pkg-a@owner-a-repo-a', 'v1', 'owner-a-repo-a', 'claude-code-plugin', '{}', 'install', 1)").run();
+    coord.db.prepare("INSERT INTO kit_package_templates (name, version, path, text) VALUES ('pkg-a@owner-a-repo-a', 'v1', 'flows/flow-a.json', ?)").run(text);
+    const res = await app.inject({ method: 'GET', url: '/api/flows' });
+    expect(res.statusCode, res.body).toBe(200);
+    // the control: the package template arrived, so the mask is what hid the credential
+    expect(res.body).toContain('pkg-a@owner-a-repo-a:flow-a');
+    expect(res.body).toContain(`rotate ${SECRET_MASK} today`);
+    expect(leaksNone(res.body, OAT), res.body.slice(0, 300)).toBe(true);
+  });
+
   // Flows wave 3b: the same read carries each programme's newest outcome as its coordinator reported it.
   it('GET /api/flows/:id/programmes masks an assembled credential in a programme\'s last outcome', async () => {
     const home = mkTmp('ccrc-mask-flows-outcome-');
@@ -974,7 +994,7 @@ describe('the review findings: every egress of session text is masked (D-5995)',
     coord.db.prepare("INSERT INTO programs (slug, title, createdAt, state, flowId, flowVersion) VALUES ('programme-a', 'Programme A', 1, 'active', ?, 1)").run(id);
     coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'build', outcome: `done ${OAT}`,
       nextBlock: 'verify', wouldSend: `send ${ORKEY}`, byId: 'lane-a', at: 2, evidence: `suite ran with ${OAT}`,
-      entry: 'shadow', clientKey: null });
+      entry: 'shadow', clientKey: null, gateItemId: null });
     const res = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
     expect(res.statusCode, res.body).toBe(200);
     // the control: the outcome arrived (so the mask is what hid the credential, not a missing field)
@@ -1285,6 +1305,9 @@ describe('the rulings: every egress of session-derived text goes through the mas
     // The sign-in's status (accounts plan Task A21, D-7792): the helper's file is session-writable, so after N2 the answer
     // is masked and one the mask changed is refused `auth-url-untrusted`.
     '/api/accounts/:id/auth': /authAnswerMasked\(verdict\.answer, deps\.mask\)/,
+    // The operator's requests read (Overlord W2 operator request doors, plan §5): each row's news line, the one stored text a row
+    // carries, is masked before it leaves; every other field is an id, a closed word, a time or the revision.
+    '/api/requests': /news: row\.news === null \? null : deps\.masker\.maskText\(row\.news\)/,
   };
   /** Carries no session-derived text: path → why. */
   const EXEMPT: Record<string, string> = {
@@ -1309,7 +1332,6 @@ describe('the rulings: every egress of session-derived text goes through the mas
     // Flows (spec 2026-11-19 §8): the operator's own flow documents, answered byte for byte, because the editor saves what it
     // read and a masked prompt would be written back masked. No session writes a flow; a prompt reaches a session only from
     // the engine wave, whose send is the egress that masks.
-    '/api/flows': 'the operator\'s flows and the shipped templates: operator-written text only, never a session\'s',
     '/api/flows/:id': 'one operator flow and its draft: operator-written text only, answered byte for byte for the editor',
     '/api/flows/:id/versions/:version': 'one published version of an operator flow: operator-written text only',
     '/api/responses': 'ids, kinds, states and times of the response rows about one item or digest line: no session text',

@@ -41,7 +41,7 @@ export const STAMPED_TABLES: Readonly<Record<SequenceKind, StampedTable>> = {
       [`${CS}#setGenerationDue`]: 'the due fields only',
       [`${CS}#advanceObserved`]: 'the accumulator only',
       [`${CS}#setHoldOff`]: 'the hold-off only',
-      [`${CS}#restampOverlordGeneration`]: 'the identity and term, not the state: designation B\'s rebind ends the old body\'s generation through `endOverlordGeneration`, which stamps (slug restamp-stays-identity-only)',
+      [`${CS}#restampOverlordGeneration`]: 'the identity and term, and a `carded` generation\'s clock (Overlord wave 405), not the state: designation B\'s rebind ends the old body\'s generation through `endOverlordGeneration`, which stamps (slug restamp-stays-identity-only)',
     },
   },
   designation: {
@@ -130,6 +130,8 @@ export const MESSAGE_MOVERS: Readonly<Record<string, { readonly calls: number; r
 const COMBINATOR_CALLERS: Readonly<Record<string, number>> = {
   'server/src/operatorModel/bootPass.ts#runOperatorModelBootPass': 4, 'server/src/operatorModel/nudgeLane.ts#deliverWhileQueued': 1,
   'server/src/operatorModel/promptRecord.ts#recordOperatorPrompt': 1, 'server/src/server.ts#buildServer': 1,
+  // W2 request record PR B: the open door spends or settles each cited message after its commit, through the combinator.
+  'server/src/coord/overlordRequestRoutes.ts#registerOverlordRequestRoutes': 1,
 };
 /** A count record as the list `callersOf` answers: each `file#symbol` once per call. */
 const times = (counted: Readonly<Record<string, number>>): string[] =>

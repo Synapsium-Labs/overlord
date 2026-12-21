@@ -36,6 +36,12 @@ const REPAIRS = keysOf<NonNullable<Facts['repair']>>({ 'journal-ahead': true, 'j
 const CONFIRM_KEY = /^[0-9a-f]{8}$/;
 const isCounts = (v: unknown): boolean =>
   isRecord(v) && isCount(v.wouldCollect) && isCount(v.held) && isCount(v.boxLines);
+/** The cleanup stop (temp-root cleanup spec 2026-12-02 §7), each of its three reads whole. */
+const isCleanupStop = (v: unknown): boolean =>
+  isRecord(v) && (
+    v.state === 'clear' ? true
+      : v.state === 'stopped' ? isNonEmpty(v.cause) && isCount(v.at)
+        : v.state === 'unreadable' && typeof v.detail === 'string');
 const isCaps = (v: unknown): boolean =>
   isRecord(v) && typeof v.collect === 'boolean' && typeof v.reclaimPause === 'boolean';
 
@@ -83,7 +89,9 @@ export function asCollectLaneView(raw: unknown): CollectLaneView | null {
   const whole = isStored(raw.stored) && isJournal(raw.journal) && isControl(raw.control)
     && isEffective(raw.effective) && isMarker(raw.marker) && isNode(raw.node) && isCaps(raw.caps)
     && (raw.attention === null || isCounts(raw.attention))
-    && isTextOrNull(raw.remedy) && isTextOrNull(raw.notice);
+    && isTextOrNull(raw.remedy) && isTextOrNull(raw.notice)
+    // Additive: a server older than the field omits it (absence permits); one that sends it sends it whole.
+    && (raw.collectStop === undefined || isCleanupStop(raw.collectStop));
   return whole ? (raw as unknown as CollectLaneView) : null;
 }
 

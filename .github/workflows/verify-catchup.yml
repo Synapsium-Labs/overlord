@@ -1,0 +1,43 @@
+# The post-merge verify catch-up (fast-merge plan 3.7, D-9736). While the verify run is shadow-only it yields to a busy
+# merge queue (ci.yml's `select` answers `deferred`, and `post-merge verify deferred` records it). Every twenty minutes
+# this re-runs main's newest push run of ci.yml when that run was deferred and the queue is idle: a re-run keeps the
+# run's event and head, so it is the same trusted evidence main-artifact.mjs reads, and its `select` asks the queue again.
+# It reads two listings and re-runs at most one run (.github/ci/verify-yield.mjs `catchup`); every doubt re-runs nothing.
+# A schedule runs main's own definition, never a branch's, and nothing else in this workflow can write.
+name: verify catch-up
+
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: verify-catchup
+  cancel-in-progress: false
+
+jobs:
+  catchup:
+    name: re-run a deferred post-merge verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # actions: write — the one re-run; contents: read — the checkout of the script.
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Re-run a deferred verify when the queue is idle
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -o pipefail
+          node .github/ci/verify-yield.mjs catchup --repo "$REPO" --repo-id "$REPO_ID" | tee -a "$GITHUB_STEP_SUMMARY"

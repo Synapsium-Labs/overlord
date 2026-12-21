@@ -12,6 +12,9 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
 import { skeletonFlowDoc, validateFlow, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowProgrammeRow, type FlowsListAnswer } from '../../shared/flows.js';
+import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
+import type { KitStoreSeedView } from '../src/kit/decideKit.js';
+import type { KitPackage, KitSource } from '../../shared/kit.js';
 import { testDeps } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -260,6 +263,106 @@ describe('the Flows doors', () => {
     await app.close();
   });
 
+  // Kit wave 18: the hidden list of templates. The door is `PUT /api/flows/templates/hidden`; the account gate's cases are
+  // `flows-doors-account-gate.test.ts`'s.
+  const putHidden = (app: FastifyInstance, payload: unknown) => app.inject({ method: 'PUT', url: '/api/flows/templates/hidden', payload: payload as object });
+  const listOf = async (app: FastifyInstance) => (await app.inject({ method: 'GET', url: '/api/flows' })).json() as FlowsListAnswer;
+
+  it('hides and shows a template, and the list answers it', async () => {
+    const { app } = await open();
+    expect((await listOf(app)).hiddenTemplates).toEqual([]);
+    const hid = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(hid.statusCode).toBe(200);
+    expect(hid.json()).toEqual({ ok: true, hiddenTemplates: ['ccrc'] });
+    const list = await listOf(app);
+    expect(list.hiddenTemplates).toEqual(['ccrc']);
+    // The template is still listed: the list answers what is hidden, the console decides what to show.
+    expect(list.templates.map((t) => t.id)).toContain('ccrc');
+    expect((await putHidden(app, { template: 'ccrc', hidden: false })).json()).toEqual({ ok: true, hiddenTemplates: [] });
+    expect((await listOf(app)).hiddenTemplates).toEqual([]);
+    await app.close();
+  });
+
+  it('hiding an unknown template is not-found, showing one is allowed', async () => {
+    const { app, coord } = await open();
+    const hid = await putHidden(app, { template: 'no-such-template', hidden: true });
+    expect(hid.statusCode).toBe(404);
+    expect(hid.json()).toMatchObject({ ok: false, error: 'not-found', detail: 'no such template' });
+    expect(coord.readHiddenTemplates()).toEqual({ ok: true, value: [] });
+    // A stale row of a template no longer shipped can be cleared: showing any id answers ok.
+    const show = await putHidden(app, { template: 'no-such-template', hidden: false });
+    expect(show.statusCode).toBe(200);
+    expect(show.json()).toEqual({ ok: true, hiddenTemplates: [] });
+    await app.close();
+  });
+
+  it('a bad body is bad-request', async () => {
+    const { app, coord } = await open();
+    for (const body of [{ template: 'ccrc' }, { template: 'ccrc', hidden: 'yes' }, { template: '', hidden: true },
+      { template: 'x'.repeat(201), hidden: false }, { template: 7, hidden: true }, { hidden: true }, null, []]) {
+      const res = await putHidden(app, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.json(), JSON.stringify(body)).toMatchObject({ ok: false, error: 'bad-request', detail: 'the body is { template, hidden }' });
+    }
+    expect(coord.readHiddenTemplates()).toEqual({ ok: true, value: [] });
+    await app.close();
+  });
+
+  it('a template id of exactly 200 characters passes the shape check, and 201 does not (fix round 1, F15)', async () => {
+    const { app } = await open();
+    const at200 = 'x'.repeat(200);
+    // Showing any id is allowed, so a 200-character id answers ok; hiding it passes the shape check and stops at not-found.
+    const show = await putHidden(app, { template: at200, hidden: false });
+    expect(show.statusCode).toBe(200);
+    expect(show.json()).toEqual({ ok: true, hiddenTemplates: [] });
+    const hide = await putHidden(app, { template: at200, hidden: true });
+    expect(hide.statusCode).toBe(404);
+    expect(hide.json()).toMatchObject({ ok: false, error: 'not-found' });
+    const over = await putHidden(app, { template: 'x'.repeat(201), hidden: false });
+    expect(over.statusCode).toBe(400);
+    expect(over.json()).toMatchObject({ ok: false, error: 'bad-request' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` when there is no store (fix round 1, F15)', async () => {
+    const app = Fastify({ logger: false });
+    registerFlowsRoutes(app, { coord: undefined, gate: PASS });
+    await app.ready();
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` with the store\'s detail when the write fails (fix round 1, F15)', async () => {
+    const { app, coord } = await open();
+    coord.db.exec('DROP TABLE flow_hidden_templates');
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    const body = res.json() as { ok: boolean; error: string; detail?: string };
+    expect(body).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(typeof body.detail).toBe('string');
+    expect(body.detail).not.toBe('');
+    await app.close();
+  });
+
+  it('creating from a hidden template still works', async () => {
+    const { app } = await open();
+    await putHidden(app, { template: 'ccrc', hidden: true });
+    const id = await create(app, { template: 'ccrc' });
+    expect((await read(app, id)).flow.source).toEqual({ template: 'ccrc', version: 1 });
+    await app.close();
+  });
+
+  it('refuses the list answer `unavailable` when the hidden list cannot be read, rather than reading as none hidden', async () => {
+    const { app, coord } = await open();
+    coord.db.exec('DROP TABLE flow_hidden_templates');
+    const res = await app.inject({ method: 'GET', url: '/api/flows' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    await app.close();
+  });
+
   it('refuses to delete a flow a programme pins (wave 2)', async () => {
     const { app, coord } = await open();
     const id = await create(app, { template: 'ccrc' });
@@ -293,27 +396,63 @@ describe('the Flows doors', () => {
     // Wave 3b: the newest outcome reported against THIS flow, titled from the version it was reported against.
     expect(rows.find((p) => p.slug === 'programme-a')?.lastOutcome).toBeUndefined();
     coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'build', outcome: 'done', nextBlock: 'verify',
-      wouldSend: 'observe verify', byId: 'lane-a-project-a', at: 9, evidence: 'suite: 412 passed, 0 failed', entry: 'observe verify', clientKey: null });
+      wouldSend: 'observe verify', byId: 'lane-a-project-a', at: 9, evidence: 'suite: 412 passed, 0 failed', entry: 'observe verify', clientKey: null, gateItemId: null });
     // Kit wave 15 (B6): a programme's first outcome has no prior, so the answer carries none.
     const firstRes = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
     expect((firstRes.json() as { programmes: FlowProgrammeRow[] }).programmes.find((p) => p.slug === 'programme-a')?.lastOutcome)
       .toEqual({ blockId: 'build', blockTitle: 'Build, test first', outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify',
-        at: 9, entered: 'observe verify' });
+        at: 9, entered: 'observe verify', by: 'coordinator' });
     coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'brainstorm', outcome: 'done', nextBlock: 'spec-approved',
-      wouldSend: 'measure approval', byId: 'lane-a-project-a', at: 5, evidence: null, entry: 'shadow', clientKey: null });
+      wouldSend: 'measure approval', byId: 'lane-a-project-a', at: 5, evidence: null, entry: 'shadow', clientKey: null, gateItemId: null });
     // An outcome against another flow (the programme was on it before) never shows on this flow's page.
     coord.recordFlowOutcome({ program: 'programme-a', flowId: id + 100, version: 1, blockId: 'other', outcome: 'done', nextBlock: 'end',
-      wouldSend: 'observe end', byId: 'lane-a-project-a', at: 20, evidence: null, entry: 'shadow', clientKey: null });
+      wouldSend: 'observe end', byId: 'lane-a-project-a', at: 20, evidence: null, entry: 'shadow', clientKey: null, gateItemId: null });
     const againRes = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
     // Wave 4a: the read never answers an outcome's evidence; it stays in the record (the plan's Outcome).
     expect(againRes.body).not.toContain('412 passed');
     const again = (againRes.json() as { programmes: FlowProgrammeRow[] }).programmes;
     // Kit wave 15 (B6): the newest row's entry, and the step the outcome before it (same programme, same flow) led to.
     expect(again.find((p) => p.slug === 'programme-a')?.lastOutcome).toEqual({ blockId: 'build', blockTitle: 'Build, test first',
-      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', at: 9, entered: 'observe verify',
-      prior: { nextBlock: 'spec-approved' } });
+      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', at: 9, entered: 'observe verify', by: 'coordinator',
+      // Kit wave 17 (review 6058 F2): and when that prior report was recorded, so the page can tell a later move.
+      prior: { nextBlock: 'spec-approved', at: 5 } });
     expect(again.find((p) => p.slug === 'programme-b')?.lastOutcome).toBeUndefined();
     expect((await app.inject({ method: 'GET', url: '/api/flows/99/programmes' })).statusCode).toBe(404);
+    await app.close();
+  });
+
+  // Kit wave 17 (review 6027 M2): the read says who wrote the newest outcome, mapped in one place from the row's byId.
+  it('the programmes read says whether the newest outcome is the operator\'s tick or a coordinator\'s report', async () => {
+    const { app, coord } = await open();
+    const id = await create(app, { template: 'ccrc' });
+    await publish(app, id);
+    await app.inject({ method: 'PUT', url: '/api/flows/default', payload: { flowId: id } });
+    coord.openRun({ program: 'programme-a', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-project-a' });
+    const outcome = (byId: string, at: number) => coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'build',
+      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', byId, at, evidence: null, entry: 'shadow', clientKey: null, gateItemId: null });
+    const by = async () => ((await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` })).json() as { programmes: FlowProgrammeRow[] })
+      .programmes.find((p) => p.slug === 'programme-a')?.lastOutcome?.by;
+    outcome('lane-a-project-a', 5);
+    expect(await by()).toBe('coordinator');
+    outcome('operator', 6);
+    expect(await by()).toBe('operator');
+    outcome('lane-a-project-a', 7);
+    expect(await by()).toBe('coordinator');
+    await app.close();
+  });
+
+  // Kit wave 17 Task 1: a later version of the pinned flow moves no programme; the read keeps naming the first pin.
+  it('the programmes read keeps a programme at version 1 after versions 2 and 3 are published', async () => {
+    const { app, coord } = await open();
+    const id = await create(app, { template: 'ccrc' });
+    await publish(app, id);
+    await app.inject({ method: 'PUT', url: '/api/flows/default', payload: { flowId: id } });
+    coord.openRun({ program: 'programme-a', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-project-a' });
+    expect((await publish(app, id)).statusCode).toBe(200);
+    expect((await publish(app, id)).statusCode).toBe(200);
+    expect((await read(app, id)).flow.latestVersion).toBe(3);
+    const res = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
+    expect((res.json() as { programmes: FlowProgrammeRow[] }).programmes).toMatchObject([{ slug: 'programme-a', version: 1 }]);
     await app.close();
   });
 
@@ -379,9 +518,280 @@ describe('the Flows doors', () => {
 
   it('is session-gated when the gate is armed', async () => {
     const { app } = await openArmed();
-    for (const [method, url] of [['GET', '/api/flows'], ['POST', '/api/flows'], ['PUT', '/api/flows/1/draft'], ['PUT', '/api/flows/default'], ['GET', '/api/flows/1/programmes']] as const) {
+    for (const [method, url] of [['GET', '/api/flows'], ['POST', '/api/flows'], ['PUT', '/api/flows/1/draft'], ['PUT', '/api/flows/default'], ['PUT', '/api/flows/templates/hidden'], ['GET', '/api/flows/1/programmes']] as const) {
       expect((await app.inject({ method, url, payload: method === 'GET' ? undefined : {} })).statusCode).toBe(401);
     }
+    await app.close();
+  });
+});
+
+// Kit wave 19, Task 4: the doors refuse a version with needs. The kit store is a hand-held view the `needsOf` port reads through
+// `flowNeedsOf`; `server.ts` wires the real one later. Each case names the guard it goes red for.
+describe('the Flows doors refuse a version whose packages the kit store cannot serve (Kit wave 19)', () => {
+  const pkg = (name: string, source: string): KitPackage => ({
+    name, version: '1.0.0', source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
+  });
+  const SOURCE_A: KitSource = { name: 'source-a', kind: 'github', location: 'org/source-a', trusted: true };
+  /** A seeded store (a seed recorded at 1) holding each named package from the trusted `source-a`. */
+  const storeOf = (...names: string[]): KitStoreSeedView => ({
+    packages: new Map(names.map((n) => [`${n}@source-a`, pkg(`${n}@source-a`, 'source-a')])),
+    sources: new Map([['source-a', SOURCE_A]]),
+    seededAt: 1,
+  });
+  /** The skeleton flow with a skill block between dispatch and verify, naming `skill`; null names none. */
+  const docWith = (title: string, skill: string | null): FlowDoc => {
+    const doc = skeletonFlowDoc(title);
+    if (skill === null) return doc;
+    return {
+      ...doc,
+      blocks: [...doc.blocks, { id: 'skill-1', kind: 'skill', title: 'skill-1', role: 'worker', skill, outcomes: ['done'], at: { x: 0, y: 0 } }],
+      edges: [...doc.edges.filter((e) => !(e.from === 'dispatch' && e.outcome === 'dispatched')),
+        { from: 'dispatch', outcome: 'dispatched', to: 'skill-1' }, { from: 'skill-1', outcome: 'done', to: 'verify' }],
+    };
+  };
+  interface NeedsRig { app: FastifyInstance; coord: CoordStore; held: { store: KitStoreSeedView | null }; reads: { n: number } }
+  const rig = async (store: KitStoreSeedView | null, port = true): Promise<NeedsRig> => {
+    const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-flows-needs-'), '.ccrc', 'coord.db')));
+    const held = { store };
+    const reads = { n: 0 };
+    const app = Fastify({ logger: false });
+    registerFlowsRoutes(app, { coord, gate: PASS,
+      ...(port ? { needsOf: (doc: FlowDoc) => flowNeedsOf(doc, () => { reads.n += 1; return held.store ?? { unreadable: 'the kit store could not be read' }; }) } : {}) });
+    await app.ready();
+    return { app, coord, held, reads };
+  };
+  const draftOf = async (app: FastifyInstance, doc: FlowDoc): Promise<number> => {
+    const id = await create(app, { title: doc.title });
+    expect((await app.inject({ method: 'PUT', url: `/api/flows/${id}/draft`, payload: { doc } })).statusCode).toBe(200);
+    return id;
+  };
+  const setDefault = (app: FastifyInstance, flowId: number | null) => app.inject({ method: 'PUT', url: '/api/flows/default', payload: { flowId } });
+
+  // Red when Publish loses its needs check: the version is written although the kit could never serve its skill.
+  it('publish of a draft with a skill of an absent package is needs-packages, writes no version, and publishes once the store holds it', async () => {
+    const { app, held } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    const pub = await publish(app, id);
+    expect(pub.statusCode, pub.body).toBe(409);
+    expect(pub.json()).toMatchObject({ ok: false, error: 'needs-packages', detail: 'needs 1 plugin', needs: [{ package: 'package-z', source: null, why: 'absent', from: 'skill' }] });
+    expect((await read(app, id)).versions).toEqual([]);
+    held.store = storeOf('package-a', 'package-z');
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    await app.close();
+  });
+
+  // Kit W24, kit-flow-budget-1: a flow whose packages ALONE overflow the launch limit of the kit route is refused at every door
+  // that asks the needs, however the store holds them. Twelve packages of 80-byte names make a 1248-byte route, eight a 864-byte one.
+  const bigNames = (n: number): string[] => Array.from({ length: n }, (_, i) => `big-${String(i).padStart(2, '0')}`.padEnd(80, 'x'));
+  const docRequiring = (title: string, names: string[]): FlowDoc => ({ ...docWith(title, null), requires: names.map((p) => ({ package: p, source: 'source-a' })) });
+  const TOO_LARGE = { ok: false, error: 'flow-too-large', detail: "this version's packages alone make a kit of 1248 bytes, over the launch limit of 1024" };
+
+  // Red when Publish loses its budget check: the version is written although no kit could ever carry it.
+  it('publish of a draft whose packages alone overflow the kit route is flow-too-large, writes no version, and one that fits publishes', async () => {
+    const { app } = await rig(storeOf(...bigNames(12)));
+    const big = await draftOf(app, docRequiring('Big', bigNames(12)));
+    const pub = await publish(app, big);
+    expect(pub.statusCode, pub.body).toBe(409);
+    expect(pub.json()).toEqual(TOO_LARGE);
+    expect((await read(app, big)).versions).toEqual([]);
+    const ok = await draftOf(app, docRequiring('Fits', bigNames(8)));
+    expect((await publish(app, ok)).json()).toEqual({ ok: true, version: 1 });
+    await app.close();
+  });
+
+  // Red when the default door loses its budget check: a flow whose newest version no kit can carry becomes the default.
+  it('naming as the default a flow whose newest version overflows the kit route is flow-too-large and leaves the default', async () => {
+    const { app, coord } = await rig(storeOf(...bigNames(12)));
+    const big = await draftOf(app, docRequiring('Big', bigNames(12)));
+    expect(coord.publishFlow(big, docRequiring('Big', bigNames(12)), 5)).toEqual({ ok: true, version: 1 }); // a version published before the rule
+    const put = await setDefault(app, big);
+    expect(put.statusCode, put.body).toBe(409);
+    expect(put.json()).toEqual(TOO_LARGE);
+    expect(coord.readDefaultFlow()).toBeNull();
+    const ok = await draftOf(app, docRequiring('Fits', bigNames(8)));
+    expect((await publish(app, ok)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, ok)).json()).toEqual({ ok: true, defaultFlowId: ok });
+    await app.close();
+  });
+
+  it('a needs-packages refusal still comes first, and a flow naming no package is never measured', async () => {
+    const { app, reads } = await rig(storeOf(...bigNames(11)));
+    const both = await draftOf(app, docRequiring('Both', bigNames(12)));
+    expect((await publish(app, both)).json()).toMatchObject({ ok: false, error: 'needs-packages', needs: [{ package: bigNames(12)[11], why: 'absent' }] });
+    reads.n = 0;
+    expect(flowNeedsOf(docWith('Plain', null), () => { throw new Error('never asked'); })).toEqual({ state: 'read', needs: [] });
+    const plain = await draftOf(app, docWith('Plain', null));
+    expect((await publish(app, plain)).json()).toEqual({ ok: true, version: 1 });
+    expect(reads.n).toBe(0);
+    await app.close();
+  });
+
+  // Review Focus 3: an unreadable store never reads as "no needs" for a flow that names a package, and never refuses one that names none.
+  it('publish with the store unreadable: a flow naming nothing publishes, one naming a package is store-unreadable and publishes nothing', async () => {
+    const { app } = await rig(null);
+    const plain = await draftOf(app, docWith('Plain', null));
+    expect((await publish(app, plain)).json()).toEqual({ ok: true, version: 1 });
+    const needy = await draftOf(app, docWith('Needy', 'package-a:x'));
+    const pub = await publish(app, needy);
+    expect(pub.statusCode, pub.body).toBe(503);
+    expect(pub.json()).toMatchObject({ ok: false, error: 'store-unreadable', detail: 'the kit store could not be read' });
+    expect((await read(app, needy)).versions).toEqual([]);
+    await app.close();
+  });
+
+  it('publish answers the draft problems before the needs: a draft that breaks the rules is still conflict', async () => {
+    const { app } = await rig(storeOf());
+    const doc = docWith('Broken', 'package-z:x');
+    const id = await draftOf(app, { ...doc, edges: doc.edges.slice(1) });
+    const pub = await publish(app, id);
+    expect(pub.statusCode).toBe(409);
+    expect(pub.json()).toMatchObject({ ok: false, error: 'conflict' });
+    await app.close();
+  });
+
+  // Red when the default door loses its needs check: the flow becomes the default although its newest version needs package-z.
+  it('naming as the default a flow whose newest version needs a package is needs-packages and leaves the default; clearing never reads the store', async () => {
+    const { app, coord, held, reads } = await rig(storeOf('package-z'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    held.store = storeOf('package-a');
+    reads.n = 0;
+    const put = await setDefault(app, id);
+    expect(put.statusCode, put.body).toBe(409);
+    expect(put.json()).toMatchObject({ ok: false, error: 'needs-packages', needs: [{ package: 'package-z', why: 'absent' }] });
+    expect(coord.readDefaultFlow()).toBeNull();
+    held.store = storeOf('package-a', 'package-z');
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    held.store = null;
+    reads.n = 0;
+    expect((await setDefault(app, null)).json()).toEqual({ ok: true, defaultFlowId: null });
+    expect(reads.n).toBe(0);
+    await app.close();
+  });
+
+  // Review finding (fix round 1): a newest version the read cannot give is refused, never checked as "no needs". Red when the door
+  // skips the check for a document that does not parse: the flow becomes the default and new programmes pin an unmeasured version.
+  it('naming as the default a flow whose newest stored document does not parse is conflict with the parse reason, and the default stays', async () => {
+    const { app, coord, reads } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ? AND version = 1').run('{"schema": 9}', id);
+    reads.n = 0;
+    const put = await setDefault(app, id);
+    expect(put.statusCode, put.body).toBe(409);
+    expect(put.json()).toEqual({ ok: false, error: 'conflict', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
+    expect(coord.readDefaultFlow()).toBeNull();
+    expect(reads.n).toBe(0);
+    await app.close();
+  });
+
+  it('naming as the default a flow whose newest version row the read does not find is unavailable, and the default stays', async () => {
+    const { app, coord } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    coord.readFlowVersion = () => ({ ok: true, value: null });
+    const put = await setDefault(app, id);
+    expect(put.statusCode, put.body).toBe(503);
+    expect(put.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(coord.readDefaultFlow()).toBeNull();
+    await app.close();
+  });
+
+  it('naming a flow as the default with the store unreadable: store-unreadable for a flow naming a package, ok for one naming none; the old answers stand', async () => {
+    const { app, coord, held } = await rig(storeOf('package-z'));
+    const needy = await draftOf(app, docWith('Needy', 'package-z:x'));
+    await publish(app, needy);
+    const plain = await draftOf(app, docWith('Plain', null));
+    await publish(app, plain);
+    const unpublished = await draftOf(app, docWith('Draft only', null));
+    held.store = null;
+    const put = await setDefault(app, needy);
+    expect(put.statusCode, put.body).toBe(503);
+    expect(put.json()).toMatchObject({ ok: false, error: 'store-unreadable' });
+    expect(coord.readDefaultFlow()).toBeNull();
+    expect((await setDefault(app, plain)).json()).toEqual({ ok: true, defaultFlowId: plain });
+    expect((await setDefault(app, 99)).statusCode).toBe(404);
+    expect((await setDefault(app, unpublished)).statusCode).toBe(409);
+    expect((await setDefault(app, unpublished)).json()).toMatchObject({ error: 'conflict' });
+    await app.close();
+  });
+
+  it('GET a flow carries the needs of its stored draft; the draft save answers them beside its problems', async () => {
+    const { app } = await rig(storeOf('package-a'));
+    const id = await create(app, { title: 'Flow A' });
+    expect((await read(app, id)).needs).toEqual({ state: 'read', needs: [] });
+    const put = await app.inject({ method: 'PUT', url: `/api/flows/${id}/draft`, payload: { doc: docWith('Flow A', 'package-z:x') } });
+    expect(put.json()).toMatchObject({ ok: true, needs: { state: 'read', needs: [{ package: 'package-z', why: 'absent' }] } });
+    expect((await read(app, id)).needs).toMatchObject({ state: 'read', needs: [{ package: 'package-z', why: 'absent' }] });
+    await app.close();
+  });
+
+  it('GET a flow with the store unreadable answers needs unreadable for a draft naming a package', async () => {
+    const { app } = await rig(null);
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    expect((await read(app, id)).needs).toEqual({ state: 'unreadable', detail: 'the kit store could not be read' });
+    await app.close();
+  });
+
+  // Plan D-9837: a default the store later fails is shown on the Flows page. Red when the GET stops answering the newest version's needs.
+  it('GET the default flow carries its NEWEST version\'s needs (defaultNeeds), which the store may have stopped serving since the pin', async () => {
+    const { app, held } = await rig(storeOf('package-z'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'read', needs: [] });
+    held.store = storeOf('package-a');
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'read', needs: [{ package: 'package-z', source: null, why: 'absent', from: 'skill' }] });
+    held.store = null;
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'unreadable', detail: 'the kit store could not be read' });
+    await app.close();
+  });
+
+  it('GET a flow that is not the default carries no defaultNeeds, nor does the default with no needs port', async () => {
+    const { app } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    await publish(app, id).catch(() => undefined);
+    expect('defaultNeeds' in (await read(app, id))).toBe(false);
+    await app.close();
+    const plain = await rig(null, false);
+    const pid = await draftOf(plain.app, docWith('Flow B', null));
+    expect((await publish(plain.app, pid)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(plain.app, pid)).json()).toEqual({ ok: true, defaultFlowId: pid });
+    expect('defaultNeeds' in (await read(plain.app, pid))).toBe(false);
+    await plain.app.close();
+  });
+
+  // Review 6213 F2: red when a version that cannot be had is answered as the kit store's `unreadable`.
+  it('GET the default flow whose newest stored document does not parse answers defaultNeeds version-unreadable with the parse reason', async () => {
+    const { app, coord } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ? AND version = 1').run('{"schema": 9}', id);
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'version-unreadable', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
+    await app.close();
+  });
+
+  it('a draft the read cannot parse carries no needs', async () => {
+    const { app, coord } = await rig(storeOf());
+    const id = await create(app, {});
+    coord.db.prepare('UPDATE flows SET draft = ? WHERE id = ?').run('{"schema": 9}', id);
+    const got = await read(app, id);
+    expect(got.draft.ok).toBe(false);
+    expect('needs' in got).toBe(false);
+    await app.close();
+  });
+
+  it('with no needsOf port the doors behave as before: no needs field, no check', async () => {
+    const { app, coord } = await rig(null, false);
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    const got = await read(app, id);
+    expect('needs' in got).toBe(false);
+    const put = await app.inject({ method: 'PUT', url: `/api/flows/${id}/draft`, payload: { doc: docWith('Flow A', 'package-z:x') } });
+    expect('needs' in (put.json() as object)).toBe(false);
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    expect(coord.readDefaultFlow()).toBe(id);
     await app.close();
   });
 });

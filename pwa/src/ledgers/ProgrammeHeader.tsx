@@ -1,5 +1,5 @@
 // The programme screen's header (desktop polish wave 234; spec 2026-12-03 §2; plan section 3). Ring L4: it draws the name, the
-// slug, a picker of every programme, four counter pills, Refresh, and Pause or Resume for the programme's lifecycle, and it
+// slug, a picker of every programme, four counter pills, Refresh, Pause, Resume or Reopen and End for its lifecycle, and it
 // decides nothing: the counters are `programmeCounters`', the picker's rows `programmePickerRows`', the lifecycle's word and
 // which door it offers `programmeLifecycleWords.ts`' (the one reader in the console). Today's head facts (the lamp word, the
 // needs-you marker, the wave counts, the coordinator and its Resume) are the screen's `children`, drawn under the counters.
@@ -8,12 +8,18 @@
 // small sheet. A pause works while sign-in is dark; a resume takes the account gate's step-up (`useStepUp`, as Ratify and Remove
 // do), so a `step-up-required` refusal shows the step and the act is tapped again. Nothing is drawn for a row with no lifecycle
 // (an older server). A refusal is said in the sheet in the state door's own sentences (`PROGRAMME_STATE_REFUSAL_TEXT`, review
-// 4952 F3), never in the item doors' words and never as success.
+// 4952 F3), never in the item doors' words and never as success. REOPEN, on an ended programme, is the same door and sheet,
+// behind the step-up as Resume is (`edgeStepsUp`).
+//
+// END goes through the same state door, behind the step-up, on a sheet of its own that asks the outcome (`END_CHOICES`: Done,
+// Abandoned, or Abandoned over its open runs, which the server abandons first) and the why, and says plainly what the server
+// does with open runs; it is offered where `endOffered` says, and a refusal (`programme-runs-open` among them) is said in the
+// state door's own sentences, never as success.
 //
 // HAND OVER goes through the lifecycle's hand-over door (`api.programmeHandOver`), always behind the step-up, on a sheet that
 // lists the live sessions and starts on the bound coordinator (`handOverChoices`); its refusals are `HAND_OVER_REFUSAL_TEXT`'s.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Popover, PopoverContent, PopoverTrigger, RoleBadge, Select, Sheet, TextInput, cn } from '@overlord/ui';
+import { Button, Icon, Popover, PopoverContent, PopoverTrigger, RadioFieldset, RoleBadge, Select, Sheet, TextInput, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import type { ProgrammeLifecycle } from '../../../shared/programmeLifecycle';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
@@ -22,26 +28,46 @@ import { inAppClick } from '../fleet/settingsText';
 import { ApiError, api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { apiErrorText, refusalText } from '../lib/refusalWords';
-import { programmePath } from '../lib/routes';
+import { ALL_PROGRAMMES_PATH, programmePath, projectPath } from '../lib/routes';
 import {
-  HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, handOverChoices, handOverOffered, handOverRefusalText, lifecycleOffer, lifecycleWord,
+  END_CHOICES, END_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, edgeStepsUp, endBody, endOffered, handOverChoices, handOverOffered,
+  handOverRefusalText, lifecycleOffer, lifecycleWord, type EndChoice, type LifecycleOfferEdge, type ProgrammeStateBody,
 } from '../screens/programmeLifecycleWords';
-import type { Counter, CounterTab, PickerRow } from './programmeHeadWords';
+import type { Counter, CounterTab, PickerModel, PickerRow } from './programmeHeadWords';
 
 export const HEADER_TEXT = {
   picker: 'Switch programme',
+  allProgrammes: 'All programmes',
+  unassigned: 'Unassigned',
+  ended: (n: number) => `Ended (${n})`,
+  stalled: 'stalled',
   refresh: 'Refresh',
   pause: 'Pause',
   resume: 'Resume',
+  reopen: 'Reopen',
   pauseTitle: (title: string) => `Pause ${title}?`,
   resumeTitle: (title: string) => `Resume ${title}?`,
+  reopenTitle: (title: string) => `Reopen ${title}?`,
   pauseConsequence: 'No new wave is dispatched while it is paused. Runs already going keep going.',
   resumeConsequence: 'Its coordinator may dispatch new waves again.',
+  reopenConsequence: 'It runs again, with no coordinator until you hand it over. Runs its end abandoned stay abandoned.',
   why: 'Why',
   whyHint: 'One line, kept with the change.',
   cancel: 'Cancel',
   stepUpSubject: 'resuming a programme',
+  reopenStepUpSubject: 'reopening a programme',
 } as const;
+
+/** The one-edge door's words, per edge it can offer. */
+const EDGE_WORDS: Readonly<Record<LifecycleOfferEdge, {
+  label: string; title: (t: string) => string; consequence: string; stepUpSubject: string | null; variant: 'primary' | 'danger';
+}>> = {
+  pause: { label: HEADER_TEXT.pause, title: HEADER_TEXT.pauseTitle, consequence: HEADER_TEXT.pauseConsequence, stepUpSubject: null, variant: 'danger' },
+  resume: { label: HEADER_TEXT.resume, title: HEADER_TEXT.resumeTitle, consequence: HEADER_TEXT.resumeConsequence,
+    stepUpSubject: HEADER_TEXT.stepUpSubject, variant: 'primary' },
+  reopen: { label: HEADER_TEXT.reopen, title: HEADER_TEXT.reopenTitle, consequence: HEADER_TEXT.reopenConsequence,
+    stepUpSubject: HEADER_TEXT.reopenStepUpSubject, variant: 'primary' },
+};
 
 /** A confirmation sheet's two buttons, Cancel then the act: the header's Pause and Resume and the Runs & claims tab's Break share
  *  them (wave 235), so the screen's confirmations look and order alike. */
@@ -57,15 +83,35 @@ export function SheetActions({ onCancel, act, variant, disabled }: {
 }
 
 /** A programme's state edge through the lifecycle door; a test passes its own. */
-export type ProgrammeStateCall = (slug: string, body: { edge: 'pause' | 'resume'; why: string }) => Promise<unknown>;
+export type ProgrammeStateCall = (slug: string, body: ProgrammeStateBody) => Promise<unknown>;
 const callState: ProgrammeStateCall = (slug, body) => api.programmeState(slug, body);
 const NO_STEP_UP_DEPS: StepUpDeps = {};
 const NO_SESSIONS: readonly never[] = [];
 const ASSUME_FRESH = Infinity;
 
-/** The picker: the current programme's title as the trigger, a list of every programme (title, slug, state word) inside. */
-function Picker({ rows }: { rows: readonly PickerRow[] }): ReactNode {
+/** One programme's row in the picker: its title, slug, state word, waiting count and stalled mark. */
+function PickerLink({ r, onPick }: { r: PickerRow; onPick: () => void }): ReactNode {
+  const href = programmePath(r.slug);
+  return (
+    <li className="ph-picker-row" data-current={r.current ? 'true' : undefined}>
+      {/* A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink. */}
+      <a href={href} aria-current={r.current ? 'page' : undefined} className={cn(GHOST_ANCHOR, 'ph-picker-link')}
+        onClick={(ev) => { onPick(); inAppClick(href)(ev); }}>
+        <span className="ph-picker-title">{r.title}</span>
+        <span className="ph-picker-slug">{r.slug}</span>
+        {r.state !== null && <span className="ph-picker-state">{r.state}</span>}
+        {r.waiting !== undefined && r.waiting !== null && r.waiting > 0 && <span className="ph-picker-waiting">{`⚑${r.waiting}`}</span>}
+        {r.stalled === true && <span className="ph-picker-stalled">{HEADER_TEXT.stalled}</span>}
+      </a>
+    </li>
+  );
+}
+
+/** The picker (programme console C1; design §5.2): the current programme's title as the trigger; inside, "All programmes" first,
+ *  then every programme that has not ended grouped by project, then the ended ones folded. Its model is `programmePicker`'s. */
+function Picker({ model }: { model: PickerModel }): ReactNode {
   const [open, setOpen] = useState(false);
+  const close = (): void => setOpen(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -74,22 +120,20 @@ function Picker({ rows }: { rows: readonly PickerRow[] }): ReactNode {
         </Button>
       </PopoverTrigger>
       <PopoverContent className="ph-picker-list" aria-label={HEADER_TEXT.picker}>
-        <ul className="ph-picker-rows">
-          {rows.map((r) => {
-            const href = programmePath(r.slug);
-            return (
-              <li key={r.slug} className="ph-picker-row" data-current={r.current ? 'true' : undefined}>
-                {/* A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink. */}
-                <a href={href} aria-current={r.current ? 'page' : undefined} className={cn(GHOST_ANCHOR, 'ph-picker-link')}
-                  onClick={(ev) => { setOpen(false); inAppClick(href)(ev); }}>
-                  <span className="ph-picker-title">{r.title}</span>
-                  <span className="ph-picker-slug">{r.slug}</span>
-                  {r.state !== null && <span className="ph-picker-state">{r.state}</span>}
-                </a>
-              </li>
-            );
-          })}
-        </ul>
+        <a href={ALL_PROGRAMMES_PATH} className={cn(GHOST_ANCHOR, 'ph-picker-link ph-picker-all')}
+          onClick={(ev) => { close(); inAppClick(ALL_PROGRAMMES_PATH)(ev); }}>{HEADER_TEXT.allProgrammes}</a>
+        {model.groups.map((g) => (
+          <section key={g.key} className="ph-picker-group" data-group={g.key}>
+            {model.groups.length > 1 || g.label !== null ? <h3 className="ph-picker-group-head">{g.label ?? HEADER_TEXT.unassigned}</h3> : null}
+            <ul className="ph-picker-rows">{g.rows.map((r) => <PickerLink key={r.slug} r={r} onPick={close} />)}</ul>
+          </section>
+        ))}
+        {model.ended.length > 0 && (
+          <details className="ph-picker-ended">
+            <summary>{HEADER_TEXT.ended(model.ended.length)}</summary>
+            <ul className="ph-picker-rows">{model.ended.map((r) => <PickerLink key={r.slug} r={r} onPick={close} />)}</ul>
+          </details>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -103,7 +147,7 @@ function DoorButton({ edge, label, title, onOpen }: { edge: string; label: strin
   );
 }
 
-/** The lifecycle door: Pause or Resume as the row offers, the why sheet, and Resume's step-up. */
+/** The lifecycle door: Pause, Resume or Reopen as the row offers, the why sheet, and the step-up where the edge asks it. */
 function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: {
   slug: string; title: string; lifecycle: ProgrammeLifecycle | null; onChanged: () => void; call: ProgrammeStateCall; stepUpDeps: StepUpDeps;
 }): ReactNode {
@@ -117,7 +161,8 @@ function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: 
   const whyId = useId();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (edge === null) return null;
-  const label = edge === 'pause' ? HEADER_TEXT.pause : HEADER_TEXT.resume;
+  const words = EDGE_WORDS[edge];
+  const label = words.label;
   const submit = async (): Promise<void> => {
     const text = why.trim();
     if (text === '') return;
@@ -125,9 +170,9 @@ function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: 
     setRefusal(null);
     try {
       const act = async (): Promise<void> => { await call(slug, { edge, why: text }); };
-      // A pause never asks for the step; a resume runs through it, so a `step-up-required` refusal shows the step. Every
-      // other refusal throws (runAct rethrows it), so reaching the line below means the door took the change.
-      if (edge === 'resume') {
+      // A pause never asks for the step; a resume or reopen runs through it (`edgeStepsUp`), so a `step-up-required` refusal
+      // shows the step. Every other refusal throws (runAct rethrows it), so reaching the line below means the door took it.
+      if (edgeStepsUp(edge)) {
         const outcome = await stepUp.runAct(act);
         if (outcome === 'step-up') return;
       } else {
@@ -147,15 +192,72 @@ function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: 
   return (
     <>
       <DoorButton edge={edge} label={label} title={title} onOpen={() => { setRefusal(null); setAsking(true); }} />
-      <Sheet open={asking} onClose={() => setAsking(false)} title={edge === 'pause' ? HEADER_TEXT.pauseTitle(title) : HEADER_TEXT.resumeTitle(title)}>
+      <Sheet open={asking} onClose={() => setAsking(false)} title={words.title(title)}>
         <form className="ph-sheet" onSubmit={(ev) => { ev.preventDefault(); void submit(); }}>
-          <p className="ph-consequence">{edge === 'pause' ? HEADER_TEXT.pauseConsequence : HEADER_TEXT.resumeConsequence}</p>
+          <p className="ph-consequence">{words.consequence}</p>
           <label htmlFor={whyId} className="ph-why-label">{HEADER_TEXT.why}</label>
           <TextInput id={whyId} value={why} onChange={(ev) => setWhy(ev.target.value)} placeholder={HEADER_TEXT.whyHint} required />
-          {edge === 'resume' && <ConfirmItsYou stepUp={stepUp} subject={HEADER_TEXT.stepUpSubject} />}
+          {words.stepUpSubject !== null && <ConfirmItsYou stepUp={stepUp} subject={words.stepUpSubject} />}
           {refusal !== null && <p className="ph-refusal" role="alert">{refusal}</p>}
-          <SheetActions onCancel={() => setAsking(false)} act={label} variant={edge === 'pause' ? 'danger' : 'primary'}
+          <SheetActions onCancel={() => setAsking(false)} act={label} variant={words.variant}
             disabled={busy || why.trim() === ''} />
+        </form>
+      </Sheet>
+    </>
+  );
+}
+
+/** The End door: a sheet asking the outcome (`END_CHOICES`, starting on none) and the why, always through the step-up; the body
+ *  is `endBody`'s, and a refusal is said in the state door's own sentences. */
+function EndDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: {
+  slug: string; title: string; lifecycle: ProgrammeLifecycle | null; onChanged: () => void; call: ProgrammeStateCall; stepUpDeps: StepUpDeps;
+}): ReactNode {
+  const [asking, setAsking] = useState(false);
+  const [choice, setChoice] = useState<EndChoice | null>(null);
+  const [why, setWhy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const stepUp = useStepUp(ASSUME_FRESH, stepUpDeps);
+  const mounted = useRef(true);
+  const nameId = useId();
+  const whyId = useId();
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  if (!endOffered(lifecycle)) return null;
+  const submit = async (): Promise<void> => {
+    const text = why.trim();
+    if (text === '' || choice === null) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      // The door always asks the step; a `step-up-required` refusal shows it, and every other refusal throws.
+      const outcome = await stepUp.runAct(async () => { await call(slug, endBody(choice, text)); });
+      if (outcome === 'step-up') return;
+      if (!mounted.current) return;
+      setAsking(false);
+      setWhy('');
+      setChoice(null);
+      onChanged();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return;
+      if (mounted.current) setRefusal(refusalText(err, PROGRAMME_STATE_REFUSAL_TEXT) ?? apiErrorText(err));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+  return (
+    <>
+      <DoorButton edge="end" label={END_TEXT.button} title={title} onOpen={() => { setRefusal(null); setChoice(null); setAsking(true); }} />
+      <Sheet open={asking} onClose={() => setAsking(false)} title={END_TEXT.title(title)}>
+        <form className="ph-sheet" onSubmit={(ev) => { ev.preventDefault(); void submit(); }}>
+          <p className="ph-consequence">{END_TEXT.consequence}</p>
+          <RadioFieldset legend={END_TEXT.outcome} name={nameId} value={choice} onPick={setChoice}
+            options={END_CHOICES.map((c) => ({ value: c, label: END_TEXT.choices[c] }))} />
+          <label htmlFor={whyId} className="ph-why-label">{HEADER_TEXT.why}</label>
+          <TextInput id={whyId} value={why} onChange={(ev) => setWhy(ev.target.value)} placeholder={HEADER_TEXT.whyHint} required />
+          <ConfirmItsYou stepUp={stepUp} subject={END_TEXT.stepUpSubject} />
+          {refusal !== null && <p className="ph-refusal" role="alert">{refusal}</p>}
+          <SheetActions onCancel={() => setAsking(false)} act={END_TEXT.button} variant="danger"
+            disabled={busy || choice === null || why.trim() === ''} />
         </form>
       </Sheet>
     </>
@@ -230,11 +332,12 @@ function HandOverDoor({ slug, title, lifecycle, coordinator, sessions, project, 
   );
 }
 
-export function ProgrammeHeader({ slug, title, hue, counters, pickerRows, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
+export function ProgrammeHeader({ parent, slug, title, hue, counters, picker, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
   coordinator = null, sessions = NO_SESSIONS, project = null, call = callState, handOver = callHandOver, stepUpDeps = NO_STEP_UP_DEPS }: {
+  parent?: { id: number; name: string } | null | undefined;
   slug: string; title: string; hue: string;
   counters: readonly Counter[];
-  pickerRows: readonly PickerRow[];
+  picker: PickerModel;
   /** The programme row's lifecycle, or null when the row carries none (no door is drawn). */
   lifecycle: ProgrammeLifecycle | null;
   onOpenTab: (tab: CounterTab) => void;
@@ -257,13 +360,17 @@ export function ProgrammeHeader({ slug, title, hue, counters, pickerRows, lifecy
 }): ReactNode {
   return (
     <header className="pv-head ph-head" data-hue={hue}>
-      {back}
+      <div className="ph-context">
+        {back}
+        {parent && <a className={GHOST_ANCHOR} href={projectPath(parent.id)} onClick={inAppClick(projectPath(parent.id))}>{parent.name}</a>}
+        {parent === null && <span>{HEADER_TEXT.unassigned}</span>}
+        <span className="ph-slug">{slug}</span>
+        {lifecycle !== null && <span className="ph-state" data-lifecycle={lifecycle}>{lifecycleWord(lifecycle)}</span>}
+      </div>
       <div className="pv-name ph-name">
         <RoleBadge icon="workflow" label="Programme" title="Programme" className="pv-ico" />
         <h1 className="pv-title">{title}</h1>
-        <Picker rows={pickerRows} />
-        <span className="ph-slug">{slug}</span>
-        {lifecycle !== null && <span className="ph-state" data-lifecycle={lifecycle}>{lifecycleWord(lifecycle)}</span>}
+        <Picker model={picker} />
       </div>
       <div className="ph-bar">
         <ul className="ph-counters" aria-label="Counts">
@@ -278,8 +385,11 @@ export function ProgrammeHeader({ slug, title, hue, counters, pickerRows, lifecy
           ))}
         </ul>
         <div className="ph-acts">
-          <Button variant="ghost" size="fit" className="ph-refresh" onClick={onRefresh}>{HEADER_TEXT.refresh}</Button>
+          <Button variant="ghost" size="fit" className="ph-refresh" onClick={onRefresh} aria-label={HEADER_TEXT.refresh} title={HEADER_TEXT.refresh}>
+            <Icon name="refresh-cw" />
+          </Button>
           <LifecycleDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
+          <EndDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
           <HandOverDoor slug={slug} title={title} lifecycle={lifecycle} coordinator={coordinator} sessions={sessions} project={project}
             onChanged={onChanged} call={handOver} stepUpDeps={stepUpDeps} />
         </div>

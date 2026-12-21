@@ -1,0 +1,771 @@
+{
+  "a phased plan with done, working, not-started and failed-run tickets, carried tickets, an empty phase and a phase carried out": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "started", "runId": 2, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t3", "kind": "work", "title": "e1 ticket 3", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t4", "kind": "work", "title": "e1 ticket 4", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          },
+          {
+            "key": "e2",
+            "title": "E2 stage",
+            "summary": "stage 2",
+            "project": "project-a",
+            "waves": [2],
+            "state": "planned",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e2-done", "title": "e2 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e2-t1", "kind": "work", "title": "e2 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e2-t2", "kind": "work", "title": "e2 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          },
+          {
+            "key": "e3",
+            "title": "E3 stage",
+            "summary": "stage 3",
+            "project": "project-a",
+            "waves": [3],
+            "state": "planned",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e3-done", "title": "e3 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e3-t1", "kind": "work", "title": "e3 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": [],
+        "phases": [
+          {
+            "key": "p1",
+            "number": 1,
+            "title": "Phase p1",
+            "summary": "the p1 phase",
+            "dropped": false,
+            "refs": [
+              {"kind": "epic", "key": "e1", "carriedTo": null, "carriedAt": null}
+            ]
+          },
+          {
+            "key": "p2",
+            "number": 2,
+            "title": "Phase p2",
+            "summary": "the p2 phase",
+            "dropped": false,
+            "refs": [
+              {"kind": "ticket", "key": "e2-t1", "carriedTo": "p4", "carriedAt": "<time>"},
+              {"kind": "ticket", "key": "e2-t2", "carriedTo": "p4", "carriedAt": "<time>"}
+            ]
+          },
+          {"key": "p3", "number": 3, "title": "Phase p3", "summary": "the p3 phase", "dropped": false, "refs": []},
+          {
+            "key": "p4",
+            "number": 4,
+            "title": "Phase p4",
+            "summary": "the p4 phase",
+            "dropped": false,
+            "refs": [
+              {"kind": "ticket", "key": "e3-t1", "carriedTo": null, "carriedAt": null},
+              {"kind": "ticket", "key": "e2-t1", "carriedTo": null, "carriedAt": null},
+              {"kind": "ticket", "key": "e2-t2", "carriedTo": null, "carriedAt": null}
+            ]
+          }
+        ]
+      },
+      "work": {
+        "source": "plan",
+        "end": null,
+        "verdicts": "not-read",
+        "initiatives": [],
+        "doneWhen": [],
+        "counts": {"done": 1, "in-progress": 1, "waiting-on-you": 0, "held": 0, "not-started": 5, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+        "items": [
+          {
+            "key": "e1-t1",
+            "title": "e1 ticket 1",
+            "status": "done",
+            "group": "done",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [
+              {"key": "p1", "number": 1, "carriedTo": null, "carriedFrom": []}
+            ],
+            "runId": 1,
+            "lastMoveAt": "<time>",
+            "wave": 1,
+            "doneAt": "<time>",
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
+          },
+          {
+            "key": "e1-t2",
+            "title": "e1 ticket 2",
+            "status": "working",
+            "group": "in-progress",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [
+              {"key": "p1", "number": 1, "carriedTo": null, "carriedFrom": []}
+            ],
+            "runId": 2,
+            "lastMoveAt": "<time>",
+            "wave": 1,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 2, "wave": 1, "state": "working", "closedBy": null, "closeDetail": null}]
+          },
+          {
+            "key": "e1-t3",
+            "title": "e1 ticket 3",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [
+              {"key": "p1", "number": 1, "carriedTo": null, "carriedFrom": []}
+            ],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "e1-t4",
+            "title": "e1 ticket 4",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [
+              {"key": "p1", "number": 1, "carriedTo": null, "carriedFrom": []}
+            ],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": 3,
+            "runHistory": [{"runId": 3, "wave": 1, "state": "failed", "closedBy": null, "closeDetail": null}]
+          },
+          {
+            "key": "e2-t1",
+            "title": "e2 ticket 1",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e2", "title": "E2 stage"},
+            "phases": [
+              {
+                "key": "p2",
+                "number": 2,
+                "carriedTo": {"key": "p4", "number": 4},
+                "carriedFrom": []
+              },
+              {
+                "key": "p4",
+                "number": 4,
+                "carriedTo": null,
+                "carriedFrom": [
+                  {"key": "p2", "number": 2}
+                ]
+              }
+            ],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "e2-t2",
+            "title": "e2 ticket 2",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e2", "title": "E2 stage"},
+            "phases": [
+              {
+                "key": "p2",
+                "number": 2,
+                "carriedTo": {"key": "p4", "number": 4},
+                "carriedFrom": []
+              },
+              {
+                "key": "p4",
+                "number": 4,
+                "carriedTo": null,
+                "carriedFrom": [
+                  {"key": "p2", "number": 2}
+                ]
+              }
+            ],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "e3-t1",
+            "title": "e3 ticket 1",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e3", "title": "E3 stage"},
+            "phases": [
+              {"key": "p4", "number": 4, "carriedTo": null, "carriedFrom": []}
+            ],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          }
+        ],
+        "phases": [
+          {
+            "key": "p1",
+            "number": 1,
+            "title": "Phase p1",
+            "summary": "the p1 phase",
+            "finish": null,
+            "counts": {"done": 1, "in-progress": 1, "waiting-on-you": 0, "held": 0, "not-started": 2, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+            "carried": 0,
+            "carriedOut": [],
+            "wholeEpics": ["e1"],
+            "items": ["e1-t1", "e1-t2", "e1-t3", "e1-t4"]
+          },
+          {
+            "key": "p2",
+            "number": 2,
+            "title": "Phase p2",
+            "summary": "the p2 phase",
+            "finish": {"at": "<time>"},
+            "counts": {"done": 0, "in-progress": 0, "waiting-on-you": 0, "held": 0, "not-started": 0, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+            "carried": 2,
+            "carriedOut": ["e2-t1", "e2-t2"],
+            "wholeEpics": [],
+            "items": ["e2-t1", "e2-t2"]
+          },
+          {
+            "key": "p3",
+            "number": 3,
+            "title": "Phase p3",
+            "summary": "the p3 phase",
+            "finish": null,
+            "counts": {"done": 0, "in-progress": 0, "waiting-on-you": 0, "held": 0, "not-started": 0, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+            "carried": 0,
+            "carriedOut": [],
+            "wholeEpics": [],
+            "items": []
+          },
+          {
+            "key": "p4",
+            "number": 4,
+            "title": "Phase p4",
+            "summary": "the p4 phase",
+            "finish": null,
+            "counts": {"done": 0, "in-progress": 0, "waiting-on-you": 0, "held": 0, "not-started": 3, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+            "carried": 0,
+            "carriedOut": [],
+            "wholeEpics": [],
+            "items": ["e2-t1", "e2-t2", "e3-t1"]
+          }
+        ],
+        "notInPhase": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "url": null,
+            "dropped": false,
+            "done": 1,
+            "total": 4,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e1-t1", "e1-t2", "e1-t3", "e1-t4"]
+          },
+          {
+            "key": "e2",
+            "title": "E2 stage",
+            "url": null,
+            "dropped": false,
+            "done": 0,
+            "total": 2,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e2-done", "title": "e2 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e2-t1", "e2-t2"]
+          },
+          {
+            "key": "e3",
+            "title": "E3 stage",
+            "url": null,
+            "dropped": false,
+            "done": 0,
+            "total": 1,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e3-done", "title": "e3 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e3-t1"]
+          }
+        ],
+        "beforePlan": null,
+        "runs": null
+      }
+    },
+    "warnings": []
+  },
+  "a ticket held by a run whose last-moves read fails": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "started", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {
+        "source": "plan",
+        "end": null,
+        "verdicts": "not-read",
+        "initiatives": [],
+        "doneWhen": [],
+        "counts": {"done": 0, "in-progress": 1, "waiting-on-you": 0, "held": 0, "not-started": 1, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+        "items": [
+          {
+            "key": "e1-t1",
+            "title": "e1 ticket 1",
+            "status": "working",
+            "group": "in-progress",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": 1,
+            "wave": 1,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "working", "closedBy": null, "closeDetail": null}]
+          },
+          {
+            "key": "e1-t2",
+            "title": "e1 ticket 2",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          }
+        ],
+        "phases": [],
+        "notInPhase": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "url": null,
+            "dropped": false,
+            "done": 0,
+            "total": 2,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e1-t1", "e1-t2"]
+          }
+        ],
+        "beforePlan": null,
+        "runs": null
+      }
+    },
+    "warnings": ["ccrc-server: the work map of prog-a could not read the runs' last moves (detail-last-moves)"]
+  },
+  "a ticket held by a run when the work runs read fails": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "started", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {"unreadable": "run-unreadable"}
+    },
+    "warnings": ["ccrc-server: the work map of prog-a could not read its runs (run-unreadable: detail-work-runs)"]
+  },
+  "a read behind the work map throws": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "planned",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {"unreadable": "read-failed"}
+    },
+    "warnings": ["ccrc-server: the work map of prog-a could not be read (detail-items-threw)"]
+  },
+  "an evidence run that cannot be read": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {"unreadable": "run-unreadable"}
+    },
+    "warnings": ["ccrc-server: the work map of prog-a could not read evidence run 1 (run-unreadable: detail-evidence-run)"]
+  },
+  "pr evidence read through a landing line": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "run-1", "kind": "work", "title": "a wave", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {
+        "source": "plan",
+        "end": null,
+        "verdicts": "not-read",
+        "initiatives": [],
+        "doneWhen": [],
+        "counts": {"done": 1, "in-progress": 0, "waiting-on-you": 0, "held": 1, "not-started": 0, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+        "items": [
+          {
+            "key": "e1-t1",
+            "title": "e1 ticket 1",
+            "status": "done-unverified",
+            "group": "held",
+            "reason": "the landing line holds no pull request 13",
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": 901,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "e1-t2",
+            "title": "e1 ticket 2",
+            "status": "done",
+            "group": "done",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": 900,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
+          }
+        ],
+        "phases": [],
+        "notInPhase": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "url": null,
+            "dropped": false,
+            "done": 1,
+            "total": 2,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e1-t1", "e1-t2"]
+          }
+        ],
+        "beforePlan": null,
+        "runs": null
+      }
+    },
+    "warnings": []
+  },
+  "pr evidence when the landing line cannot be read": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "plan": {
+        "program": "prog-a",
+        "planned": true,
+        "initiatives": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "summary": "stage 1",
+            "project": "project-a",
+            "waves": [1],
+            "state": "active",
+            "url": null,
+            "sync": "unsynced",
+            "syncWord": null,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "proves": [], "metAt": null, "evidence": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ],
+            "tickets": [
+              {"key": "e1-t1", "kind": "work", "title": "e1 ticket 1", "project": "project-a", "checkpoint": null, "source": "plan", "state": "open", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "e1-t2", "kind": "work", "title": "e1 ticket 2", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": null, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null},
+              {"key": "run-1", "kind": "work", "title": "a wave", "project": "project-a", "checkpoint": null, "source": "plan", "state": "done", "runId": 1, "identifier": null, "url": null, "sync": "unsynced", "syncWord": null}
+            ]
+          }
+        ],
+        "doneWhen": []
+      },
+      "work": {
+        "source": "plan",
+        "end": null,
+        "verdicts": "not-read",
+        "initiatives": [],
+        "doneWhen": [],
+        "counts": {"done": 1, "in-progress": 0, "waiting-on-you": 0, "held": 1, "not-started": 1, "dropped": 0, "closed": 0, "left-open": 0, "failed": 0},
+        "items": [
+          {
+            "key": "e1-t1",
+            "title": "e1 ticket 1",
+            "status": "not-started",
+            "group": "not-started",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": null,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "e1-t2",
+            "title": "e1 ticket 2",
+            "status": "done-unverified",
+            "group": "held",
+            "reason": "the landing line could not be read (detail-landing)",
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": null,
+            "lastMoveAt": null,
+            "wave": null,
+            "doneAt": 900,
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": []
+          },
+          {
+            "key": "run-1",
+            "title": "a wave",
+            "status": "done",
+            "group": "done",
+            "reason": null,
+            "epic": {"key": "e1", "title": "E1 stage"},
+            "phases": [],
+            "runId": 1,
+            "lastMoveAt": "<time>",
+            "wave": 1,
+            "doneAt": "<time>",
+            "itemIds": [],
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
+          }
+        ],
+        "phases": [],
+        "notInPhase": [],
+        "epics": [
+          {
+            "key": "e1",
+            "title": "E1 stage",
+            "url": null,
+            "dropped": false,
+            "done": 1,
+            "total": 3,
+            "checkpointsMet": 0,
+            "checkpointsTotal": 1,
+            "checkpoints": [
+              {"key": "e1-done", "title": "e1 accepted", "kind": "acceptance", "state": "open", "metAt": null, "evidence": null, "url": null}
+            ],
+            "items": ["e1-t1", "e1-t2", "run-1"]
+          }
+        ],
+        "beforePlan": null,
+        "runs": null
+      }
+    },
+    "warnings": []
+  }
+}

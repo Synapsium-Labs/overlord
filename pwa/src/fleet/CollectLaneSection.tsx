@@ -45,8 +45,8 @@ import { CHILD_RECLAIM_MARKER_GLYPH, childReclaimMarker } from './childReclaimWo
 import { inlinePauseError } from './CoordBanner';
 import { COORD_CONFIRM_MS } from './coordWords';
 import {
-  COLLECT_PAUSE_TEXT, COLLECT_REFUSAL_TEXT, COLLECT_SECTION_TEXT, collectConfirmLines, collectCountLine,
-  collectNowLines, collectOffNote, collectOffersReconfirm, collectUnmeasurableLines,
+  COLLECT_PAUSE_TEXT, COLLECT_REFUSAL_TEXT, COLLECT_SECTION_TEXT, COLLECT_STOP_TEXT, collectConfirmLines, collectCountLine,
+  collectNowLines, collectOffNote, collectOffersReconfirm, collectOffersStopClear, collectStopLine, collectUnmeasurableLines,
 } from './collectLaneWords';
 import { collectLanePostRefusal, type CollectLanePoll } from './useCollectLaneView';
 import { asCollectLaneView } from './collectLaneRead';
@@ -109,7 +109,7 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
   }, [view]);
 
   // `confirm` only as the key the server sent. Every answer is the server's:
-  // - A reply that reads is settled.
+  // - A readable reply settles unless a newer save or safety reading superseded it.
   // - A 2xx the guard cannot read was answered and may have landed: UNCONFIRMED_TEXT, then a re-read.
   // - A 409 the reader takes as a confirm opens the sheet.
   // - Off refused before the latch is shown inline under the choice, until a newer view lands.
@@ -123,12 +123,13 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
     const line = from === 'reconfirm' ? reconfirmLine : choiceLine;
     choiceLine.clear();
     reconfirmLine.clear();
+    const current = poll.beginSave?.();
     void api.setCollectLane(request)
       .then(
         (answer) => {
           const reply = answer === 'unreadable' ? null : asCollectLaneView(answer);
           if (reply !== null) {
-            settle(reply);
+            if (!current || current()) settle(reply);
             return;
           }
           line.say(UNCONFIRMED_TEXT);
@@ -164,6 +165,7 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
   const stored = view.stored.read === 'row' && view.control.state === 'coherent' ? view.stored.choice : null;
   const offHeld = view.marker.latch !== 'set';   // Off is refused before the latch, whatever the listing says
   const offNote = collectOffNote(view);
+  const stopLine = collectStopLine(view);
 
   return (
     <>
@@ -171,6 +173,7 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
       {collectNowLines(view).map((line, i) => <p key={i} className={NOW_CLASS[line.tone]}>{line.text}</p>)}
       {view.notice !== null && <p className="settings-note" role="status">{view.notice}</p>}
       <p className="settings-note">{collectCountLine(view.attention)}</p>
+      {stopLine !== null && <p className={SETTINGS_AMBER_NOTE}>{stopLine}</p>}
       {/* Each choice with its note under it (settings spec §5.4, the shared `optionNote`); a held Off is described by
           its reason too, after its note. */}
       <fieldset className={RADIO_FIELDSET} disabled={locked}>
@@ -210,6 +213,23 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
           </Button>
           <ResultLine line={reconfirmLine.line} />
           <p className={SETTINGS_WHEN}>{COLLECT_SECTION_TEXT.reconfirmWhen}</p>
+        </>
+      )}
+      {/* Temp-root cleanup spec 2026-12-02 §7: with Live stored, the checked radio sends nothing, so the stop's clear is a
+          control of its own. It sends the same {choice:'live'}, through the same confirm sheet; it never shows beside
+          "Confirm Live again", which clears the stop too, so the two share one result line. */}
+      {collectOffersStopClear(view) && (
+        <>
+          <Button
+            variant="ghost"
+            className="settings-check"
+            disabled={locked}
+            onClick={() => { if (!locked) write({ choice: 'live' }, 'reconfirm'); }}
+          >
+            {COLLECT_STOP_TEXT.clear}
+          </Button>
+          <ResultLine line={reconfirmLine.line} />
+          <p className={SETTINGS_WHEN}>{COLLECT_STOP_TEXT.clearWhen}</p>
         </>
       )}
       <QuickConfirm

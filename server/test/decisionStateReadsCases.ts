@@ -53,8 +53,8 @@ export function mail(o: { throws?: boolean } = {}): StateReadMail & { calls: num
 }
 /** The inner reader the adapter hands every other case to: it answers its inputs merged, as the inline reader does, and records each
  *  call. */
-export function inner(): DecisionStateReads & { calls: { row: DecisionRowId; refs: Refs; inline: Record<string, string> | null }[] } {
-  const calls: { row: DecisionRowId; refs: Refs; inline: Record<string, string> | null }[] = [];
+export function inner(): DecisionStateReads & { calls: { row: DecisionRowId; refs: Refs; inline: Record<string, string | readonly string[]> | null }[] } {
+  const calls: { row: DecisionRowId; refs: Refs; inline: Record<string, string | readonly string[]> | null }[] = [];
   return { calls, fieldsOf: (row, refs, inline) => { calls.push({ row, refs, inline }); return { ...refs, ...inline }; } };
 }
 

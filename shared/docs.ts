@@ -688,14 +688,14 @@ export type DocsFailureBody = { ok: false; failure: DocsFailure; detail?: string
  * The redactor, declared once (section 2 (b) "One redactor"), as the `docs` profile of `shared/redact.mjs` (D-5867;
  * this constant is that profile's rows). `_docs_py` runs it over every string derived from
  * stderr or a traceback; the L3 adapter runs `redactDocsText` again over every such string field of a failure
- * body. `_docs_py` holds ONE parity-checked literal copy of these rules as `REDACT_RULES`.
+ * body. `_docs_py` holds no copy of these rules: it runs them through `shared/redact-cli.mjs`.
  *
  * Each rule is `[pattern, suffix]`, applied in order, globally. A match becomes group 1 (when the pattern has
- * one) followed by `suffix`. That form needs no replacement-template syntax, which differs between python
- * (`\1`) and JS (`$1`).
+ * one) followed by `suffix`. That form, kept from when ccd held a python copy, needs no replacement-template
+ * syntax, which differs between python (`\1`) and JS (`$1`).
  *
  * Whitespace is the explicit ASCII class `[\t\n\v\f\r ]`, never `\s`: python's str `\s` also matches
- * U+001C..U+001F and JS's matches U+FEFF, so one `\s` literal would redact differently on the two sides.
+ * U+001C..U+001F and JS's matches U+FEFF, which mattered while a python copy existed.
  * Refines the spec table's `\s` (recorded in the plan's spec refinements).
  */
 export const DOCS_REDACT_RULES: readonly (readonly [pattern: string, suffix: string])[] = docsRuleRows();
@@ -2218,8 +2218,9 @@ export type ProgrammeKeyDocs =
  *   its `where` word as sent, and its address in the default view (the view the card asks in, where `where` and `onDefault` say
  *   the same), built by `docsPageUrl` from `programmeEntryOpensAt`'s answer.
  * - The answer's `count` and `keyFrom` beside them, and See all: the programme's folder page at the default view.
- * - A failure body comes back whole as the `ok: false` arm; with `keyFrom` `none` or `unmeasured` the keys are empty and the
- *   word says why. The card draws its own empty or failed state from either.
+ * - A failure body comes back whole as the `ok: false` arm. An ok answer's keys can be empty whatever `keyFrom` says: with `none`
+ *   or `unmeasured` always, and with `heading` when the ledger's key heading names no document the list keeps (wave 126, review
+ *   5051 F2). The card draws its empty state from empty keys, and its failed state from the failure arm.
  */
 export function programmeKeyDocs(answer: DocsProgrammeResponse | DocsFailureBody): ProgrammeKeyDocs {
   if (!answer.ok) return { ok: false, failure: answer };

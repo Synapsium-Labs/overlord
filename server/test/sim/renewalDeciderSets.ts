@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
 import { RUN_KINDS, type ChildMark } from '../../../shared/api.js';
 import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles.js';
+import { RENEWAL_TRIGGERS } from '../../../shared/continuity.js';
 import type { DesignationFact, RoleFactInputs, RoleReading } from '../../src/roleOf.js';
 import type { MutantSet, SuiteCase } from './mutate.js';
 import { mulberry32 } from '../fakeTime.js';
@@ -77,7 +78,7 @@ export function roleFactsOfCases(m: RoleOfModule): Record<string, SuiteCase> {
     },
     'the designation input reads through designationFactOf: pending and live are the Overlord, whatever else holds': () => {
       const base: RoleFactInputs = { child: CHILD7, childRunKind: 'work', openCoordinators: new Set([ROLE_ID]), intentDeclared: true, designation: NO_DESIGNATION };
-      const row = (live: string | null, pending: string | null): DesignationFact => ({ kind: 'row', live, pending, pendingKind: pending === null ? null : 'designate', term: 2 });
+      const row = (live: string | null, pending: string | null): DesignationFact => ({ kind: 'row', live, pending, pendingKind: pending === null ? null : 'designate', term: 2, stopsOwed: [] });
       expect(m.roleFactsOf(ROLE_ID, base).designation).toBe('none');
       expect(m.roleFactsOf(ROLE_ID, { ...base, designation: row(null, ROLE_ID) }).designation).toBe('pending');
       expect(m.roleFactsOf(ROLE_ID, { ...base, designation: row(ROLE_ID, null) }).designation).toBe('live');
@@ -229,8 +230,9 @@ export const ROWS_WRITTEN: Record<FleetRoleName, readonly Trig[]> = {
     'turns', 'two-compactions', 'idle', 'daily-backstop', 'new-install', 'probe-failed', 'compaction-refused',
     'class-changed', 'evaluation-due'],
   auditor: [], replay: [], researcher: [], worker: [], reviewer: [],
-  coordinator: ['operator', 'hard-cap', 'not-local', 'resumed-long', 'two-compactions', 'new-install', 'probe-failed',
-    'compaction-refused', 'wave-boundary'],
+  // Coordinator unattended work C1-1 (spec §9.1, D-9614): a coordinator compacts first, so `two-compactions` and
+  // `compaction-refused` leave its rows (Table 3.3.11b as amended); both stay on the Overlord's.
+  coordinator: ['operator', 'hard-cap', 'not-local', 'resumed-long', 'new-install', 'probe-failed', 'wave-boundary'],
   plain: [],
 };
 const HARD_WRITTEN = new Set<Trig>(['operator', 'hard-cap', 'model-drift', 'resumed-other-class', 'resumed-other-org',
@@ -387,7 +389,7 @@ const RENEWAL_DUE_SET: MutantSet<RenewalDueModule> = {
     { id: 'D13', old: "return past(HARD_CAP_TOKENS) ? true : 'blind';", new: "return 'blind';" },
     { id: 'D3', old: "r.kind === 'measured' ? r.value === true : 'blind'", new: "r.kind === 'measured' ? r.value === true : false" },
     { id: 'D4', old: "  overlord: ['operator', 'hard-cap',", new: "  overlord: ['hard-cap'," },
-    { id: 'D5', old: "'not-local', 'resumed-long',\n    'two-compactions',", new: "'not-local', 'two-compactions',\n    'resumed-long'," },
+    { id: 'D5', old: "'not-local', 'resumed-long',\n    'new-install',", new: "'not-local', 'new-install',\n    'resumed-long'," },
     { id: 'D6', old: 'return Math.min(HARD_CAP_TOKENS, windowTokens / 2);', new: 'return HARD_CAP_TOKENS;' },
     { id: 'D7', old: 'if (parts.includes(false)) return false;', new: "if (parts.includes('blind')) return 'blind';" },
     { id: 'D8', old: "typeof r.value === 'number' && Number.isFinite(r.value) && r.value >= 0 ? r.value : null", new: "typeof r.value === 'number' ? r.value : null" },
@@ -414,7 +416,7 @@ export const NA = { kind: 'not-applicable' } as const;
 export function softBase(role: FleetRoleName): SIn {
   return { role, hibernateHold: { held: false }, readersRunning: M(0), operatorQuietObservedMs: M(20 * MIN),
     placeHiddenObservedMs: M(0), mode: 'when-away', dueSinceObservedMs: 0, generationAgeObservedMs: 30 * MIN,
-    holdOffUntilObservedMs: null, softRenewalsInWindow: 0, overlordOutsideActive: false };
+    holdOffUntilObservedMs: null, softRenewalsInWindow: 0, overlordOutsideActive: false, readyUnheld: NA };
 }
 
 /** Each input at not applicable and unmeasured (where it is a reading), blocking, at its edge and clear, and a value
@@ -429,7 +431,8 @@ export const SOFT_DOMAINS: Record<string, readonly unknown[]> = {
   operatorQuietObservedMs: [NA, U, M(0), M(20 * MIN - 1), M(20 * MIN), M(Number.POSITIVE_INFINITY)],
   placeHiddenObservedMs: [NA, U, M(0), M(5 * MIN - 1), M(5 * MIN), M(-1)],
   mode: ['when-away', 'on-schedule'],
-  dueSinceObservedMs: [0, 30 * MIN - 1, 30 * MIN],
+  dueSinceObservedMs: [0, 30 * MIN - 1, 30 * MIN, 120 * MIN - 1, 120 * MIN, Number.NaN],
+  readyUnheld: [NA, U, M(false), M(true)],
 };
 
 /** The spec's words (§3.3.11 R19, the preconditions, the soft budget; C50; Appendix B's "the preconditions, at most 30
@@ -443,6 +446,10 @@ export function expectedSoft(i: SIn): SAns {
   if (!(Number.isInteger(n) && n >= 0)) return no('unmeasured');
   if (!(n <= 2)) return no('budget');
   if (i.role === 'coordinator' && i.overlordOutsideActive) return no('overlord-first');
+  // Spec 2026-12-12 §9.2 (C2-1): ready work nobody holds waits, for two hours from the due at most, and before the on-schedule
+  // start. Only a measured `true` waits: an unmeasured reading never does (the module's stated departure), nor a due time that is
+  // not a number.
+  if (i.readyUnheld.kind === 'measured' && i.readyUnheld.value === true && i.dueSinceObservedMs < 120 * MIN) return no('ready-unheld');
   const capped = i.mode === 'on-schedule' && i.dueSinceObservedMs >= 30 * MIN;
   if (capped) return { start: true };
   if (i.hibernateHold.held) return no('hold');
@@ -480,18 +487,46 @@ export function softRenewalCases(m: SoftModule): Record<string, SuiteCase> {
         }
       }
     },
-    'the order of the waits: least-age, hold-off, budget, overlord-first, hold, readers, then the break': () => {
+    'the order of the waits: least-age, hold-off, budget, overlord-first, ready-unheld, hold, readers, then the break': () => {
       const all: SIn = { ...softBase('coordinator'), generationAgeObservedMs: 0, holdOffUntilObservedMs: 60 * MIN,
-        softRenewalsInWindow: 3, overlordOutsideActive: true, hibernateHold: { held: true, reason: 'menu' },
+        softRenewalsInWindow: 3, overlordOutsideActive: true, readyUnheld: M(true), hibernateHold: { held: true, reason: 'menu' },
         readersRunning: M(2), operatorQuietObservedMs: M(0), placeHiddenObservedMs: M(0) };
       const seen: string[] = [];
       let cur: SIn = all;
       const clear: Partial<SIn>[] = [{ generationAgeObservedMs: 30 * MIN }, { holdOffUntilObservedMs: null },
-        { softRenewalsInWindow: 0 }, { overlordOutsideActive: false }, { hibernateHold: { held: false } },
+        { softRenewalsInWindow: 0 }, { overlordOutsideActive: false }, { readyUnheld: M(false) }, { hibernateHold: { held: false } },
         { readersRunning: M(0) }, { operatorQuietObservedMs: M(20 * MIN) }];
       for (const c of clear) { const a = m.softRenewalMay(cur); seen.push(a.start ? 'start' : a.waitFor); cur = { ...cur, ...c } as SIn; }
       seen.push(m.softRenewalMay(cur).start ? 'start' : 'wait');
-      expect(seen).toEqual(['least-age', 'hold-off', 'budget', 'overlord-first', 'hold', 'readers', 'no-break', 'start']);
+      expect(seen).toEqual(['least-age', 'hold-off', 'budget', 'overlord-first', 'ready-unheld', 'hold', 'readers', 'no-break', 'start']);
+    },
+    'ready work unheld (spec 2026-12-12 §9.2): it waits at most two hours from the due, and the on-schedule start waits for it': () => {
+      const co: SIn = { ...softBase('coordinator'), readyUnheld: M(true) };
+      expect(m.READY_WAIT_MAX_MS).toBe(120 * MIN);
+      expect(m.softRenewalMay(co)).toEqual({ start: false, waitFor: 'ready-unheld' });
+      expect(m.softRenewalMay({ ...co, dueSinceObservedMs: 120 * MIN - 1 })).toEqual({ start: false, waitFor: 'ready-unheld' });
+      expect(m.softRenewalMay({ ...co, dueSinceObservedMs: 120 * MIN })).toEqual({ start: true });
+      const sched: SIn = { ...co, mode: 'on-schedule', dueSinceObservedMs: 30 * MIN, hibernateHold: { held: true, reason: 'background' } };
+      expect(m.softRenewalMay(sched)).toEqual({ start: false, waitFor: 'ready-unheld' });
+      expect(m.softRenewalMay({ ...sched, readyUnheld: M(false) })).toEqual({ start: true });
+      for (const r of [M(false), U, NA]) expect(m.softRenewalMay({ ...co, readyUnheld: r })).toEqual({ start: true });
+    },
+    'Table 14: only a coordinator\'s wave-boundary and new-install wait for ready work; probe-failed and every hard row never do': () => {
+      const waiting: string[] = [];
+      for (const r of FLEET_ROLE_NAMES) for (const t of [...RENEWAL_TRIGGERS, null]) if (m.readyWaitApplies(r, t)) waiting.push(`${r} ${String(t)}`);
+      expect(waiting.sort()).toEqual(['coordinator new-install', 'coordinator wave-boundary']);
+    },
+    'PROPERTY (the stated departure): an unmeasured ready reading answers as a measured false, whatever else reads': () => {
+      for (const r of roles) {
+        const rnd = mulberry32(0x7ead + r.length);
+        for (let k = 0; k < 10_000; k++) {
+          const i: Record<string, unknown> = { ...softBase(r) };
+          for (const f of fields) { const d = SOFT_DOMAINS[f]!; i[f] = d[Math.floor(rnd() * d.length)]; }
+          const asFalse = m.softRenewalMay({ ...i, readyUnheld: M(false) } as unknown as SIn);
+          const asUnmeasured = m.softRenewalMay({ ...i, readyUnheld: U } as unknown as SIn);
+          if (JSON.stringify(asFalse) !== JSON.stringify(asUnmeasured)) throw new Error(`${r}: an unmeasured ready reading waited: ${showIn(i)}`);
+        }
+      }
     },
     'on-schedule: after 30 minutes the preconditions (hold, readers, break) no longer delay; least age, budget and the Overlord still do': () => {
       const sched: SIn = { ...softBase('coordinator'), mode: 'on-schedule', dueSinceObservedMs: 30 * MIN,
@@ -580,6 +615,15 @@ const SOFT_SET: MutantSet<SoftModule> = {
     { id: 'S11', old: '[i.placeHiddenObservedMs, BREAK_PLACE_HIDDEN_MS]', new: '[i.placeHiddenObservedMs, BREAK_NO_MESSAGE_MS]' },
     { id: 'S12', old: "if (parts.some(([r, t]) =>", new: "if (parts.every(([r, t]) =>" },
     { id: 'S13', old: "  if (i.readersRunning.kind !== 'not-applicable') {", new: '  {' },
+    // Coordinator unattended work C2-1 (spec 2026-12-12 §9.2): the ready-unheld wait.
+    { id: 'S17', old: " && i.dueSinceObservedMs < READY_WAIT_MAX_MS) return wait('ready-unheld');", new: ") return wait('ready-unheld');" },
+    { id: 'S18', old: "if (i.readyUnheld.kind === 'measured' && i.readyUnheld.value && ", new: "if (i.readyUnheld.kind !== 'not-applicable' && (i.readyUnheld.kind === 'unmeasured' || i.readyUnheld.value) && " },
+    { id: 'S19', old: "  if (i.readyUnheld.kind === 'measured' && i.readyUnheld.value && i.dueSinceObservedMs < READY_WAIT_MAX_MS) return wait('ready-unheld');\n  if (i.mode === 'on-schedule' && i.dueSinceObservedMs >= ON_SCHEDULE_WAIT_MS) return START;",
+      new: "  if (i.mode === 'on-schedule' && i.dueSinceObservedMs >= ON_SCHEDULE_WAIT_MS) return START;\n  if (i.readyUnheld.kind === 'measured' && i.readyUnheld.value && i.dueSinceObservedMs < READY_WAIT_MAX_MS) return wait('ready-unheld');" },
+    { id: 'S20', old: "coordinator: ['wave-boundary', 'new-install'],", new: "coordinator: ['wave-boundary', 'new-install', 'probe-failed']," },
+    { id: 'S21', old: "i.readyUnheld.kind === 'measured' && i.readyUnheld.value && ", new: "i.readyUnheld.kind === 'measured' && " },
+    { id: 'S22', old: 'i.dueSinceObservedMs < READY_WAIT_MAX_MS', new: 'i.dueSinceObservedMs <= READY_WAIT_MAX_MS' },
+    { id: 'S23', old: 'export const READY_WAIT_MAX_MS = 2 * 60 * 60_000;', new: 'export const READY_WAIT_MAX_MS = 3 * 60 * 60_000;' },
   ],
   suite: softRenewalCases,
 };
@@ -604,6 +648,15 @@ type GAction = import('../../src/continuity/generationMachine.js').GenAction;
 type GState = import('../../../shared/continuity.js').GenerationState;
 
 const G_STATES: GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'carded', 'probing', 'degraded', 'ended'];
+/** Every `GenEvent` kind, a `Record` over the union (review 5813 R3-7): a new kind is a compile error here until it is listed,
+ *  and the exhaustive case checks that `GEN_EVENTS` holds an event of each, so the hand-kept list below cannot miss one. */
+export const GEN_EVENT_KINDS: Readonly<Record<GEvent['kind'], true>> = {
+  'due': true, 'drained': true, 'handover': true, 'host-ended': true, 'host-failed': true, 'started': true, 'card-read': true,
+  'probes': true, 'nudge-due': true, 'deadline': true, 'host-gave-up': true, 'disarmed': true, 'host-kept': true, 'late-proof': true,
+  'refused-before-call': true,
+};
+/** The events the exhaustive oracle feeds: each kind with its fields at their edge values. Kept by hand, and checked against
+ *  `GEN_EVENT_KINDS` (above) for a missing kind; a missing field value is not checked. */
 export const GEN_EVENTS: GEvent[] = [
   { kind: 'due', cls: 'hard' }, { kind: 'due', cls: 'soft' }, { kind: 'drained' }, { kind: 'handover' },
   { kind: 'host-ended' }, { kind: 'host-failed', afterEnd: false }, { kind: 'host-failed', afterEnd: true },
@@ -611,6 +664,7 @@ export const GEN_EVENTS: GEvent[] = [
   { kind: 'card-read', hashMatches: false }, { kind: 'probes', passed: true }, { kind: 'probes', passed: false },
   { kind: 'nudge-due' }, { kind: 'deadline' }, { kind: 'host-gave-up' }, { kind: 'disarmed' }, { kind: 'host-kept' },
   { kind: 'late-proof', readAt: 1, passedAt: 2 },
+  { kind: 'refused-before-call', lasting: true, why: 'w' }, { kind: 'refused-before-call', lasting: false, why: 'w' },
 ];
 
 /** Every view: each state with `cls` and the counters at their edge values. */
@@ -634,7 +688,8 @@ const DEGRADE = (g: GView): Want => ({ state: 'degraded', over: { ...FRESH, prov
  *  was proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not." Written
  *  from those words, not from the code (review 1912, F1 and M5). */
 const BACK = (g: GView): Want => (g.proven
-  ? { state: 'active', over: FRESH, actions: ['release-deliveries', 'set-hold-off'] }
+  // Plan M2-3 (spec §10.4): a proven `back()` returns a conversation that was asked for its note and then left: it owes the wake.
+  ? { state: 'active', over: FRESH, actions: ['release-deliveries', 'set-hold-off', 'wake-if-work'] }
   : { state: 'degraded', over: { ...FRESH, proven: false }, actions: ['release-deliveries', 'raise-item'] });
 const LIVE: readonly GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'carded', 'probing', 'degraded'];
 export const GEN_RULES: readonly Rule[] = [
@@ -663,7 +718,14 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'wave 356: the re-measure at the clearing deadline finds the conversation still in the process from before clearing, so no try ended it',
     st: ['clearing'], ev: (e) => e.kind === 'host-kept', then: () => ({ state: 'clearing', over: { hostEnded: false }, actions: [] }) },
   { why: 'wave 356: a degraded generation that proved itself late (its current card read and a start round passed, both in the stay) is active, and its open item is settled',
-    st: ['degraded'], ev: (e) => e.kind === 'late-proof', then: () => ({ state: 'active', over: FRESH, actions: ['settle-item'] }) },
+    st: ['degraded'], ev: (e) => e.kind === 'late-proof', then: () => ({ state: 'active', over: FRESH, actions: ['settle-item', 'wake-if-work'] }) },
+  { why: 'wave 361: a try refused before its call for a cause no retry heals (the designation or its write) degrades the generation once, whatever half, and unproven (never a proven degraded view, review 1920 R4)',
+    st: ['clearing'], ev: (e) => e.kind === 'refused-before-call' && e.lasting, then: (g) => DEGRADE({ ...g, proven: false }) },
+  { why: 'wave 361: a try refused before its call for a passing cause fails as a ccd refusal does, before the first half: back',
+    st: ['clearing'], ev: (e) => e.kind === 'refused-before-call', when: (g) => !g.hostEnded, then: BACK },
+  { why: 'wave 361: the same refusal on a retry after the first half retries within the deadline, as a ccd refusal does',
+    st: ['clearing'], ev: (e) => e.kind === 'refused-before-call',
+    then: (g) => ({ state: 'clearing', over: { tries: g.tries + 1, hostEnded: true }, actions: ['renew'] }) },
   { why: '"A failure before the first half returns the generation to active with a hold-off if it was proven"', st: ['clearing'],
     ev: (e) => e.kind === 'host-failed' && !e.afterEnd, when: (g) => !g.hostEnded, then: BACK },
   { why: '"A failure after it retries within the state\'s deadline"; renew is idempotent on n', st: ['clearing'],
@@ -676,8 +738,9 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'carded "45, with one re-nudge": the re-nudge at its nudge point, once', st: ['carded'], ev: (e) => e.kind === 'nudge-due',
     when: (g) => !g.renudged, then: () => ({ state: 'carded', over: { renudged: true }, actions: ['renudge-card'] }) },
   { why: 'carded "45": its deadline, set once, degrades (deadline-set-once-rounds-fit-inside)', st: ['carded'], ev: (e) => e.kind === 'deadline', then: DEGRADE },
-  { why: '"When probing passes, generation n+1 is active"', st: ['probing'], ev: (e) => e.kind === 'probes' && e.passed,
-    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries'] }) },
+  { why: '"When probing passes, generation n+1 is active", and it is told to carry on (D-9704) and woken if it has work (M2-3)', st: ['probing'],
+    ev: (e) => e.kind === 'probes' && e.passed,
+    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work'] }) },
   { why: 'probing "two rounds at most": a first failure re-reads and probes again', st: ['probing'],
     ev: (e) => e.kind === 'probes' && !e.passed, when: (g) => g.probeRounds === 0,
     then: () => ({ state: 'probing', over: { probeRounds: 1 }, actions: ['renudge-card', 'start-probes'] }) },
@@ -722,7 +785,10 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     },
     'EXHAUSTIVE: every state x every event x cls x the counters\' edges, against Table 3.3.11a written out': () => {
       const views = genViews();
-      expect(views.length * GEN_EVENTS.length).toBe(1152 * 19);
+      // Review 5795 N4: the views are pinned (1152), and the events are `GEN_EVENTS`, never a literal count. That list is kept by
+      // hand; review 5813 R3-7: it holds an event of every `GenEvent` kind (`GEN_EVENT_KINDS`, a record over the union).
+      expect(views.length).toBe(1152);
+      expect([...new Set(GEN_EVENTS.map((e) => e.kind))].sort()).toEqual(Object.keys(GEN_EVENT_KINDS).sort());
       for (const g of views) for (const e of GEN_EVENTS) expect(m.generationStep(g, e), JSON.stringify([g, e])).toEqual(expectedStep(g, e));
     },
     'every step into degraded carries raise-item, a carded deadline and an unproven back() included (plan Step 1; review 1912, F1)': () => {
@@ -804,7 +870,16 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       for (const failure of [[ev('drained'), ev('host-failed', { afterEnd: false })], [ev('drained'), ev('deadline')], [ev('deadline')]]) {
         const r = runChain(m, deg, [ev('due', { cls: 'hard' }), ...failure]);
         expect(r.views.at(-1), JSON.stringify(failure)).toEqual(m.GEN_ACTIVE);
-        expect(r.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off']);
+        expect(r.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
+      }
+    },
+    // Plan M2-3 and D-9724 (the coordinator's condition 1): the wake is owed by the stay in `active`, keyed by its entry time,
+    // which is sound only while every edge into `active` is a wake edge. So a future edge into `active` without the action reds.
+    'D-9724: every edge whose target is active carries wake-if-work, and no other edge does': () => {
+      for (const g of genViews()) for (const e of GEN_EVENTS) {
+        const s = m.generationStep(g, e);
+        const into = s.next.state === 'active' && g.state !== 'active';
+        expect(s.actions.includes('wake-if-work'), JSON.stringify([g, e])).toBe(into);
       }
     },
     // The shape the generation day's seed 17 found under the bare 'active' reading (review 1920, R8: named by what it
@@ -844,7 +919,7 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       const lost = [ev('due', { cls: 'soft' }), ev('drained'), ev('deadline'), ev('host-failed', { afterEnd: true })];
       const kept = runChain(m, m.GEN_ACTIVE, [...lost, ev('host-kept'), ev('deadline')]);
       expect(kept.views.at(-1)).toEqual(m.GEN_ACTIVE);
-      expect(kept.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off']);
+      expect(kept.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
       const unkept = runChain(m, m.GEN_ACTIVE, [...lost, ev('deadline')]);
       expect(unkept.views.at(-1)).toMatchObject({ state: 'degraded', proven: false });
       expect(unkept.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
@@ -861,7 +936,7 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     'wave 356: a late proof takes degraded to active, proven, with settle-item; no other state takes it, and nothing else leaves degraded but a hard due or a start': () => {
       const deg = runChain(m, m.GEN_MINTED, [ev('nudge-due'), ev('deadline')]).views.at(-1)!;
       expect(deg).toMatchObject({ state: 'degraded', proven: false });
-      expect(m.generationStep(deg, ev('late-proof'))).toEqual({ next: m.GEN_ACTIVE, actions: ['settle-item'], changed: true });
+      expect(m.generationStep(deg, ev('late-proof'))).toEqual({ next: m.GEN_ACTIVE, actions: ['settle-item', 'wake-if-work'], changed: true });
       for (const e of [ev('card-read', { hashMatches: true }), ev('probes', { passed: true }), ev('nudge-due'), ev('deadline'), ev('due', { cls: 'soft' })]) {
         expect(m.generationStep(deg, e), JSON.stringify(e)).toEqual({ next: deg, actions: [], changed: false });
       }
@@ -883,10 +958,10 @@ const GEN_SET: MutantSet<GenModule> = {
   modulePath: path.join(ROOT, 'server/src/continuity/generationMachine.ts'),
   mutants: [
     { id: 'G1', old: "if (e.kind === 'card-read' && e.hashMatches) return", new: "if (e.kind === 'card-read') return" },
-    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries']);" },
+    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);" },
     { id: 'G3', old: "return g.cls === 'hard' ? clear(g)", new: "return false && g.cls === 'hard' ? clear(g)" },
     { id: 'G4', old: "if (!g.hostEnded && !e.afterEnd) return back(g);", new: 'if (!e.afterEnd) return back(g);' },
-    { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries'])" },
+    { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work'])" },
     { id: 'G6', old: "if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');", new: "if (e.kind === 'due') return drain(g, 'hard');" },
     { id: 'G7', old: "if (e.kind === 'nudge-due' && !g.renudged)", new: "if (e.kind === 'nudge-due')" },
     { id: 'G16', old: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return degrade(g);", new: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return g.renudged ? degrade(g) : to(g, 'carded', ['renudge-card'], { renudged: true });" },
@@ -903,8 +978,23 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G13', old: "    if (e.kind === 'handover' || e.kind === 'deadline') return clear(g);", new: "    if (e.kind === 'handover') return clear(g);\n    if (e.kind === 'deadline') return back(g);" },
     // Wave 356: each of its two edges reverted, and the late proof's settle dropped.
     { id: 'G20', old: "    if (e.kind === 'host-kept') return to(g, 'clearing', [], { hostEnded: false });\n", new: '' },
-    { id: 'G21', old: "    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item']);\n", new: '' },
-    { id: 'G22', old: "return to(GEN_ACTIVE, 'active', ['settle-item']);", new: "return to(GEN_ACTIVE, 'active', []);" },
+    { id: 'G21', old: "    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);\n", new: '' },
+    { id: 'G22', old: "return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);", new: "return to(GEN_ACTIVE, 'active', ['wake-if-work']);" },
+    // Plan M2-3: `wake-if-work` dropped from each of its three edges, added to `degrade()`, and (D-9724, the coordinator's
+    // condition 1) a new edge into `active` with no wake.
+    { id: 'G27', old: "['release-deliveries', 'set-hold-off', 'wake-if-work']", new: "['release-deliveries', 'set-hold-off']" },
+    { id: 'G28', old: "to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['settle-item'])" },
+    { id: 'G29', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item']);" },
+    // D-9771: a passed round settles the session's open degrade items.
+    { id: 'G29b the passed round settles nothing', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);" },
+    { id: 'G30', old: "'degraded', ['release-deliveries', 'raise-item'])", new: "'degraded', ['release-deliveries', 'raise-item', 'wake-if-work'])" },
+    { id: 'G31', old: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n", new: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n    if (e.kind === 'host-kept') return to(GEN_ACTIVE, 'active', ['release-deliveries']);\n" },
+    // Wave 361: the refusal before the call: its edge deleted, a lasting one read as passing, a passing one degrading, and a
+    // lasting one left proven.
+    { id: 'G23', old: "    if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });\n", new: '' },
+    { id: 'G24', old: 'return e.lasting ? degrade({ ...g, proven: false })', new: 'return false ? degrade({ ...g, proven: false })' },
+    { id: 'G25', old: ": hostFailed(g, { afterEnd: false });", new: ': degrade(g);' },
+    { id: 'G26', old: 'degrade({ ...g, proven: false })', new: 'degrade(g)' },
   ],
   suite: generationStepCases,
 };

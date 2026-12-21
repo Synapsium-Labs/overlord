@@ -77,5 +77,9 @@ function queueNotice(coord: WatcherCoordPort, row: Parameters<typeof queueLandin
     return { kind: out.kind === 'send' ? 'queued' : 'held-queued', mailId: queued.mailId, deliveryId: queued.deliveryId, holdChanged };
   }
   // The run arm's own `run-gone` is the episode predicate failing inside the transaction: the episode moved, nothing was sent.
-  return queued.why === 'run-gone' ? { kind: 'no-send', reason: 'episode-changed', holdChanged } : { kind: 'duplicate', holdChanged };
+  // Its `recipient-changed` is the claimant or programme changing between the read above and this write: nothing was sent, and
+  // it is neither `episode-changed` nor `duplicate` (the next apply reads the run again and cues the new claimant).
+  if (queued.why === 'run-gone') return { kind: 'no-send', reason: 'episode-changed', holdChanged };
+  if (queued.why === 'recipient-changed') return { kind: 'no-send', reason: 'recipient-changed', holdChanged };
+  return { kind: 'duplicate', holdChanged };
 }

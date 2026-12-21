@@ -5,6 +5,8 @@ import type { AccountsResponse, ChatEvent, Dialog, FleetSession, HookAsk, LaneWi
 import { fleetSession as baseSession } from './fleetFixture';
 import { FLEET_PROTO, SECRET_MASK } from '../../shared/api';
 import { ApiError, sendErrorText } from '../src/lib/api';
+import { RENEWED_WORDS } from '@overlord/ui';
+import { conversationAboveOf, isLocalDivider } from '../src/session/localDivider';
 import { applySessionMsg, createSessionStore, getSessionStore, type SessionSnapshot } from '../src/stores/session';
 import { createFleetStore, type FleetStore } from '../src/stores/fleet';
 import { setUpdater } from '../src/lib/swupdate';
@@ -165,7 +167,9 @@ describe('applySessionMsg', () => {
     expect(s.offset).toBe(200);
   });
 
-  it('rotated clears events, sets uuid, resets offset, and inserts a divider', () => {
+  const ids = (events: readonly ChatEvent[]): string[] => events.map((e) => ('uuid' in e ? e.uuid : ''));
+
+  it('rotated keeps the events, sets uuid, resets offset, and appends the boundary row (wave 375)', () => {
     let s = applySessionMsg(emptySnap(), {
       type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
     });
@@ -174,10 +178,53 @@ describe('applySessionMsg', () => {
 
     expect(s.uuid).toBe('u2');
     expect(s.offset).toBe(0);
-    expect(s.events).toHaveLength(1);
-    const divider = s.events[0];
-    expect(divider?.kind).toBe('system');
-    expect(divider && 'text' in divider ? divider.text : '').toBe('Session context reset');
+    expect(s.events).toHaveLength(2);
+    expect(s.events[0]).toEqual(user('a', 'hi'));
+    const divider = s.events[1]!;
+    expect(divider.kind).toBe('system');
+    expect('uuid' in divider && divider.uuid.startsWith('local-rotated-')).toBe(true);
+    expect(isLocalDivider(divider)).toBe(true);
+    expect(divider && 'text' in divider ? divider.text : '').toBe(RENEWED_WORDS);
+    // The row names the conversation above it; two rotations with no backlog between draw a row each, each naming the
+    // conversation it leaves, so a page of the one between has its own place (review round 2 of wave 375, F1).
+    expect(conversationAboveOf(divider)).toBe('u1');
+    const twice = applySessionMsg(s, { type: 'rotated', uuid: 'u3' }).events;
+    expect(twice).toHaveLength(3);
+    expect(conversationAboveOf(twice[2]!)).toBe('u2');
+  });
+
+  it('a backlog of another conversation over the same file draws no row and drops nothing (review round 3 of wave 375, F1)', () => {
+    // The registry catching up to a continued-in fork the stream already follows sends the successor's uuid over the same
+    // file, and no rotated (the server's tick): that is no renewal, so no row is drawn and the rows stay.
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'x', events: [user('x0', 'hi')], offset: 90, file: '/t/x.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'b' });
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'b', events: [user('b0', 'one'), user('b1', 'two')], offset: 90, file: '/t/b.jsonl', missing: false,
+    });
+    expect(s.events.map((e) => ('uuid' in e ? e.uuid.slice(0, 6) : ''))).toEqual(['x0', 'local-', 'b0', 'b1']);
+    const caught = applySessionMsg(s, {
+      type: 'backlog', uuid: 'a', events: [user('b0', 'one'), user('b1', 'two')], offset: 120, file: '/t/b.jsonl', missing: false,
+    });
+    expect(caught.events).toEqual(s.events);
+    expect(caught.uuid).toBe('a');
+    // A renewal missed while the socket was down changes file too, and that draws the row naming the one it leaves.
+    const missed = applySessionMsg(s, {
+      type: 'backlog', uuid: 'c', events: [user('c0', 'three')], offset: 30, file: '/t/c.jsonl', missing: false,
+    });
+    expect(conversationAboveOf(missed.events[2]!)).toBe('b');
+  });
+
+  it('a rotated on an empty list draws no row: there is nothing above it (review round 2 of wave 375, F3)', () => {
+    expect(applySessionMsg(emptySnap(), { type: 'rotated', uuid: 'u2' }).events).toEqual([]);
+    // Nor right after a same-conversation rotated took that conversation's rows: the list is empty again.
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u1' });
+    expect(s.events).toEqual([]);
+    expect(applySessionMsg(s, { type: 'rotated', uuid: 'u2' }).events).toEqual([]);
   });
 
   // Final review, Minor 6 — measured through this very reducer: a `rotated`
@@ -232,7 +279,34 @@ describe('applySessionMsg', () => {
     expect(absent.missingFile).toBe('/t/gone.jsonl');
   });
 
-  it('the backlog that follows a rotation keeps the divider on top', () => {
+  it('a rotated that names the conversation on screen is no renewal: no row, its own rows go, the backlog redraws it (D-9663)', () => {
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start'), user('z2', 'more')], offset: 40, file: '/t/u2.jsonl', missing: false,
+    });
+    const tagged = (events: readonly ChatEvent[]): string[] => ids(events).map((id) => (id.startsWith('local-rotated-') ? 'ROT' : id));
+    // u2's file shrank in place (an older server still says `rotated`): the kept conversation stays, u2's rows go.
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    expect(tagged(s.events)).toEqual(['a', 'ROT']);
+    expect(s.offset).toBe(0);
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start')], offset: 20, file: '/t/u2.jsonl', missing: false,
+    });
+    expect(tagged(s.events)).toEqual(['a', 'ROT', 'z']);
+    // With no rotation held, the list empties and the backlog draws it again: no row claims a fresh conversation.
+    let plain = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi'), user('b', 'there')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    plain = applySessionMsg(plain, { type: 'rotated', uuid: 'u1' });
+    expect(plain.events).toEqual([]);
+    plain = applySessionMsg(plain, { type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 30, file: '/t/u1.jsonl', missing: false });
+    expect(ids(plain.events)).toEqual(['a']);
+  });
+
+  it('the backlog that follows a rotation keeps the earlier events and the boundary row, and adds the new ones after it', () => {
     let s = applySessionMsg(emptySnap(), {
       type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
     });
@@ -241,9 +315,35 @@ describe('applySessionMsg', () => {
       type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start')], offset: 40, file: '/t/u2.jsonl', missing: false,
     });
 
-    expect(s.events).toHaveLength(2);
-    expect(s.events[0]?.kind).toBe('system');
-    expect(s.events[1]).toEqual(user('z', 'fresh start'));
+    expect(s.events).toHaveLength(3);
+    expect(s.events[0]).toEqual(user('a', 'hi'));
+    expect(s.events[1]?.kind).toBe('system');
+    expect(ids(s.events)[1]?.startsWith('local-rotated-')).toBe(true);
+    expect(s.events[2]).toEqual(user('z', 'fresh start'));
+  });
+
+  it('a backlog that repeats an event the kept rows hold draws it once; the LAST rotation row ends the kept prefix', () => {
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start')], offset: 40, file: '/t/u2.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u3' });
+    // The backlog repeats 'a' (held above the first rotation row) and the first conversation's 'z'.
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u3', events: [user('a', 'hi'), user('y', 'third')], offset: 10, file: '/t/u3.jsonl', missing: false,
+    });
+    expect(ids(s.events).map((id) => (id.startsWith('local-rotated-') ? 'ROT' : id))).toEqual(['a', 'ROT', 'z', 'ROT', 'y']);
+    // An empty backlog keeps the prefix up to and including the last rotation row, and nothing after it.
+    const plain = applySessionMsg(s, { type: 'backlog', uuid: 'u3', events: [], offset: 0, file: '/t/u3.jsonl', missing: false });
+    expect(ids(plain.events)).toEqual(ids(s.events).slice(0, 4));
+    // Without a rotation row the backlog replaces the list, as it always did.
+    const fresh = applySessionMsg(applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    }), { type: 'backlog', uuid: 'u1', events: [user('b', 'x')], offset: 91, file: '/t/u1.jsonl', missing: false });
+    expect(fresh.events).toEqual([user('b', 'x')]);
   });
 
   it('dialog sets and dialog_cleared clears', () => {
@@ -1130,9 +1230,9 @@ describe('the echo that clears a pending', () => {
     });
 
     it(`a ${via}() never LOWERS the bar: pressed between a rotation and its backlog, it keeps the one it had`, async () => {
-      // Right after `rotated` nothing from a transcript is on screen, so
-      // "the newest event now" is no bar at all. Taking it would drop the
-      // first send's bar and let replayed history clear the message.
+      // A `rotated` keeps the rows drawn (wave 375), so "the newest event now"
+      // is the kept rows' newest, never the boundary row's phone time. Taking
+      // a lower bar than the first send's would let replayed history clear the message.
       const store = failingOnce(`r-${via}-3`, failures[via]());
       store.getState().apply(backlog('/t/a.jsonl', [userAt('old-1', 'yes', T0), assistantAt('old-2', 'done', T1)]));
       await store.getState().send('yes');

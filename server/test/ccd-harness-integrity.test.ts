@@ -99,6 +99,8 @@ const TEST_LOCAL_HELPERS: Readonly<Record<string, readonly string[]>> = {
   // This suite's own CONTROL plants these three in strings.
   'ccd-harness-integrity.test.ts': ['_method', '_nope', '_tmpl'],
   'ccd-split-pin.test.ts': ['_load'],
+  // A planted fixer for the suite's planted git_email check: `cmd_doctor --fix` finds a fixer by its name, `_fix_<check>`.
+  'doctor-setup-next.test.ts': ['_fix_git_email'],
   'ccd-collect-race-forge.test.ts': ['_race_swap'],
   // A wrapper the suite defines so `_ws_reclaim_contained` runs the fork and prints its globals.
   'ccd-collect-device-gone.test.ts': ['_t'],

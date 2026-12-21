@@ -4,7 +4,7 @@
 // writes: it must arrive byte for byte, and with no execute bit for anyone,
 // whatever its name says it is.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeB64 } from '../src/fileops.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -20,5 +20,32 @@ describe('writeB64, the clip store on the fleet box', () => {
       expect(statSync(file).mode & 0o111, name).toBe(0);
       expect(Buffer.compare(readFileSync(file), bytes), name).toBe(0);
     }
+  });
+
+  // attach-hardening (desktop polish wave 246): private to the user the agent and the sessions run as.
+  it('writes the clip 0600 in a session folder 0700, whatever the umask leaves', async () => {
+    const dir = path.join(mkTmp('ccrc-clipmode-'), '.cc-clips', 'lane-a-project-a');
+    const file = path.join(dir, 'clip-20261215-010203-a1b2c3d4-notes.md');
+    const old = process.umask(0o002);
+    try {
+      expect(await writeB64(file, Buffer.from('notes\n').toString('base64'))).toEqual({ ok: true });
+    } finally {
+      process.umask(old);
+    }
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  it('narrows a session folder an older build left open, and a file it overwrites', async () => {
+    const dir = path.join(mkTmp('ccrc-clipmode-'), '.cc-clips', 'lane-a-project-a');
+    const file = path.join(dir, 'clip-20261215-010203-a1b2c3d4-notes.md');
+    mkdirSync(dir, { recursive: true });
+    chmodSync(dir, 0o755);
+    writeFileSync(file, 'old');
+    chmodSync(file, 0o644);
+    expect(await writeB64(file, Buffer.from('new').toString('base64'))).toEqual({ ok: true });
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, 'utf8')).toBe('new');
   });
 });

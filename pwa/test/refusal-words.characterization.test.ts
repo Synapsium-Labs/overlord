@@ -101,9 +101,9 @@ describe('the PWA refusal copy, pinned (ARCH-13b)', () => {
         ],
         [
           "box-unreadable",
-          "The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.",
-          "The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.",
-          "The box is too full to read — clear it in the terminal (Ctrl-C once).",
+          "The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.",
+          "The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.",
+          "The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.",
           "box-unreadable",
           "box-unreadable",
           "box-unreadable",
@@ -731,6 +731,7 @@ describe('the PWA refusal copy, pinned (ARCH-13b)', () => {
         "ARCHIVE_REFUSAL_TEXT": {
           "claims-not-moved": "Its runs could not be moved. Nothing was stopped or archived.",
           "coordinator-has-open-runs": "It coordinates open runs.",
+          "coordinator-of-programme": "It coordinates a programme that has not ended.",
           "manifest-unbuildable": "It cannot be described truthfully for the archive record. Nothing was touched.",
           "programme-partly-ended": "The programme was only partly ended. Nothing was stopped or archived.",
           "run-open": "A run still claims this workspace.",

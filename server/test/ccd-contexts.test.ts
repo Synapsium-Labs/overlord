@@ -182,7 +182,10 @@ describe('ccd cross-context references: the ratchet (D-6054)', () => {
     // call. A K row is a kernel or platform helper every context uses; add one here only with that reason in the PR.
     expect(ccdContextRows().map((r) => r.text.split('\t')).filter(([, c]) => c === 'K').map(([n]) => n)).toEqual([
       '_plat_mv_notdir', '_plat_ln_swap', '_plat_ctime', '_plat_mtime', '_plat_size', '_plat_btime', '_plat_devino',
-      '_plat_bytes', '_plat_epoch_ms', '_plat_workdirid_pane', '_plat_cp_replace', '_plat_mktemp', '_plat_mktemp_d', '_plat_mode',
+      '_plat_bytes', '_plat_epoch_ms', '_plat_workdirid_pane', '_plat_cp_replace', '_plat_mktemp', '_plat_mktemp_d',
+      // The session temp root's decider and its tmpfs probe (D-9667): the spawn, the residue root, `ws-audit --session-tmp`
+      // and the doctor's disk check all ask the one answer, so it is a platform helper of no one context.
+      '_plat_tmp_is_ram', '_plat_session_tmpdir', '_plat_mode',
       '_plat_date_to_epoch', '_plat_sha256', '_plat_sha256_check', '_plat_uuid', '_plat_ppid', '_plat_cgroup',
       // `_ccd_proved_name` and `_ccd_names` (rebrand phase 3 C1.1): the command names a remedy prints, asked by every
       // context's remedy beside its `die`, so they are kernel helpers as `die` is.

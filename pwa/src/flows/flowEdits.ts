@@ -154,6 +154,41 @@ export function moveBlock(doc: FlowDoc, id: string, at: { x: number; y: number }
   return { ...doc, blocks: doc.blocks.map((b) => (b === block ? { ...b, at: to } : b)) };
 }
 
+/** The hidden template ids a hide or unhide answer carries, or null when the answer has none to read: no answer, no field, a
+ *  field that is not an array, or an array holding anything but strings. The wire is cast, never checked, at the api. */
+export function hiddenTemplatesOf(answer: unknown): string[] | null {
+  if (typeof answer !== 'object' || answer === null) return null;
+  const ids = (answer as { hiddenTemplates?: unknown }).hiddenTemplates;
+  return Array.isArray(ids) && ids.every((x) => typeof x === 'string') ? (ids as string[]) : null;
+}
+
+/** Adds a plugin requirement (Kit wave 19): names trimmed, the version only when one was typed. A blank package or source, and an
+ *  entry the list already holds (same package and source), change nothing and answer `doc` itself, so no edit is made. Whether
+ *  the names are the kit's own grammar is rule 8's, which the screen shows with the other problems. */
+export function addRequirement(doc: FlowDoc, r: { package: string; source: string; version?: string }): FlowDoc {
+  const pkg = r.package.trim();
+  const source = r.source.trim();
+  const version = (r.version ?? '').trim();
+  if (pkg === '' || source === '') return doc;
+  const held = doc.requires ?? [];
+  if (held.some((x) => x.package === pkg && x.source === source)) return doc;
+  return { ...doc, requires: [...held, { package: pkg, source, ...(version !== '' ? { version } : {}) }] };
+}
+
+/** Removes the requirement at `index`; the last one takes the field with it, so a flow with none is as it was. A place the list
+ *  does not hold answers `doc` itself. */
+export function removeRequirement(doc: FlowDoc, index: number): FlowDoc {
+  const held = doc.requires ?? [];
+  if (!Number.isInteger(index) || index < 0 || index >= held.length) return doc;
+  const { requires: _gone, ...rest } = doc;
+  const left = held.filter((_, i) => i !== index);
+  return left.length === 0 ? rest : { ...rest, requires: left };
+}
+
+/** The hidden template ids no listed template carries (review 6117 F7): a package template whose package left the store. */
+export const staleHiddenIds = (hidden: readonly string[], templates: readonly { readonly id: string }[]): string[] =>
+  hidden.filter((id) => !templates.some((t) => t.id === id));
+
 /** Where a key press takes one coordinate: `cells` grid cells in `dir` (-1, 0 or 1), counted from the nearest grid line on
  *  the near side, so a step off the grid (an imported file) lands on the next line in that direction, never part of a cell
  *  away. `dir` 0 leaves the coordinate as it is. */

@@ -484,6 +484,13 @@ describe('plan verbs judge a ticket by its own project', () => {
     expect(plan.planOf('prog-a').epics[0]!.tickets[0]!.title).toBe('clean');
   });
 
+  it('a text naming the project\'s own tracker id is refused with the class and the ids in the detail (D-9886 characterization)', async () => {
+    modes();
+    const res = await put(withTicket({ project: 'project-b', title: 'tracker id: KEY-1' }));
+    expect([res.statusCode, errorOf(res)]).toEqual([409, 'linear-text-public']);
+    expect((res.json() as { detail?: string }).detail).toBe('tracker id: KEY-1');
+  });
+
   it('ticket-move to a public project re-judges the stored title and body', async () => {
     modes();
     expect((await put(withTicket({ title: T }))).statusCode).toBe(200);
@@ -643,7 +650,7 @@ describe('plan show carries the work map', () => {
     await put(PLAN);
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
-    plan.markTicketDone(ticketId('t2'), { runId }, 900);
+    plan.markTicketDone(ticketId('t2'), { runId }, 'coord-a', 900);
     const w = mapOf(await read());
     expect(w.items.map((i) => [i.key, i.status, i.reason])).toEqual([['t1', 'done', null], ['t2', 'done-unverified', `run ${runId} did ticket t1`]]);
   });
@@ -652,7 +659,7 @@ describe('plan show carries the work map', () => {
     await put(PLAN);
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'x' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'x' } as const])));
     const res = await read();
     failed.mockRestore();
     expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);
@@ -675,7 +682,7 @@ describe('plan show carries the work map', () => {
     const merged: LandingOutcome = { word: 'merged', head: HEAD, base: 'd'.repeat(40), mergedAt: '2026-11-11T10:00:00Z', mergeCommit: 'e'.repeat(40), train: null };
     expect(coord.advanceLanding({ kind: 'land', project: 'project-a', pr: 12, by: 'reader', at: 5000, outcome: merged, expect: null }).ok).toBe(true);
     step(r.id, 'closing', 'done');
-    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 900);
+    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 'coord-a', 900);
     const w = mapOf(await read());
     expect([w.items.map((i) => [i.key, i.status]), w.counts.done, w.epics[0]!.total]).toEqual([[['t1', 'not-started'], ['t2', 'done']], 1, 2]);
   });
@@ -708,7 +715,7 @@ describe('plan show carries the work map', () => {
     await put(PLAN);
     const foreign = openRunOf('prog-b', {});
     step(foreign, 'dispatched', 'closing', 'done');
-    plan.markTicketDone(ticketId('t1'), { runId: foreign }, 900);
+    plan.markTicketDone(ticketId('t1'), { runId: foreign }, 'coord-a', 900);
     const t1 = mapOf(await read()).items[0]!;
     expect([t1.key, t1.status, t1.reason]).toEqual(['t1', 'done-unverified', `run ${foreign} is not a work run of this programme`]);
   });
@@ -720,7 +727,7 @@ describe('plan show carries the work map', () => {
     step(work, 'dispatched', 'closing', 'done');
     const review = openRunOf('prog-a', { kind: 'review', reviews: work });
     coord.db.prepare("UPDATE runs SET state = 'done' WHERE id = ?").run(review);
-    plan.markTicketDone(ticketId('t1'), { runId: review }, 900);
+    plan.markTicketDone(ticketId('t1'), { runId: review }, 'coord-a', 900);
     const t1 = mapOf(await read()).items[0]!;
     expect([t1.key, t1.status, t1.reason]).toEqual(['t1', 'done-unverified', `run ${review} is not a work run of this programme`]);
   });
@@ -730,7 +737,7 @@ describe('plan show carries the work map', () => {
     const e1 = plan.planOf('prog-a').epics[0]!;
     const run = openRunOf('prog-a', { ticket: { kind: 'new', epicId: e1.id, project: 'project-a', title: 'w' } });
     step(run, 'dispatched', 'closing', 'done');
-    plan.markTicketDone(ticketId('t2'), { runId: run }, 900);
+    plan.markTicketDone(ticketId('t2'), { runId: run }, 'coord-a', 900);
     const w = mapOf(await read());
     const t2 = w.items.find((i) => i.key === 't2')!;
     expect([t2.status, t2.doneAt, w.phases.map((p) => [p.key, p.finish])]).toEqual(['done', 900, [['p1', { at: 900 }]]]);
@@ -751,7 +758,7 @@ describe('plan show carries the work map', () => {
     const merged: LandingOutcome = { word: 'merged', head: HEAD, base: 'd'.repeat(40), mergedAt: '2026-11-11T10:00:00Z', mergeCommit: 'e'.repeat(40), train: null };
     expect(coord.advanceLanding({ kind: 'land', project: 'project-b', pr: 12, by: 'reader', at: 5000, outcome: merged, expect: null }).ok).toBe(true);
     step(r, 'closing', 'done');
-    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 900);
+    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 'coord-a', 900);
     const w = mapOf(await read());
     // the carrier's auto ticket folds into t2, so the map lists the two declared tickets and no third
     expect([w.items.map((i) => [i.key, i.status]), w.epics[0]!.total]).toEqual([[['t1', 'not-started'], ['t2', 'done']], 2]);
@@ -759,7 +766,7 @@ describe('plan show carries the work map', () => {
 
   it('stored evidence that reads as neither kind is done-unverified with its reason, and the map is served (review 2815 M5)', async () => {
     await put(PLAN);
-    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 900);
+    plan.markTicketDone(ticketId('t2'), { pr: 12 }, 'coord-a', 900);
     coord.db.prepare("UPDATE plan_tickets SET doneEvidence = '{\"x\":1}' WHERE key = 't2'").run();
     const res = await read();
     expect(res.statusCode).toBe(200);
@@ -810,7 +817,7 @@ describe('plan show carries the work map', () => {
     const runId = holdT1();
     step(runId, 'dispatched', 'closing', 'done');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const failed = vi.spyOn(coord, 'run').mockReturnValue({ ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as never);
+    const failed = vi.spyOn(coord, 'runsById').mockImplementation((ids) => new Map(ids.map((id) => [id, { ok: false, kind: 'run-unreadable', detail: 'detail-evidence-run' } as const])));
     try {
       const res = await read();
       expect([res.statusCode, view(res).epics.length, workOf(res)]).toEqual([200, 2, { unreadable: 'run-unreadable' }]);

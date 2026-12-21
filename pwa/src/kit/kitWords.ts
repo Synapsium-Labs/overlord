@@ -14,10 +14,11 @@ import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles';
 import { GATEWAY_SERVICE_PACKAGES, isGatewayServicePackage } from '../../../shared/gateway';
 import { KIT_GATEWAY_OAUTH_LANE } from '../../../shared/lane-arm';
 import {
-  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
+  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, SEED_LEFT_OUT_REASONS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
   type KitLaunchView, type KitLaunchWord, type KitPackage, type KitPackageParts, type KitPinCheck, type KitPinView, type KitRefusal, type KitSeedAnswer, type KitSource, type KitSourceKind,
   type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService,
 } from '../../../shared/kit';
+import { flowNeedWords } from '../flows/flowWords';
 import { resetClock } from '../lib/clock';
 import type { KitDoorRefusal, KitOauthRefusal } from '../../../shared/refusal';
 import { ApiError } from '../lib/apiError';
@@ -40,7 +41,7 @@ export const KIT_WORDS = {
   driftPurpose: 'Each live session against the kit it would be given today.',
   noSessions: 'No live sessions to compare.',
   layersTitle: 'Layers',
-  layersPurpose: 'The packages a role adds, and the packages a project adds. A session gets both, together.',
+  layersPurpose: "The packages a role adds, and the packages a project adds. A session gets both, together. A session of a programme's run also gets its pinned flow's packages.",
   packagesTitle: 'Packages and sources',
   packagesPurpose: 'What the store holds, and which sources may put packages into a launch.',
   seedTitle: 'Seed',
@@ -66,8 +67,8 @@ export const KIT_WORDS = {
   noPackages: 'The store holds no packages.',
   noSources: 'No sources are registered.',
   noParts: 'No parts.',
-  partsUnmeasured: 'Parts not measured.',
-  hookMayBeHidden: 'Its parts could not be measured, so it may carry a hook.',
+  partsUnmeasured: 'Parts not listed: some could not be read, or it carries code that runs on its own.',
+  hookMayBeHidden: 'Some of its parts could not be read, or it carries code that runs on its own (a script, a language server or a monitor), so it may run code, a hook included.',
   trusted: 'Trusted',
   notTrusted: 'Not trusted',
   trust: 'Trust',
@@ -101,6 +102,7 @@ export const KIT_REFUSAL_WORDS: Readonly<Record<KitRefusal, string>> = {
   'overlord-hook': "The Overlord's kit may not include a package that carries, or may carry, a hook.",
   'role-unmeasured': "The kit could not be worked out because the session's role is not measured.",
   'store-unreadable': 'The kit store could not be read, so no kit was worked out.',
+  'flow-unreadable': "The flow this session's programme pins could not be read, so no kit was composed.",
 };
 
 /** Every reason a drift row can be unmeasured, derived from the two lists: a refusal added to `KIT_REFUSALS` joins it. */
@@ -138,6 +140,9 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'seed-first': 'Role layers come from the seed. Apply the seed first, then change a role layer.',
   'role-layers-exist': 'Role layers are already stored, so the seed does not run over them. This console cannot remove a stored layer.',
   'no-homes-read': 'No account home could be read, so there is nothing to seed from.',
+  'store-unmeasured': "The fleet box did not report its package store, so the seed cannot tell staged packages from unstaged ones. Update the fleet box.",
+  'version-not-concrete': "A package in this layer is recorded at a version that is not concrete, so no staged copy can match it. Remove it from this layer, then save.",
+  'kit-store': "A package you added is not in the fleet box's package store, and a live launch row would compose it. Stage it with an update on the fleet box, then try again.",
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',
   'census-unreadable': 'The fleet box could not read the account homes.',
@@ -170,10 +175,25 @@ export function doorWordText(word: string | null): string {
   return word !== null && Object.hasOwn(words, word) ? words[word]! : KIT_WORDS.refusedGeneric;
 }
 
-/** A write's refusal in words: the sentence of the word its `ApiError` carries, or the generic one for a body with none and a
- *  failure that is no refusal. */
+/** The packages a `version-not-concrete` refusal names, drawn beside its sentence: the body's `packages` strings, at most
+ *  `NAMED_PACKAGES_SHOWN` of them, the rest counted. Empty for any other word or a body with none. */
+const NAMED_PACKAGES_SHOWN = 5;
+function namedPackagesLine(word: string | null, body: unknown): string {
+  if (word !== 'version-not-concrete' || !isRecord(body)) return '';
+  const raw = body['packages'];
+  const names = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string' && n !== '') : [];
+  if (names.length === 0) return '';
+  const shown = names.slice(0, NAMED_PACKAGES_SHOWN).join(', ');
+  const more = names.length > NAMED_PACKAGES_SHOWN ? `, and ${names.length - NAMED_PACKAGES_SHOWN} more` : '';
+  return ` ${names.length === 1 ? 'Package' : 'Packages'}: ${shown}${more}.`;
+}
+
+/** A write's refusal in words: the sentence of the word its `ApiError` carries (a `version-not-concrete` one with the packages it
+ *  names), or the generic one for a body with none and a failure that is no refusal. */
 export function kitRefusalText(err: unknown): string {
-  return doorWordText(err instanceof ApiError ? bodyWordOf(err.body) : null);
+  const body = err instanceof ApiError ? err.body : null;
+  const word = bodyWordOf(body);
+  return `${doorWordText(word)}${namedPackagesLine(word, body)}`;
 }
 
 // ─── Drift ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -286,6 +306,22 @@ export function pinLineOf(pin: KitPinView | undefined): { text: string; tone: 'q
   return { text: `${head} · ${n} ${n === 1 ? 'package' : 'packages'} · ${pin.pin.digest.slice(0, 12)}`, tone: 'quiet' };
 }
 
+/** One line a flow adds to the Kit page and how it is drawn, decided here and only mapped to a class by the screen: what a flow adds is
+ *  a `note`; a need it cannot have met and a flow that could not be read are each a `warning`. */
+export interface FlowLine { readonly text: string; readonly tone: 'note' | 'warning' }
+
+/** The lines a drift row draws for the flows pinned by the programmes of the session's own open worker runs (Kit wave 19): none for
+ *  no reading (an older server) and for no flow; else, per layer, what the flow adds (a note) and one sentence per need (the Flows
+ *  screen's own, `flowNeedWords`; a warning); or why the flow could not be read (a warning). */
+export function driftFlowLinesOf(flow: DriftFlowView | undefined): FlowLine[] {
+  if (flow === undefined || flow.state === 'none') return [];
+  if (flow.state === 'unreadable') return [{ text: `The flow could not be read: ${flow.detail}`, tone: 'warning' }];
+  return flow.layers.flatMap((l): FlowLine[] => [
+    { text: `Flow: ${l.title} v${l.version} ${l.packages.length === 0 ? 'adds no package' : `adds ${l.packages.join(', ')}`}.`, tone: 'note' },
+    ...l.needs.map((n): FlowLine => ({ text: flowNeedWords(n, 'kit'), tone: 'warning' })),
+  ]);
+}
+
 const STATE_RANK: Readonly<Record<DriftRow['state'], number>> = { differs: 0, unmeasured: 1, same: 2 };
 
 /** The rows in the order they are read: what differs first, then what could not be measured, then the rest; each by project, role,
@@ -308,6 +344,32 @@ export function layerRowsOf(layers: readonly KitLayer[]): LayerRow[] {
     .map((l): LayerRow => ({ scope: 'project', key: l.key, packages: l.packages }));
   return [...roles, ...projects];
 }
+
+/** The note a flow row carries: its packages come from the pinned flow, so this place never edits them. */
+export const flowLayerNote = 'Set by the flow; edit it in Flows.';
+
+/** One flow row of the Layers list (Kit wave 19): read only, keyed `flow:<id>@<version>`, never a `LayerRow` (it has no scope this
+ *  console can write). `needs` are the Flows screen's own sentences, from `flowNeedWords`. */
+export interface FlowLayerRowView {
+  readonly scope: 'flow';
+  readonly key: string;
+  readonly title: string;
+  readonly programmes: readonly string[];
+  readonly packages: readonly string[];
+  readonly needs: readonly FlowLine[];
+  readonly note: string;
+}
+
+/** One row per pinned flow version, by title, then version, then flow id. */
+export function flowLayerRowsOf(rows: readonly KitFlowLayerRow[]): FlowLayerRowView[] {
+  return [...rows].sort((a, b) => compare(a.title, b.title) || a.version - b.version || a.flowId - b.flowId).map((r): FlowLayerRowView => ({
+    scope: 'flow', key: `flow:${r.flowId}@${r.version}`, title: `${r.title} v${r.version}`, programmes: r.programmes, packages: r.packages,
+    needs: r.needs.map((n): FlowLine => ({ text: flowNeedWords(n, 'kit'), tone: 'warning' })), note: flowLayerNote,
+  }));
+}
+
+/** The one line for flow layers the server could not read. */
+export const flowLayersUnreadableLine = (detail: string): string => `The flow layers could not be read: ${detail}`;
 
 /** A package's source as the store's sources list it: a package whose key names no marketplace (its source is `''`) can never be
  *  trusted from this screen; one whose source is not listed or not trusted is not trusted yet. */
@@ -405,9 +467,14 @@ export function hookWarningOf(p: KitPackage): string | null {
 
 // ─── Seed ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = { 'untrusted-source': 'its source is not trusted yet' };
+const LEFT_OUT_REASON: Readonly<Record<SeedPlan['leftOut'][number]['reason'], string>> = {
+  'untrusted-source': 'its source is not trusted yet',
+  'version-not-concrete': 'its version is not a concrete version',
+  'not-staged': "it is not in the fleet box's package store yet: run overlord update on the fleet box",
+};
 
-/** One line per package the majority rule would have layered but whose source is untrusted. */
+/** One line per package the majority rule would have layered but did not: its source is untrusted, its version is not
+ *  concrete, or the fleet box's package store does not hold it yet. */
 export function seedLeftOutLines(leftOut: SeedPlan['leftOut'], packages: SeedPlan['packages']): string[] {
   // The preview's own word: a package whose `source` is empty names no marketplace (the seed decided that; this console does not parse a key).
   const namesNone = (name: string): boolean => packages.find((p) => p.name === name)?.source === '';
@@ -575,6 +642,14 @@ function listOf<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
   return out;
 }
 
+/** The store answer's flow layers (Kit wave 19): the rows, read by the shared drift-flow reviver (the one reader of a flow layer row off
+ *  the wire), or the unreadable reason. Null for absent (an older server) and for a value this console cannot read: no reading, never an empty one. */
+function flowLayersOf(v: unknown): KitStoreAnswer['flowLayers'] | null {
+  if (isRecord(v) && isStr(v['unreadable'])) return { unreadable: v['unreadable'] };
+  const view = Array.isArray(v) ? reviveDriftFlowView({ state: 'pinned', layers: v }) : null;
+  return view !== null && view.state === 'pinned' ? view.layers : null;
+}
+
 /** `GET /api/kit`, or null for an answer this console cannot read. */
 export function kitAnswerOf(body: unknown): KitStoreAnswer | null {
   if (!isRecord(body) || body['ok'] !== true || typeof body['seeded'] !== 'boolean') return null;
@@ -586,9 +661,10 @@ export function kitAnswerOf(body: unknown): KitStoreAnswer | null {
   const gateway = body['gateway'] === undefined ? null : gatewayOf(body['gateway']);
   // Kit W5 (final review I1): the OAuth services' record, read by the same reader, apart from Linear's.
   const gatewayOAuth = body['gatewayOAuth'] === undefined ? null : gatewayOf(body['gatewayOAuth']);
+  const flowLayers = flowLayersOf(body['flowLayers']);
   return {
     ok: true, seeded: body['seeded'], seededAt, packages, sources, layers,
-    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }),
+    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }), ...(flowLayers === null ? {} : { flowLayers }),
   };
 }
 
@@ -613,9 +689,12 @@ function driftRowOf(v: unknown): DriftRow | null {
   const launch = v['launch'] === undefined ? null : reviveKitLaunchView(v['launch']);
   // Review 4421 F4: the ccrc package's state; absent (an older server) or a word this console does not list is `unmeasured`.
   const ccrcPackage: DriftCcrcPackage = isOneOf(CCRC_PACKAGE_STATES, v['ccrcPackage']) ? v['ccrcPackage'] : 'unmeasured';
+  // Kit wave 19: what the pinned flows add, through the shared reviver; absent (an older server) or a shape it cannot read shows no flow line.
+  const flow = v['flow'] === undefined ? null : reviveDriftFlowView(v['flow']);
   return {
     ...(pin === null ? {} : { pin }),
     ...(launch === null ? {} : { launch }),
+    ...(flow === null ? {} : { flow }),
     ccrcPackage,
     sessionId: v['sessionId'], account: v['account'], project: v['project'], role: v['role'], state: v['state'],
     // A reason this console does not list (a newer server's) is read as none, and `unmeasuredWords(null)` says the generic sentence.
@@ -646,7 +725,9 @@ function planOf(v: unknown): SeedPlan | null {
   const packages = listOf(v['packages'], packageOf);
   const sources = listOf(v['sources'], sourceOf);
   const roleLayers = listOf(v['roleLayers'], layerOf);
-  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null => (isRecord(x) && isStr(x['name']) && x['reason'] === 'untrusted-source' ? { name: x['name'], reason: 'untrusted-source' } : null));
+  // An older server sends `untrusted-source` only; a reason this console has no words for reads the whole preview as unreadable.
+  const leftOut = listOf(v['leftOut'], (x): SeedPlan['leftOut'][number] | null =>
+    (isRecord(x) && isStr(x['name']) && isOneOf(SEED_LEFT_OUT_REASONS, x['reason']) ? { name: x['name'], reason: x['reason'] } : null));
   if (packages === null || sources === null || roleLayers === null || leftOut === null) return null;
   return { homesRead: v['homesRead'], homesUnread: v['homesUnread'], packages, sources, roleLayers, majority: v['majority'], leftOut };
 }

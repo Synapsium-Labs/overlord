@@ -49,7 +49,9 @@
 // unattended runner no longer passes it (a closed week is reopened as a fresh attempt directory of its own), so it is the
 // door for a hand run. Both write sites of the pin record the pilot key the act measured (stage B, B0 and its fix round 1:
 // the build's --version line, the gate's code shas, the quiz's pilot files' shas and the skill's sha), which the runner reads
-// as the key of each attempt's first pilot.
+// as the key of an attempt's pilot it counted with no key. Wave 401: the runner counts each pilot before it spawns `arms`
+// and passes what it counted, `--pilot-release` and, for a pilot counted against a key, `--pilot-key-sha256`; while no pin
+// stands, a fresh reading that differs from either refuses `release-moved` and pins nothing (countedPilotMovedOf).
 //
 // `arms --start-mode fallback` (run 4809): a week whose setup's mode is restricted runs its step 0b under fallback from its
 // first round, while no restricted result stands on its --out (step0bStartOf). Claude Code's `--restricted` ignores project
@@ -114,7 +116,7 @@ import { DriverRefusal, LIMITS_DEFAULTS, OUT_JSON_CAP, QUIZ_META_FILE, SETTINGS_
   step0bRunOf, step0bStdinOf, step0bVerdictOf, step0bProbesOf, subagentToolsOf, subcommandHome, turnBoundCheckOf,
   TREE_ROOT, warnFailedRuns, wrapperSha, writeArmManifest, writeFrozenList, writePlain } from './history-replay.mjs';
 import { SKILL_WORDS, fallbackProbeDueOf, fallbackRoundDueOf, fallbackSkillOf, fallbackUnmeasuredOf, knownIdsOf, persistenceProofOf, pilotKeyOf, pilotKeyValid, pilotShasOf, pluginsCheckWithMapOf, pluginsOffOf,
-  pluginsOffSettingsOf, repilotPairOf, sameKey, skillSourceOf, stageSkillInto } from './history-quiz-pilot.mjs';
+  pilotKeySha256Of, pluginsOffSettingsOf, repilotPairOf, sameKey, skillSourceOf, stageSkillInto } from './history-quiz-pilot.mjs';
 
 const PREFIX = 'ccrc history-quiz-single';
 
@@ -193,7 +195,7 @@ export const FLAG_SPECS = Object.freeze({
   out: 'string', account: 'string', budget: 'int', 'settings-mode': 'string', 'writer-model': 'string', 'judge-model': 'string',
   'arm-model': 'string', target: 'int', setup: 'string', 'setup-sha256': 'string', sourced: 'string', 'sourced-sha256': 'string',
   frozen: 'string', 'frozen-sha256': 'string', 'arms-summary': 'string', 'arms-summary-sha256': 'string', judged: 'string', 'judged-sha256': 'string',
-  repilot: 'bool', 'start-mode': 'string',
+  repilot: 'bool', 'start-mode': 'string', 'pilot-release': 'string', 'pilot-key-sha256': 'string',
 });
 /** Run 4809: the one value `arms --start-mode` takes. With it, and while no restricted step 0b result stands on --out, a week
  *  whose setup's mode is restricted runs its step 0b under fallback from its first round (step0bStartOf). The unattended runner
@@ -207,7 +209,7 @@ const FORM_FLAGS = Object.freeze({
   source: { required: ['out', ...SETUP_IN], optional: [] },
   freeze: { required: ['out', ...SETUP_IN, 'sourced', 'sourced-sha256'], optional: [] },
   marker: { required: FROZEN_IN, optional: [] },
-  arms: { required: ['out', ...SETUP_IN, ...FROZEN_IN], optional: ['repilot', 'account', 'start-mode'] },
+  arms: { required: ['out', ...SETUP_IN, ...FROZEN_IN], optional: ['repilot', 'account', 'start-mode', 'pilot-release', 'pilot-key-sha256'] },
   judge: { required: ['out', ...SETUP_IN, ...FROZEN_IN, 'arms-summary', 'arms-summary-sha256'], optional: ['account'] },
   report: { required: ['out', ...SETUP_IN, ...FROZEN_IN, 'arms-summary', 'arms-summary-sha256', 'judged', 'judged-sha256'], optional: [] },
 });
@@ -632,12 +634,32 @@ function pinArmsRelease(out, setupSha256, release, key) {
   if (p.ccrc_release !== release) throw new QuizSingleRefusal('release-moved', `this week's arms ran on ${p.ccrc_release}, this node now runs ${release}: run the week again on a fresh --out`);
 }
 
+/** Wave 401 (task 3): how the act's own reading differs from what the unattended runner counted its pilot on, or null when it
+ *  does not. `--pilot-release` and `--pilot-key-sha256` name the release and the key (pilotKeySha256Of) the runner counted and
+ *  saved before it spawned this act; each one given must equal what this act measured (`release`, the fresh release stamp, and
+ *  `key`, pilotKeyOf's answer, null when unmeasured), or the act refuses `release-moved` before its first pin, so the pin, and
+ *  every pilot after it, run on what was counted and never on a second reading taken seconds later. armsCommand asks it only
+ *  while no pin stands: once one does, the pin's own rules govern (pinArmsRelease, repilotPrepare). Neither flag given asks
+ *  nothing (a hand run). Pure.  @param {Record<string, unknown>} flags  @param {string} release  @param {unknown} key
+ *  @returns {string | null} */
+export function countedPilotMovedOf(flags, release, key) {
+  const want = flags['pilot-release'];
+  if (want !== undefined && want !== release) return `this act's pilot was counted on ${String(want)}, this node now runs ${release}: nothing was pinned`;
+  const wantKey = flags['pilot-key-sha256'];
+  const now = pilotKeySha256Of(key);
+  if (wantKey !== undefined && wantKey !== now) {
+    return `this act's pilot was counted on key ${String(wantKey).slice(0, 12)}, this act measured ${now === null ? 'no key' : `key ${now.slice(0, 12)}`}: nothing was pinned`;
+  }
+  return null;
+}
+
 /** The release pin's bytes, the one composer of them (fix round 1, F3). The pin has two write sites, for two acts:
  *  pinArmsRelease writes it at the week's first `arms` and verifies it at every later one, and repilotPrepare replaces it on
  *  purpose after a failed pilot, for the round it starts. `round` is the step 0b round the pin was written for (0 at the
  *  first start); a pin written before it existed reads as round 0. `key` is the pilot key the pin was written on (stage B,
  *  B0 and fix round 1: the build, the gate's code shas, the pilot files' shas and the skill's sha this act measured,
- *  pilotKeyOf), which the runner reads as the key of the week's first pilot; a pin written before it existed has none. Pure.
+ *  pilotKeyOf), which the runner reads, when the week closes, as the key of any pilot it counted with no key (the week's first,
+ *  or a fresh attempt reopened with no key compared: its filledPilotsOf); a pin written before it existed has none. Pure.
  *  @param {string} setupSha256  @param {string} release  @param {number} round  @param {object} key  @returns {string} */
 export function releasePinText(setupSha256, release, round, key) {
   if (!Number.isSafeInteger(round) || round < 0) throw new TypeError(`releasePinText: round ${String(round)}`);
@@ -1050,6 +1072,7 @@ export async function armsCommand(flags, env, deps = { recheck: recheckBatch, pa
   if (flags['start-mode'] !== undefined && !START_MODES.includes(flags['start-mode'])) {
     refuse('args-invalid', `start-mode ${JSON.stringify(flags['start-mode'])} is not one of ${START_MODES.join(', ')}`);
   }
+  if (flags['pilot-key-sha256'] !== undefined && !SHA256_RE.test(flags['pilot-key-sha256'])) refuse('args-invalid', 'pilot-key-sha256 is not 64 lowercase hex');
   const account = flags.account ?? s.account;   // the week's account (ruling 3); the setup's when not given
   const transcript = deps.syntheticTranscript ?? STEP0B_SYNTHETIC_TRANSCRIPT;
   const rs = openReplayStore(home);
@@ -1082,6 +1105,11 @@ export async function armsCommand(flags, env, deps = { recheck: recheckBatch, pa
       const expected = await freshExpected({ launch, home, out, lang: env.LANG });
       // stage B, B0 and fix round 1: the pin records the key, the build, the gate's code, the pilot files and the skill
       const key = pilotKeyOf(expected.claude_code_version, { state: 'measured', files: expected.code_shas }, pilotCode, skill.sha256);
+      // wave 401: before the first pin, the act is held to the release and key its pilot was counted on, and pins nothing else
+      if (armsPinOf(out, setup.sha256).state === 'absent') {
+        const moved = countedPilotMovedOf(flags, expected.release_stamp, key);
+        if (moved !== null) throw new QuizSingleRefusal('release-moved', moved);
+      }
       // run 4398 fix round 1: the flag reaches step 0b only when the re-pilot runs the next restricted round (repilotPrepare)
       const repilot = flags.repilot === true && repilotPrepare({ out, setupSha256: setup.sha256, settingsMode: s.settings_mode, release: expected.release_stamp, key });
       pinArmsRelease(out, setup.sha256, expected.release_stamp, key);

@@ -80,7 +80,9 @@ describe('the decider: a stalled link is classified by the last reading before i
   });
 
   it('no reading at all: unmeasured, and only a down link is down', () => {
-    expect(pressureBlock(EMPTY_PRESSURE, true, T)).toEqual({ at: null, level: 'unmeasured', link: 'answering', memory: null, io: null });
+    expect(pressureBlock(EMPTY_PRESSURE, true, T)).toEqual({
+      at: null, level: 'unmeasured', link: 'answering', memory: null, io: null, source: { kind: 'unmeasured', why: 'no-reading' },
+    });
     expect(pressureBlock(EMPTY_PRESSURE, false, T).link).toBe('link-down');
   });
 });
@@ -297,14 +299,15 @@ describe('the host\'s size on the pressure beat (D-8920)', () => {
     const remote = (reply: unknown): FleetIO => createIo({
       state: { agentOps: [PRESSURE_OP] }, request: async () => reply,
     } as unknown as FleetClient);
+    // D-9702: the session scopes ride the PSI member, read by their one reader; a reply from before them is an older agent.
     expect(await remote({ ...psi(3), headroomBytes: 5, machine: BIG }).pressureMeasured())
-      .toEqual({ ok: true, psi: psi(3), headroomBytes: 5, machine: size(BIG) });
+      .toEqual({ ok: true, psi: psi(3), headroomBytes: 5, machine: size(BIG), scopes: { kind: 'unmeasured', why: 'agent-older' } });
     // The sessions' limit arrives beside the box's memory, never folded into it.
     expect(await remote({ ...psi(3), machine: { ...BIG, sessionMemLimit: 24 * GiB } }).pressureMeasured())
       .toMatchObject({ ok: true, machine: size({ ...BIG, sessionMemLimit: 24 * GiB }) });
     // A reply with no `machine` key: an agent that predates the field.
     expect(await remote({ ...psi(3), headroomBytes: 5 }).pressureMeasured())
-      .toEqual({ ok: true, psi: psi(3), headroomBytes: 5, machine: none('agent-older') });
+      .toEqual({ ok: true, psi: psi(3), headroomBytes: 5, machine: none('agent-older'), scopes: { kind: 'unmeasured', why: 'agent-older' } });
     // `machine: null`, or figures that are no size: the agent tried, and its read failed.
     expect(await remote({ ...psi(3), machine: null }).pressureMeasured()).toMatchObject({ ok: true, machine: none('read-failed') });
     expect(await remote({ ...psi(3), machine: { memTotalBytes: 0, cores: 16, sessionMemLimit: 'none' } }).pressureMeasured())
@@ -507,6 +510,6 @@ describe('/api/fleet/health: the psi block (#1170)', () => {
     expect(readHostPressure({ psi: { at: 1, level: 'ok', link: 'flapping', memory: null, io: null } })).toBeNull();
     expect(readHostPressure({ psi: { at: 1, level: 'ok', link: 'answering', memory: { some: 1 }, io: null } })).toBeNull();
     expect(readHostPressure({ psi: { at: null, level: 'unmeasured', link: 'link-down', memory: null, io: null } }))
-      .toEqual({ at: null, level: 'unmeasured', link: 'link-down', memory: null, io: null });
+      .toEqual({ at: null, level: 'unmeasured', link: 'link-down', memory: null, io: null, source: null });
   });
 });

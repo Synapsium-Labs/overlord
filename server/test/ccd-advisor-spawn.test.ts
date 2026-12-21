@@ -6,7 +6,9 @@
 //
 // CHARACTERIZATION FIRST (plan PR A Task 1): a coordinator row (`profile=coordinator`) with no `advisor` field spawns byte
 // for byte as on the branch point, flags, environment and stderr, on a first start and a resume (both lines). The
-// recording was taken on the branch point's `ccd/ccd` (1b1bcc577) before the advisor existed (`ADV_RECORD=1`).
+// recording was taken on the branch point's `ccd/ccd` (1b1bcc577) before the advisor existed (`ADV_RECORD=1`). The three
+// coordinator cases were re-recorded when the coordinator profile gained `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`
+// (D-9720): that one env assignment is the only difference, and stderr is unchanged.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

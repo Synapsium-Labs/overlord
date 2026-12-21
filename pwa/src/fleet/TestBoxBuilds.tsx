@@ -6,14 +6,15 @@
 // list.
 //
 // NOTHING SENT IS SAID AS SUCH. A build the queue tried while no test box answered, or while the box had no capture runner,
-// says it was not sent (the row's `notSent`), never "sent N times"; and when the queue's newest try on any row sent nothing
-// (`captureBlockedBy`: a sent try that got its verdict counts as a try, so an old refusal is never named after it), the card
+// says it was not sent (the row's `notSent`), never "sent N times"; and when the queue's newest try at a build a session runs
+// sent nothing (`captureBlockedBy`: a sent try that got its verdict counts as a try, so an old refusal is never named after it,
+// and a build no session runs is never tried again, so its refusal is not read), the card
 // says once, above the list, that no build can be captured yet and why, so the operator is not left waiting on it. A row whose reason is that one says only that it was not sent; a row not sent for another reason says
 // its own.
 //
-// THE CARD IS A GLANCE. The list shows the builds that matter: every untrusted one (failed, waiting, not sent) and the newest
-// trusted one. Older trusted builds fold behind one disclosure (`Show N older trusted builds`), closed on every mount and
-// remembered nowhere.
+// THE CARD IS A GLANCE. The list shows the builds that matter: every untrusted one (failed, waiting, not sent), the newest
+// trusted one, and any build whose own-lists capture ccrc gave up on (it asks the operator for Capture again). Older trusted
+// builds fold behind one disclosure (`Show N older trusted builds`), closed on every mount and remembered nowhere.
 //
 // A FAILURE CCRC RETRIES IS NOT THE OPERATOR'S (slug capture-retry-ceiling, the Overlord's "a new Claude Code release needs
 // no operator"): a failed build ccrc captures again by itself (`captureStandingOf` answers `retrying`) says so, quietly, with
@@ -26,16 +27,17 @@
 // ONE LAYOUT AT EVERY WIDTH. Each build is one short row that wraps: the build and its verdict on one line, where it came
 // from under it, and for a failure the output (pre-wrapped, so a long line never pushes the card sideways) and the button
 // (full width on a phone, its own width otherwise, the card's `data-band`).
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, elapsedWords, useNow } from '@overlord/ui';
 import {
-  BUILD_CAPTURE_FAIL_CEILING, captureBlockedBy, captureStandingOf, readClaudeBuildRecords, type BuildCaptureNotSent, type ClaudeBuildRecord,
+  BUILD_CAPTURE_FAIL_CEILING, captureBlockedBy, captureLoginRefusalTry, captureStandingOf, readClaudeBuildRecords, type BuildCaptureNotSent,
+  type BuildLoginRefusalTry, type ClaudeBuildRecord,
 } from '../../../shared/claudeBuildTrust';
 import { compareClaudeVersions } from '../../../shared/claudeVersion';
 import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
-import { isRecord } from '../lib/wire';
+import { isCount, isRecord } from '../lib/wire';
 import { ResultLine, SETTINGS_AMBER_NOTE, UNCONFIRMED_TEXT, useResultLine } from './settingsText';
 import type { TestboxBand } from './TestBoxSection';
 import { testboxFailure } from './testboxFailure';
@@ -62,6 +64,9 @@ export const TESTBOX_BUILDS_TEXT = {
     'copy-refused': 'Waiting for its capture: not sent, the fleet copy of this build is not one ccrc sends',
     'copy-failed': 'Waiting for its capture: not sent, the copy of this build to the test box failed',
     'no-admin-lane': 'Waiting for its capture: not sent, no test box is connected to copy this build to',
+    'admin-login-refused': 'Waiting for its capture: not sent, the test box refused ccrc\'s admin login',
+    'admin-host-key-changed': 'Waiting for its capture: not sent, the test box presented a different host key',
+    'admin-host-key-unknown': 'Waiting for its capture: not sent, ccrc has no pinned host key for the test box',
   } satisfies Record<BuildCaptureNotSent, string>,
   /** A not-sent row whose reason the card already says above the list. */
   notSentSaid: 'Waiting for its capture: not sent',
@@ -75,6 +80,17 @@ export const TESTBOX_BUILDS_TEXT = {
     'copy-refused': 'The fleet copy of the build ccrc tried last is not one it sends to the test box (missing, not a plain file, or too large), so it cannot be captured yet.',
     'copy-failed': 'Copying the build ccrc tried last to the test box failed, so it cannot be captured yet: ccrc tries again within the hour.',
     'no-admin-lane': 'No test box is connected for ccrc to copy builds to, so no build can be captured: connect one above.',
+    // Overlord wave 197: never "tries again within the hour". A retry cannot help until the box lets the lane in again, and each
+    // refusal names the remedy that clears it (fix round 1 F4).
+    'admin-login-refused': 'The test box refused ccrc\'s admin login when it tried to copy a build there, so no new build can be '
+      + 'captured, and trying again does not help: add the access line the card above shows to the box again, or Disconnect '
+      + 'the box and connect it again. The waiting builds are then captured with no other step.',
+    'admin-host-key-changed': 'The test box presented a different host key than the pinned one when ccrc tried to copy a build '
+      + 'there, so no new build can be captured, and trying again does not help: check the new fingerprint the card above shows '
+      + 'and confirm it, or Disconnect the box. The waiting builds are then captured with no other step.',
+    'admin-host-key-unknown': 'ccrc has no pinned host key for the test box, so the box refused its admin login when it tried to '
+      + 'copy a build there, and trying again does not help: check the fingerprint the card above shows and confirm it, or '
+      + 'Disconnect the box and connect it again. The waiting builds are then captured with no other step.',
   } satisfies Record<BuildCaptureNotSent, string>,
   failed: 'Capture failed, not trusted: ccrc has stopped retrying',
   failedRetrying: (n: number) => `Capture failed (${n} of ${BUILD_CAPTURE_FAIL_CEILING}): ccrc tries again by itself while a session runs it`,
@@ -87,6 +103,9 @@ export const TESTBOX_BUILDS_TEXT = {
   sending: 'Sending',
   /** The queue sends only a build a session runs (slug capture-queue-sends-run-builds-only), so the words say when. */
   queuedAgain: 'Queued again: the test box gets it on the next pass while a session runs this build.',
+  /** A build whose own-lists capture the lane gave up on (`shared/ownListsLane.ts#ownListsGivenUp`): the test box gave no answer to
+   *  `n` tries. Capture again is the operator's reset of it. */
+  ownListsGivenUp: (n: number) => `ccrc stopped asking the test box for the Overlord's own lists of this build after ${n} ${n === 1 ? 'try' : 'tries'} with no answer. Capture again asks again.`,
   unread: 'The build list could not be read.',
   empty: 'No build is recorded yet.',
   older: (n: number) => `Show ${n} older trusted ${n === 1 ? 'build' : 'builds'}`,
@@ -108,20 +127,56 @@ export function buildVerdict(r: ClaudeBuildRecord, said: BuildCaptureNotSent | n
   return { text: r.attempts === 0 ? T.queued : T.queuedSent(r.attempts), amber: false };
 }
 
-/** The builds the card shows at a glance (every untrusted one and the newest trusted one), and the older trusted ones it
- *  folds, each in the list's own order. */
-export function foldBuilds(builds: readonly ClaudeBuildRecord[]): { readonly shown: ClaudeBuildRecord[]; readonly older: ClaudeBuildRecord[] } {
-  const newestTrusted = builds.filter((r) => r.capture === 'pass')
-    .reduce<ClaudeBuildRecord | null>((best, r) => (best === null || compareClaudeVersions(r.build, best.build) > 0 ? r : best), null);
-  return {
-    shown: builds.filter((r) => r.capture !== 'pass' || r === newestTrusted),
-    older: builds.filter((r) => r.capture === 'pass' && r !== newestTrusted),
-  };
+/** The builds whose own-lists capture is given up, each with its fault count, from the builds answer's `ownLists` field (Overlord
+ *  own lists: `shared/ownListsLane.ts#OwnListsView`). A guarded read: an answer with no such field (an older server), one that is
+ *  not a list, and an entry that is not `{build, givenUp: true, faults}` add nothing, so an older server shows nothing new. */
+export function readOwnListsGivenUp(raw: unknown): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  if (!Array.isArray(raw)) return out;
+  for (const v of raw as unknown[]) {
+    if (isRecord(v) && typeof v.build === 'string' && v.givenUp === true && isCount(v.faults)) out.set(v.build, v.faults);
+  }
+  return out;
 }
 
-export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
+/** What the card says after Capture again: the answer's `detail`, the server's own sentence of what moved and when it goes
+ *  (`shared/ownListsLane.ts#captureAgainPlan`'s words), as a sentence (first letter raised, a full stop added when it has no end
+ *  mark). An answer with no such detail (an older server, or one that is not a string of 1 to 512 characters with something
+ *  besides spaces and no control character) says the trust sentence, {@link TESTBOX_BUILDS_TEXT}'s `queuedAgain` (review 6176 F4). */
+export function captureAgainLine(answer: unknown): string {
+  const d = isRecord(answer) ? answer.detail : undefined;
+  if (typeof d !== 'string' || d.trim() === '' || d.length > 512 || /[\u0000-\u001f\u007f]/.test(d)) return T.queuedAgain;
+  const s = d.trim();
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
+}
+
+/** The same read off a whole builds answer (the poll's raw body, or the answer of Capture again). */
+const givenUpOf = (body: unknown): ReadonlyMap<string, number> => readOwnListsGivenUp(isRecord(body) ? body.ownLists : undefined);
+
+/** The builds the card shows at a glance (every untrusted one, the newest trusted one, and every build in `asks`, the builds
+ *  that ask the operator for an act: a given-up own-lists capture), and the older trusted ones it folds, each in the list's own
+ *  order. A given-up row always sits on a trusted build, and the lane also asks for an older trusted build a session runs, so a
+ *  given-up older trusted build is lifted out of the fold rather than left behind a closed disclosure (review 6176 F1). */
+export function foldBuilds(
+  builds: readonly ClaudeBuildRecord[], asks: { has(build: string): boolean } = new Set<string>(),
+): { readonly shown: ClaudeBuildRecord[]; readonly older: ClaudeBuildRecord[] } {
+  const newestTrusted = builds.filter((r) => r.capture === 'pass')
+    .reduce<ClaudeBuildRecord | null>((best, r) => (best === null || compareClaudeVersions(r.build, best.build) > 0 ? r : best), null);
+  const atAGlance = (r: ClaudeBuildRecord): boolean => r.capture !== 'pass' || r === newestTrusted || asks.has(r.build);
+  return { shown: builds.filter(atAGlance), older: builds.filter((r) => !atAGlance(r)) };
+}
+
+/** `versions` is each fleet session's build, the builds the queue sends: the newest try is read among them alone, so a refusal
+ *  at a build no session runs is never named (overlord wave 197, fix round 1 F2). `onLoginRefusal` hears the queue's newest try
+ *  when the box refused the admin lane's login there (`captureLoginRefusalTry`: its word, build and stamp), each time it
+ *  changes, and null when there is none: the section hands it to the connected card, which shows the remedy its word names and
+ *  tells it from a refusal the operator already cleared by its try (overlord wave 197, fix round 2 F1). */
+export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
+  band: TestboxBand; versions: readonly (string | null)[]; onLoginRefusal?: (r: BuildLoginRefusalTry | null) => void;
+}): ReactNode {
   const now = useNow(30_000);
   const [builds, setBuilds] = useState<readonly ClaudeBuildRecord[] | null>(null);
+  const [givenUp, setGivenUp] = useState<ReadonlyMap<string, number>>(new Map());
   const [failed, setFailed] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const line = useResultLine();
@@ -132,12 +187,21 @@ export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
       const read = outcome.ok && isRecord(outcome.raw) ? readClaudeBuildRecords(outcome.raw.claudeBuilds) : null;
       if (read === null) { setFailed(true); return; }
       setBuilds(read);
+      setGivenUp(givenUpOf(outcome.ok ? outcome.raw : undefined));
       setFailed(false);
     },
   });
 
-  const blocked = builds === null ? null : captureBlockedBy(builds);
-  const fold = builds === null ? null : foldBuilds(builds);
+  const blocked = builds === null ? null : captureBlockedBy(builds, versions);
+  const fold = builds === null ? null : foldBuilds(builds, givenUp);
+  // Said once per try, not once per read: a re-read of the same try hands over the same refusal.
+  const tried = builds === null ? null : captureLoginRefusalTry(builds, versions);
+  const [tryWord, tryBuild, tryAt] = [tried?.word ?? null, tried?.build ?? null, tried?.at ?? null];
+  const refusal = useMemo(
+    () => (tryWord === null || tryBuild === null || tryAt === null ? null : { word: tryWord, build: tryBuild, at: tryAt }),
+    [tryWord, tryBuild, tryAt],
+  );
+  useEffect(() => { onLoginRefusal?.(refusal); }, [refusal, onLoginRefusal]);
 
   const again = (build: string): void => {
     if (sending !== null) return;
@@ -150,8 +214,9 @@ export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
           if (read === null) { line.say(UNCONFIRMED_TEXT); reload(); return; }
           supersede();
           setBuilds(read);
+          setGivenUp(givenUpOf(answer));
           setFailed(false);
-          line.say(T.queuedAgain);
+          line.say(captureAgainLine(answer));
         },
         (err: unknown) => { const f = testboxFailure(err); line.say(f.text, f.tone); reload(); },
       )
@@ -160,6 +225,7 @@ export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
 
   const row = (r: ClaudeBuildRecord): ReactNode => {
     const v = buildVerdict(r, blocked);
+    const ownFaults = givenUp.get(r.build);
     return (
       <li key={r.build} className="testbox-build" data-build={r.build} data-capture={r.capture}>
         <p className="testbox-build-head">
@@ -174,7 +240,8 @@ export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
             <pre className="testbox-build-log">{r.output === null || r.output === '' ? T.noOutput : r.output}</pre>
           </details>
         )}
-        {r.capture === 'fail' && (
+        {ownFaults !== undefined && <p className={SETTINGS_AMBER_NOTE} data-testbox="own-lists-given-up">{T.ownListsGivenUp(ownFaults)}</p>}
+        {(r.capture === 'fail' || ownFaults !== undefined) && (
           <Button variant="ghost" size={band === 'phone' ? 'full' : 'fit'} className="testbox-build-again" disabled={sending !== null}
             onClick={() => again(r.build)} data-testbox="capture-again">
             {sending === r.build ? T.sending : T.again}

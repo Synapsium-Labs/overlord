@@ -34,11 +34,12 @@ import {
  *  the test slice, seconds per case, medians of three runs (the middle run ran with the box at about eight times its load
  *  and is not a measurement; the medians are of the two quiet ones and the second quiet value sits beside it):
  *    one spine run, 12.6 to 13.3 s: F3 older spine 13.3; no node on PATH 12.9; doctor's remedy as printed 13.3; box with no
- *      private Node 13.0.                                          -> installBudgetMs(2), 45 s on Linux
+ *      private Node 13.0.                                          -> installBudgetMs(2), 80 s on Linux
  *    two spine runs, 23.0 to 26.1 s: the flag and a converged box 23.8 (23.0); the same major keeps the Node 26.1 (25.5).
- *                                                                  -> installBudgetMs(5), 90 s
+ *                                                                  -> installBudgetMs(5), 170 s
  *    three spine runs, 34.4 to 36.0 s: rollback verified 36.0 (34.9), unsigned 35.2 (35.1); the health gate's restore 34.6
- *      (34.4).                                                     -> installBudgetMs(7), 120 s
+ *      (34.4).                                                     -> installBudgetMs(7), 230 s
+ *  (The seconds are the formula's since effortless install follow-up budget-1, D-9623; they were 45, 90 and 120 s.)
  *  Hosted Linux runners take about 1.6 times the fleet box's figure (update-phases' note), and each bound is at least twice
  *  that, the same rule the update-phases bound states. The cases that run no spine (`--detach`, the two prune cases) keep
  *  their own bounds. */

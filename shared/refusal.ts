@@ -47,6 +47,7 @@ import { ARCHIVE_REFUSALS, LEASE_DOOR_REFUSALS, SWAP_REFUSALS, type LeaseDoorRef
 import type { LinkingRefusal } from './linking.js';
 import { DELEGATION_ADOPT_REFUSALS, type DelegationAdoptRefusal } from './delegation-adopt.js';
 import { PROGRAMME_DOOR_REFUSALS, type ProgrammeDoorRefusal } from './programmeLifecycle.js';
+import { PRODUCT_DOOR_REFUSALS, type ProductDoorRefusal } from './products.js';
 import { DELEGATION_BACKFILL_REFUSALS, type DelegationBackfillRefusal } from './delegationBackfill.js';
 import type { DispatchAbandonRefusal } from './dispatch-abandon.js';
 import type { RunCloseRefusal } from './run-close.js';
@@ -198,6 +199,9 @@ export const LEDGER_ROUTE_REFUSALS = {
   // row an open switch item already names (`switch-item-open`), and an actor the act's decider does not entrust
   // (`actor-not-entrusted`; only the account-gated operator today).
   laneAlready: 'lane-already', switchItemOpen: 'switch-item-open', actorNotEntrusted: 'actor-not-entrusted',
+  // "Decide this yourself" (programme console C2, spec 2026-12-15 §5.4 item 1): an O1, O2 or O4 item, a class this build cannot
+  // read, or a secret is the operator's to decide, so it is never sent back (`decideYourselfRefusal`, shared/ledgers.ts).
+  yoursToDecide: 'yours-to-decide',
 } as const;
 export type LedgerRouteRefusal = (typeof LEDGER_ROUTE_REFUSALS)[keyof typeof LEDGER_ROUTE_REFUSALS];
 
@@ -217,6 +221,16 @@ export const isReviewRoundsRefusal = (word: string): word is ReviewRoundsRefusal
  *  `run-closed`. Box-facing, so the console has no sentence for them. */
 export const END_REQUEST_REFUSALS = { notYours: 'not-yours', alreadyAsked: 'already-asked', recentlyAsked: 'recently-asked' } as const;
 export type EndRequestRefusal = (typeof END_REQUEST_REFUSALS)[keyof typeof END_REQUEST_REFUSALS];
+/** The item raise's refusals of an ask the operator does not need (D-9769; the operator ruled "refuse" on 2026-12-15, not shadow
+ *  or downgrade), decided by `server/src/coord/itemRaisePolicy.ts#decideItemRaise`: a `decide` item that names no recommended
+ *  option, an O3 item that cites no line of the programme's pinned goals, an item that says nothing is needed yet, and a
+ *  duplicate of an open item or one withdrawn in the last 24 hours. Box-facing (a coordinator's raise), so the console has no
+ *  sentence for them. */
+export const ITEM_RAISE_REFUSALS = {
+  decideNeedsRecommendation: 'decide-needs-recommendation', o3NeedsDoneWhen: 'o3-needs-done-when',
+  nothingNeededYet: 'nothing-needed-yet', duplicateItem: 'duplicate-item',
+} as const;
+export type ItemRaiseRefusal = (typeof ITEM_RAISE_REFUSALS)[keyof typeof ITEM_RAISE_REFUSALS];
 /** The card door's own word (Overlord W1a, the card piece; spec Table 13.2 `card-changed`): a later page names a card hash that
  *  no longer matches the current render, and the caller starts again at page 1. Box-facing, so the console has no sentence
  *  for it. */
@@ -453,6 +467,12 @@ export const PAGE_MEMORY_NOT_HELD = 'no-memory-here' as const;
  *  instead). Every other refusal a memory door answers reuses an older table's word with that table's status. */
 export const PAGE_MEMORY_REFUSALS = { 'bad-batch': 400, 'folder-unmeasured': 503, [PAGE_MEMORY_NOT_HELD]: 409 } as const;
 export type PageMemoryRefusal = keyof typeof PAGE_MEMORY_REFUSALS;
+/** The one attached-issues capture's own words (linear-hierarchy wave 8, `POST /api/linking/attached-capture`), each with its one
+ *  status, spread into `REFUSAL_STATUS` (`DOC_COMMENT_REFUSALS`' idiom); the door's whole vocabulary is
+ *  `linking.ts#ATTACHED_CAPTURE_REFUSALS`. CHOSEN, not measured: 409 both, a request the server's state refuses now: no merged
+ *  pull request URL the sweep has read (it may read one later), and a capture already taken (it stays taken). */
+export const ATTACHED_CAPTURE_OWN_REFUSALS = { 'no-urls': 409, 'capture-taken': 409 } as const;
+export type AttachedCaptureOwnRefusal = keyof typeof ATTACHED_CAPTURE_OWN_REFUSALS;
 /** The box frames read's own words (Desktop polish wave 187, `GET /api/testbox/frames`), each with its one status, spread into
  *  `REFUSAL_STATUS` (`TIMER_REFUSALS`' idiom). CHOSEN, not measured: 400 for a build or a frame id the caller can fix, 404 for a
  *  frame with no stored text (set aside past the newest four builds, or never stored), 503 for a frames store the box could
@@ -475,7 +495,18 @@ export type AskClassRefusal = keyof typeof ASK_CLASS_REFUSALS;
 /** The Flows doors' own word (Flows wave 2, D-9211): `DELETE /api/flows/:id` on a flow a programme pins, refused with
  *  "pinned by N programmes" and nothing deleted. CHOSEN, not measured: 409, a state that exists and is not this caller's to
  *  change. Its own word, not `conflict`, which the same doors answer for a document that breaks the flow rules. */
-export const FLOW_DOOR_REFUSALS = { 'flow-pinned': 409 } as const;
+export const FLOW_DOOR_REFUSALS = {
+  'flow-pinned': 409,
+  // Kit wave 19: a publish whose requirements the store cannot meet (a package it does not hold, holds from several sources or
+  // from an untrusted one). CHOSEN, not measured, as `flow-pinned`'s: 409, a state that exists and is not this caller's to change.
+  'needs-packages': 409,
+  // Kit W24 (kit-flow-budget-1): a version whose packages alone make a kit route over the launch limit. CHOSEN, not measured, as
+  // `needs-packages`': 409, a state of the store that is not this caller's to change.
+  'flow-too-large': 409,
+  // Kit W25 (wave 19's carry): a door that names a flow template met a package template source it could not read. CHOSEN, not
+  // measured: 503, a store that could not be read, as `store-unreadable`'s; the list and the doors never read it as "no packages".
+  'template-source-unreadable': 503,
+} as const;
 export type FlowDoorRefusal = keyof typeof FLOW_DOOR_REFUSALS;
 
 /** The name pool's own words (delegated rulings PR 13; design 2026-12-02 section 6.1), each with its one status, spread into
@@ -492,6 +523,13 @@ export type NamePoolRefusal = keyof typeof NAME_POOL_REFUSALS;
  *  `not-owner`, `run-closed`, `bad-request`, `unmeasured` and `unavailable`. */
 export const WORK_STATE_REFUSALS = { 'phase-needs-reason': 400, 'bad-phase': 400 } as const;
 export type WorkStateRefusal = keyof typeof WORK_STATE_REFUSALS;
+
+/** The settings doors' own words (settings plan 2026-12-13, wave S2, section 3's two guards), each with its one status,
+ *  spread into `REFUSAL_STATUS` (`WORK_STATE_REFUSALS`' idiom). CHOSEN, not measured: 400 for a text the shared check refuses
+ *  (`bad-document`, with its problems) and for a paste with no revision; 409 for a paste whose revision is not the live one
+ *  (`stale`, with what moved when it is known) and for a paste the planner refused a line of (`has-refused`, with the plan). */
+export const SETTINGS_DOOR_REFUSALS = { 'bad-document': 400, 'revision-missing': 400, 'stale': 409, 'has-refused': 409 } as const;
+export type SettingsDoorRefusal = keyof typeof SETTINGS_DOOR_REFUSALS;
 
 /** The approval routes' own words (plan Task 16, D-5298): typed from the start, as D-5381 set out to make them. */
 export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | CollectLaneRouteRefusal | SwapRefusal | GenericRefusal
@@ -515,8 +553,12 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | ReviewRoundsRefusal
   // The end-request route (D-8076): its three words of its own.
   | EndRequestRefusal
+  // The item raise's ask refusals (D-9769): its four words of its own.
+  | ItemRaiseRefusal
   // The programme lifecycle's doors (W2): their words, each with its status in `PROGRAMME_DOOR_REFUSALS`.
   | ProgrammeDoorRefusal
+  // The operator's project doors (Projects P1): their words, each with its status in `PRODUCT_DOOR_REFUSALS`.
+  | ProductDoorRefusal
   // The card door (Overlord W1a): its one word of its own.
   | CardRefusal
   // The replay quiz's record door: its one word of its own.
@@ -550,6 +592,8 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | NamePoolRefusal
   // The work state door (collaboration section 3): its two words, each with its status in `WORK_STATE_REFUSALS`.
   | WorkStateRefusal
+  // The settings doors (settings plan S2): their four words, each with its status in `SETTINGS_DOOR_REFUSALS`.
+  | SettingsDoorRefusal
   // The Linear proxy's routes (#1444, spec §6.8): their fourteen words of their own.
   | LinearProxyRefusal
   // The write routes (accounts plan Task A17, D-7739): their words of their own.
@@ -574,18 +618,23 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | PageMemoryRefusal
   // The linking standard's words (D-8147): declared once, `linking.ts#LINKING_REFUSALS`, each with its status below.
   | LinkingRefusal
+  // The one attached-issues capture's own two words (linear-hierarchy wave 8): declared once, `ATTACHED_CAPTURE_OWN_REFUSALS` above.
+  | AttachedCaptureOwnRefusal
   // The plan verbs' and the hierarchy routes' words (Linear hierarchy design, D-8181): declared once, `plan.ts#PLAN_REFUSALS`.
   | PlanRefusal
   // The Shadow lanes card's own words, `lane-arm.ts#LANE_ARM_REFUSALS`: Live refused while a row's gate stands (review 2003
   // F3), Live on a W1a row before the replay quiz's baseline is recorded (Overlord W1a, W0-28), and Live on a floored row
-  // whose shadow record is short of its floor (Kit wave 15, `LANE_ARM_RECORD_MIN`).
-  | Extract<LaneArmRefusal, 'lane-gated' | 'baseline-missing' | 'shadow-record-short'>
+  // whose shadow record is short of its floor (Kit wave 15, `LANE_ARM_RECORD_MIN`), and Live on a Kit launch row while the
+  // fleet box's package store lacks a package its launches compose (Kit W24).
+  | Extract<LaneArmRefusal, 'lane-gated' | 'baseline-missing' | 'shadow-record-short' | 'kit-store'>
   // The kit doors' words (Kit W1 A8): declared once, `KIT_DOOR_REFUSALS` below, each with its status.
   | KitDoorRefusal
   // The credential gateway's words (Kit W4): declared once, `KIT_GATEWAY_REFUSALS` below, each with its status.
   | KitGatewayRefusal
   // The console's OAuth sign-in words (Kit W5): declared once, `KIT_OAUTH_REFUSALS` below, each with its status.
-  | KitOauthRefusal;
+  | KitOauthRefusal
+  // The package install doors' words (Kit W25): declared once, `KIT_INSTALL_REFUSALS` below, each with its status.
+  | KitInstallRefusal;
 
 /** The kit doors' (`server/src/kit/routes.ts`, Kit W1 A8) own words, each with its one status, declared once here and spread
  *  into `REFUSAL_STATUS` (`DECISION_MODEL_REFUSALS`' idiom). CHOSEN, not measured, new words. 400 for a body or a path the
@@ -597,6 +646,11 @@ export const KIT_DOOR_REFUSALS = {
   'bad-scope': 400, 'bad-role': 400, 'unknown-package': 400, 'overlord-hook': 400,
   'unknown-source': 404,
   'census-changed': 409, 'already-seeded': 409, 'seed-first': 409, 'role-layers-exist': 409, 'no-homes-read': 409,
+  // The census carried no package store reading (a ccd from before Kit W24), so the seed cannot tell staged from unstaged (D-9905).
+  'store-unmeasured': 409,
+  // A layer write (Kit W24, D-9905, D-9907): names a package recorded at a version that is not concrete, or, with a Live Kit launch
+  // row composing the layer, adds a package the fleet box's package store does not stage (the body carries each gap).
+  'version-not-concrete': 409, 'kit-store': 409,
   // `GET /api/kit/route` (Kit W3 PR B): the store's state refuses the hand run's kit; the decider's own word rides `refusal`.
   'kit-refused': 409,
   'store-unavailable': 503, 'store-unreadable': 503, 'census-unreadable': 503, 'ccd-too-old': 503, 'fleet-unmeasured': 503,
@@ -638,6 +692,14 @@ export const KIT_OAUTH_REFUSALS = {
 } as const;
 export type KitOauthRefusal = keyof typeof KIT_OAUTH_REFUSALS;
 
+/** The package install doors' own words (Kit W25, `server/src/kit/installRoutes.ts`): CHOSEN, not measured. 409 for an install
+ *  in a state the act does not take (not checked, past its day, a revision that moved), 503 for a fleet box that cannot take a
+ *  package yet, 404 for an install the store does not hold. `busy` and `bad-source` are the table's own, reused. */
+export const KIT_INSTALL_REFUSALS = {
+  'not-checked': 409, expired: 409, 'stale-revision': 409, 'fleet-not-ready': 503, 'unknown-install': 404,
+} as const;
+export type KitInstallRefusal = keyof typeof KIT_INSTALL_REFUSALS;
+
 /** The landing family's statuses, declared once (wave 5f, shared contract §5): every infrastructure word is 503, a
  *  missing thing 404, a refused graph or identity 409, an unreadable dependency 503. Spread into `REFUSAL_STATUS` and
  *  `ADVANCE_REJECT_STATUS`; chosen, not measured: new words. */
@@ -671,10 +733,14 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...ARTIFACT_MINT_REFUSALS,
   // Comments on a document section (spec 2026-11-30 §10): CHOSEN, each status declared once in `DOC_COMMENT_REFUSALS`.
   ...DOC_COMMENT_REFUSALS,
+  // The one attached-issues capture (linear-hierarchy wave 8): CHOSEN, each status declared once in `ATTACHED_CAPTURE_OWN_REFUSALS`.
+  ...ATTACHED_CAPTURE_OWN_REFUSALS,
   // Docs interactive pages' page memory (design 2026-12-04 §6.2, §6.3): CHOSEN, each status declared once in `PAGE_MEMORY_REFUSALS`.
   ...PAGE_MEMORY_REFUSALS,
   // The programme lifecycle's doors (W2): CHOSEN, each status declared once in `PROGRAMME_DOOR_REFUSALS`.
   ...PROGRAMME_DOOR_REFUSALS,
+  // The operator's project doors (Projects P1): CHOSEN, each status declared once in `PRODUCT_DOOR_REFUSALS`.
+  ...PRODUCT_DOOR_REFUSALS,
   // The linking standard (D-8147): CHOSEN, not measured, new words. 400 for what the operator can retype (a team key or an
   // override the grammar refuses), 404 for a project the box does not know, 409 for a request the project's state refuses
   // now (the repository is public, nothing is measured yet, the template is there, no key is set, a tracker id or a
@@ -711,6 +777,7 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   'not-held': 409, 'not-waiting': 409, 'not-remote': 409, 'not-seeded': 409, 'pool-mismatch': 409, 'run-closed': 409,
   'sweep-stopped': 409, 'floor': 409, 'no-effort-rungs': 409, 'unrouteable-record': 409, 'marker-still-controls': 409, 'conflict': 409,
   'incarnation-changed': 409, 'fable-operator-only': 409, 'lane-gated': 409, 'baseline-missing': 409, 'shadow-record-short': 409,
+  // `kit-store` (the lane-arm door's word as well as the layer door's) is declared once, in `KIT_DOOR_REFUSALS`.
   [SWAP_REFUSALS.sessionBusy]: 409, [SWAP_REFUSALS.statusUnknown]: 409, [SWAP_REFUSALS.hibernated]: 409,
   // 413, 415, 429
   'oversize': 413, 'too-large': 413,
@@ -811,6 +878,9 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // D-8199: CHOSEN, not measured — a new word. 409, the request was well-formed and the heir's or the store's state
   // refused the move (the heir not live, not known, a worker elsewhere); nothing was stopped or archived.
   [ARCHIVE_REFUSALS.claimsNotMoved]: 409,
+  // D-9773: CHOSEN, not measured — a new word. 409: the request was well-formed and the session's own binding (the bound
+  // coordinator of a programme that has not ended) refused a plain archive; nothing was stopped or archived.
+  [ARCHIVE_REFUSALS.coordinatorOfProgramme]: 409,
   // The question door family (W3 Q3f, D-7030): CHOSEN, not measured — a new word. 400: an id of the other principal's
   // kind, or a body kind that disagrees with the id's, is the caller's to fix, like a malformed body.
   'kind-mismatch': 400,
@@ -852,6 +922,10 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // The end-request route (D-8076): CHOSEN, not measured. 403 for a session that is no party to the run (the family of
   // `not-owner`); 409 for a request already open and for one repeated inside the 24 hours (the family of `duplicate`).
   [END_REQUEST_REFUSALS.notYours]: 403, [END_REQUEST_REFUSALS.alreadyAsked]: 409, [END_REQUEST_REFUSALS.recentlyAsked]: 409,
+  // The item raise's ask refusals (D-9769): CHOSEN, not measured. 400 for an item the coordinator can fix or rule itself (the
+  // family of `needs-reason`); 409 for a duplicate, a state of the list (the family of `switch-item-open`).
+  [ITEM_RAISE_REFUSALS.decideNeedsRecommendation]: 400, [ITEM_RAISE_REFUSALS.o3NeedsDoneWhen]: 400,
+  [ITEM_RAISE_REFUSALS.nothingNeededYet]: 400, [ITEM_RAISE_REFUSALS.duplicateItem]: 409,
   // The card door (Overlord W1a): CHOSEN, not measured. 409: the card the caller pages through was superseded by a newer render.
   [CARD_REFUSALS.cardChanged]: 409,
   // The replay quiz's record door: CHOSEN, not measured. 409, as `timer-cap`: the cap is a state of the box, not a fault in the
@@ -885,6 +959,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...KIT_GATEWAY_REFUSALS,
   // The console's OAuth sign-in (Kit W5): CHOSEN, not measured, each status declared once in `KIT_OAUTH_REFUSALS`.
   ...KIT_OAUTH_REFUSALS,
+  // The package install doors (Kit W25): CHOSEN, not measured, each status declared once in `KIT_INSTALL_REFUSALS`.
+  ...KIT_INSTALL_REFUSALS,
   // D-8126: CHOSEN, not measured. 400 for both: the coordinator sent a list of the wrong shape, or a change with nothing
   // to stand on; either is theirs to fix, as `bad-in-short`.
   [LEDGER_ROUTE_REFUSALS.badDoneWhen]: 400, [LEDGER_ROUTE_REFUSALS.doneWhenNeedsRuling]: 400,
@@ -901,6 +977,9 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // Switch items (overlord wave 311): CHOSEN, not measured. 409 for the two raise refusals, as `lane-gated`: the row or the item
   // is there, in a state this raise does not fit; 403 for an actor the act does not entrust, as `sign-in-unarmed`.
   [LEDGER_ROUTE_REFUSALS.laneAlready]: 409, [LEDGER_ROUTE_REFUSALS.switchItemOpen]: 409,
+  // "Decide this yourself" (programme console C2): CHOSEN, not measured. 409 as `not-open`: the item is there, of a class this
+  // door does not act on.
+  [LEDGER_ROUTE_REFUSALS.yoursToDecide]: 409,
   [LEDGER_ROUTE_REFUSALS.actorNotEntrusted]: 403,
   // The Linear proxy (#1444, spec §6.8): CHOSEN, not measured — new words, the statuses the spec's table gives them. 400
   // for a body or query field the caller can fix; 404 for a team, a workspace or a name no slot or directory holds; 409
@@ -937,6 +1016,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...NAME_POOL_REFUSALS,
   // The work state door (collaboration section 3): CHOSEN, not measured, each status declared once in `WORK_STATE_REFUSALS`.
   ...WORK_STATE_REFUSALS,
+  // The settings doors (settings plan S2): CHOSEN, not measured, each status declared once in `SETTINGS_DOOR_REFUSALS`.
+  ...SETTINGS_DOOR_REFUSALS,
 };
 
 /** The runtime list, derived from the table (`PR_REASONS`'s idiom). */

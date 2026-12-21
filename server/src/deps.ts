@@ -25,6 +25,7 @@ import type { TokenRouteDriver } from './token/routes.js';
 import type { CoordStore } from './coord/store.js';
 import type { OperatorModelStore } from './operatorModel/store.js';
 import type { PlanStorePort } from './coord/planStore.js';
+import type { KeryxTicketPort } from './coord/productsRoutes.js';
 import type { PlanSync } from './linear/planSync.js';
 import type { DriftPass } from './linear/driftPass.js';
 import type { LinearMigration } from './linear/migration.js';
@@ -63,6 +64,7 @@ import type { LinearRateService } from './linear/rate.js';
 import type { LinearRefresher } from './linear/refresher.js';
 import type { PerfRecorder } from './perf/recorder.js';
 import type { IsolationReader } from './isolationFacts.js';
+import type { ActJournalPort } from './coord/overlordActsStore.js';
 import type { readActHeadAnswer } from './coord/overlordActHeadLane.js';
 import type { ReviewFs, ReviewStore } from './review/store.js';
 import type { ResponseStamp } from '../../shared/responses.js';
@@ -293,9 +295,12 @@ export interface Deps {
   /** The isolation word's one reader (Overlord W1, §7.4, H28), built once in `index.ts` over the server's boot facts and the
    *  live fleet state. Absent (a test, a script): the ladder's `shared-user` input reads `unmeasured: not-wired`, which caps. */
   isolation?: IsolationReader;
+  /** The act journal's port, set once by `index.ts`. Absent in a narrow test, and then the operator's request doors answer
+   *  `not-configured`. */
+  actJournal?: ActJournalPort;
   ladderServerCaps?: readonly string[];
-  /** The sandbox settle step's test seams (W1 sandbox B, review 3325 F4 and F6): isolated own lists in place of the release's
-   *  (`CLAUDE_CODE_OWN_LISTS`, which lists no build), and a completion signal per settle. Absent: the release's lists, no signal. */
+  /** The sandbox settle step's test seams (W1 sandbox B, review 3325 F4 and F6): isolated own lists in place of the own-lists
+   *  table's (read through `overlordExpectedSurface`), and a completion signal per settle. Absent: the table's lists, no signal. */
   overlordSandbox?: { readonly ownLists?: ClaudeCodeOwnLists; readonly settled?: (o: SettleOutcome) => void };
   /** D-7672 (#1444, spec §8): the policy decision point on Linear writes; `index.ts` wires `allowAll`. Absent: as
    *  `linearJournal`. Never a grant by actor. */
@@ -312,6 +317,9 @@ export interface Deps {
   /** D-8289: the capture queue's transport to the test box, built in `index.ts`. Absent (a test, a script): builds are
    *  recorded and no job is sent. */
   buildCapture?: BuildCaptureTransport;
+  /** Own lists W2: the own-lists recipe's current version (`shared/ownListsResult.ts#ownListsRecipeVersion`), bound in
+   *  `index.ts` only. Absent (a test, a script): the capture lane's own-lists pass sends nothing. */
+  ownListsRecipeVersion?: string;
   /** Build capture runner spec 2026-11-22 §2.2: the copy of a build the test box refused `build-absent`, over the admin lane,
    *  built in `index.ts`. Absent (a test, a script): such a refusal is recorded `no-admin-lane`, and nothing is copied. */
   buildCopy?: BuildCopyTransport;
@@ -333,6 +341,9 @@ export interface Deps {
    *  whose check counts as its slot's refresh). Absent (a test, a script): those routes answer `linear-unavailable`
    *  before any Linear call (D-7684). `server.ts` never builds a default. */
   linearRefresher?: LinearRefresher;
+  /** Programme console C7 (D-9817): the Keryx port's adapter, built in `index.ts` and passed through by `server.ts` to the Keryx
+   *  ticket read. Absent (a test, a script): the read answers `unreachable` with the link out. `server.ts` never builds a default. */
+  keryx?: KeryxTicketPort;
   /** The in-memory sign-in attempts (accounts plan Task A21, D-7793): a test's store over its own clock. Absent (production):
    *  `buildServer` makes one per server on the real clock, and disarms its timers when the server closes. */
   authAttempts?: AuthAttempts;

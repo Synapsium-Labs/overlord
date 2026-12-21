@@ -10,7 +10,7 @@
 //   CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/fleet-empty-projects.browser.test.ts
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core';
 import { INSTRUMENT, REFINED } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer, type OpenedApp } from './app';
@@ -60,8 +60,8 @@ afterAll(async () => {
   await server?.close();
 });
 
-async function open(skin: string, width: number): Promise<OpenedApp> {
-  const opened = await openApp(browser!, { skin, theme: 'light', width }, FIXTURE);
+async function open(skin: string, width: number, touch = false): Promise<OpenedApp> {
+  const opened = await openApp(browser!, { skin, theme: 'light', width, ...(touch ? { touch: true } : {}) }, FIXTURE);
   await opened.ctx.addInitScript(([key]) => {
     try { localStorage.setItem(key, 'project'); } catch { /* the default mode is then measured, and the section is absent */ }
   }, [GROUP_MODE_KEY] as const);
@@ -238,6 +238,106 @@ for (const skin of [REFINED, INSTRUMENT]) {
         expect((await measure(page)).inSection, 'the tap landed: the hand holds it').toEqual([...EMPTY]);
         expect(opened.errors).toEqual([]);
       } finally {
+        await opened.ctx.close();
+      }
+    }, 90_000);
+
+    // Review 4409 E1, E2 (desktop polish wave 271): each pointer's press is its own, and a click lands only its own
+    // pointer's press. Real touch goes through a DevTools session (a second finger is a second touch point; `touchEnd`
+    // with no points lifts every finger), on a touch screen at a desk width.
+    const headOf = (page: Page, p: string) => cardIn(page, p).locator('.proj-card-toggle');
+    const centreOf = async (page: Page, p: string): Promise<[number, number]> => {
+      const box = (await headOf(page, p).boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2];
+    };
+    const touch = (cdp: CDPSession, type: 'touchStart' | 'touchEnd', points: Array<[number, number, number]>) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id })) });
+    const frames = (page: Page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    /** What is under a point: the card's project and whether the point is inside that card's head toggle. */
+    const under = (page: Page, x: number, y: number) => page.evaluate(([px, py]) => {
+      const el = document.elementFromPoint(px!, py!);
+      return { card: el?.closest('section.proj-card')?.querySelector('.proj-card-name')?.textContent ?? null,
+        head: !!el?.closest('.proj-card-toggle') };
+    }, [x, y]);
+    /** The open section, with its fold word. */
+    const openSection = async (page: Page): Promise<void> => {
+      await page.getByRole('button', { name: TITLE, exact: true }).first().click();
+      await expect.poll(async () => (await measure(page)).inSection).toEqual([...EMPTY]);
+      await frames(page);
+    };
+    const sectionOpen = (page: Page) => page.locator('.fleet-no-sessions-toggle').first().getAttribute('aria-expanded');
+
+    it('at 1440: a second finger does not take the first finger\'s press: nothing moves under it', async () => {
+      const opened = await open(skin, 1440, true);
+      const { page } = opened;
+      const cdp = await opened.ctx.newCDPSession(page);
+      try {
+        await openSection(page);
+        const [x, y] = await centreOf(page, EMPTY[0]);
+        const [lx, ly] = await centreOf(page, LIVE[0]);
+        await touch(cdp, 'touchStart', [[x, y, 1]]);
+        await touch(cdp, 'touchStart', [[x, y, 1], [lx, ly, 2]]);
+        opened.send('/ws/fleet', startedIn(EMPTY[0]));
+        await page.waitForTimeout(200);
+        await frames(page);
+        expect(await under(page, x, y), 'nothing moved under the first finger').toEqual({ card: EMPTY[0], head: true });
+        expect((await measure(page)).inSection).toEqual([...EMPTY]);
+        expect(opened.errors).toEqual([]);
+      } finally {
+        await touch(cdp, 'touchEnd', []).catch(() => undefined);
+        await opened.ctx.close();
+      }
+    }, 90_000);
+
+    it('at 1440: a mouse tap while a finger is held: the finger\'s card stays listed while it is held and after it lifts, and the section stays open', async () => {
+      const opened = await open(skin, 1440, true);
+      const { page } = opened;
+      const cdp = await opened.ctx.newCDPSession(page);
+      try {
+        await openSection(page);
+        const [x, y] = await centreOf(page, EMPTY[0]);
+        const [lx, ly] = await centreOf(page, LIVE[0]);
+        await touch(cdp, 'touchStart', [[x, y, 1]]);
+        await page.mouse.click(lx, ly);
+        opened.send('/ws/fleet', startedIn(EMPTY[0]));
+        await page.waitForTimeout(200);
+        await frames(page);
+        expect((await measure(page)).inSection, 'the mouse\'s tap did not end the finger\'s press').toEqual([...EMPTY]);
+        // (The mouse's own tap folded the listed card it landed on, so the layout above the finger moved by that tap's own
+        // doing; what the hand holds is the section's membership, measured above and again after the finger lifts.)
+        await touch(cdp, 'touchEnd', []);
+        await page.waitForTimeout(700);
+        await frames(page);
+        expect(await sectionOpen(page), 'the section is still open').toBe('true');
+        expect((await measure(page)).inSection).toEqual([...EMPTY]);
+        expect(opened.errors).toEqual([]);
+      } finally {
+        await touch(cdp, 'touchEnd', []).catch(() => undefined);
+        await opened.ctx.close();
+      }
+    }, 90_000);
+
+    it('at 1440: a keyboard Enter while a finger is held keeps the focused card and its focus', async () => {
+      const opened = await open(skin, 1440, true);
+      const { page } = opened;
+      const cdp = await opened.ctx.newCDPSession(page);
+      try {
+        await openSection(page);
+        const head = headOf(page, EMPTY[0]);
+        await head.focus();
+        await frames(page);
+        const [lx, ly] = await centreOf(page, LIVE[0]);
+        await touch(cdp, 'touchStart', [[lx, ly, 1]]);
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(100);
+        opened.send('/ws/fleet', startedIn(EMPTY[0]));
+        await page.waitForTimeout(200);
+        await frames(page);
+        expect((await measure(page)).inSection, 'the focused card stays in the section').toEqual([...EMPTY]);
+        expect(await head.evaluate((el) => el === document.activeElement), 'focus is still on its head toggle').toBe(true);
+        expect(opened.errors).toEqual([]);
+      } finally {
+        await touch(cdp, 'touchEnd', []).catch(() => undefined);
         await opened.ctx.close();
       }
     }, 90_000);

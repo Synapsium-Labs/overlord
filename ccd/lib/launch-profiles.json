@@ -3,17 +3,21 @@
     "autoMemory": "off",
     "compactText": "Compaction instructions (plain): keep, verbatim, every id, path and sha you were given, and every instruction the operator gave, in its words. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {},
-    "env": {},
+    "env": {
+      "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"
+    },
     "longLived": false,
     "settings": {}
   },
   "coordinator": {
     "autoMemory": "off",
-    "compactText": "Compaction instructions (coordinator): keep, verbatim, every run id and its wave, each plan path and the step it is at, every claim id and path, every operator or Overlord ruling with its date, every open ask and item id, and every mail you have not answered. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
+    "compactText": "Compaction instructions (coordinator): keep, verbatim, every run id and its wave, each plan path and the step it is at, every claim id and path, every operator or Overlord ruling with its date, every open ask and item id, every mail you have not answered, the act you were about to take and every ready step, and take that act next. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {
       "idleCompaction": false
     },
-    "env": {},
+    "env": {
+      "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"
+    },
     "longLived": true,
     "settings": {}
   },
@@ -26,6 +30,7 @@
     "env": {
       "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
       "CLAUDE_CODE_FORK_SUBAGENT": "0",
+      "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS": "1",
       "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
       "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"
     },
@@ -52,6 +57,18 @@
       "ccrc-overlord": "overlord-skill"
     },
     "surfaceSettings": {
+      "claudeMdExcludes": [
+        "**/.claude*/CLAUDE.md",
+        "**/.claude*/rules/**"
+      ],
+      "deniedMcpServers": [
+        {
+          "serverName": "easel"
+        }
+      ],
+      "enabledPlugins": {
+        "cc-plugin-easel@builtin": false
+      },
       "hooks": {
         "PermissionRequest": [
           {
@@ -221,7 +238,8 @@
           "Workflow",
           "CronCreate",
           "CronList",
-          "CronDelete"
+          "CronDelete",
+          "EndConversation"
         ]
       },
       "statusLine": {
@@ -242,7 +260,9 @@
     "autoMemory": "off",
     "compactText": "Compaction instructions (plain): keep, verbatim, every id, path and sha you were given, and every instruction the operator gave, in its words. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {},
-    "env": {},
+    "env": {
+      "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"
+    },
     "longLived": false,
     "settings": {}
   },
@@ -253,7 +273,8 @@
     "env": {
       "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
       "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
-      "CLAUDE_CODE_FORK_SUBAGENT": "0"
+      "CLAUDE_CODE_FORK_SUBAGENT": "0",
+      "CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS": "1"
     },
     "flags": [
       "--setting-sources",
@@ -274,6 +295,14 @@
     },
     "stagedSkills": {},
     "surfaceSettings": {
+      "deniedMcpServers": [
+        {
+          "serverName": "easel"
+        }
+      ],
+      "enabledPlugins": {
+        "cc-plugin-easel@builtin": false
+      },
       "hooks": {
         "PermissionRequest": [
           {
@@ -449,7 +478,8 @@
           "CronList",
           "CronDelete",
           "SendMessage",
-          "ListAgents"
+          "ListAgents",
+          "EndConversation"
         ]
       },
       "statusLine": {
@@ -463,7 +493,9 @@
     "autoMemory": "off",
     "compactText": "Compaction instructions (reviewer): keep, verbatim, the plan path, the task and step, the failing test or command and its last output line, every deviation slug or number, and the branch tip sha. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {},
-    "env": {},
+    "env": {
+      "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"
+    },
     "longLived": false,
     "settings": {}
   },
@@ -471,7 +503,9 @@
     "autoMemory": "off",
     "compactText": "Compaction instructions (worker): keep, verbatim, the plan path, the task and step, the failing test or command and its last output line, every deviation slug or number, and the branch tip sha. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {},
-    "env": {},
+    "env": {
+      "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"
+    },
     "longLived": false,
     "settings": {}
   }

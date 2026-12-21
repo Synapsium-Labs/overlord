@@ -250,6 +250,10 @@ export function laneFactsOf(a: AccountDef, limits: Record<string, AccountLimits>
   return {
     anthropic: a.telemetry === 'anthropic', seven: sevenOf(limits[a.id]), share: shareFor(shares, a.id),
     fableBilling: a.fableBilling ?? 'unset', continuity: a.continuity !== null ? 'recorded' : 'none',
+    // D-9706: only a Codex lane has a model class registry, and it lives on the fleet box, which these paths do not read: a
+    // Fable question about a Codex lane is unmeasured here rather than guessed (ccd, the authority, measures it at every
+    // placement), and every other lane has no registry to pin a Fable model, which is a fact (`none`), as in ccd.
+    fableModel: a.telemetry === 'codex' ? 'unread' : 'none',
   };
 }
 
@@ -400,7 +404,8 @@ export function projectHome(
   // is the twin; `projected-home.test.ts` drives both over one fixture table.
   const able = cls === 'default' ? eligible : eligible.filter((a) =>
     // `anthropic` is `telemetry === 'anthropic'`: an `openrouter` lane and a `none` compatible lane (D-5521)
-    // are not Anthropic backends, so `fable` is `unservable` (`backend`) there.
+    // are not Anthropic backends. `fable` there is unmeasured on this side (D-9706: no registry read), so the
+    // lane stays a candidate, as every unmeasured lane does; ccd's placement decides it from the lane's registry (D-9705).
     // A project side asks as `other`, byte for byte as before; a set side asks as `set-side` (the Overlord's arms).
     serviceability(cls, laneFactsOf(a, limits, shares), askingOf(pool), nowS)
       .kind !== 'unservable');
@@ -520,6 +525,12 @@ export function projectPlacement(
   return { kind: 'projected', wrapper: home.wrapper, score: home.score };
 }
 
+/** The lanes a registry listing marks off: `<id>-disabled` is ccd's per-lane kill switch. The one spelling of that
+ *  narrowing, for `readLaneStates`, `readLimits` and the settings writer that re-measures the marker. Pure. */
+export function disabledLanesOf(names: readonly string[]): Set<string> {
+  return new Set(names.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)));
+}
+
 /** Each lane's state file as read, and the lanes the registry marks off, for `GET /api/accounts`'s `lanes`. */
 export interface LaneStatesRead {
   readonly lanes: Readonly<Record<string, LaneStateRead>>;
@@ -541,7 +552,7 @@ export async function readLaneStates(io: FleetIO, cfg: CcrcConfig): Promise<Lane
   // own `disabled` still does.
   const reg = await io.readdirMeasured(cfg.registryDir);
   const regNames = reg.ok ? reg.entries : [];
-  const disabled = new Set(regNames.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)));
+  const disabled = disabledLanesOf(regNames);
   const lanes: Record<string, LaneStateRead> = {};
   await Promise.all(cfg.roster.accounts.map(async ({ id }) => {
     const r = await io.readFileMeasured(path.join(dir, `${id}.json`));
@@ -569,9 +580,7 @@ export async function readLimits(
   const names = (await io.readdir(cfg.limitsDir)) ?? [];
   // One listing, not one stat per account.
   const regNames = registryNames ?? (await io.readdir(cfg.registryDir)) ?? [];
-  const disabledLanes = new Set(
-    regNames.filter((n) => n.endsWith('-disabled')).map((n) => n.slice(0, -'-disabled'.length)),
-  );
+  const disabledLanes = disabledLanesOf(regNames);
   // The same `readdir`, a second suffix — but the FILENAME is only a
   // candidate list, never the verdict: `authDeadMarkerOk` re-reads exactly the
   // names that already matched (normally zero on a healthy fleet), never one

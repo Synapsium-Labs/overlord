@@ -31,8 +31,12 @@ import { CaptureDesk, type CaptureRunnerLike } from './captureDesk.js';
 import { nodeDeliveryDriver } from './captureDeliveryRun.js';
 import { nodeFramesDriver } from './captureFramesRun.js';
 import { framesScan } from '../../../shared/framesScan.mjs';
-import { CaptureRunner, tmuxLauncher, type CaptureDeliveryDeps, type CaptureFramesDeps, type CaptureLauncher, type TmuxLauncherSeams } from './captureRunner.js';
+import { nodeOwnListsFs } from './captureOwnListsChecks.js';
+import { CaptureRunner, tmuxLauncher, type CaptureDeliveryDeps, type CaptureFramesDeps, type CaptureLauncher, type CaptureOwnListsDeps, type TmuxLauncherSeams } from './captureRunner.js';
 import { startStandIn, type StandIn } from './captureStub.js';
+import { KitDesk, KIT_REAP_EVERY_MS, type KitDeskDeps } from './kitDesk.js';
+import { githubUrlOf, kitShell, KIT_FETCH_MAX_FILE_BYTES, runKitFetch } from './kitFetch.js';
+import { TESTBOX_KIT_DEADLINE_MS } from '../../../shared/agent-protocol.js';
 import { durationMs, hostPort, readRepoRows, readTestboxConfig, type TestboxConfig } from './config.js';
 import { reflinkProbe, reflinkProbeDir } from './fsprobe.js';
 import { attachDrainer, Drainer, drainerOf } from './drainer.js';
@@ -231,6 +235,9 @@ export interface CaptureSeams {
   readonly delivery?: DeliveryWiring | null;
   /** The box frames recipe's wiring; `null` wires none. Absent: {@link framesWiring}. */
   readonly frames?: FramesWiring | null;
+  /** The own-lists recipe's reads (own lists W1c). Absent: the node folder and `/proc` reads. Its process wait is never a seam's:
+   *  it comes from the timing contract the runner is built from. */
+  readonly ownLists?: Pick<CaptureOwnListsDeps, 'fs' | 'readText'>;
 }
 
 /** The frames recipe's wiring past its bounds: the driver, the tmux config, the box's private strings and the scan. */
@@ -300,16 +307,38 @@ export const deliveryOf = (seams: CaptureSeams, t: CaptureTimings, release: stri
   return d === undefined || d === null ? {} : { delivery: { ...d, release, settleMs: t.deliverySettleMs, quietMs: t.deliveryQuietMs } };
 };
 
+/** The command that runs the recorder, as argv: this process's node and the compiled recorder (`capture.ts#captureSettings`). The
+ *  own-lists recipe writes these words into a double-quoted hook command, so each must pass `captureOwnLists.ts#recorderSettingsOf`'s
+ *  rule on this release's path (`testbox-capture-own-lists.test.ts` holds that, so a release whose path could never compose is red
+ *  there, never a silent refusal on the box). */
+export const captureRecorder = (): readonly string[] => [process.execPath, compiledRecorder()];
+
+/** The runner's own-lists dependencies (own lists W1c): the box's own folder and `/proc` reads (the seam's, or the node ones), with
+ *  `t`'s process wait, so that bound is the one contract's and never a seam's. */
+export const ownListsOf = (seams: CaptureSeams, t: CaptureTimings): { ownLists: CaptureOwnListsDeps } =>
+  ({ ownLists: { ...(seams.ownLists ?? { fs: nodeOwnListsFs() }), processWaitMs: t.ownListsProcessMs } });
+
 export function captureRunnerFor(root: string, tmuxBase: string, toolsPath: () => string | null, t: CaptureTimings = CAPTURE_TIMINGS, seams: CaptureSeams = {}, release: string | null = null): CaptureRunner {
   return new CaptureRunner({
-    root, tmuxBase, recorder: [process.execPath, compiledRecorder()], toolsPath,
+    root, tmuxBase, recorder: captureRecorder(), toolsPath,
     launcher: seams.launcher ?? tmuxLauncher('tmux', t.tmuxCallMs, seams.tmux),
     standIn: seams.standIn ?? ((reply) => startStandIn(reply === undefined ? {} : { reply })),
     stepTimeoutMs: t.stepMs, exitTimeoutMs: t.exitMs, pollMs: t.pollMs, stopWaitMs: t.stopWaitMs, standInCloseMs: t.standInCloseMs,
     ...deliveryOf(seams, t, release),
     ...framesOf(seams, t, release),
+    ...ownListsOf(seams, t),
     ...(seams.now === undefined ? {} : { now: seams.now }), ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
   });
+}
+
+/** The kit desk (Kit W25): the role from the box's own lines, and the runner with git behind `kitShell` (the cap and the empty
+ *  environment are the runner's own, so the exec's environment is only `PATH` and `LANG`), GitHub's URL, the service's `tar`, and
+ *  every call bounded by the kit deadline. */
+export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now(), run?: KitDeskDeps['run']): KitDesk {
+  const exec = boundedExec({ PATH: SERVICE_PATH, LANG: 'C' }, TESTBOX_KIT_DEADLINE_MS);
+  const deps = { shell: kitShell(exec), remoteUrlOf: githubUrlOf, root: cfg.root, tar: exec, now, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES };
+  // `run` is a test's seam (the real one reaches GitHub); the service never passes one.
+  return new KitDesk({ role: probeRole(cfg.lines), run: run ?? ((id, source) => runKitFetch(deps, id, source)), root: cfg.root });
 }
 
 /** What the desk reads of a build's file (L3): its own kind through `lstat`, never a link's target, its hard-link count and
@@ -437,6 +466,7 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
     // Spec 2026-11-22 PR 3b: the capture's tools are the current set's when each capture starts, and it starts only while
     // the box admits work (gate G2).
     captures: captureDeskFor(cfg, { ...seams.capture, release: facts.release, toolsPath: () => tools.bin(), admitting: () => tools.admitting() }),
+    kits: kitDeskFor(cfg, seams.box?.now),
     // D-8907: a submission queued while a drain has the queue on disk goes there at once; a cancel for a run on disk
     // removes it there; and a run on disk keeps its id.
     queued: () => drain.queued(), cancelHandedOver: (id) => tools.cancelHandedOver(id), handedOver: (id) => tools.handedOver(id),
@@ -506,10 +536,14 @@ async function main(): Promise<void> {
     ticking = true;
     void timerWork(service).finally(() => { ticking = false; });
   }, cfg.fetchEveryMs);
+  // Kit W25 (decision 8): the kit desk's reaper, once now and every minute, beside the service's timer, never awaited.
+  service.reapKits(Date.now());
+  const kitTimer = setInterval(() => service.reapKits(Date.now()), KIT_REAP_EVERY_MS);
   console.log(`ccrc-testbox on ${cfg.listen.host}:${server.port}`);
   for (const sig of ['SIGINT', 'SIGTERM'] as const) {
     process.on(sig, () => {
       clearInterval(timer);
+      clearInterval(kitTimer);
       clearInterval(drainTimer);
       // The two files say this process serves: they go before it does.
       boxFs.remove(path.join(BOX_PATHS.runtimeDir, READY_FILE));

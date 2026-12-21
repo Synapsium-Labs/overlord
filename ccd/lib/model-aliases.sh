@@ -28,7 +28,8 @@ MODEL_ALIASES_DIR="$HOME/.ccrc/models"
 # THE ONE JQ PROGRAM of both readers: it answers every class of a wrapper at once, one `<class> <answer>` line each, so a tick
 # that asks four classes forks once. `$mode` picks the Anthropic arm (`aliases`: the aliases and advance files; `held`: the same, and with the aliases file ABSENT
 # it answers each class's hold from the advance file alone, `facts - - <held-id|-> - -`, for a launch) or the Codex arm
-# (`codex`: the registry and the catalogue). The id shape is `MODEL_ID_RE`'s, `shared/models.mjs`'s one owner, copied with `\z`
+# (`codex`: the registry and the catalogue; `codexpin`: the same two files, asked only whether the class's pinned model is one the
+# catalogue lists, D-9705). The id shape is `MODEL_ID_RE`'s, `shared/models.mjs`'s one owner, copied with `\z`
 # in place of `$` (the engine's `$` also matches before a final newline, which would splice a second line into an answer). An
 # effort level or orphaned level is spliced into a line, so it must be one token of `[A-Za-z0-9._-]`; anything else is invalid.
 MODEL_ALIASES_JQ='
@@ -94,9 +95,20 @@ def codex($R; $C; $c):
           end
       end
   end;
+def codexpin($R; $C; $c):
+  if $R.st != "ok" or $C.st != "ok" then "unknown"
+  elif ($R.v | type) != "object" or ($R.v.classes | type) != "object" or ($C.v | type) != "object" or ($C.v.models | type) != "array" then "unknown"
+  else
+    ($R.v.classes[$c] // null) as $pin
+    | if $pin == null then "none"
+      elif ($pin | isid | not) then "unknown"
+      elif any($C.v.models[]; type == "object" and .id == $pin) then "pinned"
+      else "none"
+      end
+  end;
 load($as; $at) as $A | load($bs; $bt) as $B
 | ($classes | split(" "))[] as $c
-| "\($c) \(if $mode == "codex" then codex($A; $B; $c) else anthropic($A; $B; $c) end)"
+| "\($c) \(if $mode == "codex" then codex($A; $B; $c) elif $mode == "codexpin" then codexpin($A; $B; $c) else anthropic($A; $B; $c) end)"
 '
 
 _ma_file_to() {   # var file -> var = `absent` (no such path), `unreadable` (a path that is no readable regular file: a FIFO, a directory) or `ok:<bytes>`; builtins only, never opens a non-regular file; rc 0
@@ -122,7 +134,9 @@ _ma_answer_to() {   # var mode wrapper class file-a file-b -> var = the answer l
   _ma_file_to __ma_a "$5"; _ma_file_to __ma_b "$6"
   # A file that is no regular, readable file decides the answer without jq (the same words the jq program gives): the supervise tick asks
   # from `_route_effort_for_to` on every box, most of which have no model files yet, and an unread file must cost no fork (every TICK_BUDGET).
-  if [[ "$2" == codex ]]; then
+  if [[ "$2" == codexpin && "${__ma_a%%:*}" == absent ]]; then
+    printf -v "$1" '%s' none; return 0   # no registry: nobody classified a model on this lane (D-9705), a fact, not an unread
+  elif [[ "$2" == codex || "$2" == codexpin ]]; then
     [[ "${__ma_a%%:*}" == ok && "${__ma_b%%:*}" == ok ]] || { printf -v "$1" '%s' unknown; return 0; }
   elif [[ "${__ma_a%%:*}" != ok && ! ( "$__ma_m" == held && "${__ma_a%%:*}" == absent && "${__ma_b%%:*}" != absent ) ]]; then   # (a launch, mode `held`, reads the advance file when only the aliases file is absent)
     if [[ "${__ma_a%%:*}" == absent ]]; then printf -v "$1" '%s' absent; else printf -v "$1" '%s' 'unreadable aliases'; fi
@@ -133,7 +147,7 @@ _ma_answer_to() {   # var mode wrapper class file-a file-b -> var = the answer l
     __ma_out="$(jq -n -r --arg mode "$__ma_m" --arg as "${__ma_a%%:*}" --arg at "${__ma_a#*:}" --arg bs "${__ma_b%%:*}" --arg bt "${__ma_b#*:}" \
       --arg classes "${__ma_cl% }" "$MODEL_ALIASES_JQ" 2>/dev/null)" || __ma_out=''
     if [[ -z "$__ma_out" ]]; then   # jq failed: not cached, so the next ask tries again
-      printf -v "$1" '%s' "$([[ "$2" == codex ]] && echo unknown || echo 'unreadable aliases')"
+      printf -v "$1" '%s' "$([[ "$2" == codex || "$2" == codexpin ]] && echo unknown || echo 'unreadable aliases')"
       return 0
     fi
     while IFS= read -r __ma_line; do _MA_ANS["$__ma_ck:${__ma_line%% *}"]="${__ma_line#* }"; done <<< "$__ma_out"
@@ -147,6 +161,16 @@ _alias_facts_to() {   # var wrapper class -> var = ONE line: `absent`, `unreadab
   _ma_answer_to "$1" aliases "$2" "$3" "$MODEL_ALIASES_DIR/$2.aliases.json" "$MODEL_ALIASES_DIR/$2.advance.json"
 }
 
+# A NON-ANTHROPIC LANE'S FABLE MODEL (D-9705): the class registry is the operator's classification of a lane's models (design
+# 2026-09-08 §4: Astra is Fable-class on a Codex lane), and `--model fable` reaches that model through the lane's settings env, so
+# whether such a lane can serve Fable is whether its registry pins a fable model its catalogue lists. Asked by `_serviceable` only.
+_fable_pin_to() {   # var wrapper -> var = `pinned` (a Codex lane whose registry pins a fable model its catalogue lists), `none` (no Codex lane, no registry, no pin, or a pin the catalogue does not list), `unknown` (a file that cannot be read or parsed); rc 0
+  if ! _is_codex_backend "$2"; then printf -v "$1" '%s' none; return 0; fi
+  _ma_codex_to "$1" codexpin "$2" fable
+}
+_ma_codex_to() {   # var mode wrapper class -> var = `_ma_answer_to`'s answer over a Codex lane's two files, the registry and the catalogue (the one line that names them, D-9705); rc 0
+  _ma_answer_to "$1" "$2" "$3" "$4" "$MODEL_ALIASES_DIR/$3.classes.json" "$MODEL_ALIASES_DIR/$3.json"
+}
 _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort levels: an Anthropic lane's `<efforts>` (comma list, `none`, `-`), a Codex lane's catalogue levels (comma list, `-` for an empty or missing list), `unknown` when the files cannot say; rc 0
   local __lc_ans __lc_a __lc_b __lc_e
   if _is_anthropic_backend "$2"; then
@@ -154,7 +178,7 @@ _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort lev
     read -r __lc_a __lc_b __lc_e _ <<< "$__lc_ans"
     if [[ "$__lc_a" == facts ]]; then printf -v "$1" '%s' "$__lc_e"; else printf -v "$1" '%s' unknown; fi
   elif _is_codex_backend "$2"; then
-    _ma_answer_to "$1" codex "$2" "$3" "$MODEL_ALIASES_DIR/$2.classes.json" "$MODEL_ALIASES_DIR/$2.json"
+    _ma_codex_to "$1" codex "$2" "$3"
   else
     printf -v "$1" '%s' unknown
   fi
@@ -329,12 +353,19 @@ _route_applied_put() {   # id list [keep] -> writes routeapplied; with `keep` th
   _plat_mv_notdir "$tmp" "$REG/$id.routeapplied" || { rm -f -- "$tmp"; return 1; }
 }
 
-_route_applied_unpick_to() {   # var list -> var = the word list without `model=` and `picked=` (a class change drops both); builtins only; rc 0
-  local __up_w __up_out=''
+_route_applied_unpick_to() {   # var list -> var = the word list without `model=` and `picked=` (a class change drops both), and without `effort=` when `effortseen=` stands beside it (D-9781); builtins only; rc 0
+  # A SEEN EFFORT GOES WITH THE CLASS (D-9781): `effortseen=` marks a level the
+  # status line showed and nothing typed (`_route_apply_now`'s rc 4), which may
+  # be the model's default, and a default follows the model — a typed
+  # session-only level survives it (D-2811). Dropping both leaves the effort
+  # pending, so the next pass measures it again under the new class.
+  local __up_w __up_out='' __up_seen=''
   local -a __up_words=()
   read -r -a __up_words <<< "$2"
+  [[ " $2 " == *" effortseen="* ]] && __up_seen=1
   for __up_w in ${__up_words[@]+"${__up_words[@]}"}; do
     [[ "$__up_w" == model=* || "$__up_w" == picked=* ]] && continue
+    [[ -n "$__up_seen" && ( "$__up_w" == effort=* || "$__up_w" == effortseen=* ) ]] && continue
     __up_out="${__up_out:+$__up_out }$__up_w"
   done
   printf -v "$1" '%s' "$__up_out"
@@ -413,5 +444,40 @@ _held_model_env_to() {   # var wrapper [id] -> var = the env words (each followe
   if [[ -n "$__hm_unread" && -n "$__hm_id" ]] && ! _route_note_floored "$__hm_id" heldunread; then
     echo "$(date '+%F %T') held-unread $__hm_id: $__hm_w's aliases or advance file could not be read ($__hm_unread) — launched on the alias, no held id; ccrc doctor names the file" >> "$REG/swap.log"
   fi
+  return 0
+}
+
+# THE WINDOW A LANE'S SETTINGS STATE (D-9708): the one reader of the window `shared/modelenv.mjs#contextWindowFor` writes into
+# the lane's settings.json, for `_provider_move_fits` and the session window below. rc 0 with var = the stated tokens; rc 1 when
+# nothing states one (no settings file, or no window in it); rc 2 when the settings file stands and cannot be read.
+_lane_stated_window_to() {   # var wrapper -> rc 0 stated | 1 none stated | 2 unreadable
+  local __lw_d __lw_t __lw_re='"CLAUDE_CODE_MAX_CONTEXT_TOKENS"[[:space:]]*:[[:space:]]*"?([0-9]{1,8})"?[[:space:]]*[,}]'
+  printf -v "$1" '%s' ""
+  _cfg_dir_to __lw_d "$2"
+  if [[ -f "$__lw_d/settings.json" ]] && _file_read_to __lw_t "$__lw_d/settings.json"; then
+    [[ "$__lw_t" =~ $__lw_re ]] || return 1
+    printf -v "$1" '%s' "${BASH_REMATCH[1]}"; return 0
+  fi
+  [[ -e "$__lw_d/settings.json" || -L "$__lw_d/settings.json" ]] && return 2
+  return 1
+}
+
+# ONE SESSION'S OWN WINDOW (D-9708). A lane's settings state ONE window, the smallest of every class model's, because Claude
+# Code applies it to every model in a session; so a lane whose Fable or Haiku model holds a smaller window than its Opus model
+# held every Opus session to it, and the renewal thresholds that follow the window fired early (measured 2026-12-14: 272k for
+# a model that promises 500k). The models writer renders, per class and for `default`, the window of the models that carry a
+# session's conversation (its own class model and the subagent's) and the settings fragment that states it
+# (`<lane>.classwindows.tsv`, `shared/modelenv.mjs#classWindowsTsv`). Here the spawn merges that fragment into its one
+# `--settings`, ONLY when it RAISES the window the lane states: a lane with no stated window, an unreadable settings file, an
+# absent or malformed row, or a window not above the lane's composes nothing, so a session never runs below the lane's rule.
+_class_window_compose() {   # id wrapper class launchflags -> CLASSWIN_SPAWN_FLAGS (raised, or the flags as they were); never fails
+  CLASSWIN_SPAWN_FLAGS="$4"
+  local f="$MODEL_ALIASES_DIR/$2.classwindows.tsv" key="${3:-default}" c="" t="" frag="" lane=""
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  _lane_stated_window_to lane "$2" || return 0
+  while IFS=$'\t' read -r c t frag; do [[ "$c" == "$key" ]] && break; c=""; done < "$f"
+  [[ "$c" == "$key" && "$t" =~ ^[1-9][0-9]{3,7}$ && "$frag" == "{"* && "$frag" != *"'"* ]] || return 0
+  (( 10#$t > 10#$lane )) || return 0
+  _spawn_settings_last "$1" "$4" "$frag" "the session's own window" && CLASSWIN_SPAWN_FLAGS="$SPAWN_SETTINGS_FLAGS"
   return 0
 }

@@ -160,6 +160,8 @@ const ENV_ONLY: Record<string, { cls: EnvOnlyClass; why: string }> = {
   CCRC_CGROUP_ROOT: { cls: 'fixture-path', why: '`_check_scopes` reads the cgroup tree there, which a test points at a fixture.' },
   CCRC_PROC_ROOT: { cls: 'fixture-path', why: '`_check_scopes` and the host pressure reader `_psi_over` (D-7876) read /proc there, which a test points at a fixture.' },
   CCRC_ALLOW_SANDBOX_LAUNCHCTL: { cls: 'fixture-path', why: '`_svc_launchctl` lets a harness that asks reach launchctl from a home that is not the real one.' },
+  CCRC_LOGIN_OS: { cls: 'fixture-path', why: 'the doctor\'s credentials check and account health read the operating system name from this, `uname -s` unless set, to decide whether a launcher is asked for its sign-in (macOS only, where the login leaves no file); a harness sets it so a test is the same on a macOS runner, and a live box never sets it.' },
+  CCRC_SVC_CONSOLE: { cls: 'fixture-path', why: '`_svc_domain` decides gui or user from who owns this path, /dev/console unless set once at source time; a harness points it at a file its user owns so a simulated Mac on a Linux runner takes the console owner\'s path (D-9472), and a live box never sets it.' },
   CCRC_CODEX_AUTH_BASE: { cls: 'fixture-path', why: '`_codex_bridge_prepare` forwards it to a direct lane\'s bridge only when its caller set it, the auth endpoint a test points at a loopback fake and a live box never sets (D-6921).' },
   // per run: the address for one run.
   CCRC_ADDR: { cls: 'per-run', why: '`_box_server_addr` takes it as one run\'s address, the box\'s own being CCRC_HOST and CCRC_PORT read from the file.' },
@@ -171,6 +173,7 @@ const ENV_ONLY: Record<string, { cls: EnvOnlyClass; why: string }> = {
   CCRC_DEPLOY_ENV: { cls: 'rollout', why: '`cmd_rollout` reads it as the path of the deploying machine\'s deploy.env.' },
   // handshake: passed between ccrc's own processes.
   CCRC_UPDATE_LOCK_HELD: { cls: 'handshake', why: '`_upd_lock` and `cmd_update`\'s restore arm read it as the marker a parent holding the update lock passes its child.' },
+  CCRC_SETUP_NEXT: { cls: 'handshake', why: '`cmd_doctor` reads it as the mark install.sh passes the staged install when the setup step runs next, so that one closing doctor defers the three checks setup settles (D-9668).' },
   CCRC_UPDATE_VERIFIED: { cls: 'handshake', why: '`_inst_installed` reads it as the mark a `ccrc … update` parent passes its install spine.' },
   CCRC_UPDATE_SPINE: { cls: 'handshake', why: '`_inst_installed` reads it as the pid of the `ccrc … update` parent that set CCRC_UPDATE_VERIFIED.' },
   CCRC_NODE: { cls: 'handshake', why: 'The interpreter an installer or a parent script hands to the scripts it runs, read by ccd/ccrc-setup for its record writer and its `gh api user` reader, and by `_inst_sizing` and doctor\'s `_check_sizing` for the sizing op; unset, node from PATH.' },
@@ -413,7 +416,7 @@ describe('W24: every ccrc setting is read through _ccrc_knob, and every environm
     expect(hits).toEqual([]);
   });
 
-  it('C4: _ccrc_knob and _keep_knob take a setting by its literal name, every setting is taken somewhere, and only four calls pass a name in a variable', () => {
+  it('C4: _ccrc_knob and _keep_knob take a setting by its literal name, every setting is taken somewhere, and only five calls pass a name in a variable', () => {
     const literal = new Set<string>();
     const variable: string[] = [];
     for (const code of KNOB_CODE()) for (const m of code.matchAll(/\b(?:_ccrc_knob|_keep_knob) (CCRC_[A-Z0-9_]+)/g)) literal.add(m[1]);
@@ -427,7 +430,10 @@ describe('W24: every ccrc setting is read through _ccrc_knob, and every environm
     // for a key it was already handed by its literal name and that is one of the sixteen in TB_OVERLAY_KEYS.
     // The fourth is the same read of the sized file (effortless install wave 2): `_ccrc_knob` calls itself with `sized.env` as the file, for a key
     // it was already handed by its literal name and that is one of the eleven in SIZED_KEYS.
-    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob']);
+    // The fifth is the settings writer's measure (settings S5, `ccrc settings set`, `_settings_measured`): it reads the file's line
+    // for the one key the writer was handed, a key `_settings_settable` has admitted from BOX_SETTINGS_TABLE's value rows, before
+    // it rewrites that line and again from the rewritten temp file before the rename (review 6418 F1, F4).
+    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $2 in _settings_measured', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob']);
   });
 
   it('C5: every name read from the environment outside the reader is a reasoned exception, and every exception is still read', () => {

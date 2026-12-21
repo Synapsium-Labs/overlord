@@ -84,6 +84,9 @@ ledger. PR A's notes are in `notes.md` beside this file.
   exclude written is `<workdir>/.git/info/exclude`, so `git rev-parse` is no longer asked. A linked-worktree case pins the
   refusal and that the parent's exclude file stays clean; a non-git workspace now reads `the workspace is not its own
   repository`.
+  **Replaced by D-9660 (2026-12-14, #4874).** `ws-add` makes a linked worktree, so this rule refused every start. A linked
+  worktree is now accepted: ccd writes the two names into the workspace's own top-level `.gitignore`, which also ignores
+  itself, and never into the shared exclude file. F5's reason stands, and so does the own-repository arm above.
 - **`doctor-asks-pool-answer-per-account`** (F6, ruled): for a designated row with a `poolset`, doctor asks
   `ccd pool-answer --session <id> --account <a>` of each rostered account (bounded by `CCRC_DOCTOR_DOCS_TIMEOUT`) and
   FAILs only those that answer `serve`, so `_acct_pool_state` stays the projection's one reader. `pool-answer` gains the

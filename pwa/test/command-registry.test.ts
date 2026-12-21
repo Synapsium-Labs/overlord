@@ -77,8 +77,9 @@ describe('the base commands', () => {
   });
 
   it('the two Settings diagnostics keep their own routes and Go to commands, and are not sections (library 1.1 take-up, Task 9)', () => {
-    // Eight since polish wave 214 (Debug, whose page is now their door).
-    expect(SETTINGS_SECTIONS).toHaveLength(8);
+    // Ten since Projects P1 (Projects, the first); nine since settings plan S1 Task 5 (Edit as JSON); eight since polish wave 214
+    // (Debug, whose page is now their door).
+    expect(SETTINGS_SECTIONS).toHaveLength(10);
     for (const [id, path] of [['go-reader-lab', '/settings/reader-lab'], ['go-measure-highlighting', '/settings/measure-highlighting']] as const) {
       expect(GO_TO.find((g) => g.id === id)?.path, id).toBe(path);
       expect(matchRoute(path)?.route.id, path).toBe(id.slice(3));
@@ -136,6 +137,8 @@ describe("the ids are W2's door table's", () => {
       // The Flows screen (flows design 2026-11-19 §9): a top route's door.
       'go-flows',
       // Settings Task R2b1 (D-5504): one per section, its door the section's index row.
+      // Projects P1: Settings › Projects, the first section; its door is its index row.
+      'go-settings-projects',
       'go-settings-updates', 'go-settings-appearance', 'go-settings-notifications', 'go-settings-automation',
       'go-settings-security',
       // D-8932: the Integrations section, Settings' sixth; its door is its index row.
@@ -157,7 +160,9 @@ describe("the ids are W2's door table's", () => {
       'go-overlord', 'go-home',
       // Overlord W1 home C: Settings › Overlord, Settings' seventh section, offered only under the word.
       'go-settings-overlord',
-      // Polish wave 214: Settings › Debug, Settings' eighth and last section; its door is its index row.
+      // Settings plan S1 Task 5: Settings › Edit as JSON, Settings' eighth section; its door is its index row.
+      'go-settings-edit-as-json',
+      // Polish wave 214: Settings › Debug, Settings' ninth and last section; its door is its index row.
       'go-settings-debug',
       // The reader-mode plan, Task XR1.5: `r` enters and leaves reader mode on a Docs page; the palette never lists it.
       'toggle-reader-mode',
@@ -165,6 +170,9 @@ describe("the ids are W2's door table's", () => {
       'reader-layout-default', 'reader-layout-classic', 'reader-layout-editorial', 'reader-layout-review', 'reader-layout-guided',
       // Effortless install wave 10: the first-run steps' page, the console's help door to `/setup`.
       'open-setup',
+      // Programme console C1 (design 2026-12-15 §5.1): Projects, the first place, and the palette's two pages, "Go to project…"
+      // and "Go to programme…", offered while the console index lists one.
+      'go-projects', 'go-project', 'go-programme',
     ].sort());
   });
 
@@ -183,7 +191,7 @@ describe('the session commands (W2 Task S2d)', () => {
   const ctx = (session: CommandContext['session']): CommandContext => ({
     path: '/s/project-a-one', sessions: [], runs: [], navigate: () => {}, setSkin: () => {}, setTheme: () => {}, setCharacter: () => {},
     openShortcuts: () => {}, openNewSession: () => {}, openPalette: () => {}, paletteOpen: false, session, overview: null,
-    home: { place: 'fleet', why: 'not-advertised' }, overlordShown: false,
+    home: { place: 'projects', why: 'not-advertised' }, overlordShown: false,
   });
 
   it('are offered only while a session screen hosts its flows, and only where the flows offer the item', () => {
@@ -279,17 +287,30 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
       && id !== 'go-settings-overlord'
       // Polish wave 214: Go to Settings › Debug the same way; its own rank row and place are pinned below.
       && id !== 'go-settings-debug'
+      // Settings plan S1 Task 5: Go to Settings › Edit as JSON the same way; its own place is pinned below.
+      && id !== 'go-settings-edit-as-json'
+      // Projects P1: Go to Settings › Projects the same way; its own rank row and place are pinned below.
+      && id !== 'go-settings-projects'
       // Reader mode's `r` (X6 XR1.5) is read without the same way: its `when` keeps it out of the palette.
       && id !== 'toggle-reader-mode'
       // The reader layouts' five commands (D-9180) are read without the same way: their `when` keeps them off every other screen, and
       // their place (last) and titles are pinned in reader-mode-commands.test.ts.
       && !id.startsWith('reader-layout-')
       // Effortless install wave 10's help door to `/setup` the same way; its place (after Show shortcuts) is pinned in its own case.
-      && id !== 'open-setup');
+      && id !== 'open-setup'
+      // Programme console C1: Go to Projects and the two palette pages the same way; their own rows are pinned below.
+      && id !== 'go-projects' && id !== 'go-project' && id !== 'go-programme');
     // Desktop-polish PL5a adds `go-waiting` (a top route's door); the table is read without it, and its own place is below.
     // The Flows screen (flows design 2026-11-19 §9) adds `go-flows` the same way; its own place is below.
     const rankedBefore = (q: string): string[] => ranked(q).filter((id) => id !== 'go-waiting' && id !== 'go-flows');
     for (const [q, ids] of BEFORE) expect(rankedBefore(q), JSON.stringify(q)).toEqual(ids);
+    // Programmes is the first place, so its Go to leads the empty list, and the palette's two pages follow
+    // the places' Go to rows; "project" finds project management and the project page.
+    const first = rankCommands('', baseCommands()).map((c) => c.id);
+    expect(first[0]).toBe('go-projects');
+    expect(baseCommands().find((c) => c.id === 'go-projects')?.keys).toEqual(['g', 'p']);
+    expect(rankCommands('project', baseCommands()).map((c) => c.id)).toEqual(['go-settings-projects', 'go-project']);
+    expect(rankCommands('programme', baseCommands()).map((c) => c.id)).toEqual(['go-projects', 'go-programme']);
     // The command's own rank row: the one command whose title holds "flows", right after Go to Runs.
     expect(rankCommands('flows', baseCommands()).map((c) => c.id)).toEqual(['go-flows']);
     // The command's own rank row: the one command whose title holds "overview", and nothing answers "inspector" any more.
@@ -306,12 +327,18 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
     expect(empty.indexOf('go-settings-integrations'), 'after Security').toBe(empty.indexOf('go-settings-security') + 1);
     // Overlord W1 home C: Settings › Overlord, the seventh page, right after Integrations.
     expect(empty.indexOf('go-settings-overlord'), 'after Integrations').toBe(empty.indexOf('go-settings-integrations') + 1);
-    // Polish wave 214: Settings › Debug, the eighth page, right after the Overlord's, and the one command whose title holds "debug".
+    // Settings plan S1 Task 5: Settings › Edit as JSON, the eighth page, right after the Overlord's.
+    expect(baseCommands().find((c) => c.id === 'go-settings-edit-as-json')?.title).toBe('Go to Settings › Edit as JSON');
+    expect(empty.indexOf('go-settings-edit-as-json'), 'after Overlord').toBe(empty.indexOf('go-settings-overlord') + 1);
+    // Projects P1: Settings › Projects, the first page, right before Updates.
+    expect(baseCommands().find((c) => c.id === 'go-settings-projects')?.title).toBe('Go to Settings › Projects');
+    expect(empty.indexOf('go-settings-projects'), 'before Updates').toBe(empty.indexOf('go-settings-updates') - 1);
+    // Polish wave 214: Settings › Debug, the ninth page, right after Edit as JSON, and the one command whose title holds "debug".
     expect(rankCommands('debug', baseCommands()).map((c) => c.id)).toEqual(['go-settings-debug']);
-    expect(empty.indexOf('go-settings-debug'), 'after Overlord').toBe(empty.indexOf('go-settings-overlord') + 1);
-    // W5h-a: the one command whose title holds "measure", placed right after Settings' eight pages.
+    expect(empty.indexOf('go-settings-debug'), 'after Edit as JSON').toBe(empty.indexOf('go-settings-edit-as-json') + 1);
+    // W5h-a: the one command whose title holds "measure", placed right after Settings' nine pages.
     expect(rankCommands('measure', baseCommands()).map((c) => c.id)).toEqual(['go-measure-highlighting']);
-    expect(empty.indexOf('go-measure-highlighting'), 'after Settings\' eight pages').toBe(empty.indexOf('go-settings-debug') + 1);
+    expect(empty.indexOf('go-measure-highlighting'), 'after Settings\' nine pages').toBe(empty.indexOf('go-settings-debug') + 1);
     // The reader lab plan, Task 10: the one palette command whose title holds "reader", placed right after R19's page.
     // Reader mode's `r` (X6 XR1.5) also holds it, first, and its `when` keeps it out of the palette, so it is read apart.
     expect(rankCommands('reader', baseCommands()).map((c) => c.id)).toEqual(['toggle-reader-mode', 'go-reader-lab']);
@@ -330,20 +357,21 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
       home, overlordShown,
     });
     const ids = (c: CommandContext): string[] => available(baseCommands(), c).map((x) => x.id);
-    expect(ids(ctx(false, { place: 'fleet', why: 'not-advertised' }))).not.toContain('go-overlord');
+    expect(ids(ctx(false, { place: 'projects', why: 'not-advertised' }))).not.toContain('go-overlord');
     expect(ids(ctx(true, { place: 'overlord', why: 'designated' }))).toContain('go-overlord');
     const byId = (id: string) => baseCommands().find((c) => c.id === id)!;
     expect(byId('go-overlord').keys).toEqual(['g', 'o']);
     expect(byId('go-fleet').keys).toEqual(['g', 'f']);
     expect(byId('go-home').keys).toEqual(['g', 'h']);
-    expect(ids(ctx(false, { place: 'fleet', why: 'not-advertised' }))).toContain('go-home');
+    expect(ids(ctx(false, { place: 'projects', why: 'not-advertised' }))).toContain('go-home');
     byId('go-home').run(ctx(true, { place: 'overlord', why: 'designated' }));
-    byId('go-home').run(ctx(true, { place: 'fleet', why: 'rung-off' }));
-    byId('go-fleet').run(ctx(false, { place: 'fleet', why: 'none' }));
-    expect(nav).toEqual(['/overlord', '/fleet', '/fleet']);
+    byId('go-home').run(ctx(true, { place: 'projects', why: 'rung-off' }));
+    byId('go-fleet').run(ctx(false, { place: 'projects', why: 'none' }));
+    // Programme console C1: the home with no Overlord to open on is Projects.
+    expect(nav).toEqual(['/overlord', '/projects', '/fleet']);
     // Review 3319 A1: a chord runs its command whatever its `when`, so Go to Overlord's run refuses without the word.
-    byId('go-overlord').run(ctx(false, { place: 'fleet', why: 'not-advertised' }));
-    expect(nav, 'without the word, Go to Overlord moves nothing').toEqual(['/overlord', '/fleet', '/fleet']);
+    byId('go-overlord').run(ctx(false, { place: 'projects', why: 'not-advertised' }));
+    expect(nav, 'without the word, Go to Overlord moves nothing').toEqual(['/overlord', '/projects', '/fleet']);
     byId('go-overlord').run(ctx(true, { place: 'overlord', why: 'designated' }));
     expect(nav.at(-1)).toBe('/overlord');
     expect(rankCommands('home', baseCommands()).map((c) => c.id)[0]).toBe('go-home');
@@ -360,7 +388,7 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
     const ctx = (overlordShown: boolean): CommandContext => ({
       path: '/fleet', sessions: [], runs: [], navigate: (h) => { nav.push(h); }, setSkin: () => {}, setTheme: () => {}, setCharacter: () => {},
       openShortcuts: () => {}, openNewSession: () => {}, openPalette: () => {}, paletteOpen: false, session: null, overview: null,
-      home: { place: 'fleet', why: overlordShown ? 'none' : 'not-advertised' }, overlordShown,
+      home: { place: 'projects', why: overlordShown ? 'none' : 'not-advertised' }, overlordShown,
     });
     const go = baseCommands().find((c) => c.id === 'go-settings-overlord')!;
     expect(go.title).toBe('Go to Settings › The Overlord');

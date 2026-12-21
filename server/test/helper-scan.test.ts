@@ -8,7 +8,7 @@
 //
 // RED FIRST: committed before the code, against origin/main, where none of it exists.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { localIO, type FleetIO } from '../src/io.js';
 import { READ_FROM_MAX_BYTES } from '../../shared/agent-protocol.js';
@@ -123,7 +123,9 @@ describe('the time it reads back to (scanCutoff)', () => {
 describe('where it reads: backwards from the seam, in READ_FROM_MAX_BYTES reads, no byte twice', () => {
   it('every read is at most READ_FROM_MAX_BYTES, ends at or before the seam, and the reads tile the file below it exactly once', async () => {
     writeFileSync(file, fillerBlock(NOW - 60_000, 2 * MIB));
-    const end = size() - 300 * KIB;
+    // A line boundary: a seam inside a line has that line completed by one forward read (D-9861), the case below.
+    const end = readFileSync(file).lastIndexOf(10, size() - 300 * KIB - 1) + 1;
+    expect(end).toBeGreaterThan(0);
     const io = ranged();
     const scan = new HelperStartScan(io, file);
     await drain(scan, { file, end });
@@ -136,6 +138,44 @@ describe('where it reads: backwards from the seam, in READ_FROM_MAX_BYTES reads,
     expect(scan.cost.bytes).toBe(end);
     expect(scan.cost.reads).toBe(Math.ceil(end / READ_FROM_MAX_BYTES));
     expect(HELPER_SCAN_CHUNKS * READ_FROM_MAX_BYTES).toBe(HELPER_SCAN_BYTES);
+  });
+
+  it('a mid-line resumed seam: the reads below it tile the file once, and one forward read at the seam completes the cut line', async () => {
+    writeFileSync(file, fillerBlock(NOW - 60_000, 2 * MIB));
+    const bytes = readFileSync(file);
+    const end = size() - 300 * KIB;
+    expect(bytes[end - 1]).not.toBe(10); // inside a line
+    const cutBytes = bytes.indexOf(10, end) - end; // the distance from the seam to the cut line's newline
+    const io = ranged();
+    const scan = new HelperStartScan(io, file);
+    await drain(scan, { file, end });
+    expect(scan.cost.stop).toBe('start');
+    const below = io.ranges.filter((r) => r.offset < end).sort((a, b) => a.offset - b.offset);
+    expect(below[0]!.offset).toBe(0);
+    for (let k = 1; k < below.length; k++) expect(below[k]!.offset).toBe(below[k - 1]!.offset + below[k - 1]!.max);
+    expect(below[below.length - 1]!.offset + below[below.length - 1]!.max).toBe(end);
+    expect(io.ranges.filter((r) => r.offset >= end)).toEqual([{ offset: end, max: READ_FROM_MAX_BYTES }]);
+    expect(scan.cost.reads).toBe(Math.ceil(end / READ_FROM_MAX_BYTES) + 1);
+    expect(scan.cost.bytes).toBe(end + cutBytes + 1);
+  });
+
+  it('(fix round 1, F1) a resumed seam inside a line longer than two reads: the carried-whole read makes no forward read, the completing one makes exactly one', async () => {
+    const before = fillerBlock(NOW - 90_000, 100 * KIB);
+    const big = launchLine('a1', NOW - 60_000, 700 * KIB);
+    writeFileSync(file, before + big);
+    const bytes = readFileSync(file);
+    const end = Buffer.byteLength(before) + 450 * KIB; // 450 KiB into the launch line, no cut
+    expect(bytes[end - 1]).not.toBe(10);
+    expect(Buffer.byteLength(big) - 450 * KIB).toBeLessThan(READ_FROM_MAX_BYTES);
+    const cutBytes = bytes.indexOf(10, end) - end;
+    const io = ranged();
+    const scan = new HelperStartScan(io, file);
+    const { facts } = await drain(scan, { file, end });
+    expect(io.ranges.filter((r) => r.offset >= end)).toEqual([{ offset: end, max: READ_FROM_MAX_BYTES }]);
+    expect(scan.cost.stop).toBe('start');
+    expect(scan.cost.reads).toBe(Math.ceil(end / READ_FROM_MAX_BYTES) + 1);
+    expect(scan.cost.bytes).toBe(end + cutBytes + 1); // the forward newline counted once
+    expect(facts.map((f) => f.id)).toEqual(['a1']);
   });
 
   it('the facts it finds are those below the seam, and none above it', async () => {
@@ -565,6 +605,31 @@ describe('(HF1) a new seam after a failed read, and a later roster (review 3067 
     expect(scan.cost.stop).toBe('unreadable');
     await drain(scan, { file, end: size(), cut: 'two' });
     expect(io.ranges.length).toBeGreaterThan(1);
+    expect(scan.cost.stop).toBe('start');
+  });
+
+  it('(fix round 1, F3) a restart forgets the first seam\'s completion bytes: a new mid-line seam whose forward read fails splices nothing', async () => {
+    // Line B's real tail is junk (the line parses to no fact); line A ends in the 3 bytes that would close B's head validly.
+    const whole = launchLine('b1', NOW - 60_000).slice(0, -1);
+    const closing = whole.slice(-3);
+    expect(closing).toBe('"}}');
+    const lineB = `${whole.slice(0, -3)}ZZZ\n`;
+    const lineA = filler(NOW - 50_000);
+    expect(lineA.slice(-4)).toBe(`${closing}\n`);
+    const before = fillerBlock(NOW - 70_000, 300 * KIB);
+    writeFileSync(file, before + lineB + lineA);
+    const seamA = size() - 4; // the last 3 bytes of line A, then its newline
+    const seamB = Buffer.byteLength(before) + Buffer.byteLength(lineB.slice(0, -4)); // B's head ends here
+    const io = ranged();
+    io.failAt = 2; // read 0 backward, read 1 the forward completion (ok, sets the bytes), read 2 the next backward read
+    const scan = new HelperStartScan(io, file);
+    expect((await drain(scan, { file, end: seamA })).facts).toEqual([]);
+    expect(scan.cost.stop).toBe('unreadable');
+    expect(io.ranges.filter((r) => r.offset >= seamA)).toHaveLength(1);
+    io.failAt = 4; // the restart: read 3 backward, read 4 the forward completion at seam B, which fails
+    const again = await drain(scan, { file, end: seamB });
+    expect(io.ranges[4]).toEqual({ offset: seamB, max: READ_FROM_MAX_BYTES });
+    expect(again.facts.map((f) => f.id)).toEqual([]);
     expect(scan.cost.stop).toBe('start');
   });
 

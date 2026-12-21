@@ -19,6 +19,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { fleetSession } from './fleetFixture';
 import { loadFolded, loadRollupPrefs, saveFolded, saveRollupPrefs } from '../src/fleet/foldState';
 import { foldsFor, rememberFold } from '../src/ledgers/workTreeFolds';
+import { lastProgramme, rememberProgramme } from '../src/ledgers/lastProgramme';
+import { rememberPanelView, storedPanelView } from '../src/ledgers/panelView';
 import { dismissRelease, readDismissed, resetDismissalForTests } from '../src/fleet/releaseDismissal';
 import { setStripExpanded, useStripExpanded } from '../src/fleet/stripExpanded';
 import { loadMark, saveMark } from '../src/lib/notifymark';
@@ -77,6 +79,12 @@ describe('each storage owner\'s keys (read and write), byte for byte', () => {
   });
   it('ledgers/workTreeFolds.ts (the programme Work map tree\'s folds, desktop polish wave 234)', async () => {
     expect(await keysTouched(() => { rememberFold('prog-a', 'epic:epic-a', false); foldsFor('prog-a'); })).toEqual(['ccrc.programme-folds.v1']);
+  });
+  it('ledgers/lastProgramme.ts (the programme last opened on this device, programme console C1)', async () => {
+    expect(await keysTouched(() => { rememberProgramme('prog-a'); lastProgramme(); })).toEqual(['ccrc.programme-last.v1']);
+  });
+  it('ledgers/panelView.ts (the side panel\'s view on this device, programme console C1, D-9811)', async () => {
+    expect(await keysTouched(() => { rememberPanelView('repositories'); storedPanelView(); })).toEqual(['ccrc.panel-view.v1']);
   });
   it('fleet/stripExpanded.ts (the desk strip\'s choice: a write, then a read; a phone reads nothing)', async () => {
     expect(await keysTouched(() => {
@@ -181,8 +189,8 @@ describe('every key, across the owners above, as one sorted list', () => {
     expect([...ALL].sort()).toEqual([
       'ccrc-accounts-strip', 'ccrc-character', 'ccrc-character-names-v1', 'ccrc-character-v2', 'ccrc-fleet-group', 'ccrc-overview-folds', 'ccrc-reader-turn',
       'ccrc-release-dismissed', 'ccrc-skin', 'ccrc-theme',
-      'ccrc.drawer-view.v1', 'ccrc.fleet-folded.v1', 'ccrc.fleet-rollup.v1', 'ccrc.fleet-snapshot.v1',
-      'ccrc.programme-folds.v1', 'ccrc.waiting-snapshot.v1', 'ccrc:chat-row-samples', 'ccrc:chat-row-samples-v2', 'ccrc:notify:v1', 'ccrc:seen:v1',
+      'ccrc.drawer-view.v1', 'ccrc.fleet-folded.v1', 'ccrc.fleet-rollup.v1', 'ccrc.fleet-snapshot.v1', 'ccrc.panel-view.v1',
+      'ccrc.programme-folds.v1', 'ccrc.programme-last.v1', 'ccrc.waiting-snapshot.v1', 'ccrc:chat-row-samples', 'ccrc:chat-row-samples-v2', 'ccrc:notify:v1', 'ccrc:seen:v1',
     ]);
   });
 });
@@ -303,7 +311,9 @@ describe('W8a: the reader\'s keys stay under its own prefix (M8.15)', () => {
     const { mountReader } = await import('../src/docs/reader/bridge');
     const port = spyStorage().port;
     const mount = vi.fn(() => ({ update: vi.fn(), setPrefs: vi.fn(), destroy: vi.fn() }));
-    await mountReader(document.createElement('div'), {
+    // The store writes only while the mount's element is on the page (wave 126, point 8), so the element is put on the page.
+    const el = document.body.appendChild(document.createElement('div'));
+    await mountReader(el, {
       document: { result: { outcome: 'rendered', html: '<p>x</p>', meta: { title: null, frontList: null } } },
       bytes: 10, docKey: 'demo:sec:a.md', title: 'a.md', prefs: { theme: 'auto' },
       onLink: vi.fn(), onHash: vi.fn(), copy: vi.fn(), onReady: vi.fn(), onFallback: vi.fn(),
@@ -321,6 +331,36 @@ describe('W8a: the reader\'s keys stay under its own prefix (M8.15)', () => {
     store.removeItem(`${READER_STORE_PREFIX}doc:demo:sec:a.md:seen`);
     expect(port.removeItem).toHaveBeenCalledWith(`${READER_STORE_PREFIX}doc:demo:sec:a.md:seen`);
     expect(calls[0]![1].adapters.storePrefix).toBe(READER_STORE_PREFIX);
+    el.remove();
+  });
+
+  // Wave 126 (point 8): the Docs drawer takes a frame's element away while its library mount is still live, and that frame's last
+  // save finds no place and removes the reading position. Once the mount's element has left the page the store writes nothing.
+  it('once the mount\'s element has left the page, a write and a removal reach no store; a read still does', async () => {
+    const { mountReader } = await import('../src/docs/reader/bridge');
+    const port = spyStorage().port;
+    const mount = vi.fn(() => ({ update: vi.fn(), setPrefs: vi.fn(), destroy: vi.fn() }));
+    const el = document.body.appendChild(document.createElement('div'));
+    await mountReader(el, {
+      document: { result: { outcome: 'rendered', html: '<p>x</p>', meta: { title: null, frontList: null } } },
+      bytes: 10, docKey: 'demo:sec:a.md', title: 'a.md', prefs: { theme: 'auto' },
+      onLink: vi.fn(), onHash: vi.fn(), copy: vi.fn(), onReady: vi.fn(), onFallback: vi.fn(),
+    }, {
+      mount: mount as never, store: () => port as never,
+      assets: () => Promise.resolve({ guard: 'g', bootstrap: 'b', enhance: 'e', css: 'c' }),
+    });
+    const calls = mount.mock.calls as unknown as Array<[HTMLElement, { adapters: { store: HostStorage } }]>;
+    const store = calls[0]![1].adapters.store;
+    const pos = `${READER_STORE_PREFIX}doc:demo:sec:a.md:pos`;
+    store.setItem(pos, '"part-25"');
+    expect(port.setItem, 'on the page, the write reaches the store').toHaveBeenCalledWith(pos, '"part-25"');
+    el.remove();
+    vi.mocked(port.setItem).mockClear();
+    store.setItem(pos, '"elsewhere"');
+    store.removeItem(pos);
+    expect(port.setItem, 'off the page, no write').not.toHaveBeenCalled();
+    expect(port.removeItem, 'off the page, no removal').not.toHaveBeenCalled();
+    expect(store.getItem(pos), 'the position is still there to read').toBe('"part-25"');
   });
 
   it('a store.set flood past 1 MiB evicts the oldest other documents, only ccrc:reader:v1: keys, stays within the budget and leaves ccrc.fleet-snapshot.v1 writable', async () => {

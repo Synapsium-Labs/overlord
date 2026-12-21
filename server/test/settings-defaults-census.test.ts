@@ -122,8 +122,12 @@ const CCRC: Record<string, Row> = {
   // the job's, and the pin is written through a temporary file; a fresh fixture box has a ready engine, so none is left.
   'graphify-venv.building': st('ccd-graph-sweep, ccrc, doctor', 'install `_inst_graphify_bg`, removed by the build job'),
   'graphify-venv.log': st('doctor', 'the engine build job (ccd/graphify-engine-build.sh)'),
-  // Fix round 2: the job unit's network values (0600, its EnvironmentFile), removed by the job as it starts.
-  'graphify-venv.env': st('systemd, as the job unit\'s EnvironmentFile', 'install `_ge_start`, removed by the build job'),
+  // The job unit's network values (0600, its EnvironmentFile): read once by systemd as the unit starts, then gone.
+  'graphify-venv.env': st(
+    'systemd, once, as the job unit\'s EnvironmentFile= when the unit starts',
+    'install `_ge_start` (`_ge_job_env`), on a box with a user manager; removed by the build job as it starts, by `_ge_start` when its own write fails (a noclobber refusal of a file someone else made included) or the unit or its marker does not start, and by the next start',
+    [],
+    'no engine job is starting (the usual state: a started job removed it)'),
   'graphify.pin': st('ccd-graph-sweep, ccrc, doctor', 'install `_inst_graphify_engine`', ['both']),
   'graphify.pin.tmp': st('ccrc', 'the engine build job, renamed onto graphify.pin'),
   'graphs': st('ccrc, doctor', 'install (the graph store, CCRC_GRAPH_STORE)', ['both']),
@@ -141,8 +145,17 @@ const CCRC: Record<string, Row> = {
   'keepalive.json': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
   'keepalive.lock': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
   'keepalive.log': st('ccd-telemetry-keepalive', 'ccd-telemetry-keepalive'),
-  'kit': st('ccd, doctor', 'the server (the package store)'),
+  // Kit W24 (D-9903): the package store; a both install creates it and stages what the lanes' plugin caches prove.
+  'kit': st('ccd, doctor `kit-store`, `ccd kit-homes` (the census)', 'install `_inst_kit_store`', ['both']),
   'land-probe.lock': st('ccd-land-probe', 'ccd-land-probe'),
+  // Effortless install wave 13 (D-9639): the launchd domain a Mac's jobs were started in, recorded once launchd accepts a
+  // job into user/<uid>, and written through a temporary file renamed onto it. Absent: the domain is computed. A plain
+  // uninstall takes it away through the same writer once no ccrc job file is left (review 5903 A3), and `--purge` keeps
+  // it while one stands (review 5922 F4). Review 5936 F10, F11: every remover asks that one writer (`none`), and it keeps
+  // the record only while a job file that carries the session line stands.
+  'launchd-domain': st('ccd and ccrc `_svc_domain` (macOS)', 'ccd and ccrc `_svc_record_domain`, from `_svc_bootstrap`, and taken away through it by `_uninst_units`, `_uninst_purge`, update\'s restore arm 3 and `_svc_disable_now` (`ccd stop`)', [],
+    'no job was bootstrapped into user/<uid>: the domain is computed from the session'),
+  'launchd-domain.tmp': st('ccd, ccrc', '`_svc_record_domain`, renamed onto launchd-domain'),
   'ledger-alloc.log': st('the server', 'the server'),
   'linear': secret('the server, doctor', 'the server (Settings)', 'no Linear workspace connected'),
   'linear.key': secret('the server (legacy, read only)', 'nobody now (legacy)', 'no legacy key'),
@@ -209,6 +222,7 @@ const REG: Record<string, Row> = {
   'admin-merge-allowed': sw('the session hook'),
   'approval-verify.mjs': st('the session hook', 'install', ['both']),
   'approvals-disabled': sw('the session hook'),
+  'ask-nudge-off': sw('the session hook (the closing-question nudge, D-9721)'),
   'carry-dedupe-live': sw('ccd-carry-dedupe-sweep', 'shadow'),
   'carry-dedupe-record': st('ccd-carry-dedupe-sweep', 'ccd-carry-dedupe-sweep'),
   'carry-dedupe-record.tmp.XXXXXX': st('ccd-carry-dedupe-sweep', 'ccd-carry-dedupe-sweep (a temp)'),
@@ -250,6 +264,7 @@ const REG: Record<string, Row> = {
   'testbox-runs': st('ccrc-test', 'ccrc-test'),
   'tmpquarantine': st('ccd', 'ccd itself'),
   'tmpquarantine-loose': st('ccd/lib/disk-retention.sh', 'ccd'),
+  'tmproot-attic': st('ccd/lib/disk-retention.sh', 'ccd'),
   'tmproots': st('ccd, ccd/lib/disk-retention.sh', 'ccd'),
   'usage': st('ccd, ccd-usage-sweep, ccd/lib/model-aliases.sh', 'ccd-usage-sweep'),
   // Added by hand: the server joins it to the registry by a constant.
@@ -331,8 +346,9 @@ describe('defaults-1: the settings-defaults census', () => {
 // ── I: what a fresh install writes, measured ───────────────────────────────────────────────────────────────────────
 const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 /** Two installs (or two settings reads and two doctor runs) in one hook or case. The family's formula, `installBudgetMs(2)`,
- *  is written from a hosted runner's figures; measured here, the two installs of the hook outran its 45 s on a loaded fleet
- *  box (the test slice's local fallback), so this census takes three times the formula. A bound, not a watchdog. */
+ *  is written from a hosted runner's figures; measured here, the two installs of the hook outran its 45 s of the time on a
+ *  loaded fleet box (the test slice's local fallback), so this census takes three times the formula (80 s since follow-up
+ *  budget-1, D-9623). A bound, not a watchdog. */
 const CENSUS_BUDGET_MS = 3 * installBudgetMs(2);
 const present = (entries: string[], key: string): boolean =>
   key.endsWith('-') ? entries.some((e) => e.startsWith(key)) : entries.includes(key);

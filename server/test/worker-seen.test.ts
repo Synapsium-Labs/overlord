@@ -15,6 +15,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { createWorkerSeen, workerSeenOf } from '../src/coord/workerSeen.js';
 import { withWorkerSeen } from '../src/coord/runWire.js';
+import { stallDetail } from '../src/coord/stall.js';
 import type { FleetSession, RunSummary } from '../../shared/api.js';
 import { buildServer } from '../src/server.js';
 import { testDeps, withFakeClock } from './helpers.js';
@@ -238,5 +239,23 @@ describe('the run routes carry the heartbeat as the frame does (D-8285)', () => 
     } finally {
       await app.close();
     }
+  });
+});
+
+// Programme console C5: the same sweep fills the stall escalation board from the notices it already reads
+// (`coord/stallEscalation.ts`), and a disabled watch clears it with the heartbeat.
+describe('the stall sweep fills the escalation board from its own notices (programme console C5)', () => {
+  it('a live r3 of the quiet ladder on the run escalates it; a disabled watch clears it', async () => {
+    const { home, coord, w } = await rig();
+    const runId = seedRun(coord);
+    seedTurnMark(home, WORKER);
+    const r3At = SWEEP_AT - 60_000;
+    coord.recordStallObservation(runId, stallDetail('live', 'quiet', 3, TURN_AT), r3At);
+    at(SWEEP_AT);
+    await w.sweepStalls([fleetRow(WORKER)], LIVE, tickOf());
+    expect(w.stallEscalations.of(runId)).toEqual({ arm: 'quiet', rung: 3, at: r3At });
+    at(SWEEP_AT + 120_000);
+    await w.sweepStalls([fleetRow(WORKER)], ['stall-watch-disabled'], tickOf());
+    expect(w.stallEscalations.of(runId)).toBeNull();
   });
 });

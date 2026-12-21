@@ -1,3 +1,4 @@
+import { programmeFixture, clearProgrammeFixture } from './answeredProgrammeFixture';
 // Timers and Work state are sections of the Overview card, and the phone handle names the pending timer count (wave 241;
 // spec 2.9, rows 3b and 5b of the 2.3 table, the amended 2.5 bullet). The whole App in both skins, as `overview-card.test.tsx`
 // renders it, so the session screen, the command layer, the card, its sheet and the handle are the real ones; the pane's
@@ -139,7 +140,9 @@ function open(width: number, pane: number): void {
     conn: 'open', sessions: [row(ID)], runs: [runRow({ id: 41, program: 'programme-a', claimedBy: ID })],
   }));
   navigate(`/s/${ID}`);
+  const answer = programmeFixture('programme-a', ID);
   render(<App />);
+  answer();
   act(() => {
     getSessionStore(ID).setState({ uuid: 'u1', status: 'idle', events: [] });
     getSessionStore(ID).getState().apply({
@@ -193,6 +196,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearProgrammeFixture();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   navigate('/');
@@ -243,14 +247,15 @@ describe('the card (b, c, d, e)', () => {
         expect(order.indexOf('programme'), 'Programme draws').toBeGreaterThan(-1);
         expect(order.indexOf('work-state'), 'Work state right after Programme').toBe(order.indexOf('programme') + 1);
         // The fixture gives the session no worktree facts and no mail, so Worktrees and Mail draw nothing; the sections that
-        // draw are in the spec's order (Doors, Session, Programme, Work state, Tasks, Timers).
+        // draw are in the spec's order (Doors, Session, Programme, Work state, Docs, Tasks, Timers). Docs (wave 242, spec §2.8)
+        // draws because the session is in a programme, right after Work state.
         if (kind === 'phone') {
           expect(order, 'a phone: no tasks, mail or helpers; Timers last').toEqual(
-            ['overview', 'session', 'programme', 'work-state', 'timers'],
+            ['overview', 'session', 'programme', 'work-state', 'docs', 'timers'],
           );
         } else {
           expect(order, 'a desk: Timers right after Tasks').toEqual(
-            ['overview', 'session', 'programme', 'work-state', 'tasks', 'timers'],
+            ['overview', 'session', 'programme', 'work-state', 'docs', 'tasks', 'timers'],
           );
           expect(order.indexOf('timers'), 'Timers immediately after Tasks').toBe(order.indexOf('tasks') + 1);
         }

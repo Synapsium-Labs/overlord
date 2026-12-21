@@ -27,12 +27,14 @@ import { RECORDS_FORMAT, readRecordsDir } from '../../.github/ci/testmap.mjs';
 import { FOREIGN, queueScope } from '../../.github/ci/reach.mjs';
 import { serverVerdict, fullVerdict } from '../../.github/ci/verdict.mjs';
 import { isGreenFullSuiteJob } from '../../.github/ci/main-artifact.mjs';
+import { RETRY_EVENTS, mayRetry } from '../../.github/ci/retry.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8');
 const CI = '.github/workflows/ci.yml';
 const DEPS = '.github/actions/server-deps/action.yml';
 const MACOS = '.github/workflows/macos.yml';
+const E2E = '.github/workflows/install-e2e.yml';
 
 /** A top-level section — `key:` at column 0 through the line before the next
  *  column-0 key. Comments at column 0 end nothing. */
@@ -107,6 +109,13 @@ function macJob(id: string): string {
   return b!;
 }
 
+/** A job of install-e2e.yml, the install proof on clean machines (effortless install wave 11). */
+function e2eJob(id: string): string {
+  const b = jobs(read(E2E)).get(id);
+  expect(b, `install-e2e.yml has no job \`${id}\``).toBeDefined();
+  return b!;
+}
+
 /** The one step of `block` whose `name:` is `name`. */
 function step(block: string, name: string): string {
   const found = steps(block).filter((st) => st.includes(`name: ${name}\n`));
@@ -125,6 +134,14 @@ function runScript(st: string): string {
     body.push(l.slice(10));
   }
   return body.join('\n').trimEnd() + '\n';
+}
+
+/** The names of a job's steps that carry `continue-on-error` (comments aside); a job-level key reads as `(job)`. */
+function softSteps(block: string): string[] {
+  const code = (t: string): string => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  const out = steps(block).filter((st) => /continue-on-error/.test(code(st))).map((st) => /^ {6}- (?:name|uses): (.*)$/m.exec(st)![1]!);
+  const head = block.split(/^(?= {4}steps:$)/m)[0] ?? '';
+  return /continue-on-error/.test(code(head)) ? ['(job)', ...out] : out;
 }
 
 describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2)', () => {
@@ -169,10 +186,14 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
     }
   });
 
-  it('the required legs and the browser leg skip by STEP, only on a refresh or a rebuild', () => {
+  it('the required legs and the browser leg skip by STEP, only on a refresh or a rebuild — or a deferred verify run (D-9736)', () => {
     const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}";
+    // D-9736: a post-merge verify run that yielded to a busy merge queue (select's `deferred`) skips them too. build-pwa
+    // keeps the plain switch: it carries no `needs:` (it reports on every pull request on its own), so it cannot read
+    // select, and on a deferred push it simply builds, as it does on every other push.
+    const deferredLeg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}";
     for (const id of ['test', 'pwa-shard', 'pwa-static', 'build-pwa', 'browser-pwa']) {
-      expect(job(id), `${id}: the job-level leg switch`).toContain(`\n    env:\n      CCRC_LEG: ${leg}\n`);
+      expect(job(id), `${id}: the job-level leg switch`).toContain(`\n    env:\n      CCRC_LEG: ${id === 'build-pwa' ? leg : deferredLeg}\n`);
       const s = steps(job(id));
       expect(s.length, `${id} parsed no steps`).toBeGreaterThan(0);
       for (const st of s) {
@@ -199,9 +220,9 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
   it('storybook-a11y skips on the required legs\' own refresh/rebuild predicate, and never on a merge-queue run', () => {
     const m = /\n {6}CCRC_LEG: \$\{\{ \((.+)\) && 'skip' \|\| 'run' \}\}\n/.exec(job('test'));
     expect(m, 'the test leg no longer spells its CCRC_LEG switch').not.toBeNull();
-    // …and not on a docs-only follow-up push (D-8396), select's answer.
+    // …and not on a docs-only follow-up push (D-8396), nor on a post-merge verify run (fast-merge plan 3.2): select's answers.
     expect(jobKey(job('storybook-a11y'), 'if'))
-      .toBe(`github.event_name != 'merge_group' && !(${m![1]}) && needs.select.outputs.docs_followup != 'true'`);
+      .toBe(`github.event_name != 'merge_group' && !(${m![1]}) && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'`);
     expect(needs(job('storybook-a11y'))).toEqual(['select']);
   });
 
@@ -496,9 +517,14 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
       + "        run: exit 1\n");
   });
 
-  it('no workflow-level paths: or paths-ignore: filter', () => {
+  it('no paths: or paths-ignore: filter on a trigger that reports the required checks', () => {
     const on = section(read(CI), 'on');
-    expect(on, 'a paths filter leaves the required checks Pending forever').not.toMatch(/^\s+paths(-ignore)?:/m);
+    // A paths filter on a pull request or the queue leaves the required checks Pending forever. A push to main reports
+    // no required check, so the post-merge verify run's paths-ignore (fast-merge plan 3.1) is the one filter allowed.
+    const filters = on.match(/^\s+paths(-ignore)?:.*$/gm) ?? [];
+    expect(filters).toEqual(["    paths-ignore: ['docs/**', '*.md']"]);
+    const pushBlock = /^ {2}push:\n((?: {4}.*\n)*)/m.exec(on)?.[1] ?? '';
+    expect(pushBlock, 'the one filter must be on the push trigger').toContain(filters[0]);
   });
 
   it('no matrix built from select can be empty when its job runs', () => {
@@ -513,9 +539,15 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
 });
 
 describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23 §3, §4.3)', () => {
-  it('triggers: pull_request, a daily and a three-hourly schedule, dispatch and call — both with a mode, and no push (D-6769, D-7747)', () => {
+  it('triggers: a push to main (post-merge verify), pull_request, a daily and a three-hourly schedule, dispatch and call — both with a mode (D-6769, D-7747, fast-merge plan 3.1)', () => {
     const on = section(read(CI), 'on');
-    expect(on, 'a push to main starts no run: the refresh is scheduled').not.toMatch(/^ {2}push:/m);
+    // fast-merge plan 3.1: a merge to main starts the post-merge verify run, on the same paths as the release it will
+    // gate (PR 6 moves that authority here); the refresh stays scheduled.
+    const pushBlock = /^ {2}push:\n((?: {4}.*\n)*)/m.exec(on)?.[1] ?? '';
+    expect(pushBlock).toMatch(/^ {4}branches: \[main\]$/m);
+    const ignoreOf = (yml: string) => /^ {4}paths-ignore: (\[.*\])$/m.exec(/^ {2}push:\n((?: {4}.*\n)*)/m.exec(section(yml, 'on'))?.[1] ?? '')?.[1];
+    expect(ignoreOf(read(CI))).toBe("['docs/**', '*.md']");
+    expect(ignoreOf(read(CI)), "ci.yml's push paths-ignore drifted from release-main.yml's").toBe(ignoreOf(read('.github/workflows/release-main.yml')));
     expect(on).toMatch(/^ {2}pull_request:$/m);
     expect(on).toMatch(/^ {2}schedule:\n {4}- cron: '17 3 \* \* \*'\n {4}- cron: '23 \*\/3 \* \* \*'$/m);
     expect(on).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}mode:\n(?: {8}.*\n)*? {8}type: choice\n {8}options: \[full, rebuild, refresh\]\n {8}default: full$/m);
@@ -594,13 +626,13 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
   it("release-stable's call to ci.yml grants every permission a called job asks for (a job asking for more fails the run before it starts)", () => {
     // GitHub checks every called job's permissions when the run starts, a skipped one's too, so a single job that
     // asks for more than the caller grants makes the whole promotion a startup_failure, the gate included.
-    // Derived, not listed: every job of ci.yml and of the macos.yml it calls in turn.
+    // Derived, not listed: every job of ci.yml and of the macos.yml and install-e2e.yml it calls in turn.
     const grantOf = (block: string): Map<string, string> => {
       const m = /^ {4}permissions:\n((?: {6}[a-z-]+: (?:read|write|none)\n?)+)/m.exec(block);
       return new Map([...(m?.[1] ?? '').matchAll(/^ {6}([a-z-]+): (read|write|none)$/gm)].map((x) => [x[1], x[2]]));
     };
     const asked = new Map<string, string>();
-    for (const yml of [read(CI), read(MACOS)]) {
+    for (const yml of [read(CI), read(MACOS), read(E2E)]) {
       for (const [, b] of jobs(yml)) {
         for (const [k, v] of grantOf(b)) if (v !== 'none' && asked.get(k) !== 'write') asked.set(k, v);
       }
@@ -677,13 +709,29 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
     expect(section(read(MACOS), 'concurrency')).toContain('cancel-in-progress: false');
   });
 
-  it('every job declares a deadline between 1 and 60 minutes (a call of a reusable workflow carries none: its jobs do)', () => {
-    for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS))]) {
+  it('every job declares a deadline between 1 and 60 minutes, except install-e2e\'s macos job, allowed 100 (D-9617) (a call of a reusable workflow carries none: its jobs do)', () => {
+    const e2eIds = new Set(jobs(read(E2E)).keys());
+    for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS)), ...jobs(read(E2E))]) {
       if (/^ {4}uses: \.\/\.github\/workflows\/[\w-]+\.yml$/m.test(b)) continue;
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `job ${id}`).toBeGreaterThan(0);
-      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(60);
+      // The install proof's macOS leg is the one exception (fix round 2, M2; ledgered as D-9617): see the pin beside the install-e2e pins.
+      const cap = id === 'macos' && e2eIds.has('macos') && b === jobs(read(E2E)).get('macos') ? 100 : 60;
+      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(cap);
+    }
+  });
+
+  it('install-e2e.yml names its jobs and every one declares a deadline of at most 60 minutes, the macos job 100 (D-9617)', () => {
+    const all = jobs(read(E2E));
+    expect([...all.keys()].sort()).toEqual(['linux', 'macos', 'release', 'times']);
+    for (const [id, b] of all) {
+      const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
+      expect(m, `install-e2e job ${id} has no timeout-minutes`).not.toBeNull();
+      expect(Number(m![1]), `install-e2e job ${id}`).toBeGreaterThan(0);
+      // D-9617: the macos job's 100 minutes loosens the 60-minute ceiling above, for its two 900 s brew attempts, the driver
+      // install, the build and the 45-minute drive (the sum is pinned beside the install-e2e pins).
+      expect(Number(m![1]), `install-e2e job ${id}`).toBeLessThanOrEqual(id === 'macos' ? 100 : 60);
     }
   });
 });
@@ -1205,7 +1253,11 @@ describe('ci.yml: map-build publishes the map it wrote, then goes red on news (s
     expect(g).toContain("(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh'");
     expect(section(src, 'concurrency')).toMatch(/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
     expect(step(job('select'), 'Select')).toContain("INPUT_MODE: ${{ inputs.mode || (github.event.schedule == '23 */3 * * *' && 'refresh') || '' }}");
-    expect(src).not.toMatch(/github\.event_name == 'push'/);
+    // The two push terms in the file are the post-merge verify run's concurrency group (fast-merge plan 3.3) and its
+    // queue check (D-9736): no refresh predicate names a push.
+    expect(src.match(/github\.event_name == 'push'/g) ?? []).toHaveLength(2);
+    expect(step(job('select'), 'Is the merge queue busy?')).toContain("        if: github.event_name == 'push' && !inputs.mode\n");
+    expect(g).toContain("github.event_name == 'push' && !inputs.mode && 'verify-main'");
   });
 });
 
@@ -1338,8 +1390,9 @@ describe('ci.yml: test (pwa) is a summary over the pwa shards (D-6768)', () => {
     expect(total, 'the shard matrix names no total').toBeDefined();
     expect(list!.split(',').map((x) => Number(x.trim())), 'the shards are not exactly 1..total')
       .toEqual(Array.from({ length: Number(total) }, (_, i) => i + 1));
-    // the full run (the else branch) is the exact shard command; a `changed` scope adds --changed to it
-    expect(shard).toMatch(/^ {12}\.\/node_modules\/\.bin\/vitest run --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.total \}\}$/m);
+    // the full run (the else branch) is the exact shard command, less the quarantined files and with the per-file
+    // states the retry reads (fast-merge plan PR 1); a `changed` scope adds --changed to it
+    expect(shard).toMatch(/^ {12}CCRC_FILE_TIMES_OUT="\$RUNNER_TEMP\/times\.json" \.\/node_modules\/\.bin\/vitest run --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.total \}\} \$EXCLUDE --reporter=default --reporter=\.\.\/\.github\/ci\/file-times-reporter\.mjs \|\| rc=\$\?$/m);
     const tsc = [...jobs(read(CI))].filter(([, bl]) => /working-directory: pwa\n\s+run: \.\/node_modules\/\.bin\/tsc --noEmit/.test(bl)).map(([id]) => id);
     expect(tsc, 'the pwa typecheck must run in exactly one job').toEqual(['pwa-static']);
   });
@@ -1348,11 +1401,11 @@ describe('ci.yml: test (pwa) is a summary over the pwa shards (D-6768)', () => {
 describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23 §7, §8)', () => {
   it('full-suite needs every leg — Linux shards, typecheck, agent, pwa, build, macOS, the Node floor, the browser — and asks verdict.mjs full', () => {
     const b = job('full-suite');
-    expect(needs(b)).toEqual(['browser-pwa', 'build-pwa', 'macos', 'node-floor', 'pwa', 'select', 'server', 'server-shard', 'server-typecheck', 'test']);
+    expect(needs(b)).toEqual(['browser-pwa', 'build-pwa', 'install-e2e', 'macos', 'node-floor', 'pwa', 'select', 'server', 'server-shard', 'server-typecheck', 'test']);
     // Never on a merge-queue run (landing-order stage 2): a queue run skips
     // test-macos, and a queue run that fell back to `full` would read that skip
     // as a red leg here (ci-merge-queue.test.ts derives the rule).
-    expect(jobKey(b, 'if')).toBe("always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'");
+    expect(jobKey(b, 'if')).toBe("always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'");
     // RESULTS carries exactly one `name=result` pair per need — never toJSON(needs), which carries every select
     // matrix and outgrows an environment string's 128 KB as the suite grows.
     expect(b).not.toContain('toJSON(needs)');
@@ -1379,16 +1432,24 @@ describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23
     // The shard also records each file's whole wall time (hooks and collection included) for the next plan; a macOS
     // shard records its own for the macOS plan (D-9360).
     const timed = `${list}CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs\n`;
-    expect(runScript(step(job('server-shard'), 'Test'))).toBe(timed);
     expect(runScript(step(macJob('test-macos'), 'Test'))).toBe(timed);
+    // A Linux shard (fast-merge plan PR 1): the quarantine list writes the list less this shard's quarantined files,
+    // and the Test step records vitest's exit for `Plan the retry`, which alone turns it into the shard's verdict
+    // (pinned in the flakes block below). Exact still: nothing else appended, nothing commented out.
+    expect(step(job('server-shard'), 'Quarantine list'))
+      .toContain('        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"\n');
+    expect(runScript(step(job('server-shard'), 'Test'))).toBe('rc=0\nif [ -s "$RUNNER_TEMP/tests.txt" ]; then\n'
+      + `  CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?\n`
+      + 'fi\necho "exit=$rc" >> "$GITHUB_OUTPUT"\n');
     for (const id of ['server-shard', 'test-macos']) {
       const jb = id === 'test-macos' ? macJob : job;
       const st = step(jb(id), 'Test');
       expect(st, `${id}: matrix workers reach the Test command`).toMatch(/^ {10}WORKERS: \$\{\{ matrix\.workers \}\}$/m);
       expect(st, `${id}: the Test step runs in server/`).toMatch(/^ {8}working-directory: server$/m);
-      // A failed shard must fail its job: no continue-on-error (on the step or the job), and the runner's own
-      // `bash -e` — no shell override on the step, and no `defaults:` on the job or the workflow.
-      expect(jb(id), `${id}: continue-on-error`).not.toMatch(/continue-on-error/);
+      // A failed shard must fail its job: no continue-on-error (on the step or the job) but on the Linux shard's
+      // quarantined files (fast-merge plan PR 1, pinned below), and the runner's own `bash -e` — no shell override
+      // on the step, and no `defaults:` on the job or the workflow.
+      expect(softSteps(jb(id)), `${id}: continue-on-error`).toEqual(id === 'test-macos' ? [] : ['Quarantined files']);
       expect(st, `${id}: a shell override on the Test step`).not.toMatch(/^ {8}shell:/m);
       expect(jb(id), `${id}: job-level defaults`).not.toMatch(/^ {4}defaults:/m);
     }
@@ -1583,16 +1644,28 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
 
   it('every npm ci, brew install and playwright browser download goes through bounded.sh, with a deadline of at most 5 minutes', () => {
     let seen = 0;
+    let exceptions = 0;
+    const macosBrewStep = step(e2eJob('macos'), 'Install bash and GNU tar for the build');
     for (const [f, code] of sources()) {
       for (const m of code.matchAll(/^.*\b(?:npm ci|brew install|playwright install(?!-deps))\b.*$/gm)) {
         if (/^\s*(?:- )?(?:name|description):/.test(m[0])) continue; // prose, not a command
         seen++;
-        const bound = /(?:^|\s)(?:\.\.\/)?\.github\/ci\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
+        // `../ci/bounded.sh` is the spelling of a step whose working directory is `.github/e2e` (install-e2e.yml).
+        const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
-        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(300);
+        // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound.
+        // The key is the whole `run:` line (not a substring of it) AND its sitting in the macos job's step of that name, and
+        // the exception is used at most once in the file. So `brew install bash gnu-tar coreutils`, and the exact line moved to
+        // another job, fall to the 300 s cap like any other install, and a second copy of the exact line trips the count below.
+        const line = m[0].trim();
+        const exempt = f === E2E && /^run: \.github\/ci\/bounded\.sh \d+ brew install bash gnu-tar$/.test(line)
+          && macosBrewStep.split('\n').some((l) => l.trim() === line);
+        if (exempt) exceptions++;
+        expect(Number(bound![1]), `${f}: ${line}`).toBeLessThanOrEqual(exempt ? 900 : 300);
       }
     }
     expect(seen, 'the install census went vacuous').toBeGreaterThanOrEqual(14);
+    expect(exceptions, 'D-9617\'s 900 s exception is for exactly one line: the `run:` line of the macos job\'s "Install bash and GNU tar for the build" step, used once in the file').toBe(1);
   });
 
   it('every cache restore (actions/cache/restore and setup-node\'s npm cache) gives up on a stalled download after 3 minutes', () => {
@@ -1732,7 +1805,8 @@ describe('ci.yml: the node-floor leg runs on exactly the declared floor (spec 20
 
   it('skips by STEP, on a refresh, a rebuild, a fast pull request or a pull request that left its inputs alone (D-6771)', () => {
     // D-7868: and a docs-only merge-queue group, which select answers `fast` for (reach.mjs `queueScope`).
-    const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}";
+    // D-9736: and a post-merge verify run that yielded to a busy merge queue (select's `deferred`).
+    const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}";
     const b = job('node-floor');
     expect(b, 'the job-level leg switch').toContain(`\n    env:\n      CCRC_LEG: ${leg}\n`);
     const s = steps(b);
@@ -1824,7 +1898,9 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
     expect(jobKey(b, 'name')).toBe('browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}');
     const named = [...jobs(read(CI)).values()].map((x) => jobKey(x, 'name'));
     expect(named.filter((n) => n?.startsWith('browser (pwa)')), 'two jobs report `browser (pwa)`').toHaveLength(1);
-    expect(jobKey(b, 'runs-on')).toBe('ubuntu-24.04');
+    // Hosted, unless the spot routing sends a queue run there (fast-merge spec §15.8, D-9683; `ci-pool-routing.test.ts`
+    // evaluates the expression): its fallback is ubuntu-24.04, and it reads the pool switch.
+    expect(jobKey(b, 'runs-on')).toMatch(/^\$\{\{ .*vars\.CI_POOL_EVENTS.* \|\| 'ubuntu-24\.04' \}\}$/);
     // 30 minutes (D-9055): a shard expects about eleven, and a slow runner ran a green shard past 20 at about 1.7
     // times a fast runner's time. The limit is for a wedged job, with room for a runner at about twice the usual time.
     expect(jobKey(b, 'timeout-minutes')).toBe('30');
@@ -1846,7 +1922,9 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
 
   it('checks out, sets up Node 22, installs pwa with npm ci, and runs the browser config with the local vitest', () => {
     const s = steps(job('browser-pwa'));
-    expect(s, 'the browser leg has exactly seven steps (the two asks are the second and third)').toHaveLength(7);
+    // Seven, and the six flake steps of fast-merge plan PR 1 (the quarantine list, the plan, the retry, its judge, the
+    // quarantined files and their record), pinned in the flakes block.
+    expect(s, 'the browser leg has exactly thirteen steps (the two asks are the second and third)').toHaveLength(13);
     // A version pin is a deliberate edit, so a future bump reds it again
     // (D-6739: the pins name the majors #364 moved to).
     expect(s[0]).toMatch(/^ {6}- uses: actions\/checkout@v7\n/);
@@ -1860,8 +1938,10 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
     expect(step(job('browser-pwa'), 'Install @ccrc/ui')).toMatch(/^ {8}working-directory: ui\n {8}run: \.\.\/\.github\/ci\/bounded\.sh 180 npm ci\n/m);
     expect(s.findIndex((st) => /- name: Install @ccrc\/ui$/m.test(st)), 'ui is installed before the Test step')
       .toBeLessThan(s.findIndex((st) => /- name: Test$/m.test(st)));
-    expect(step(job('browser-pwa'), 'Test'))
-      .toMatch(/^ {8}working-directory: pwa\n {8}run: \.\/node_modules\/\.bin\/vitest run --config vitest\.browser\.config\.ts --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.total \}\}\n/m);
+    expect(runScript(step(job('browser-pwa'), 'Test'))).toBe('rc=0\n# shellcheck disable=SC2086\n'
+      + 'CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ./node_modules/.bin/vitest run --config vitest.browser.config.ts --shard=${{ matrix.shard }}/${{ matrix.total }} $EXCLUDE --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?\n'
+      + 'echo "exit=$rc" >> "$GITHUB_OUTPUT"\n');
+    expect(step(job('browser-pwa'), 'Test')).toMatch(/^ {8}working-directory: pwa$/m);
   });
 
   it('reads no secret and asks for no permission of its own', () => {
@@ -1924,7 +2004,7 @@ function stepIf(st: string): string | null {
 
 /** The names (or `uses:`) of the browser leg's steps that RUN in `ctx`, in order. */
 function browserStepsRun(ctx: Readonly<Record<string, string>>): string[] {
-  return steps(job('browser-pwa')).filter((st) => { const c = stepIf(st); return c === null || evalIf(c, ctx); })
+  return steps(job('browser-pwa')).filter((st) => { const c = stepIf(st); return c === null || evalExpr(c, ctx); })
     .map((st) => /^ {6}- (?:name|uses): (.*)$/m.exec(st)![1]!);
 }
 
@@ -1953,28 +2033,33 @@ describe('the queue\'s browser skip (owner ruling 2026-11-02): a deliberate skip
   it('a group that cannot reach the browser tests runs only the checkout and the ask, so the shard reports success', () => {
     const b = job('browser-pwa');
     // Nothing turns a skip into anything but success, or a red into a skip: no job-level if (pinned above), no
-    // continue-on-error, and the asks themselves are never skipped by a failure of another step.
+    // continue-on-error but the quarantined files' (fast-merge plan PR 1), and the asks themselves are never skipped
+    // by a failure of another step.
     expect(jobKey(b, 'if')).toBeNull();
-    expect(b).not.toMatch(/continue-on-error/);
+    expect(softSteps(b)).toEqual(['Quarantined files']);
     const queueRun = (skip: string) => browserStepsRun({ 'env.CCRC_LEG': 'run', 'github.event_name': 'merge_group', 'steps.queue-reach.outputs.skip': skip });
     const ask = step(b, 'Can this merge-queue group reach the browser tests?');
     expect(ask).toContain('        id: queue-reach\n');
     expect(ask).toContain("        if: env.CCRC_LEG == 'run' && github.event_name == 'merge_group'\n");
     expect(ask).toContain('          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}\n');
     expect(ask).toContain('        run: node .github/ci/reach.mjs --pkg browser --event merge_group --base "$QUEUE_BASE"\n');
-    // Every step after the two asks is gated on BOTH answers, and on nothing wider.
+    // Every step after the two asks is gated on BOTH answers, and on nothing wider: a further `&&` only narrows (the
+    // flake steps of fast-merge plan PR 1 read earlier steps' answers), and no `||` routes around the gate.
+    const gate = "env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'";
     for (const st of steps(b).slice(3)) {
-      expect(stepIf(st), st).toBe("env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'");
+      const c = stepIf(st)!;
+      expect(c === gate || c.startsWith(`${gate} && `), st).toBe(true);
+      expect(c, st).not.toContain('||');
     }
     expect(queueRun('true'), 'a deliberate skip').toEqual(['actions/checkout@v7', 'Can this merge-queue group reach the browser tests?']);
     expect(queueRun('false'), 'a group that reaches the browser tests runs them')
-      .toEqual(['actions/checkout@v7', 'Can this merge-queue group reach the browser tests?', 'actions/setup-node@v7', 'Install', 'Install @ccrc/ui', 'Test']);
+      .toEqual(['actions/checkout@v7', 'Can this merge-queue group reach the browser tests?', 'actions/setup-node@v7', 'Install', 'Install @ccrc/ui', 'Quarantine list', 'Test', 'Keep the flakes']);
     // The queue's ask runs only in the queue, and a pull request's only on a pull request.
     const prRun = browserStepsRun({ 'env.CCRC_LEG': 'run', 'github.event_name': 'pull_request', 'steps.reach.outputs.skip': 'false' });
     expect(prRun).not.toContain('Can this merge-queue group reach the browser tests?');
     expect(prRun).toContain('Test');
     const daily = browserStepsRun({ 'env.CCRC_LEG': 'run', 'github.event_name': 'schedule' });
-    expect(daily, 'the daily run asks nothing and runs the tests').toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'Install', 'Install @ccrc/ui', 'Test']);
+    expect(daily, 'the daily run asks nothing and runs the tests').toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'Install', 'Install @ccrc/ui', 'Quarantine list', 'Test', 'Keep the flakes']);
     // A refresh still skips every step.
     expect(browserStepsRun({ 'env.CCRC_LEG': 'skip', 'github.event_name': 'merge_group' })).toEqual([]);
   });
@@ -2084,9 +2169,11 @@ describe('a docs-only change (D-7868): the queue runs the pull request\'s server
     // No leg of the docs-only skip is skipped by a job-level if: (a skipped required job reads as passing).
     expect(jobKey(job('test'), 'if')).toBeNull();
     expect(jobKey(job('node-floor'), 'if')).toBe('${{ !cancelled() }}');
-    for (const id of ['test', 'node-floor', 'pwa-static', 'build-pwa', 'pwa-shard']) {
+    for (const id of ['test', 'node-floor', 'pwa-static', 'build-pwa']) {
       expect(job(id).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'), id).not.toMatch(/continue-on-error/);
     }
+    // The pwa shard's one soft step is its quarantined files (fast-merge plan PR 1).
+    expect(softSteps(job('pwa-shard'))).toEqual(['Quarantined files']);
   });
 
   it('a mixed group, a root file and an empty group run exactly as before: the full matrix, the floor and the agent tests', () => {
@@ -2119,9 +2206,9 @@ describe('a docs-only change (D-7868): the queue runs the pull request\'s server
 describe('Review 439 F26: the browser leg cannot be softened by continue-on-error, a shell override or defaults', () => {
   // The full-suite legs are pinned the same three ways above. A browser leg that
   // failed and still reported green would read as a pass in full-suite's RESULTS.
-  it('has no continue-on-error (job or step), no shell override on any step, and no job or workflow defaults', () => {
+  it('has no continue-on-error (job or step) but the quarantined files\' step, no shell override on any step, and no job or workflow defaults', () => {
     const b = job('browser-pwa');
-    expect(b, 'continue-on-error on the job or a step').not.toMatch(/continue-on-error/);
+    expect(softSteps(b), 'continue-on-error on the job or a step other than the quarantined files (fast-merge plan PR 1)').toEqual(['Quarantined files']);
     for (const st of steps(b)) {
       expect(st, `a shell override on a step:\n${st}`).not.toMatch(/^(?: {6}- | {8})shell:/m);
     }
@@ -2154,7 +2241,7 @@ describe('ci.yml: the light pull-request rule for the agent, pwa and browser tes
   it('a `changed` pwa run also runs, sharded, every test reach.mjs says reads the tree from disk', () => {
     const t = step(job('pwa-shard'), 'Test');
     expect(t).toContain('ALWAYS: ${{ steps.reach.outputs.always }}');
-    expect(t).toContain('./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests $ALWAYS');
+    expect(t).toContain('./node_modules/.bin/vitest run --shard=${{ matrix.shard }}/${{ matrix.total }} --passWithNoTests $EXCLUDE $ALWAYS || rc=$?');
     expect(t, 'no hand-kept glob of the always-run suites').not.toContain('-census.test.ts');
   });
 
@@ -2617,9 +2704,13 @@ describe('D-8396 (2): a docs-only follow-up push skips the heavy pull-request jo
       expect(evalExpr(jobKey(job('server-shard'), 'if')!, pr(followup)), 'server-shard').toBe(true);
       expect(evalExpr(jobKey(job('server-typecheck'), 'if')!, pr(followup)), 'server-typecheck').toBe(true);
       expect(evalExpr(jobKey(job('storybook-a11y'), 'if')!, pr(followup)), 'storybook-a11y').toBe(true);
-      for (const id of ['pwa-shard', 'pwa-static']) {
-        expect(stepsRun(id, { ...pr(followup), 'env.CCRC_LEG': 'run', 'steps.reach.outputs.skip': 'false' }), id).toHaveLength(steps(job(id)).length);
-      }
+      expect(stepsRun('pwa-static', { ...pr(followup), 'env.CCRC_LEG': 'run', 'steps.reach.outputs.skip': 'false' }), 'pwa-static')
+        .toHaveLength(steps(job('pwa-static')).length);
+      // Every pwa shard step runs, the flake steps given the answers they read (fast-merge plan PR 1), but the retry,
+      // which a pull request never runs.
+      const flake = { 'steps.test.outcome': 'success', 'steps.retry-plan.outputs.verdict': 'retry', 'steps.quarantine.outputs.files': 'test/a.test.ts' };
+      expect(stepsRun('pwa-shard', { ...pr(followup), 'env.CCRC_LEG': 'run', 'steps.reach.outputs.skip': 'false', ...flake }), 'pwa-shard')
+        .toEqual(steps(job('pwa-shard')).map((st) => /^ {6}- (?:name|uses|if): (.*)$/m.exec(st)![1]!).filter((n) => n !== 'Retry failed files once'));
     }
   });
 
@@ -2644,5 +2735,541 @@ describe('D-8396 (2): a docs-only follow-up push skips the heavy pull-request jo
   it('the merge queue never takes it: the ask runs on a pull request only, and the verdict refuses it anywhere else', () => {
     expect(serverVerdict({ select: 'success', typecheck: 'skipped', shards: 'skipped', tests: 'selected', count: '', event: 'merge_group', followup: 'true' }).ok).toBe(false);
     expect(stepIf(step(job('select'), 'Is this push a docs-only follow-up?'))).toMatch(/^github\.event_name == 'pull_request' && /);
+  });
+});
+
+// ── flakes: one retry, and a quarantine list (fast-merge plan PR 1, spec 2026-12-10 §5) ──────────────────────────
+//
+// Each test shard records vitest's exit and each file's state, and its Test step fails nothing itself; `retry.mjs plan`
+// is what turns that into the shard's result. So these pins hold the shape that keeps a red from going green: the plan
+// runs whenever Test ran, a failed file is retried only on the events `retry.mjs` names (`RETRY_EVENTS`, spelled once,
+// in the step's own guard), the judge runs whenever the plan asked for a retry (a retry step that did not run is red),
+// and the quarantined files' step is the only step of a shard that may fail softly.
+describe('ci.yml: flakes are retried once off a pull request, and quarantined files never block (fast-merge PR 1)', () => {
+  const SHARDS = [
+    { id: 'server-shard', pkg: 'server', gate: '', artifact: 'flakes-server-shard-${{ matrix.shard }}', job: 'server ${{ matrix.shard }}/${{ matrix.total }}' },
+    { id: 'pwa-shard', pkg: 'pwa', gate: "env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && needs.select.outputs.docs_followup != 'true'", artifact: 'flakes-pwa-shard-${{ matrix.shard }}', job: 'pwa ${{ matrix.shard }}/${{ matrix.total }}' },
+    { id: 'browser-pwa', pkg: 'browser', gate: "env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'", artifact: 'flakes-browser-pwa-${{ matrix.shard }}', job: 'browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}' },
+  ] as const;
+  const GATE_CTX = { 'env.CCRC_LEG': 'run', 'steps.reach.outputs.skip': 'false', 'steps.queue-reach.outputs.skip': 'false', 'needs.select.outputs.docs_followup': 'false' };
+  const GUARD = `contains(fromJSON('${JSON.stringify(RETRY_EVENTS)}'), github.event_name)`;
+  const gated = (gate: string, rest: string): string => (gate ? `${gate} && ${rest}` : rest);
+  const names = (block: string): string[] => steps(block).map((st) => /^ {6}- (?:name|uses): (.*)$/m.exec(st)![1]!);
+
+  it('each shard carries the steps in order: quarantine list, Test, plan, retry, judge, quarantined files, their record', () => {
+    for (const { id } of SHARDS) {
+      const n = names(job(id));
+      const order = ['Quarantine list', 'Test', 'Plan the retry', 'Retry failed files once', 'Judge the retry', 'Quarantined files', 'Keep the flakes'];
+      expect(order.map((x) => n.indexOf(x)), id).toEqual([...order.map((x) => n.indexOf(x))].sort((a, b) => a - b));
+      for (const x of order) expect(n, `${id}: ${x}`).toContain(x);
+    }
+  });
+
+  it('the retry step is guarded on retry.mjs\'s own event list, and runs exactly when mayRetry says so', () => {
+    for (const { id, gate } of SHARDS) {
+      const st = step(job(id), 'Retry failed files once');
+      expect(stepIf(st), id).toBe(gated(gate, `steps.retry-plan.outputs.verdict == 'retry' && ${GUARD}`));
+      for (const event of [...RETRY_EVENTS, 'pull_request', 'pull_request_target', 'workflow_call', 'workflow_run', '']) {
+        const ctx = { ...GATE_CTX, 'github.event_name': event, 'steps.retry-plan.outputs.verdict': 'retry' };
+        expect(evalExpr(stepIf(st)!, ctx), `${id} on ${JSON.stringify(event)}`).toBe(mayRetry(event));
+      }
+      expect(evalExpr(stepIf(st)!, { ...GATE_CTX, 'github.event_name': 'merge_group', 'steps.retry-plan.outputs.verdict': 'green' }), `${id}: a green plan`).toBe(false);
+      // Alone, and once: one worker, no file parallelism, and its own reporter file.
+      expect(runScript(st), id).toContain('--maxWorkers=1 --no-file-parallelism --reporter=default --reporter=../.github/ci/file-times-reporter.mjs');
+      expect(runScript(st), id).toContain('CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/retry.json"');
+    }
+  });
+
+  it('the plan runs whenever Test ran, on Test\'s exit and the event, and Test records the exit and the reporter\'s file', () => {
+    for (const { id, gate, pkg } of SHARDS) {
+      const t = step(job(id), 'Test');
+      expect(t, id).toMatch(/^ {8}id: test$/m);
+      expect(runScript(t), id).toMatch(/^rc=0\n/);
+      expect(runScript(t), id).toMatch(/\necho "exit=\$rc" >> "\$GITHUB_OUTPUT"\n$/);
+      expect(runScript(t), id).toContain('CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json"');
+      const plan = step(job(id), 'Plan the retry');
+      expect(plan, id).toMatch(/^ {8}id: retry-plan$/m);
+      expect(stepIf(plan), id).toBe(gated(gate, "steps.test.outcome == 'success'"));
+      expect(plan, id).toContain('          EVENT: ${{ github.event_name }}\n');
+      expect(plan, id).toContain('          EXIT: ${{ steps.test.outputs.exit }}\n');
+      expect(plan, id).toContain(`        run: node ../.github/ci/retry.mjs plan --package ${pkg} --event "$EVENT" --exit "$EXIT" --results "$RUNNER_TEMP/times.json"\n`);
+      // No step may soften the plan: the plan step carries no continue-on-error and no `||` in its condition.
+      expect(plan, id).not.toMatch(/continue-on-error|\|\|/);
+    }
+  });
+
+  it('the judge runs whenever the plan asked for a retry, whatever the retry step did, so a skipped retry is red', () => {
+    for (const { id, gate, pkg, job: name } of SHARDS) {
+      const st = step(job(id), 'Judge the retry');
+      expect(stepIf(st), id).toBe(gated(gate, "steps.retry-plan.outputs.verdict == 'retry' && !cancelled()"));
+      for (const outcome of ['success', 'failure', 'skipped', '']) {
+        expect(evalExpr(stepIf(st)!, { ...GATE_CTX, 'steps.retry-plan.outputs.verdict': 'retry', 'steps.retry.outcome': outcome }), `${id}: retry ${outcome}`).toBe(true);
+      }
+      expect(st, id).toContain(`          JOB: ${name}\n`);
+      expect(st, id).toContain(`        run: node ../.github/ci/retry.mjs verdict --package ${pkg} --files "$RETRY" --results "$RUNNER_TEMP/retry.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"\n`);
+    }
+  });
+
+  it('the quarantined files\' step is the only continue-on-error of a shard, and Test runs without them', () => {
+    for (const { id, gate, pkg } of SHARDS) {
+      expect(softSteps(job(id)), id).toEqual(['Quarantined files']);
+      const q = step(job(id), 'Quarantined files');
+      expect(q, id).toMatch(/^ {8}continue-on-error: true$/m);
+      expect(stepIf(q), id).toBe(gated(gate, "steps.quarantine.outputs.files != '' && !cancelled()"));
+      expect(runScript(q), id).toContain(`node ../.github/ci/retry.mjs quarantine-report --package ${pkg} --results "$RUNNER_TEMP/quarantined.json"`);
+      expect(runScript(q), id).toMatch(/\nexit "\$rc"\n$/);
+      const list = step(job(id), 'Quarantine list');
+      expect(list, id).toMatch(/^ {8}id: quarantine$/m);
+      expect(list, id).toContain(pkg === 'server'
+        ? 'retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"'
+        : `        run: node .github/ci/retry.mjs quarantine --package ${pkg}\n`);
+      if (pkg !== 'server') {
+        expect(step(job(id), 'Test'), id).toContain('          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}\n');
+        expect(runScript(step(job(id), 'Test')).match(/\$EXCLUDE/g)?.length, `${id}: every vitest run of Test excludes the quarantined files`)
+          .toBe(runScript(step(job(id), 'Test')).match(/\.\/node_modules\/\.bin\/vitest run /g)?.length);
+      }
+    }
+  });
+
+  it('every shard keeps its flake record as flakes-<job>-<shard>, for flake-ledger.mjs --artifacts', () => {
+    for (const { id, gate, artifact } of SHARDS) {
+      const k = step(job(id), 'Keep the flakes');
+      expect(k, id).toContain('        uses: actions/upload-artifact@v7\n');
+      expect(k, id).toContain(`          name: ${artifact}\n`);
+      expect(k, id).toContain('          path: ${{ runner.temp }}/flakes\n');
+      expect(k, id).toContain('          if-no-files-found: ignore\n');
+      expect(stepIf(k), id).toBe(gate ? `${gate} && !cancelled()` : '${{ !cancelled() }}');
+    }
+  });
+});
+
+// ── Effortless install wave 11: the install proof on clean machines (install-e2e.yml) ──────────────────────────────
+//
+// ci.yml's `install-e2e` job calls install-e2e.yml on the daily run, a dispatched full run and the called full run, never
+// on a pull request or a merge-queue run. The job always runs there: only the workflow's own macOS legs follow the
+// `macos` input (call 5008), and full-suite refuses a skip of the job itself. Read with the line-anchored reader above.
+
+describe('install-e2e: ci.yml calls the install proof off the pull-request and queue paths, and full-suite needs it (wave 11, call 5008)', () => {
+  it("the call's condition, needs, input and grant are exactly as stated", () => {
+    const b = job('install-e2e');
+    expect(jobKey(b, 'uses')).toBe('./.github/workflows/install-e2e.yml');
+    expect(jobKey(b, 'if')).toBe("github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'");
+    expect(needs(b)).toEqual(['select']);
+    expect(b).toMatch(/^ {4}with:\n {6}macos: \$\{\{ needs\.select\.outputs\.macos_off != 'true' \}\}$/m);
+    // No grant of its own: the census of six jobs that ask for more stays six.
+    expect(b).not.toMatch(/^ {4}permissions:/m);
+  });
+
+  it('full-suite carries its result pair and refuses its skip in the second script-free step', () => {
+    const b = job('full-suite');
+    expect(needs(b)).toContain('install-e2e');
+    expect(/^ {10}RESULTS: (.*)$/m.exec(b)?.[1] ?? '').toContain('install-e2e=${{ needs.install-e2e.result }}');
+    const second = steps(b).find((st) => st.includes('name: Refuse a skipped leg other than the macOS call'));
+    expect(second, 'the macOS-off skip guard is gone').toBeDefined();
+    expect(stepIf(second!)!).toContain("needs.install-e2e.result == 'skipped'");
+  });
+
+  it('the call never runs on a pull request or a queue run, and runs on the other events whenever the run is full', () => {
+    const cond = jobKey(job('install-e2e'), 'if')!;
+    const ctx = (event: string, tests: string): Record<string, string> => ({ 'github.event_name': event, 'needs.select.outputs.tests': tests });
+    expect(evalExpr(cond, ctx('pull_request', 'full'))).toBe(false);
+    expect(evalExpr(cond, ctx('merge_group', 'full'))).toBe(false);
+    for (const event of ['schedule', 'workflow_dispatch', 'workflow_call', 'push']) {
+      expect(evalExpr(cond, ctx(event, 'full')), event).toBe(true);
+      expect(evalExpr(cond, ctx(event, 'selected')), `${event} selected`).toBe(false);
+    }
+  });
+});
+
+describe('install-e2e.yml: a called or dispatched workflow, read-only, with only the macOS legs behind the macos input', () => {
+  it('listens to workflow_call and workflow_dispatch only, each with a boolean macos input', () => {
+    const on = section(read(E2E), 'on');
+    expect([...on.matchAll(/^ {2}([a-z_]+):\s*$/gm)].map((m) => m[1])).toEqual(['workflow_call', 'workflow_dispatch']);
+    expect(on).not.toMatch(/^\s*(push|pull_request|pull_request_target|merge_group|schedule):/m);
+    const [, call, dispatch] = on.split(/^ {2}(?=workflow_(?:call|dispatch):)/m);
+    for (const [name, body] of [['workflow_call', call], ['workflow_dispatch', dispatch]] as const) {
+      expect(body, `${name} lacks a boolean macos input`).toMatch(/^ {6}macos:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: true\n?/m);
+    }
+  });
+
+  it('its top-level grant is exactly contents: read, and no job asks for more', () => {
+    expect(section(read(E2E), 'permissions').trim()).toBe('permissions:\n  contents: read');
+    for (const [id, b] of jobs(read(E2E))) expect(b, `install-e2e job ${id} has a permissions block`).not.toMatch(/^ {4}permissions:/m);
+  });
+
+  it('only the macos job follows inputs.macos; release, linux and times never do', () => {
+    expect(jobKey(e2eJob('macos'), 'if')).toBe('inputs.macos');
+    for (const id of ['release', 'linux', 'times']) {
+      expect(e2eJob(id), `${id} is conditioned on the macos input`).not.toContain('inputs.macos');
+    }
+    // `times` runs whatever the legs did, and waits on both.
+    expect(needs(e2eJob('times'))).toEqual(['linux', 'macos']);
+    expect(jobKey(e2eJob('times'), 'if')).toBe('${{ !cancelled() }}');
+  });
+
+  // Task 3b fix round 1 (G1): a red leg's times are still a measurement. A step with no status function gets an implicit
+  // `success() &&`, so the per-leg times upload must name `!cancelled()` itself, and a leg that died before measuring has
+  // no file (`warn`, not `error`).
+  it('each leg uploads its install-times file on a red run too (!cancelled()), warning rather than failing when there is none', () => {
+    const upload = (id: string) => {
+      const found = steps(e2eJob(id)).filter((st) => /^ {10}name: install-times-\$\{\{ matrix\.(distro|platform) \}\}$/m.test(st));
+      expect(found, `${id} should have exactly one install-times upload step`).toHaveLength(1);
+      return found[0]!;
+    };
+    expect(stepIf(upload('linux'))).toBe("${{ !cancelled() && matrix.case == 'one-command' }}");
+    expect(stepIf(upload('macos'))).toBe('${{ !cancelled() }}');
+    for (const id of ['linux', 'macos']) {
+      expect(upload(id), `${id}'s times upload`).toMatch(/^ {10}if-no-files-found: warn$/m);
+      expect(upload(id), `${id}'s times upload`).toContain('actions/upload-artifact@');
+    }
+  });
+
+  // Final fix wave (m-A): a job that reaches its own time limit ends cancelled, and `!cancelled()` then skips the log and
+  // times uploads, which is exactly when the transcript is wanted. A step timeout fails the STEP and leaves the job's
+  // status function `failure()`, so the uploads still run. The step's limit leaves room for the uploads and the journal.
+  it('the "Drive the install" step has its own timeout below the job\'s, so a slow leg still uploads its transcript and times', () => {
+    const limits: Record<string, [number, number]> = { linux: [45, 35], macos: [100, 45] };
+    for (const [id, [jobLimit, stepLimit]] of Object.entries(limits)) {
+      expect(jobKey(e2eJob(id), 'timeout-minutes'), `${id}'s job limit`).toBe(String(jobLimit));
+      const m = /^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob(id), 'Drive the install'));
+      expect(m, `${id}'s Drive the install step has no timeout-minutes`).not.toBeNull();
+      expect(Number(m![1]), `${id}'s step limit`).toBe(stepLimit);
+      expect(Number(m![1]), `${id}'s step limit leaves the uploads room`).toBeLessThan(jobLimit);
+    }
+  });
+
+  // Fix round 2 (M1, M2): the dispatched full run measured two macOS-only harness limits.
+  it('the macOS release build has a 6 GiB Node heap (the arm64 tsc ran out at the default)', () => {
+    const st = step(e2eJob('macos'), 'Build the release');
+    expect(st).toMatch(/^ {8}env:\n(?: {10}.*\n)*? {10}NODE_OPTIONS: --max-old-space-size=6144$/m);
+  });
+
+  it('the macOS brew step is bounded at 900 s (Intel builds from source) and the job limit is 100 minutes, so two attempts and the drive fit', () => {
+    expect(step(e2eJob('macos'), 'Install bash and GNU tar for the build')).toContain('.github/ci/bounded.sh 900 brew install bash gnu-tar');
+    expect(jobKey(e2eJob('macos'), 'timeout-minutes')).toBe('100');
+  });
+
+  // D-9602 (call 5196): the macOS install legs report without gating. A red macOS leg would fail the install-e2e call,
+  // which full-suite needs, so the daily run and the stable gate would go red on a known product follow-up (D-9600's
+  // launchd bootstrap, D-9601's Intel source builds). Job-level continue-on-error on the macos job alone keeps its red
+  // visible and the call green; the Linux legs keep gating exactly as before. Per leg since effortless install wave 13:
+  // the launchd follow-up landed (D-9600), so Apple silicon gates again, and Intel stays advisory until D-9601 is ruled.
+  it('only the Intel install leg is advisory (D-9602): the macos job alone carries continue-on-error, at job level, scoped to Intel', () => {
+    expect(jobKey(e2eJob('macos'), 'continue-on-error'), 'Apple silicon gates; only the Intel leg is advisory').toBe("${{ matrix.arch == 'intel' }}");
+    // The expression names the Intel row by the key the matrix really carries, so a rename of either side reds here.
+    expect(e2eJob('macos')).toMatch(/^ {12}runner: macos-15-intel\n {12}arch: intel$/m);
+    expect(e2eJob('macos')).toMatch(/^ {12}runner: macos-latest\n {12}arch: arm64$/m);
+    expect(softSteps(e2eJob('macos')), 'a soft step inside the macos job hides which step failed').toEqual(['(job)']);
+    expect(e2eJob('macos'), 'the advisory names the deviation that makes it temporary').toContain('D-9602');
+    for (const id of ['release', 'linux']) {
+      expect(softSteps(e2eJob(id)), `${id} must keep gating full-suite`).toEqual([]);
+    }
+    // `times` only merges measurements; its one soft step is the download, which finds no file when every leg died.
+    expect(softSteps(e2eJob('times'))).toEqual(['actions/download-artifact@v8']);
+    // full-suite still needs the call, so the Linux legs still gate it.
+    expect(needs(job('full-suite'))).toContain('install-e2e');
+  });
+
+  // D-9602, amended by review fix round 1 (F7) and review round 2 (F2): the 100-minute job limit must hold EVERY bounded step
+  // of the macos job, not four named ones. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
+  // cover (a step timeout ends the step failed, which it does), so the sum is derived from the workflow text, one step at a
+  // time, over every step that carries `timeout-minutes` or calls bounded.sh:
+  //   - a bounded.sh call costs attempts x (its seconds + the kill grace), the attempts read from bounded.sh's loop and the
+  //     grace from BOTH of its arms (`timeout` and `gtimeout`, the larger, since a runner may take either); a step with
+  //     several calls pays for each;
+  //   - a `timeout-minutes` step costs that many minutes;
+  //   - a step with both costs its `timeout-minutes` (review round 2b, M2): the step limit is the hard cap on everything the
+  //     step does, while a bounded.sh call bounds only itself, so counting the smaller would undercount a step that runs more
+  //     than its bounded.sh call (`bounded.sh 60 npm ci && npm run build` under `timeout-minutes: 30` can take 30 minutes);
+  //   - a step that mentions bounded.sh or `timeout-minutes` and whose bound this pin cannot parse FAILS ("cannot place"),
+  //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read; that
+  //     holds call by call (review round 2b, M3): every mention of bounded.sh in the step must be a call with literal seconds,
+  //     alone or beside another call, or the step cannot be placed.
+  // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
+  // minutes, not 5, because the grace takes the worst case to about 95.7 of 100; those steps were measured at under 2 minutes
+  // (about 1.9 on Intel, 1.2 on Apple silicon), so 4 minutes is about twice what they took.
+  describe('the macOS job\'s step bounds, summed from the workflow (D-9602)', () => {
+    /** One step's worst-case cost in seconds, or a "cannot place" message when it names a bound this pin cannot read. */
+    const BOUNDED_CALL = /bounded\.sh[ \t]+(\d+)[ \t]+\S/g;
+    const STEP_LIMIT = /^ {8}timeout-minutes: (\d+)$/gm;
+    const boundedShBounds = (src: string): { attempts: number; grace: number } => {
+      const attempts = (/^for try in ([\d ]+); do$/m.exec(src)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
+      // Both arms that carry a kill grace (the perl arm ends the command with SIGALRM and has none); the larger one is used.
+      const arms = new Map([...src.matchAll(/^ {2}deadline=\((g?timeout) -k (\d+) "\$limit"\)$/gm)].map((m): [string, number] => [m[1], Number(m[2])]));
+      expect([...arms.keys()].sort(), 'bounded.sh\'s arms that carry a kill grace, read from their `-k`').toEqual(['gtimeout', 'timeout']);
+      return { attempts, grace: Math.max(...arms.values()) };
+    };
+    const place = (st: string, attempts: number, grace: number): { seconds: number } | { cannot: string } => {
+      const calls = [...st.matchAll(BOUNDED_CALL)].map((m) => Number(m[1]));
+      const limits = [...st.matchAll(STEP_LIMIT)].map((m) => Number(m[1]) * 60);
+      const boundedMentions = (st.match(/bounded\.sh/g) ?? []).length;
+      const mentionsLimit = /timeout-minutes/.test(st);
+      if (boundedMentions === 0 && !mentionsLimit) return { seconds: 0 };
+      // Every mention must be a call with literal seconds (review round 2b, M3): a `bounded.sh "$LIMIT" ...` beside a literal call
+      // would otherwise be dropped from the sum without a word.
+      if (boundedMentions !== calls.length) return { cannot: `it names bounded.sh ${boundedMentions} time(s) but only ${calls.length} as a \`bounded.sh <literal seconds> <command>\` call` };
+      if (mentionsLimit && limits.length !== 1) return { cannot: 'it names timeout-minutes but not as one literal `timeout-minutes: <n>` step key' };
+      // A step limit is the hard cap on the whole step, whatever else it runs; only a step with none is summed from its calls.
+      if (limits.length > 0) return { seconds: limits[0] };
+      return { seconds: calls.reduce((a, s) => a + attempts * (s + grace), 0) };
+    };
+    /** The macos job's worst case in minutes, with the name of each step that carries a bound. */
+    const worstCase = (jobBlock: string, boundedSh: string): { minutes: number; placed: string[]; cannot: string[] } => {
+      const { attempts, grace } = boundedShBounds(boundedSh);
+      expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
+      expect(grace, 'bounded.sh\'s kill grace, the larger `-k` of its `timeout` and `gtimeout` arms').toBeGreaterThan(0);
+      let seconds = 0;
+      const placed: string[] = [];
+      const cannot: string[] = [];
+      for (const st of steps(jobBlock)) {
+        const name = /^ {6}- (?:name: )?(.*)$/m.exec(st)?.[1] ?? st.split('\n')[0];
+        const r = place(st, attempts, grace);
+        if ('cannot' in r) { cannot.push(`${name}: ${r.cannot}`); continue; }
+        if (r.seconds > 0) { seconds += r.seconds; placed.push(name); }
+      }
+      return { minutes: seconds / 60, placed, cannot };
+    };
+
+    it('every step that carries timeout-minutes or calls bounded.sh is placed, and their sum fits the job limit less 4 minutes for the unbounded setup steps', () => {
+      const mac = e2eJob('macos');
+      const { minutes, placed, cannot } = worstCase(mac, read('.github/ci/bounded.sh'));
+      expect(cannot, 'a step the pin cannot place (cannot place)').toEqual([]);
+      // The four known bounded steps are in the sum (a new one may join them; the sum below is what limits it), so a rename or a
+      // respelling cannot make the derivation vacuous.
+      expect(placed, 'the bounded steps of the macos job').toEqual(expect.arrayContaining(
+        ['Build the release', 'Drive the install', 'Install bash and GNU tar for the build', 'Install the driver']));
+      const limit = Number(jobKey(mac, 'timeout-minutes'));
+      expect(minutes, `the macos job's bounded steps (${placed.join(', ')}), each bounded.sh call with every attempt and its kill grace, in minutes`).toBeLessThanOrEqual(limit - 4);
+    });
+
+    it('goes red on a new bounded step, on a step it cannot place, and takes the larger of the two kill graces (the pin\'s own mutations)', () => {
+      const mac = e2eJob('macos');
+      const boundedSh = read('.github/ci/bounded.sh');
+      const base = worstCase(mac, boundedSh);
+      const extra = (body: string): string => `${mac}\n      - name: A new step\n${body}`;
+      // An extra 11-minute step is counted (the pin then reds: 95.67 + 11 is past 96).
+      const added = worstCase(extra('        timeout-minutes: 11\n        run: true\n'), boundedSh);
+      expect(added.minutes - base.minutes).toBeCloseTo(11, 5);
+      expect(added.placed).toContain('A new step');
+      // A bounded.sh call counts every attempt and the grace.
+      const call = worstCase(extra('        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh);
+      expect(call.minutes - base.minutes).toBeCloseTo((2 * (600 + 10)) / 60, 5);
+      // A step with both is counted at its step limit, whichever bound is smaller: the limit caps everything the step does, and a
+      // bounded.sh call bounds only itself (M2).
+      expect(worstCase(extra('        timeout-minutes: 3\n        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo(3, 5);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other && npm run build\n'), boundedSh).minutes - base.minutes).toBeCloseTo(30, 5);
+      // Spellings it cannot read are named, never counted as zero.
+      expect(worstCase(extra('        run: .github/ci/bounded.sh "$LIMIT" brew install other\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // A non-literal call beside a literal one, with or without a step limit, is named too, not dropped from the sum (M3).
+      expect(worstCase(extra('        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: ${{ matrix.limit }}\n        run: true\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // The larger kill grace of the two arms is the one used.
+      const arms = (t: number, g: number): string => boundedSh.replace('(timeout -k 10 "$limit")', () => `(timeout -k ${t} "$limit")`).replace('(gtimeout -k 10 "$limit")', () => `(gtimeout -k ${g} "$limit")`);
+      expect(arms(10, 10), 'the arm rewrite found both lines').toBe(boundedSh);
+      expect(arms(11, 10), 'the arm rewrite found the timeout line').not.toBe(boundedSh);
+      expect(arms(10, 11), 'the arm rewrite found the gtimeout line').not.toBe(boundedSh);
+      expect(worstCase(mac, arms(10, 40)).minutes).toBeGreaterThan(worstCase(mac, arms(10, 10)).minutes);
+      expect(worstCase(mac, arms(40, 10)).minutes).toBeCloseTo(worstCase(mac, arms(10, 40)).minutes, 5);
+    });
+  });
+});
+
+describe('fast-merge PR 3: the post-merge verify run (shadow)', () => {
+  const VERIFY_LEGS = ['select', 'server', 'server-shard', 'server-typecheck', 'test', 'pwa', 'build-pwa', 'node-floor', 'browser-pwa'];
+
+  // D-9736 (fast-merge plan 3.7): while it is shadow-only, a verify run yields to a busy merge queue.
+  describe('the verify run yields to a busy merge queue (D-9736)', () => {
+    /** The context a push to main sees, select answering from `queue`. */
+    const pushCtx = (deferred: boolean): Record<string, string> => ({
+      'github.event_name': 'push', 'github.event.schedule': '', 'inputs.mode': '', 'github.ref': 'refs/heads/main',
+      'needs.select.result': 'success', 'needs.select.outputs.verify': 'true', 'needs.select.outputs.deferred': String(deferred),
+      'needs.select.outputs.tests': deferred ? 'none' : 'full', 'needs.select.outputs.count': deferred ? '0' : '40',
+      'needs.select.outputs.fast': 'false', 'needs.select.outputs.docs_followup': 'false', 'needs.select.outputs.floor': 'true',
+      'needs.select.outputs.trace': 'none', 'needs.select.outputs.trace_count': '0', 'inputs.workers': '',
+      'needs.server-shard.result': deferred ? 'skipped' : 'success', 'needs.fast-plan.result': 'skipped', 'needs.fast-plan.outputs.count': '',
+    });
+
+    it('select asks the queue on a push only, with the read-only token, and hands the answer on', () => {
+      const q = step(job('select'), 'Is the merge queue busy?');
+      expect(q).toContain("        if: github.event_name == 'push' && !inputs.mode\n");
+      expect(q).toContain('node .github/ci/verify-yield.mjs queue --repo "$REPO" >> "$GITHUB_OUTPUT"');
+      expect(q).toContain('GITHUB_TOKEN: ${{ github.token }}');
+      const sel = step(job('select'), 'Select');
+      expect(sel).toContain('QUEUE: ${{ steps.queue.outputs.queue }}');
+      expect(sel).toContain('if [ -n "$QUEUE" ]; then args+=(--queue "$QUEUE"); fi');
+      expect(job('select')).toContain('      deferred: ${{ steps.select.outputs.deferred }}\n');
+      // The queue check needs no permission select lacks: it lists workflow runs, which `actions: read` allows.
+      expect(job('select')).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read\n/);
+    });
+
+    it('a deferred push runs no server leg, no test leg and no verify job; the deferred job records it', () => {
+      const d = pushCtx(true);
+      for (const id of ['server-shard', 'server-typecheck', 'server-perf', 'mask-perf', 'times-build', 'post-merge-verify', 'trace-shard']) {
+        expect(evalExpr(jobKey(job(id), 'if')!, d), `${id} runs on a deferred push`).toBe(false);
+      }
+      for (const id of ['test', 'pwa-shard', 'pwa-static', 'browser-pwa', 'node-floor']) expect(legSkips(job(id), d), `${id} does not skip`).toBe(true);
+      expect(evalExpr(jobKey(job('verify-deferred'), 'if')!, d), 'the deferred job did not run').toBe(true);
+      // The server summary stays green: tests none on a push is "nothing was selected".
+      expect(serverVerdict({ select: 'success', typecheck: 'skipped', shards: 'skipped', tests: 'none', count: '0', event: 'push', followup: 'false' }).ok).toBe(true);
+    });
+
+    it('an undeferred push runs exactly as before', () => {
+      const r = pushCtx(false);
+      for (const id of ['server-shard', 'server-typecheck', 'post-merge-verify']) expect(evalExpr(jobKey(job(id), 'if')!, r), `${id} skipped`).toBe(true);
+      for (const id of ['test', 'pwa-shard', 'pwa-static', 'browser-pwa', 'node-floor']) expect(legSkips(job(id), r), `${id} skipped`).toBe(false);
+      expect(evalExpr(jobKey(job('verify-deferred'), 'if')!, r), 'the deferred job ran on a verified push').toBe(false);
+    });
+
+    it("the deferred job is named verify-yield.mjs's DEFERRED_JOB, never VERIFY_JOB, needs only select, and only writes a summary", async () => {
+      const { DEFERRED_JOB } = await import('../../.github/ci/verify-yield.mjs');
+      const { VERIFY_JOB } = await import('../../.github/ci/main-artifact.mjs');
+      const b = job('verify-deferred');
+      expect(jobKey(b, 'name')).toBe(DEFERRED_JOB);
+      expect(DEFERRED_JOB).not.toBe(VERIFY_JOB);
+      expect(needs(b)).toEqual(['select']);
+      expect(jobKey(b, 'if')).toBe("always() && needs.select.result == 'success' && needs.select.outputs.deferred == 'true'");
+      expect(steps(b)).toHaveLength(1);
+      expect(steps(b)[0]).toContain('>> "$GITHUB_STEP_SUMMARY"');
+      expect(steps(b)[0]).not.toMatch(/\bexit [1-9]|::error::/);
+    });
+  });
+
+  it('a push to main has its own concurrency group, checked before the refresh and the fallthrough, never cancelled (3.3)', () => {
+    const c = section(read(CI), 'concurrency');
+    const g = /^ {2}group: (.*)$/m.exec(c)?.[1] ?? '';
+    const verify = g.indexOf("github.event_name == 'push' && !inputs.mode && 'verify-main'");
+    expect(verify).toBeGreaterThan(0);
+    expect(verify, 'the verify term must come before the refresh term').toBeLessThan(g.indexOf("&& 'refresh'"));
+    expect(verify, 'the verify term must come before the queue term ends the pull-request and queue arms').toBeGreaterThan(g.indexOf("format('queue-{0}'"));
+    expect(c).toMatch(/^ {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  });
+
+  it("select hands its verify answer on, and the job's name is main-artifact.mjs's VERIFY_JOB (3.2, 3.5)", async () => {
+    expect(job('select')).toContain('      verify: ${{ steps.select.outputs.verify }}');
+    const { VERIFY_JOB } = await import('../../.github/ci/main-artifact.mjs');
+    expect(jobKey(job('post-merge-verify'), 'name')).toBe(VERIFY_JOB);
+  });
+
+  it('needs exactly its legs, runs only on a verify run, and judges every one of them (3.4)', async () => {
+    const b = job('post-merge-verify');
+    expect(needs(b)).toEqual([...VERIFY_LEGS].sort());
+    const { VERIFY_LEGS: fromModule } = await import('../../.github/ci/verdict.mjs');
+    expect([...fromModule]).toEqual(VERIFY_LEGS);
+    const cond = jobKey(b, 'if')!;
+    // D-9736: never on a deferred run, whose legs skipped on purpose (`post-merge verify deferred` records it instead).
+    expect(cond).toBe("always() && needs.select.outputs.verify == 'true' && needs.select.outputs.deferred != 'true'");
+    expect(jobKey(b, 'timeout-minutes')).toMatch(/^\d+$/);
+    const st = steps(b);
+    expect(st[0], 'the first step must be the script-free guard').toMatch(/name: Refuse any leg that did not succeed \(no script involved\)/);
+    expect(st[0]).toContain("if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')");
+    expect(st[0]).toMatch(/run: exit 1$/m);
+    const verdict = step(b, 'Verdict');
+    for (const leg of VERIFY_LEGS) expect(verdict).toContain(`${leg}=\${{ needs.${leg}.result }}`);
+    expect(verdict).toContain('node .github/ci/verdict.mjs verify');
+    expect(b).toContain('name: verify-report');
+  });
+
+  it('a verify run skips the macOS call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite', () => {
+    const verifyCtx = {
+      'github.event_name': 'push', 'needs.select.result': 'success', 'needs.select.outputs.tests': 'full', 'needs.select.outputs.trace': 'none',
+      'needs.select.outputs.trace_count': '0', 'needs.select.outputs.macos_count': '4', 'needs.select.outputs.macos_off': 'false',
+      'needs.select.outputs.verify': 'true', 'needs.select.outputs.docs_followup': 'false',
+    };
+    for (const id of ['macos', 'storybook-a11y', 'trace-shard', 'install-e2e']) {
+      expect(evalExpr(jobKey(job(id), 'if')!, verifyCtx), id).toBe(false);
+    }
+    expect(evalExpr(expandNeedsContains(jobKey(job('full-suite'), 'if')!, job('full-suite')), verifyCtx), 'full-suite').toBe(false);
+    // release-stable's call is a push too, with mode full: select answers verify false, and every one of them runs.
+    const call = { ...verifyCtx, 'needs.select.outputs.verify': 'false', 'inputs.mode': 'full' };
+    for (const id of ['macos', 'install-e2e']) expect(evalExpr(jobKey(job(id), 'if')!, call), id).toBe(true);
+    expect(evalExpr(jobKey(job('full-suite'), 'if')!, call), 'full-suite on the stable gate').toBe(true);
+  });
+});
+
+// D-9878: a server shard's quarantined files ran after its Test step, alone, with no deadline of their own, and were
+// packed at the 2.9 s median (their time was never kept). On #5108's runs, two shards were cancelled at the job's
+// 45-minute limit while session-hook-atcmd-linear (651 s) ran there: the one step that "cannot fail its job" failed it.
+// The planners now pack a quarantined file as solo (ci-select-cli.test.ts, ci-fast-plan.test.ts, ci-shards.test.ts);
+// pinned here: its time is kept, and the step ends before the job's limit.
+describe('ci.yml: a quarantined file\'s time is kept, and its step cannot hold the shard to its limit (D-9878)', () => {
+  const SERVER_RUN = 'timeout -k 10 "$left" ./node_modules/.bin/vitest run --config vitest.select.config.ts';
+
+  it('each server shard keeps quarantined.json beside times.json, and times-build merges both layouts of it', () => {
+    expect(step(job('server-shard'), 'Keep the durations'))
+      .toContain('          path: |\n            ${{ runner.temp }}/times.json\n            ${{ runner.temp }}/quarantined.json\n');
+    const merge = (layout: Record<string, string>): string => {
+      const ws = mkTmp('ccrc-ci-qtimes-');
+      const rt = join(ws, 'rt');
+      mkdirSync(join(rt, 'times'), { recursive: true });
+      for (const [rel, body] of Object.entries(layout)) {
+        mkdirSync(path.dirname(join(rt, 'times', rel)), { recursive: true });
+        writeFileSync(join(rt, 'times', rel), body);
+      }
+      const log = join(ws, 'node.log');
+      const r = runStep(step(job('times-build'), 'Merge the durations'), ws, { PATH: `${fakeBin({ node: 'printf "%s\\n" "$@" > "$NODE_LOG"' })}:${process.env.PATH}`, RUNNER_TEMP: rt, NODE_LOG: log });
+      expect(r.status, r.stdout).toBe(0);
+      return readFileSync(log, 'utf8').split('\n').slice(4).filter(Boolean).map((f) => f.slice(rt.length + 1)).join(' ');
+    };
+    expect(merge({ 'times-1/times.json': '{}', 'times-1/quarantined.json': '{}', 'times-2/times.json': '{}' }))
+      .toBe('times/times-1/times.json times/times-2/times.json times/times-1/quarantined.json');
+    expect(merge({ 'times.json': '{}', 'quarantined.json': '{}' })).toBe('times/times.json times/quarantined.json');
+    expect(merge({ 'times.json': '{}' })).toBe('times/times.json');
+  });
+
+  it('the job\'s start is stamped before the quarantine list, and the step\'s limit is the job\'s own', () => {
+    const b = job('server-shard');
+    const n = steps(b).map((st) => /^ {6}- (?:name|uses): (.*)$/m.exec(st)![1]!);
+    expect(n.indexOf('Stamp the job\'s start'), 'stamped before the list').toBe(n.indexOf('Quarantine list') - 1);
+    expect(step(b, 'Stamp the job\'s start')).toContain('        run: echo "SHARD_T0=$(date +%s)" >> "$GITHUB_ENV"\n');
+    const q = step(b, 'Quarantined files');
+    expect(q).toContain(`          JOB_LIMIT_MIN: ${jobKey(b, 'timeout-minutes')}\n`);
+    expect(runScript(q)).toContain(SERVER_RUN);
+    // Every vitest run of the step is under the deadline.
+    expect(runScript(q).match(/\.\/node_modules\/\.bin\/vitest run /g)).toHaveLength(1);
+  });
+
+  /** Runs the server shard's quarantined step with fakes: `timeout` logs its argv and runs the rest, `vitest` exits
+   *  `$VITEST_RC`, `node` (the report) logs that it ran. */
+  const runQuarantined = (startedAgoS: number, vitestRc: number): { status: number | null, stdout: string, timeoutArgs: string, reported: boolean } => {
+    const ws = mkTmp('ccrc-ci-qdeadline-');
+    const server = join(ws, 'server');
+    mkdirSync(join(server, 'node_modules', '.bin'), { recursive: true });
+    writeFileSync(join(server, 'node_modules', '.bin', 'vitest'), '#!/bin/sh\nexit "$VITEST_RC"\n');
+    chmodSync(join(server, 'node_modules', '.bin', 'vitest'), 0o755);
+    const log = join(ws, 'log');
+    const bin = fakeBin({
+      timeout: 'printf "%s " "$1" "$2" "$3" > "$LOG.timeout"; shift 3; exec "$@"',
+      node: 'touch "$LOG.node"',
+    });
+    const r = runStep(step(job('server-shard'), 'Quarantined files'), server, {
+      PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: ws, LOG: log, VITEST_RC: String(vitestRc),
+      QUARANTINED: 'test/q.test.ts', JOB: 'server 1/1', JOB_LIMIT_MIN: '45', DEADLINE_MARGIN_S: '180',
+      SHARD_T0: String(Math.floor(Date.now() / 1000) - startedAgoS),
+    });
+    return { status: r.status, stdout: r.stdout, timeoutArgs: existsSync(`${log}.timeout`) ? readFileSync(`${log}.timeout`, 'utf8') : '', reported: existsSync(`${log}.node`) };
+  };
+
+  it('the quarantined files run under the time the job has left, less the margin, and a cut is a warning and a failed step', () => {
+    const ok = runQuarantined(2000, 0);
+    expect(ok.status, ok.stdout).toBe(0);
+    const [k, kill, left] = ok.timeoutArgs.trim().split(' ');
+    expect([k, kill]).toEqual(['-k', '10']);
+    // 45 minutes less the 180 s margin less the 2,000 s the job has run, give or take the second the step took.
+    expect(Number(left)).toBeGreaterThanOrEqual(45 * 60 - 180 - 2000 - 2);
+    expect(Number(left)).toBeLessThanOrEqual(45 * 60 - 180 - 2000);
+    expect(ok.reported).toBe(true);
+    const cut = runQuarantined(2000, 124);
+    expect(cut.status).toBe(124);
+    expect(cut.stdout).toMatch(/::warning::the quarantined files were cut at their \d+s deadline/);
+    expect(cut.reported, 'the report still runs').toBe(true);
+  });
+
+  it('with under a minute left, nothing runs: a warning and a failed step, never the job\'s limit', () => {
+    const late = runQuarantined(45 * 60 - 200, 0);
+    expect(late.status).toBe(1);
+    expect(late.timeoutArgs, 'vitest never started').toBe('');
+    expect(late.stdout).toMatch(/::warning::the quarantined files did not run: -?\d+s were left/);
+    expect(late.reported).toBe(true);
   });
 });

@@ -3,7 +3,7 @@
 // panel puts in the operator's words, and the button stays enabled so the operator can try again.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ITEM_MOVE_REFUSALS, ANSWER_MAX, WAITS_ON_WORDS, endRunAction, releaseReviewAction } from '../../shared/ledgers';
+import { ITEM_MOVE_REFUSALS, ANSWER_MAX, ANSWER_NOTE_JOIN, WAITS_ON_WORDS, endRunAction, releaseReviewAction } from '../../shared/ledgers';
 import { api } from '../src/lib/api';
 import { run as runFixture } from './rollupFixture';
 import { LEDGER_ROUTE_REFUSALS } from '../../shared/refusal';
@@ -15,6 +15,9 @@ import { READINESS_ITEM_TEXT } from '../../shared/overlord-readiness';
 import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence';
 import { FACT_WORDS } from '../src/overlord/overlordSettingsWords';
 import { EARLIER_HISTORY_WORD, itemPath } from '../src/ledgers/ledgerWords';
+import { chatRunner } from '../src/lib/markdownRunner';
+import { parseMarkdown } from '../src/lib/markdownParse';
+import { CHAT_SYNC_MAX_BYTES } from '../src/lib/markdownLimits';
 
 afterEach(cleanup);
 
@@ -53,6 +56,39 @@ describe('the item view', () => {
     expect(screen.getByText('Old workspaces pile up.')).toBeTruthy();
     const steps = within(screen.getByRole('list', { name: 'How' })).getAllByRole('listitem');
     expect(steps.map((s) => s.textContent)).toEqual(['Open Settings.', 'Set it to Live.']);
+  });
+
+  // Kit wave 16 (Review Focus 5): an approval gate's item is a decide item, and the server passes the gate by this answer.
+  it('a decide tap sends the option text exactly, and with a note the option, ANSWER_NOTE_JOIN and the note', async () => {
+    const { onTick } = show(itemView({ kind: 'decide', options: ['approved', 'changes'] }));
+    fireEvent.click(screen.getByRole('radio', { name: 'approved' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onTick).toHaveBeenCalledWith('approved'));
+    cleanup();
+    const second = show(itemView({ kind: 'decide', options: ['approved', 'changes'] }));
+    fireEvent.click(screen.getByRole('radio', { name: 'changes' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /note to the coordinator/i }), { target: { value: 'Mind the docs.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(second.onTick).toHaveBeenCalledWith(`changes${ANSWER_NOTE_JOIN}Mind the docs.`));
+  });
+
+  // Review 6019 A3: the tick on an approval gate's item takes one of its outcomes (a refused answer is 400 `answer one of: ...`),
+  // so the console offers no "Your own answer" there. The server says which items are a gate's by `approvalGate`.
+  it('an approval gate\'s decide item offers its outcomes and no "Your own answer"; the tap still sends the outcome', async () => {
+    const { onTick } = show(itemView({ kind: 'decide', options: ['approved', 'changes'], approvalGate: true }));
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['approved', 'changes']);
+    expect(screen.queryByRole('radio', { name: 'Your own answer' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /your own answer/i })).toBeNull();
+    // The optional note to the coordinator stays: it rides after the outcome, which the gate reads before the join.
+    expect(screen.getByRole('textbox', { name: /note to the coordinator/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onTick).toHaveBeenCalledWith('changes'));
+  });
+
+  it('an ordinary decide item, and one from a server that sends no `approvalGate`, keep "Your own answer"', () => {
+    show(itemView({ kind: 'decide', options: ['Library first', 'Keep the order'] }));
+    expect(screen.getByRole('radio', { name: 'Your own answer' })).toBeTruthy();
   });
 
   it('the Decide panel posts the chosen option', async () => {
@@ -254,7 +290,7 @@ describe('the item view', () => {
     const operatorCodes = [...Object.values(LEDGER_ROUTE_REFUSALS), ...ITEM_MOVE_REFUSALS].filter((c) => !COORDINATOR_ONLY.includes(c));
     // …and the three the routes send with no word of their own: a refused body, a duplicate tick, a box without the store; and
     // the two asks' words the answer-mark door's ask arm sends (answer marks B), which are the question lane's, not the ledger's.
-    const generic = ['bad-request', 'duplicate', 'not-configured', 'unknown-ask', 'ask-unreadable'];
+    const generic = ['bad-request', 'conflict', 'duplicate', 'not-configured', 'unknown-ask', 'ask-unreadable'];
     expect([...new Set([...operatorCodes, ...generic])].sort()).toEqual(Object.keys(LEDGER_REFUSAL_TEXT).sort());
   });
 
@@ -433,8 +469,8 @@ describe('the recommendation on a decide item (plan PL9; spec §3.2, D24)', () =
   });
 
   // Wave 200, fix round 1 (review 4292 F3): the choices are described by the reasons as drawn, with the page's link rule, so
-  // the description names the address a link opens, never words that name another. (A fenced block's bar words also reach
-  // it: review 4219 F7, a stated limit whose cure belongs to the renderer.)
+  // the description names the address a link opens, never words that name another. The description is the why drawn again,
+  // hidden and without a code bar (wave 261).
   it('the choices\' description is the drawn reasons: a link whose words are another address reads the address it opens', () => {
     show(decide({ recommendedWhy: 'Read [https://good.example/a](https://evil.example/x) first.' }));
     const group = screen.getByRole('group', { name: 'Your decision' });
@@ -442,9 +478,88 @@ describe('the recommendation on a decide item (plan PL9; spec §3.2, D24)', () =
     const region = screen.getByRole('region', { name: 'Why it is recommended' });
     const link = within(region).getByRole('link');
     expect(link.getAttribute('href')).toBe('https://evil.example/x');
-    expect(described?.contains(link)).toBe(true);
+    // The described node is the hidden twin: it sits inside the region's box and holds one anchor to the address it opens.
+    expect(described?.hasAttribute('hidden')).toBe(true);
+    expect(region.contains(described)).toBe(true);
+    expect(described?.querySelectorAll('a')).toHaveLength(1);
+    expect(described?.querySelector('a')?.getAttribute('href')).toBe('https://evil.example/x');
     expect(described?.textContent).toBe('Read https://evil.example/x first.');
     expect(described?.textContent).not.toContain('good.example');
+  });
+
+  // Wave 261: the description is the why drawn again, hidden and with each fenced block as its code only, so it never says a
+  // block's language label or its Copy button.
+  const FENCE = 'Run this first:\n\n```bash\nnpm test\n```\n\nThen land it.';
+  const FENCE_BARE = 'Run this first:\n\n```\nnpm test\n```\n\nThen land it.';
+  const AFTER = 'Run this first: npm test Then land it.';
+  const BAR_WORDS_RE = /\b(?:bash|BASH|text|TEXT|Copy|Copy code)\b/;
+  const describedOf = (): { group: HTMLElement; described: HTMLElement | null } => {
+    const group = screen.getByRole('group', { name: 'Your decision' });
+    return { group, described: document.getElementById(group.getAttribute('aria-describedby') ?? '') };
+  };
+
+  for (const [name, fence] of [['a bash fence', FENCE], ['a fence with no language', FENCE_BARE]] as const) {
+    it(`the choices' description carries a fenced block's code, never its bar words (wave 261): ${name}`, () => {
+      show(decide({ recommendedWhy: fence }));
+      const { group, described } = describedOf();
+      expect(group).toHaveAccessibleDescription(AFTER);
+      expect(group).not.toHaveAccessibleDescription(BAR_WORDS_RE);
+      expect(described?.hasAttribute('hidden')).toBe(true);
+      expect(described?.getAttribute('hidden')).toBe('');
+      expect(described?.querySelector('button')).toBeNull();
+      expect(described?.querySelector('.code-block-bar')).toBeNull();
+      const region = screen.getByRole('region', { name: 'Why it is recommended' });
+      expect(region.querySelectorAll('.code-block-bar')).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'Copy code' })).toHaveLength(1);
+      // The radios' names are exactly the four, so the description never leaks into a name (an exact string matches whole).
+      const names = ['Library first', 'Keep the order Recommended', 'Split the wave', 'Your own answer'];
+      expect(screen.getAllByRole('radio')).toHaveLength(names.length);
+      for (const n of names) expect(screen.getByRole('radio', { name: n })).toBeTruthy();
+      // Fix round 1 (F8): the order is pinned too: the options as written, the recommended one saying so, then "Your own answer".
+      screen.getAllByRole('radio').forEach((r, i) => expect(r).toHaveAccessibleName(names[i]!));
+    });
+  }
+
+  it('the twin is never a second copy (wave 261)', () => {
+    show(decide({ recommendedWhy: 'Read [the runbook](https://runbooks.example.com/x) first.\n\n' + FENCE }));
+    const region = screen.getByRole('region', { name: 'Why it is recommended' });
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(region.contains(links[0]!)).toBe(true);
+    const { described } = describedOf();
+    const anchors = Array.from(described!.querySelectorAll('a'));
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]!.getAttribute('href')).toBe(links[0]!.getAttribute('href'));
+    for (const a of anchors) expect(a.closest('[hidden]')).toBe(described);
+    expect(described!.querySelector('button')).toBeNull();
+    // The host's leading space is dropped by jsdom's name library and kept by Chrome, so the space before the bracket is optional.
+    expect(screen.getByRole('group', { name: 'Your decision' }))
+      .toHaveAccessibleDescription(/^Read the runbook ?\(runbooks\.example\.com\) first\. Run this first: npm test Then land it\.$/);
+  });
+
+  it('a long why takes the worker and is described the same (wave 261)', async () => {
+    const parse = vi.spyOn(chatRunner, 'parse').mockImplementation(async (src, opts) => parseMarkdown(src, opts.profile));
+    try {
+      // Three-byte characters: 4200 bytes, over the main-thread limit, under the 2000-character cap.
+      const long = '€'.repeat(1400) + '\n\n' + FENCE;
+      expect(new TextEncoder().encode(long).length).toBeGreaterThan(CHAT_SYNC_MAX_BYTES);
+      const { rerender } = render(
+        <ItemView item={decide({ recommendedWhy: long })} onTick={vi.fn(async () => {})} onDismiss={vi.fn(async () => {})}
+                  programmeLive={true} now={NOW} />,
+      );
+      expect(parse).toHaveBeenCalledTimes(1);
+      const group = screen.getByRole('group', { name: 'Your decision' });
+      await waitFor(() => expect(group).toHaveAccessibleDescription('€'.repeat(1400) + ' ' + AFTER));
+      expect(group).not.toHaveAccessibleDescription(BAR_WORDS_RE);
+      rerender(
+        <ItemView item={decide({ recommendedWhy: 'Second:\n\n```bash\nccrc doctor\n```' })} onTick={vi.fn(async () => {})}
+                  onDismiss={vi.fn(async () => {})} programmeLive={true} now={NOW} />,
+      );
+      await waitFor(() => expect(group).toHaveAccessibleDescription('Second: ccrc doctor'));
+      expect(group).not.toHaveAccessibleDescription(/€|npm test/);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('a long reason and six options all draw, the mark on the sixth', () => {

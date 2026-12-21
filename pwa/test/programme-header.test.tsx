@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { ApiError } from '../src/lib/apiError';
 import { HEADER_TEXT, ProgrammeHeader, type ProgrammeHandOverCall, type ProgrammeStateCall } from '../src/ledgers/ProgrammeHeader';
 import type { Counter, PickerRow } from '../src/ledgers/programmeHeadWords';
-import { HAND_OVER_REFUSAL_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT } from '../src/screens/programmeLifecycleWords';
+import { END_TEXT, HAND_OVER_REFUSAL_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT } from '../src/screens/programmeLifecycleWords';
 import type { ProgrammeLifecycle } from '../../shared/programmeLifecycle';
 import { boundCoordinatorOf } from '../src/screens/programmeLifecycleWords';
 
@@ -49,7 +49,7 @@ function draw(over: {
   const call = over.call ?? vi.fn<ProgrammeStateCall>(async () => ({ ok: true }));
   const handOver = over.handOver ?? vi.fn<ProgrammeHandOverCall>(async () => ({ ok: true }));
   const view = render(
-    <ProgrammeHeader slug="prog-a" title="Programme A" hue="none" counters={COUNTERS} pickerRows={ROWS}
+    <ProgrammeHeader slug="prog-a" title="Programme A" hue="none" counters={COUNTERS} picker={{ groups: [{ key: 'all', label: null, rows: ROWS }], ended: [] }}
       lifecycle={over.lifecycle === undefined ? 'active' : over.lifecycle} onOpenTab={onOpenTab} onRefresh={onRefresh} onChanged={onChanged}
       coordinator={over.coordinator === undefined ? 'lane-a-project-a' : over.coordinator} sessions={SESSIONS}
       project={over.project === undefined ? 'project-a' : over.project}
@@ -66,15 +66,27 @@ describe('the name, the slug and the picker', () => {
     expect(view.container.querySelector('.ph-state')?.textContent).toBe('Active');
   });
 
-  it('the picker lists every programme with its slug and state, the current one marked, and a pick moves the page', async () => {
+  it('the picker leads with All programmes, then lists every programme with its slug and state, the current one marked, and a pick moves the page', async () => {
     draw();
     fireEvent.click(screen.getByRole('button', { name: HEADER_TEXT.picker }));
     const links = await screen.findAllByRole('link');
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/programmes/prog-a', '/programmes/prog-b']);
-    expect(links[0]!.getAttribute('aria-current')).toBe('page');
-    expect(links[1]!.textContent).toBe('Programme Bprog-bPaused');
-    fireEvent.click(links[1]!);
+    // Programme console C1 (design §5.2): "All programmes" first, the All programmes scope.
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/programmes/all/waiting', '/programmes/prog-a', '/programmes/prog-b']);
+    expect(links[0]!.textContent).toBe(HEADER_TEXT.allProgrammes);
+    expect(links[1]!.getAttribute('aria-current')).toBe('page');
+    expect(links[2]!.textContent).toBe('Programme Bprog-bPaused');
+    fireEvent.click(links[2]!);
     expect(location.pathname).toBe('/programmes/prog-b');
+  });
+  it('the picker groups by project under their names, and folds the ended ones below', async () => {
+    const row = (slug: string, current = false) => ({ slug, title: slug, state: null, current });
+    render(<ProgrammeHeader slug="prog-a" title="prog-a" hue="none" counters={COUNTERS} lifecycle={null}
+      picker={{ groups: [{ key: 'product:1', label: 'Product A', rows: [row('prog-a', true)] }, { key: 'unassigned', label: null, rows: [row('prog-c')] }], ended: [row('prog-x')] }}
+      onOpenTab={() => {}} onRefresh={() => {}} onChanged={() => {}} back={null} />);
+    fireEvent.click(screen.getByRole('button', { name: HEADER_TEXT.picker }));
+    const heads = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent);
+    expect(heads).toEqual(['Product A', HEADER_TEXT.unassigned]);
+    expect(screen.getByText(HEADER_TEXT.ended(1))).toBeTruthy();
   });
 });
 
@@ -161,6 +173,105 @@ describe('Pause and Resume, through the lifecycle\'s state door', () => {
     expect(await within(dialog).findByText(`Changing ${HEADER_TEXT.stepUpSubject} needs a fresh check that it's you.`)).toBeTruthy();
     expect(dialog.querySelector('[data-step-up]')).not.toBeNull();
     expect(onChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('Reopen, through the lifecycle\'s state door', () => {
+  it('an ended programme offers Reopen, behind the step-up: a step-up-required refusal shows Confirm it\'s you, and nothing changes', async () => {
+    const call = vi.fn<ProgrammeStateCall>(async () => { throw new ApiError(403, { ok: false, error: 'step-up-required' }); });
+    const { onChanged } = draw({ lifecycle: 'abandoned', call });
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen programme Programme A' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain(HEADER_TEXT.reopenConsequence);
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'more to do' } });
+    await act(async () => { fireEvent.click(within(dialog).getAllByRole('button', { name: HEADER_TEXT.reopen }).at(-1)!); });
+    await waitFor(() => expect(call).toHaveBeenCalledWith('prog-a', { edge: 'reopen', why: 'more to do' }));
+    expect(await within(dialog).findByText(`Changing ${HEADER_TEXT.reopenStepUpSubject} needs a fresh check that it's you.`)).toBeTruthy();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('reopens with the why, and tells the screen', async () => {
+    const { call, onChanged } = draw({ lifecycle: 'done' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen programme Programme A' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'more to do' } });
+    await act(async () => { fireEvent.click(within(dialog).getAllByRole('button', { name: HEADER_TEXT.reopen }).at(-1)!); });
+    await waitFor(() => expect(call).toHaveBeenCalledWith('prog-a', { edge: 'reopen', why: 'more to do' }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('End, through the lifecycle\'s state door', () => {
+  const END_NAME = `${END_TEXT.button} programme Programme A`;
+  const openSheet = async () => {
+    fireEvent.click(screen.getByRole('button', { name: END_NAME }));
+    return screen.findByRole('dialog');
+  };
+  const submitIn = (dialog: HTMLElement) => within(dialog).getAllByRole('button', { name: END_TEXT.button }).at(-1)! as HTMLButtonElement;
+
+  it('is offered on an open, active, idle or paused programme, never on an ended or unknown one or a row with no lifecycle', () => {
+    for (const l of ['open', 'active', 'idle', 'paused'] as const) {
+      const { view } = draw({ lifecycle: l });
+      expect(screen.queryByRole('button', { name: END_NAME }), l).not.toBeNull();
+      view.unmount();
+    }
+    for (const l of ['done', 'abandoned', 'unknown', null] as const) {
+      const { view } = draw({ lifecycle: l });
+      expect(screen.queryByRole('button', { name: END_NAME }), String(l)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('says what the server does with open runs, starts on no outcome, and sends nothing until an outcome and a why are given', async () => {
+    const { call } = draw({ lifecycle: 'idle' });
+    const dialog = await openSheet();
+    expect(dialog.textContent).toContain(END_TEXT.title('Programme A'));
+    expect(dialog.textContent).toContain(END_TEXT.consequence);
+    const radios = within(dialog).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((r) => r.checked)).toEqual([false, false, false]);
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'finished' } });
+    expect(submitIn(dialog).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByLabelText(END_TEXT.choices.done));
+    expect(submitIn(dialog).disabled).toBe(false);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['done', { edge: 'end', outcome: 'done', why: 'finished' }],
+    ['abandoned', { edge: 'end', outcome: 'abandoned', why: 'finished' }],
+    ['abandon-runs', { edge: 'end', outcome: 'abandoned', abandonRuns: true, why: 'finished' }],
+  ] as const)('the %s choice sends its own body through the door, and tells the screen', async (choice, body) => {
+    const { call, onChanged } = draw({ lifecycle: 'active' });
+    const dialog = await openSheet();
+    fireEvent.click(within(dialog).getByLabelText(END_TEXT.choices[choice]));
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: '  finished  ' } });
+    await act(async () => { fireEvent.click(submitIn(dialog)); });
+    await waitFor(() => expect(call).toHaveBeenCalledWith('prog-a', body));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('a step-up-required refusal shows Confirm it\'s you in the end\'s words, and nothing changes', async () => {
+    const call = vi.fn<ProgrammeStateCall>(async () => { throw new ApiError(403, { ok: false, error: 'step-up-required' }); });
+    const { onChanged } = draw({ lifecycle: 'active', call });
+    const dialog = await openSheet();
+    fireEvent.click(within(dialog).getByLabelText(END_TEXT.choices.done));
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'finished' } });
+    await act(async () => { fireEvent.click(submitIn(dialog)); });
+    expect(await within(dialog).findByText(`Changing ${END_TEXT.stepUpSubject} needs a fresh check that it's you.`)).toBeTruthy();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('an end refused over open runs says so in the state door\'s sentence, never as success', async () => {
+    const call = vi.fn<ProgrammeStateCall>(async () => { throw new ApiError(409, { ok: false, error: 'programme-runs-open' }); });
+    const { onChanged } = draw({ lifecycle: 'active', call });
+    const dialog = await openSheet();
+    fireEvent.click(within(dialog).getByLabelText(END_TEXT.choices.done));
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'finished' } });
+    await act(async () => { fireEvent.click(submitIn(dialog)); });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(PROGRAMME_STATE_REFUSAL_TEXT['programme-runs-open']);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeNull();
   });
 });
 

@@ -20,15 +20,15 @@ import type {
   AgentHelperView, HelperFrameMembers, HelperReportAnswer, HelperReportRequest, HelpersUnmeasured, WorkflowView,
 } from '../../../shared/workflows';
 import type { OlderPageRequest } from '../../../shared/olderPage';
-import { OLDER_GAP_WORDS } from '@overlord/ui';
+import { OLDER_GAP_WORDS, RENEWED_WORDS } from '@overlord/ui';
 import { api, ApiError, sendErrorText, type Api } from '../lib/api';
 import { ReconnectingSocket, wsUrl } from '../lib/ws';
 import { onOnline, onPageHidden, onPageVisible } from '../lib/pageClock';
-import { isLocalDivider } from '../session/localDivider';
+import { BOUNDARY_PREFIX, ROTATION_PREFIX, boundaryRowId, isLocalDivider, isRotationRow } from '../session/localDivider';
 import { freshOf } from '../session/eventIdentity';
 import {
   BUSY_PAUSE_MS, GAP_PREFIX, NO_PAGING, answerPaging, opensFresh, pagingAsked, pagingOfBacklog, pagingOfDrop, pagingOfRotated,
-  prependPage, requestOf, retryDue, type OlderPaging,
+  placePage, requestOf, retryDue, type OlderPaging,
 } from '../session/olderPages';
 
 /** A staged image handed to send(). The path is what the server/dispatch see;
@@ -216,6 +216,8 @@ export interface SessionState {
   fileMeasured: boolean;
   pending: PendingSend[]; // optimistic sends
   conn: 'connecting' | 'open' | 'down';
+  /** Restored transport alone cannot vouch for the previous transcript. */
+  streamConfirmed: boolean;
   /** Desktop polish wave 175: older chat pages on this stream (`session/olderPages.ts`): the continuation in hand, the
    *  request outstanding, and what the top of the chat says. Display only: nothing else in this store reads it. */
   older: OlderPaging;
@@ -307,6 +309,22 @@ const gapMarker = (ts: string): ChatEvent => {
   return { kind: 'system', uuid: `${GAP_PREFIX}${localSeq}`, ts, text: OLDER_GAP_WORDS };
 };
 
+/** Overlord wave 375: the row a boundary between two conversations of this session is drawn as, with `RENEWED_WORDS`. A
+ *  `rotated` frame mints one (`local-rotated-`); a `renewed` older page with no rotation row to reuse mints one
+ *  (`local-boundary-`). Both are local rows, so no reader of transcript time counts them. Each names the conversation above
+ *  it (`above`; `localDivider.ts#boundaryRowId`). */
+const boundaryRow = (prefix: typeof ROTATION_PREFIX | typeof BOUNDARY_PREFIX, ts: string, above: string | null): ChatEvent => {
+  localSeq += 1;
+  return { kind: 'system', uuid: boundaryRowId(prefix, localSeq, above), ts, text: RENEWED_WORDS };
+};
+
+/** The index of the last rotation row, or -1 with none (wave 375: the rows before it are kept conversations). */
+const lastRotationOf = (events: readonly ChatEvent[]): number => {
+  let last = -1;
+  events.forEach((e, i) => { if (isRotationRow(e)) last = i; });
+  return last;
+};
+
 /** Both files known and equal: the same session dir (D-5560). */
 const sameTranscript = (was: string | null | undefined, now: string | null | undefined): boolean =>
   typeof was === 'string' && was !== '' && was === now;
@@ -333,15 +351,21 @@ const reportsFor = (reports: SessionSnapshot['reports'], agents: readonly AgentH
 export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): SessionSnapshot {
   switch (msg.type) {
     case 'backlog': {
-      // A rotation leaves only local divider(s) behind; the follow-up backlog
-      // for the same uuid keeps them on top so "Session context reset" survives.
-      const keep =
-        msg.uuid === s.uuid && s.events.length > 0 && s.events.every(isLocalDivider)
-          ? s.events
-          : [];
+      // A rotation keeps the events drawn and appends a rotation row (wave 375). The backlog that follows keeps everything
+      // up to and including the LAST rotation row (the store is one session's, so whatever the uuid), and draws its own
+      // events after it, minus any the kept rows already hold. With no rotation row the backlog replaces the list. A backlog
+      // of another conversation than the one on screen (a rotation this view missed) marks the change with a row naming
+      // the one it leaves, as a `rotated` does, so every row names the conversation above it (review round 2, F1). Only
+      // when the file changed too: another uuid over the same file is the registry catching up to a fork the stream
+      // already follows, which the server sends with no `rotated`, and is no renewal (review round 3, F1).
+      const last = lastRotationOf(s.events);
+      const keep = last < 0 ? [] : s.events.slice(0, last + 1);
+      const missed = last >= 0 && typeof s.uuid === 'string' && s.uuid !== '' && msg.uuid !== s.uuid
+        && !sameTranscript(s.file, msg.file)
+        ? [boundaryRow(ROTATION_PREFIX, new Date().toISOString(), s.uuid)] : [];
       return {
         ...s,
-        events: [...keep, ...msg.events],
+        events: last < 0 ? msg.events : [...keep, ...missed, ...freshOf(keep, msg.events)],
         uuid: msg.uuid,
         offset: msg.offset,
         // D-5560: the rows belong to the session dir — the transcript path
@@ -434,9 +458,19 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       // resume echo) go with them for the same reason; carrying `file`
       // forward in particular would echo a path belonging to the OLD uuid.
       // Every one of the five is re-stated by the backlog that follows.
+      // The events themselves are KEPT (wave 375): a rotation is a new transcript of the same session, and the
+      // conversation drawn so far is still its history. One rotation row marks where the new one begins, naming the
+      // conversation above it; on an empty list there is nothing above, so none is drawn (review round 2, F3). Two
+      // rotations with no backlog between draw a row each, so a page of the conversation between them has its own place
+      // (review round 2, F1). A `rotated` that names the conversation already on screen is no
+      // renewal (an older server's frame for a file that shrank in place, D-9663): it draws no row, and the rows of
+      // that conversation go (everything after the last rotation row), so the backlog that follows redraws it from the
+      // file and no older page of it is ever left below a row of it.
       return {
         ...s,
-        events: [localDivider('Session context reset')],
+        events: msg.uuid === s.uuid ? s.events.slice(0, lastRotationOf(s.events) + 1)
+          : s.events.length === 0 ? s.events
+          : [...s.events, boundaryRow(ROTATION_PREFIX, new Date().toISOString(), s.uuid)],
         uuid: msg.uuid,
         offset: 0,
         file: null,
@@ -456,8 +490,10 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
     case 'older-page': {
       const { paging, page } = answerPaging(s.older ?? NO_PAGING, msg);
       if (page === null) return { ...s, older: paging };
-      const events = prependPage(s.events, page, gapMarker);
-      return { ...s, events, older: { ...paging, rows: paging.rows + events.length - s.events.length } };
+      const placed = placePage(s.events, paging, page, {
+        gap: gapMarker, boundary: (ts, above) => boundaryRow(BOUNDARY_PREFIX, ts, above),
+      });
+      return { ...s, events: placed.events, older: placed.paging };
     }
     default:
       // Two guarantees, not one. `satisfies never` keeps the compile-time
@@ -931,6 +967,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
       file: null,
       pending: [],
       conn: 'connecting',
+      streamConfirmed: false,
       older: NO_PAGING,
 
       applyAnswered(answeredId, next) {
@@ -957,6 +994,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
           }
           return {
             ...applySessionMsg(snapshotOf(s), msg),
+            streamConfirmed: s.streamConfirmed || msg.type === 'backlog' || msg.type === 'status' || msg.type === 'events',
             pending: confirmed.pending,
           };
         });
@@ -1028,7 +1066,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
             if (conn !== 'open') framed = false;
             set((s) => (conn === 'open'
               ? { conn }
-              : { conn, askFrameSeen: false, dialog: null, pairing: null, older: pagingOfDrop(s.older) }));
+              : { conn, streamConfirmed: false, askFrameSeen: false, dialog: null, pairing: null, older: pagingOfDrop(s.older) }));
           },
           // Re-stated on EVERY open, automatic reconnects included: the
           // server's presence registry is keyed per connection, so a reconnect
@@ -1106,7 +1144,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
         //
         // `askFrameSeen` (D-6325) goes with the `ask` it qualifies: the next connection has not spoken yet.
         set((s) => ({
-          ask: null, askFrameSeen: false, pairing: null, mail: [], status: null, statusUpdatedAt: null, workflows: [], workflowsUnreadable: false,
+          streamConfirmed: false, ask: null, askFrameSeen: false, pairing: null, mail: [], status: null, statusUpdatedAt: null, workflows: [], workflowsUnreadable: false,
           ...noHelpers(), older: pagingOfDrop(s.older),
         }));
       },

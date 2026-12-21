@@ -10,7 +10,8 @@
 // `unmeasured`, and the link is judged by `linkUp` alone.
 import {
   PSI_CRITICAL_FULL_PCT, PSI_WARN_FULL_PCT, readTestQueue, worstFull,
-  type HostMachineReading, type HostPressureHealth, type HostPsi, type PressureLink, type TestQueueReading,
+  type HostMachineReading, type HostPressureHealth, type HostPsi, type PressureLink, type ScopeStallReading, type StallSource,
+  type TestQueueReading,
 } from '../../shared/pressure.js';
 
 /** The lane's clock: one read every ten seconds, so the last reading before a stall is at most that old. */
@@ -23,7 +24,7 @@ export const PRESSURE_EVIDENCE_MS = 5 * 60_000;
 /** What the lane holds. */
 export interface PressureState {
   /** The last reading that landed, with the session slice's headroom beside it when the agent sent one (D-8122). */
-  last: { at: number; psi: HostPsi; headroomBytes?: number | null } | null;
+  last: { at: number; psi: HostPsi; headroomBytes?: number | null; scopes?: ScopeStallReading } | null;
   /** When the last ask went unanswered (a timeout, a disconnect, an error reply), or null. */
   unansweredAt: number | null;
   /** When the ask still out was sent, or null. */
@@ -127,7 +128,24 @@ export function pressureBlock(s: PressureState, linkUp: boolean, now: number): H
     link: pressureLink(s, linkUp, now),
     memory: s.last?.psi.memory ?? null,
     io: s.last?.psi.io ?? null,
+    source: stallSourceOf(fresh),
   };
+}
+
+/** D-9702: where the memory stall sits, from the reading young enough to say anything. The box-wide figure counts every
+ *  stalled task on the box, so one session scope at its `memory.high` with most of the runnable tasks reads as a
+ *  fleet-wide stall; the scopes' own `full avg10`, at the warn line the level reads, tell them apart:
+ *  exactly one scope at or above `PSI_WARN_FULL_PCT` is `one-session`, more than one `several-sessions`, none
+ *  `outside-sessions`. No fresh reading is `unmeasured` `no-reading`; a reading with no scopes keeps its reason. */
+export function stallSourceOf(fresh: PressureState['last']): StallSource {
+  if (fresh === null) return { kind: 'unmeasured', why: 'no-reading' };
+  const r = fresh.scopes ?? { kind: 'unmeasured', why: 'agent-older' };
+  if (r.kind === 'unmeasured') return r;
+  const stalled = r.scopes.filter((s) => s.fullAvg10 >= PSI_WARN_FULL_PCT);
+  if (stalled.length === 0) return { kind: 'outside-sessions' };
+  if (stalled.length > 1) return { kind: 'several-sessions', count: stalled.length };
+  const s = stalled[0]!;
+  return { kind: 'one-session', session: s.session, unit: s.unit, fullPct: s.fullAvg10, currentBytes: s.currentBytes, highBytes: s.highBytes };
 }
 
 /** D-8122: the MEMORY level one reading carries: memory's `full avg10` alone, at the same two thresholds. The automatic

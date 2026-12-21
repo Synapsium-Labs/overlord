@@ -701,8 +701,8 @@ describe('the WebSocket door: hello, the status answer, refusals', () => {
       await srv.close();
     }
   });
-  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit, nothing else yet', () => {
-    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync']);
+  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit and (Kit W25) kit.submit and kit.act, nothing else yet', () => {
+    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'kit.act', 'kit.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync']);
   });
 });
 

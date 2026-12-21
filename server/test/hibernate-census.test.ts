@@ -89,8 +89,14 @@ const CENSUS: readonly Row[] = [
   { source: 'stopped-compare', file: 'server/src/coord/runStuck.ts', hits: 1, stances: ['consults'],
     why: '`stuckCause` words a gone person\'s cause (`coordinator-stopped`, `worker-stopped`); it runs only after `claimantGone`, '
       + 'which reads `hibernatedAt` before any dead reading, so a sleeper is asleep and never reaches a cause (D-7371)' },
-  { source: 'stopped-compare', file: 'server/src/coord/collectTempRoot.ts', hits: 1, stances: ['other-meaning'],
-    why: 'the collector\'s own lane state (`lane.kind === \'stopped\'`), not a session' },
+  { source: 'stopped-compare', file: 'server/src/collectNewClassStop.ts', hits: 1, stances: ['other-meaning'],
+    why: 'the temp-root cleanup stop\'s own latch (`kind === \'stopped\'`), not a session (D-9543)' },
+  { source: 'stopped-compare', file: 'server/src/coord/collectTempRoot.ts', hits: 2, stances: ['other-meaning'],
+    why: 'the collector\'s own lane state (`lane.kind === \'stopped\'`) and the cleanup stop\'s latch, not a session' },
+  { source: 'stopped-compare', file: 'pwa/src/fleet/collectLaneRead.ts', hits: 1, stances: ['other-meaning'],
+    why: 'the wire guard of the collector view\'s `collectStop` (`state === \'stopped\'`), the cleanup stop\'s latch, not a session' },
+  { source: 'stopped-compare', file: 'pwa/src/fleet/collectLaneWords.ts', hits: 2, stances: ['other-meaning'],
+    why: 'the cleanup stop\'s line and the Clear the stop offer read `collectStop.state === \'stopped\'`, the latch, not a session' },
   { source: 'tmux-verdict', file: 'server/src/coord/claims.ts', hits: 7, stances: ['held-awake'],
     why: '`LivenessVerdict`, `claimVerdictOf`, `claimExpiry` and the re-chain deciders (D-8395): a session holding a claim '
       + 'is never put to sleep (`claim`), and a sleeping session takes none; were one met, `asleep` reads `gone` (D-6908)' },
@@ -177,6 +183,9 @@ const CENSUS: readonly Row[] = [
   { source: 'presence-reader', file: 'pwa/src/screens/programmeLifecycleWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'the Hand over sheet\'s list (`handOverChoices`, D-9495) drops a session `presenceOf` reads `dead` and keeps a sleeper '
       + '(`asleep`): the door wakes no session, and a sleeping coordinator is still one to hand a programme to' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/treeWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
+    why: 'a project page\'s programme card (programme console C1, `coordinatorStateWord`) words its coordinator by `presenceOf`: '
+      + 'a sleeper reads `asleep`, never stopped, and only the server\'s `dead` reads stopped' },
   { source: 'dead-compare', file: 'pwa/src/face/mood.ts', hits: 1, stances: ['consults'],
     why: 'the Overlord face\'s mood (`cryDeath`): the face cries for a dead row only when `hibernatedAt` is null (and no operator stop), '
       + 'because a sleep is one the operator chose, so a hibernated session never makes the face cry (the face plan, Task 5)' },
@@ -185,14 +194,15 @@ const CENSUS: readonly Row[] = [
       + '"coordinator gone"' },
   { source: 'presence-reader', file: 'pwa/src/fleet/orphanWords.ts', hits: 1, stances: ['consults'],
     why: 'that read: `coordinatorPresence` (D-7181) spells the server\'s `asleep` `hibernated`, never `dead`' },
-  { source: 'dead-compare', file: 'pwa/src/fleet/statusGroups.ts', hits: 1, stances: ['consults'],
-    why: '`statusView` (desktop-polish G3) makes a claimant\'s workers lone rows with the orphan marker, not members of its '
-      + 'box, only when `coordinatorPresence` answers `dead`: D-7377 as amended (review 1177\'s N1, ruling 12287), these '
-      + 'rows by the ruling on ask 191. Safe across a sleep: a sleeper reads `hibernated`, so its workers '
-      + 'stay its box\'s members' },
-  { source: 'presence-reader', file: 'pwa/src/fleet/statusGroups.ts', hits: 1, stances: ['consults'],
+  { source: 'dead-compare', file: 'pwa/src/fleet/programmePanel.ts', hits: 1, stances: ['consults'],
+    why: '`fleetBoxes` (lifted out of `statusView` by desktop-polish wave 250; G3\'s rule unchanged) makes a claimant\'s '
+      + 'workers lone rows with the orphan marker, not members of its box, only when `coordinatorPresence` answers `dead`: '
+      + 'D-7377 as amended (review 1177\'s N1, ruling 12287), these rows by the ruling on ask 191. Safe across a sleep: a '
+      + 'sleeper reads `hibernated`, so its workers stay its box\'s members. The programme-led list reads the same boxes' },
+  { source: 'presence-reader', file: 'pwa/src/fleet/programmePanel.ts', hits: 2, stances: ['consults'],
     why: 'that read (D-7377 as amended): the orphan marker\'s own `coordinatorPresence` (D-7181), through the same lookup, '
-      + 'which spells the server\'s `asleep` `hibernated`, never `dead`' },
+      + 'which spells the server\'s `asleep` `hibernated`, never `dead`; and an orphaned programme\'s coordinator words '
+      + '(`coordinatorFactWord`), handed the same presence, so a sleeping coordinator never reads gone' },
   { source: 'dead-compare', file: 'pwa/src/fleet/runWords.ts', hits: 1, stances: ['other-meaning'],
     why: '`coordinatorGoneOf` takes the server\'s `coordinatorGone` first and falls back to a `CoordinatorPresence` its caller hands in (D-7181): that word spells a sleeper `hibernated`, so `dead` there is never a sleeper' },
   { source: 'presence-reader', file: 'pwa/src/screens/RunsScreen.tsx', hits: 2, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
@@ -206,6 +216,12 @@ const CENSUS: readonly Row[] = [
   { source: 'presence-reader', file: 'pwa/src/ledgers/RunsPanel.tsx', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'the abandon sheet\'s coordinator sentence, moved with the Runs table into the Runs & claims tab (desktop polish wave 235), '
       + 'reads `coordinatorPresence` (D-7181, D-8075): a sleeper reads `hibernated`, never gone' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/RunDrawer.tsx', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
+    why: 'the run drawer\'s abandon sheet (programme console C5) reads `coordinatorPresence` (D-7181) for its coordinator sentence, as '
+      + 'the Runs & claims tab does: a sleeper reads `hibernated`, never gone' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/liveChipWords.ts', hits: 1, stances: ['consults', 'true-of-pane'],
+    why: 'the live chip\'s worker word (programme console C5, `workerStateOf`): a sleeper (`hibernatedSince`) reads `asleep` before '
+      + 'the pane test, and only a gone pane that is not asleep (`paneGone`, D-7181) reads `worker gone`; no door hangs on the word' },
   { source: 'presence-reader', file: 'pwa/src/screens/RunDetailScreen.tsx', hits: 2, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'those reads, for the coordinator and the worker: the server\'s `asleep`, spelled `hibernated`, reads as asleep, never gone' },
   { source: 'stopped-compare', file: 'pwa/src/fleet/lifecycleWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/sessionFacts.ts',

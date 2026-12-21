@@ -17,10 +17,12 @@
 // every fact from the wire, and this component's own logic is fetch-on-open,
 // an interleave sort, the day grouping and which events are open. It
 // re-fetches each time it opens — history grows while the sheet is closed,
-// and a stale timeline defeats the point — and it opens scrolled to the
-// newest event. The timeline scrolls on its own under the sheet's title, so
-// the title stays in view.
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+// and a stale timeline defeats the point — and every opening, a reopen too,
+// starts scrolled to the newest event. The timeline scrolls on its own under
+// the sheet's title, so the title stays in view, and a row passing under that
+// title fades into the timeline's top edge (`data-scrolled`) instead of being
+// sliced.
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { LifecycleGap, LifecycleQueryResult, MirroredLifecycleEvent } from '../../../shared/api';
 import { lcRefusalWord } from '../../../shared/api'; // @anchor history-refusal-import
@@ -65,7 +67,7 @@ function Row({ kind, outcome, disagrees = false, sentence, at, now, children }: 
       >
         <span className="htl-dot" aria-hidden="true" />
         <span className="htl-sentence">{sentence}</span>
-        {disagrees && <span className="sr-only htl-said-corr">{CORROBORATION_WORD.disagrees}</span>}
+        {disagrees && <span className="sr-only htl-said-corr">{W.saidDisagrees}</span>}
         <When at={at} now={now} />
       </button>
       {open && (
@@ -121,7 +123,10 @@ export function HistoryTab({ id, open, onClose }: {
 }): ReactNode {
   const [result, setResult] = useState<LifecycleQueryResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const timeline = useRef<HTMLDivElement | null>(null);
+  // The timeline's own scroller, held in state so a mount of it is a render the opening effect below depends on.
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  // Whether the timeline is scrolled off its top: while it is, its top edge fades (`data-scrolled`, history-timeline.css).
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -155,10 +160,21 @@ export function HistoryTab({ id, open, onClose }: {
   // scroller is taken to its end. Only that scroller moves, never the sheet's body, so the sheet's title above it stays
   // in view (review fix round 1, F8), and when everything fits nothing scrolls at all. Setting a scroll position moves
   // no focus, so the sheet's own focus holds.
+  //
+  // The sheet mounts its content after the opening commit (on a reopen, its presence a pass later and its portal a pass
+  // after that), so on a reopen (the tab stays mounted with the last history while the sheet is closed) this effect's
+  // first run on `[open, result]` finds no scroller, and nothing would run it again until a new read lands. The
+  // scroller element is therefore a dependency: its mount runs the opening scroll on every opening, a reopen too, and a
+  // landing read runs it again to the new end (wave 274). The scroller is drawn only with a result, so no `result` test
+  // is needed. The `open` guard keeps a closing sheet's scroller still during its exit motion, and `open` turning true
+  // on a scroller still held (a reopen before that motion ends) takes it to its end. The mark is read after the write,
+  // open or not, so it agrees with the position, and a scroller mounted at its top (nothing to scroll) carries no mark
+  // under the title (wave 269, fix round 1, F1).
   useLayoutEffect(() => {
-    const el = timeline.current;
-    if (open && result !== null && el !== null) el.scrollTop = el.scrollHeight;
-  }, [open, result]);
+    if (scroller === null) return;
+    if (open) scroller.scrollTop = scroller.scrollHeight;
+    setScrolled(scroller.scrollTop > 0);
+  }, [open, result, scroller]);
 
   let bodyNode: ReactNode;
   if (error !== null) {
@@ -191,7 +207,10 @@ export function HistoryTab({ id, open, onClose }: {
       else days.push({ key, at: item.at, items: [item] });
     }
     bodyNode = (
-      <div className="htl-scroll" ref={timeline}>
+      <div
+        className="htl-scroll" ref={setScroller} data-scrolled={scrolled ? 'true' : undefined}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
+      >
         <ol className="htl htl-days">
           {days.map((day) => (
             <li key={day.key}>

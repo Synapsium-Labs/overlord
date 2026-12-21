@@ -12,7 +12,8 @@
  * measured in progress without `interrupt` (`session-busy`); a workspace whose worktree this box
  * PROVED gone; a run naming the session as its WORKER, without `force` (the existing door, unchanged); a
  * non-terminal run naming it as CLAIMANT, without `programme:'end'`, or an unreadable store either way (fail-shut,
- * `runs: []` — a store read that THROWS is unreadable too, never a 500); a box whose ccd predates `ws-archive`; and,
+ * `runs: []` — a store read that THROWS is unreadable too, never a 500); the bound coordinator of a programme that has
+ * not ended, with no choice for it (`coordinator-of-programme`, D-9773); a box whose ccd predates `ws-archive`; and,
  * with `programme:'end'`, any run the abandon arm could not move from its row alone (`abandonRefusal` — a run already
  * `closing`, the spec's own example), found before the first run is ended. Only then does it act, and its one act is
  * ending the programme (each run through the abandon door's own decision); an abandon that still refuses — or throws
@@ -50,6 +51,9 @@ export interface ArchiveFlags {
   readonly force: boolean;
   readonly interrupt: boolean;
   readonly programmeEnd: boolean;
+  /** D-9773: `programme:'keep'` — archive the bound coordinator of a programme that has not ended and leave the programme
+   *  bound to it, knowingly. Absent (never `false`) when not given, so the flag shapes the tests already build stand. */
+  readonly programmeKeep?: true;
   /** D-8199: what happens to the runs the session claims — absent when not given. */
   readonly claims?: ClaimsChoice;
 }
@@ -71,12 +75,12 @@ export function archiveFlags(raw: unknown): ArchiveFlags | null {
   if (typeof raw !== 'object' || Array.isArray(raw)) return null;
   // Keyed by L0's `ArchiveBody`, the wire shape the PWA builds: a renamed consent is a compile error here.
   const b = raw as { readonly [K in keyof ArchiveBody]?: unknown };
-  if (b.programme !== undefined && b.programme !== 'end') return null;
+  if (b.programme !== undefined && b.programme !== 'end' && b.programme !== 'keep') return null;
   const claims = claimsChoiceOf(b);
-  // Ending the programme and moving its claims are two answers to one question: both at once is no answer.
-  if (claims === null || (claims !== undefined && b.programme === 'end')) return null;
+  // Ending the programme, keeping it bound and moving its claims are answers to one question: two at once is no answer.
+  if (claims === null || (claims !== undefined && b.programme !== undefined)) return null;
   return { force: b.force === true, interrupt: b.interrupt === true, programmeEnd: b.programme === 'end',
-    ...(claims !== undefined ? { claims } : {}) };
+    ...(b.programme === 'keep' ? { programmeKeep: true as const } : {}), ...(claims !== undefined ? { claims } : {}) };
 }
 
 /** `POST /api/sessions/:id/stop`'s consents (D-8199): `restart` (the id is kept, so nothing is asked) or a claims
@@ -256,7 +260,8 @@ export interface ArchiveCoordPort {
   abandonRefusal(runId: number): Extract<CloseOutcome, { ok: false }> | null;
   abandon(runId: number): Promise<CloseOutcome>;
   /** Programme lifecycle W1 (W1 review, A2; spec §5's archive-end row): the live real programme the session is bound to, or
-   *  null. With `programme:'end'` it is ended with the programmes of the runs the door abandoned. */
+   *  null (`CoordStore#boundProgramme`, the one reading). With `programme:'end'` it is ended with the programmes of the runs
+   *  the door abandoned; with no choice at all it refuses `coordinator-of-programme` (D-9773). */
   boundProgramme(sessionId: string): string | null;
   /** End one programme Abandoned, "archived with programme end", through the lifecycle's one writer (`decideInTx`): an
    *  explicit decision now that D-51 is gone. A programme already ended keeps its first recorded end. */
@@ -337,6 +342,16 @@ export async function decideArchive(
     // D-8199: the programme is never ended by itself — the operator answers what happens to its runs, or nothing moves.
     if (claimed.length > 0 && !flags.programmeEnd && flags.claims === undefined) {
       return refuseEdge(ARCHIVE_REFUSALS.coordinatorHasOpenRuns, { runs: claimed });
+    }
+    // D-9773: nor is it left bound to an archived session by default, where the expiry lane would delete the workspace its
+    // programme still names. The operator ends it, hands it over (or releases it), or keeps it bound knowingly. A binding
+    // this box cannot read refuses fail-shut, as the claims read above does (`programme: null`, the store's detail).
+    if (!flags.programmeEnd && flags.claims === undefined && flags.programmeKeep !== true) {
+      let bound: string | null;
+      try { bound = port.boundProgramme(id); } catch (e) {
+        return refuseEdge(ARCHIVE_REFUSALS.coordinatorOfProgramme, { programme: null, detail: thrown(e) });
+      }
+      if (bound !== null) return refuseEdge(ARCHIVE_REFUSALS.coordinatorOfProgramme, { programme: bound });
     }
   }
   if (m.workspace && !m.verbSupported) return unsupported();

@@ -54,19 +54,30 @@ describe('renewalHeadroom against renewalDue\'s own thresholds', () => {
       .toEqual({ kind: 'measured', fraction: 0.5, row: 'hard-cap' });
   });
 
-  it('the compactions against the two-compactions row: one is half way, two fire it', () => {
-    const one = coordinator({ compactions: m(1) });
+  // Since coordinator unattended work C1-1 (spec 2026-12-12 §9.1) the two-compactions row is the Overlord's alone: a
+  // coordinator compacts first. The Overlord here reads no turns and a 1M fitted ceiling, so only its cap and its
+  // compactions can lead.
+  const overlordCompacting = (o: Partial<HeadroomInputs> = {}) => overlord({ turns: m(0), fittedCeilingTokens: m(1_000_000), ...o });
+
+  it('the compactions against the two-compactions row: one is half way, two fire it (the Overlord)', () => {
+    const one = overlordCompacting({ compactions: m(1) });
     expect(renewalHeadroom(one)).toEqual({ kind: 'measured', fraction: 1 / COMPACTIONS_SOFT, row: 'two-compactions' });
     expect(renewalDue(dueInputs(one)).due).toBe(false);
-    const two = coordinator({ compactions: m(COMPACTIONS_SOFT) });
+    const two = overlordCompacting({ compactions: m(COMPACTIONS_SOFT) });
     expect(renewalHeadroom(two)).toEqual({ kind: 'measured', fraction: 1, row: 'two-compactions' });
     expect(renewalDue(dueInputs(two))).toMatchObject({ due: true, why: 'two-compactions' });
   });
 
+  it('a coordinator\'s compactions are no row of its: two fire nothing, and the gauge reads its cap (C1-1)', () => {
+    const two = coordinator({ compactions: m(COMPACTIONS_SOFT), contextTokens: m(20_000) });
+    expect(renewalHeadroom(two)).toEqual({ kind: 'measured', fraction: 0.1, row: 'hard-cap' });
+    expect(renewalDue(dueInputs(two)).due).toBe(false);
+  });
+
   it('the larger fraction wins and names its row', () => {
-    expect(renewalHeadroom(coordinator({ contextTokens: m(124_000), compactions: m(1) })))
+    expect(renewalHeadroom(overlordCompacting({ contextTokens: m(155_000), compactions: m(1) })))
       .toEqual({ kind: 'measured', fraction: 0.62, row: 'hard-cap' });
-    expect(renewalHeadroom(coordinator({ contextTokens: m(20_000), compactions: m(1) })))
+    expect(renewalHeadroom(overlordCompacting({ contextTokens: m(25_000), compactions: m(1) })))
       .toEqual({ kind: 'measured', fraction: 0.5, row: 'two-compactions' });
   });
 
@@ -109,9 +120,9 @@ describe('renewalHeadroom against renewalDue\'s own thresholds', () => {
   });
 
   it('a tie goes to the row the role\'s RENEWAL_ROWS names first, the same way every time', () => {
-    // hard-cap before two-compactions for a coordinator; soft-ceiling before turns for the overlord.
+    // hard-cap before two-compactions, and soft-ceiling before turns, for the overlord.
     for (let k = 0; k < 3; k += 1) {
-      expect(renewalHeadroom(coordinator({ contextTokens: m(100_000), compactions: m(1) })))
+      expect(renewalHeadroom(overlordCompacting({ contextTokens: m(125_000), compactions: m(1) })))
         .toEqual({ kind: 'measured', fraction: 0.5, row: 'hard-cap' });
       expect(renewalHeadroom(overlord({ contextTokens: m(60_000), turns: m(TURNS_SOFT / 2) })))
         .toEqual({ kind: 'measured', fraction: 0.5, row: 'soft-ceiling' });
@@ -122,7 +133,7 @@ describe('renewalHeadroom against renewalDue\'s own thresholds', () => {
     expect(renewalHeadroom(coordinator({ contextTokens: u('usage stale') }))).toEqual({ kind: 'unmeasured', why: 'context: usage stale' });
     expect(renewalHeadroom(coordinator({ windowTokens: u('usage has no ctxWindow') })))
       .toEqual({ kind: 'unmeasured', why: 'window: usage has no ctxWindow' });
-    expect(renewalHeadroom(coordinator({ compactions: u('compactions unreadable') })))
+    expect(renewalHeadroom(overlord({ compactions: u('compactions unreadable') })))
       .toEqual({ kind: 'unmeasured', why: 'compactions: compactions unreadable' });
     expect(renewalHeadroom(coordinator({ contextTokens: m(Number.NaN) }))).toEqual({ kind: 'unmeasured', why: 'context: not a count' });
     expect(renewalHeadroom(overlord({ turns: u('W1') }))).toEqual({ kind: 'unmeasured', why: 'turns: W1' });
@@ -131,8 +142,11 @@ describe('renewalHeadroom against renewalDue\'s own thresholds', () => {
     // compactions unread is unmeasured, not "100% to renewal".
     expect(renewalHeadroom(overlord({ turns: m(TURNS_SOFT), compactions: u('compactions unreadable') })))
       .toEqual({ kind: 'unmeasured', why: 'compactions: compactions unreadable' });
-    // A row the role does not take reads nothing: the coordinator has no soft ceiling and no turns row.
+    // A row the role does not take reads nothing: the coordinator has no soft ceiling, no turns row and, since C1-1, no
+    // two-compactions row, so its compactions unread leave its gauge measured.
     expect(renewalHeadroom(coordinator({ contextTokens: m(20_000) }))).toEqual({ kind: 'measured', fraction: 0.1, row: 'hard-cap' });
+    expect(renewalHeadroom(coordinator({ contextTokens: m(20_000), compactions: u('compactions unreadable') })))
+      .toEqual({ kind: 'measured', fraction: 0.1, row: 'hard-cap' });
   });
 
   it('a role that takes no forecastable row has no gauge, whatever its readings say', () => {

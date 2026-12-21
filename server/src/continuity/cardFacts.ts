@@ -28,13 +28,17 @@
 import { OUTSTANDING_DELIVERY_STATES, type ChildMark, type ChildReclaimGeneration, type RunKind } from '../../../shared/api.js';
 import {
   CARD_MAIL_MAX, type CardCharacterName, type CardCheckpoint, type CardClaim, type CardFacts, type CardGoal, type CardHistory, type CardItem, type CardMail,
-  type CardMessage, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
+  type CardMessage, type CardNextSteps, type CardNote, type CardProgramme, type CardReadyProgramme, type CardRenderer, type CardRun, type CardTimer,
+  type CardWorkState, type Fact,
 } from '../../../shared/continuity-card.js';
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
+import type { StepSuspension } from '../../../shared/unattended.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
+import { startKeyOf, type StartSource } from '../coord/moveScope.js';
+import type { ReadyList } from '../coord/unattended.js';
 import type { WorkState } from '../../../shared/work-state.js';
 import { workStatePrintable, type WorkStateRun } from './workState.js';
 import { operatorWasShown, type ItemRow } from '../coord/ledgersStore.js';
@@ -48,7 +52,10 @@ import { timerPreview } from './timers.js';
 /** The store reads the gatherer makes, declared by this consumer. */
 export type CardFactsCoord = Pick<CoordStore, 'bindingsOf' | 'bindingRunsOf' | 'openCoordinatorIds' | 'run' | 'activeClaims'
   | 'outstandingMailFor' | 'itemsFor' | 'goalsFor' | 'liveNotes' | 'claimsProgramme' | 'itemById' | 'liveGenerations'
-  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames'>;
+  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startById' | 'firstStartSince'
+  // R1-1: the lead rule's stored scope and its key's outcome, and the ready list's bound programmes and step words. The card reads
+  // the store through its own coord, as every read here does (slug card-reads-store-through-coord).
+  | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'startScopeOf' | 'outcomeBefore'>;
 
 export interface CardFactsDeps {
   readonly coord: CardFactsCoord;
@@ -68,6 +75,18 @@ export interface CardFactsDeps {
   readonly workState?: (sessionId: string, incarnation: string, runId: number | null) => { readonly ok: true; readonly state: WorkState } | { readonly ok: false };
   /** Whether the work-state Shadow lanes row is Live; an unreadable or absent row is `false` (F15). */
   readonly workStateLive?: () => boolean;
+  /** The ready-list reader (R1-1), bound by the server to `unattendedWiring.ts#readyListFor` over its own plan store and the
+   *  watcher's verdicts, at the card's time, with the fleet's pause marker as the registry listing measured it (`unread` when
+   *  the listing could not be read); `null` when the server has no store to read. `readyStepsOf` answers an unread marker
+   *  itself (`readyListFor`). Absent on a server without it: the card then carries no `readyList` field, and renders no
+   *  Next steps items 3 and 4. */
+  readonly readyLists?: (now: number) => Promise<CardReadyReader | null>;
+}
+
+/** What the server binds for the card's ready list: the reader, with the fleet pause marker's word (set, clear or unread)
+ *  already bound by the server; `readyStepsOf` answers an unread marker itself. */
+export interface CardReadyReader {
+  readonly listOf: (program: string) => ReadyList;
 }
 
 /** The private store's reads the card makes, declared by this consumer: a `message` note key's owner (`messageSessionOf`, the
@@ -136,8 +155,79 @@ function workStateFactOf(
   });
 }
 
+const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
+
+/** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
+ *  the earliest of the session's first move in `programmes`, the card ledger's programmes and the session's bound ones, which the
+ *  caller passes (`firstMoveSince`, the one reader of moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
+ *  and the compaction's time are both `receivedAt`, the server's clock, the clock every move and compaction is compared on
+ *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). A move is read with the scope
+ *  the generation's mint STORED for the programme (R1-1; spec 2026-12-12 §10.1, §11.3): the record is found by the pair
+ *  `startKeyOf(start)` builds, the one builder, and a programme with no stored record counts no move, so the resume stays (the
+ *  fail-safe direction); the scope is never rebuilt from the programme's ready list now. An act in a programme outside
+ *  the ledger and the session's bound ones never ends the lead (review 5916 F4, call 5413; D-9633). Decides nothing: the rule that a move ends the lead is
+ *  the renderer's. */
+export function leadMoveOf(
+  coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince' | 'startScopeOf'>, id: string, programmes: readonly string[], since: number,
+  start: StartSource,
+): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {
+  try {
+    let best: NonNullable<CardNextSteps['moved']> | null = null;
+    const key = startKeyOf(start);
+    for (const program of programmes) {
+      const scope = coord.startScopeOf(id, program, key.startKind, key.at);
+      if (scope === null) continue;
+      const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: scope.scope });
+      if (m !== null && (best === null || m.at < best.at)) best = { at: m.at, by: 'move' };
+    }
+    const compaction = coord.firstStartSince(id, 'compact', since);
+    if (!compaction.ok) return { ok: false };
+    const s = compaction.row;
+    if (s !== null && (best === null || s.receivedAt < best.at)) best = { at: s.receivedAt, by: 'compaction' };
+    return { ok: true, moved: best };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const READY_LIST_WHAT = 'the ready list';
+
+/** The coordinator's ready list (R1-1, spec §10.1 item 3, §11.1): one entry per programme the registry binds to this session
+ *  (`activeBoundProgrammesOf`, by slug; never the open runs' or the ledger's programmes), each the answer of `readyStepsOf`
+ *  through the server's reader mapped field for field (no second filter, no reordering) with the step-side word of the step's
+ *  open episode now. A pause marker the registry listing could not read is answered by `readyStepsOf` itself (the server binds
+ *  the word `unread`): a definite hold first, such as `plan-ended`, else unmeasured per programme; a server with no store to
+ *  read, or any throw, makes the whole fact unmeasured, never an empty list. */
+async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonNullable<CardFactsDeps['readyLists']> }, id: string, now: number): Promise<Fact<readonly CardReadyProgramme[]>> {
+  try {
+    const { coord } = deps;
+    const programmes = coord.activeBoundProgrammesOf().filter((p) => p.coordinator === id).map((p) => p.program).sort();
+    const reader = await deps.readyLists(now);
+    if (reader === null) return unmeasured(READY_LIST_WHAT);
+    const words = new Map<string, StepSuspension | null>();
+    for (const w of coord.stepWordsAt(programmes, now)) words.set(`${w.program}\u0000${w.ticketId}`, w.stepWord);
+    return read(programmes.map((programme): CardReadyProgramme => {
+      const l: ReadyList = reader.listOf(programme);
+      if (l.kind === 'unmeasured') return { programme, list: { kind: 'unmeasured', why: l.why } };
+      if (l.kind === 'held') return { programme, list: { kind: 'held', hold: l.hold } };
+      return {
+        programme,
+        list: {
+          kind: 'read', hasCurrentPhase: l.hasCurrentPhase, unsequenced: l.counts.unsequenced,
+          steps: l.ready.map((s) => ({
+            ticketKey: s.ticketKey, title: s.title, epicKey: s.epic.key, phaseKey: s.phase.key, phaseNumber: s.phase.number,
+            stepWord: words.get(`${programme}\u0000${s.ticketId}`) ?? null,
+          })),
+        },
+      };
+    }));
+  } catch {
+    return unmeasured(READY_LIST_WHAT);
+  }
+}
+
 /** The history line's verb (C52). No read names a session's newest node yet (slug history-line-without-a-node). */
-export const CARD_HISTORY: CardHistory = { verb: 'ccrc history describe', node: null };
+export const CARD_HISTORY: CardHistory = { verb: '~/.local/bin/ccrc history describe', node: null };
 /** The `now` that reads every open item whatever its hold (`itemsFor` leaves out an item held past its `now`): the gatherer
  *  then splits them by `operatorWasShown`, the hold's one rule, at the time of rendering. */
 const HOLD_DISREGARDED = Number.MAX_SAFE_INTEGER;
@@ -323,6 +413,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
         at,
         handover: handover === null ? null : {
           generation: handover.n, dropped: handover.dropped, cautions: handover.note.cautions, tone: handover.note.tone,
+          ...(handover.note.resume === undefined ? {} : { resume: handover.note.resume }),
           threads: handover.note.threads.map((t) => ({ ref: noteKeyText(t.ref), waitsOn: t.waitsOn, next: t.next })),
         },
         notes: held.map((n) => ({ id: n.id, at: n.at, kind: n.kind, key: noteKeyText(n.key), waitsOn: n.waitsOn, next: n.next })),
@@ -358,6 +449,41 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
   // other card's facts, snapshot JSON and snapshot id are main's (slug card-work-state-field-is-optional). The null card reads none.
   const workState = role.renderer === 'none' ? undefined : workStateFactOf(deps, id, role.incarnation, binding);
 
+  // The next steps (coordinator unattended work M1-2): the coordinator renderer's only, so no other card's facts, snapshot JSON
+  // or id move. `since` is the live generation's start as the server received it (its start row's `receivedAt`, read by id);
+  // the programmes are the ledger's and the session's bound ones. Any read that fails, or a start row that is gone, is unmeasured.
+  const nextSteps = role.renderer !== 'coordinator' ? undefined : ((): Fact<CardNextSteps> => {
+    try {
+      if (designation === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const gens = coord.liveGenerations();
+      if (!gens.ok) return unmeasured(LEAD_UNREAD_WHAT);
+      const identity = identityOf(id, designation);
+      const live = gens.rows.find((g) => g.identity === identity);
+      if (live === undefined) return read({ since: null, moved: null });
+      if (ledger.kind === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const start = coord.startById(live.startId);
+      if (!start.ok || start.row === null) return unmeasured(LEAD_UNREAD_WHAT);
+      const since = start.row.receivedAt;
+      // The key the mint stored its scope under: the outcome the line had BEFORE this generation (null on a first mint, which
+      // `startKeyOf` reads as `unmeasured`), never the live row's own, which is null while it is live (slug lead-key-from-mint).
+      const before = coord.outcomeBefore(identity, live.id);
+      if (!before.ok) return unmeasured(LEAD_UNREAD_WHAT);
+      // The programmes a move is read in: the ledger's (the session's runs and raised items) and the session's bound ones, since the
+      // mint wrote its scope rows per bound programme and a bound programme with no run is in no ledger. A throw is unmeasured.
+      const bound = coord.activeBoundProgrammesOf().filter((p) => p.coordinator === id).map((p) => p.program);
+      const programmes = [...new Set([...ledger.value.map((p) => p.slug), ...bound])].sort();
+      const lead = leadMoveOf(coord, id, programmes, since, { by: 'mint', outcome: before.outcome, startReportedAt: live.startReportedAt });
+      return lead.ok ? read({ since, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
+    } catch {
+      return unmeasured(LEAD_UNREAD_WHAT);
+    }
+  })();
+
+  // The ready list (R1-1): the coordinator renderer's only, and only on a server that bound the reader, so no other card's facts,
+  // snapshot JSON or id move (slug card-ready-list-field-is-optional).
+  const readyList = role.renderer === 'coordinator' && deps.readyLists !== undefined
+    ? await readyListFactOf({ ...deps, readyLists: deps.readyLists }, id, now) : undefined;
+
   return {
     renderer: role.renderer,
     facts: {
@@ -365,6 +491,8 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       notes, checkpoint, timers, history: read(CARD_HISTORY), ...(messages === undefined ? {} : { messages }),
       ...(characterName === undefined ? {} : { characterName }),
       ...(workState === undefined ? {} : { workState }),
+      ...(nextSteps === undefined ? {} : { nextSteps }),
+      ...(readyList === undefined ? {} : { readyList }),
     },
   };
 }

@@ -23,6 +23,7 @@ import { answerActsIn } from './overlordActsStore.js';
 import * as advisor from './advisorStore.js';
 import type { CoordinatorAdvisorSetting } from '../../../shared/coordinatorAdvisor.js';
 import type { CallRow, NewCall } from './coordCalls.js';
+import type { AskFacts } from './asksMeasure.js';
 import * as planStore from './planStore.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import { identityPathUuid } from './incarnationRebindPolicy.js';
@@ -41,7 +42,8 @@ import type { LandingBoundaryFailure, LandingEntryState, LandingInfrastructureFa
 import { LANDING_TERMINAL_STATES } from '../../../shared/landingLine.js';
 import { decideLandingMutation, landingWithdrawNoticesOf } from './landingWrites.js';
 import { applyLandingControlTx, type LandingControlInput, type LandingControlPhase } from './landingControlTx.js';
-import { applyLandingDoorRecordTx, landingAppendParses, queueLandingDoorNoticesTx } from './landingDoorsTx.js';
+import { applyLandingDoorRecordTx, landingAppendParses, logUnboundLandingNotices, queueLandingDoorNoticesTx } from './landingDoorsTx.js';
+import type { LandingNoticeSent } from './landingDoorsTx.js';
 import type { LandingControlApplyResult } from './landingNext.js';
 import type { LandingAuthorityCommand, LandingAuthorityWrite, LandingAuthorityWriteOf, LandingJournalReplay,
   LandingMutationFacts, LandingPauseWrite, LandingReadResult, LandingWithdrawWrite } from './landingWrites.js';
@@ -50,13 +52,18 @@ type LandingAnyWrite = LandingAuthorityWrite | LandingPauseWrite | LandingWithdr
 import type { LandingJournalPort, LandingJournalSnapshot } from './landingJournalPort.js';
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
-import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { productOfProgramme, productRepositoriesOf, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
+import * as ownListsStore from './claudeBuildOwnListsStore.js';
 import * as limitSamples from './limitSamplesStore.js';
 import * as namePool from './namePoolStore.js';
 import * as runTip from './runTipStore.js';
+import * as planActs from './planActStore.js';
+import * as unattendedStore from './unattendedStore.js';
 import type { LimitSample } from '../poolRunway.js';
 import type { BuildCaptureResult, BuildCaptureTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust.js';
 import type { DeliveryRow } from '../../../shared/deliveryLane.js';
@@ -64,17 +71,19 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
+import type { OwnListsRow, OwnListsToStore, OwnListsTryOutcome } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
 import {
-  advanceCursor, advanceObserved, answerRenewCall, appendNote, cardReadOfStart, checkpointBefore, claimRenewCall, clearShadowWalk,
-  generationsCursor, handoverBefore, handoverOf, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
-  putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
+  advanceCursor, advanceObserved, answerRenewCall, appendNote, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
+  degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
+  putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
   type GenExpect, type GenerationsRead, type MintInput, type MintResult, type StartInsert, type StartInsertResult, type StartRead, type StartsRead,
   type HandoverRead, type NoteByIdRead, type NoteInsert, type NotesRead, type StartLoadsInsertResult, type NewestStartLoadsRead, type StartLoadsReport,
-  type CheckpointInsert, type CheckpointRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
+  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type DegradeStayRow, type DegradeStaysRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
 } from '../continuity/continuityStore.js';
 import * as timers from '../continuity/continuityStore.js';
 import * as probes from '../continuity/continuityStore.js';
@@ -102,7 +111,7 @@ import type { TimerActor, TimerCancelReason } from '../../../shared/continuity-t
 import type { AttemptOutcome, DesignationRead } from '../../../shared/overlord-designation.js';
 import type { GenView } from '../continuity/generationMachine.js';
 import type { Observed } from '../time/observed.js';
-import type { BookState, ContinuityReadDoor, HandoverNote, RenewalMode, RenewalTrigger } from '../../../shared/continuity.js';
+import type { BookState, ContinuityReadDoor, HandoverNote, RenewalMode, RenewalTrigger, StartSource } from '../../../shared/continuity.js';
 import type { Invitation } from './peerBound.js';
 import type { KeyedMail } from './mailKey.js';
 import { urgentSenderVerdict, type UrgentFacts, type UrgentRole, type UrgentRunIds, type UrgentVerdict } from './urgentMail.js';
@@ -112,6 +121,7 @@ import type { AdaptiveCapRead, AdaptiveState } from './adaptiveCap.js';
 import type { ClosePrFacts } from '../prstate.js';
 import { liftReviewCapByCoordinator, raiseReviewCapAsk, reviewCapGate, reviewCapStatesOf, type CoordLiftResult, type ReviewCapState } from './reviewCapStore.js';
 import { lifecycleLaneRowsSince, type LifecycleLaneRow } from './lifecycleLaneRows.js';
+import type { CollectNewClassStopRead } from '../collectNewClassStop.js';
 import { heldDeliveryIdsOf, renderEnvelope } from './envelope.js';
 import { decideClaim, heldWithin, lapseWindowStart, ownLapsesUnder, rechainTargets, type ClaimRow, type LivenessVerdict } from './claims.js';
 import { OVERLORD_IDENTITY } from '../roleOf.js';
@@ -135,8 +145,9 @@ import type { CoordPlacementStamp } from './placement.js';
 import type { DelegationProjectionRun } from './delegation-projection.js';
 import type { LastRun } from './released.js';
 import type { BindingRun, Incarnation, StampedRun } from './runBinding.js';
-import { boundRows, openRows, type SeriesRow } from './bindingRows.js';
-import { bindingsOver, type SessionBindings } from './bindingReads.js';
+import { boundRows, openRows, seriesByIds, type SeriesRow } from './bindingRows.js';
+import { itemTalliesOf, unreadMailCountsOf } from './runBatchStore.js';
+import { bindingsOver, bindingsOverMany, type SessionBindings } from './bindingReads.js';
 // Stall watch wave 1: the stall lane's row shapes are declared by their CONSUMER,
 // the L1 `stall.ts` (the same port rule as `CoordPlacementStamp` above); the
 // reads below implement them.
@@ -153,8 +164,8 @@ import { STALL_SETTINGS_SEED, stallPatchIsNoOp } from './stallsettings.js';
 import type { StallObservationRow, StallSettingsPatch, StallSettingsRead } from './stallsettings.js';
 import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
-import { decideLaneArmImport, type LaneArmRead } from './laneArm.js';
-import type { LaneArmChoice, LaneArmImport, LaneArmLane } from '../../../shared/lane-arm.js';
+import { decideLaneArmImport, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
+import { FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
 /** The `run_close_settings` column each group's choice lives in. */
@@ -213,6 +224,9 @@ import {
   MAIL_ROLE_IDS,
   holdReasonVerdict,
   type HoldReasonVerdict,
+  runIdentityDiff,
+  type RunIdentityWant,
+  type RunNoticeWord,
 } from './rundefs.js';
 // `runLastMoves`' answer is declared by its consumer, the runs frame's wire composer (D-7334).
 import { incarnationOfMark, type RunLastMovesRead } from './runWire.js';
@@ -1087,10 +1101,25 @@ export type StallObservation =
 /** The state predicate of the observation writer: a closed union of three members. `active` is the stall lane's
  *  (a run not idle and not terminal); `episode` is the checks lane's (a run waiting at `merging` whose current episode
  *  is `episode`, PR landing in ccrc stage 1); `admission` is the admission wake's (D-6095: a run still waiting for the
- *  cap in an idle state, with a claimant, whose newest refusal is still `refusedAt`). */
+ *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
+ *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
+ *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
+ *  writer's own, on its one read of the run (`runIdentityDiff`).
+ *
+ *  The `active` and `episode` arms take an optional `expect` (run notice provenance, desktop polish wave 254): the
+ *  recipient the caller read, one column of the run and its programme. Absent, the arm behaves as it always did; present,
+ *  a run that no longer carries that identity is `recipient-changed`, after `run-gone` and before the duplicate check. */
 export type ObservationPredicate =
-  | { readonly kind: 'active' } | { readonly kind: 'episode'; readonly episode: number }
-  | { readonly kind: 'admission'; readonly refusedAt: number };
+  | { readonly kind: 'active'; readonly expect?: ObservedRunExpect }
+  | { readonly kind: 'episode'; readonly episode: number; readonly expect?: ObservedRunExpect }
+  | { readonly kind: 'admission'; readonly refusedAt: number; readonly claimedBy: string; readonly program: string };
+
+/** The identity a caller read a run with: which column names its recipient (`claimedBy` for a coordinator's notice,
+ *  `sessionId` for a worker's), that column's value, and the run's programme. One object, so "both or neither" is a type. */
+export type ObservedRunExpect = NonNullable<RunIdentityWant['recipient']> & { readonly program: NonNullable<RunIdentityWant['program']> };
+
+/** What the observation writer re-reads of a run. */
+interface ObservedRunRow { state: string; claimedBy: string | null; sessionId: string | null; program: string }
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
@@ -1747,8 +1776,8 @@ const ABANDONED_PARK_SQL =
  *     session's mail strip would open on a kickoff briefing it to coordinate a
  *     program somebody else now holds. That is MINOR 9's own two-coordinator
  *     hazard, re-entered through the READ side after the write side closed it.
- *   `unreadMailCount(runId, sessionId)` — unaffected, and not by luck: its
- *     `WHERE m.runId = ?` cannot match a NULL `runId` at all, so no
+ *   `unreadMailCountsOf` (each run's worker) — unaffected, and not by luck: its
+ *     `WHERE m.runId IN (…)` cannot match a NULL `runId` at all, so no
  *     `RunSummary.unreadMail` ever counted the kickoff, before or after the
  *     cancellation.
  *   `mailForRecipient` (`?all=1`) — unaffected ON PURPOSE. It is the history
@@ -2116,6 +2145,18 @@ export const IN_PLACE_EVENT = 'in-place';
  * read, which is exactly what makes "an older build ignores unknown columns"
  * (spec:78-81) true rather than aspirational.
  */
+
+/** `runHealth`'s coordinator-kickoff read: the oldest outstanding (or abandoned) kickoff mail to each of `n` coordinators.
+ *  Named so its plan is pinned (`coord-kickoff-index.test.ts`): it must search `mail_runless_by_subject` (D-9772), never
+ *  walk every run-less mail row, because every `run(id)` of a claimed run makes it. */
+export const KICKOFF_PENDING_SQL = (n: number): string =>
+  'SELECT d.toId AS toId, MIN(m.at) AS since ' +
+  'FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
+  'LEFT JOIN runs rr ON rr.id = m.runId ' +
+  "WHERE m.fromId = 'operator' AND m.runId IS NULL AND m.subject = ? " +
+  `AND d.toId IN (${placeholders(n)}) ` +
+  `AND ${OUTSTANDING_OR_ABANDONED_SQL} GROUP BY d.toId`;
+
 export class CoordStore {
   /** Landing order wave 5f: null open; `replay` closed until `replayLandingJournal` proves the history; `restart` closed for good. */
   private landingFence: 'replay' | 'restart' | null;
@@ -2372,15 +2413,28 @@ export class CoordStore {
    * a run id (`claimantsOfSession`, a child's parent when the proven series fails). An ordinal is not a run id.
    */
   bindingRunsOf(id: string, ids: 'proven' | 'ordinal' = 'proven'): BindingRunsResult {
-    const runs: (BindingRun & Pick<StampedRun, 'closedAt'>)[] = [];
-    for (const [i, r] of this.seriesRows('either', id).entries()) {
-      const n = ids === 'ordinal' ? { ok: true as const, value: i + 1 } : persistedInt(r.idText, 'run id');
-      if (!n.ok) return { ok: false, kind: 'run-unreadable', detail: n.detail };
-      runs.push({ id: n.value, sessionId: r.sessionId, claimedBy: r.claimedBy,
-        state: isRunState(r.state) ? r.state : 'unknown', openedAt: r.openedAt,
-        sessionBornAt: r.sessionBornAt, sessionBornFor: r.sessionBornFor, dispatchStartedAt: r.dispatchStartedAt, closedAt: r.closedAt });
+    return this.bindingRunsFor([id], ids).get(id)!;
+  }
+
+  /** `bindingRunsOf` for every session in `sessionIds`, in ONE statement however many there are (D-9884):
+   *  the watcher's tick asks it of every fleet row and every claimant on the runs frame, and one statement per session cost a
+   *  scan of `runs` each until `runs_by_claimed` indexed the `claimedBy` arm of the OR (D-9885). Every id asked gets its own answer, exactly the one
+   *  `bindingRunsOf` gives it alone: its series is the rows that name it in either column, by id, and an id this process
+   *  cannot represent fails that session's answer only, as it fails that session's read alone. */
+  bindingRunsFor(sessionIds: readonly string[], ids: 'proven' | 'ordinal' = 'proven'): Map<string, BindingRunsResult> {
+    const out = new Map<string, BindingRunsResult>();
+    for (const [sessionId, rows] of seriesByIds(this.seriesRows('either', [...new Set(sessionIds)]), sessionIds)) {
+      const runs: (BindingRun & Pick<StampedRun, 'closedAt'>)[] = [];
+      for (const [i, r] of rows.entries()) {
+        const n = ids === 'ordinal' ? { ok: true as const, value: i + 1 } : persistedInt(r.idText, 'run id');
+        if (!n.ok) { out.set(sessionId, { ok: false, kind: 'run-unreadable', detail: n.detail }); break; }
+        runs.push({ id: n.value, sessionId: r.sessionId, claimedBy: r.claimedBy,
+          state: isRunState(r.state) ? r.state : 'unknown', openedAt: r.openedAt,
+          sessionBornAt: r.sessionBornAt, sessionBornFor: r.sessionBornFor, dispatchStartedAt: r.dispatchStartedAt, closedAt: r.closedAt });
+      }
+      if (!out.has(sessionId)) out.set(sessionId, { ok: true, runs });
     }
-    return { ok: true, runs };
+    return out;
   }
 
   /**
@@ -2392,19 +2446,27 @@ export class CoordStore {
     return bindingsOver(this, sessionId);
   }
 
+  /** `bindingsOf` for many sessions, their series read once (`bindingsOverMany`, D-9884): the fleet assembly's every row. */
+  bindingsFor(sessionIds: readonly string[]): Map<string, SessionBindings> {
+    return bindingsOverMany(this, sessionIds);
+  }
+
   /**
-   * The ONE SQL reader of the run↔session link (ARCH-62, #797): the runs `id` works on (`'sessionId'`), claims
+   * The ONE SQL reader of the run↔session link (ARCH-62, #797): the runs each of `ids` works on (`'sessionId'`), claims
    * (`'claimedBy'`) or either (`'either'`), ANY state, by id, with every column a binding decision or a reader's row
    * needs, raw. Every session-keyed reader below projects this through `coord/bindingRows.ts`, so the rule for which run
-   * is a session's is written once, in `coord/runBinding.ts`. Synchronous, like every read on this store.
+   * is a session's is written once, in `coord/runBinding.ts`. Synchronous, like every read on this store. One statement
+   * for any number of ids (`bindingRunsFor` asks it for a whole tick's sessions); the caller splits the rows by id.
    */
-  private seriesRows(column: 'sessionId' | 'claimedBy' | 'either', id: string): (SeriesRow & { readonly closedAt: number | null })[] {
-    const where = column === 'either' ? 'sessionId = ? OR claimedBy = ?' : `${column} = ?`;
+  private seriesRows(column: 'sessionId' | 'claimedBy' | 'either', ids: readonly string[]): (SeriesRow & { readonly closedAt: number | null })[] {
+    if (ids.length === 0) return [];
+    const ph = placeholders(ids.length);
+    const where = column === 'either' ? `sessionId IN (${ph}) OR claimedBy IN (${ph})` : `${column} IN (${ph})`;
     return this.db.prepare(
       'SELECT CAST(id AS TEXT) AS idText, program, CAST(wave AS TEXT) AS waveText, ' +
       'CAST(waveOf AS TEXT) AS waveOfText, CAST(reviews AS TEXT) AS reviewsText, state, sessionId, claimedBy, ' +
       `openedAt, sessionBornAt, sessionBornFor, dispatchStartedAt, closedAt FROM runs WHERE ${where} ORDER BY id`,
-    ).all(...(column === 'either' ? [id, id] : [id])) as unknown as (SeriesRow & { readonly closedAt: number | null })[];
+    ).all(...(column === 'either' ? [...ids, ...ids] : ids)) as unknown as (SeriesRow & { readonly closedAt: number | null })[];
   }
 
   /**
@@ -2868,13 +2930,13 @@ export class CoordStore {
    *   `outstandingMailFor(<heir>)` — the point. Reached from `GET /api/mail?to=`
    *     and from `sessionws.ts`'s `checkMail`, so the heir's live socket shows
    *     it with no wire change.
-   *   `unreadMailCount(runId, sessionId)` — NOT reached, and not by luck:
-   *     `hydrateRun` calls it with `row.sessionId`, the run's WORKER, never with
+   *   `unreadMailCountsOf` — NOT reached, and not by luck:
+   *     `hydrateMeasured` asks it with `row.sessionId`, the run's WORKER, never with
    *     `claimedBy`. A delivery to the heir CHAIR therefore leaves
    *     `RunSummary.unreadMail` — the badge the MailStrip renders — exactly
    *     where it was. Measured by "the re-queue leaves the wave unread badge
    *     alone" in `coord-store.test.ts`.
-   *   `runHealth`'s coordinator-kickoff-wedge query — unreachable: it is
+   *   `runHealth`'s coordinator-kickoff-wedge query (`KICKOFF_PENDING_SQL`, named for its index, D-9772) — unreachable: it is
    *     `m.runId IS NULL`-scoped, and every row this method inserts belongs to a
    *     mail that survived an INNER join on `m.runId`. (The hand-typed version
    *     put this query in `healthFor`, which only CALLS `runHealth`.)
@@ -3353,8 +3415,8 @@ export class CoordStore {
    * transaction of its own uses `recordStallObservation` below, so the check and
    * the insert are never split by another writer.
    */
-  insertStallObservation(runId: number, detail: string, at: number): StallObservation {
-    return this.insertObservation(runId, detail, at, { kind: 'active' });
+  insertStallObservation(runId: number, detail: string, at: number, expect?: ObservedRunExpect): StallObservation {
+    return this.insertObservation(runId, detail, at, expect === undefined ? { kind: 'active' } : { kind: 'active', expect });
   }
 
   /** The observation writer, generalised (PR landing in ccrc, stage 1): `insertStallObservation`'s body with the state
@@ -3373,20 +3435,34 @@ export class CoordStore {
     // which states are live, and `unknown` still counts as active.
     const run = when.kind === 'active'
       ? this.db.prepare(
-        `SELECT state FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
-      ).get(runId) as { state: string } | undefined
+        `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state NOT IN ${INACTIVE_RUN_STATES_SQL}`,
+      ).get(runId) as ObservedRunRow | undefined
       : when.kind === 'admission'
         // D-6095: the admission waiters' own predicate (`admissionWaiters`), narrowed to the refusal being woken, so a run
         // that moved, was refused again or lost its claimant since the lane read it is `run-gone` and gets no mail.
         ? this.db.prepare(
-          `SELECT state FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} AND admissionWaitSince IS NOT NULL ` +
-          "AND lastRefusedAt = ? AND claimedBy <> ''",
-        ).get(runId, when.refusedAt) as { state: string } | undefined
+          `SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
+          "AND admissionWaitSince IS NOT NULL AND lastRefusedAt = ? AND claimedBy <> ''",
+        ).get(runId, when.refusedAt) as ObservedRunRow | undefined
         : this.db.prepare(
-          "SELECT state FROM runs WHERE id = ? AND state = 'merging' AND " +
+          "SELECT state, claimedBy, sessionId, program FROM runs WHERE id = ? AND state = 'merging' AND " +
           "(SELECT MAX(id) FROM run_events WHERE runId = ? AND toState = 'merging' AND fromState <> 'merging') = ?",
-        ).get(runId, runId, when.episode) as { state: string } | undefined;
+        ).get(runId, runId, when.episode) as ObservedRunRow | undefined;
     if (run === undefined) return { recorded: false, why: 'run-gone' };
+    // Task 6n: the admission arm compare-and-sets that ONE re-read run against the exact claimant and programme the
+    // candidate was read with, so a changed claimant or a wrong programme is `run-gone` before the duplicate check below
+    // and the duplicate arm cannot stamp on a stale identity. The other two arms answer their caller's expectation the same
+    // way, but as `recipient-changed` (Decision 5: run-gone, then recipient-changed, then duplicate): a run that is still
+    // active, now owed to someone else, is not a run that is gone.
+    if (when.kind === 'admission') {
+      if (runIdentityDiff(run, { recipient: { column: 'claimedBy', id: when.claimedBy }, program: when.program }) !== null) {
+        return { recorded: false, why: 'run-gone' };
+      }
+    } else if (when.expect !== undefined && runIdentityDiff(run, {
+      recipient: { column: when.expect.column, id: when.expect.id }, program: when.expect.program,
+    }) !== null) {
+      return { recorded: false, why: 'recipient-changed' };
+    }
     const seen = this.db.prepare('SELECT 1 AS x FROM run_events WHERE runId = ? AND detail = ? LIMIT 1').get(runId, detail);
     if (seen !== undefined) return { recorded: false, why: 'duplicate' };
     const res = this.db.prepare(
@@ -4025,8 +4101,10 @@ export class CoordStore {
     if (log === undefined || fenced !== null) return answer({ ok: false, ...(fenced ?? { error: 'landing-journal-unavailable' as const, recovery: 'restart' as const }) });
     const phase: { at: JournalPhase } = { at: 'decide' };
     let held: LandingJournalSnapshot | null = null;
+    const sent: LandingNoticeSent[] = [];   // the withdrawal's run-bound answers: logged below, once the commit stands
+    let written: LandingAuthorityWriteOf<C>;   // set once the commit stands; the log below runs outside the try, so a throwing log never fences it
     try {
-      return answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
+      written = answer(tx(this.db, (): LandingAnyWrite => appendThenApply<{ snapshot: LandingJournalSnapshot; record: LandingJournalRecord;
         mutation: Parameters<typeof landingRecordOf>[1] }, LandingAnyWrite, LandingAnyWrite>({
         decide: () => {
           const hist = this.landingHistory(log);
@@ -4067,7 +4145,7 @@ export class CoordStore {
           const entry = after.facts.entries.find((e) => e.pr === pr);
           if (entry === undefined) throw new Error('landing write reads back absent');
           if (mutation.kind === 'withdraw') {
-            const notices = queueLandingDoorNoticesTx(this, mutation, landingWithdrawNoticesOf({ project: mutation.entry.project, mutation, seq: record.seq, at }));
+            const notices = queueLandingDoorNoticesTx(this, mutation, landingWithdrawNoticesOf({ project: mutation.entry.project, mutation, seq: record.seq, at }), sent);
             return { ok: true, entry, previous: mutation.entry, changed: true, seq: record.seq, notices, coordinator: mutation.coordinator };
           }
           // The order's association is the decision's (readable only); a creation is a no-run entry by construction.
@@ -4083,6 +4161,8 @@ export class CoordStore {
       return answer({ ok: false, recovery, mayApply: true,
         error: phase.at === 'append' ? 'landing-journal-append' : phase.at === 'apply' ? 'landing-db-apply' : 'landing-db-commit' });
     } finally { (held as LandingJournalSnapshot | null)?.release(); }
+    logUnboundLandingNotices(sent);
+    return written;
   }
 
   /** Review findings 8/14: every `queued` or `delivered`-but-unacked delivery
@@ -4571,15 +4651,41 @@ export class CoordStore {
    *  run:null}` is "no such row"; `{ok:false}` is "the row is there and this
    *  process cannot represent its integers". See `RunReadResult`. */
   run(id: number): RunReadResult {
-    const row = this.db.prepare(
-      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program WHERE r.id = ?`,
-    ).get(id) as RunRowDb | undefined;
-    if (!row) return { ok: true, run: null };
-    const m = measureRunNumbers(row);
-    if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
-    const measured: MeasuredRunRow = { row, nums: m.nums };
-    return { ok: true, run: this.hydrateRun(measured, this.healthFor([measured]).get(m.nums.id)!,
-      this.reviewCapStates([m.nums.id])) };
+    return this.runsById([id]).get(id)!;
+  }
+
+  /** `run(id)` for every id in `ids`, read and hydrated as ONE batch (D-9884): the watcher's tick
+   *  asks it for every child's minting run, and the work map for every done ticket's evidence run, where a `run(id)` each
+   *  spent about nine statements a run. Every id asked gets exactly the answer `run(id)` gives it alone: `{ok:true,
+   *  run:null}` for no such row, `{ok:false}` for a row whose integers this process cannot represent (that id only; the
+   *  others still read), else the hydrated row. A row is matched to the id asked by the id SQLite matched it on. */
+  runsById(ids: readonly number[]): Map<number, RunReadResult> {
+    const asked = [...new Set(ids)];
+    const out = new Map<number, RunReadResult>();
+    if (asked.length === 0) return out;
+    const rows = this.db.prepare(
+      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program WHERE r.id IN (${placeholders(asked.length)}) ORDER BY r.id`,
+    ).all(...asked) as unknown as RunRowDb[];
+    const measured: MeasuredRunRow[] = [];
+    const found = new Map<number, MeasuredRunRow | { ok: false; detail: string }>();
+    for (const row of rows) {
+      const m = measureRunNumbers(row);
+      // An unrepresentable id is keyed by the number SQLite compared it to, which is the number the caller asked with.
+      const key = m.ok ? m.nums.id : Number(row.idText);
+      if (found.has(key)) continue;   // `run(id)`'s `.get()` answered the first row
+      if (!m.ok) { found.set(key, { ok: false, detail: m.detail }); continue; }
+      const one = { row, nums: m.nums };
+      measured.push(one);
+      found.set(key, one);
+    }
+    const hydrated = new Map(this.hydrateMeasured(measured).map((r) => [r.id, r]));
+    for (const id of asked) {
+      const f = found.get(id);
+      out.set(id, f === undefined ? { ok: true, run: null }
+        : 'detail' in f ? { ok: false, kind: 'run-unreadable', detail: f.detail }
+          : { ok: true, run: hydrated.get(f.nums.id)! });
+    }
+    return out;
   }
 
   /** The one read of a request's runs (Overlord W2, request ids A): every run of `program` that names `requestId`, in id
@@ -4605,9 +4711,21 @@ export class CoordStore {
       if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
       measured.push({ row, nums: m.nums });
     }
+    return { ok: true, runs: this.hydrateMeasured(measured) };
+  }
+
+  /** Measured rows -> `RunRow`s, in their order, with every per-run fact read for the WHOLE batch: health (`healthFor`, four
+   *  statements), the review cap (`reviewCapStates`), the work-item tally (`itemTallies`) and the unread mail
+   *  (`unreadMailCountsOf`), one statement each. So hydration costs the same few statements for one row or five hundred
+   *  (D-9884: the tally and the unread count were two statements per row). */
+  private hydrateMeasured(measured: readonly MeasuredRunRow[]): RunRow[] {
+    if (measured.length === 0) return [];
+    const ids = measured.map((m) => m.nums.id);
     const health = this.healthFor(measured);
-    const caps = this.reviewCapStates(measured.map((m) => m.nums.id));
-    return { ok: true, runs: measured.map((m) => this.hydrateRun(m, health.get(m.nums.id)!, caps)) };
+    const caps = this.reviewCapStates(ids);
+    const items = this.itemTallies(ids);
+    const unread = unreadMailCountsOf(this.db, measured.map((m) => ({ runId: m.nums.id, sessionId: m.row.sessionId })), OUTSTANDING_OR_ABANDONED_SQL);
+    return measured.map((m) => this.hydrateRun(m, health.get(m.nums.id)!, caps, items.get(m.nums.id)!, unread.get(m.nums.id)!));
   }
 
   /**
@@ -4661,6 +4779,16 @@ export class CoordStore {
     return { ok: true, runs: read.runs.map((run, i) => ({ ...run, ticketKey: rows[i]!.ticketKey ?? null })) };
   }
 
+  /** Every active review run of one programme (an `ACTIVE_RUN_STATES` state, from stored columns), in id order, ALL-OR-FAILURE as
+   *  `runs()`: the unattended lane pairs each with its judged input, and one the judges skipped reads the programme unmeasured
+   *  (coordinator unattended work §3.5, §3.9; U1 review F1). */
+  programmeReviewRuns(program: string): RunsReadResult {
+    return this.hydrateRuns(this.db.prepare(
+      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program ` +
+      `WHERE r.program = ? AND r.kind = 'review' AND r.state NOT IN ${INACTIVE_RUN_STATES_SQL} ORDER BY r.id`,
+    ).all(program) as unknown as RunRowDb[]);
+  }
+
   /** `GET /api/runs/find` (D-8071, spec §11.4): the lookup and the close-order list, over stored columns. The query is
    *  `runFind.ts`'s; this delegate hands it the terminal-state list. */
   /** The runs that review run `id`, as hits (D-8071; spec §11.5 `reviewedBy`). */
@@ -4693,15 +4821,36 @@ export class CoordStore {
   deleteFlow(id: number): ReturnType<typeof flows.deleteFlow> { return flows.deleteFlow(this.db, id); }
   readDefaultFlow(): number | null { return flows.readDefaultFlow(this.db); }
   setDefaultFlow(id: number | null): ReturnType<typeof flows.setDefaultFlow> { return flows.setDefaultFlow(this.db, id); }
+  // Kit wave 18 (D-9801): the hidden templates list, sorted ids; `flowsStore.ts#setTemplateHidden` is its one writer.
+  readHiddenTemplates(): flows.FlowsRead<string[]> { return flows.readHiddenTemplates(this.db); }
+  setTemplateHidden(template: string, hidden: boolean, at: number): flows.FlowsRead<string[]> { return flows.setTemplateHidden(this.db, template, hidden, at); }
   flowPinnedBy(id: number): number { return flows.flowPinnedBy(this.db, id); }
   readProgrammeFlowPin(slug: string): flows.FlowPin | null { return flows.readProgrammeFlowPin(this.db, slug); }
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
   lastFlowOutcome(program: string, flowId: number): flows.FlowsRead<flows.FlowLastOutcome | null> { return flows.lastFlowOutcome(this.db, program, flowId); }
   flowProgrammes(flowId: number): flows.FlowsRead<flows.FlowProgrammeFacts[]> { return flows.flowProgrammes(this.db, flowId, TERMINAL_RUN_STATES_SQL); }
+  // Kit wave 17 (D-9752): the pin's history, oldest first, and the operator's move, its one writer (`flowsStore.ts#recordFlowMove`).
+  readFlowMoves(slug: string): flows.FlowsRead<flows.FlowMoveRow[]> { return flows.readFlowMoves(this.db, slug); }
+  recordFlowMove(row: flows.FlowMoveWriteRow, notice: flows.FlowMoveNotice | null): flows.FlowMoveWrite { return flows.recordFlowMove(this.db, this, row, notice); }
   // Kit wave 15 (plan `2026-12-03-kit-flows-engine-live.md` B2): the outcome and its entry in one transaction, the mail
   // through `insertSystemMailTx` with this store as its port (review 4868 N2); the one programme's run facts the entry reads;
   // the shadow sends the `flows-engine` row's floor counts.
-  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntry(this.db, this, row, entry); }
+  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    // A raised approval item reaches the operator through the push outbox, in the raise's own transaction (the coordinator's raise).
+    return flows.recordFlowEntry(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
+  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. A raised
+   *  item reaches the operator through the push outbox in that same transaction, as `recordFlowEntry`'s does (Kit wave 17, R9). */
+  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    return flows.recordFlowEntryInTx(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
+  /** An item's `settle` (ccrc, open or checking to done) inside a transaction the caller holds, through the item move's one writer
+   *  (`ledgersStore.ts#settleItemCheckedInTx`): the tick door settles an approval gate's item in the tick's own transaction (D-9735). */
+  settleItemCheckedInTx(id: number, note: string, now: number): ReturnType<typeof ledgers.settleItemCheckedInTx> { return ledgers.settleItemCheckedInTx(this.db, id, note, now); }
+  /** The gate an item was raised for (`flowsStore.ts#flowGateOfItem`), null for an item no flow raised. */
+  flowGateOfItem(itemId: number): ReturnType<typeof flows.flowGateOfItem> { return flows.flowGateOfItem(this.db, itemId); }
   flowEntryFacts(slug: string): flows.FlowsRead<flows.FlowEntryFacts | null> { return flows.flowEntryFacts(this.db, slug, TERMINAL_RUN_STATES_SQL); }
   flowShadowSends(): flows.FlowsRead<number> { return flows.countShadowSends(this.db); }
   answerMarksOf(kind: answerMarks.AnswerMarkKind, ids: readonly number[]): answerMarks.AnswerMarksRead { return answerMarks.answerMarksOf(this.db, kind, ids); }
@@ -4837,7 +4986,7 @@ export class CoordStore {
     // The rows this returns are proven (D-2545), `RUN_ROW_COLUMNS`'s reason: its consumers are DESTRUCTIVE decision
     // points, so an unrepresentable row refuses in words rather than throwing out of a sweep or a fleet act.
     const siblings: OpenSibling[] = [];
-    const series = this.seriesRows(role === 'claimant' ? 'claimedBy' : 'sessionId', sessionId);
+    const series = this.seriesRows(role === 'claimant' ? 'claimedBy' : 'sessionId', [sessionId]);
     for (const r of role === 'claimant' ? openRows(series) : boundRows(series, sessionId, 'open', incarnation)) {
       if (r.idText === String(excludeRunId ?? -1)) continue;
       const m = measureRunNumbers(r);
@@ -4892,7 +5041,7 @@ export class CoordStore {
    *  read as one it never wrote. */
   runsNamingSession(sessionId: string, incarnation?: Incarnation): RunsNamingSessionResult {
     const runs: ChildReclaimNamingRow[] = [];
-    for (const r of boundRows(this.seriesRows('sessionId', sessionId), sessionId, 'any', incarnation)) {
+    for (const r of boundRows(this.seriesRows('sessionId', [sessionId]), sessionId, 'any', incarnation)) {
       const m = measureRunNumbers(r);
       if (!m.ok) return { ok: false, kind: 'run-unreadable', detail: m.detail };
       runs.push({ id: m.nums.id, sessionId, program: r.program, wave: m.nums.wave, waveOf: m.nums.waveOf,
@@ -4971,11 +5120,12 @@ export class CoordStore {
    *  `claimedBy` is not evidence of coordinating anything live.
    *
    *  Synchronous, like every other read on this store — its synchrony is a
-   *  stated concurrency invariant, not an oversight to be wrapped. */
+   *  stated concurrency invariant, not an oversight to be wrapped. Ordered by each claimant's first run (D-9885): with
+   *  `runs_by_claimed` a bare DISTINCT walks the index and answers alphabetically, so the order is stated, not planned. */
   openCoordinatorIds(): string[] {
     return (this.db.prepare(
-      'SELECT DISTINCT claimedBy FROM runs ' +
-      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL}`,
+      'SELECT claimedBy FROM runs ' +
+      `WHERE claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_RUN_STATES_SQL} GROUP BY claimedBy ORDER BY MIN(rowid)`,
     ).all() as { claimedBy: string }[]).map((r) => r.claimedBy);
   }
 
@@ -5638,6 +5788,22 @@ export class CoordStore {
     ).all(runId) as { at: number; fromState: string; toState: string; causedBy: string; detail: string | null }[];
   }
 
+  /** Programme console C5: the run record's two mail facts. `brief`: the newest wave brief sent on the run (`WAVE_BRIEF_SUBJECT`,
+   *  whoever sent it, as the brief watch reads a taken brief). `lastReport`: the newest mail the run's current worker sent on
+   *  it. Each null for none. A read; the route masks the text before it leaves. */
+  runRecordMail(runId: number): { brief: { at: number; body: string } | null; lastReport: { at: number; subject: string } | null } {
+    const brief = this.db.prepare('SELECT at, body FROM mail WHERE runId = ? AND subject = ? ORDER BY id DESC LIMIT 1')
+      .get(runId, WAVE_BRIEF_SUBJECT) as { at: number; body: string } | undefined;
+    const report = this.db.prepare(
+      'SELECT m.at AS at, m.subject AS subject FROM mail m JOIN runs r ON r.id = m.runId ' +
+      'WHERE m.runId = ? AND m.fromId = r.sessionId ORDER BY m.id DESC LIMIT 1',
+    ).get(runId) as { at: number; subject: string } | undefined;
+    return {
+      brief: brief === undefined ? null : { at: Number(brief.at), body: brief.body },
+      lastReport: report === undefined ? null : { at: Number(report.at), subject: report.subject },
+    };
+  }
+
   /** Routing spec 2026-09-14 §6 "Arms" — this run's OWN event trail, parsed
    *  into the writer's `arm:`/`route:` vocabulary (`parseArmEventDetail`/
    *  `parseRouteEventDetail`, `shared/api.ts`). Read-only, callable on its
@@ -5839,7 +6005,12 @@ export class CoordStore {
 
   /** The programme lifecycle's reads and the boot re-measure, delegates over `programmeLifecycleStore.ts`. */
   programmeLifecycleRow(slug: string): lifecycle.ProgrammeLifecycleRow | null { return lifecycle.programmeRowOf(this.db, slug); }
+  activeBoundProgrammesOf(): lifecycle.ActiveBoundProgramme[] { return lifecycle.activeBoundProgrammesOf(this.db); }
   programmeOf(session: string, uuid: string | null): { slug: string; placeholder: string | null } | null { return lifecycle.programmeOf(this.db, session, uuid); }
+  /** D-9773: the real programme that has not ended which `session` is the bound coordinator of, in any incarnation, or null:
+   *  `programmeOf`'s row, its unfiled placeholder read as none. The one reading the archive door (`decideArchive`'s
+   *  `coordinator-of-programme`) and the expiry lane's hold (`programme-bound`) ask. */
+  boundProgramme(session: string): string | null { const own = this.programmeOf(session, null); return own !== null && own.placeholder === null ? own.slug : null; }
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). */
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). `onReleased` (W2) runs
    *  inside it with the coordinator an end released, so its mail is queued with the end or not at all. */
@@ -5859,6 +6030,8 @@ export class CoordStore {
   }
   withdrawProgrammeEnd(item: ItemRow, by: string, now: number): boolean { return tx(this.db, () => acts.withdrawEndInTx(this.db, item, by, now)); }
   programmeHistory(slug: string): ReturnType<typeof acts.historyOf> { return acts.historyOf(this.db, slug); }
+  /** One page of the story with checkpoints, items and calls (programme console C4): `acts.historyPageOf`. */
+  programmeHistoryPage(slug: string, q: Parameters<typeof acts.historyPageOf>[2]): ReturnType<typeof acts.historyPageOf> { return acts.historyPageOf(this.db, slug, q); }
   programmeOpenRunIds(slug: string): number[] { return acts.openRunIdsOf(this.db, slug); }
   programmeLifecycleRows(): ReturnType<typeof acts.lifecycleRowsOf> { return acts.lifecycleRowsOf(this.db); }
   coordinatorsWithoutProgramme(): ReturnType<typeof acts.coordinatorsWithoutProgrammeOf> { return acts.coordinatorsWithoutProgrammeOf(this.db); }
@@ -5868,6 +6041,8 @@ export class CoordStore {
   collisionsSince(since: number): collisions.CollisionsRead { return collisions.collisionsSince(this.db, since); }
   applyPairMoves(moves: Parameters<typeof pairs.applyPairMoves>[1], now: number): number[] { return pairs.applyPairMoves(this.db, moves, now); }
   standingPairs(): pairs.StandingPairsRead { return pairs.standingPairs(this.db); }
+  unmailedPairs(cap: number): pairs.UnmailedPairsRead { return pairs.unmailedPairs(this.db, cap); }
+  markPairMailedInTx(id: number, at: number): void { pairs.markPairMailedInTx(this.db, id, at); }
   newestEpisodes(): pairs.NewestEpisodesRead { return pairs.newestEpisodes(this.db); }
   claimHistory(since: number, cap: number): pairs.ClaimHistoryRead { return pairs.claimHistory(this.db, since, cap); }
   goalsStamp(slug: string): string { return pairs.goalsStamp(this.db, slug); }
@@ -5968,12 +6143,15 @@ export class CoordStore {
   consumeTryAgainUnderKey(i: { readonly consentSeen: string; readonly at: number }): ReturnType<typeof autostart.consumeTryAgainUnderKeyInTx> {
     return tx(this.db, () => autostart.consumeTryAgainUnderKeyInTx(this.db, i));
   }
-  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseItemCheckedInTx`, `#settleItemCheckedInTx`);
-   *  a raise writes its reach in the same transaction when one is given. */
+  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseSubjectItemInTx`, `#settleItemCheckedInTx`);
+   *  a raise writes its reach in the same transaction when one is given, and answers null while its subject cools (D-9770). */
   private laneItemPorts(reach?: outbox.ItemReachOf): autostart.LaneItemPorts {
     return {
-      raise: (input, at) => ledgers.raiseItemCheckedInTx(this.db, input, at, 'ccrc',
-        reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); })),
+      raise: (input, at) => {
+        const r = ledgers.raiseSubjectItemInTx(this.db, input, at,
+          reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); }));
+        return r.kind === 'cooling' ? null : r.id;
+      },
       settle: (id, note, at) => { ledgers.settleItemCheckedInTx(this.db, id, note, at); },
     };
   }
@@ -6026,6 +6204,7 @@ export class CoordStore {
   startsSince(sinceId: number, limit?: number): StartsRead { return startsSince(this.db, sinceId, limit); }
   startsOf(sessionId: string, limit: number): StartsRead { return startsOf(this.db, sessionId, limit); }
   startById(id: number): StartRead { return startById(this.db, id); }
+  firstStartSince(sessionId: string, source: StartSource, since: number): StartRead { return firstStartSince(this.db, sessionId, source, since); }
   /** Overlord W1 door process B1: the session's reported model switches since its generation's start, by the server's clock (the off-model input's read). */
   modelSwitchesOf(sessionId: string, startId: number): HookStoreRead<ModelSwitchRow[]> { return modelSwitchesSinceStart(this.db, sessionId, startId); }
   /** Overlord W1 renewal readings PR E: the session's reader events since its generation's start, with that floor, by the server's clock. */
@@ -6111,10 +6290,16 @@ export class CoordStore {
   /** Overlord §3.3.2 C37, §3.3.11 H12 (the renewal act, `continuityStore.ts`): the generations lane's checkpoint and renew-call writers, and the reads. */
   putCheckpoint(c: CheckpointInsert): ReturnType<typeof putCheckpoint> { return putCheckpoint(this.db, c); }
   checkpointBefore(identity: string, liveGenerationId: number): CheckpointRead { return checkpointBefore(this.db, identity, liveGenerationId); }
+  outcomeBefore(identity: string, liveGenerationId: number): ReturnType<typeof outcomeBefore> { return outcomeBefore(this.db, identity, liveGenerationId); }
   claimRenewCall(k: RenewCallKey, at: number): ReturnType<typeof claimRenewCall> { return claimRenewCall(this.db, k, at); }
   answerRenewCall(k: RenewCallKey, answer: string): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
+  /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the
+   *  session's uncleared stays, the streak the operator's item waits for (`continuityStore.ts`). */
+  noteDegradeStay(s: Omit<DegradeStayRow, 'clearedAt'>): ReturnType<typeof noteDegradeStay> { return noteDegradeStay(this.db, s); }
+  degradeStaysOf(sessionId: string): DegradeStaysRead { return degradeStaysOf(this.db, sessionId); }
+  checkpointedEntryOf(generationId: number): CheckpointedEntryRead { return checkpointedEntryOf(this.db, generationId); }
   rulingRowsOf(sessionId: string, limit: number): RulingsRead { return rulingRowsOf(this.db, sessionId, limit); }
   /** Overlord §3.3.5 C41 (the probes piece, `continuityStore.ts`): the lane's round writer, the probe door's answer writer, the
    *  card and note GETs' read stamp, and the reads. */
@@ -6212,6 +6397,29 @@ export class CoordStore {
   /** D-8147: one project's linking facts; a project with no row reads unmeasured. */
   linkingOf(project: string): ProjectLinkingWire {
     return linkingOf(this.db, project);
+  }
+
+  /** Projects P2 (D-9814): one repository's linking facts as a programme reads them, the tracker facts taken from the
+   *  programme's project's `trackerOf` repository when it keeps one. `programme` null is `linkingOf`. */
+  linkingFor(project: string, programme: string | null): ProjectLinkingWire {
+    return linkingFor(this.db, project, programme === null ? null : trackerRepositoryOf(this.db, programme));
+  }
+
+  /** Programme console C7: a programme's project and its tracker link (the plan read's `tracker`), or null for a programme in no
+   *  project. */
+  programmeTracker(slug: string): { product: number; link: ProductTrackerLink } | null {
+    return programmeTrackerOf(this.db, slug);
+  }
+
+  /** Projects P2 (call P-d): a programme's project id, which its dispatch passes to ccd as the session's project; null when
+   *  it has none. */
+  productOfProgramme(slug: string): number | null {
+    return productOfProgramme(this.db, slug);
+  }
+
+  /** D-9887: a project's repositories, sorted; `[]` for an id the store does not hold. */
+  productRepositoriesOf(id: number): string[] {
+    return productRepositoriesOf(this.db, id);
   }
 
   /** D-8147: every stored project's linking facts in one query. */
@@ -6319,7 +6527,8 @@ export class CoordStore {
    *  persisted integers cannot arrive here unproven: the proof is a
    *  precondition of the type, not a step a future caller could skip. */
   private hydrateRun(m: MeasuredRunRow, health: RunHealth,
-    caps: ReadonlyMap<number, { rounds: number; askedAt: number | null; liftedAt: number | null }>): RunRow {
+    caps: ReadonlyMap<number, { rounds: number; askedAt: number | null; liftedAt: number | null }>,
+    items: RunItemTally, unreadMail: number): RunRow {
     const row = m.row;
     const kind = isRunKind(row.kind) ? row.kind : 'unknown';
     return {
@@ -6364,8 +6573,8 @@ export class CoordStore {
       dispatchStartedAt: row.dispatchStartedAt,
       openedAt: row.openedAt, dispatchedAt: row.dispatchedAt, closedAt: row.closedAt,
       handoffCommit: row.handoffCommit,
-      items: this.itemTally(m.nums.id),
-      unreadMail: this.unreadMailCount(m.nums.id, row.sessionId),
+      // Both from the batch's one read each, passed in on `health`'s idiom and for its reason (D-9884).
+      items, unreadMail,
       // F7. Passed IN rather than measured here, and that is the whole design:
       // `hydrateRun` runs once per row, and four more per-row reads would cost
       // the board 2,000 more statements on a `?closed=1` load. `runHealth` answers
@@ -6422,15 +6631,6 @@ export class CoordStore {
       // Migration 117 (D-6096): present exactly for a run its coordinator took in place, absent for every other.
       ...(row.inPlace === 1 ? { inPlace: true } : {}),
     };
-  }
-
-  private unreadMailCount(runId: number, sessionId: string | null): number {
-    if (sessionId === null) return 0;
-    return (this.db.prepare(
-      'SELECT count(*) AS c FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
-      'LEFT JOIN runs rr ON rr.id = m.runId ' +
-      `WHERE m.runId = ? AND d.toId = ? AND ${OUTSTANDING_OR_ABANDONED_SQL}`,
-    ).get(runId, sessionId) as { c: number }).c;
   }
 
   /** `runHealth` for a batch of rows already read AND MEASURED — the shape
@@ -6498,8 +6698,9 @@ export class CoordStore {
    * F7: every health fact for a set of runs, in FOUR statements TOTAL — not four
    * per row.
    *
-   * The cost is the design (D-1299). `hydrateRun` already spends two statements per
-   * row (`itemTally`, `unreadMailCount`), and `runs({includeClosed:true})` returns
+   * The cost is the design (D-1299). `hydrateRun` spent two statements per
+   * row (`itemTally`, `unreadMailCount`) until `hydrateMeasured` batched those
+   * too, and `runs({includeClosed:true})` returns
    * every open run — deliberately uncapped — plus up to 500 closed ones. Four naive
    * per-row health reads would make six statements per row: ~3,000 for one board
    * load. This spends AT MOST FOUR in total, whatever the row count.
@@ -6651,14 +6852,7 @@ export class CoordStore {
     //     drawing the corpse's wedge.
     if (coordIds.length > 0) {
       const since = new Map<string, number>();
-      for (const row of this.db.prepare(
-        'SELECT d.toId AS toId, MIN(m.at) AS since ' +
-        'FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
-        'LEFT JOIN runs rr ON rr.id = m.runId ' +
-        "WHERE m.fromId = 'operator' AND m.runId IS NULL AND m.subject = ? " +
-        `AND d.toId IN (${placeholders(coordIds.length)}) ` +
-        `AND ${OUTSTANDING_OR_ABANDONED_SQL} GROUP BY d.toId`,
-      ).all(PROGRAM_KICKOFF_SUBJECT, ...coordIds) as unknown as
+      for (const row of this.db.prepare(KICKOFF_PENDING_SQL(coordIds.length)).all(PROGRAM_KICKOFF_SUBJECT, ...coordIds) as unknown as
         { toId: string; since: number }[]) {
         since.set(row.toId, row.since);
       }
@@ -6799,6 +6993,33 @@ export class CoordStore {
   markAdmissionWoken(runId: number, at: number): boolean {
     const r = this.db.prepare('UPDATE runs SET admissionWokenAt = ? WHERE id = ? AND admissionWaitSince IS NOT NULL').run(at, runId);
     return Number(r.changes) === 1;
+  }
+
+  /** A run notice's evidence (Task 6n; spec 2026-12-13 §2, widened to four producers): binds the new notice's MAIL row id to
+   *  the run and programme its transaction verified, to the observation row of its episode and to the producer's word
+   *  (`RunNoticeWord`). Renamed from `insertAdmissionWakeMail` when the stall, landing and turn-report notices joined the
+   *  admission wake. THE ONLY WRITER of `admission_wake_mail`, insert-only (a plain INSERT: no `OR IGNORE`, so a second row
+   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` and `#sendRunNoticeTx` (its observation and
+   *  anchor forms) inside the producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
+   *  A missing row for a mail means "no verified binding from this writer" and never "another producer": mail an older build
+   *  wrote has none. */
+  insertRunNoticeMail(mailId: number, runId: number, program: string, eventId: number, notice: RunNoticeWord): boolean {
+    const r = this.db.prepare(
+      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId, notice) VALUES (?, ?, ?, ?, ?)',
+    ).run(mailId, runId, program, eventId, notice);
+    return Number(r.changes) === 1;
+  }
+
+  /** What a run notice anchors to, read once and written never (run notice provenance remaining): the run's state, its
+   *  programme and both identity columns, and the id of its newest STATE TRANSITION row (`fromState <> toState`), which an
+   *  observation row or a later note never moves. Null when the run is absent; `transitionId` null for a run that has
+   *  never moved. */
+  runNoticeAnchor(runId: number): { state: string; program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | null {
+    const r = this.db.prepare(
+      'SELECT state, program, claimedBy, sessionId, ' +
+      '(SELECT MAX(id) FROM run_events WHERE runId = runs.id AND fromState <> toState) AS transitionId FROM runs WHERE id = ?',
+    ).get(runId) as { state: string; program: string; claimedBy: string | null; sessionId: string | null; transitionId: number | null } | undefined;
+    return r ?? null;
   }
 
   /** All three columns to NULL. Called by `advanceInner` for every state move, so a dispatch, a send-back that proceeds, a
@@ -7044,6 +7265,50 @@ export class CoordStore {
   /** The produced clock's tip row (`coord/runTipStore.ts`, collaboration 6.1 A): notes the tip a sweep measured and answers
    *  when it was first seen. Throws when the table cannot be written. */
   noteRunTip(runId: number, tip: string, now: number): { changed: boolean; seenAt: number } { return runTip.noteRunTip(this.db, runId, tip, now); }
+  runTipSeenAt(runId: number): number | null { return runTip.runTipSeenAt(this.db, runId); }
+  /** The one reader of moves (`coord/planActStore.ts`, plan M1-3): the session's earliest move in the programme inside the window. */
+  firstMoveSince(q: planActs.MoveQuery): planActs.PlanMove | null { return planActs.firstMoveSince(this.db, q); }
+  /** The unattended lane's record (`coord/unattendedStore.ts`, plan U1-5): its three tables' one writer, and their readers. */
+  openUnattended(step: unattendedStore.OpenStep): boolean { return unattendedStore.openUnattended(this.db, step); }
+  judgeUnattendedProgramme(program: string, pass: unattendedStore.UnattendedPass): void { unattendedStore.judgeUnattendedProgramme(this.db, program, pass); }
+  countUnmeasured(program: string, why: string): void { unattendedStore.countUnmeasured(this.db, program, why); }
+  markUnattendedRungs(due: readonly unattendedStore.DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string): unattendedStore.RungMarks { return unattendedStore.markUnattendedRungs(this.db, due, at, delivery, mailKey); }
+  noteCarryAfter(key: unattendedStore.EpisodeKey, carried: boolean): boolean { return unattendedStore.noteCarryAfter(this.db, key, carried); }
+  endUnattended(key: unattendedStore.EpisodeKey, endedBy: unattendedStore.UnattendedEnd, now: number): boolean { return unattendedStore.endUnattended(this.db, key, endedBy, now); }
+  openUnattendedOf(program: string): unattendedStore.EpisodeRow[] { return unattendedStore.openUnattendedOf(this.db, program); }
+  openUnattendedPrograms(): string[] { return unattendedStore.openUnattendedPrograms(this.db); }
+  unattendedProgrammeOf(program: string): unattendedStore.UnattendedProgrammeRow | null { return unattendedStore.unattendedProgrammeOf(this.db, program); }
+  unattendedFloorRecord(): { digests: number; programmes: number; days: number } { return unattendedStore.unattendedFloorRecord(this.db); }
+  /** One lane's floor count (spec §6.6, plan U1-6): a lane with no reader is unmeasured, never a 0 a floor would read as short. */
+  laneRecordCount(lane: LaneArmLane): LaneArmRecordCount {
+    if (lane === FLOWS_ENGINE_LANE) return this.flowShadowSends();
+    if (lane !== STALL_UNATTENDED_LANE) return { ok: false, detail: `no record reader for ${lane}` };
+    try {
+      const f = this.unattendedFloorRecord();
+      const short = f.programmes < UNATTENDED_FLOOR_SPAN.programmes || f.days < UNATTENDED_FLOOR_SPAN.days;
+      return { ok: true, value: f.digests, digests: { spanShort: short ? `${f.programmes} programmes over ${f.days} days` : null } };
+    } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
+  }
+  stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
+  stepHistoryBeganAt(program: string): number | null { return unattendedStore.stepHistoryBeganAt(this.db, program); }
+  noteStartScope(row: unattendedStore.StartScopeRow): boolean { return unattendedStore.noteStartScope(this.db, row); }
+  startScopeOf(session: string, program: string, startKind: unattendedStore.StartScopeRow['startKind'], at: number): unattendedStore.StartScopeRow | null { return unattendedStore.startScopeOf(this.db, session, program, startKind, at); }
+  newestCompactionScopeAt(session: string): number | null { return unattendedStore.newestCompactionScopeAt(this.db, session); }
+  /** The resumption record (plan A1-1): `unattendedStore.ts`'s writers and readers of `coord_unattended_resumption`. */
+  openResumption(row: unattendedStore.OpenResumption): boolean { return unattendedStore.openResumption(this.db, row); }
+  noteFirstMove(id: number, at: number): boolean { return unattendedStore.noteFirstMove(this.db, id, at); }
+  noteResumptionUnmeasured(id: number, why: string): boolean { return unattendedStore.noteResumptionUnmeasured(this.db, id, why); }
+  noteTurnEnd(row: unattendedStore.TurnEndRow): boolean { return unattendedStore.noteTurnEnd(this.db, row); }
+  noteGap(row: unattendedStore.GapRow): boolean { return unattendedStore.noteGap(this.db, row); }
+  gapWordOver(program: string, from: number, to: number): string | null { return unattendedStore.gapWordOver(this.db, program, from, to); }
+  noteWatchDisabled(program: string, at: number): boolean { return unattendedStore.noteWatchDisabled(this.db, program, at); }
+  noteSettled(id: number, at: number): boolean { return unattendedStore.noteSettled(this.db, id, at); }
+  turnEndRecordedAt(session: string, program: string, at: number): boolean { return unattendedStore.turnEndRecordedAt(this.db, session, program, at); }
+  turnScopeFallbackOf(session: string, program: string, at: number): unattendedStore.StartKey | null { return unattendedStore.turnScopeFallbackOf(this.db, session, program, at); }
+  resumptionOf(session: string, since: number): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionOf(this.db, session, since); }
+  openResumptionsOf(session: string): unattendedStore.ResumptionRow[] { return unattendedStore.openResumptionsOf(this.db, session); }
+  resumptionsToFill(session: string, program: string): unattendedStore.ResumptionRow[] { return unattendedStore.resumptionsToFill(this.db, session, program); }
+  newestCompactionResumptionAt(session: string): number | null { return unattendedStore.newestCompactionResumptionAt(this.db, session); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */
@@ -7075,6 +7340,26 @@ export class CoordStore {
   }
   /** The status read's text-free rows of `builds` only, with their shapes (wave 198). Throws when the table cannot be read. */
   claudeBuildFrameShapes(builds: readonly string[]): FramesShapeRow[] { return framesStore.claudeBuildFrameShapes(this.db, builds); }
+
+  // ── the own-lists capture's results (Overlord own lists W2; `coord/claudeBuildOwnListsStore.ts`) ──
+
+  /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
+  claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
+  /** The Overlord's own lists for one launch digest and recipe `version`: the builds with a clean, current `listed` row
+   *  (`ownListsServedOf`). Throws when the table cannot be read; the caller fails closed. */
+  claudeBuildOwnLists(digest: string, version: string): ClaudeCodeOwnLists { return ownListsStore.claudeBuildOwnLists(this.db, digest, version); }
+  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could; `outcome` (the lane's,
+   *  decided by `ownListsTryOutcome`) says whether a sent try was a box fault the retry bound counts or an unread the unread bound
+   *  counts. */
+  markOwnListsAttempt(
+    build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, outcome: OwnListsTryOutcome = 'none',
+  ): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version, outcome);
+  }
+  /** One current result, replacing an older version's; attempts and the retry clock stay. */
+  recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
+  /** The operator's reset of a given-up capture (**Capture again**): faults 0 and no retry clock, so the next pass names the build. */
+  resetOwnListsFaults(build: string, digest: string): boolean { return ownListsStore.resetOwnListsFaults(this.db, build, digest); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
@@ -7647,11 +7932,12 @@ export class CoordStore {
   }
 
   itemTally(runId: number): RunItemTally {
-    const total = (this.db.prepare('SELECT count(*) AS c FROM work_items WHERE runId = ?')
-      .get(runId) as { c: number }).c;
-    const done = (this.db.prepare("SELECT count(*) AS c FROM work_items WHERE runId = ? AND state = 'done'")
-      .get(runId) as { c: number }).c;
-    return { done, total };
+    return this.itemTallies([runId]).get(runId)!;
+  }
+
+  /** `itemTally` for every run in `runIds`, in ONE statement (`runBatchStore.ts`, D-9884). */
+  itemTallies(runIds: readonly number[]): Map<number, RunItemTally> {
+    return itemTalliesOf(this.db, runIds);
   }
 
   // ── mail (rows only; ingress validation is routes.ts, delivery is watch.ts) ─
@@ -7975,6 +8261,10 @@ export class CoordStore {
     ).all(toId, n) as unknown as MailRowDb[];
     return this.hydrateMail(rows);
   }
+
+  /** Whether `toId` has any QUEUED delivery (the state test is in the query, so no page of newer rows hides one). Queued is in
+   *  `OUTSTANDING_STATES_SQL`, so this is `outstandingMailFor`'s `queued` rows, unwindowed. Read-only. */
+  hasQueuedMailFor(toId: string): boolean { return this.db.prepare("SELECT 1 FROM mail_deliveries WHERE toId = ? AND state = 'queued' LIMIT 1").get(toId) !== undefined; }
 
   /**
    * D-6777 (mail inbox, spec §3.3 step 3): the caller's INBOX SET, oldest first
@@ -12343,6 +12633,35 @@ export class CoordStore {
       after: this.collectLaneRow(), journalAfter: journal.read() };
   }
 
+  // ── the temp-root cleanup stop's server latch (spec 2026-12-02 §7) ─────────────────────────────────────────────────
+  // Its own one-row table (`collect_new_class_stop`), with ONE reader and ONE writer, apart from the switch's row and its
+  // generation. L1's `collectNewClassStop` decides; these read and write.
+
+  /** The latch as read: clear (with the instant of its last clear), stopped, or a read that failed. Never a throw. */
+  collectNewClassStopRead(): CollectNewClassStopRead {
+    try {
+      const r = this.db.prepare('SELECT cause, at FROM collect_new_class_stop WHERE id = 1').get() as
+        { cause: unknown; at: unknown } | undefined;
+      if (r === undefined) return { kind: 'unreadable', detail: 'the stop row is absent' };
+      const at = typeof r.at === 'number' && Number.isSafeInteger(r.at) ? r.at : null;
+      if (r.cause === null) return r.at === null || at !== null ? { kind: 'clear', since: at }
+        : { kind: 'unreadable', detail: 'the stop instant is not an integer' };
+      return typeof r.cause === 'string' && r.cause !== '' && at !== null
+        ? { kind: 'stopped', cause: r.cause, at } : { kind: 'unreadable', detail: 'the stop is not a cause and an instant' };
+    } catch (err) {
+      return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** The latch's ONE writer: `stop` sets a cause only over a clear latch (its first cause stands), `clear` clears it and
+   *  stamps when. Answers whether the row changed. Throws what `node:sqlite` throws. */
+  writeCollectNewClassStop(next: { readonly kind: 'stop'; readonly cause: string } | { readonly kind: 'clear' }, at: number): boolean {
+    const r = next.kind === 'stop'
+      ? this.db.prepare('UPDATE collect_new_class_stop SET cause = ?, at = ? WHERE id = 1 AND cause IS NULL').run(next.cause, at)
+      : this.db.prepare('UPDATE collect_new_class_stop SET cause = NULL, at = ? WHERE id = 1').run(at);
+    return Number(r.changes) === 1;
+  }
+
   // ── programme ledgers (plan PL2) ────────────────────────────────────────────────────────────────────────────────────
   //
   // The SQL lives in `ledgersStore.ts` (ARCH-01: this file takes delegates, not the god-file's next 150 lines). The moves are
@@ -12359,6 +12678,8 @@ export class CoordStore {
   itemById(id: number): ItemRow | null { return ledgers.itemById(this.db, id); }
   /** The items still waiting and those cleared inside the 7-day window; `program === null` means every programme. */
   itemsFor(program: string | null, now: number): { open: ItemRow[]; cleared: ItemRow[] } { return ledgers.itemsFor(this.db, program, now); }
+  /** A raise's duplicate candidates: live items and ones withdrawn since then (`ledgersStore.ts#raiseNeighbours`, D-9769). */
+  raiseNeighbours(program: string, withdrawnSince: number): ReturnType<typeof ledgers.raiseNeighbours> { return ledgers.raiseNeighbours(this.db, program, withdrawnSince); }
   /** A raiser's items on a programme by title prefix, in any state and held or not (`ledgersStore.ts#itemsTitledFrom`). */
   itemsTitledFrom(program: string, raisedBy: string, prefix: string): ReturnType<typeof ledgers.itemsTitledFrom> { return ledgers.itemsTitledFrom(this.db, program, raisedBy, prefix); }
   /** One move of one item, atomic with its event; the decider is `nextItemState`. */
@@ -12373,13 +12694,17 @@ export class CoordStore {
    *  conversation of that same row (R1). An item whose programme is an unfiled placeholder bound to the session refuses (F2). Any refusal, by the
    *  policy or by the writer, refuses the whole tick (`tickRebindVerdict`, A4): nothing is written and the item stays open. */
   tickWithMail<T>(id: number, answer: string | null, now: number, queue: (item: ItemRow) => T,
-    renewal?: rebind.TickRenewal) {
+    renewal?: rebind.TickRenewal, flow?: (item: ItemRow) => void) {
     let rebound: SessionRebind | undefined;
     let r: ReturnType<typeof ledgers.tickWithMail<T>>;
     try {
       r = ledgers.tickWithMail(this.db, id, answer, now, (item) => {
         if (renewal !== undefined) rebound = rebind.tickRenewalRebindInTx(this.db, item, renewal, now) ?? undefined;
-        return queue(item);
+        const mail = queue(item);
+        // Kit wave 16: the flow's write (the passed gate's next entry) rides the tick's own transaction, after its mail; a throw
+        // rolls the whole tick back.
+        flow?.(item);
+        return mail;
       });
     } catch (e) {
       if (e instanceof rebind.TickRebindRefused) return { ok: false as const, why: e.verdict.code, rebound: e.rebound, verdict: e.verdict };
@@ -12422,6 +12747,7 @@ export class CoordStore {
     return bound === undefined ? res : { ...res, row: row as outbox.BoundRowRef | null };
   }
   itemHistory(id: number): ItemEventRow[] { return ledgers.itemHistory(this.db, id); }
+  askFactsSince(program: string, since: number): AskFacts[] { return ledgers.askFactsSince(this.db, program, since); }
   setSpecPin(program: string, specPath: string, inShort: string, now: number, doneWhen: readonly string[] | null, source: WrittenSource): void { ledgers.setSpecPin(this.db, program, specPath, inShort, now, doneWhen, source); }
   setDoneWhen(program: string, doneWhen: readonly string[], now: number, modId: number): void { ledgers.setDoneWhen(this.db, program, doneWhen, now, modId); }
   addModification(program: string, m: { text: string; ruling: string | null; itemId: number | null; pr: number | null; doneWhen?: readonly string[] | null; requestId?: number | null }, now: number): number { return ledgers.addModification(this.db, program, m, now); }
@@ -12451,15 +12777,19 @@ export class CoordStore {
 
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
-  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { return calls.insertCall(this.db, program, madeBy, call, build, now); }
+  // `insertCall` goes through `recordCallTx`: a block's ticket throw leaves no call row without its act because the caller rolls back when it joins an open transaction.
+  insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { const r = calls.recordCallTx(this.db, program, madeBy, call, build, now); if (!r.ok) throw new Error(`coordinator call: ticket ${call.ticketKey} is not in the plan of programme ${program}`); return r.id; }
+  recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }
   bigCallsFor(program: string | null, limit: number): CallRow[] { return calls.bigCallsFor(this.db, program, limit); }
   bigCallsIn(fromMs: number, toMs: number): CallRow[] { return calls.bigCallsIn(this.db, fromMs, toMs); }
   callsForOperator(now: number): { open: CallRow[]; cleared: CallRow[] } { return calls.callsForOperator(this.db, now); }
   bigCalls(): CallRow[] { return calls.bigCalls(this.db); }
+  programmeCalls(program: string, perClass: number): CallRow[] { return calls.programmeCalls(this.db, program, perClass); }
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }
+  liveProgrammeBlocksOf(program: string, now: number): CallRow[] { return calls.liveProgrammeBlocksOf(this.db, program, now); }
   blockClaimants(now: number): string[] { return calls.blockClaimants(this.db, now); }
   blocksToWake(madeBy: string, now: number): CallRow[] { return calls.blocksToWake(this.db, madeBy, now); }
   callById(id: number): CallRow | null { return calls.callById(this.db, id); }

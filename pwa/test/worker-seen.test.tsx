@@ -3,7 +3,8 @@
 // nothing, never "dead". The stale threshold is the stall watch's quiet time (`stallQuietMs`), the one `lastMoveAt` uses.
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import type { RunSummary, RunWorkerTurn } from '../../shared/api';
+import type { RunSummary } from '../../shared/api';
+import type { RunWorkerTurn } from '../../shared/runWorker';
 import { workerSeenNote } from '../src/fleet/runWords';
 import { RunRow } from '../src/screens/RunRow';
 

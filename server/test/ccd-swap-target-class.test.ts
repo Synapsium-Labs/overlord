@@ -110,18 +110,25 @@ const quietTick = (): string => h.sh(`${QUIET} _auto_swap_check ${ID}`);
 /** `status: idle`, touched long before SWAP_CEIL_QUIET — the last two affinity
  *  gates open. `_cfg_dir claude` is `$HOME/.claude`. */
 const idleStatus = (): void => {
-  const dir = path.join(h.home, '.claude', 'sessions');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${PANE_PID}.json`), JSON.stringify({ status: 'idle', statusUpdatedAt: 1 }));
+  // Under both `.claude` and `.claude-a`: the idle gate reads the CURRENT lane's status file, and `seedRc6Affinity`
+  // seats its row on `claude-a` (D-9703), while the cases further down sit on home.
+  for (const cfg of ['.claude', '.claude-a']) {
+    const dir = path.join(h.home, cfg, 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${PANE_PID}.json`), JSON.stringify({ status: 'idle', statusUpdatedAt: 1 }));
+  }
 };
-/** The one fleet shape that answers rc 6 on the UNFORCED path: home is
- *  perfectly healthy (`_avail` passes, so the first stay gate is entered and
- *  the class IS asked), home is at the Fable share ceiling, and so is every
- *  candidate — while all four lanes sit far under SWAP_CEILING, so the rung
- *  below resolves at once. */
+/** The one fleet shape that answers rc 6 on the UNFORCED path: the row is away
+ *  from home on a healthy lane, home is perfectly healthy (`_avail` passes, so
+ *  the home-recovered gate is entered and the class IS asked), and home, the
+ *  current lane and every candidate are at the Fable share ceiling — while all
+ *  four lanes sit far under SWAP_CEILING, so the rung below resolves at once and
+ *  its winner is home: the affinity return home at the rung below. */
 const seedRc6Affinity = (): void => {
   limits('claude', 10, 10); limits('claude-a', 20, 20); limits('claude-b', 30, 30); limits('claude-d', 40, 40);
-  seedRow('claude', 'fable');
+  // AWAY FROM HOME (D-9703): a row ON home that serves the rung below now stays there, so the one
+  // unforced rc 6 left is the affinity return home at the rung below — the row sits on `claude-a`, home `claude`.
+  seedRow('claude-a', 'fable');
   sweep({ claude: 0.5, 'claude-a': 0.5, 'claude-b': 0.6, 'claude-d': 0.7 });
   plantNotify();
 };
@@ -356,7 +363,7 @@ describe('the rc-6 degrade is stamped at the MOVE, not at the decision', () => {
     // vacuous — a fixture that never dispatches proves nothing about a gate.
     seedRc6Affinity(); idleStatus();
     quietTick();
-    expect(swapLog(), 'the move happened').toContain(`dispatch ${ID} -> claude-a`);
+    expect(swapLog(), 'the move happened').toContain(`dispatch ${ID} -> claude`);
     // D-5240: the rung rides into the unit; the act stamps it after its gates.
     expect(swapLog(), 'and it carries the rung').toContain('rung affinity fable -> opus');
     expect(h.reg(ID, 'degraded'), 'never stamped at the decision').toBeNull();
@@ -534,7 +541,8 @@ describe('F9: a row carrying a poolset never reaches the id-less placement path'
     expect(callersOf('_ws_lane_why')).toEqual(['_ws_wrapper_why', 'cmd_ws_add']);
   });
   it('the _auto_swap_check call of _ws_least_loaded sits inside the branch guarded by `"$pps" != "set "*`', () => {
-    const at = lines.findIndex((l) => /new=\$\(_ws_least_loaded "\$project"\)/.test(l));
+    // Projects P2: the call passes the tick's own side word (`"" "$pps"`), so one decision reads one fact; the guard is unchanged.
+    const at = lines.findIndex((l) => /new=\$\(_ws_least_loaded "\$project" "" "\$pps"\)/.test(l));
     expect(at).toBeGreaterThan(0);
     // walk up to the nearest enclosing `if` of lesser indent and check it is the set-side guard
     const indent = (l: string): number => l.length - l.trimStart().length;
@@ -546,5 +554,56 @@ describe('F9: a row carrying a poolset never reaches the id-less placement path'
       if (indent(l) < want && /^\s*if /.test(l)) { enclosing.push(l.trim()); want = indent(l); }
     }
     expect(enclosing.some((l) => l.includes('"$pps" != "set "*')), enclosing.join(' | ')).toBe(true);
+  });
+});
+
+// ── THE RUNG-DOWN PING-PONG (D-9703). Measured on a fleet: a session whose class no lane in its
+// pool can serve (fable, on a pool of non-Anthropic lanes, refused as `backend` on every one) was moved to the
+// pool's other lane at the rung below on EVERY affinity tick past SWAP_COOLDOWN — pass 2 skips `cur` as a
+// candidate, so it always names a peer, and the peer's next tick names the first lane back. 46 moves in a day,
+// each a restart that killed the turn in flight. The rule: an UNFORCED move at the rung below is taken only when
+// the current lane cannot serve that rung itself; when it can, the session stays — except one affinity return
+// home when home is the rung's winner, so the row converges on home and stays there. A hard block (`force`) is
+// unchanged: a blocked session still leaves. The live shape is reproduced by `_is_anthropic_backend` answering
+// no for every lane, which is what makes `_serviceable` refuse the class as `backend` on each.
+describe('the rung below never ping-pongs (D-9703)', () => {
+  const NO_ANTHROPIC = '_is_anthropic_backend() { return 1; };';
+  const targetNA = (cur: string, force = '', home = 'claude'): string =>
+    h.sh(`${NO_ANTHROPIC} out=$(_swap_target ${ID} ${cur} ${home} '${force}' 0); echo "$out rc=$?"`);
+  const fourLanes = (homeSeven = 10): void => {
+    limits('claude', homeSeven, homeSeven); limits('claude-a', 20, 20); limits('claude-b', 30, 30); limits('claude-d', 40, 40);
+  };
+
+  it('on home, every lane refusing the class and home serving the rung below: stay (rc 0) — no move to a peer', () => {
+    fourLanes(); seedRow('claude', 'fable');
+    expect(targetNA('claude')).toBe('rc=0');
+  });
+
+  it('on a peer with home serving the rung below: ONE move home (rc 6), and from home it stays (rc 0)', () => {
+    fourLanes(); seedRow('claude-a', 'fable');
+    expect(targetNA('claude-a')).toBe('claude rc=6');
+    seedRow('claude', 'fable');
+    expect(targetNA('claude')).toBe('rc=0');
+  });
+
+  it('on a peer with home DOWN: stays on the peer (rc 0) — never on to a third lane at the same rung', () => {
+    fourLanes(99); seedRow('claude-a', 'fable');
+    expect(targetNA('claude-a')).toBe('rc=0');
+  });
+
+  it('the current lane UNMEASURED at the rung below, unforced: rc 5 — an unmeasured figure never moves a healthy session', () => {
+    limits('claude-a', 20, 20); limits('claude-b', 30, 30); limits('claude-d', 40, 40); seedRow('claude', 'fable');   // no figure for cur
+    expect(targetNA('claude')).toBe('rc=5');
+  });
+
+  it('a forced call (a hard block) still leaves at the rung below, exactly as before', () => {
+    fourLanes(); seedRow('claude', 'fable');
+    expect(targetNA('claude', '1')).toBe('claude-a rc=6');
+  });
+
+  it('the affinity tick on that shape writes no auto-home line and dispatches nothing', () => {
+    fourLanes(); seedRow('claude', 'fable'); idleStatus(); plantNotify();
+    h.sh(`${QUIET} ${NO_ANTHROPIC} _auto_swap_check ${ID}`);
+    expect(swapLogOrEmpty()).not.toMatch(/auto-home|dispatch /);
   });
 });

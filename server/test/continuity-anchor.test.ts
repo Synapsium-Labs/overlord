@@ -2,7 +2,8 @@
 // card facts and the canaries in, one text out. Fixtures use neutral names (`prog-a`, `lane-a-project-a`).
 import { describe, expect, it } from 'vitest';
 import {
-  ANCHOR_CARD_MAX_CHARS, ANCHOR_PROMPT_MAX_CHARS, type AnchorGeneration, type CardFacts, type CardItem, type CardRun, type Fact,
+  ANCHOR_CARD_MAX_CHARS, ANCHOR_PROMPT_MAX_CHARS, type AnchorGeneration, type CardFacts, type CardItem, type CardReadyProgramme, type CardReadyStep,
+  type CardRun, type Fact,
 } from '../../shared/continuity-card.js';
 import { utf8Bytes } from '../../shared/utf8.js';
 import { DELTA_MAX_BYTES } from '../../shared/continuity-door.js';
@@ -147,6 +148,100 @@ describe('renderAnchor: the prompt form (after an automatic compaction)', () => 
     expect(ANCHOR_CEILING.start).toBe(1500);
   });
 });
+
+// ── R1-1: `ready N`, a coordinator-only part (spec §11.2 Table 17), never inside `counts()` ────────────────────────────────
+const stepOf = (key: string): CardReadyStep => ({ ticketKey: key, title: null, epicKey: 'e1', phaseKey: 'p1', phaseNumber: 1, stepWord: null });
+const readyProg = (programme: string, n: number): CardReadyProgramme =>
+  ({ programme, list: { kind: 'read', steps: Array.from({ length: n }, (_, i) => stepOf(`${programme}-t${i}`)), hasCurrentPhase: true, unsequenced: 0 } });
+
+describe('renderAnchor: `ready N` (R1-1)', () => {
+  const withReady = (...p: CardReadyProgramme[]): CardFacts => facts({ readyList: read(p) });
+
+  it('the start form carries it on its own line right after the counts line; the prompt form between the canaries and the instruction', () => {
+    const f = withReady(readyProg('prog-a', 2), readyProg('prog-b', 1));
+    expect(lines(renderAnchor(f, input(), 'start'))).toEqual([
+      `${ANCHOR_PREFIX} role: coordinator`,
+      START_CANARY,
+      'counts: 0 runs · 0 open items and asks · 0 outstanding mail · 0 notes',
+      'ready 3',
+      ANCHOR_INSTRUCTION,
+    ]);
+    expect(lines(renderAnchor(f, input(), 'prompt'))).toEqual([
+      `${ANCHOR_PREFIX} term 2 · generation 5 · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}`,
+      'ready 3',
+      ANCHOR_INSTRUCTION,
+    ]);
+  });
+
+  it('N is the total length of the read ready lists; a held programme counts 0 steps but is named by count, never plain `ready 0`; no programme is ready 0', () => {
+    const held: CardReadyProgramme = { programme: 'prog-c', list: { kind: 'held', hold: 'paused' } };
+    const held2: CardReadyProgramme = { programme: 'prog-d', list: { kind: 'held', hold: 'paused' } };
+    // Mixed: read steps, and one held programme beside them.
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 4), held), input(), 'prompt'))[1]).toBe('ready 4 · 1 held');
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 1), readyProg('prog-b', 1), held), input(), 'start'))[3]).toBe('ready 2 · 1 held');
+    // All held: `ready 0 · 1 held` is not `ready 0`.
+    expect(lines(renderAnchor(withReady(held), input(), 'prompt'))[1]).toBe('ready 0 · 1 held');
+    expect(lines(renderAnchor(withReady(held, held2), input(), 'start'))[3]).toBe('ready 0 · 2 held');
+    // Nothing held: the plain form, and nothing bound is `ready 0`.
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 4)), input(), 'prompt'))[1]).toBe('ready 4');
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 0)), input(), 'prompt'))[1]).toBe('ready 0');
+    expect(lines(renderAnchor(withReady(), input(), 'prompt'))[1]).toBe('ready 0');
+    // An unmeasured programme beside a held one stays `ready unmeasured`.
+    const un: CardReadyProgramme = { programme: 'prog-e', list: { kind: 'unmeasured', why: 'pause-unread' } };
+    expect(lines(renderAnchor(withReady(held, un), input(), 'prompt'))[1]).toBe('ready unmeasured');
+  });
+
+  it('any unmeasured programme, or an unmeasured fact, reads `ready unmeasured`, never 0 and never the partial count', () => {
+    const un: CardReadyProgramme = { programme: 'prog-c', list: { kind: 'unmeasured', why: 'pause-unread' } };
+    for (const f of [withReady(readyProg('prog-a', 4), un), withReady(un), facts({ readyList: unmeasured('the ready list') })]) {
+      expect(lines(renderAnchor(f, input(), 'prompt'))[1]).toBe('ready unmeasured');
+      expect(lines(renderAnchor(f, input(), 'start'))[3]).toBe('ready unmeasured');
+      expect(renderAnchor(f, input(), 'start')).not.toContain('ready 0');
+    }
+  });
+
+  it('with no readyList field there is no `ready` line in either form (a non-coordinator anchor, an older wiring)', () => {
+    for (const form of ['start', 'prompt'] as const) expect(renderAnchor(facts(), input(), form)).not.toContain('ready');
+    expect(lines(renderAnchor(facts(), input(), 'start'))).toHaveLength(4);
+    expect(lines(renderAnchor(facts(), input(), 'prompt'))).toHaveLength(2);
+  });
+
+  it('the Overlord\'s delta form is byte for byte unchanged: `ready N` is never inside counts()', () => {
+    const base = facts({ runs: read([run(1, 'prog-a')]) });
+    const want = `${DELTA_PREFIX} term 2 · generation 5 · card ${HASH.slice(0, ANCHOR_HASH_CHARS)} · 1 runs · 0 open items and asks · 0 outstanding mail · 0 notes`;
+    expect(renderAnchor(base, input(), 'delta')).toBe(want);
+    expect(renderAnchor({ ...base, readyList: read([readyProg('prog-a', 7)]) }, input(), 'delta')).toBe(want);
+    expect(renderAnchor({ ...base, readyList: unmeasured('x') }, input(), 'delta')).toBe(want);
+  });
+
+  it('both forms stay inside their ceilings with the canaries whole, at the worst case', () => {
+    const big = Number.MAX_SAFE_INTEGER;
+    // The ready line is not bounded by construction: `ready N · K held` grows with the programmes bound to one session. This case
+    // pins `ready unmeasured` beside the largest canaries exactly; a thousand held programmes, a wider line, are measured below.
+    const f = facts({ role: 'undecided', roleWhy: 'r'.repeat(400), runs: read([run(1, wideSlug())]), readyList: unmeasured('x') });
+    const gen: AnchorGeneration = { kind: 'live', term: big, n: big, starting: true };
+    const start = renderAnchor(f, input(gen), 'start');
+    expect(utf8Bytes(start)).toBeLessThanOrEqual(ANCHOR_CARD_MAX_CHARS);
+    expect(lines(start).slice(-4)).toEqual([
+      `term ${big} · generation ${big + 1} starting ${ANCHOR_START_NOT_REPORTED}`,
+      'counts: 1 runs · 0 open items and asks · 0 outstanding mail · 0 notes', 'ready unmeasured', ANCHOR_INSTRUCTION,
+    ]);
+    const prompt = renderAnchor(f, input(gen), 'prompt');
+    expect(utf8Bytes(prompt)).toBeLessThanOrEqual(ANCHOR_PROMPT_MAX_CHARS);
+    expect(lines(prompt)).toEqual([`${ANCHOR_PREFIX} term ${big} · generation ${big + 1} starting · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}`, 'ready unmeasured', ANCHOR_INSTRUCTION]);
+    const widest = { kind: 'read' as const, value: [{ programme: 'p', list: { kind: 'read' as const, steps: new Array<CardReadyStep>(3).fill(stepOf('t')), hasCurrentPhase: true, unsequenced: 0 } }] };
+    expect(lines(renderAnchor(facts({ readyList: widest }), input(gen), 'prompt'))[1]).toBe('ready 3');
+    // The held count widens the line only by the programmes bound to one session: a thousand held ones stay far inside the ceilings.
+    const held = Array.from({ length: 1000 }, (_, i): CardReadyProgramme => ({ programme: `h${i}`, list: { kind: 'held', hold: 'paused' } }));
+    const manyHeld = renderAnchor(facts({ readyList: read(held) }), input(gen), 'prompt');
+    expect(lines(manyHeld)[1]).toBe('ready 0 · 1000 held');
+    expect(utf8Bytes(manyHeld)).toBeLessThanOrEqual(ANCHOR_PROMPT_MAX_CHARS);
+    expect(utf8Bytes(renderAnchor(facts({ role: 'undecided', roleWhy: 'r'.repeat(400), runs: read([run(1, wideSlug())]), readyList: read(held) }), input(gen), 'start'))).toBeLessThanOrEqual(ANCHOR_CARD_MAX_CHARS);
+    // The prompt form at the largest canaries with an unread list: exactly these three lines (the held case above is wider).
+    expect(utf8Bytes(prompt)).toBe(utf8Bytes(`${ANCHOR_PREFIX} term ${big} · generation ${big + 1} starting · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}\nready unmeasured\n${ANCHOR_INSTRUCTION}`));
+  });
+});
+const wideSlug = (): string => 'prog-wide-' + 'w'.repeat(1700);
 
 describe('anchorGeneration: the generation canary\'s facts (C40)', () => {
   const gen = { term: 2, n: 5, startId: 40, startReportedAt: 1_000 };

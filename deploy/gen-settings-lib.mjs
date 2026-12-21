@@ -31,6 +31,8 @@ export const SETTINGS_LIB_FUNCTIONS = Object.freeze([
   // Effortless install wave 2: ccd-cap-scopes reads the pane scope's three limits through this library and applies one only
   // when the slice's own size check takes it, so a typo never becomes a ceiling of a few bytes on every pane.
   '_slice_limit_ok',
+  // ccd-cap-scopes reads the pane scope's task cap too, and applies it only when its check takes it.
+  '_pane_tasks_ok',
 ]);
 
 const HEADER = [

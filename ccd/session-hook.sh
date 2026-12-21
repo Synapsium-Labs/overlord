@@ -159,7 +159,7 @@ _hook_net_bound() {   # <max ms> -> NET_LEFT_MS, and NET_B (seconds, for `_hook_
 # Claude Code reads a hook's stdout as a PER-EVENT CONTRACT — on SessionStart it
 # is context to inject, on PreToolUse it is a permission decision OR context
 # (`additionalContext`) for the call that proceeds — and those two events are
-# the only ones this file prints on, save the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
+# the only ones this file prints on, save the closing-question nudge's one Stop block (D-9721, `_hook_ask_nudge`, a fleet coordinator's or child's main-thread Stop), the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
 # rule was "the card, and nothing else, ever"; now there are three builders,
 # each naming its own `hookEventName`, which is what stops a card being
 # delivered as a decision or the other way round. A card that leaked onto
@@ -3541,6 +3541,33 @@ _hook_turn_end_read() {   # -> TET_BODY, TET_KEY, tet_tools, tet_plumb, tet_cut,
   k=${out#*\"word\":\"} tet_word=${k%%\"*}
   return 0
 }
+# THE CLOSING-QUESTION NUDGE (D-9721). At a MAIN-thread `Stop` of a fleet coordinator, worker or reviewer (the registry's
+# `profile` word), with no door (the Overlord has its own reply arm) and a row that stands, and not already continuing from a
+# Stop block (`stop_hook_active`): a turn whose closing paragraph ends with a question, and that neither raised an item nor
+# sent mail (`turn_close_ask`, ccd/lib/transcript.jq), left that question in a pane nobody reads (measured on one fleet: 53
+# such turns, 85 idle hours). The arm then prints ONE Stop block, and Claude Code continues the turn with its reason: raise it
+# as a Waiting-on-you item, or mail it to a peer (a coordinator), or mail it to the coordinator (a child). The read is the
+# turn-end arm's: `tail -c REPLY_READ_MAX_BYTES`, each step bounded by REPORT_TIMEOUT_S. `$REG/ask-nudge-off` turns the arm off
+# (no writer in the tree). Fail-open: a read that fails or passes its deadline, or any word but `ask`, prints nothing.
+_hook_ask_nudge() {   # 0 on every path; prints at most one Stop block
+  local p="" a="" tp="" w="" r=""
+  [[ "$event" == Stop && -z "$paid" && -z "${CCRC_DOOR_NONCE_SHA256-}" && "$id" =~ ^[A-Za-z0-9_-]+$ && -f "$REG/$id.generation" ]] || return 0
+  [[ -e "$REG/ask-nudge-off" || -L "$REG/ask-nudge-off" ]] && return 0
+  [[ -f "$REG/$id.profile" && ! -L "$REG/$id.profile" ]] && { IFS= read -r p < "$REG/$id.profile"; } 2>/dev/null
+  case "$p" in coordinator|worker|reviewer) ;; *) return 0 ;; esac
+  { IFS= read -r a; IFS= read -r tp; } < <(jq -r '(.stop_hook_active == true | tostring), (.transcript_path | strings)' <<<"$payload" 2>/dev/null)
+  [[ "$a" == false && "$tp" == /* && -f "$tp" ]] || return 0
+  w=$(_hook_timeout "$REPORT_TIMEOUT_S" tail -c "$REPLY_READ_MAX_BYTES" -- "$tp" 2>/dev/null \
+    | _hook_timeout "$REPORT_TIMEOUT_S" jq -Rsr -L "$ROSTER_CARD_LIB" 'include "transcript"; turn_close_ask(.)' 2>/dev/null) || return 0
+  [[ "$w" == ask ]] || return 0
+  if [[ "$p" == coordinator ]]; then
+    r="ccrc: this turn ends with a question, and nobody reads this pane. If it is for the operator, raise it now as a Waiting-on-you item (ccrc-api items raise <programme>, with its options and your recommendation); if it is for a peer, mail it. Then end the turn."
+  else
+    r="ccrc: this turn ends with a question, and nobody reads this pane. Mail it to your coordinator now (ccrc-api mail send), then end the turn."
+  fi
+  jq -cn --arg r "$r" '{decision: "block", reason: $r}' 2>/dev/null
+  return 0
+}
 _hook_turn_end_report() {   # 0 on every path
   local kf="$REG/$id.turnendkey"
   [[ -n "$TET_BODY$TET_KEY" ]] || return 0   # a read that failed or passed its deadline keeps its skip key and sends nothing (no skip key read: the old key stands, and the next turn-end covers the span)
@@ -4417,7 +4444,8 @@ _hook_loads_pend() {   # <reportId> -> 0 always
 # so every resend is the same bytes with the same `reportId`. Instruction files are hashed where they stand (a regular
 # file of at most LOADS_FILE_MAX bytes, else the kind reads unmeasured) and hook commands by their text, never sent. At a
 # resume, instructions and hooks are carried from the newest reported `startup` of the same transcript only when its
-# digest and build equal this session's (`loadlast`, written on its 202), named `carriedFrom`, and only from that
+# digest and build equal this session's (`loadlast`, written on its 202; the build is the one the transcript's own rows name,
+# `start_loads`'s `build`, which decides the carry against `loadlast`'s, D-9807), named `carriedFrom`, and only from that
 # start's own window, its begin offset to its first request (`loadlast` keeps both), so a compaction or `/clear` between
 # adds nothing (review 2135 F4). A Stop with no `CCRC_LAUNCH_PROFILE` (a respawn the route no longer surfaces) removes a
 # stale file and sends nothing (F1). Sent through `_hook_start_send`: a 202 removes the file, a 404 (an older server, or
@@ -4427,23 +4455,24 @@ _hook_loads_pend() {   # <reportId> -> 0 always
 LOADS_TRIES=5 LOADS_MAX_BYTES=16777216 LOADS_FILE_MAX=1048576 LOADS_BUDGET_MS=3000
 _hook_left() { local l=$(( $1 - $(_hook_epoch_ms) )); (( l > 100 )) || l=100; printf '%d.%d' "$(( l / 1000 ))" "$(( l % 1000 / 100 ))"; }   # deadline ms -> seconds left for `_hook_timeout`, at least 0.1
 _hook_start_loads() {   # 0 on every path
-  local f="$REG/$id.loadpending" lp="${CCRC_LAUNCH_PROFILE:-}" dl t rid off sc tp we="" body="" out="" c="" lr="" ld="" lb="" lo="" le="" lt="" ver wd="" e h hs=() r=6
+  local f="$REG/$id.loadpending" lp="${CCRC_LAUNCH_PROFILE:-}" dl t rid off sc tp we="" body="" out="" c="" lr="" ld="" lb="" lo="" le="" lt="" ver="" wd="" e h hs=() r=6
   [[ "$event" == Stop && -z "$paid" && -f "$f" && ! -L "$f" ]] || return 0
   [[ -n "$lp" ]] || { rm -f -- "$f"; return 0; }; dl=$(( $(_hook_epoch_ms) + LOADS_BUDGET_MS ))
   { IFS=$'\t' read -r t rid off sc tp; IFS=$'\t' read -r we body; } 2>/dev/null < "$f"
   [[ "$t" =~ ^[0-9]+$ && "$off" =~ ^[0-9]+$ && "$tp" == /* ]] || { rm -f -- "$f"; return 0; }
-  ver="${CLAUDE_CODE_EXECPATH:-}"; ver="${ver##*/}"; [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""
   if [[ -z "$body" ]]; then
-    [[ "$sc" == resume && -f "$REG/$id.loadlast" ]] && IFS=$'\t' read -r lr ld lb lo le lt 2>/dev/null < "$REG/$id.loadlast" && [[ "$lt" == "$tp" && "$ld" == "${lp#*:}" && -n "$ver" && "$lb" == "$ver" && "$lo" =~ ^[0-9]+$ && "$le" =~ ^[0-9]+$ ]] && (( lo <= le && le <= off )) && c=1
-    [[ -f "$tp" ]] && (( $(wc -c 2>/dev/null < "$tp" || echo "$LOADS_MAX_BYTES"1) <= LOADS_MAX_BYTES )) && out=$(_hook_timeout "$(_hook_left "$dl")" jq -L "$ROSTER_CARD_LIB" -nc --rawfile h <(head -c "$off" "$tp") --rawfile w <(tail -c "+$(( off + 1 ))" "$tp") --rawfile c <([[ -z "$c" ]] || { tail -c "+$(( lo + 1 ))" "$tp" | head -c "$(( le - lo ))"; }) --arg s "$sc" --argjson last "$(( t + 1 >= LOADS_TRIES ))" 'include "transcript"; start_loads($h; $w; $c; $s; $last == 1)' 2>/dev/null)
+    [[ "$sc" == resume && -f "$REG/$id.loadlast" ]] && IFS=$'\t' read -r lr ld lb lo le lt 2>/dev/null < "$REG/$id.loadlast" && [[ "$lt" == "$tp" && "$ld" == "${lp#*:}" && "$lb" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ && "$lo" =~ ^[0-9]+$ && "$le" =~ ^[0-9]+$ ]] && (( lo <= le && le <= off )) && c=1
+    [[ -f "$tp" ]] && (( $(wc -c 2>/dev/null < "$tp" || echo "$LOADS_MAX_BYTES"1) <= LOADS_MAX_BYTES )) && out=$(_hook_timeout "$(_hook_left "$dl")" jq -L "$ROSTER_CARD_LIB" -nc --rawfile h <(head -c "$off" "$tp") --rawfile w <(tail -c "+$(( off + 1 ))" "$tp") --rawfile c <([[ -z "$c" ]] || { tail -c "+$(( lo + 1 ))" "$tp" | head -c "$(( le - lo ))"; }) --arg s "$sc" --arg cb "$lb" --argjson last "$(( t + 1 >= LOADS_TRIES ))" 'include "transcript"; start_loads($h; $w; $c; $s; $last == 1; $cb)' 2>/dev/null)
     if [[ "$out" =~ ^\{\"state\":\"ready\",\"end\":([0-9]+), ]]; then
       we=$(( off + BASH_REMATCH[1] ))
+      ver=$(jq -r '.build | strings' <<<"$out" 2>/dev/null); [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""
       while IFS= read -r -d '' e; do if [[ "$e" == F* ]]; then [[ -f "${e#F}" ]] && (( $(wc -c 2>/dev/null < "${e#F}" || echo 0) <= LOADS_FILE_MAX )) && h=$(_hook_timeout "$(_hook_left "$dl")" cat -- "${e#F}" | _apr_sha256) || h=x; hs+=("$h"); else hs+=("$(printf '%s' "${e:1}" | _apr_sha256 || echo x)"); fi; done < <(jq -L "$ROSTER_CARD_LIB" -j 'include "transcript"; loads_hash_items' <<<"$out" 2>/dev/null)
       [[ -f "$REG/$id.workdir" ]] && IFS= read -r wd < "$REG/$id.workdir"
       body=$(jq -L "$ROSTER_CARD_LIB" -c --argjson o "$out" --arg id "$id" --arg rid "$rid" --arg lp "$lp" --arg rc "${CCRC_LAUNCH_RC:-}" --arg ver "$ver" --arg wd "$wd" --arg cf "${c:+$lr}" --argjson at "$(_hook_epoch_ms)" 'include "transcript"; loads_body($o; $ARGS.positional; $id; $rid; $lp; $rc; $ver; $wd; $cf; $at)' --args ${hs[@]+"${hs[@]}"} <<<"$payload" 2>/dev/null) || body=""
     fi
   fi
   [[ -n "$body" && "$we" =~ ^[0-9]+$ ]] && { _hook_start_send "$body" "$dl" loads; r=$?; }
+  [[ -z "$ver" && -n "$body" ]] && { ver=$(jq -r '.claudeVersion | strings' <<<"$body" 2>/dev/null); [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""; }   # a spooled body's build, for loadlast
   if (( r == 0 )); then rm -f -- "$f"; [[ "$sc" == startup ]] && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rid" "${lp#*:}" "$ver" "$off" "$we" "$tp" > "$REG/$id.loadlast"
   elif (( r == 3 || t + 1 >= LOADS_TRIES )); then rm -f -- "$f"
   else printf '%s\t%s\t%s\t%s\t%s\n%s\n' "$(( t + 1 ))" "$rid" "$off" "$sc" "$tp" "${body:+$we$'\t'$body}" > "$f"; fi
@@ -5553,6 +5582,9 @@ CCD_DOOR_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \
 # drift. Asked of a child only, by THE CHILD'S WORKSPACE DENY below.
 CCD_WSADD_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+ws-add([[:space:];&|()<>]|$)'
 CCD_KITRUN_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+kit-run([[:space:];&|()<>]|$)'   # Kit W3 PR B: the hand run, a child's never
+# CCD_KITPULL_RE (Kit wave 25): the same head grammar for `ccrc testbox-admin kit-pull` under either name, flags between
+# the words, and the direct script `ccrc-testbox-admin kit-pull` in any path; the twin of approvalguard.ts's `kitPullRow`.
+CCD_KITPULL_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?((ccrc|overlord)[ \t]+(-[^[:space:];&|()]+[ \t]+)*testbox-admin|ccrc-testbox-admin)[ \t]+(-[^[:space:];&|()]+[ \t]+)*kit-pull([[:space:];&|()<>]|$)'
 # GH_READY_RE (D-8998): the same head grammar and gh flags with `ready` for `merge`, DERIVED from GH_MERGE_RE's own text:
 # GH_READY_CUT (a blank class, then `merge(`, spelled with a real tab as GH_MERGE_RE spells it) occurs once in it, at its
 # verb tail, so cutting the shortest suffix there leaves the head, `gh` and `pr` with their flags. Asked of a worker only,
@@ -5649,7 +5681,8 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash && ( "$payload" == *ready* |
 fi
 if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
       && ( "$payload" == *merge* || "$payload" == *Merge* || "$payload" == *enqueuePullRequest* \
-           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" ) \
+           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" \
+           || "$payload" == *kit-pull* ) \
       && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then
   mout=$(jq -r --arg q "'" --argjson cap "$MERGE_PARSE_CAP" --arg allow "$ALLOW_ADMIN_RE" "$MERGE_STRIP_JQ" <<<"$payload" 2>/dev/null) || mout=""
   mcmd="" mover="" mkinds="" mflags="" mmerge="" mbypass="" mapi="" madmin=""
@@ -5741,6 +5774,15 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
   if [[ -n "$wchild" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITRUN_RE ]]; then
     _hook_names
     pre_json=$(_hook_deny_json "ccrc: this workspace carries the child marker — a dispatched child — and \`$HN_CCD kit-run\` is the person's own hand run with the plain kit (\`$HN_CCRC run\`), never a session's. Ask your coordinator if your task needs another session.") && deny_arm=kit-run deny_rule= || pre_json=""
+  fi
+  # THE KIT PULL DENY (Kit wave 25): `ccrc testbox-admin kit-pull` writes the package store under `~/.ccrc/kit/`, whose hooks
+  # run code, so no session runs it. Asked of EVERY session, top-level and child: a top-level session runs with permissions
+  # bypassed, so no classifier sees it and this hook is the layer that does (the deny file's rows are a child's only).
+  # AN ACCIDENT GUARD, as the account arm is, not a wall: `bash -c` with an assembled string, a script file, another
+  # interpreter and the residuals of CCD_KITRUN_RE's note above run past it. Other `testbox-admin` subs stay open.
+  if [[ -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITPULL_RE ]]; then
+    _hook_names
+    pre_json=$(_hook_deny_json "ccrc: \`$HN_CCRC testbox-admin kit-pull\` is the operator's, never a session's: a pull writes the package store under \`~/.ccrc/kit/\`, whose hooks run code. Ask the operator to run it from their own shell.") && deny_arm=kit-pull deny_rule= || pre_json=""
   fi
   # THE WORKER READY DENY (D-8998), asked last and only when nothing above set a deny.
   if [[ -n "$wready" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then
@@ -5957,13 +5999,17 @@ fi
 # `.claude…`, so every child call naming `install` or `update` already forked one jq. A deny already set is
 # never replaced. FAIL-OPEN as every gate here: a jq that cannot run (no Oniguruma, say) denies nothing, and
 # `ccrc doctor`'s `jq_regex` check names that box.
-# THE SETUP AND SIZING ROWS (guards-fix-1) of `fmatch`, `SETUPV`, `SETUPRUN`, `SIZEV` and `SIZERUN` (and `xmatch`'s `$VAR` twins), read
+# THE SETUP, SIZING AND SETTINGS ROWS (guards-fix-1; the settings row, settings S5) of `fmatch`, `SETUPV`, `SETUPRUN`, `SIZEV`, `SIZERUN` and `SETV` (and `xmatch`'s `$VAR` twins), read
 # by `atcmd`, read the COMMAND POSITION: the text as bash would run it (`norm`), cut at a newline, `;`, `&`, `|`, `(` and a
 # backtick, and a piece must BEGIN with the program, after assignments and wrappers (`RWRAP`: up to four of `sudo`, `env`,
 # `timeout`, `bash` and kin, each with flags, assignments or a duration, no operand). So prose naming a verb (a commit
 # message, a grep pattern, a PR or heredoc body) is no run, while a quoted verb word or program, and the verb inside `$(…)`,
 # still are. Sizing is a `verb` row (a child's deny mode refuses it, the account mode does not, as for the update verbs)
 # and also refuses an expansion where the verb word would stand (`sizing $X`); setup is an `account` row (every session).
+# The settings row, `ccrc settings set or apply` (`SETV`, `SETANY`, the operator's writes of the box's ccrc.env), is a `verb` row
+# as sizing's, with the same expansion arm (`settings $X`, `settings --from $R`: a safe-direction over-refusal of a read with
+# a variable operand); bare `settings` and its flags (`--json`, `--from timer`, and `--write`, which records
+# ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet).
 # The cut is at a newline, `;`, `|`, `(`, `)`, a backtick, an `&` outside a redirection and a `find` action word (` -exec `,
 # ` -execdir `, ` -ok `, ` -okdir `); the lead takes up to four redirection words (`RREDIR`: `>/tmp/log`, `> out`, `2>&1`),
 # `elif` and `until` as keywords, and `eval`, `coproc` and `doas` are wrappers (`RWRAP`; the setup script's row, `SETUPRUN`,
@@ -5973,7 +6019,7 @@ fi
 # `fedpipe`: `echo '…' | bash 2>/dev/null`, `| bash > /dev/null`), or a piece cut without `(` and `)` holds a shell word, `source`
 # or `.`, its flags, and then, as the next word, a `<<<`, a `<(` or a `< <(` (`SHIN`, `feedsin`: `bash <<< '…'`, `bash<<<'…'`,
 # `bash < <(printf '…')`, `source <(echo '…')`), the whole normed text is also tested with the row's match-anywhere regex
-# (`SETUPANY`, `SIZEANY`, `SIZERUNANY`, `SETUPRUNANY`, whose edge `WBA` also takes a `<`, so the program right after a glued
+# (`SETUPANY`, `SIZEANY`, `SIZERUNANY`, `SETUPRUNANY`, `SETANY`, whose edge `WBA` also takes a `<`, so the program right after a glued
 # here-string reads): prose never pipes into a shell. A pipe feeds only a shell that has text before the pipe on its line
 # (`fedpipe`: the segment before it ends with a non-blank on its last line), so a Markdown fence tagged bash, a table row
 # `| bash | yes |` (first cell), a backtick or a newline before the shell word feed nothing; and a plain `< file`, `bash < 5.1` and
@@ -6041,17 +6087,20 @@ fi
 # before the program, a redirection glued to the program name (`<prog>>/dev/null setup`), a sourced sizing script that takes its
 # verb from positional parameters (`set -- apply; source <script>`), a wrapper duration that is not read as a number (`timeout inf …`,
 # `timeout 1e3 …`, `timeout $T …`; `5`, `1.5`, `5s`, `1m` and `1d` are read and refused), a glob in the program name (`ccr? setup`,
-# `/usr/bin/ccr[c] setup`) and, since a final review, bash 5.3's `source -p PATH -- <the sizing script> apply` (a `-p` option
+# `/usr/bin/ccr[c] setup`) and, since guards-fix-2's whole-branch review, bash 5.3's `source -p PATH -- <the sizing script> apply` (a `-p` option
 # with an operand before `--`), which the rows do not read. THE WRAPPER TRADE (guards-fix-1), named beside `ssh -t` and `runuser`: a wrapper
 # followed by a redirection word (`sudo >/dev/null <prog> setup`, `nice >/dev/null …`, `timeout 5 >/dev/null …`) was refused on every
-# session by the merge base's match-anywhere setup row and is now allowed (for the sizing verb only the classifier's match-anywhere
-# row refused it there). For the setup verb the other listed classes split: a redirection before an
-# assignment, a here-string, `>|`, `{fd}>`, `timeout inf|1e3|$T` and five groups were refused on every session by that row and
-# are open now, while the glued redirection, the sourced script with positional parameters and the program-name globs were open
-# there too; for the sizing verb the merge base's hook had no row at all, and its classifier's match-anywhere row refused the same forms it
-# refused for setup (so the sizing trade is classifier-only). THE LEAD'S OWN BOUNDS (review 5574, F1): the lead
+# session by the match-anywhere setup row of the merge base, `4a35fe6f48`, and is now allowed (for the sizing verb only the
+# classifier's match-anywhere row refused it there). For the setup verb the other listed classes split: a redirection before an
+# assignment, a here-string, `>|`, `{fd}>`, `timeout inf|1e3|$T` and five nested `{` groups were refused on every session by that
+# row and are open now (five nested `(` groups are refused at both commits: a `(` cuts the piece), while the glued redirection and
+# the program-name globs were open there too. For the sizing verb the merge base's hook had no row at all, and its classifier's
+# match-anywhere row refused the same forms it refused for setup and also bash 5.3's `source -p PATH -- <the sizing script> apply`
+# and its dot twin, which are open now; the sourced sizing script with its verb in positional parameters was open there too (so
+# the sizing trade is classifier-only; measured in bundles-3, 2026-12-10). THE LEAD'S OWN BOUNDS (review 5574, F1): the lead
 # takes at most two keywords and four groups, `time` without a flag and `coproc` only before a simple command; three keywords,
-# `time -p` before a group or `!`, `coproc [NAME]` before a group and five nested groups stay open. Closed in the same review, so no
+# `time -p` before a group or `!`, `coproc [NAME]` before a group and five nested `{` groups stay open (five nested `(` groups
+# are refused). Closed in the same review, so no
 # longer residuals: `source` and `.` of the sizing script (review 5574, and since guards-fix-2 also with `--`; a prefix of `SIZERUN`'s row only, not of the shared `RWRAP`, so sourcing
 # the setup script and prose such as `(both copies). <prog> <verb>` stay allowed), a brace group after a keyword, `time { … }` and
 # `function NAME { … }`. Instances: (I1b) a quoted assignment value that holds whitespace before the program
@@ -6066,8 +6115,40 @@ fi
 # safe direction that refuses prose; (M5) deny and account modes run `fmatch` over the text and over `norm` of it, so a text
 # with a doubled backslash before the program (`x;\\<prog> setup`) is normalised twice and refused where bash would run
 # `\<prog>`, also the safe direction. The classifier's `FORBIDDEN_PATTERNS` hold the same rows, in `class` mode too.
-# `fmatch` computes `lnorm` once, behind a quote-tolerant scan (`qi`) for `setup` or `sizing` (the four literals all hold one),
-# so a text that names neither costs one linear scan. `lnorm` is `norm` in four linear passes (backslash-newline out, a `$`
+# THE SETTINGS ROW (settings S5) CARRIES THESE RESIDUALS, MEASURED ON IT (the classifier and this hook's deny mode, run on concrete
+# commands), not copied from sizing's. Each class is allowed in BOTH copies unless said. (a) `ssh host 'ccrc settings set K V'`,
+# `ssh -t`, `runuser -u x`, `chroot`, `nsenter`, `setpriv`, `unbuffer`, `taskset`, `busybox sh -c "…"`, `parallel ::: "…"`, `builtin`,
+# `flock`, `strace`, `script -c`, `su -c`, `sudo -u x`, `env -u X`, `chrt`, `bwrap`, `unshare` and `at now <<< '…'` run the verb
+# and are allowed (over `ssh` the verb's own in-session refusal finds neither `CLAUDECODE` nor the `cc-*` pane, which a remote
+# side does not carry; `runuser -u x` without `--login` resets only HOME, SHELL, USER and LOGNAME, so `CLAUDECODE` still reaches
+# the verb, which refuses there by itself, review 6418 F7); `systemd-run --user …` under either name (the session-unit row's
+# tail, in the classifier and this hook's class mode, names `overlord` since review 6428 F6) and
+# `tmux send-keys "…" Enter` are refused by the classifier's session-unit and tmux rows, which this arm does not read, so here they are
+# allowed. (b) Nine assignments (eight are refused), 33 flags before or after `settings` (32 are read), five wrappers (four are
+# refused), a fed shell given an operand (`| bash /dev/stdin`), an ANSI-C escape in the program's or verb's word
+# (`ccrc $'\x73ettings' set K V`), `trap` and `alias`. (c) A redirection between a wrapper and the program (`sudo >/dev/null ccrc
+# settings set K V`) or before an assignment, a here-string, `>|` or `{fd}>` before the program, a here-string inside the flag run
+# (`ccrc settings <<< x set K V`, `ccrc <<<x settings set K V`; sizing's too), a redirection glued to the program
+# name (`ccrc>/dev/null settings set K V`), `timeout inf`, `timeout 1e3` and `timeout $T` (`5`, `1.5`, `5s`, `1m` and `1d` are
+# refused), a glob in the program name (`ccr? settings set K V`), a backtick expansion in the verb's slot (`ccrc settings `echo set`
+# K V`; `$(echo set)` is refused, through the `$` arm), an assembled string, a script file or another interpreter (`perl -e
+# 'exec "ccrc settings set K V"'`; `python3 -c 'os.system("ccrc settings set K V")'` is refused only because the cut at `(` and `)`
+# leaves the words as one piece), `NAME='a b' ccrc settings set K V`, five nested `{` groups, brace expansion that bash turns into
+# the verb (`{ccrc,} settings set K V`, `ccrc settings {set,} K V`), a verb word that `xargs` supplies (`echo set K V | xargs ccrc
+# settings`; `xargs ccrc settings set` is refused; review 6428 F6), and `printf 'ccrc settings apply\n' |
+# bash` (the verb is the last word, so `norm` leaves `applyn`; with operands after it, `printf 'ccrc settings set K V\n' | bash` is
+# refused). In the other direction (M1) a quoted mention whose own line or piece begins with `ccrc settings set` is read as a
+# command, the safe direction. Differences between the copies: `xmatch`'s `$VAR` twin (`X=ccrc; $X settings set K V`, `bash -c
+# "c=ccrc; \$c settings set K V"`) is this hook's and the classifier allows both; the doubled backslash (M5) before the program is
+# refused here only. The sizing-script-only items (sourcing `ccrc-sizing`, `set -- apply; source <script>`, bash 5.3's `source -p`)
+# have no settings counterpart: the verb lives in `ccd/ccrc` itself, so there is no settings script and no row for one (`bash
+# ccd/ccrc settings set …` is this row); a verb from positional parameters (`set -- set K V; ccrc settings "$@"`) is refused by
+# the `$` arm instead. `ccrc settings --from console set K V` is allowed and no bypass: `--from`'s operand is no flag, and
+# `cmd_settings` takes `set` only as its first word, so it is a usage refusal that runs nothing; `ccrc settings --json set K V`
+# is refused all the same (a harmless over-refusal, as `sizing --json apply`), and so is `ccrc settings set.x` (`NW` lets a `.`
+# through, as sizing's `apply.x`).
+# `fmatch` computes `lnorm` once, behind a quote-tolerant scan (`qi`) for `setup`, `sizing` or `settings` (the five literals all hold one),
+# so a text that names none costs one linear scan. `lnorm` is `norm` in four linear passes (backslash-newline out, a `$`
 # before a quote out, each `\x` read as `x` left to right, every quote out; two `split`/`join` passes for the literals, then
 # for the escapes a `split` at `\\` (a left-to-right pairing of a run of backslashes, so no segment holds a backslash that is
 # not alone) with every remaining backslash removed per segment and the pairs joined back as one backslash, a lone trailing
@@ -6193,7 +6274,8 @@ fi
 # `ccrc quiz-record` and its script `ccrc-quiz-record` (bare, quoted, `$VAR`, after `env` and its `-u` prefixes, and by
 # path where it is run, so a `cat` or `git add` of the script's path passes; review 3254 F1). Those are the weekly
 # timer's acts, never a session's. `quiz live`, the Overlord coordinator's door, stays OPEN (the server's ownership check
-# guards it). Text that only names one is refused too, as the account arm's is. An accident guard, not a wall: `bash -c`
+# guards it). Text that only names one is refused too, as the account arm's is, unless the mask shows nothing on the line
+# runs it (`_hook_mask_clears`). An accident guard, not a wall: `bash -c`
 # with an assembled string, another interpreter or a script file runs past it. The prefilter of both branches reads
 # `quiz` followed by a blank, a stripped tab or newline (`t`, `n`) or a backslash, or `quiz-record`, never `quiz` alone,
 # so a session whose working directory or transcript path names `quiz` forks no jq on every call. Inside the program the
@@ -6269,12 +6351,14 @@ def RPROG: "(?:" + NS + "*/)?(?:ccrc|overlord)" + SP + "+" + RFLAGS;
 def SETUPV: RLEAD + RWRAP + RPROG + "setup" + NW;
 def SIZEV: RLEAD + RWRAP + RPROG + "sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
 def SIZERUN: RLEAD + RWRAP + "(?:(?:source|\\.)" + SP + "+(?:--" + SP + "+)?)?(?:" + NS + "*/)?ccrc-sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
+def SETV: RLEAD + RWRAP + RPROG + "settings" + SP + "+" + RFLAGS + "(?:(?:set|apply)" + NW + "|\\$)";
 def SETUPRUN: RLEAD + RWRAP + "(?:" + NS + "*/)?ccrc-setup" + BT;
 def WBA: "(?:^|" + SP + "|[;&|()`" + $q + "\"=/<])";
 def SETUPANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGS + "setup" + NW;
 def FLAGSB: "(?:-" + NS + "+" + SP + "+){0,32}";
 def SIZEANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
 def SIZERUNANY: WBA + "ccrc-sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
+def SETANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)";
 def SETUPRUNANY: WBA + "ccrc-setup" + BT;
 def SHFED: "\\A(?:" + SP + "*#[^\n]*\n){0,8}" + RLEAD0 + RWRAP + "(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)(?:" + SP + "+(?:-" + NS + "*|" + RDW + ")){0,8}" + SP + "*(?=\\z|[\n;(`)]|(?<![<>])&(?!>)|" + SP + "-(?:exec|execdir|ok|okdir)" + SP + ")";
 def SHIN: "(?:^|" + SP + ")(?:(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)|source|\\.)(?:" + SP + "+(?:-[^" + WS + "<]*|[0-9]*(?:&>>?|>{1,2}&?)(?:[^" + WS + "&<>]" + NS + "*|" + SP + "+[^" + WS + "&<>]" + NS + "*)|[0-9]*<&(?:[0-9]+|-))){0,8}(?:" + SP + "*(?:<<<|<\\(|<" + SP + "*<\\()|" + SP + "+[0-9]+(?:<<<|<" + SP + "*<\\())";
@@ -6328,7 +6412,7 @@ def cutinfo($raw): . as $t
      f: (($raw | fedpipe) or any($m | split("\u0001")[]; feedsin))};
 def atcmd($n; $c; $w; $re; $any): $n != null and ($n | test($w)) and (any($c.p[]; contains($w) and test($re)) or ($c.f and ($n | test($any))));
 def fmatch($raw):
-  (if test(qi("setup")) or test(qi("sizing")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
+  (if test(qi("setup")) or test(qi("sizing")) or test(qi("settings")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
   (("ws-rm","ws-reap", "ws-archive", "ws-restore", "ws-reclaim", "ws-expire", "ws-collect", "ws-orphan", "scratch-rescue", "ws-shed-deps", "keep-awake", "ws-lease-mark", "delegation-adopt", "docs-folder", "roll", "claude") as $v
      | select(test(CCD + $v + NW)) | "verb\tccd \($v)"),
   (select(hbt("[;&|]"; CCD + "ws-gc(?=" + SP + "|$)"; SP + "--prune" + NW)) | "verb\tccd ws-gc --prune"),
@@ -6341,10 +6425,11 @@ def fmatch($raw):
   (select(atcmd($ln; $c; "ccrc-setup"; SETUPRUN; SETUPRUNANY)) | "account\ta direct run of the setup script"),
   (select(atcmd($ln; $c; "sizing"; SIZEV; SIZEANY)) | "verb\tccrc sizing apply"),
   (select(atcmd($ln; $c; "ccrc-sizing"; SIZERUN; SIZERUNANY)) | "verb\ta direct run of the sizing script"),
+  (select(atcmd($ln; $c; "settings"; SETV; SETANY)) | "verb\tccrc settings set or apply"),
   (select(test(CCD + "account-pane" + NW)) | "account\tccd account-pane"),
   (select(test(AAUTH)) | "account\tccd-account-auth"),
   (select(test("(?:ccrc-api|overlord-api|\\$\\{?API\\}?)[" + $q + "\"]?" + SP + "+" + FLAGS + "approvals" + NW + "|/api/approvals" + NW + "|/api/questions/approval-|approval-signing|approval-verify\\.mjs")) | "surface\tthe approval surface"),
-  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|tmux")) | "other\ta session unit or the tmux scope"),
+  (select(hbt("\n"; WB + "(?:systemctl|systemd-run|kill|pkill|killall)" + NW; "claude-session@|ccrc|overlord|tmux")) | "other\ta session unit or the tmux scope"),
   (select(hbt("[\n;&|]"; WR; SENS)) | "other\tan edit to a settings file, a hook or a CLAUDE.md"),
   (select(hbt("[\n;&|]"; WR; BUILD)) | "other\ta write to a Claude Code build or its launcher"),
   (select(hbt("[\n;&|]"; WB + "(?:cat|head|tail|less|more|base64|xxd|strings|od|nl|bat)" + NW; CRED)) | "other\tprinting a secret"));
@@ -6446,6 +6531,7 @@ def xmatch:
   (ACCTV as $v | select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "account" + SP + "+" + FLAGS + $v + NW)) | "account\tccrc account \($v)"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "setup" + NW)) | "account\tccrc setup"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "sizing" + SP + "+" + FLAGS + "(?:apply" + NW + "|\\$)")) | "verb\tccrc sizing apply"),
+  (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)")) | "verb\tccrc settings set or apply"),
   (select(test(WB + "(?:ccd|ovd)" + NW) and test(EXPV + "account-pane" + NW)) | "account\tccd account-pane");
 def QZV: "record", "confirm", "status";
 def QZP: "(?:" + WB + "(?:ccrc|overlord)-api[" + $q + "\"]?" + SP + "+" + FLAGS + "|" + EXPV + ")quiz" + SP + "+" + FLAGS;
@@ -6761,6 +6847,45 @@ _hook_deny_text() {   # <file> -> APF_DENY (its text up to the first NUL; empty 
   (( ${#t} <= APF_DENY_BYTES )) && APF_DENY=$t
   return 0
 }
+# A WORD NAMED IS NOT A WORD RUN (hook-pattern-false-refusals). The program above refuses on words anywhere in a Bash
+# command, so a commit message, a grep pattern or a mail body in a heredoc that only names a verb was refused as if it
+# ran it. When it would refuse, `_hook_mask_clears` asks `ccrc test --mask-shell` (ccd/ccrc-test's THE MASK: its
+# reader of commands and heredoc bodies, which the test arm's classifier reads with too, and two word lexers of its
+# own, `_targs` for quoted arguments and `_texpands` for expansions; the prune row below keeps its own model of a
+# heredoc) for the command with those regions turned to `_`, and asks the SAME program again of that: no second matcher, only less text. The mask is
+# all or nothing: one shell, `eval`, `xargs`, prefix runner, interpreter, `sed`, `awk`, backquote or substitution it
+# cannot follow anywhere on the line, and nothing is masked. It fails closed every way: no `ccrc` on PATH, no answer
+# within the bound (five seconds; with no pane, a forked job, the `timeout` is found here, and with none nothing is
+# asked), an answer that is not the command with only characters turned to `_` (checked here, character by
+# character, so the reader can hide and never add), or any verdict from the second reading keeps the first. Two rows
+# keep their own reading and are never relaxed here, each read on the command with quotes, backslashes, `$` and
+# newlines removed, as their rows read a split spelling (review 5938 F6): a command that names the approval surface
+# (`approval` anywhere, case ignored), whose row refuses a name in prose by design, and one that names `prune` and
+# `worktree`, whose row has its own text model with pinned refusals of its own (review 1493). Only the Bash tool's
+# command is masked; every other tool's input is read as before.
+_hook_mask_clears() {   # -> 0 when the command, its inert regions masked, names nothing the program refuses
+  local cmd m p2 v bare tmo="${hooktmo:-}" b
+  command -v ccrc >/dev/null 2>&1 || return 1
+  if [[ -z "$tmo" ]]; then   # no pane (a forked job): the bound is found here, and with no `timeout` nothing is asked
+    for b in timeout gtimeout; do command -v "$b" >/dev/null 2>&1 && { tmo=$b; break; }; done
+    [[ -n "$tmo" ]] || return 1
+  fi
+  cmd=$(jq -r '(.tool_input.command // "" | strings) + "."' <<<"$payload" 2>/dev/null) || return 1
+  cmd=${cmd%.}
+  [[ -n "$cmd" ]] || return 1
+  bare=${cmd//[\'\"\\\$$'\n']/}
+  [[ "${bare,,}" != *approval* ]] || return 1
+  [[ "$bare" != *prune* || "$bare" != *worktree* ]] || return 1
+  m=$({ "$tmo" 5 ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
+  m=${m%.}
+  [[ -n "$m" ]] || return 1
+  p2=$(jq -c '(.tool_input.command | explode) as $a | ($m | explode) as $b
+    | if ($a | length) == ($b | length) and all(range(0; $a | length); $a[.] == $b[.] or $b[.] == 95)
+      then .tool_input.command = $m else empty end' --arg m "$m" <<<"$payload" 2>/dev/null) || return 1
+  [[ -n "$p2" ]] || return 1
+  v=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$p2" 2>/dev/null) || return 1
+  [[ -z "$v" ]]
+}
 if [[ -n "$apf" ]]; then
   case "${tool:-}" in
     Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob)
@@ -6770,6 +6895,7 @@ if [[ -n "$apf" ]]; then
         [[ -n "$APF_DENY" ]] && adeny=(--arg deny "$APF_DENY")
       fi
       afw=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$payload" 2>/dev/null) || afw=""
+      [[ -n "$afw" && "${tool:-}" == Bash ]] && _hook_mask_clears && afw=""
       areason=""
       case "$afw" in
         verb$'\t'*)
@@ -6782,13 +6908,13 @@ if [[ -n "$apf" ]]; then
           areason+=" Carry on with your task; a prompt you raise reaches them by itself." ;;
         account$'\t'*)
           _hook_names
-          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
+          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
         quiz$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         gateway$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         prune$'\t'*)
           areason="ccrc: this call runs \`git worktree prune\`, which deletes git's records of every gone worktree of the repository at once, and ccd's cleanup reads those records: one prune holds the cleanup of every lane on this box (the cleanup un-wedge spec, section 5)."
           areason+=" To remove one stale record, use \`git -C <main> worktree remove <path>\`; a dry run (\`-n\`) is allowed."
@@ -7676,6 +7802,7 @@ if [[ "$event" == PermissionRequest && -n "$apr" ]]; then _hook_approval_wait ||
 _hook_start_loads || true
 _hook_reply_report || true   # the reply report (Overlord W1 chat, PR B), defined beside the door's sender above
 _hook_turn_end_report || true   # the turn-end report (collaboration G), read before the done marker above; a child's only, as the reply is a non-child's
+_hook_ask_nudge || true   # the closing-question nudge (D-9721): a fleet coordinator's or child's main-thread Stop, its one Stop block
 # The two compaction arms run LAST, after the `working`/`done` stamp is on
 # disk: each calls the helper under one locally resolved deadline, and the
 # state write must never wait on either. Nothing below prints except one PreCompact payload: the refusal arm's block decision (`_hook_compact_refuse`, dark until the route says refuse; Overlord C39),

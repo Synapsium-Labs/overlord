@@ -260,7 +260,8 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       };
       // `run(id)` hydrates a run with its health (mail and review reads), which the lane never reads: each pass asks the
       // coordinator's two newest runs for their kind, state and programme only. Only the day writes `runs` (a wave's end,
-      // below, clears this), so a read is kept until then, and a seed costs about what it did before the acts.
+      // below, clears this), so a read is kept until then and adds nothing to a seed's cost. What a seed costs now, measured, is
+      // with `SEED_MS` in `generation-day.test.ts` (review 6070 F5).
       const runMemo = new Map<number, ReturnType<CoordStore['run']>>();
       // Wave 356: the Overlord's stand-in mints (below) run where the lane's own mints do, at step TWO's first read of the
       // cursor, after step ONE advanced the accumulators and before the walk; the beat arms this once a pass. Only the
@@ -576,7 +577,10 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           const goesIdle = chance(entropy, 0.02);
           const wakes = chance(entropy, 0.1);
           const compacts = chance(entropy, 0.05);
-          const waveEnds = chance(entropy, 0.003);
+          // About one wave end in fifty minutes of beats. Since coordinator unattended work C1-1 (D-9614) a coordinator compacts
+          // first and has no `two-compactions` row, so its soft renewals come from the wave boundary: at 0.003 (one in about
+          // three hours) the budget mutant found no G2 red in the 200 CI seeds; at 0.01 it is red by seed 8, measured 2026-12-15.
+          const waveEnds = chance(entropy, 0.01);
           const readers = chance(entropy, 0.3) ? 1 : 0;
           const crashes = chance(entropy, 0.0005);
           const mailArrives = chance(entropy, 0.04);

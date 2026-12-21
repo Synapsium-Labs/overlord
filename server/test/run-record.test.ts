@@ -153,3 +153,41 @@ describe('GET /api/runs (cold read)', () => {
     }
   });
 });
+
+// Programme console C5: the record carries the brief the run was sent, its worker's last report, and the stall watch's
+// escalation (the run drawer's facts), each only while it holds.
+describe('the record\'s brief, last report and stall escalation (programme console C5)', () => {
+  const mail = (runId: number, at: number, fromId: string, subject: string, body: string): void => {
+    coord.db.prepare('INSERT INTO mail (at, fromId, fromUuid, toId, runId, kind, subject, body) VALUES (?,?,?,?,?,?,?,?)')
+      .run(at, fromId, 'uuid-a', 'lane-b-project-a', runId, 'status', subject, body);
+  };
+  it('the newest wave brief and the worker\'s newest mail on the run; null for none', async () => {
+    const id = seedRun();
+    coord.db.prepare("UPDATE runs SET sessionId = 'lane-b-project-a' WHERE id = ?").run(id);
+    const empty = (await record(id)).body;
+    expect(empty.brief).toBeNull();
+    expect(empty.lastReport).toBeNull();
+    mail(id, T0 + 1, 'coordinator', 'wave-brief', 'first brief');
+    mail(id, T0 + 2, 'coordinator', 'wave-brief', 'second brief');
+    mail(id, T0 + 3, 'lane-b-project-a', 'wave-done: tests green', 'body');
+    mail(id, T0 + 4, 'coordinator', 'a note', 'not the worker');
+    const r = (await record(id)).body;
+    expect(r.brief).toEqual({ at: T0 + 2, body: 'second brief' });
+    expect(r.lastReport).toEqual({ at: T0 + 3, subject: 'wave-done: tests green' });
+  });
+
+  it('a run the stall watch escalated carries it until it moves again', async () => {
+    await app!.close();
+    const home = mkTmp('ccrc-run-record-e-');
+    coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const id = seedRun();
+    const deps = { ...testDeps(home), coord };
+    const bus = new Bus();
+    const w = new FleetWatcher(deps, bus);
+    w.stallEscalations.replace(new Map([[id, { arm: 'quiet', rung: 3, at: T0 + 100 }]]));
+    app = await buildServer(deps, bus, w);
+    expect((await record(id)).body.run.stallEscalation).toEqual({ arm: 'quiet', rung: 3, at: T0 + 100 });
+    event(id, T0 + 200, 'dispatched', 'working', 'coordinator', null);
+    expect((await record(id)).body.run).not.toHaveProperty('stallEscalation');
+  });
+});

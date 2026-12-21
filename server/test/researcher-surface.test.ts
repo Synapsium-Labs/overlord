@@ -21,10 +21,10 @@ describe('RESEARCHER_SURFACE (C89)', () => {
   it('offers the web search tool alone', () => {
     expect(RESEARCHER_SURFACE.tools).toStrictEqual(['WebSearch']);
   });
-  it('denies the shell, every file and editing tool, the web fetch, the agent, skill, tool-search and monitor tools, the workflow and cron tools and the peer tools', () => {
+  it('denies the shell, every file and editing tool, the web fetch, the agent, skill, tool-search and monitor tools, the workflow and cron tools, the peer tools and the end-conversation tool (D-9807)', () => {
     expect([...RESEARCHER_SURFACE.deny].sort()).toStrictEqual([
-      'Agent', 'Bash', 'CronCreate', 'CronDelete', 'CronList', 'Edit', 'Glob', 'Grep', 'ListAgents', 'Monitor', 'NotebookEdit',
-      'Read', 'SendMessage', 'Skill', 'ToolSearch', 'WebFetch', 'Workflow', 'Write',
+      'Agent', 'Bash', 'CronCreate', 'CronDelete', 'CronList', 'Edit', 'EndConversation', 'Glob', 'Grep', 'ListAgents', 'Monitor',
+      'NotebookEdit', 'Read', 'SendMessage', 'Skill', 'ToolSearch', 'WebFetch', 'Workflow', 'Write',
     ].sort());
     for (const t of RESEARCHER_SURFACE.tools) expect(RESEARCHER_SURFACE.deny).not.toContain(t);
   });
@@ -53,7 +53,7 @@ describe('RESEARCHER_SURFACE (C89)', () => {
     const list = sandboxPropertiesOf('researcher');
     expect(list).toStrictEqual([...SANDBOX_PROPERTIES, 'start-context']);
     expect(sandboxPropertiesOf('overlord')).toStrictEqual(SANDBOX_PROPERTIES);
-    const expected = expectedSurfaceOf('researcher');
+    const expected = expectedSurfaceOf('researcher', {});
     expect(expected).not.toBeNull();
     // Every property the list names is one the check rules on for a researcher start, in the list's order.
     expect(sandboxVerdict(expected!, null, { kind: 'unmeasured', reason: 'x' }).properties.map((p) => p.property)).toStrictEqual(list);

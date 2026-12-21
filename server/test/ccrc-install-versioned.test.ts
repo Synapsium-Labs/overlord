@@ -11,7 +11,7 @@ import { assertNoRealTool } from './containedTools.js';
 import { itLinux, itDarwin } from './platformFixtures.js';
 import { installFixtureTree, installVersionedTree, keepDigest } from './installTreeFixture.js';
 import { NO_DIST, PN_OLD_VERSION, PN_PIN_VERSION, npmRan, plantPrivateNode, writeDotNode } from './privateNodeFixture.js';
-import { here, REPO, realPath, BASH, treeRoot, ccrcIn, placed, healthyDoctorBox, freshBox, ccrcEnv, runInstall, itInstalls, SHA256_TOOL, pathWithout, read, strays, gitInit, type Result } from './ccrc-installFixture.js';
+import { here, REPO, realPath, BASH, treeRoot, ccrcIn, placed, healthyDoctorBox, freshBox, ccrcEnv, runInstall, itInstalls, installBudgetMs, SHA256_TOOL, pathWithout, read, strays, gitInit, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -139,6 +139,9 @@ describe('ccrc install: the order is stated in one place', () => {
       // `~/.cc-sessions/<x>-skill` trees and `_inst_graphify_skill` the assembled graphify one, and this step builds the
       // `ccrc` package from them. It writes into no account home.
       '_inst_kit_ccrc',
+      // Kit W24 (Task 3). Right after the `ccrc` package: the store reads the rostered lanes' plugin caches, which no earlier step
+      // writes, and creates `~/.ccrc/kit`. It writes into no account home and nothing after it reads what it stages.
+      '_inst_kit_store',
       // D-1160. Immediately before the exclude writer, because the two are the
       // sweep's two preconditions and they read best together: this one keeps
       // ccrc's OWN artifacts (`.remember/`, `.superpowers/`, `.claude/`,
@@ -183,15 +186,18 @@ describe('ccrc install: the order is stated in one place', () => {
     ]);
   });
 
-  it('ends with _inst_doctor_tail, whose exit code is cmd_doctor\'s, and nothing runs after it (W6 Task 3)', () => {
-    // THE VERB'S EXIT CODE IS DOCTOR'S, and that is only true while the tail
-    // is the LAST command in the function AND the tail hands doctor's rc back
-    // untouched: a line added after either — a summary, a tidy-up, one more
-    // echo — silently replaces the verdict with that line's own status, and
-    // every "a broken box exits 1" assertion in this file would go green
-    // against an install that reported success on a failing box. The tail
-    // runs doctor FIRST and captures its rc, because what it does next (the
-    // migration's gate) must never become the verdict.
+  it('ends with _inst_doctor_tail, which runs doctor first and returns the install\'s verdict last, and nothing runs after it (W6 Task 3)', () => {
+    // THE VERB'S EXIT CODE IS THE TAIL'S (0, or 3 when doctor failed), and that
+    // is only true while the tail is the LAST command in the function AND the
+    // tail hands its verdict back last: a line added after either — a summary,
+    // a tidy-up, one more echo — silently replaces the verdict with that
+    // line's own status. This case pins the SHAPE only: `cmd_doctor || drc=$?`
+    // is the tail's first command (it runs doctor FIRST and captures its rc,
+    // because what it does next, the migration's gate, must never become the
+    // verdict) and `return "$drc"` is its last. It does not pin the mapping
+    // line `[ "$drc" -eq 0 ] || drc=3`: the end-to-end "a broken box exits 3"
+    // cases hold that one (ccrc-install-tree.test.ts, ccrc-install-landing.test.ts
+    // and ccrc-install-units.test.ts), each of which expects exit 3.
     const src = read(join(REPO, 'ccd', 'ccrc'));
     const body = /cmd_install\(\) \{([\s\S]*?)\n\}/.exec(src);
     const lines = body![1]!.split('\n').map((l) => l.trim())
@@ -571,7 +577,8 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
     expect(existsSync(join(home, 'npm-argv')), 'npm ci ran').toBe(false);
     expect(readlinkSync(join(home, 'ccrc'))).toBe(vroot(home, 'v9.9.0'));
     expect(treeBytes(vroot(home, 'v9.9.0'))).toEqual(running);
-  });
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
   itInstalls(1)('a re-run from the version ~/ccrc points at: the pre-W6 sentence, no copy, no npm ci, no flip — and the stamp comes from the version\'s own kept copy', () => {
     const home = mkTmp('ccrc-install-ver-rerun-');
@@ -619,7 +626,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
     expect(readlinkSync(join(inc, 'ccrc'))).toBe(vroot(inc, 'v9.9.1'));
   });
 
-  it('an npm ci that fails leaves ~/ccrc where it was — the flip is the LAST act of _inst_tree', () => {
+  itInstalls(1)('an npm ci that fails leaves ~/ccrc where it was — the flip is the LAST act of _inst_tree', () => {
     const home = freshBox('ccrc-install-ver-npmfail-');
     installVersionedTree(home, 'v9.9.0', { stamp: { sha: '9'.repeat(40), version: 'v9.9.0' } });
     shipStamp(treeRoot(home), 'b'.repeat(40), 'v9.9.1');
@@ -652,7 +659,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
       'a version whose re-placement died still carries the digest of the bytes it replaced').toBe(false);
   });
 
-  it('refuses to place or flip over a ~/ccrc this ccrc did not make — a foreign link, a regular file — and touches neither it nor the versions root', () => {
+  itInstalls(2)('refuses to place or flip over a ~/ccrc this ccrc did not make — a foreign link, a regular file — and touches neither it nor the versions root', () => {
     const home = freshBox('ccrc-install-ver-foreign-');
     mkdirSync(join(home, 'elsewhere'));
     symlinkSync(join(home, 'elsewhere'), join(home, 'ccrc'));
@@ -1238,7 +1245,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
   // (the one this run is placing), and another run's automatic GC removes a
   // complete one that nothing protects yet. `_plat_ln_swap` never checks its
   // target, so the flip measures it again (D-3456).
-  it('a new version removed before the flip — a prune beside a plain install — is refused, and ~/ccrc keeps the version it names (W6 Task 5)', () => {
+  itInstalls(1)('a new version removed before the flip — a prune beside a plain install — is refused, and ~/ccrc keeps the version it names (W6 Task 5)', () => {
     const home = freshBox('ccrc-install-w6-vanished-');
     installVersionedTree(home, 'v9.9.0', { stamp: { sha: '9'.repeat(40), version: 'v9.9.0' } });
     shipStamp(treeRoot(home), 'b'.repeat(40), 'v9.9.1');

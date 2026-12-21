@@ -2,7 +2,7 @@
 // WebSocket streams; every WRITE goes through here. Each function throws
 // ApiError { status, body } on non-2xx — callers branch on status/body
 // (e.g. 409 { error: 'draft-present', draft } from prompt).
-import type { FlowAnswer, FlowDoc, FlowParse, FlowProblem, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows';
+import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowMoveSeen, FlowParse, FlowProblem, FlowProgrammeRow, FlowTemplateHiddenAnswer, FlowsListAnswer } from '../../../shared/flows';
 import type { AccountAuthCancelBody, AccountAuthCodeBody, AccountAuthStartAnswer, AccountAuthStartBody, AccountAuthStatusAnswer, AccountSetBody, AccountSignOutAnswer } from '../../../shared/api';
 import type { AccountAddAnswer, AccountAddBody, AccountCheckAnswer, AccountCredentialAnswer, AccountCredentialBody, AccountRemoveAnswer, AccountRemoveBody, AccountRemoveCheckAnswer, AccountRevokeAckBody, AccountsResponse, AccountSwitchAnswer, AckAnswer, ApplyUpdateBody, CatalogueState, CatchUp, ClaimSummary, ClaimsListAnswer, CollectLaneRequest, CollectLaneView, CoordCapsView, FleetHealth, FleetSession, IntentWriteAnswer, LifecycleQueryResult, LoginRequest, MoveRequestAnswer, NotifyEvent, PaneHistoryReply, PasskeyAssertFinish, PasskeyAssertStart, PasskeyListResponse, PasskeyRegisterFinish, PasskeyRegisterStart, ProjectPoolWire, ProjectRow, PrView, ProgrammesAnswer, ReapResult, ReviewCapLiftAnswer, ReviewCapView, RollbackUpdateBody, RouteField, RunFindAnswer, RunFindQuery, RunRecordAnswer, RunSignals, RunSpend, RunSummary, SlashCommand, StagedClip, StallWatchRequest, StallWatchView, StepUpAnswer, StepUpStart, UpdatesView, WorkItemState, WsAudit } from '../../../shared/api';
 import type { CoordCapsWrite } from '../../../shared/runCap';
@@ -10,12 +10,13 @@ import type { FacePool } from '../../../shared/namePool';
 import type { LandingPauseAnswer, LandingWithdrawAnswer } from '../../../shared/landingLine';
 import type { ArchiveAnswer, CallView, StopAnswer, StopBody, DialogAnswered, DialogTabRequest, DigestAnswer, DigestCorrectAnswer, DigestCorrectBody, InterruptRouteSource, QuestionAnswerBody } from '../../../shared/api';
 import type { GoalsVersion, GoalsView, ItemActBody, ItemView, WaitingView } from '../../../shared/ledgers';
-import type { ProgrammeStateEdge } from '../../../shared/programmeLifecycle';
+import type { ProgrammeStateBody } from '../screens/programmeLifecycleWords';
 import type { AnswerMarkKind, AnswerMarkName, AnswerMarkView } from '../../../shared/answerMarks';
 import type { LinearConnectionView } from '../../../shared/linear';
 import type { DispatchAbandonRequest, DispatchAbandonView } from '../../../shared/dispatch-abandon';
 import type { LaneArmRequest, LaneArmView } from '../../../shared/lane-arm';
 import type { OverridesView } from '../../../shared/overrides';
+import type { OperatorRequestDoor, OperatorTapAnswer, RequestsReadAnswer } from '../../../shared/overlordRequests';
 import type { ApprovalCensusWire } from '../../../shared/approval-census';
 import type { RunCloseRequest, RunCloseView } from '../../../shared/run-close';
 import type { ScopeSweepBusyRequest, ScopeSweepView } from '../../../shared/scope-sweep';
@@ -23,8 +24,12 @@ import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../share
 import type { RotateAnswer } from '../../../shared/box-token';
 import type { RosterFactsChange } from '../../../shared/rosterFacts';
 import type { DecisionHostKind, DecisionRowId, DecisionRowSide } from '../../../shared/decisionModel';
-import type { KitLayerScope, SeedExpectation } from '../../../shared/kit';
+import {
+  reviveFlowDefaultNeedsView, reviveFlowNeedsView, type FlowDefaultNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation,
+} from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
+import { readKitInstalls } from '../kit/kitInstallWords';
+import type { KitInstallSource } from '../../../shared/kitInstall';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
 import type { PaneScopeStopState } from '../fleet/paneScopeStopWords';
@@ -55,6 +60,7 @@ import type {
   DocsFoldersPathsResponse, DocsRangeFrameResponse, DocsRangePrepareResponse,
 } from '../../../shared/docs';
 import type { DocsSettings, DocsSettingsResponse } from '../../../shared/docsTracker';
+import type { ApplyLine, SettingsDocument, SettingsPlan } from '../../../shared/settingsDoc';
 import type { DocsFolderLoaders } from '../docs/folderPage';
 import type { RangeLoader } from '../docs/range/readRange';
 import { artifactRefusalOf, type ArtifactAnswer, type ArtifactDoors } from '../docs/artifact/tier';
@@ -66,6 +72,7 @@ import type { RenewalMode, RenewalModeView } from '../../../shared/continuity';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../../shared/testbox-admin';
 import type { ProjectAddAnswer, ProjectAddBody } from '../../../shared/projectAdd';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking';
+import type { KeryxTicketAnswer, ProductAnswer, ProductMergeBody, ProductSourcesBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
 import type { DesignateBody, DesignationView, OverlordModelClass, RebindSaw } from '../../../shared/overlord-designation';
 import type { ConsentAnswer, ConsentDoorBody, StartNowConsent } from '../../../shared/overlord-consent';
 import type { PoolSet } from '../../../shared/poolset';
@@ -83,7 +90,7 @@ import { readLabelRead, readLabelSend, type LabelRead, type LabelSend } from '..
 import type { PoolRunwayWire } from '../../../shared/loadLines';
 import type { AutoTicketChoice, AutoTicketOverride, EpicView, HierarchyAnswer, HierarchyProjectRow, MigrationView, PlanView, RolloutChoice, TicketDoneMode, WorkAnswer } from '../../../shared/plan';
 import type { ReceiptIn, ResponseRetentionView, ResponseRowBrief } from '../../../shared/responses';
-import type { LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
+import type { DecisionsRead, LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
 
 /** `GET /api/projects/:project/upkeep`'s answer (`hierarchyRoutes.ts`): the Upkeep epic (null before first use) and the inbound closes Linear refused (`at` is the server's `actedAt`, which may be null). */
 export interface UpkeepClose { readonly identifier: string; readonly teamKey: string; readonly word: string; readonly at: number | null }
@@ -157,6 +164,16 @@ async function closeAnswerOf(res: Response): Promise<CloseAnswer> {
     ...(body.alreadyClosed === true ? { alreadyClosed: true as const } : {}),
     ...(body.childReclaim === 'queued' || body.childReclaim === 'not-queued' ? { childReclaim: body.childReclaim } : {}),
   };
+}
+
+/** A Flows answer's `needs` and `defaultNeeds` (Kit wave 19) read through their one shared reviver each, never a cast: a value
+ *  that does not revive (an unknown word of a newer server, a shape that is none of the known ones) is dropped, so the page renders
+ *  as it did against an older server and no sentence is guessed from a word it cannot read. Every other field is as it came. */
+function withRevivedNeeds<T extends { needs?: FlowNeedsView; defaultNeeds?: FlowDefaultNeedsView }>(answer: T): T {
+  const { needs, defaultNeeds, ...rest } = answer;
+  const n = needs === undefined ? null : reviveFlowNeedsView(needs);
+  const d = defaultNeeds === undefined ? null : reviveFlowDefaultNeedsView(defaultNeeds);
+  return { ...rest, ...(n !== null ? { needs: n } : {}), ...(d !== null ? { defaultNeeds: d } : {}) } as T;
 }
 
 /** Injectable for tests; defaults to the real global fetch. */
@@ -504,6 +521,15 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-in/code`, 'unreadable', { url }),
     kitServiceCheck: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/check`, 'unreadable'),
     kitServiceSignOut: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-out`, 'unreadable'),
+    /** The package install doors (Kit W25; `server/src/kit/installRoutes.ts`): the newest installs read as a `KitRead`, and three writes.
+     *  A write's refusal rejects with its `ApiError`, which `kitInstallWords.ts#installRefusalText` reads. Confirm and Decline run off
+     *  the request, so the screen reads their result by polling the list. */
+    kitInstalls: (signal?: AbortSignal) => readAnswer('/api/kit/installs', signal === undefined ? undefined : { signal }, readKitInstalls, KIT_NO_ANSWER),
+    startKitInstall: (source: KitInstallSource) => postJsonOr<unknown>('/api/kit/installs', 'unreadable', { source }),
+    confirmKitInstall: (id: string, revision: number, trustSource: boolean) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/confirm`, 'unreadable', { revision, trustSource }),
+    declineKitInstall: (id: string, revision: number) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/decline`, 'unreadable', { revision }),
     privateNameList: () => getJsonOrAbsent<unknown>('/api/overlord/private-names'),
     uploadPrivateNames: async (body: NameListUpload) =>
       (await request('/api/overlord/private-names', { ...jsonInit(body), method: 'PUT' })).json().catch(() => 'unreadable') as Promise<unknown>,
@@ -755,6 +781,22 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  clears each). The answer is the stored row, read back after the write, and is what the card shows. */
     saveLinking: (project: string, body: LinkingWriteBody) =>
       postJson<{ ok: true; linking: ProjectLinkingWire }>(`/api/projects/${encodeURIComponent(project)}/linking`, body),
+    /** The operator's projects (Projects P1): the list read, and its five writes. Each write answers the project it left (the
+     *  assign answers the programme and its project); a refusal rejects with the server's word in the `ApiError`'s body. */
+    products: () => getJson<ProductsAnswer>('/api/products'),
+    createProduct: (name: string, repositories: readonly string[] = []) =>
+      postJson<ProductAnswer>('/api/products', { name, repositories }),
+    renameProduct: (id: number, name: string) => postJson<ProductAnswer>(`/api/products/${id}/name`, { name }),
+    setProductRepository: (id: number, repository: string, member: boolean) =>
+      postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
+    deleteProduct: (id: number, name: string) => postJson<{ ok: true }>(`/api/products/${id}/delete`, { name }),
+    mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
+    setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
+    /** Programme console C7: one Keryx ticket of a project, for the Keryx drawer; the answer always carries the link out it can. */
+    keryxTicket: (product: number, key: string) =>
+      getJson<KeryxTicketAnswer>(`/api/products/${product}/keryx/tickets/${encodeURIComponent(key)}`),
+    assignProgrammeProduct: (slug: string, product: number) =>
+      postJson<ProgrammeProductAnswer>(`/api/programmes/${encodeURIComponent(slug)}/product`, { product }),
     /** The hierarchy settings (D-8184): `GET /api/hierarchy`, `POST /api/projects/:project/hierarchy` (the stored settings), and
      *  `POST /api/hierarchy/owner` (one coordinator for every project). */
     hierarchy: () => getJson<HierarchyAnswer>('/api/hierarchy'),
@@ -1207,14 +1249,24 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     /** The Flows doors (flows design 2026-11-19 §8): the operator's own, session-gated when armed, no box token. A refusal
      *  rejects with `ApiError`; a publish refused `conflict` carries the draft's `problems` in its body. */
     listFlows: () => getJson<FlowsListAnswer>('/api/flows'),
-    getFlow: (id: number) => getJson<FlowAnswer>(`/api/flows/${id}`),
+    getFlow: async (id: number): Promise<FlowAnswer> => withRevivedNeeds(await getJson<FlowAnswer>(`/api/flows/${id}`)),
     /** Wave 3a: the programmes that pin a flow, each with where it is. */
     flowProgrammes: (id: number) => getJson<{ programmes: FlowProgrammeRow[] }>(`/api/flows/${id}/programmes`),
+    /** Kit wave 17: the operator's Move to vN. The preview sends `{ from, to }` alone (the door refuses `apply: false`) and
+     *  takes no step-up; the apply names what the preview showed (`flowMoveSeenOf`: `current`, `source`, `mapping`, `target`) and
+     *  the pick (`block`), sends `apply: true` itself and takes the step-up. A refusal rejects with `ApiError`. */
+    previewFlowMove: (id: number, slug: string, body: { from: number; to: number }) =>
+      postJson<{ ok: true; preview: FlowMovePreview }>(`/api/flows/${id}/programmes/${encodeURIComponent(slug)}/move`, body),
+    moveFlow: (id: number, slug: string, body: { from: number; to: number; block: string | null } & FlowMoveSeen) =>
+      postJson<FlowMoveAnswer>(
+        `/api/flows/${id}/programmes/${encodeURIComponent(slug)}/move`, { ...body, apply: true }),
     createFlow: (body: { title?: string; template?: string; import?: FlowDoc }) => postJson<{ ok: true; id: number }>('/api/flows', body),
     getFlowVersion: (id: number, version: number) => getJson<{ doc: FlowParse; publishedAt: number }>(`/api/flows/${id}/versions/${version}`),
-    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[] }> => (await request(`/api/flows/${id}/draft`, {
-      method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ doc }),
-    })).json() as Promise<{ ok: true; problems: FlowProblem[] }>,
+    /** `needs` (Kit wave 19): what the saved draft needs from the kit store; absent from an older server. */
+    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }> => withRevivedNeeds(
+      await (await request(`/api/flows/${id}/draft`, {
+        method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ doc }),
+      })).json() as { ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }),
     /** Kit wave 15 PR A (D-9306): the publish carries the draft it publishes, and the door refuses it `superseded` when the
      *  stored draft is no longer that one. */
     publishFlow: (id: number, doc: FlowDoc) => postJson<{ ok: true; version: number }>(`/api/flows/${id}/publish`, { doc }),
@@ -1223,6 +1275,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     setDefaultFlow: async (flowId: number | null): Promise<{ ok: true; defaultFlowId: number | null }> => (await request('/api/flows/default', {
       method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ flowId }),
     })).json() as Promise<{ ok: true; defaultFlowId: number | null }>,
+    /** Kit wave 18: hide a template from the Flows list, or show it again. Answers the ids now hidden; a refusal rejects with `ApiError`. */
+    setFlowTemplateHidden: async (template: string, hidden: boolean): Promise<FlowTemplateHiddenAnswer> => (await request('/api/flows/templates/hidden', {
+      method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ template, hidden }),
+    })).json() as Promise<FlowTemplateHiddenAnswer>,
     getFace: () => getJson<FaceAnswer>('/api/face'),
     /** `POST /api/face` `{ character }`: answers the row; a refusal (400 `bad-request`) rejects with `ApiError`. */
     setFace: (character: CharacterName) => postJson<FaceAnswer>('/api/face', { character }),
@@ -1243,6 +1299,20 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  `settingsReadFailure`, a 503 `state-unmeasurable` as its own kind). Session-gated when armed, open dark; no
      *  box token. */
     collectLane: (opts?: ReadOpts) => getJson<CollectLaneView>('/api/coord/collect-lane', opts),
+    /** `GET /api/settings` (settings plan 2026-12-13, S1 Task 4): the settings document as the server composes it now,
+     *  `{ ok: true, document }`. Session-gated when armed, open dark; every non-2xx rejects with `ApiError`. Settings › Edit as
+     *  JSON reads it and shows `JSON.stringify(document, null, 2)`. */
+    settingsDocument: (opts?: ReadOpts) => getJson<{ readonly ok: true; readonly document: SettingsDocument }>('/api/settings', opts),
+    /** `POST /api/settings/plan` (settings plan S2 Task 4): the dry run of a document's text, `{ ok: true, plan }`. Changes nothing;
+     *  answers while sign-in is dark. A text the shared check refuses rejects with `ApiError` (400 `bad-document`, its body's
+     *  `problems`); every other non-2xx rejects the same way. The text is the body and is never logged. */
+    settingsPlan: (text: string) => postJson<{ readonly ok: true; readonly plan: SettingsPlan }>('/api/settings/plan', { text }),
+    /** `POST /api/settings/apply`: applies the text's plan, `{ ok: true, lines, live }`. Behind the account gate, with the step-up
+     *  when the plan asks it. A refusal rejects with `ApiError`: 501 `auth-off`, 403 `step-up-required`, 400 `bad-document` or
+     *  `revision-missing`, 409 `stale` (`moved`) or `has-refused` (`plan`); the section reads the body through `doorRefusal`.
+     *  `postJson`, not `postJsonOr`: an answer that cannot be read rejects, and the section re-reads the live document then. */
+    settingsApply: (text: string) =>
+      postJson<{ readonly ok: true; readonly lines: readonly ApplyLine[]; readonly live: SettingsDocument }>('/api/settings/apply', { text }),
     /** `POST /api/coord/collect-lane`: `{choice}`, plus `confirm` only as the key a 409 `confirm-required` or
      *  `confirm-stale` answered with. The server decides the confirm, so a 409 rejects with `ApiError` like every
      *  non-2xx, and the section reads its body through `collectLanePostRefusal`. Session-gated when armed, open dark,
@@ -1434,6 +1504,12 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     acts: (programme: string) => getJson<{ readonly ok: true; readonly acts: readonly ActView[]; readonly measures: null }>(`/api/acts?programme=${encodeURIComponent(programme)}`),
     /** `POST /api/acts/:id/seen` (Overlord W2 act reads): the operator's Seen on any act, idempotent, behind the account gate. */
     markActSeen: (id: number) => postJson<{ readonly ok: true; readonly act: ActView }>(`/api/acts/${id}/seen`),
+    /** `GET /api/requests` (Overlord W2, the operator's request doors): the requests as the console reads them, ids, words, times
+     *  and each row's revision; session-gated, and no operator words in the body. */
+    requests: () => getJson<RequestsReadAnswer>('/api/requests'),
+    /** `POST /api/requests/:id/<door>` (Overlord W2, the operator's request doors): one tap, with the revision the operator saw.
+     *  Session-gated; hand back takes a fresh sign-in step-up. A refusal rejects with an `ApiError` (`requestDoorRefusalText`). */
+    requestTap: (id: number, door: OperatorRequestDoor, revision: number) => postJson<OperatorTapAnswer>(`/api/requests/${id}/${door}`, { revision }),
     /** `GET /api/programmes/:slug/goals` (PL4; PL5b): one programme's Goals, the spec it pins, its "In short" and the dated
      *  list of what changed since approval, as the `waiting` frame carries them. The programme view reads it on arrival.
      *  Session-gated when armed; a programme the box knows nothing of answers an empty view, never a refusal. */
@@ -1449,6 +1525,22 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  with when each was saved and the item that asked for it, never any part of a value. `secrets-unreadable` (a store the
      *  box could not read) rejects with an `ApiError`, never an empty list. Session-gated when armed. */
     storedSecrets: (slug: string) => getJson<StoredSecretsAnswer>(`/api/programmes/${encodeURIComponent(slug)}/secrets`),
+    /** `GET /api/programmes/:slug/decisions` (programme console C3): the programme's coordinator calls of every class and the asks
+     *  measure of the last 7 days. An older server's 404 rejects, which the tab says it could not read. */
+    programmeDecisions: (slug: string) =>
+      getJson<{ readonly ok: true; readonly decisions: DecisionsRead }>(`/api/programmes/${encodeURIComponent(slug)}/decisions`),
+    /** `GET /api/programmes/:slug/history?limit=…[&before=…][&kinds=…]` (programme console C4): one page of the programme's
+     *  history, newest first. Answered `unknown`: an older server answers the whole story with no `events`, and
+     *  `programmeHistoryWords.ts#readHistoryPage` is the one reader that tells the two apart. Session-gated when armed. */
+    programmeHistory: (slug: string, q: { readonly limit: number; readonly before: string | null; readonly kinds: readonly string[] | null }) => {
+      const params = new URLSearchParams({ limit: String(q.limit) });
+      if (q.before !== null) params.set('before', q.before);
+      if (q.kinds !== null) params.set('kinds', q.kinds.join(','));
+      return getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/history?${params}`);
+    },
+    /** `GET /api/programmes/:slug/mail` (programme console C4): the programme's newest mail deliveries, no body. Answered
+     *  `unknown` for `programmeMailWords.ts#readProgrammeMail`; an older server's 404 rejects with an `ApiError`. Session-gated. */
+    programmeMail: (slug: string) => getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/mail`),
     /** `DELETE /api/programmes/:slug/secrets/:slot` (programme item 9): removes one stored secret. A credential act: session-gated
      *  with a step-up when armed. A refusal (`step-up-required`, `secret-not-stored`, `remove-failed`, …) rejects with an
      *  `ApiError` like every non-2xx. No body is sent and none of the value comes back. */
@@ -1456,11 +1548,13 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       (await request(`/api/programmes/${encodeURIComponent(slug)}/secrets/${encodeURIComponent(slot)}`, {
         method: 'DELETE', headers: { accept: 'application/json' },
       })).json() as Promise<SecretRemoveAnswer>,
-    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause or Resume of one programme, with the
-     *  why the door requires. Pause works while sign-in is dark (recorded `flag-off`); Resume takes the account gate's step-up.
-     *  A refusal (`why-required`, `not-paused`, `programme-ended`, `step-up-required`, ...) rejects with an `ApiError` like every
-     *  non-2xx. The programme screen's header calls it; programme lifecycle W6 adds the other edges here, never a second client. */
-    programmeState: (slug: string, body: { readonly edge: Extract<ProgrammeStateEdge, 'pause' | 'resume'>; readonly why: string }) =>
+    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause, Resume, Reopen or End of one
+     *  programme, with the why the door requires; an End names its outcome and, Abandoned only, `abandonRuns`
+     *  (`ProgrammeStateBody`, matching the route's parser). Pause works while sign-in is dark (recorded `flag-off`); the rest
+     *  take the account gate's step-up. A refusal (`why-required`, `not-paused`, `programme-runs-open`, `programme-ended`,
+     *  `step-up-required`, ...) rejects with an `ApiError` like every non-2xx. The programme screen's header calls it; W6 adds
+     *  Repair here, never a second client. */
+    programmeState: (slug: string, body: ProgrammeStateBody) =>
       postJson<{ readonly ok: true; readonly slug: string; readonly state: string; readonly changed: boolean }>(
         `/api/programmes/${encodeURIComponent(slug)}/state`, body),
     /** `POST /api/programmes/:slug/coordinator` (programme lifecycle W2, the hand-over): the operator hands one programme to a
@@ -1472,6 +1566,9 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
         `/api/programmes/${encodeURIComponent(slug)}/coordinator`, body),
     /** `POST /api/items/:id/dismiss` (PL4): refused `programme-live` while the programme has an open run. */
     dismissItem: (id: number) => postJson<{ readonly ok: true; readonly item: ItemView }>(`/api/items/${id}/dismiss`),
+    /** `POST /api/items/:id/decide-yourself` (programme console C2): sends an open item back to its coordinator to decide. No body;
+     *  refused `operator-only` for an O1, O2 or O4 item, as `decideYourselfRefusal` says. */
+    decideYourself: (id: number) => postJson<{ readonly ok: true; readonly item: ItemView; readonly callId: number }>(`/api/items/${id}/decide-yourself`),
     /** `POST /api/answer-marks` (Overlord W1, §9.2.1): one of the operator's two marks on a row, ticked or not; it answers the
      *  mark's new value. `not-markable` (the row left the list) rejects with an `ApiError` like every non-2xx. Session-gated when
      *  armed; it works dark too. */

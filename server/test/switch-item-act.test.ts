@@ -13,6 +13,9 @@ import { hashLine, type ScryptParams } from '../src/auth/secret.js';
 import { NotifyLog } from '../src/notifylog.js';
 import { LANE_ARM_FEED_TITLE, type LaneArmChoice, type LaneArmLane } from '../../shared/lane-arm.js';
 import { laneArmItemAction } from '../../shared/ledgers.js';
+import { KIT_HOMES_CAP } from '../src/ccdargv.js';
+import type { RunCcd } from '../src/coord/ports.js';
+import { applySeed, setLayer } from '../src/kit/kitStore.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -32,7 +35,7 @@ afterEach(async () => {
 interface Rig { app: FastifyInstance; coord: CoordStore; cookie: string | null }
 
 /** prog-a is claimed by lane-a, with one working run; worker-a is its worker. `armed` writes a passphrase and signs in. */
-async function rig(o: { armed?: boolean } = {}): Promise<Rig> {
+async function rig(o: { armed?: boolean; staged?: { name: string; versions: string[] }[]; onCensus?: (coord: CoordStore) => void } = {}): Promise<Rig> {
   const armed = o.armed ?? true;
   const home = mkTmp('ccrc-switch-item-act-');
   for (const id of ['lane-a', 'worker-a']) seedRow(home, id, { project: 'project-a' });
@@ -44,7 +47,13 @@ async function rig(o: { armed?: boolean } = {}): Promise<Rig> {
   // The feed log, as the Shadow lanes door's own suite gives it: without one the notice sink records no feed row.
   const notifyLog = new NotifyLog(path.join(home, '.ccrc', 'notify.json'));
   await notifyLog.load();
-  app = await buildServer({ ...base, notifyLog, cfg: { ...base.cfg, authEnabled: armed }, mailToken: ID_GATE_TOKEN, coord }, new Bus());
+  // Kit W24 (D-9906): a Live on a Kit launch row asks the fleet box's package store. The stub census reports the ccrc package and
+  // the packages `staged` (none by default: no layer names a package here, so the store is complete).
+  const runCcd: RunCcd = async () => (o.onCensus?.(coord), { ran: true, ok: true, killed: false, signal: null, stderr: '',
+    stdout: JSON.stringify({ v: 1, verb: 'kit-homes', ok: true, homes: [], ccrcPackage: { state: 'read', version: '0123456789ab', skills: [] },
+      packageStore: { state: 'read', packages: o.staged ?? [] } }) });
+  const fleetState = { connected: true, downSince: null, ccdVerbs: ['caps', KIT_HOMES_CAP], rosterFp: null, build: null };
+  app = await buildServer({ ...base, notifyLog, cfg: { ...base.cfg, authEnabled: armed }, mailToken: ID_GATE_TOKEN, coord, runCcd, fleetState }, new Bus());
   const run = (coord.openRun({ program: 'prog-a', title: 'Prog A', project: 'project-a', wave: 1, waveOf: 3, claimedBy: 'lane-a' }) as { id: number }).id;
   coord.markDispatched(run, 'worker-a', 'worker-a', 'ws/worker-a', false);
   coord.advance(run, 'dispatched', 'coordinator');
@@ -62,7 +71,9 @@ async function rig(o: { armed?: boolean } = {}): Promise<Rig> {
 const signedIn = (r: Rig): Record<string, string> => (r.cookie === null ? {} : { cookie: r.cookie });
 
 const raiseBody = (o: { who?: string; kind?: string; laneArm?: unknown }) => ({
-  ...as(o.who ?? 'lane-a'), kind: o.kind ?? 'do', neededBy: 'soon', title: 'Set the row', why: 'The lane is ready.', how: [],
+  ...as(o.who ?? 'lane-a'), kind: o.kind ?? 'do', neededBy: 'soon',
+  // A title per row (D-9769: the raise refuses a second open item with the same title as `duplicate-item`).
+  title: `Set the row${typeof o.laneArm === 'object' && o.laneArm !== null && 'lane' in o.laneArm ? ` ${String(o.laneArm.lane)}` : ''}`, why: 'The lane is ready.', how: [],
   ...(o.kind === 'decide' ? { options: ['a', 'b'], recommended: 0, recommendedWhy: 'a is better' } : {}),
   ...(o.laneArm === undefined ? {} : { laneArm: o.laneArm }),
 });
@@ -151,6 +162,55 @@ describe('the operator\'s tap on a switch item', () => {
     expect(r.coord.itemHistory(id).at(-1)).toMatchObject({ act: 'act', actor: 'operator', note: 'Kit for reviewers set live' });
     expect(feed(r)).toEqual([expect.stringMatching(new RegExp(`^kit-launch: shadow -> live; by .+ via item ${id}$`))]);
     expect(mailsTo(r, 'lane-a').at(-1)).toMatchObject({ fromId: 'operator', subject: `switch item ${id} done: Kit for reviewers set live` });
+  });
+
+  // Kit W24 (D-9906): the act asks the package store as the card's door does, so a store that lacks a package a Kit row composes
+  // refuses `kit-store` through the act, with the same status and body, and the item stays raised.
+  it('Live on a Kit row while the store lacks a package it composes: kit-store, as the door answers, the row and the item unchanged; a complete store arms it', async () => {
+    const plant = (r: Rig): void => {
+      applySeed(r.coord.db, {
+        homesRead: 1, homesUnread: [], majority: [], leftOut: [], roleLayers: [],
+        packages: [{ name: 'pkg-a@src-a', version: '1.0.0', source: 'src-a', kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] } }],
+        sources: [{ name: 'src-a', kind: 'github', location: 'org-a/src-a', trusted: true }],
+      }, 'test', 1);
+      setLayer(r.coord.db, { scope: 'role', key: 'reviewer', packages: ['pkg-a@src-a'] }, 'test', 2);
+    };
+    const lacking = await rig();
+    plant(lacking);
+    const id = await raised(lacking, 'kit-launch', 'live');
+    for (const body of [undefined, { confirm: 'kit-launch:shadow:0' }]) {
+      const a = await tap(lacking, id, body);
+      const d = await door(lacking, { lane: 'kit-launch', choice: 'live', ...(body ?? {}) });
+      expect(a.statusCode).toBe(409);
+      expect(a.json()).toMatchObject({ ok: false, error: 'kit-store', detail: expect.stringContaining('pkg-a@src-a'),
+        gaps: [{ name: 'pkg-a@src-a', version: '1.0.0', reason: 'not-staged' }] });
+      expect([a.statusCode, a.json()]).toEqual([d.statusCode, d.json()]);
+    }
+    expect(stored(lacking, 'kit-launch')).toMatchObject({ choice: 'shadow', updatedAt: 0 });
+    expect(lacking.coord.itemById(id)!.state).toBe('open');
+    const complete = await rig({ staged: [{ name: 'pkg-a@src-a', versions: ['1.0.0'] }] });
+    plant(complete);
+    const cid = await raised(complete, 'kit-launch', 'live');
+    const res = await tap(complete, cid, { confirm: 'kit-launch:shadow:0' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(stored(complete, 'kit-launch')).toMatchObject({ choice: 'live' });
+  });
+
+  // Final review M3: the act reads the package store before it reads the row, so an item closed during that read is answered
+  // as closed and the row is not switched.
+  it('an item closed while the package store is being read is answered as closed, and the row stays as it was', async () => {
+    let closing = 0;
+    const r = await rig({ onCensus: (coord) => {
+      if (closing !== 0) coord.moveItem(closing, 'act', 'operator', { note: 'closed during the census' }, Date.now(), { programmeHasOpenRun: true });
+    } });
+    const id = await raised(r, 'kit-launch', 'live');
+    closing = id;
+    const res = await tap(r, id, { confirm: 'kit-launch:shadow:0' });
+    expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400);
+    expect(res.json()).toMatchObject({ ok: false, error: 'not-open', detail: expect.stringContaining(`item ${id} is done`) });
+    expect(stored(r, 'kit-launch')).toMatchObject({ choice: 'shadow', updatedAt: 0 });
+    expect(feed(r)).toEqual([]);
+    expect(r.coord.itemById(id)!.state).toBe('done');
   });
 
   it('Shadow is one tap', async () => {

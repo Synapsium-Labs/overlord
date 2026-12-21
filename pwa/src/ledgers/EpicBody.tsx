@@ -3,10 +3,15 @@
 // addresses are the one owners': `pullUrl` (a pull request), `itemPath` (an item), `docHref` (a repository path in the Docs
 // reader) and `runPath` (a run). A title, a summary and an identifier are a reporter's or a coordinator's text, drawn as plain
 // text nodes (never Markdown or HTML) and wrapped, never clipped.
+//
+// PROGRAMME CONSOLE C5 (spec 2026-12-15 §5.3, §5.3a): a ticket's run state is a chip with its worker's state that opens the run
+// drawer, and its name opens the ticket (its Linear issue, else its brief), as on the work map; `liveChipWords.ts` decides the
+// chip. C7: what the name opens is the one reader's (`ticketTargetWords.ts`), so a Keryx ticket opens in its drawer and a Jira one
+// in a new tab.
 import { useEffect, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
-import { TextLink } from '@overlord/ui';
-import type { CheckpointView, EpicView, TicketView } from '../../../shared/plan';
+import { Button, TEXT_LINK, TextLink, cn } from '@overlord/ui';
+import type { CheckpointView, EpicView, PlanView, TicketView } from '../../../shared/plan';
 import { pullUrl } from '../../../shared/release-notes';
 import { docHref } from '../docs/docsLinks';
 import { loadProjects } from '../fleet/useProjectRows';
@@ -15,6 +20,13 @@ import { openExternal } from '../lib/markdown';
 import { runPath } from '../lib/routes';
 import { runStateWord } from '../fleet/runWords';
 import { useFleetStore } from '../stores/fleet';
+import { useHeard } from '../fleet/useHeard';
+import { workerOf } from '../fleet/runWords';
+import { BriefDrawer, type BriefTarget } from './BriefDrawer';
+import { RunDrawer, type DrawerTicket } from './RunDrawer';
+import { KeryxDrawer, type KeryxTarget } from './KeryxDrawer';
+import { RUN_DRAWER_WORDS, WORKER_STATE_WORD, fallbackAbandonLabel, fallbackActsOf, workerStateOf, type WorkerState } from './liveChipWords';
+import { ticketNameLabel, ticketTargetOf } from './ticketTargetWords';
 import {
   EPIC_TEXT, checkpointStateWords, epicStateWords, evidenceWords, linearHref, metWords, runWords, ticketKindWords, ticketStateWords,
 } from './epicWords';
@@ -82,7 +94,13 @@ function CheckpointRow({ checkpoint, repo, home }: { checkpoint: CheckpointView;
   );
 }
 
-function TicketRow({ ticket }: { ticket: TicketView }): ReactNode {
+/** The page's openers (C5): the run drawer from a chip (D-9877: at the abandon confirmation from the chip's fallback act), the
+ *  brief drawer from a name; C7: the Keryx drawer from a Keryx ticket's name. */
+interface Openers {
+  readonly run: (runId: number, t: DrawerTicket, act?: 'abandon') => void; readonly brief: (t: BriefTarget) => void; readonly keryx: (t: KeryxTarget) => void;
+}
+
+function TicketRow({ ticket, open, tracker }: { ticket: TicketView; open: Openers; tracker: PlanView['tracker'] | null }): ReactNode {
   const url = linearHref(ticket.url);
   // Spec §11.4: from 1920 up, the ticket's run state is inline. It is the fleet store's live run, worded by the console's one
   // `runStateWord`; a run not in the live list (closed, or not heard yet) draws none: the wire carries no run state to fall back on.
@@ -92,15 +110,50 @@ function TicketRow({ ticket }: { ticket: TicketView }): ReactNode {
     const run = ticket.runId === null ? undefined : s.runs.find((r) => r.id === ticket.runId);
     return run === undefined ? null : runStateWord(run);
   });
+  // C5: the worker's state, read as its WORD for the same reason (`workerStateOf` over the run and its bound session).
+  const worker = useFleetStore((s): WorkerState | null => {
+    const run = ticket.runId === null ? undefined : s.runs.find((r) => r.id === ticket.runId);
+    if (run === undefined) return null;
+    return workerStateOf(run, workerOf(run, new Map(s.sessions.map((x) => [x.id, x]))), s.fleetFrameSeen);
+  });
+  // D-9877: whether the fallback Abandon is offered (`fallbackActsOf`), read as a boolean for the same reason.
+  const fallback = useFleetStore((s) => {
+    const run = ticket.runId === null ? undefined : s.runs.find((r) => r.id === ticket.runId);
+    return run !== undefined && fallbackActsOf(run).abandon;
+  });
+  // C7 (D-9818): the one reader, with the programme's project's tracker: Keryx in its drawer, Linear or Jira in a new tab, else the brief.
+  const target = ticketTargetOf(ticket, tracker);
   return (
     <li className="ep-row ep-tk" data-ticket={ticket.key} data-state={ticket.state}>
-      <span className="ep-title">{ticket.title}</span>
+      {target.kind === 'linear' || target.kind === 'jira'
+        ? <External href={target.url}><span className="ep-title">{ticket.title}</span></External>
+        : (
+          <button type="button" className={cn(TEXT_LINK, 'ep-title wk-ticket-name')} aria-label={ticketNameLabel(ticket.key, target)}
+            {...(target.kind === 'keryx' ? { 'data-ticket-keryx': target.key } : {})}
+            onClick={() => (target.kind === 'keryx'
+              ? open.keryx({ product: target.product, key: target.key, title: ticket.title, href: target.href })
+              : open.brief({ key: ticket.key, title: ticket.title, epic: null, checkpoint: ticket.checkpoint, runId: ticket.runId, note: target.note }))}>
+            {ticket.title}
+          </button>
+        )}
       <span className="ep-meta">
         <span className="ep-state" data-state={ticket.state}>{ticketStateWords(ticket.state)}</span>
         <span>{ticketKindWords(ticket.kind)}</span>
         {ticket.identifier !== null && <span className="ep-ident">{ticket.identifier}</span>}
         {ticket.runId !== null && <Internal href={runPath(ticket.runId)}>{runWords(ticket.runId)}</Internal>}
-        {runWord !== null && <span className="ep-state ep-run-state" data-ticket-run-state>{runWord}</span>}
+        {runWord !== null && ticket.runId !== null && (
+          <Button variant="ghost" size="fit" className="ep-chip" data-chip={ticket.runId}
+            onClick={() => open.run(ticket.runId!, { key: ticket.key, title: ticket.title, state: ticket.state })}>
+            <span className="ep-state ep-run-state" data-ticket-run-state>{runWord}</span>
+            {worker !== null && <span className="ep-worker" data-worker={worker}>{WORKER_STATE_WORD[worker]}</span>}
+          </Button>
+        )}
+        {fallback && ticket.runId !== null && (
+          <Button variant="danger-ghost" size="fit" className="ep-chip-abandon" data-fallback={ticket.runId} aria-label={fallbackAbandonLabel(ticket.runId)}
+            onClick={() => open.run(ticket.runId!, { key: ticket.key, title: ticket.title, state: ticket.state }, 'abandon')}>
+            {RUN_DRAWER_WORDS.abandonFallback}
+          </Button>
+        )}
         {url !== null && <External href={url}>{EPIC_TEXT.openInLinear}</External>}
       </span>
     </li>
@@ -118,9 +171,27 @@ export function EpicLine({ head, line, role }: { head: ReactNode; line: string; 
 }
 
 /** The epic's checkpoints (when `showCheckpoints`) and tickets, side by side from 1280. `head` is the page's own header. */
-export function EpicBody({ epic, showCheckpoints, head, after }: {
+/** The page's run drawer, over the frames it alone subscribes to, so a frame re-draws the drawer and not the page. */
+function EpicRunDrawer({ at, claimsHref, onClose }: { at: { runId: number; ticket: DrawerTicket; abandon: boolean } | null; claimsHref: string | null; onClose: () => void }): ReactNode {
+  const { sessions, runs } = useHeard(useFleetStore);
+  const fleetFrameSeen = useFleetStore((s) => s.fleetFrameSeen);
+  return (
+    <RunDrawer runId={at?.runId ?? null} ticket={at?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}
+      claims={claimsHref === null ? null : { href: claimsHref }} onClose={onClose} opensAbandon={at?.abandon === true} />
+  );
+}
+
+export function EpicBody({ epic, showCheckpoints, head, after, programmeHref = null, tracker = null }: {
   epic: EpicView; showCheckpoints: boolean; head: ReactNode; after?: ReactNode;
+  /** The programme's page, where the run drawer's Claims link lands (C5); null on the Upkeep page. */
+  programmeHref?: string | null;
+  /** The plan read's tracker (programme console C7): what a ticket's name opens in; absent, a project with no tracker set. */
+  tracker?: PlanView['tracker'] | null;
 }): ReactNode {
+  const [runAt, setRunAt] = useState<{ runId: number; ticket: DrawerTicket; abandon: boolean } | null>(null);
+  const [brief, setBrief] = useState<BriefTarget | null>(null);
+  const [keryx, setKeryx] = useState<KeryxTarget | null>(null);
+  const open: Openers = { run: (runId, ticket, act) => setRunAt({ runId, ticket, abandon: act === 'abandon' }), brief: setBrief, keryx: setKeryx };
   // Only a checkpoint's pull request evidence can need the repository, so the Upkeep page (no checkpoints) reads no project list.
   const repo = useRepoSlug(showCheckpoints ? epic.project : null);
   return (
@@ -139,10 +210,13 @@ export function EpicBody({ epic, showCheckpoints, head, after }: {
           <h2 className="ep-h">{EPIC_TEXT.tickets}</h2>
           {epic.tickets.length === 0
             ? <p className="wl-note">{EPIC_TEXT.noTickets}</p>
-            : <ul className="ep-list">{epic.tickets.map((t) => <TicketRow key={t.key} ticket={t} />)}</ul>}
+            : <ul className="ep-list">{epic.tickets.map((t) => <TicketRow key={t.key} ticket={t} open={open} tracker={tracker} />)}</ul>}
         </section>
       </div>
       {after}
+      <EpicRunDrawer at={runAt} claimsHref={programmeHref} onClose={() => setRunAt(null)} />
+      <BriefDrawer target={brief === null ? null : { ...brief, epic: epic.title }} onClose={() => setBrief(null)} />
+      <KeryxDrawer target={keryx} onClose={() => setKeryx(null)} />
     </EpicFrame>
   );
 }

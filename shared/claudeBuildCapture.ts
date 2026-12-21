@@ -13,7 +13,9 @@
 // that build queued.
 import { CAPTURE_RUNNER_REVISION, captureRunnerLine, readBuildCaptureResult, type BuildCaptureResult } from './claudeBuildTrust.js';
 import type { DeliveryCaptureResult } from './deliveryResult.js';
+import type { FleetRole } from './fleetRoles.js';
 import type { FramesCaptureResult } from './framesResult.js';
+import type { OwnListsCaptureResult } from './ownListsResult.js';
 import { HOOK_EVENTS, hookEventIs, isHookEvent, type HookEvent } from './hook-events.js';
 
 // ── the job kind's words ─────────────────────────────────────────────────────────────────────────────────────────
@@ -49,11 +51,14 @@ export const CAPTURE_STATE_WORD_MAP: Record<CaptureStateWord, true> = { refused:
  *  product's own send (`shared/deliveryCapture.ts`), whose result (`delivery`) never reads or writes the build-trust
  *  record. `frames` (Desktop polish wave 187, the capture owner's calls 1549 and 1558): one case of the fixed box frames
  *  (`shared/framesCapture.ts`) at one pane size, whose result (`frames`) is one REDUCED frame and never reads or writes
- *  the build-trust or the delivery record. ADDITIVE: a submission with no `recipe` is build trust, its one spelling, so
- *  every sender before the delivery recipe is unchanged, and a box that predates a recipe refuses its `recipe` field as it
- *  refuses any extra field. */
-export type CaptureRecipe = 'build-trust' | 'delivery' | 'frames';
-export const CAPTURE_RECIPE_MAP: Record<CaptureRecipe, true> = { 'build-trust': true, delivery: true, frames: true };
+ *  the build-trust or the delivery record. `own-lists` (Overlord own lists W1b, spec
+ *  `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md` section 4.3): one surfaced role's launch row run
+ *  on the build, whose result (`ownLists`) is the role's own skill and agent lists and never reads or writes the build-trust,
+ *  delivery or frames record; it names its ROLE (`role`), never a `part`. ADDITIVE: a submission with no `recipe` is build
+ *  trust, its one spelling, so every sender before the delivery recipe is unchanged, and a box that predates a recipe
+ *  refuses its `recipe` field as it refuses any extra field. */
+export type CaptureRecipe = 'build-trust' | 'delivery' | 'frames' | 'own-lists';
+export const CAPTURE_RECIPE_MAP: Record<CaptureRecipe, true> = { 'build-trust': true, delivery: true, frames: true, 'own-lists': true };
 
 /** The job: capture one build, under a fresh id. */
 export interface CaptureSubmit {
@@ -62,12 +67,16 @@ export interface CaptureSubmit {
   readonly captureId: string;
   /** The Claude Code build, `isClaudeVersion`. */
   readonly build: string;
-  /** Absent: build trust. Present only as `delivery` or `frames` (see {@link CaptureRecipe}). */
-  readonly recipe?: 'delivery' | 'frames';
-  /** Present exactly when `recipe` is: which part of that recipe this capture runs, an index into
+  /** Absent: build trust. Present only as `delivery`, `frames` or `own-lists` (see {@link CaptureRecipe}). */
+  readonly recipe?: 'delivery' | 'frames' | 'own-lists';
+  /** Present exactly when `recipe` is `delivery` or `frames`: which part of that recipe this capture runs, an index into
    *  `deliveryResult.ts#deliveryParts` (the capture owner's call 1148) or `framesResult.ts#FRAMES_PARTS` (one case at one
-   *  pane size). Each part is a capture of its own. */
+   *  pane size). Each part is a capture of its own. Absent on an own-lists submission. */
   readonly part?: number;
+  /** Present exactly when `recipe` is `own-lists` (own lists W1b, spec 2026-12-14 section 4.3): the surfaced role whose
+   *  launch row the capture runs (`ownListsResult.ts#isOwnListsRole`). One word, composed by the box from its own release
+   *  and used by no spawn, path, argument or environment on the wire. Absent on every other submission. */
+  readonly role?: FleetRole;
 }
 
 /** The recipe a submission names: absence is build trust. */
@@ -106,6 +115,10 @@ export interface CaptureAnswer {
    *  there when there is no result and on every other state. A frames capture's `result` is always null, and a frame
    *  names `delivery` or `frames`, never both. */
   readonly frames?: FramesCaptureResult | null;
+  /** An own-lists capture's frames only, and every one of them (absent on the other recipes'; own lists W1b): its result
+   *  on `ended`, null there when there is no result and on every other state. An own-lists capture's `result` is always
+   *  null, and a frame names one of `delivery`, `frames` or `ownLists`, never two. */
+  readonly ownLists?: OwnListsCaptureResult | null;
 }
 
 // ── the recording ────────────────────────────────────────────────────────────────────────────────────────────────

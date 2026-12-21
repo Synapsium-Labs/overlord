@@ -1152,3 +1152,29 @@ describe('statusline-command.sh states "no 5h window on this account" only after
     expect(limitsRow(home, 'gpt')).toBeNull();
   });
 });
+
+// @promise OVD-S1
+it.each([
+  [70_066, 272_000, 142_800, 49, 25],
+  [108_799, 272_000, 142_800, 76, 39],
+  [108_800, 272_000, 142_800, 76, 40],
+  [110_824, 1_000_000, 184_000, 60, 11],
+] as const)('full window pressure counts %i current tokens once', (tokens, size, client, reported, expected) => {
+  const home = seed('ccrc-pressure-'); mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+  const payload = JSON.parse(usagePayload());
+  payload.context_window = {
+    used_percentage: reported, total_input_tokens: 9_000_000, context_window_size: size,
+    current_usage: { input_tokens: tokens - 60_000, cache_read_input_tokens: 55_000,
+      cache_creation_input_tokens: 5_000, output_tokens: 5_000 },
+  };
+  const r = spawnSync('env', [
+    `HOME=${home}`, `CLAUDE_CONFIG_DIR=${home}/.zeta`, 'TMUX_PANE=%3', 'CCRC_KEEPALIVE_PROBE=',
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW=${client}`, 'bash', '-c',
+    'export PATH="$1:$PATH"; exec bash "$2"', 'pressure', tmuxSaying(home, 'cc-pressure'), SCRIPT,
+  ], { input: JSON.stringify(payload), encoding: 'utf8' });
+  expect(r.status).toBe(0);
+  expect(plain(r.stdout)).toContain(expected + '%');
+  expect(usageFile(home, 'pressure.json')).toMatchObject({
+    ctxInput: tokens, compactWindow: client, ctxWindow: size, ctxPct: expected, ctxTokens: 9_000_000,
+  });
+});

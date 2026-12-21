@@ -415,8 +415,14 @@ export interface ReadReq   { t: 'req'; id: number; op: 'read'; path: string }
 /** `maxBytes` is ADDITIVE (delegation wave 3): an older caller omits it and gets the answer it always got, key for key.
  *  Present, the agent reads no more than `maxBytes` bytes from `offset` and additionally answers `dataB64`, the canonical
  *  base64 of exactly the bytes it read (see `isReadFromRange` for what a valid request is). It is the same op with one
- *  optional field — no new op, no ready-frame word, no `FLEET_PROTO` bump. */
-export interface ReadFromReq { t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes?: number }
+ *  optional field — no new op, no ready-frame word, no `FLEET_PROTO` bump.
+ *
+ *  `bytesOnly` is ADDITIVE beside it, for a caller that reads the BYTES and ignores `data`: only the literal `true`, and
+ *  only with a valid `maxBytes` (anything else is a malformed frame, `bad-request`). The agent then answers `dataB64`
+ *  and `size` (and `ident`) with no `data`, so the bytes cross the link once, not twice. An agent that predates it
+ *  ignores the flag and answers `data` and `dataB64` as before, which a byte reader reads the same (it reads `dataB64`
+ *  alone). Again no new op, no ready-frame word, no `FLEET_PROTO` bump. */
+export interface ReadFromReq { t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes?: number; bytesOnly?: true }
 export interface ReadB64Req { t: 'req'; id: number; op: 'readB64'; path: string }
 /** `times` is ADDITIVE (console speed S1): an agent that lists `READDIR_MTIMES_OP` in `ready.ops` answers
  *  `times: Record<name, mtimeMs>` beside `names`; an older caller omits it and gets the answer it always got. */
@@ -468,7 +474,7 @@ export interface DiskReq { t: 'req'; id: number; op: 'disk' }
  *  Every argument failure is answered `ok: true` with `kind: 'refused'` and the node's `fleetIdentity`, never
  *  `bad-request`, which from this op means "the agent predates it". */
 export interface TestboxAdminReq { t: 'req'; id: number; op: 'testbox-admin'; sub: TestboxAdminSub; fields: TestboxAdminFields }
-export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq;
+export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq|TestboxKitOpReq;
 export interface ResOk  { t: 'res'; id: number; ok: true;  [k: string]: unknown } // op-specific payload fields below
 /** `detail` is ADDITIVE (design 2026-09-20 §10, D-3373): what an
  *  agent can say beyond the word — the `--detach` parent's first stderr line,
@@ -480,6 +486,8 @@ export interface ResErr { t: 'res'; id: number; ok: false; err: string; detail?:
 //   readFrom WITH `maxBytes` → {data: string, dataB64: string, size: number}|{data: null, absent?: true}: `data` is the old lossy UTF-8
 //   decode of the bounded bytes, `dataB64` their canonical base64, and a reader that needs the BYTES reads `dataB64` alone — an older agent
 //   ignores `maxBytes` and sends no `dataB64`, which a byte reader must take as unmeasured, never as text to re-encode;
+//   readFrom WITH `maxBytes` AND `bytesOnly` → {dataB64: string, size: number, ident?: string}|{data: null, absent?: true}: no `data` key on
+//   success; an agent that predates `bytesOnly` answers the line above instead, and the byte reader reads both the same;
 // readB64 → {dataB64: string|null, absent?: true, tooLarge?: true, size?: number}; readdir → {names: string[], times?: Record<string, number>}|{names: null, absent?: true}
 //   (`absent` only on a proven ENOENT; an older agent sends a bare {names: null} for every failure, which is unmeasured, never absent);
 //   stat → {mtimeMs, size}|{missing: true, absent?: true};
@@ -1070,11 +1078,15 @@ export const PRESSURE_OP = 'pressure';
  *  (`readHostMachine`, `agent-older`), never as a small machine. A box with no PSI (the two kernel files unreadable)
  *  answers `PressureOpSizeOnly`: a size does not depend on the PSI, and a reply with no PSI reads as no reading
  *  (`readHostPsi`), exactly as the error such a box answered before did. */
-export type PressureOpReply = HostPsi & { headroomBytes?: number | null; machine?: HostMachine | null; testQueue?: TestQueueWire | null };
+export type PressureOpReply = HostPsi & { headroomBytes?: number | null; machine?: HostMachine | null; testQueue?: TestQueueWire | null;
+  /** D-9702: the most stalled session scopes, worst first (`SCOPE_STALLS_MAX` at most), or `null` when the slice could not
+   *  be read. ADDITIVE: an older agent omits it, which the one reader (`shared/pressure.ts#readScopeStalls`) reads as
+   *  `agent-older`. */
+  scopes?: readonly ScopeStall[] | null };
 /** The `pressure` op's reply from a box with no PSI: the size alone, and the test queue (ADDITIVE, D-9334: an older agent
  *  omits `testQueue`, which the server's one reader, `shared/pressure.ts#readTestQueue`, reads as `agent-older`). */
 export interface PressureOpSizeOnly { machine: HostMachine | null; testQueue?: TestQueueWire | null }
-import type { HostMachine, HostPsi, TestQueueWire } from './pressure.js';
+import type { HostMachine, HostPsi, ScopeStall, TestQueueWire } from './pressure.js';
 
 // ── the `testbox` and `testbox-tools-sync` ops (test box plan TB9, D-7411; spec 2026-10-28 §2.7, §2.10) ─────────────
 // The fleet agent reads its host's test box settings through the wrapper's own printer, measures the six tools with
@@ -1358,17 +1370,21 @@ export type ModelsAsked = ModelsOpOutcome | { kind: 'unsupported' } | { kind: 'l
 // The build capture lane's job to the test box: the fleet agent reads its host's test box settings as the `testbox` op does
 // (the same fixed spawn, the same token file), opens one WebSocket to the box, sends `capture.submit` for the one build
 // the request names (`isClaudeVersion`, checked by `validateReq` before any case body runs) under a fresh capture id, and
-// waits for that capture's `refused` or `ended` state within `TESTBOX_CAPTURE_DEADLINE_MS`. The build is the op's only
-// field; no field reaches a spawn or a path. Declared at the file's foot so no line cited above moves. ADDITIVE: no
+// waits for that capture's `refused` or `ended` state within `TESTBOX_CAPTURE_DEADLINE_MS`. Its fields are the build and,
+// additively, a recipe with its `part` (delivery, frames) or its `role` (own lists); each is used only inside that one
+// `capture.submit` frame, and none reaches a spawn, a path, argv or environment. Declared at the file's foot so no line
+// cited above moves. ADDITIVE: no
 // `FLEET_PROTO` bump; an agent that predates it answers `bad-request` and is never sent it (the server reads `ready.ops`
 // first).
 
 /** ONE member of the `req` envelope. A frame with any other extra field is a malformed frame (`bad-request`). `recipe`
  *  (Desktop polish wave 178) is additive: absent is build trust; present, only `delivery` or `frames` (Desktop polish wave
- *  187), which an agent that predates it refuses `bad-request` as it refuses any extra field. `part` is present exactly with
- *  `recipe`: which part of that recipe (`deliveryResult.ts#deliveryParts`, the capture owner's call 1148;
- *  `framesResult.ts#FRAMES_PARTS`). */
-export interface TestboxCaptureReq { t: 'req'; id: number; op: 'testbox-capture'; build: string; recipe?: 'delivery' | 'frames'; part?: number }
+ *  187) or `own-lists` (Overlord own lists W1b, spec 2026-12-14 section 4.3), which an agent that predates it refuses
+ *  `bad-request` as it refuses any extra field. `part` is present exactly with `delivery` or `frames`: which part of that
+ *  recipe (`deliveryResult.ts#deliveryParts`, the capture owner's call 1148; `framesResult.ts#FRAMES_PARTS`). `role` is
+ *  present exactly with `own-lists`, never `part`: the surfaced role whose launch row the box runs
+ *  (`ownListsResult.ts#isOwnListsRole`). */
+export interface TestboxCaptureReq { t: 'req'; id: number; op: 'testbox-capture'; build: string; recipe?: 'delivery' | 'frames' | 'own-lists'; part?: number; role?: FleetRole }
 
 /** The op's name, and the word an agent that answers it lists in `ready.ops`. */
 export const TESTBOX_CAPTURE_OP = 'testbox-capture';
@@ -1384,11 +1400,17 @@ export const TESTBOX_CAPTURE_REQUEST_MS = TESTBOX_CAPTURE_DEADLINE_MS + 2 * 60_0
  *  `not-taken` (the box closed the connection as a policy refusal of the frame: a box that predates the job kind),
  *  `refused` (a `capture.state refused`, its word in `refusal`), `answered` (a `capture.state ended`; `result` is null when
  *  the box had no verdict), `unanswered` (no refused or ended state within the deadline, the connection lost after the
- *  job was sent, or a frame for this capture off its shape). */
-export type TestboxCaptureOutcome = 'unconfigured' | 'unreachable' | 'bad-answer' | 'not-taken' | 'refused' | 'answered' | 'unanswered';
+ *  job was sent, or a frame for this capture off its shape), and `unread` (after the job was sent, the box ended the
+ *  capture with an own-lists result this side's reader refuses, most likely another release's shape; an own-lists request's reply only,
+ *  with `refusal`, `result` and `ownLists` null and `detail` a short sentence). */
+export type TestboxCaptureOutcome = 'unconfigured' | 'unreachable' | 'bad-answer' | 'not-taken' | 'refused' | 'answered' | 'unanswered' | 'unread';
 export const TESTBOX_CAPTURE_OUTCOME_MAP: Record<TestboxCaptureOutcome, true> = {
-  unconfigured: true, unreachable: true, 'bad-answer': true, 'not-taken': true, refused: true, answered: true, unanswered: true,
+  unconfigured: true, unreachable: true, 'bad-answer': true, 'not-taken': true, refused: true, answered: true, unanswered: true, unread: true,
 };
+
+/** The `detail` of an `unread` reply. It claims no more than the test measures: the result names this build, role and
+ *  recipe and this side's reader refuses it, which is most likely another release's shape and can be a box-side fault. */
+export const OWN_LISTS_UNREAD_DETAIL = "the test box answered an own-lists result in a shape this side's reader refuses, most likely from another release";
 
 /** The op's reply. `refusal` only on `refused`; `result` only on `answered` (and null there when the box had no
  *  verdict); `detail` is a short sentence for the log, never a decision input. */
@@ -1404,6 +1426,10 @@ export interface TestboxCaptureReply {
    *  box had no result and on every other outcome. A frames reply's `result` is always null, and a reply never names
    *  both `delivery` and `frames`. */
   readonly frames?: FramesCaptureResult | null;
+  /** An own-lists request's reply only, and always on it (Overlord own lists W1b): its result on `answered`, null when the
+   *  box had no result and on every other outcome. An own-lists reply's `result` is always null, and a reply never names
+   *  more than one of `delivery`, `frames` and `ownLists`. */
+  readonly ownLists?: OwnListsCaptureResult | null;
 }
 
 /** THE ONE READER of a `testbox-capture` op's reply (the `res` frame itself: its envelope fields `t`, `id` and `ok` are not
@@ -1414,13 +1440,28 @@ export interface TestboxCaptureReply {
  *  capture with no verdict, it would count against the trust lane's retry for that build (the capture owner's call 1135). A
  *  delivery request names its `part`, and its result must echo it (call 1148); with no part there is no answer. A frames
  *  request (`recipe: 'frames'`, Desktop polish wave 187) is read the same way, its result in `frames` by
- *  `readFramesCaptureResult`; a build-trust reply naming `frames` is no answer to trust either. */
-export function readTestboxCaptureReply(raw: unknown, build: string, recipe: CaptureRecipe = 'build-trust', part?: number): TestboxCaptureReply | null {
+ *  `readFramesCaptureResult`; a build-trust reply naming `frames` is no answer to trust either. An own-lists request
+ *  (`recipe: 'own-lists'`, Overlord own lists W1b) names its `role` and is read the same way, its result in `ownLists` by
+ *  `readOwnListsCaptureResult` for that role; with no role there is no answer, and a build-trust reply naming `ownLists`
+ *  is no answer to trust. */
+export function readTestboxCaptureReply(raw: unknown, build: string, recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole): TestboxCaptureReply | null {
+  if (recipe === 'own-lists') {
+    // As the frames arm: a reply with no `ownLists` field does not echo the recipe, which the checks below refuse.
+    if (!isObj(raw)) return null;
+    const { ownLists: ol, ...rest } = raw;
+    const base = readCaptureBase(rest, build, true);
+    if (base === null || base.result !== null) return null;
+    if (base.outcome !== 'answered' && ol !== null) return null;
+    if (role === undefined) return null;
+    const ownLists = ol === null ? null : readOwnListsCaptureResult(ol, build, role);
+    if (ol !== null && ownLists === null) return null;
+    return { ...base, ownLists };
+  }
   if (recipe === 'frames') {
     // As the delivery arm: a reply with no `frames` field does not echo the recipe, which the two checks below refuse.
     if (!isObj(raw)) return null;
     const { frames: fr, ...rest } = raw;
-    const base = readTestboxCaptureReply(rest, build);
+    const base = readCaptureBase(rest, build, false);
     if (base === null || base.result !== null) return null;
     if (base.outcome !== 'answered' && fr !== null) return null;
     if (part === undefined) return null;
@@ -1433,7 +1474,7 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     // (on an answered reply the result's reader refuses it; on any other, it is not null).
     if (!isObj(raw)) return null;
     const { delivery: d, ...rest } = raw;
-    const base = readTestboxCaptureReply(rest, build);
+    const base = readCaptureBase(rest, build, false);
     if (base === null || base.result !== null) return null;
     if (base.outcome !== 'answered' && d !== null) return null;
     // The result must echo the part asked (call 1148); a delivery request with no part has no answer.
@@ -1442,10 +1483,18 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     if (d !== null && delivery === null) return null;
     return { ...base, delivery };
   }
-  if (isObj(raw) && (Object.prototype.hasOwnProperty.call(raw, 'delivery') || Object.prototype.hasOwnProperty.call(raw, 'frames'))) return null;
+  return readCaptureBase(raw, build, false);
+}
+
+/** The four-field base of a capture reply, shared by every recipe's arm of {@link readTestboxCaptureReply}. `admitUnread`
+ *  is true for an own-lists request's arm only: the outcome `unread` is that recipe's word, and any other recipe's reply
+ *  naming it is no answer to trust. */
+function readCaptureBase(raw: unknown, build: string, admitUnread: boolean): TestboxCaptureReply | null {
+  if (isObj(raw) && (['delivery', 'frames', 'ownLists'] as const).some((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   if (!isObj(raw) || !['outcome', 'refusal', 'result', 'detail'].every((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   const { outcome, refusal, result, detail } = raw;
   if (typeof outcome !== 'string' || !Object.prototype.hasOwnProperty.call(TESTBOX_CAPTURE_OUTCOME_MAP, outcome)) return null;
+  if (outcome === 'unread' && !admitUnread) return null;
   if (!shortTextOrNull(detail)) return null;
   if ((outcome === 'refused') !== (refusal !== null)) return null;
   if (refusal !== null && (typeof refusal !== 'string' || !Object.prototype.hasOwnProperty.call(CAPTURE_REFUSAL_MAP, refusal))) return null;
@@ -1454,10 +1503,21 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
   if (result !== null && read === null) return null;
   return { outcome: outcome as TestboxCaptureOutcome, refusal: refusal as CaptureRefusal | null, result: read, detail };
 }
+
+/** True exactly when `raw` is an `answered` own-lists reply whose envelope reads once its `ownLists` is set aside, and whose
+ *  `ownLists` is a result for this `build` and `role` that the result's reader refuses ({@link ownListsResultUnread}): the
+ *  box answered, in a shape this side refuses (most likely another release's). The server's remote arm asks it of a reply its reader refused. */
+export function ownListsReplyUnread(raw: unknown, build: string, role: FleetRole): boolean {
+  if (!isObj(raw) || raw['outcome'] !== 'answered' || raw['ownLists'] === null || raw['ownLists'] === undefined) return false;
+  if (!ownListsResultUnread(raw['ownLists'], build, role)) return false;
+  return readTestboxCaptureReply({ ...raw, ownLists: null }, build, 'own-lists', undefined, role) !== null;
+}
 import { CAPTURE_REFUSAL_MAP, type CaptureRecipe, type CaptureRefusal } from './claudeBuildCapture.js';
 import { readBuildCaptureResult, type BuildCaptureResult } from './claudeBuildTrust.js';
 import { readDeliveryCaptureResult, type DeliveryCaptureResult } from './deliveryResult.js';
+import type { FleetRole } from './fleetRoles.js';
 import { readFramesCaptureResult, type FramesCaptureResult } from './framesResult.js';
+import { ownListsResultUnread, readOwnListsCaptureResult, type OwnListsCaptureResult } from './ownListsResult.js';
 
 // ── the `witness` op (Overlord W1, w1-authority-journal.md Task 6; spec §7.6) ──
 // The server offers the agent its current authority tuple; the agent keeps the higher epoch in its own file
@@ -1502,3 +1562,96 @@ export function readReadyWitness(raw: unknown): ReadyWitness {
   const p = parseWitnessTuple(raw);
   return p.ok ? { kind: 'tuple', tuple: p.tuple } : { kind: 'malformed' };
 }
+
+// ── the `testbox-kit` op (Kit W25, plan docs/superpowers/plans/2026-12-18-kit-w25-install.md; vocabulary `shared/kitInstall.ts`) ──
+// The server's job to the test box for a package install: fetch and check one source (`kit.submit`, answered by the box's
+// refused or ended `kit.state`), or release or drop a checked install's tar (`kit.act`, answered by `kit.acted`). The fleet
+// agent reads its host's test box settings as the `testbox-capture` op does, opens one WebSocket to the box, sends the one
+// frame and waits for its answer. Its request is a union by `act` (below); the agent's `validateReq` reads the frame's body (the
+// frame less `t`, `id` and `op`) through `readTestboxKitReq`, which refuses any field it does not name. ADDITIVE: no
+// `FLEET_PROTO` bump and no `TESTBOX_PROTO` bump; an agent that predates it never lists the op in `ready.ops`, so the server
+// never sends it. Declared at the file's foot so no line cited above moves.
+
+/** The op's name, and the word an agent that answers it lists in `ready.ops`. */
+export const TESTBOX_KIT_OP = 'testbox-kit';
+
+/** How long the agent waits, after a `kit.submit` was sent, for its `refused` or `ended` state (a fetch of a 64 MiB package
+ *  and its check). A fetch still queued or running then is `timeout`. */
+export const TESTBOX_KIT_DEADLINE_MS = 10 * 60_000;
+
+/** The op's request body: fetch a source, release a checked install's tar (with its hash), or drop it. */
+export type TestboxKitReq =
+  | { act: 'fetch'; installId: string; source: KitInstallSource }
+  | { act: 'release'; installId: string; tarSha256: string }
+  | { act: 'drop'; installId: string };
+
+const KIT_INSTALL_ID = /^[0-9a-f]{32}$/;
+
+/** THE ONE READER of the op's request body: the value read, or `null` for any shape it does not accept (an extra field, a bad
+ *  id, a source or hash off its grammar). */
+export function readTestboxKitReq(raw: unknown): TestboxKitReq | null {
+  if (!isObj(raw)) return null;
+  const keys = Object.keys(raw);
+  const only = (want: readonly string[]): boolean => keys.length === want.length && want.every((k) => Object.prototype.hasOwnProperty.call(raw, k));
+  const id = raw['installId'];
+  if (typeof id !== 'string' || !KIT_INSTALL_ID.test(id)) return null;
+  if (raw['act'] === 'fetch') {
+    if (!only(['act', 'installId', 'source'])) return null;
+    const source = readKitInstallSource(raw['source']);
+    return source === null ? null : { act: 'fetch', installId: id, source };
+  }
+  if (raw['act'] === 'release') {
+    if (!only(['act', 'installId', 'tarSha256'])) return null;
+    const h = raw['tarSha256'];
+    return typeof h === 'string' && /^[0-9a-f]{64}$/.test(h) ? { act: 'release', installId: id, tarSha256: h } : null;
+  }
+  if (raw['act'] === 'drop') return only(['act', 'installId']) ? { act: 'drop', installId: id } : null;
+  return null;
+}
+
+/** Why the op has no frame to give: `no-op` (the agent does not list the op: the server's own word, never on the wire),
+ *  `timeout` (no refused or ended state within the deadline, or no `kit.acted`), `transport` (the box could not be reached or
+ *  the connection was lost), `box-unsupported` (the box closed on the frame as a policy refusal: it predates the frames). */
+export type TestboxKitFailure = 'no-op' | 'timeout' | 'transport' | 'box-unsupported';
+export const TESTBOX_KIT_FAILURE_MAP: Record<TestboxKitFailure, true> = { 'no-op': true, timeout: true, transport: true, 'box-unsupported': true };
+
+/** The op's answer: the box's frame, or why there is none. A `fetch` is answered by a terminal `kit.state`, a `release` or
+ *  `drop` by its `kit.acted`. */
+export type TestboxKitReply = { ok: true; reply: KitStateFrame | KitActedFrame } | { ok: false; reason: TestboxKitFailure };
+
+/** THE ONE READER of a `testbox-kit` op's answer (the `res` frame's `t`, `id` and `ok` are not read), for the request that was
+ *  sent: the payload is `{ reply: <frame> }` or `{ reason: 'timeout' | 'transport' | 'box-unsupported' }`, read to the union
+ *  above. The frame is read by `readTestboxFrame`, and must be the answer to THIS request: a `kit.state` for a fetch, in its
+ *  terminal state (`refused` or `ended`), a `kit.acted` for the same act, each naming the request's install. `null` is "no
+ *  answer to trust". */
+export function readTestboxKitReply(raw: unknown, req: TestboxKitReq): TestboxKitReply | null {
+  if (!isObj(raw)) return null;
+  const { t: _t, id: _id, ok: _ok, ...rest } = raw;
+  const keys = Object.keys(rest);
+  if (keys.length !== 1) return null;
+  if (keys[0] === 'reason') {
+    const r = rest['reason'];
+    // `no-op` is the server's own word for an agent that never listed the op; it is never an answer an agent gives.
+    return r === 'timeout' || r === 'transport' || r === 'box-unsupported' ? { ok: false, reason: r } : null;
+  }
+  if (keys[0] !== 'reply' || !isObj(rest['reply'])) return null;
+  const read = readTestboxFrame(JSON.stringify(rest['reply']));
+  if (!read.ok) return null;
+  const f = read.value;
+  if (req.act === 'fetch') {
+    if (f.t !== 'kit.state' || f.installId !== req.installId || (f.state !== 'refused' && f.state !== 'ended')) return null;
+    return { ok: true, reply: f };
+  }
+  if (f.t !== 'kit.acted' || f.installId !== req.installId || f.act !== req.act) return null;
+  return { ok: true, reply: f };
+}
+import { readKitInstallSource, type KitActedFrame, type KitInstallSource, type KitStateFrame } from './kitInstall.js';
+
+/** The `testbox-kit` op's member of the `req` envelope: the envelope's own `t`, `id` and `op`, and the request body
+ *  (`TestboxKitReq`, read by `readTestboxKitReq`) beside them. */
+export type TestboxKitOpReq = { t: 'req'; id: number; op: typeof TESTBOX_KIT_OP } & TestboxKitReq;
+
+/** How long the agent waits for a `kit.acted` after a `kit.act` (a release or a drop moves one tar). */
+export const TESTBOX_KIT_ACT_DEADLINE_MS = 60_000;
+/** The server's request deadline for the op: the longer wait plus the settings read and the box's hello. */
+export const TESTBOX_KIT_REQUEST_MS = TESTBOX_KIT_DEADLINE_MS + 2 * 60_000;

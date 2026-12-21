@@ -44,9 +44,12 @@ export const SETTINGS_INDEX_TEXT = {
     automation: 'What the server does to the fleet by itself: checking on quiet workers, abandoning dispatches that never '
       + 'came back, and clearing what dead sessions leave behind.',
     security: 'Who can open this console, and the key the fleet box uses to call this server.',
+    // Projects P1: what a project is, in the design's words (§1, second ruling).
+    projects: 'Your projects: the repositories each one works with, and the programmes that run in it.',
     integrations: 'Linear keys and project linking, GitHub, and the folders, item links and default branches used by Docs.',
     overlord: 'The Overlord: start, rebind, restart or retire it, how far it acts alone, its model class and accounts, when it '
       + 'renews, and the facts it reads about each account.',
+    'edit-as-json': 'The whole settings document as text, to copy or save as a file.',
     // Polish wave 214: the Debug section's purpose line, the design note's (§2.3) words.
     debug: 'Measurements, test lanes and raw readings for developing ccrc. Nothing here is needed to run the fleet.',
   } satisfies Record<SettingsSectionId, string>,
@@ -529,6 +532,15 @@ export const SETTINGS_CARDS = {
       purpose: 'Names the relay checks outgoing text for. The list is never shown back.',
     },
   },
+  /** Projects P1: one card, the projects list; its sentences are `projectsWords.ts`'s. */
+  projects: {
+    list: {
+      scope: SETTINGS_SCOPE.fleet, title: 'Projects',
+      purpose: 'Group programmes into projects. Each project shows the repositories its programmes use.',
+    },
+  },
+  /** Settings plan S1 Task 5: Edit as JSON is one document and no cards; its words are `editAsJsonWords.ts`'s. */
+  'edit-as-json': {},
   /** Polish wave 214: Settings › Debug holds cards moved from Automation (shadowLanes, testbox, transcripts), Updates
    *  (boxSettings) and Security (approvalCensus). Each keeps its head under the key above that its component reads, so this
    *  list is empty: the page's order is `DebugSection.tsx`'s. */
@@ -540,6 +552,14 @@ export const SETTINGS_CARDS = {
 export const SECURITY_MOVED_TEXT = {
   note: 'Linear keys and project linking are now in Integrations.',
   link: 'Open Integrations',
+} as const;
+
+/** Automation's pointer for a link that still opens it for the cards polish wave 214 moved to Debug: a Waiting on you item
+ *  written before that wave names `/settings/automation` in its text. The note names the three cards by their own titles;
+ *  the section's name stays a literal, held to `SETTINGS_SECTIONS` by a case. */
+export const AUTOMATION_MOVED_TEXT = {
+  note: `${SETTINGS_CARDS.automation.shadowLanes.title}, ${SETTINGS_CARDS.automation.testbox.title} and ${SETTINGS_CARDS.automation.transcripts.title} are now in Debug.`,
+  link: 'Open Debug',
 } as const;
 
 /** Box token's head without its purpose line (above). */

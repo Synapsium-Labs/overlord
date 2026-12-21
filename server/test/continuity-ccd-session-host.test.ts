@@ -109,6 +109,13 @@ describe('deliver', () => {
     expect(await harness({ send: async () => no }).host.deliver(ID, 'renewal-first-prompt')).toEqual({ kind: 'refused', reason: 'draft-present' });
     expect(await harness({ send: async () => { throw new Error('gone'); } }).host.deliver(ID, 'renewal-first-prompt')).toEqual({ kind: 'unreachable', detail: 'gone' });
   });
+  it('hands the coordinator\'s first prompt and the continue nudge to send by their own keys (M2-2, M2-3)', async () => {
+    const keys: string[] = [];
+    const h = harness({ send: async (_id, key) => { keys.push(key); return { ok: true }; } });
+    expect(await h.host.deliver(ID, 'coordinator-renewal-first-prompt')).toEqual({ kind: 'sent' });
+    expect(await h.host.deliver(ID, 'renewal-continue-nudge')).toEqual({ kind: 'sent' });
+    expect(keys).toEqual(['coordinator-renewal-first-prompt', 'renewal-continue-nudge']);
+  });
 });
 
 describe('contextUsage', () => {

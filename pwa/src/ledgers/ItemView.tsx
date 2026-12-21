@@ -44,7 +44,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, PROSE, QuickConfirm, RadioFieldset, TextInput, TextLink, cn } from '@overlord/ui';
 import {
-  ANSWER_MAX, SECRET_VALUE_MAX, WAITS_ON_WORDS, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
+  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, decideYourselfRefusal, isApprovalGateItem, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
   type SecretSaveAnswer, type SecretUnmasked, SECRET_TAIL_MIN,
 } from '../../../shared/ledgers';
 import type { AuthStatus, FleetSession, RunSummary } from '../../../shared/api';
@@ -82,6 +82,10 @@ export interface ItemViewProps {
    *  otherwise (D-8931). Rejects with the route's `ApiError` on a refusal. */
   readonly onTick: (answer?: string) => Promise<void>;
   readonly onDismiss: () => Promise<void>;
+  /** "Decide this yourself" (programme console C2, spec 2026-12-15 §5.4 item 1): send the item back to its coordinator. Offered
+   *  beside Mark done where `decideYourselfRefusal` allows it (never O1, O2 or O4). Absent, the act is not offered. Rejects with
+   *  the route's `ApiError` on a refusal. */
+  readonly onDecideYourself?: () => Promise<void>;
   /** The programme has an open run (`programmeIsLive`). When it has none no coordinator is waiting: a tick is refused
    *  `programme-ended`, so only Dismiss is offered, with the line that says why. */
   readonly programmeLive: boolean;
@@ -121,7 +125,7 @@ export interface ItemViewProps {
   /** A map approval's or migration report's body (D-8737, D-8186): counts, entries, each programme's epics and checkpoints, and the
    *  report's lists. `ItemRoute` reads it from `GET /api/migrations/:id`. Absent, such an item draws its why and how with its controls. */
   readonly migration?: { readonly counts: MapCounts; readonly entries: readonly MapEntry[]; readonly structure?: MigrationView['structure']; readonly report?: MigrationView['report'];
-                                  /** The migration's state: a settled report draws Put back only at `applied` (D-9492, P13). */
+                                  /** The migration's state: a settled report draws Put back while it reads `applied` or `failed` (D-9492, D-9518, P13). */
                                   readonly state?: MigrationView['state'] };
 }
 
@@ -417,9 +421,6 @@ function History({ item, now, links }: { item: ItemWire; now: number; links: Tex
   );
 }
 
-/** What joins a note to the choice inside the one `answer` string: the tick carries `{answer}` and no more, and the route
- *  takes any decide answer of 1 to `ANSWER_MAX` characters, so a note travels inside it (departure pl5a-note-in-answer). */
-const NOTE_JOIN = '\n\nNote: ';
 /** The label of the optional note, on a decide item (where it rides inside the answer, above) and on a do item (where it is
  *  the whole answer, D-8931). */
 const NOTE_LABEL = 'Note to the coordinator (optional)';
@@ -460,8 +461,12 @@ function Field({ label, value, onChange, maxLength, hint }: {
   );
 }
 
-function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSecret, removeSecret = removeStoredSecret, stepUpDeps = NO_STEP_UP_DEPS, authStatus = readSignIn, current = true, runs = null, acts, onActed, stuck = false, links, migrationState = null }:
-  Pick<ItemViewProps, 'item' | 'programmeLive' | 'onTick' | 'onDismiss' | 'saveSecret' | 'removeSecret' | 'stepUpDeps' | 'authStatus' | 'current' | 'runs' | 'onActed'> & { acts: ItemActs; stuck?: boolean; links: TextLinkSplitter; migrationState?: MigrationView['state'] | null }): ReactNode {
+/** The act's words and the line under it (programme console C2): the operator's words are the spec's own. */
+export const DECIDE_YOURSELF_WORD = 'Decide this yourself';
+export const DECIDE_YOURSELF_HINT = 'Sends it back to the coordinator: this was theirs to decide, so they record the call and continue.';
+
+function Panel({ item, programmeLive, onTick, onDismiss, onDecideYourself, saveSecret = saveItemSecret, removeSecret = removeStoredSecret, stepUpDeps = NO_STEP_UP_DEPS, authStatus = readSignIn, current = true, runs = null, acts, onActed, stuck = false, links, migrationState = null }:
+  Pick<ItemViewProps, 'item' | 'programmeLive' | 'onTick' | 'onDismiss' | 'onDecideYourself' | 'saveSecret' | 'removeSecret' | 'stepUpDeps' | 'authStatus' | 'current' | 'runs' | 'onActed'> & { acts: ItemActs; stuck?: boolean; links: TextLinkSplitter; migrationState?: MigrationView['state'] | null }): ReactNode {
   const [pick, setPick] = useState<string | null>(null);
   const [own, setOwn] = useState('');
   const [note, setNote] = useState('');
@@ -477,6 +482,9 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
 
   const options = item.options ?? [];
   const decide = item.kind === 'decide';
+  // An approval gate's item takes its outcomes only (the server's tick refuses any other text), so no own answer is offered.
+  // The one reader of the field; an older server sends none and the item draws as before.
+  const gateItem = isApprovalGateItem(item);
   // The one reader of the two fields: an item raised before the rule, or from a server before it, has none and draws as before.
   const rec = recommendationOf(item);
   const whyId = useId();
@@ -485,11 +493,11 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
     ? (pick === OWN ? own.trim() : pick === null ? null : options[Number(pick.slice(1))] ?? null)
     : item.kind === 'value' ? typed.trim() : null;
   const noteText = note.trim();
-  const noteCost = noteText === '' ? 0 : NOTE_JOIN.length + noteText.length;
+  const noteCost = noteText === '' ? 0 : ANSWER_NOTE_JOIN.length + noteText.length;
   // A do item's note is its whole answer, and an empty one is no answer at all (D-8931); a decide's note is joined
   // to its choice.
   const answer: string | null = item.kind === 'do' ? (noteText === '' ? null : noteText)
-    : choice === null ? null : decide && noteText !== '' ? `${choice}${NOTE_JOIN}${noteText}` : choice;
+    : choice === null ? null : decide && noteText !== '' ? `${choice}${ANSWER_NOTE_JOIN}${noteText}` : choice;
   const tooLong = answer !== null && answer.length > ANSWER_MAX;
   const needsAnswer = decide || item.kind === 'value';
   // A decision is an option, or own text that is not empty: a note alone is not one (it would send the coordinator "Note: …" with no choice).
@@ -513,6 +521,8 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
   // A programme with no open run has no coordinator waiting for a tick: nothing is asked, and only Dismiss is offered.
   const ended = (open || checking) && !programmeLive && !acting;
   const mayTick = open && programmeLive && item.kind !== 'secret' && !acting;
+  // "Decide this yourself" where a tick would reach a coordinator, and the one rule allows it (never O1, O2 or O4).
+  const mayHandBack = mayTick && onDecideYourself !== undefined && decideYourselfRefusal(item) === null;
   const secretOpen = open && programmeLive && item.kind === 'secret' && !unreadable;
   const removable = item.kind === 'secret' && stored !== null && item.secretSlot !== null;
   // The Overlord's account hold (home C, plan F17; ruled call 1684): an open hold item's Clear, for the lane its title names.
@@ -527,23 +537,26 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
       {mayTick && decide && (
         <>
           {/* The reasons come BEFORE the choices and describe them, so they are read before the pick; nothing is picked for
-              the operator, who may take any option or write their own. */}
+              the operator, who may take any option; on an ordinary item they may write their own, but an approval gate's item takes one
+              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). The choices are described
+              by the reasons' hidden twin (`twinId`: the same parse drawn again, a fenced block as its code only), so a
+              screen reader never hears a block's language label or its Copy button (wave 261). */}
           {rec !== null && (
             <section className="wi-why-rec" aria-label={RECOMMENDED_WHY_HEADING}>
               <h3 className="wi-h">{RECOMMENDED_WHY_HEADING}</h3>
-              <div id={whyId} className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} /></div>
+              <div className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} twinId={whyId} /></div>
             </section>
           )}
           <RadioFieldset legend="Your decision" name={`item-${item.id}`} optionClassName="wi-opt"
                          {...(rec === null ? {} : { describedBy: whyId })}
                          options={[
                            ...options.map((o, i) => ({ value: `o${i}`, label: <OptionText text={o} recommended={rec?.index === i} /> })),
-                           { value: OWN, label: OWN_WORD },
+                           ...(gateItem ? [] : [{ value: OWN, label: OWN_WORD }]),
                          ]}
                          value={pick} onPick={setPick} />
           {pick === OWN && <Field label={OWN_WORD} value={own} onChange={setOwn} maxLength={ANSWER_MAX - noteCost} />}
           <Field label={NOTE_LABEL} value={note} onChange={setNote}
-                 maxLength={Math.max(0, ANSWER_MAX - (choice?.length ?? 0) - NOTE_JOIN.length)} />
+                 maxLength={Math.max(0, ANSWER_MAX - (choice?.length ?? 0) - ANSWER_NOTE_JOIN.length)} />
         </>
       )}
       {mayTick && item.kind === 'value' && (
@@ -585,17 +598,22 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
           <Button variant="primary" size="fit" disabled={busy || !ready || !current}
                   onClick={() => void run(() => (answer === null ? onTick() : onTick(answer)))}>Mark done</Button>
         )}
+        {mayHandBack && (
+          <Button variant="ghost" size="fit" disabled={busy || !current} aria-describedby={`${whyId}-back`}
+                  onClick={() => { if (onDecideYourself !== undefined) void run(onDecideYourself); }}>{DECIDE_YOURSELF_WORD}</Button>
+        )}
         {ended && (
           <Button variant="ghost" size="fit" disabled={busy || !current} onClick={() => void run(onDismiss)}>Dismiss</Button>
         )}
       </div>
+      {mayHandBack && <p className="wi-hint" id={`${whyId}-back`}>{DECIDE_YOURSELF_HINT}</p>}
       {/* The operator's own response (Overlord W1, C69): apart from the answer marks' boxes above, off on a saved copy. */}
       {current && <HandledElsewhere target={{ kind: 'item', id: item.id }} />}
     </section>
   );
 }
 
-export function ItemView({ item, onTick, onDismiss, programmeLive, now, programme, saveSecret, removeSecret, stepUpDeps, authStatus, current = true, runs = null, sessions = null, onActed, itemHref, migration }: ItemViewProps): ReactNode {
+export function ItemView({ item, onTick, onDismiss, onDecideYourself, programmeLive, now, programme, saveSecret, removeSecret, stepUpDeps, authStatus, current = true, runs = null, sessions = null, onActed, itemHref, migration }: ItemViewProps): ReactNode {
   const { acts, sheets } = useItemActs(sessions, onActed);
   const opened = useMemo(() => [{ kind: 'item' as const, id: item.id }], [item.id]);
   useOpenedReceipt(opened);
@@ -640,7 +658,8 @@ export function ItemView({ item, onTick, onDismiss, programmeLive, now, programm
             <History item={item} now={now} links={links} />
           </section>
         </div>
-        <Panel item={item} programmeLive={programmeLive} onTick={onTick} onDismiss={onDismiss} current={current} runs={runs} acts={acts} links={links} migrationState={migration?.state ?? null}
+        <Panel item={item} programmeLive={programmeLive} onTick={onTick} onDismiss={onDismiss} current={current}
+               {...(onDecideYourself === undefined ? {} : { onDecideYourself })} runs={runs} acts={acts} links={links} migrationState={migration?.state ?? null}
                {...(onActed === undefined ? {} : { onActed })} stuck={migration !== undefined && (item.action?.verb === 'linear-map' || item.action?.verb === 'linear-report')}
                {...(saveSecret === undefined ? {} : { saveSecret })} {...(removeSecret === undefined ? {} : { removeSecret })}
                {...(stepUpDeps === undefined ? {} : { stepUpDeps })}

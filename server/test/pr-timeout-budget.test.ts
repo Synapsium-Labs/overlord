@@ -96,13 +96,14 @@ describe('pr-state fits inside the bound that kills it', () => {
       .toBeLessThanOrEqual(budgetS * (1 - LOCAL_LOOP_RESERVE));
   });
 
-  // THE TRAIN PROOF (D-7362). `--session` makes ONE rows call and may then
-  // spend PR_STATE_TRAIN_TIMEOUT on train records; `--project`, with the three
+  // THE TRAIN PROOF (D-7362). `--session` makes ONE rows call, ONE checks call
+  // for its head's open PRs, and may then spend PR_STATE_TRAIN_TIMEOUT on train records; `--project`, with the three
   // calls above already at the edge of the bound, spends nothing on them and
   // reads only the proofs already kept. Both halves are pinned.
-  it('--session: the rows call plus the train budget fit the bound', () => {
-    const sum = ccdSeconds('PR_GH_TIMEOUT') + ccdSeconds('PR_STATE_TRAIN_TIMEOUT');
-    expect(ccdSeconds('PR_STATE_TRAIN_TIMEOUT')).toBeGreaterThan(0);
+  it('--session: the rows call, the checks call and the train budget fit the bound', () => {
+    const secs = ['PR_GH_TIMEOUT', 'PR_GH_HEAD_CHECKS_TIMEOUT', 'PR_STATE_TRAIN_TIMEOUT'].map(ccdSeconds);
+    secs.forEach((s) => expect(s).toBeGreaterThan(0));
+    const sum = secs.reduce((a, b) => a + b, 0);
     expect(sum).toBeLessThanOrEqual((verbTimeoutMs('pr-state') / 1000) * (1 - LOCAL_LOOP_RESERVE));
   });
 
@@ -111,6 +112,14 @@ describe('pr-state fits inside the bound that kills it', () => {
     const body = src.slice(src.indexOf('\ncmd_pr_state()'), src.indexOf('\ncmd_pr_state()') + 40000);
     expect(body).toContain('local _PR_TRAIN_DEADLINE=$SECONDS\n');
     expect(body).toContain('[[ $mode == --session ]] && _PR_TRAIN_DEADLINE=$(( SECONDS + PR_STATE_TRAIN_TIMEOUT ))');
+  });
+
+  it('--session sets the train deadline AFTER the checks call, so a slow checks read never takes a train proof\'s time', () => {
+    const src = ccdSource();
+    const body = src.slice(src.indexOf('\ncmd_pr_state()'));
+    const checks = body.indexOf('rollups=$(_gh_pr_checks ');
+    expect(checks).toBeGreaterThan(0);
+    expect(body.indexOf('_PR_TRAIN_DEADLINE=$(( SECONDS + PR_STATE_TRAIN_TIMEOUT ))')).toBeGreaterThan(checks);
   });
 
   it('each single call also fits the bound on its own — a trivially true check that stops a silly one', () => {

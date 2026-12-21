@@ -4,7 +4,7 @@
 
 export declare const INJECTED_PROMPT_KEYS: readonly [
   'mail-nudge', 'idle-compact-nudge', 'clear', 'resume', 'compact', 'effort', 'effort-ultracode', 'model', 'renewal-first-prompt',
-  'overlord-first-prompt',
+  'renewal-continue', 'overlord-first-prompt', 'coordinator-renewal-first-prompt', 'renewal-continue-nudge',
 ];
 export type InjectedPromptKey = (typeof INJECTED_PROMPT_KEYS)[number];
 

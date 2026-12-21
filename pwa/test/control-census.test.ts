@@ -152,12 +152,6 @@ const TWIN_FLOORS: Record<string, string> = {
   '.settings-bell-row .bell':
     'NotificationBell in SETTINGS, which has both floors. The fleet header copy '
     + 'is the one the `.bell` entry is about, and it is UNDER on main.',
-  '.ref-bar-doors > .bell':
-    "NotificationBell in REFINED'S DESK BAR, which has both floors (W2 Task S4b, D-5471). The fleet header copy, "
-    + 'still drawn on the phone and in Instrument, is the one the `.bell` entry is about.',
-  '.ins-bar-doors > .bell':
-    "NotificationBell in INSTRUMENT'S DESK BAR, which has both floors (desk-nav Task A, D-8100). The fleet header copy, "
-    + 'still drawn on the phone, is the one the `.bell` entry is about.',
 };
 
 /** Does the rule with exactly this selector declare the floor token? */
@@ -224,7 +218,7 @@ function controls(): Map<string, number[]> {
           || (onClick && lower && tag !== 'button' && tag !== 'a');
         if (interactive) {
           const line = src.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-          const key = `${path.relative(APP_SRC, file)} <${tag}> ${cls}`;
+          const key = `${path.relative(APP_SRC, file).split(path.sep).join('/')} <${tag}> ${cls}`;
           const prev = found.get(key);
           if (prev === undefined) found.set(key, [line]); else prev.push(line);
         }
@@ -269,6 +263,18 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The sign-in URL card\'s Open ↗ (accounts plan Task A22, D-7849): the primary at ≥900 (52px, '
     + '`acct-open-primary`) and the ghost below 900 (`GHOST_ANCHOR`). An anchor, not a button, because it opens the '
     + 'sign-in page in a new tab; the styling is the button\'s, whose base carries `min-h-tap`.',
+  'ledgers/PortfolioBar.tsx <a> (computed)':
+    'VARIANT buttonVariants. The portfolio bar\'s "stalled" and "waiting on you" links (programme console C1): `GHOST_ANCHOR`, the ghost '
+    + 'button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. A project page\'s links (programme console C1): Settings › Projects, a programme card\'s title and an other '
+    + 'session\'s name: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectTreePanel.tsx <a> (computed)':
+    'VARIANT buttonVariants. The side panel tree\'s project and programme names (programme console C1): `GHOST_ANCHOR`, the ghost button '
+    + 'on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectsLandingRoute.tsx <a> (computed)':
+    'VARIANT buttonVariants. The landing\'s list of projects (programme console C1): `GHOST_ANCHOR`, the ghost button on an anchor, '
+    + 'whose `min-h-tap` this census checks.',
   'fleet/CollectLaneSection.tsx <a> (computed)':
     'VARIANT buttonVariants. The paused Cleanup pause card\'s one resume door, '
     + 'a link to Runs that stands alone in the card foot, so it wears the ghost '
@@ -325,6 +331,12 @@ const CONTROLS: Record<string, string> = {
   'inspector/OverviewDoorsSection.tsx <a> insp-link':
     "TOKEN. The overview card's Docs row (desktop polish wave 232): a link, as the ⋯ menu's Docs item was, so the browser's "
     + 'middle click and copy link work on it; `.insp-link` declares the floor.',
+  'inspector/OverviewDocsSection.tsx <a> insp-link':
+    "TOKEN. The overview card's Docs section rows (desktop polish wave 242): the first key spec and plan of the session's "
+    + 'programme, each a link into the Docs reader; `.insp-link` declares the floor.',
+  'inspector/OverviewDocsSection.tsx <a> insp-link insp-docs-all':
+    "TOKEN. The Docs section's See all opens the programme's full list in the Docs reader; the shared `.insp-link` rule "
+    + 'declares the floor.',
   'inspector/OverviewCard.tsx <button> overview-unfold':
     "TOKEN. A folded column's unfold door, the one control on the overview card's rail (session overview card B3): "
     + '`.overview-unfold` declares the floor.',
@@ -338,6 +350,10 @@ const CONTROLS: Record<string, string> = {
   'screens/StuckBand.tsx <button> stuck-head-toggle': 'TOKEN. A Stuck head\'s fold toggle (D-8074): `.stuck-head .stuck-head-toggle` declares the floor.',
   'screens/StuckBand.tsx <a> run-waiting-line': 'TOKEN. The "Waits behind a stuck run." link on a Waiting row (D-8074): `.run-row .run-waiting-line` declares the floor.',
   'screens/StuckBand.tsx <a> run-coordinator': 'TOKEN. A Waiting row\'s Open the coordinator link (D-8074): `.run-row .run-coordinator` declares the floor.',
+  'flows/FlowsScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Flows editor\'s Open Kit (Kit wave 19): the link under a flow\'s needs to the Kit page, where a source '
+    + 'is trusted: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because '
+    + 'it navigates; it stands alone, so it is no in-sentence TextLink.',
   'screens/StuckBand.tsx <button> stuck-head-group': 'TOKEN. A Stuck head\'s group control (D-8074): `.stuck-head .stuck-head-group` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-marker': 'TOKEN. A card\'s "needs you · N" link (D-8075): `.programme-card .programme-card-marker` declares the floor.',
   'screens/ProgrammeCard.tsx <a> programme-card-name': 'TOKEN. A programme\'s name, the door to its page, on a card and a Finished row (D-8075): `.programme-card .programme-card-name` and `.programme-finished-row .programme-card-name` declare the floor.',
@@ -424,10 +440,6 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The three link doors of a refused-close item (the runs rebuild, Task 27, D-8077): "Open the PR", "Open the '
     + 'worker" and "Open the coordinator": `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. Anchors, '
     + 'not buttons, because they navigate; each stands alone on the row, so none is an in-sentence TextLink.',
-  'ledgers/ProgrammeScreen.tsx <a> (computed)':
-    'VARIANT buttonVariants. The Goals page\'s "N waiting on you" link to the one Waiting on you list, filtered to the '
-    + 'programme (desktop-polish PL11, D-7986): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this '
-    + 'census checks. An anchor, not a button, because it navigates; it stands alone, so it is no in-sentence TextLink.',
   'ledgers/ProgrammeHeader.tsx <a> (computed)':
     'VARIANT buttonVariants. The programme header\'s picker rows (desktop polish wave 234): each row links to that programme\'s '
     + 'page: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
@@ -436,6 +448,25 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The Work map\'s run pills (desktop polish wave 234, review 4952 F5): one per run a ticket names, each '
     + 'opening that run: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
     + 'because it navigates; it stands alone beside the row\'s facts, so it is no in-sentence TextLink.',
+  'ledgers/RunDrawer.tsx <a> (computed)':
+    'VARIANT buttonVariants. The run drawer\'s links (programme console C5): the run page, the Inbox and the run\'s claims: '
+    + '`GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. Anchors, not buttons, because they '
+    + 'navigate; each stands alone on the drawer\'s link row, so none is an in-sentence TextLink.',
+  'ledgers/WorkMapTab.tsx <button> (computed)':
+    'SELECTOR .wk-ticket-name. A ticket\'s name on the work map when it opens the ticket\'s brief (programme console C5): the '
+    + 'design system\'s text-link look (`TEXT_LINK`) on a button, because it opens a drawer rather than navigating; the cited rule '
+    + 'declares the floor.',
+  'ledgers/EpicBody.tsx <button> (computed)':
+    'SELECTOR .wk-ticket-name. A ticket\'s name on the epic page when it opens the ticket\'s brief (programme console C5), as on the '
+    + 'work map, wearing the same rule, which declares the floor.',
+  'ledgers/ProgrammeHistoryTab.tsx <a> (computed)':
+    'VARIANT buttonVariants. The History tab\'s rows (programme console C4): each event\'s line opens its object (a run, an epic, '
+    + 'an item, a call): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
+    + 'because it navigates; it stands alone as the row\'s line, so it is no in-sentence TextLink.',
+  'ledgers/ProgrammeMailSection.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Mail section\'s rows (programme console C4): each delivery\'s subject opens the Inbox: `GHOST_ANCHOR`, '
+    + 'the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because it navigates; it stands '
+    + 'alone in its row, so it is no in-sentence TextLink.',
   'ledgers/RunsPanel.tsx <a> (computed)':
     'VARIANT buttonVariants. The Runs & claims tab\'s run rows (desktop polish wave 235): the row\'s run, the run a review reviews, '
     + 'its tickets\' epics and the run it waits on: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census '
@@ -536,6 +567,8 @@ const CONTROLS: Record<string, string> = {
     + 'and short only vertically, and 44 would add about 15px to EVERY '
     + 'compaction marker in a transcript. Grown to 44 once on this branch (V2) '
     + 'and ruled back to main\'s size by the operator (2026-10-15).',
+  'session/ConversationProgramme.tsx <a> (computed)':
+    'VARIANT buttonVariants. Project, programme and waiting links use GHOST_ANCHOR for keyboard focus and the minimum tap target.',
   'session/SessionHeader.tsx <button> (computed)':
     'UNDER .metachip, about 19px: `padding: 3px 9px` around `--fs-2xs` (11px) '
     + 'at line-height 1, plus a hairline. BOTH meta chips, since their classes '
@@ -607,6 +640,10 @@ const CONTROLS: Record<string, string> = {
     + 'floors tall, because a comment is a paragraph and grows by its own resize handle. It wears that one class alone, whose rule '
     + 'in `docs/docs.css` draws the box (edge, radius, ground, ink, the input text size) from the design tokens.',
   'docs/DocsTreeView.tsx <button> docs-row': 'TOKEN. A section or entry row of a Docs directory, the same rule.',
+  'screens/settings/EditAsJsonSection.tsx <textarea> edit-as-json-text':
+    'TOKEN. Settings › Edit as JSON\'s document box (settings S1): `.edit-as-json-text` is `min-height: calc(var(--tap-min) * 3)`, '
+    + 'three floors tall, and opens at 24 rows with its own resize handle. Since S2 it is edited in place: a thumb scrolls, selects '
+    + 'and types in it.',
   'docs/DocsTreeView.tsx <a> (computed)':
     'SELECTOR .docs-action, .docs-hint-link, .docs-owner-link. `DocsPageLink`, the in-app <a> every Docs view navigates through, takes its class from '
     + 'the call site: each standalone use passes one whose rule carries the floor (`.docs-crumb`, `.docs-action`, '
@@ -647,6 +684,10 @@ const CONTROLS: Record<string, string> = {
   'docs/DocLink.tsx <a> (none)':
     'INLINE. The links inside a rendered document, react-markdown\'s `a` for Docs (in-app, fragment and external). '
     + 'WCAG 2.2 SC 2.5.8 exempts a target in a sentence or block of text, as for chat\'s `lib/markdown.tsx <a> (none)`.',
+  // Kit W25 install: the source choice's radios and the trust checkbox, each inside its own label, the hit area.
+  'kit/KitInstallPart.tsx <input> (none)':
+    'SELECTOR .kit-install-choice. The three source choices (a radio each) and the one "Trust this source" checkbox, each inside '
+    + 'its own label, whose rule carries the floor (`--tap-min`), so the whole label line toggles it.',
   // Overlord W1, answer marks: each box sits inside its own label, the hit area.
   'ledgers/AnswerMarkBox.tsx <input> (none)':
     'SELECTOR .wl-mark-hit. One of the operator\'s two answer marks on a Waiting on you question: a checkbox inside its '

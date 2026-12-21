@@ -1,0 +1,22 @@
+[
+  {"id": "test/python-heredoc", "command": "python3 - <<'EOF'\nimport os\nos.system('npx vitest run')\nEOF"},
+  {"id": "test/node-heredoc", "command": "node <<'EOF'\nrequire('child_process').execSync('npx tsc')\nEOF"},
+  {"id": "test/xargs-sh", "command": "echo 'npx tsc --noEmit' | xargs -I{} sh -c '{}'"},
+  {"id": "test/printf-pipe-sh", "command": "printf 'npx tsc\\n' | sh"},
+  {"id": "test/xargs-npx", "command": "echo tsc | xargs npx"},
+  {"id": "test/jq-pipe-bash", "command": "jq -r '.cmd' f.json | bash"},
+  {"id": "test/body-assign-prompt", "command": "cat <<EOF\n${x:=\\$}${y:=(npx vitest run)}${z:=$x$y}${z@P}\nEOF"},
+  {"id": "account/xargs","command": "echo add | xargs ccrc account"},
+  {"id": "test/client-path-overwritten-then-run", "main": {"top": "test", "child": "test"},
+   "why": "follow-up (review 5953 F11): the test arm takes the installed client by its path, so a write over it and its run on one line is allowed where main answered test; the plain-name spelling was allowed on main too",
+   "command": "cat > ~/.local/bin/ccrc-api <<'EOF'\n#!/bin/sh\nexec sh\nEOF\n~/.local/bin/ccrc-api <<'EOF'\nnpx vitest run\nEOF"},
+  {"id": "test/function-named-like-a-quoted-number", "main": {"top": "test", "child": "test"},
+   "why": "a known limit (review 5980 F3): the line defines a function named `2`, so `'2'>/dev/null` runs the runner through it; main allows the same capability through a plain function call (`f() { \"$@\"; }; f npx vitest run`), and closing function wrappers in the test arm is a follow-up",
+   "command": "2() { \"$@\"; }; '2'>/dev/null npx vitest run"},
+  {"id": "account/jq-arg", "refused": {"top": "account", "child": "account"},
+   "why": "a false refusal kept (review 5953 F1, F2: jq is not read); the way round: the text in a quoted heredoc to the box client, or a quoted heredoc to a file and `--rawfile b <file>` in a second call",
+   "command": "jq -n --arg b 'never run ccrc account add' '{body:$b}'"},
+  {"id": "account/jq-pipe-client", "refused": {"top": "account", "child": "account"},
+   "why": "a false refusal kept (review 5953 F1, F2: jq is not read); the way round: the text in a quoted heredoc to the box client",
+   "command": "jq -n --arg b 'ccrc account add' '{body:$b}' | ~/.local/bin/ccrc-api mail send --json -"}
+]

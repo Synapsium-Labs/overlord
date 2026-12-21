@@ -1,6 +1,6 @@
 // Overlord W1a, the renewal hand-offs, Task 6 (plan `w1a-renewal-handoffs.md`): the generations lane writes the PreCompact arm's
 // route field. `precompactField` (L1) reads the soft budget's count alone (m8): `refuse` while a renewal is left, `allow` once it
-// is spent. The lane plans the write for a live long-lived generation only while the `continuity` row is live, only when the
+// is spent, and since coordinator unattended work C1-1 only for the Overlord (a coordinator is `allow` at any count). The lane plans the write for a live long-lived generation only while the `continuity` row is live, only when the
 // field differs from what the registry read, and never over a field it could not read; the acts write it through the route
 // writer. A field that outlives its reason, the row lowered to shadow or its generation ended unreplaced, is retracted to
 // `allow` on every pass, live or shadow (`precompactRetractions`, the coordinator's ruling F2 on review 2312: ccd's route has no
@@ -10,7 +10,6 @@ import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import * as precompactModule from '../src/continuity/precompact.js';
-import { precompactField } from '../src/continuity/precompact.js';
 import { retractionCases } from './sim/handoffSets.js';
 import { generationsPass, type GenerationsDeps, type PlannedAct, type RegistryFacts } from '../src/continuity/generationsLane.js';
 import { runRenewalActs, type PrecompactWrite } from '../src/continuity/renewalActs.js';
@@ -24,23 +23,21 @@ import { mkTmp } from './tmpHelpers.js';
 const COORD = 'lane-a-project-a';
 const U1 = '11111111-1111-4111-8111-111111111111';
 
-describe('precompactField (L1)', () => {
-  it('refuse while the soft budget has a renewal left, allow at or above it; a count that is not one is allow', () => {
-    expect(SOFT_BUDGET.count).toBe(3);
-    expect([0, 1, 2, 3, 4].map(precompactField)).toEqual(['refuse', 'refuse', 'refuse', 'allow', 'allow']);
-    expect(precompactField(Number.NaN)).toBe('allow');
-    expect(precompactField(-1)).toBe('allow');
-    expect(precompactField(1.5)).toBe('allow');
-  });
-});
+// `precompactField` (L1) itself: its cases are written once, in `sim/compactionSets.ts` (`precompactFieldCases`), and run
+// against the real module in `continuity-compaction-first.test.ts` (C1-1 gave it the role). This file holds the lane's use.
 
 describe('precompactRetractions (L1, ruling F2 on review 2312)', () => {
   // Written once, in the mutation set, and run here against the real module.
   for (const [name, run] of Object.entries(retractionCases(precompactModule))) it(name, run);
 });
 
-function fx(live: boolean) {
+/** The lane's fixture: one live generation at rest, of role `overlord` by default (the role whose rows hold
+ *  `compaction-refused` since C1-1, so the cases below keep their meaning), or of the role named. */
+function fx(live: boolean, role: 'overlord' | 'coordinator' = 'overlord', countRead: 'read' | 'fails' = 'read') {
   const s = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-precompact-field-'), '.ccrc', 'coord.db')));
+  // `fails`: the soft renewals' read answers not ok, so the lane's count is NaN (review 6070 F1).
+  const coord: CoordStore = countRead === 'read' ? s
+    : Object.assign(Object.create(s) as CoordStore, { softRenewalsOf: () => ({ ok: false as const, detail: 'unreadable' }) });
   s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
   s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1)").run(COORD);
   if (live) s.setLaneArm(CONTINUITY_LANE, 'live', 1);
@@ -48,7 +45,7 @@ function fx(live: boolean) {
   const st = s.insertStart({ sessionId: COORD, reportId: 'r-1', uuid: U1, source: 'startup', model: null, rowIncarnation: 'inc',
     reportedAt: FAKE_T0, receivedAt: FAKE_T0 });
   if (!st.ok) throw new Error('start');
-  const w = s.mintGeneration({ identity: COORD, sessionId: COORD, role: 'coordinator', term: 1, rowIncarnation: 'inc', startId: st.id,
+  const w = s.mintGeneration({ identity: COORD, sessionId: COORD, role, term: 1, rowIncarnation: 'inc', startId: st.id,
     startReportedAt: FAKE_T0, resumed: false, model: null, lane: 'lane-a', host: null, outcome: 'woken', mono: 1_000, proc: 'p1',
     now: FAKE_T0 }, null, live);
   if (!w.ok) throw new Error('mint');
@@ -57,7 +54,7 @@ function fx(live: boolean) {
   s.advanceCursor({ lane: 'generations', from: 0, to: st.id });
   const gen = (): GenRow => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows[0]!; };
   const pass = (precompact: RegistryFacts['precompact'], more: readonly RegistryFacts[] = []) => {
-    const deps: GenerationsDeps = { coord: s, clock: t.ports.clock, entropy: t.ports.entropy, proc: 'p1', log: () => {}, retried: new Set(),
+    const deps: GenerationsDeps = { coord, clock: t.ports.clock, entropy: t.ports.entropy, proc: 'p1', log: () => {}, retried: new Set(),
       emptyTries: new Map(), gate: () => null };
     const registry: RegistryFacts[] = [{ id: COORD, uuid: U1, lane: 'lane-a', child: { kind: 'none' }, ...(precompact === undefined ? {} : { precompact }) }, ...more];
     return generationsPass(deps, { registry, readings: new Map(), listedAt: t.ports.clock.wall() + 1, canRenew: true });
@@ -95,6 +92,39 @@ describe('the generations lane plans the PreCompact field (Task 6)', () => {
     const f = fx(true);
     expect(fieldActs(f.pass('unread').planned)).toEqual([]);
     expect(fieldActs(f.pass(undefined).planned)).toEqual([]);
+  });
+});
+
+describe('a coordinator\'s generation: allow at any budget count (compaction first, C1-1, spec §9.1)', () => {
+  it('with budget left, allow is planned, and nothing once the registry reads allow', () => {
+    const f = fx(true, 'coordinator');
+    expect(fieldActs(f.pass(null).planned)).toEqual([{ kind: 'precompact-field', value: 'allow' }]);
+    expect(fieldActs(f.pass('allow').planned)).toEqual([]);
+  });
+
+  it('with the budget spent, allow as well', () => {
+    const f = fx(true, 'coordinator');
+    for (let i = 0; i < SOFT_BUDGET.count; i += 1) expect(f.s.recordSoftRenewal(f.gen(), f.gen().observed.ms).ok).toBe(true);
+    expect(fieldActs(f.pass(null).planned)).toEqual([{ kind: 'precompact-field', value: 'allow' }]);
+  });
+
+  it('a registry reading refuse (written by an older build) is planned back to allow', () => {
+    const f = fx(true, 'coordinator');
+    expect(fieldActs(f.pass('refuse').planned)).toEqual([{ kind: 'precompact-field', value: 'allow' }]);
+  });
+
+  // Review 6070 F1: the role is consulted before the count. A coordinator's answer needs no count, so a soft renewals' read that
+  // fails (the count NaN) still plans an old `refuse` back to `allow`.
+  it('with the count unreadable, a registry reading refuse is still planned back to allow', () => {
+    const f = fx(true, 'coordinator', 'fails');
+    expect(fieldActs(f.pass('refuse').planned)).toEqual([{ kind: 'precompact-field', value: 'allow' }]);
+    expect(fieldActs(f.pass('allow').planned)).toEqual([]);
+  });
+
+  it('control: the Overlord, whose answer needs the count, plans nothing from a count it could not read', () => {
+    const f = fx(true, 'overlord', 'fails');
+    expect(fieldActs(f.pass('refuse').planned)).toEqual([]);
+    expect(fieldActs(f.pass('allow').planned)).toEqual([]);
   });
 });
 

@@ -12,7 +12,7 @@ const GENERATION_STATE_MAP = {
   clearing: "the session's host ends the conversation and starts a fresh one",
   carded: 'the anchor is injected, the card is read, and the served hash comes back',
   probing: 'the probes run',
-  degraded: 'no soft renewal; one operator item',
+  degraded: 'no soft renewal; the session is told once, and the operator is asked once its renewals keep degrading (D-9771)',
   ended: 'a later generation replaced it, or the operator ended the binding (terminal)',
 } as const;
 export type GenerationState = keyof typeof GENERATION_STATE_MAP;
@@ -198,6 +198,54 @@ export interface HandoverNote {
   readonly threads: readonly HandoverThread[];
   readonly cautions: readonly string[];
   readonly tone: string;
+  /** The act the next turn takes first, at most `NOTES_CAP.chars`. Optional on the wire (absence permits: a note from before
+   *  the field, or one that names none, carries no key at all). Untrusted text: never read as done, an id, a promise or
+   *  authority (C37). */
+  readonly resume?: string;
+}
+
+/** A free text of a handover note as `readHandoverNote` reads it: the text, and the character cap its field holds. */
+export type HandoverTextMap = (text: string, capChars: number) => string;
+const keepHandoverText: HandoverTextMap = (s) => s;
+
+/**
+ * The ONE reader of a handover note's fields (a refusal says why: `lists` the lists or tone, `thread` one thread, `resume`), as sent or as stored: the handover route, the store's read-back (and so a
+ * checkpoint's stored note) and the verdict (through `mapHandoverText`: its status-word drop and its field caps) all rebuild a
+ * note through it, so a new field is added once, here. `keyOf` reads a thread's reference (each caller's own key reader).
+ * `text` maps every free text with its field's cap, in the order threads (waitsOn, next), cautions, tone, resume; by default
+ * it keeps the text. `resume` present must be a string; absent stays absent (never written as `undefined`, so the JSON of a
+ * note without it does not move).
+ */
+export function readHandoverNote(
+  v: Record<string, unknown>, keyOf: (raw: unknown) => NoteKey | null, text: HandoverTextMap = keepHandoverText,
+): { readonly ok: true; readonly note: HandoverNote } | { readonly ok: false; readonly why: 'lists' | 'thread' | 'resume' } {
+  const { threads: rawThreads, cautions, tone, resume } = v;
+  if (!Array.isArray(rawThreads) || !Array.isArray(cautions) || !cautions.every((x) => typeof x === 'string') || typeof tone !== 'string') {
+    return { ok: false, why: 'lists' };
+  }
+  const threads: HandoverThread[] = [];
+  for (const t of rawThreads as unknown[]) {
+    const o = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
+    const ref = keyOf(o['ref']);
+    if (ref === null || typeof o['waitsOn'] !== 'string' || typeof o['next'] !== 'string') return { ok: false, why: 'thread' };
+    threads.push({ ref, waitsOn: text(o['waitsOn'], NOTES_CAP.chars), next: text(o['next'], NOTES_CAP.chars) });
+  }
+  if (resume !== undefined && typeof resume !== 'string') return { ok: false, why: 'resume' };
+  const base = { threads, cautions: (cautions as string[]).map((c) => text(c, NOTES_CAP.chars)), tone: text(tone, HANDOVER_TONE_MAX_CHARS) };
+  return { ok: true, note: resume === undefined ? base : { ...base, resume: text(resume, NOTES_CAP.chars) } };
+}
+/** `readHandoverNote` for a reader that only needs the note or nothing (the store's read-back). */
+export function handoverNoteFrom(v: Record<string, unknown>, keyOf: (raw: unknown) => NoteKey | null): HandoverNote | null {
+  const r = readHandoverNote(v, keyOf);
+  return r.ok ? r.note : null;
+}
+/** A typed note through the one reader, `readHandoverNote`, every free text through `f` with its field's cap (review 5906 F5):
+ *  the verdict's status-word drop and its field caps are this, so a new free text is added once, in the reader. A note this
+ *  build typed always reads (its thread references are already keys); one that did not would be a broken type, so it throws. */
+export function mapHandoverText(h: HandoverNote, f: HandoverTextMap): HandoverNote {
+  const r = readHandoverNote(h as unknown as Record<string, unknown>, (raw) => raw as NoteKey, f);
+  if (!r.ok) throw new Error(`a typed handover note failed its own reader (${r.why})`);
+  return r.note;
 }
 /** A note's key as one short phrase (`run 12`, `programme prog-a`), for the card and the door's details. */
 export function noteKeyText(k: NoteKey): string {

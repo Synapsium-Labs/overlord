@@ -92,7 +92,9 @@ describe('the programme ledgers’ tables are one new entry that seeds nothing (
       // The class and its proof a later entry adds (the ask list, overlord wave 320; its own pin is coord-db.test.ts).
       ['operatorClass', 'TEXT', 0, null, 0], ['classProof', 'TEXT', 0, null, 0],
       // The effect a later entry adds (delegated rulings PR 2, migration 160; its own pin is coord-db.test.ts).
-      ['effect', 'TEXT', 0, null, 0]]);
+      ['effect', 'TEXT', 0, null, 0],
+      // A server item's subject (D-9770, migration 181; its own pin is item-subject.test.ts).
+      ['subject', 'TEXT', 0, null, 0]]);
     expect(colsOf(db, 'operator_item_events')).toEqual([
       ['id', 'INTEGER', 0, null, 1], ['itemId', 'INTEGER', 1, null, 0], ['at', 'INTEGER', 1, null, 0],
       ['act', 'TEXT', 1, null, 0], ['actor', 'TEXT', 1, null, 0], ['note', 'TEXT', 0, null, 0]]);
@@ -106,8 +108,9 @@ describe('the programme ledgers’ tables are one new entry that seeds nothing (
     // The plan model's six columns come after it (D-8181, migration 59; its own pin is plan-store.test.ts), then the
     // goals versions' four ratification columns (Overlord W1, portfolio B; its own pin is coord-db.test.ts), then the
     // programme lifecycle's five (W1, D-8985: the binding and the placeholder; its own pin is programme-lifecycle-migration),
-    // then the flow pin's two (Flows wave 2, migration 147; its own pin is flows-pin.test.ts).
-    expect(programs.slice(-21, -17)).toEqual([
+    // then the flow pin's two (Flows wave 2, migration 147; its own pin is flows-pin.test.ts), then the project's one (Projects P1,
+    // migration 183; its own pin is products-migration.test.ts).
+    expect(programs.slice(-22, -18)).toEqual([
       ['specPath', 'TEXT', 0, null, 0], ['inShort', 'TEXT', 0, null, 0], ['inShortAt', 'INTEGER', 0, null, 0],
       ['doneWhen', 'TEXT', 0, null, 0]]);
     db.close();
@@ -116,7 +119,8 @@ describe('the programme ledgers’ tables are one new entry that seeds nothing (
   it('the item index is on (program, state)', () => {
     const db = openCoordDb(dbPathIn(mkTmp('ccrc-mig-ledgers-idx-')));
     const idx = db.prepare("SELECT name FROM pragma_index_list('operator_items')").all() as { name: string }[];
-    expect(idx.map((r) => r.name)).toEqual(['operator_items_by_program']);
+    // The subject's partial index is a later entry's (D-9770, migration 181; its own pin is item-subject.test.ts).
+    expect(idx.map((r) => r.name).filter((n) => n !== 'operator_items_subject')).toEqual(['operator_items_by_program']);
     const cols = db.prepare("SELECT name FROM pragma_index_info('operator_items_by_program') ORDER BY seqno").all() as
       { name: string }[];
     expect(cols.map((r) => r.name)).toEqual(['program', 'state']);

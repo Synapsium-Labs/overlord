@@ -27,6 +27,7 @@ import { UNRANKED_CLASS, isServiceClass, type ServiceClass } from '../../../shar
 import { GOAL_CONFLICT_CHOICES, isGoalConflictChoice, type GoalConflictChoice } from '../../../shared/programmeFacts.js';
 import { blockingPairs, relayConflictVerdict, relayFactsOf, type Fact, type RelayFacts, type StandingPairRow } from './overlaps.js';
 import { isRelayBodyWhy, type RelayBody } from './relayBody.js';
+import { movePlanRefusalWord } from './overlordRequests.js';
 import { untrustedBlock } from './untrusted.js';
 
 // --------------------------------------------------------------------------------------------------------- the verdict's words
@@ -119,9 +120,6 @@ export type RelayVerdict =
 const refuse = (word: RelayRefusalWord, detail: RelayDetail | string): RelayVerdict => ({ kind: 'refuse', word, detail, pair: null });
 const hold = (reason: Exclude<RelayHoldReason, 'quote-private-name'>): RelayVerdict => ({ kind: 'hold', reason });
 
-/** The move plan's refusals that mean the operator holds the row (row 2): a stale revision, a taken row, or `needs-you` before
- *  the operator's answer. */
-const OPERATOR_HAS_IT_WORDS: readonly string[] = ['stale-revision', 'taken', 'not-answered'];
 
 // ------------------------------------------------------------------------------------------------------------- the verdict
 
@@ -133,9 +131,7 @@ export function relayVerdict(f: RelayDoorFacts, b: RelayBody): RelayVerdict {
   if (!r.plan.ok) {
     const why = r.plan.why;
     if (why === 'not-found') return refuse('not-found', 'request');
-    if (OPERATOR_HAS_IT_WORDS.includes(why)) return refuse('operator-has-it', why);                               // 2
-    if (why === 'not-in-transaction') return refuse('unavailable', 'not-in-transaction');
-    return refuse('bad-transition', why);                                                                         // 3
+    return refuse(movePlanRefusalWord(why), why);                                                                 // 2, 3
   }
   if (r.hasChildren) return refuse('bad-transition', 'has-children');                                             // 4
   if (b.move === 're-relay') {                                                                                    // 5

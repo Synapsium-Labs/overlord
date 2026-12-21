@@ -13,6 +13,7 @@ import { FleetWatcher, CHILD_RECLAIM_SWEEP_MS } from '../src/watch.js';
 import { readRegistry, type SessionRecord } from '../src/registry.js';
 import { loadConfig } from '../src/config.js';
 import { CoordStore } from '../src/coord/store.js';
+import { OPERATOR_UNMEASURED } from '../src/coord/programmeLifecycleStore.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { ACTOR_FLAGS_CAP, EXPIRE_CAP } from '../src/ccdargv.js';
 import {
@@ -781,5 +782,70 @@ describe('the ranked held bytes ride the pass (D-5943)', () => {
     await threePasses(f);
     expect(f.verbsFor('ws-expire')).toEqual(['demo-a']);
     expect(f.watcher.archivedHeld()?.rows.map((r) => r.sessionId), 'the gone row holds nothing').toEqual(['demo-b']);
+  });
+});
+
+// D-9773: an archived coordinator whose programme has not ended (bound, no open run: between waves) is HELD past its
+// instant, armed or not: no `ws-expire` is composed, the log says so once, and ONE operator item is raised on the
+// programme however many passes follow. Ended, the programme holds nothing and the archive expires as any other. Red with
+// the lane's binding read removed (`ws-expire` composed for it), and with the item step removed (no item).
+describe('an archived coordinator of a programme that has not ended is held (D-9773)', () => {
+  const bindIdle = (f: Fixture, id: string): void => {
+    const r = f.coord.openRun({ program: 'q', title: 'q', project: 'demo', wave: 1, waveOf: null, claimedBy: id });
+    if (!('id' in r)) throw new Error('openRun refused');
+    expect(f.coord.advance(r.id, 'dispatched', 'coordinator').ok).toBe(true);
+    expect(f.coord.closeRun({ runId: r.id, finalState: 'done', causedBy: 'coordinator', handoffCommit: null, program: 'q', viaClosing: true }))
+      .toMatchObject({ ok: true });
+  };
+  const itemsOf = (f: Fixture, id: string) => f.coord.itemsTitledFrom('q', id, "Programme q's coordinator");
+
+  it('no ws-expire however long it is due; one log line and one item, on the programme, for the archive', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const f = await fixture();
+    f.touch(EXPIRE_LANE_LIVE_MARKER);
+    f.plant('demo-coord');
+    bindIdle(f, 'demo-coord');
+    await threePasses(f);
+    f.next(); await f.pass();
+    expect(f.verbsFor('ws-expire')).toEqual([]);
+    expect(f.verbsFor('ws-audit'), 'its instant was learned as any row\'s').toEqual(['demo-coord']);
+    const items = itemsOf(f, 'demo-coord');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ state: 'open', origin: 'ccrc',
+      title: "Programme q's coordinator demo-coord is archived: restore it, hand the programme over, or end it" });
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('held: it is still the coordinator of programme q'))).toHaveLength(1);
+  });
+
+  it('a dismissed item is not raised again for the same archive', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const f = await fixture();
+    f.plant('demo-coord');
+    bindIdle(f, 'demo-coord');
+    await threePasses(f);
+    const [item] = itemsOf(f, 'demo-coord');
+    expect(f.coord.moveItem(item!.id, 'dismiss', 'operator', {}, Date.now(), { programmeHasOpenRun: false })).toMatchObject({ ok: true });
+    // A restarted server has no memory of telling it (its entry is fresh): the dismissed item is what stands.
+    const deps = (f.watcher as unknown as { deps: ConstructorParameters<typeof FleetWatcher>[0] }).deps;
+    const fresh = new FleetWatcher(deps, new Bus(), 10_000);
+    for (let i = 0; i < 3; i++) {
+      f.next();
+      await fresh.sweepArchivedExpiry(await readRegistry(deps.io, deps.cfg), readdirSync(f.reg));
+    }
+    expect(fresh.currentArchivedExpiry().get('demo-coord')?.boundTold, 'the fresh lane did reach the hold').toBe('q');
+    expect(itemsOf(f, 'demo-coord')).toHaveLength(1);
+    expect(itemsOf(f, 'demo-coord')[0]).toMatchObject({ state: 'dismissed' });
+  });
+
+  it('once the programme ends, the archive expires as any other', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const f = await fixture();
+    f.touch(EXPIRE_LANE_LIVE_MARKER);
+    f.plant('demo-coord');
+    bindIdle(f, 'demo-coord');
+    await threePasses(f);
+    expect(f.verbsFor('ws-expire')).toEqual([]);
+    f.coord.decideProgramme({ slug: 'q', to: 'abandoned', edge: 'ended', actor: OPERATOR_UNMEASURED, why: 'test' }, Date.now());
+    f.next(); await f.pass(); f.next(); await f.pass();
+    expect(f.verbsFor('ws-expire')).toEqual(['demo-coord']);
   });
 });

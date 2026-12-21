@@ -16,7 +16,7 @@
 //
 // LAG. One sweep (`STALL_SWEEP_MS`). Empty before the first sweep, after a restart, and while the stall watch is disabled
 // (the sweep clears it then, so a frozen value never ages into a false "quiet").
-import type { RunWorkerTurn } from '../../../shared/api.js';
+import type { RunWorkerTurn } from '../../../shared/runWorker.js';
 import type { TurnMarkRead } from './stall.js';
 
 /** One worker's heartbeat, as every open run on that worker carries it. */

@@ -125,8 +125,13 @@ describe.each([{ width: 390 }, { width: 1440 }])('the Flows screen at $width px'
       expect(await page.getByRole('button', { name: 'Use template' }).count(), 'one template, one Use template').toBe(1);
       expect(await page.getByRole('button', { name: 'Import a file' }).count()).toBe(1);
       if (width >= 1200) {
-        // At a roomy desk the Refined bar draws Flows as a tab, current here (D-8889: a desk place).
-        expect(await page.locator('nav[aria-label="Primary"] [aria-current="page"]').textContent()).toBe('Flows');
+        // At a desk Flows is a row of the Machinery menu (programme console C6): the menu's button holds the page, and its
+        // Flows row is current.
+        const button = page.locator('nav[aria-label="Primary"] [aria-label="Machinery"]');
+        expect(await button.getAttribute('data-here')).toBe('');
+        await button.click();
+        expect(await page.locator('[role="menu"] [aria-current="page"]').textContent()).toBe('Flows');
+        await page.keyboard.press('Escape');
       }
       expect(await page.evaluate(sideways), 'sideways scroll').toBe(0);
       await shoot(page, `flows-list-${width}`);

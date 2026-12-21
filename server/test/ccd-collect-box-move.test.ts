@@ -285,6 +285,129 @@ describe.runIf(LINUX)('the release holds: each condition kept, or unmeasured, ne
   }, 60_000);
 });
 
+// M2b (D-9698): a device NUMBER is no file system's name. Two boxes on the same kind of device spell the same `st_dev`, so
+// this host can mount the witness's device number on ANOTHER file system. The release then stands only when the root of
+// the file system mounted on it here was born more than WS_COLLECT_FSROOT_MARGIN_S (600 s) after the witnessed
+// directory: nothing on a file system is born before it. The fixture's table names a mount of the witness's device with
+// root `/` at `$HOME/fsroot`, and the seams answer that path's device and birth time; every other path reads as it is.
+const FSROOT = 'fsroot';
+const fsSeam = (o: { dev?: string; btime?: string | null } = {}): string =>
+  'eval "_orig_devino() $(declare -f _plat_devino | tail -n +2)"; eval "_orig_btime() $(declare -f _plat_btime | tail -n +2)";'
+  + ` _plat_devino() { if [[ "$1" == */${FSROOT} || "$1" == */'fs root' ]]; then echo "${o.dev ?? GONE_DEV}:2"; else _orig_devino "$@"; fi; };`
+  + ` _plat_btime() { if [[ "$1" == */${FSROOT} || "$1" == */'fs root' ]]; then ${o.btime === null ? 'return 1' : `echo ${o.btime ?? '0'}`}; else _orig_btime "$@"; fi; };`;
+const witnessBtime = (): bigint => BigInt(/ btime=(\d+) /.exec(fs.readFileSync(witnessOf(h), 'utf8'))![1]!);
+/** The box moved onto a host that mounts the same device number: the table names its root at `mp` (escaped as the
+ *  kernel writes it). */
+const reused = (mp = path.join(h.home, FSROOT), field = mp): Orphan => {
+  fs.mkdirSync(mp, { recursive: true });
+  const o = moved();
+  fs.appendFileSync(tableOf(), `9996 1 ${GONE_MAJ}:${GONE_MIN} / ${field} rw,relatime - ext4 /dev/bm rw\n`);
+  return o;
+};
+
+describe.runIf(LINUX)('M2b: a device number this host reuses for another file system (D-9698)', () => {
+  it('a file system born more than the margin after the witnessed directory releases the leaf', () => {
+    reused();
+    const r = audit(fsSeam({ btime: String(witnessBtime() + 601n) }));
+    expect(r.code, r.stderr).toBe(0);
+    expect(verdict(r), r.stdout).toBe('collectable');
+    expect(auditDoc(r)['witness']).toBe('moved-host');
+  }, 60_000);
+
+  it('the CONTROL, red without M2b: the same table and the same file system born at the margin keep witness-mismatch', () => {
+    reused();
+    const r = audit(fsSeam({ btime: String(witnessBtime() + 600n) }));
+    expectMismatch(r);
+    expect(detail(r)).toContain('this host mounts the witness');
+    expect(detail(r)).toContain('not more than 600s after');
+  }, 60_000);
+
+  it('a file system born before the witnessed directory keeps witness-mismatch', () => {
+    reused();
+    expectMismatch(audit(fsSeam({ btime: String(witnessBtime() - 86_400n) })));
+  }, 60_000);
+
+  it('the token binds the file system’s birth (fsborn), and the verb’s in-lock recomputation collects the leaf', () => {
+    const o = reused();
+    const born = String(witnessBtime() + 86_400n);
+    const seam = fsSeam({ btime: born });
+    const r = audit(seam);
+    const c = collectOf(r);
+    const w = c['witness'] as Record<string, string>;
+    const st = fs.lstatSync(o.leaf, { bigint: true });
+    const want = h.sh(`_ws_reclaim_fingerprint mode=collect-moved id=${COL_ID} dev=${w['dev']} ino=${w['ino']}`
+      + ` btime=${w['btime']} run=${w['run']} at=${w['at']} leafdev=${st.dev} leafino=${st.ino}`
+      + ` leafbtime=${st.birthtimeNs / 1_000_000_000n} newestCtimeNs=${String(c['newestCtimeNs'])} entries=${String(c['entries'])}`
+      + ` fsborn=${born}`);
+    expect(auditDoc(r)['token']).toBe(want);
+    const v = collectVerb(h, String(auditDoc(r)['token']), { pre: `${MOUNTS_SEAM} ${seam}` });
+    expect(v.code, `${v.stdout}${v.stderr}`).toBe(0);
+    expect(docOf(v.stdout)['collected']).toBe(COL_ID);
+    expect(fs.existsSync(leafOf(h))).toBe(false);
+  }, 90_000);
+
+  it('a file system whose birth changed after the audit refuses the token: nothing moved', () => {
+    reused();
+    const token = String(auditDoc(audit(`${FIXED_WALK} ${fsSeam({ btime: String(witnessBtime() + 86_400n) })}`))['token']);
+    const v = collectVerb(h, token, { pre: `${MOUNTS_SEAM} ${FIXED_WALK} ${fsSeam({ btime: String(witnessBtime() + 86_401n) })}` });
+    expect(docOf(v.stdout)['refused'], `${v.stdout}${v.stderr}`).toBe('state-changed');
+    expect(fs.existsSync(leafOf(h)), 'the leaf stands').toBe(true);
+    expect(slots(h)).toEqual([]);
+  }, 90_000);
+
+  it('a mount point written with the kernel’s octal escapes is decoded', () => {
+    const mp = path.join(h.home, 'fs root');
+    reused(mp, mp.replace(/ /g, '\\040'));
+    const r = audit(fsSeam({ btime: String(witnessBtime() + 86_400n) }));
+    expect(verdict(r), r.stdout).toBe('collectable');
+  }, 60_000);
+
+  it('a root mount covered by a later mount at the same point keeps witness-mismatch', () => {
+    const mp = path.join(h.home, FSROOT);
+    reused();
+    fs.appendFileSync(tableOf(), `9995 1 8:99 / ${mp} rw,relatime - ext4 /dev/other rw\n`);
+    const r = audit(fsSeam({ btime: String(witnessBtime() + 86_400n) }));
+    expectMismatch(r);
+    expect(detail(r)).toContain('where nothing covers it');
+  }, 60_000);
+
+  it('a mount of the device whose root is not `/` (a bind of a subtree) is no file system root: witness-mismatch', () => {
+    const mp = path.join(h.home, FSROOT);
+    fs.mkdirSync(mp, { recursive: true });
+    moved();
+    fs.appendFileSync(tableOf(), `9996 1 ${GONE_MAJ}:${GONE_MIN} /sub ${mp} rw,relatime - ext4 /dev/bm rw\n`);
+    expectMismatch(audit(fsSeam({ btime: String(witnessBtime() + 86_400n) })));
+  }, 60_000);
+
+  it('a mount point that stats to another device keeps witness-mismatch', () => {
+    reused();
+    const r = audit(fsSeam({ dev: '12345', btime: String(witnessBtime() + 86_400n) }));
+    expectMismatch(r);
+    expect(detail(r)).toContain('not device');
+  }, 60_000);
+
+  it('a root whose birth time cannot be read keeps witness-mismatch, never released', () => {
+    reused();
+    const r = audit(fsSeam({ btime: null }));
+    expectMismatch(r);
+    expect(detail(r)).toContain('could not be read');
+  }, 60_000);
+
+  it('every later rung still runs: a user of the leaf answers in-use', () => {
+    const o = reused();
+    const p = holdCwd(o.leaf);
+    stops.push(p.stop);
+    const r = audit(fsSeam({ btime: String(witnessBtime() + 86_400n) }));
+    expect(verdict(r), r.stdout).toBe('in-use');
+  }, 60_000);
+
+  it('a fresh ctime answers changed-recently: no sooner than a brand-new root', () => {
+    reused();
+    const r = collectAudit(h, { pre: `${MOUNTS_SEAM} ${fsSeam({ btime: String(witnessBtime() + 86_400n) })}`, floor: false });
+    expect(verdict(r), r.stdout).toBe('changed-recently');
+  }, 60_000);
+});
+
 describe.runIf(LINUX)('every later rung still runs on a released leaf', () => {
   it('a fresh ctime answers changed-recently', () => {
     moved();

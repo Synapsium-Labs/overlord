@@ -51,7 +51,9 @@ describe('the Linux runners are pinned (a floating image moved under every PR at
     const names = files.map((f) => f.path);
     expect(names).toContain('.github/workflows/ci.yml');
     expect(names).toContain('.github/actions/server-deps/action.yml');
-    const pinned = files.flatMap((f) => f.text.split('\n')).filter((l) => /^\s*runs-on:\s*ubuntu-24\.04\s*$/.test(l));
+    // A routed job's expression falls back to the same pin (fast-merge spec §15.8, D-9683): its hosted arm is counted too.
+    const pinned = files.flatMap((f) => f.text.split('\n'))
+      .filter((l) => /^\s*runs-on:\s*(ubuntu-24\.04|\$\{\{ .* \|\| 'ubuntu-24\.04' \}\})\s*$/.test(l));
     expect(pinned.length).toBeGreaterThan(20);
   });
 

@@ -33,7 +33,12 @@ export type GenEvent =
   // Wave 356: a `degraded` generation proved itself late: its conversation read its current card and passed a start round, both
   // after it degraded (`probeSchedule`'s `degraded` branch decides it, after a matching card read only). The two times are the
   // proof's, for the words the settled item carries; the machine reads neither.
-  | { readonly kind: 'late-proof'; readonly readAt: number; readonly passedAt: number };
+  | { readonly kind: 'late-proof'; readonly readAt: number; readonly passedAt: number }
+  // Wave 361: a try refused before its call (the Overlord's write-set step, `renewalPreCall.ts#refusedBeforeCallEvent`), keyed to
+  // that try by the feed. `lasting`: no retry heals the cause until the operator or the designation changes it, so the
+  // generation degrades once; otherwise it fails as a ccd refusal does (`host-failed` before the first half). `why` is the
+  // refusal's words for the item the degrade raises; the machine reads only `lasting`.
+  | { readonly kind: 'refused-before-call'; readonly lasting: boolean; readonly why: string };
 
 export interface GenView {
   readonly state: GenerationState;
@@ -52,8 +57,12 @@ export interface GenView {
   readonly proven: boolean;
 }
 
+/** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a late proof and a
+ *  proven `back()`. The machine only names it: the lane owes the continue nudge for the stay it starts, keyed by the stay's
+ *  entry time (D-9724), and `renewalFeed.ts#wakeOwed` decides it on each pass while the stay lasts. */
 export type GenAction = 'hold-deliveries' | 'release-deliveries' | 'assemble-checkpoint' | 'ask-handover' | 'renew'
-  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item';
+  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'resume-work'
+  | 'wake-if-work';
 
 /** `changed`: the next view differs from the view stepped, in any field (a step can keep the state and change a counter:
  *  `carded`'s re-nudge, `clearing`'s receipt and retries, `probing`'s second round). The lane writes every changed step and
@@ -85,7 +94,7 @@ const degrade = (g: GenView): Move =>
  *  proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not" (the
  *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). */
 const back = (g: GenView): Move => (g.proven
-  ? to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off'])
+  ? to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])
   : degrade(g));
 
 /** A live walk whose row was switched off ends at once (review 2149 F13): before the receipt's first half it goes back as
@@ -94,6 +103,13 @@ const disarm = (g: GenView): Move => (g.hostEnded ? degrade(g) : back(g));
 
 /** Into `clearing`: the host ends the conversation and starts a fresh one; this is the try's one `renew`. */
 const clear = (g: GenView): Move => to(g, 'clearing', ['renew'], { tries: 1, hostEnded: false });
+
+/** A failed `renew` in `clearing` (`host-failed`): before the receipt's first half it goes back; after it, or with the half
+ *  unknown, it retries within the deadline. A passing refusal before the call (wave 361) takes the same edge as a ccd refusal. */
+const hostFailed = (g: GenView, e: { readonly afterEnd: boolean }): Move => {
+  if (!g.hostEnded && !e.afterEnd) return back(g);
+  return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });
+};
 
 /** Every start that is not a compaction ends this generation; the lane mints the next at `carded` (`GEN_MINTED`). */
 const startedHere = (g: GenView): Move => to(g, 'ended', ['end-this', 'mint-next']);
@@ -126,10 +142,11 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     if (e.kind === 'host-kept') return to(g, 'clearing', [], { hostEnded: false });
     // ccd put the old conversation back to sleep and a retry would find no pane (review 2149 F5): degraded at once.
     if (e.kind === 'host-gave-up') return degrade({ ...g, hostEnded: true });
-    if (e.kind === 'host-failed') {
-      if (!g.hostEnded && !e.afterEnd) return back(g);
-      return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });
-    }
+    // Wave 361: a lasting refusal before the call degrades once, and unproven: the machine never makes a proven degraded view
+    // (review 1920, R4), and a proven one would go `back()` to active on its next failure and ask for a handover again. A
+    // passing one takes the ccd refusal's edge, before the first half.
+    if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });
+    if (e.kind === 'host-failed') return hostFailed(g, e);
     if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : back(g);
     if (e.kind === 'started') return startedHere(g);
     return same(g);
@@ -148,7 +165,12 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
   probing: (g, e) => {
     if (e.kind === 'disarmed') return disarm(g);
     if (e.kind === 'probes') {
-      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries']);
+      // D-9704: a passed round also tells the session to carry on (`resume-work`); the first prompt asked only for the card
+      // and the probes, so a session with no mail waiting sat idle after its renewal. A coordinator's carry-on is the wake's
+      // instead (`RESUME_PROMPT_OF_ROLE` has none for it), so no role is typed two lines for one edge.
+      // D-9771: a passed round proves a conversation of the session, so the act settles the session's open degraded renewal
+      // items (`settle-item`), as the late proof does: a later healthy renewal closes them.
+      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);
       return g.probeRounds >= 1 ? degrade(g) : to(g, 'probing', ['renudge-card', 'start-probes'], { probeRounds: 1 });
     }
     if (e.kind === 'deadline') return degrade(g);
@@ -158,7 +180,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
   // A late proof (wave 356) is the one way out of `degraded` that is not a renewal: active and proven, and the lane settles the
   // renewal item it raised for the stay, if one is still open (`itemsToSettle`).
   degraded: (g, e) => {
-    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item']);
+    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);
     if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');
     if (e.kind === 'started') return startedHere(g);
     return same(g);

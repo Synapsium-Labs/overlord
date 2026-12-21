@@ -6,7 +6,7 @@
 import type { RunKind, RunState, RunSummary } from '../../../shared/api.js';
 import {
   WORK_COUNTED_GROUPS, WORK_GROUPS,
-  type EpicView, type PhaseView, type PlanView, type TicketDoneEvidence, type TicketView, type WorkGroup, type WorkItemView,
+  type EpicView, type PhaseView, type PlanView, type TicketDoneEvidence, type TicketView, type WorkGroup, type WorkItemRun, type WorkItemView,
   type WorkMapView, type WorkPhaseView, type WorkStatus, type WorkEpicView,
 } from '../../../shared/plan.js';
 import { autoTicketKey, isAutoTicketKey, phaseNumbers, type TicketDoneFacts } from './planPolicy.js';
@@ -59,7 +59,7 @@ export function doneEvidenceVerdict(f: DoneEvidenceFacts): EvidenceVerdict {
 
 /** A work run as the map reads it: the run's own fields and its ticket's key (`runs.ticketId` joined, null for none).
  *  `lastMoveAt` as `withLastMoves` (runWire.ts) stamps it: null for a run with no move, absent when the read failed. */
-export type WorkMapRun = Pick<RunSummary, 'id' | 'kind' | 'state' | 'wave' | 'programTitle'>
+export type WorkMapRun = Pick<RunSummary, 'id' | 'kind' | 'state' | 'wave' | 'programTitle' | 'closedBy' | 'closeDetail'>
   & { runTitle?: string | null; lastMoveAt?: number | null; ticketKey: string | null };
 
 export interface WorkMapInput {
@@ -150,6 +150,17 @@ export function workMapOf(input: WorkMapInput): WorkMapView {
     }
   }
   const canonical = (key: string): string => folded.get(key) ?? key;
+  // Each ticket's run history: every work run that held it (a folded auto ticket's runs under the ticket it folds into),
+  // oldest first. The console bounds what it draws; the wire carries them all.
+  const runsOfTicket = new Map<string, WorkMapRun[]>();
+  for (const r of workRuns) {
+    if (r.ticketKey === null) continue;
+    const key = canonical(r.ticketKey);
+    runsOfTicket.set(key, [...(runsOfTicket.get(key) ?? []), r]);
+  }
+  for (const list of runsOfTicket.values()) list.sort((a, b) => a.id - b.id);
+  const historyOf = (key: string): WorkItemRun[] => (runsOfTicket.get(key) ?? []).map((r) => (
+    { runId: r.id, wave: r.wave, state: r.state, closedBy: r.closedBy ?? null, closeDetail: r.closeDetail ?? null }));
 
   const statusOf = (epic: EpicView, t: TicketView): { status: WorkStatus; reason: string | null; itemIds: number[] } => {
     if (t.state === 'dropped') return { status: 'dropped', reason: null, itemIds: [] };                       // row 1
@@ -222,6 +233,7 @@ export function workMapOf(input: WorkMapInput): WorkMapView {
       key: t.key, title: t.title, status, group: WORK_STATUS_GROUP[status], reason, epic: { key: epic.key, title: epic.title },
       phases, runId: t.runId, ...lastMove, wave: run?.wave ?? null,
       doneAt: t.state === 'done' ? (input.plan.done.get(t.key)?.at ?? null) : null, itemIds, lastFailedRunId: lastFailed,
+      runHistory: historyOf(t.key),
     };
     items.push(item);
     byKey.set(t.key, item);
@@ -273,7 +285,12 @@ export function workMapOf(input: WorkMapInput): WorkMapView {
       done: keys.filter((k) => byKey.get(k)!.group === 'done').length,
       total: keys.filter((k) => COUNTED.has(byKey.get(k)!.group)).length,
       checkpointsMet: cps.filter((c) => c.state === 'met').length, checkpointsTotal: cps.length,
-      checkpoints: cps.map((c) => ({ key: c.key, title: c.title, kind: c.kind, state: c.state, metAt: c.metAt, evidence: c.evidence, url: c.url })),
+      // Programme console C5: an `operator-act` checkpoint's open item rides it, on `statusOf`'s terms (row 6), absent for none.
+      checkpoints: cps.map((c) => {
+        const itemId = c.kind === 'operator-act' ? input.checkpointItems.get(`${e.key}/${c.key}`) : undefined;
+        return { key: c.key, title: c.title, kind: c.kind, state: c.state, metAt: c.metAt, evidence: c.evidence, url: c.url,
+          ...(itemId === undefined ? {} : { itemId }) };
+      }),
       items: keys,
     }];
   });

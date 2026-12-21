@@ -6,7 +6,7 @@ import path from 'node:path';
 import { CCD, WS_ADD, ghContainedEnv, ccdSource, harnessBin } from './ccdWsHelpers.js';
 import { GH_HTTP_502, GH_RATE_LIMITED, GH_STUB, RESET_B1, RESET_B2, RESET_ID, bindOnResetB1, makePrHarness, mergedRow, notAPullRequest,
   resetLedgerPath, resetToB2, trainBlock, trainComment, trainRow, type PrHarness } from './ccdPrHelpers.js';
-import { isFullLine, parsePrLines, phaseFor } from '../src/prstate.js';
+import { isFullLine, parsePrLines, phaseFor, readPrStatePrRow } from '../src/prstate.js';
 import { plantGitRecorder, type RecordedGitCall } from './ccdDocsHelpers.js';
 import { createHash } from 'node:crypto';
 import { inheritedEnv } from './gitEnvStrip.js';
@@ -99,18 +99,18 @@ describe('pr-state argv', () => {
     const call = h.ghCalls().find((c) => c.startsWith('pr list'))!;
     expect(call).toContain('--state all');
     expect(call).toContain('--limit 100');
-    for (const f of ['headRefOid', 'isCrossRepository', 'baseRefName', 'mergeCommit', 'mergedAt', 'statusCheckRollup']) {
+    for (const f of ['headRefOid', 'isCrossRepository', 'baseRefName', 'mergeCommit', 'mergedAt']) {
       expect(call).toContain(f);
     }
     expect(call).not.toContain('mergeStateStatus');   // literal "UNKNOWN" on merged PRs
     expect(call).not.toContain('mergeable');
-    // The whole list, in order. The loop above says WHY six of these are here;
-    // this says that none of the fifteen may quietly leave, which the loop
+    // The whole list, in order. The loop above says WHY five of these are here;
+    // this says that none of the fourteen may quietly leave, which the loop
     // cannot: the stub returns its rows whatever --json asks for, and `state`
     // is a substring of `--state all`, so five field names were assertable
     // only as an exact string. Task 12's prstate.ts reads every one of them.
-    expect(call).toContain('--json number,state,headRefName,headRefOid,baseRefName,'
-      + 'isCrossRepository,mergedAt,mergeCommit,url,title,isDraft,createdAt,labels,closedAt,statusCheckRollup');
+    expect(call.endsWith('--json number,state,headRefName,headRefOid,baseRefName,'
+      + 'isCrossRepository,mergedAt,mergeCommit,url,title,isDraft,createdAt,labels,closedAt')).toBe(true);
     // …and the call is WRAPPED. `gh pr list` has no timeout of its own, so a
     // blocking DNS hang is bounded by this and nothing else; without the stub
     // logging its own argv, dropping the wrapper left the suite green.
@@ -369,7 +369,7 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
   });
 
   // "AFTER THE STAMP, NEVER BEFORE" is the one invariant in the rollup block
-  // that had no red behind it: hoisting the whole `if [[ $mode == --project ]]`
+  // that had no red behind it: hoisting the whole rollup `if` (`--project`, or an open `--session` row)
   // block above `answeredAt=$(date +%s%3N)` is legal bash, reads like tidying
   // two network calls together, and left every suite green (measured).
   //
@@ -514,8 +514,8 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
     // the phase `none`, which CLEARS the persisted `prnumber` and retires a
     // live PR into the append-only `.prhistory`.
     //
-    // Only `--project` can reach it, because only `--project` joins, and that
-    // is exactly the sweep that runs unattended every 120 s against every repo
+    // Only `--project` can reach it (`--session` joins only when its rows hold
+    // an open PR, which an unreadable body does not), and that is exactly the sweep that runs unattended every 120 s against every repo
     // on the box. So the join refuses — nothing on stdout, non-zero — and the
     // rows reach `_pr_py state` exactly as gh left them, where the answer is
     // the id-less failure object it has always been.
@@ -539,21 +539,98 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
     expect(h.reg('demo-quiet-basin', 'prcheckedat')).toBe(before);
     expect(fs.existsSync(path.join(h.home, '.cc-sessions', 'demo-quiet-basin.prhistory'))).toBe(false);
   });
+});
 
-  it('leaves the per-session call whole — one call, rollup and all', () => {
-    // The other direction of the split, and the reason it is drawn where it is.
-    // `--session` asks about ONE branch (Task 2), and that call carries the
-    // rollup for the same reason it can carry the wide window's twelve fields:
-    // measured at 0.78–1.1 s with the rollup included. Splitting it too would
-    // buy nothing and cost a second round trip on the path a human is waiting
-    // on — the PR sheet fires this one on every open.
+describe('the per-session form reads its checks in a second, narrow call', () => {
+  // A LONG-LIVED BRANCH BREAKS "one branch's window is small". `--head` narrows the rows to one branch, and a branch that
+  // has carried a hundred PRs still fills the window, so the rollup in-band cost the whole answer. Measured 2026-12-16 on a
+  // public repo whose release bot reuses one head: `--state all` with the rollup 7.8 s and 9.0 s, against an 8 s bound;
+  // the same rows without it 1.3 s and 1.6 s; `--state open` with the rollup 0.9 s.
+  const ID = 'demo-quiet-basin';
+  const lists = (): string[] => h.ghCalls().filter((c) => c.startsWith('pr list'));
+  const state = (gh: string): ReturnType<typeof phaseFor> => {
+    const l = parsePrLines(h.sh(`${gh} cmd_pr_state --session ${ID}`))[0];
+    expect(l).toBeDefined();
+    expect(isFullLine(l!)).toBe(true);
+    return phaseFor(l as never);
+  };
+
+  it('answers the phase on a branch whose whole history cannot be read with its check results', () => {
     const { tip } = workspaceWithCommit('demo', 'quiet-basin');
-    h.ghRows([mergedRow({ headRefOid: tip })]);
-    h.sh(`${GH_STUB} cmd_pr_state --session demo-quiet-basin`);
-    const calls = h.ghCalls().filter((c) => c.startsWith('pr list'));
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain('statusCheckRollup');
-    expect(calls[0]).toContain('--head ws/quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    // GitHub as the long-lived branch meets it: any `--state all` window that carries the rollup runs out of time.
+    const gh = `${twoAnswerGh(`printf '[]'`)}
+      eval "answer_$(declare -f gh)"
+      gh() { [[ "$*" == *'--state all'* && "$*" == *statusCheckRollup* ]] && return 124; answer_gh "$@"; };
+    `;
+    expect(state(gh)).toMatchObject({ phase: 'open', number: 42, reason: null });
+  });
+
+  it('asks for the rows without the rollup, then for the rollup of that head\'s open PRs on its own bound', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    h.sh(`${GH_STUB} cmd_pr_state --session ${ID}`);
+    const [rows, checks, ...more] = lists();
+    expect(more).toEqual([]);
+    expect(rows).toContain('--head ws/quiet-basin --state all --limit 100 --json number,state,');
+    expect(rows).not.toContain('statusCheckRollup');
+    expect(checks).toBe('pr list --repo o/r --head ws/quiet-basin --state open --limit 100 --json number,statusCheckRollup');
+    expect(h.ghCalls()).toContain(`timeout ${ccdSeconds('PR_GH_HEAD_CHECKS_TIMEOUT')} gh ${checks}`);
+  });
+
+  it('joins the rollup onto the bound row by number', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip }), openRow({ number: 41, baseRefName: 'other', headRefOid: tip })]);
+    const rollups = JSON.stringify([
+      { number: 41, statusCheckRollup: [{ name: 'lint', conclusion: 'SUCCESS' }] },
+      { number: 42, statusCheckRollup: [{ name: 'e2e', conclusion: 'FAILURE' }] },
+    ]);
+    expect(state(twoAnswerGh(`printf '%s' '${rollups}'`)))
+      .toMatchObject({ phase: 'open', number: 42, checks: 'fail', checkNames: ['e2e'] });
+  });
+
+  it.each([['times out', 'return 124'], ['answers 504', `printf 'HTTP 504: no\\n' >&2; return 1`]])(
+    'a checks read that %s costs the checks only, never the phase', (_how, arm) => {
+      const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+      h.ghRows([openRow({ headRefOid: tip })]);
+      expect(state(twoAnswerGh(arm)))
+        .toMatchObject({ phase: 'open', number: 42, reason: null, checks: 'unmeasured', checkNames: null });
+      expect(h.reg(ID, 'prphase')).toBe('open');
+      expect(h.reg(ID, 'prnumber')).toBe('42');
+    });
+
+  // An answer at exit 0 that does not cover the open PR is no measurement: "No checks configured" there would be a claim.
+  it.each([
+    ['a body that is not a JSON list', `printf 'gh: could not determine base repository'`],
+    ['no entry for the open PR (it merged between the two reads)', `printf '[]'`],
+  ])('a checks read with %s is unmeasured, never no checks', (_how, arm) => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    expect(state(twoAnswerGh(arm)))
+      .toMatchObject({ phase: 'open', number: 42, reason: null, checks: 'unmeasured', checkNames: null });
+  });
+
+  it('--project: an open PR the checks answer does not cover is unmeasured, a covered one is measured', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.sh(`${WS_ADD} CCD_WS_SLUG=still-pond cmd_ws_add demo`);
+    const other = path.join(h.home, 'worktrees', 'demo', 'still-pond');
+    fs.writeFileSync(path.join(other, 'g.txt'), 'work\n');
+    h.git(other, 'add', 'g.txt');
+    h.git(other, 'commit', '-m', 'the other work');
+    h.ghRows([openRow({ headRefOid: tip }),
+      openRow({ number: 43, headRefName: 'ws/still-pond', headRefOid: h.git(other, 'rev-parse', 'HEAD') })]);
+    const lines = parsePrLines(h.sh(`${twoAnswerGh(`printf '%s' '[{"number":43,"statusCheckRollup":[]}]'`)} `
+      + 'cmd_pr_state --project demo'));
+    const by = (n: number) => phaseFor(lines.find((l) => phaseFor(l as never).number === n) as never);
+    expect(by(42)).toMatchObject({ phase: 'open', checks: 'unmeasured' });
+    expect(by(43)).toMatchObject({ phase: 'open', checks: null });
+  });
+
+  it('makes no checks call when the branch has no open PR, and claims no unmeasured checks', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([mergedRow({ headRefOid: tip, title: 'say "OPEN" to it' })]);
+    expect(state(twoAnswerGh('return 124'))).toMatchObject({ phase: 'merged', number: 42, checks: null });
+    expect(lists()).toHaveLength(1);
   });
 });
 
@@ -2633,14 +2710,16 @@ describe('the PR-keyed form: pr-state --project <p> --pr <n> (landing order wave
   const MERGE = 'b'.repeat(40);
   const TRAIN_MERGE = 'e'.repeat(40);
   const AT = '2026-07-20T10:00:00Z';
-  const FIELDS = 'number,state,headRefOid,baseRefName,isCrossRepository,mergedAt,mergeCommit,labels';
+  const FIELDS = 'number,state,headRefOid,baseRefName,isCrossRepository,mergedAt,mergeCommit,labels,title,headRefName,createdAt';
   const viewRow = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     number: 42, state: 'OPEN', headRefOid: HEAD, baseRefName: 'main', isCrossRepository: false,
     mergedAt: null, mergeCommit: null, labels: [], ...over });
+  /** The three facts a ticket reads (linear-hierarchy wave 9, D-9206, D-9208): last on every line, null unless the line is a row. */
+  const NO_FACTS = { title: null, headRefName: null, createdAt: null };
   const NULLS = { headRefOid: null, baseRefName: null, isCrossRepository: null, mergedAt: null, mergeCommit: null,
-    landedInTrain: false, trainUnproven: false, trainUnread: false, train: null, trainMergeCommit: null };
+    landedInTrain: false, trainUnproven: false, trainUnread: false, train: null, trainMergeCommit: null, ...NO_FACTS };
   const ECHO = { headRefOid: HEAD, baseRefName: 'main', isCrossRepository: false, mergedAt: null, mergeCommit: null,
-    landedInTrain: false, trainUnproven: false, trainUnread: false, train: null, trainMergeCommit: null };
+    landedInTrain: false, trainUnproven: false, trainUnread: false, train: null, trainMergeCommit: null, ...NO_FACTS };
   /** The line, key order included: `_pr_py by-pr` prints compact JSON in exactly this order (`h.sh` trims the newline). */
   const lineOf = (state: string, reason: string | null, rest: Record<string, unknown>): string =>
     JSON.stringify({ number: 42, state, reason, ...rest });
@@ -2782,6 +2861,90 @@ describe('the PR-keyed form: pr-state --project <p> --pr <n> (landing order wave
       h.ghView(42, claimed());
       expect(byPr('CCD_LANDED_LABEL=')).toBe(lineOf('closed', null, CLAIM_ECHO));
       expect(viewed()).toEqual(['42']);
+    });
+  });
+
+  describe('the three facts a ticket reads: title, head branch, creation time (linear-hierarchy wave 9)', () => {
+    const FACTS = { title: 'Fix the widget', headRefName: 'ws/fix-widget', createdAt: '2026-07-19T08:30:00Z' };
+
+    it.each([
+      ['open', viewRow(FACTS), 'open', {}],
+      ['merged', viewRow({ ...FACTS, state: 'MERGED', mergedAt: AT, mergeCommit: { oid: MERGE } }), 'merged',
+        { mergedAt: AT, mergeCommit: MERGE }],
+      ['closed', viewRow({ ...FACTS, state: 'CLOSED' }), 'closed', {}],
+    ])('%s: a row carrying all three prints them, last, and the server reads them back', (_n, row, state, over) => {
+      h.ghView(42, row);
+      const out = byPr();
+      expect(out).toBe(lineOf(state as string, null, { ...ECHO, ...(over as object), ...FACTS }));
+      expect(readPrStatePrRow(out, 42)).toEqual({ kind: 'row', phase: state, title: FACTS.title,
+        branch: FACTS.headRefName, createdAt: Date.parse(FACTS.createdAt) });
+    });
+
+    it('a fractional-second createdAt is the same ISO shape mergedAt accepts', () => {
+      h.ghView(42, viewRow({ ...FACTS, createdAt: '2026-07-19T08:30:00.125Z' }));
+      expect(JSON.parse(byPr()).createdAt).toBe('2026-07-19T08:30:00.125Z');
+    });
+
+    it.each([
+      ['all three missing', {}, NO_FACTS],
+      ['createdAt not UTC', { ...FACTS, createdAt: '2026-07-19T08:30:00+02:00' }, { ...FACTS, createdAt: null }],
+      ['createdAt a date only', { ...FACTS, createdAt: '2026-07-19' }, { ...FACTS, createdAt: null }],
+      ['createdAt a number', { ...FACTS, createdAt: 1784449800 }, { ...FACTS, createdAt: null }],
+      ['an empty headRefName', { ...FACTS, headRefName: '' }, { ...FACTS, headRefName: null }],
+      ['headRefName not a string', { ...FACTS, headRefName: ['ws/x'] }, { ...FACTS, headRefName: null }],
+      ['title not a string', { ...FACTS, title: { text: 'x' } }, { ...FACTS, title: null }],
+      ['title null', { ...FACTS, title: null }, { ...FACTS, title: null }],
+    ])('%s: null for that fact only, the same open line otherwise, never missing-field', (_n, facts, printed) => {
+      h.ghView(42, viewRow(facts as Record<string, unknown>));
+      expect(byPr()).toBe(lineOf('open', null, { ...ECHO, ...(printed as object) }));
+    });
+
+    it('an empty title is a string, so it is printed as one', () => {
+      h.ghView(42, viewRow({ ...FACTS, title: '' }));
+      expect(JSON.parse(byPr()).title).toBe('');
+    });
+
+    it('a title with quotes, a newline and a command substitution stays JSON data on the one line', () => {
+      const title = 'say "hi"\n$(touch pwned) `touch pwned2`';
+      h.ghView(42, viewRow({ ...FACTS, title }));
+      const out = byPr();
+      expect(out.split('\n')).toHaveLength(1);
+      expect(JSON.parse(out).title).toBe(title);
+      expect(fs.existsSync(path.join(h.home, 'pwned'))).toBe(false);
+      expect(fs.existsSync(path.join(h.home, 'pwned2'))).toBe(false);
+    });
+
+    it.each([
+      ['missing-field', () => h.ghView(42, viewRow({ ...FACTS, headRefOid: 'abc1234' })), 'missing-field'],
+      ['unreadable', () => h.ghView(42, viewRow({ ...FACTS, number: 43 })), 'unreadable'],
+    ])('an unmeasured %s line prints all three null, whatever the body carried', (_n, plant, reason) => {
+      (plant as () => void)();
+      expect(byPr()).toBe(lineOf('unmeasured', reason as string, NULLS));
+    });
+
+    it('an absent line prints all three null', () => {
+      h.ghViewFail(42);
+      expect(byPr()).toBe(lineOf('absent', null, NULLS));
+    });
+
+    it('a train-unproven line keeps its echo and prints all three null: it is unmeasured', () => {
+      h.ghView(42, { ...viewRow({ ...FACTS, state: 'CLOSED', labels: [{ name: 'landed-in-train' }] }), comments: [] });
+      h.ghSearch([]);
+      expect(byPr()).toBe(lineOf('unmeasured', 'train-unproven', { ...ECHO, trainUnproven: true }));
+    });
+
+    it('a train-unread line keeps its echo and prints all three null too: it is unmeasured', () => {
+      h.ghView(42, { ...viewRow({ ...FACTS, state: 'CLOSED', labels: [{ name: 'landed-in-train' }] }), ...trainComment(50) });
+      h.ghViewFail(50, 124);
+      h.ghSearch([]);
+      expect(byPr()).toBe(lineOf('unmeasured', 'train-unread', { ...ECHO, trainUnread: true }));
+    });
+
+    it('a train-proved line is a row, so it carries all three', () => {
+      h.ghView(42, { ...viewRow({ ...FACTS, state: 'CLOSED', labels: [{ name: 'landed-in-train' }] }), ...trainComment(50) });
+      h.ghView(50, trainRow(50, TRAIN_MERGE, [[42, HEAD]]));
+      expect(byPr()).toBe(lineOf('merged', null,
+        { ...ECHO, landedInTrain: true, train: 50, trainMergeCommit: TRAIN_MERGE, ...FACTS }));
     });
   });
 

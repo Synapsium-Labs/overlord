@@ -1,7 +1,8 @@
 // Settings' diagnostic-kind doors (Reader lab, Measure highlighting, and since Kit W1 B1 the Kit place), in a real Chrome over
 // the production build, at 390 and 1280 in both skins (the library 1.1 take-up plan, Task 9 Step 4; fix round 1, A6). Since
-// polish wave 214 the index holds one of them, the Kit place, after the seven section rows (Debug the last, with no status
-// line), and Reader lab and Measure highlighting are doors on Settings › Debug, after its cards.
+// polish wave 214 the index holds one of them, the Kit place, after the section rows (Debug the last, with no status line;
+// eight rows without the Overlord's since Edit as JSON, settings S1), and Reader lab and Measure highlighting are doors on
+// Settings › Debug, after its cards.
 // `test/settings-frame.test.tsx` and `test/settings-debug.test.tsx` hold the rows' order, hrefs and clicks in jsdom; this file
 // holds what only an engine can say: in either skin each door draws the shared row's skeleton (its icon, its name, its purpose
 // line, its chevron), is at least one tap tall and whole inside its list, carries no status line and no current mark, and
@@ -127,8 +128,10 @@ function expectDoors(m: Measured): void {
 }
 
 // Polish wave 214: Reader lab and Measure highlighting are doors on Settings › Debug, after its cards; the index keeps one door,
-// the Kit place, after the seven section rows, the last of which is Debug, which draws no status line.
-describe("Settings' index: the Kit door after the seven sections, Debug the last with no status line, in both skins", () => {
+// the Kit place, after the section rows, the last of which is Debug, which draws no status line. The fixture advertises no
+// `overlord-v1`, so the Overlord's row is not drawn: nine section rows since Projects P1 put Projects first (eight since settings S1
+// added Edit as JSON before Debug).
+describe("Settings' index: the Kit door after the nine sections, Projects first, Debug the last with no status line, in both skins", () => {
   for (const view of VIEWS) {
     it(named(view), async () => {
       const { ctx, page, errors } = await openApp(browser!, view, FIXTURE);
@@ -140,7 +143,9 @@ describe("Settings' index: the Kit door after the seven sections, Debug the last
         console.log(`T9-FIGURES settings-diagnostics index ${named(view)} ${JSON.stringify(m.doors.map((d) => ({ id: d.id, h: d.box.height, icons: d.icons })))}`);
         expect(m.order.slice(-INDEX_DOORS.length), 'the Kit door follows the section rows').toEqual(INDEX_DOORS.map((d) => `diagnostic:${d}`));
         const sections = m.order.filter((o) => !o.startsWith('diagnostic:'));
-        expect(sections, 'seven section rows before it, Debug the last').toHaveLength(7);
+        expect(sections, 'nine section rows before it, Debug the last').toHaveLength(9);
+        expect(sections[0], 'Projects first (Projects P1)').toBe('projects');
+        expect(sections[sections.length - 2], 'Edit as JSON just before Debug').toBe('edit-as-json');
         expect(sections[sections.length - 1]).toBe('debug');
         expect(m.debug, 'the Debug row').not.toBeNull();
         expect(m.debug!.status, 'Debug draws no status line').toBe(0);

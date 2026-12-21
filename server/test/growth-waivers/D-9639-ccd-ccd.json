@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccd",
+  "maxDelta": 54,
+  "d": "D-9639",
+  "reason": "launchd on a Mac reached over ssh (effortless install wave 13, PR #4861): `_svc_session_type_to` writes the LimitLoadToSessionType Background line a job needs to load in user/<uid> (D-9638), `_svc_domain` reads the box's one recorded domain and `_svc_record_domain` is its one writer (D-9639; its `none` arm, which takes the record away once no ccrc job file is left, is carried here only so the two copies stay byte-identical, since ccd/ccrc's uninstall is its one caller, review 5903 A3, review 5922 A-c), `_svc_desktop_refusal` decides, before the session job writer writes and before `_svc_bootstrap` asks launchd, that nothing starts in user/<uid> while another ccrc job file admits the desktop, and answers a status of its own with the reason (reviews 5903 F1, 5922 F1 and F2), which `_svc_start`, `_svc_enable_now` and `_svc_enable` relay and ccd start and ccd enable print; measured against the merge-base, +26 net code lines at the wave's tip, +47 after fix round 1 (+21: the refusal and the record's removal) and +54 after fix round 2 (+7: the refusal moved before the writer, its status relayed and printed); kept inline because ccd/ccrc carries the same launchd helpers byte for byte (the svc-domain suite pins the two copies identical), so they leave both files together when the launchd helpers are split out, never one copy alone",
+  "added": "2026-12-13",
+  "createdAt": "2026-12-13"
+}

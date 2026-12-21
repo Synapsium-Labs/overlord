@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { CLIP_EXT_ALT } from '../../shared/api.js';
 import type { StagedClip } from '../../shared/api.js';
+import { CLIP_MIME } from '../../shared/clipServe.js';
 import type { CcrcConfig } from './config.js';
 import type { FleetIO } from './io.js';
 
@@ -23,7 +24,31 @@ export const CLIP_NAME_RE = new RegExp(`^clip-[A-Za-z0-9._-]+\\.(?:${CLIP_EXT_AL
 
 /** The serve table itself lives in `shared/clipServe.ts`; re-exported here under
  *  its own name so the serve route's import is unchanged. */
-export { CLIP_MIME } from '../../shared/clipServe.js';
+export { CLIP_MIME };
+
+/**
+ * Every header the clip route sends with a stored file, decided here once (attach-hardening, desktop polish wave 246)
+ * so the route only sends them. These are bytes a client uploaded, served back from the app's OWN origin:
+ * - the type is the serve table's row, else `application/octet-stream`, an opaque download;
+ * - `nosniff`, so a browser cannot decide for itself that a `text/plain` clip is really HTML;
+ * - `sandbox`, so a stored file opened as a page gets an opaque origin, no script and no forms, whatever it turns out to
+ *   be. Measured 2026-12-15 in Chromium 153: a PDF still opens in the browser's viewer, a picture and a thumbnail
+ *   still draw, UTF-8 text still reads, and an HTML file's script does not run;
+ * - `inline` for a row of the table and `attachment` for anything else, each with the stored name, which
+ *   `CLIP_NAME_RE` limits to `[A-Za-z0-9._-]` and so needs no escaping inside the quotes.
+ * `name` is a name `CLIP_NAME_RE` admitted; the route checks that before it reads the file.
+ */
+export function clipServeHeaders(name: string): Record<string, string> {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const type = CLIP_MIME[ext];
+  return {
+    'content-type': type ?? 'application/octet-stream',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': 'sandbox',
+    'content-disposition': `${type === undefined ? 'attachment' : 'inline'}; filename="${name}"`,
+    'cache-control': 'private, max-age=31536000, immutable',
+  };
+}
 
 /**
  * The part of an uploaded file's OWN name worth carrying into the clip name.

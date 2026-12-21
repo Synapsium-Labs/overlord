@@ -2,13 +2,15 @@
 // runs, and the rules a publish runs.
 //
 // Ring: L0/L1, context Coordination (C5). The server (store, routes) and the PWA (the Flows screen) both read
-// this file, so it is pure: its one import is a sibling's type, never `node:*`.
+// this file, so it is pure: its imports are siblings' types and the kit's name grammar (Kit wave 19), never `node:*`.
 //
 // TWO CHECKS, TWO MOMENTS. `parseFlowDoc` checks SHAPE and runs on every read: a stored document it
 // cannot read is `unreadable`, never absent. `validateFlow` checks POLICY and runs at publish only, so a
 // later tightening of the rules never turns a version published under the old ones unreadable (§7).
 
+import type { PrPhase } from './api.js';
 import type { FleetRole } from './fleetRoles.js';
+import { KIT_CCRC_PACKAGE, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, type FlowDefaultNeedsView, type FlowNeedsView } from './kit.js';
 
 /** What a block is. A `protocol` block is ccrc's fleet protocol: placed, never edited (§4 rule 4). */
 export type BlockKind = 'instruction' | 'skill' | 'gate' | 'protocol';
@@ -30,6 +32,26 @@ export const GATE_KINDS = Object.keys(GATE_KIND_MAP) as readonly GateKind[];
 export type GatePrState = 'open' | 'merged';
 const GATE_PR_STATE_MAP: Record<GatePrState, true> = { open: true, merged: true };
 export const GATE_PR_STATES = Object.keys(GATE_PR_STATE_MAP) as readonly GatePrState[];
+
+/** Whether a measured PR phase satisfies a PR-state gate (Kit wave 16, Decision 1, D-9711): `merged` wants `merged`;
+ *  `open` wants `open` or `draft` (GitHub's draft is an open PR). Every other phase, `unchecked` and `unknown` included, fails. */
+export function gatePrPasses(want: GatePrState, phase: PrPhase): boolean {
+  return want === 'merged' ? phase === 'merged' : phase === 'open' || phase === 'draft';
+}
+
+/** What the door read of the programme's PR for a PR-state gate (Decision 1): four answers, never folded. `measured`: the
+ *  current work run's session has a phase (and a PR number when the registry holds one); `no-run`: no current work run, or
+ *  it has no session; `standing`: the session is read and has no PR to measure (a main checkout, a row the registry does not
+ *  hold), a state a retry does not change, so the report is refused 409 with its reason; `unreadable`: the read itself
+ *  failed, which a retry may mend (503). */
+export type PrGateRead =
+  | { kind: 'measured'; phase: PrPhase; number: number | null }
+  | { kind: 'no-run' }
+  | { kind: 'standing'; detail: string }
+  | { kind: 'unreadable'; detail: string };
+
+/** An entered approval gate's stored words once its item exists (Decision 2), made inside the store's transaction. */
+export const enteredRaised = (itemId: number): string => `raised approval item ${itemId}`;
 
 /** The wave skeleton (§4's table). `rank` is the step's phase; `outcomes` are exactly the answers the
  *  run machine's fact can give, so wave 3 maps names and never invents them. */
@@ -58,8 +80,9 @@ export const FLOW_VARS = Object.keys(FLOW_VAR_MAP) as readonly FlowVar[];
 export const FLOW_SCHEMA = 1;
 /** `fileBytes`: a shared flow file's cap, checked on its UTF-8 bytes before it is parsed (§14.1); 60 prompts at their cap fit,
  *  and it stays under the server's 1 MiB request body. `canvas`: a block's `at.x` and `at.y` each lie in 0 to this (rule 7,
- *  D-9210), so an imported file cannot size the diagram past any screen or draw a block off its edge. */
-export const FLOW_LIMITS = { blocks: 60, prompt: 4000, title: 80, outcome: 40, fileBytes: 786432, canvas: 10000 } as const;
+ *  D-9210), so an imported file cannot size the diagram past any screen or draw a block off its edge. `requires` (Kit wave 19,
+ *  rule 8): the most packages a flow names. */
+export const FLOW_LIMITS = { blocks: 60, prompt: 4000, title: 80, outcome: 40, fileBytes: 786432, canvas: 10000, requires: 20 } as const;
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 const OUTCOME_RE = /^[a-z0-9-]{1,40}$/;
 const VAR_RE = /\{\{\s*([^}]*?)\s*\}\}/g;
@@ -77,7 +100,23 @@ export interface FlowBlock {
   at: { x: number; y: number };
 }
 export interface FlowEdge { from: string; outcome: string; to: string }
-export interface FlowDoc { schema: 1; title: string; start: string; blocks: FlowBlock[]; edges: FlowEdge[] }
+/** A package the flow needs (Kit wave 19, rule 8): its name, the source the kit takes it from and, when the flow cares, the version. */
+export interface FlowRequirement { package: string; source: string; version?: string }
+export interface FlowDoc { schema: 1; title: string; start: string; blocks: FlowBlock[]; edges: FlowEdge[]; requires?: FlowRequirement[] }
+
+/** What a flow names: its `requires` entries as written, and the unique, sorted plugin parts of its skill blocks. A bare skill
+ *  (no `:`) names no plugin and `ccrc`'s own skills are built in, so neither is listed. The one reader of how a flow names
+ *  plugins (Kit wave 19): the server's flow layer and the Flows screen's Plugins section both read it. */
+export function flowPackageNamesOf(doc: FlowDoc): { requires: readonly FlowRequirement[]; plugins: readonly string[] } {
+  const plugins = new Set<string>();
+  for (const b of doc.blocks) {
+    if (b.kind !== 'skill' || b.skill === undefined) continue;
+    const colon = b.skill.indexOf(':');
+    const plugin = colon < 0 ? '' : b.skill.slice(0, colon).trim();
+    if (plugin !== '' && plugin !== KIT_CCRC_PACKAGE) plugins.add(plugin);
+  }
+  return { requires: doc.requires ?? [], plugins: [...plugins].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) };
+}
 
 /** The shape check. Every field is read once here; a caller never re-checks a parsed doc's shape. */
 export type FlowParse = { ok: true; doc: FlowDoc } | { ok: false; reason: string };
@@ -134,7 +173,19 @@ export function parseFlowDoc(v: unknown): FlowParse {
     if (!isObj(e) || !isStr(e.from) || !isStr(e.outcome) || !isStr(e.to)) return { ok: false, reason: `edge ${i} is malformed` };
     edges.push({ from: e.from, outcome: e.outcome, to: e.to });
   }
-  return { ok: true, doc: { schema: FLOW_SCHEMA, title: v.title, start: v.start, blocks, edges } };
+  // `requires` (Kit wave 19) after the edges; absent and empty read alike, and an empty list is not carried, so two
+  // documents that differ only in it are equal text (`canonicalFlowJson`).
+  const requires: FlowRequirement[] = [];
+  if (v.requires !== undefined) {
+    if (!Array.isArray(v.requires)) return { ok: false, reason: 'requires is not a list' };
+    for (const [i, r] of v.requires.entries()) {
+      if (!isObj(r) || !isStr(r.package) || !isStr(r.source) || (r.version !== undefined && !isStr(r.version))) {
+        return { ok: false, reason: `requirement ${i} is malformed` };
+      }
+      requires.push({ package: r.package, source: r.source, ...(r.version !== undefined ? { version: r.version } : {}) });
+    }
+  }
+  return { ok: true, doc: { schema: FLOW_SCHEMA, title: v.title, start: v.start, blocks, edges, ...(requires.length > 0 ? { requires } : {}) } };
 }
 
 /** The one serialisation a stored document has: the parser's field order, so two equal documents are equal text
@@ -242,6 +293,25 @@ export function validateFlow(doc: FlowDoc): FlowProblem[] {
     if ((b.prompt ?? '').length > FLOW_LIMITS.prompt) add(7, `a prompt holds at most ${FLOW_LIMITS.prompt} characters`, { block: b.id });
     const onCanvas = (n: number): boolean => n >= 0 && n <= FLOW_LIMITS.canvas;
     if (!onCanvas(b.at.x) || !onCanvas(b.at.y)) add(7, `"${b.title}" sits off the canvas (0 to ${FLOW_LIMITS.canvas} each way)`, { block: b.id });
+  }
+
+  // Rule 8 (Kit wave 19): the packages the flow requires. Each entry's names are the kit's own grammar, and one package from one
+  // source is named once; the same package from two sources is two entries, since the store may hold it from both.
+  // `@` is in neither name: the store's name is composed `<package>@<source>`, so one inside either would make that name ambiguous.
+  const requireNameOk = (name: string): boolean => KIT_ROUTE_NAME_RE.test(name) && !name.includes('@');
+  const requires = doc.requires ?? [];
+  if (requires.length > FLOW_LIMITS.requires) add(8, `a flow requires at most ${FLOW_LIMITS.requires} packages`);
+  const named = new Set<string>();
+  for (const r of requires) {
+    const who = `\`${r.package}\` from \`${r.source}\``;
+    if (r.package === KIT_CCRC_PACKAGE) add(8, `${who}: the built-in package is in every kit already`);
+    else if (!requireNameOk(r.package)) add(8, `${who}: not a package name (a-z, 0-9, . _ -, up to 96)`);
+    if (r.source === '') add(8, `${who}: names no source`);
+    else if (!requireNameOk(r.source)) add(8, `${who}: not a source name (a-z, 0-9, . _ -, up to 96)`);
+    if (r.version !== undefined && !KIT_ROUTE_VERSION_RE.test(r.version)) add(8, `${who}: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)`);
+    const key = `${r.package}\u0000${r.source}`;
+    if (named.has(key)) add(8, `${who}: named twice`);
+    named.add(key);
   }
 
   // Rule 1: a start, and every block reachable from it.
@@ -362,9 +432,17 @@ export interface FlowSource { template: string; version: number }
 /** `pinnedBy` (wave 2): how many programmes pin this flow; absent from an older server reads as 0. */
 export interface FlowSummary { id: number; title: string; source: FlowSource | null; updatedAt: number; latestVersion: number | null; pinnedBy?: number }
 export interface FlowVersionRow { version: number; publishedAt: number }
-export interface FlowTemplateView { id: string; version: number; title: string; note: string; doc: FlowDoc }
-/** `defaultFlowId` (wave 2): the flow new programmes pin; absent from an older server reads as null. */
-export interface FlowsListAnswer { flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null }
+/** `package` (Kit wave 19): the package that contributes the template, by name and version; absent for a built-in template. */
+export interface FlowTemplateView { id: string; version: number; title: string; note: string; doc: FlowDoc; package?: { name: string; version: string } }
+/** `defaultFlowId` (wave 2): the flow new programmes pin; absent from an older server reads as null. `hiddenTemplates` (Kit
+ *  wave 18, spec §13 Q2): the template ids hidden from the list, sorted; absent from an older server reads as none. */
+export interface FlowsListAnswer {
+  flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null; hiddenTemplates?: string[];
+  /** Kit wave 19: the package templates the server could not take, each with why; absent from an older server, which reads as none. */
+  skippedTemplates?: { id: string; reason: string }[];
+}
+/** `PUT /api/flows/templates/hidden` (Kit wave 18): the list of hidden template ids after the write, sorted. */
+export interface FlowTemplateHiddenAnswer { ok: true; hiddenTemplates: string[] }
 /** One flow. `draft` keeps the read's distinction: an unreadable draft carries its reason and no problems. */
 export interface FlowAnswer {
   flow: FlowSummary;
@@ -373,6 +451,13 @@ export interface FlowAnswer {
   versions: FlowVersionRow[];
   /** Wave 2: whether new programmes pin this flow; absent from an older server reads as false. */
   isDefault?: boolean;
+  /** Kit wave 19: the packages the stored draft needs that the kit cannot take as they stand; absent from an older server. */
+  needs?: FlowNeedsView;
+  /** Kit wave 19: the NEWEST published version's needs against the kit store, present only for the flow new programmes pin (the
+   *  default) when the server has the needs port. A default the store later stops serving shows here; `unreadable` carries why
+   *  the store could not be read, and `version-unreadable` why the newest version's document could not be had (review 6213 F2).
+   *  Absent from an older server, and for any flow that is not the default. */
+  defaultNeeds?: FlowDefaultNeedsView;
 }
 
 /** Wave 3a: where a programme is on its flow. `blockId` null is "on no block the run machine can name", and `why` says
@@ -382,19 +467,90 @@ export interface FlowPosition { blockId: string | null; blockTitle?: string | nu
 /** Wave 3a: one programme that pins a flow, and where it is. */
 export interface FlowProgrammeRow {
   slug: string; title: string; version: number; position: FlowPosition;
-  /** Wave 3b: the newest outcome its coordinator reported against this flow, recorded in shadow; absent for none (or an
-   *  older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
+  /** Wave 3b: the newest outcome recorded against this flow: a coordinator's report, or the operator's tick on a gate; absent
+   *  for none (or an older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
   lastOutcome?: {
     blockId: string; blockTitle?: string | null; outcome: string; nextBlock: string; wouldSend: string; at: number;
+    /** Kit wave 17: who wrote it: `operator` for the operator's tick on an approval gate, `coordinator` for a coordinator's
+     *  report; absent from an older server, which a reader reads as a coordinator's report. */
+    by?: 'operator' | 'coordinator';
     /** Kit wave 15: the entry the engine decided at report time (`shadow`, `observe <step>`, `measure <gate>`, `held <why>` or
      *  `sent <role> <session> mail <id>`); absent from an older server, which a reader answers as recorded, not sent. */
     entered?: string;
     /** Kit wave 15: the outcome reported before this one, when there is one: the step the flow led to then, so the page
-     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). */
-    prior?: { nextBlock: string };
+     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). Kit wave 17:
+     *  `at` is when that prior report was recorded, so the page can tell whether a move lies after it; additive, an older
+     *  server omits it. */
+    prior?: { nextBlock: string; at?: number };
   };
+  /** Kit wave 17: the pin's history, oldest first. The first pin is `moves[0].from`, or `version` when it never moved; absent
+   *  from an older server, read as never moved. */
+  moves?: FlowMoveView[];
+}
+
+/** Kit wave 17: one operator move of a programme's pin, as the page shows it: the versions, the step it was at and landed on
+ *  (`picked`: the operator named the landing step), and when. */
+export interface FlowMoveView { from: number; to: number; fromBlock: string | null; toBlock: string | null; picked: boolean; at: number }
+
+/** Kit wave 17: where a programme lands when the operator moves it to a newer version. `maps`: the step the coordinator last
+ *  reported exists in the newer version under the same id. `run`: no report is current, so the position is read from the
+ *  runs on the newer version. `pick`: the reported step is gone, so the operator names one of the newer version's steps. */
+export type FlowMoveMapping =
+  | { kind: 'maps'; blockId: string; title: string }
+  | { kind: 'run'; position: FlowPosition }
+  | { kind: 'pick'; options: { blockId: string; title: string }[] };
+
+/** Kit wave 17: what a move from version `from` to version `to` would do, shown before it is applied. `current` is the
+ *  step the programme is at now and whether a coordinator's report or its runs say so. */
+export interface FlowMovePreview {
+  from: number; to: number;
+  current: { blockId: string; title: string | null; source: FlowMoveSource } | null;
+  mapping: FlowMoveMapping;
+  /** Steps in both versions whose rendered prompt differs. */
+  changedPrompts: { blockId: string; title: string; before: string; after: string }[];
+  /** Steps of the older version the newer one lacks. */
+  removedBlocks: { blockId: string; title: string }[];
+}
+
+/** Kit wave 17 (review 6058 F1): what an apply carries back so the door can tell the preview the operator saw from a fresh
+ *  one: the step, whose word placed it, the kind of landing and the step it lands on. */
+export interface FlowMoveSeen { current: string | null; source: FlowMoveSource | null; mapping: FlowMoveMappingKind; target: string | null }
+
+/** Whose word places a programme at a step: a coordinator's report or the runs. */
+export const FLOW_MOVE_SOURCES = ['report', 'run'] as const;
+export type FlowMoveSource = (typeof FLOW_MOVE_SOURCES)[number];
+
+/** The kinds of landing a move can have, tied at compile time to `FlowMoveMapping['kind']`. */
+export const FLOW_MOVE_MAPPING_KINDS = ['maps', 'run', 'pick'] as const;
+export type FlowMoveMappingKind = (typeof FLOW_MOVE_MAPPING_KINDS)[number];
+export type FlowMoveMappingKindsAgree<T extends true = [FlowMoveMappingKind] extends [FlowMoveMapping['kind']]
+  ? [FlowMoveMapping['kind']] extends [FlowMoveMappingKind] ? true : false : false> = T;
+
+/** The four facts of a preview an apply is bound to. ONE definition: the console builds its apply body from it and the
+ *  door's `decideMove` compares a fresh preview with it. `target` is the step a `maps` lands on, the step the runs place a
+ *  `run` mapping at (null for none), and null for a `pick`. */
+export function flowMoveSeenOf(preview: FlowMovePreview): FlowMoveSeen {
+  const m = preview.mapping;
+  return {
+    current: preview.current?.blockId ?? null,
+    source: preview.current?.source ?? null,
+    mapping: m.kind,
+    target: m.kind === 'maps' ? m.blockId : m.kind === 'run' ? m.position.blockId : null,
+  };
+}
+
+/** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is the mapped
+ *  block for `maps`, null for a `run` mapping (which records no block, so the runs decide on the next move), and the
+ *  operator's picked block for an applied pick (`picked: true`); `notice` is null when the programme has no bound
+ *  coordinator to tell. */
+export interface FlowMoveAnswer {
+  ok: true; id: number; version: number; mapping: FlowMoveMapping; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;
 }
 
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),
  *  spelled once beside the model. */
 export const FLOW_STEP_SUBJECT = 'flow-step';
+
+/** The subject of the notice the operator's move of a programme's pin queues to its bound coordinator (Kit wave 17): words
+ *  only, no step prompt. */
+export const FLOW_MOVE_SUBJECT = 'flow-move';

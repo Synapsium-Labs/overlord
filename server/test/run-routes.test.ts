@@ -4803,10 +4803,10 @@ describe('an opted-in project: the lineage through the run routes (landing order
         queue: { state: 'dequeued', at: null } }, new Set())!, base);
       const mg = landingVerdict(landingAsk({ sessionId: SID, workspace: SID, number: 7, phase: 'merged',
         queue: { state: 'landed', at: null } }, new Set())!, base);
-      expect(dq).toMatchObject({ step: 'deliver', mail: { body: renderDequeueBrief(SID, 7, LIVE) } });
-      expect(mg).toMatchObject({ step: 'deliver', mail: { body: renderMergedBrief(SID, 7, LIVE) } });
+      expect(dq).toMatchObject({ step: 'mail', mail: { body: renderDequeueBrief(SID, 7, LIVE) } });
+      expect(mg).toMatchObject({ step: 'mail', mail: { body: renderMergedBrief(SID, 7, LIVE) } });
       for (const v of [dq, mg]) {
-        const body = v.step === 'deliver' ? v.mail?.body ?? '' : '';
+        const body = v.step === 'mail' ? v.mail.body : '';
         expect(body).toContain(LIVE);
         expect(body).not.toContain(TIP);
       }

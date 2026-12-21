@@ -10,6 +10,7 @@
 // No case text travels on any wire: a case is named by its id, and the driver builds the text from this file.
 import { asciiRun } from './deliveryCapture.js';
 import { reducerFingerprint } from './framesReduce.js';
+import { fnv1a } from './recipeHash.js';
 import { FRAMES_CASE_IDS, FRAMES_PARTS, framesFrameId, framesPartOfId, type FramesCaseId, type FramesPane } from './framesResult.js';
 
 // ── the texts ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -54,7 +55,8 @@ export const FRAMES_NUDGE_TEXT = 'ccrc-mail: you have new mail. Use the client, 
   + `with body {"fromId":"${FRAMES_NUDGE_ID}","fromUuid":"<your uuid>"}. `
   + 'Invoke by that exact path — ~/.local/bin is not on this unit\'s PATH. '
   + 'The client resolves the server address and reads the box token itself, so you '
-  + 'handle neither, and it works in a repo whose settings deny curl.';
+  + 'handle neither, and it works in a repo whose settings deny curl. '
+  + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
 
 /** The marker the stand-in holds a turn open on, and the held turn's text (`queued`). */
 export const FRAMES_HOLD_MARK = 'ZQX-HOLD';
@@ -212,15 +214,6 @@ export function framesDriveSteps(part: number): readonly FramesDriveStep[] {
 export const framesViewKeys = (c: FramesCaseId): readonly FramesViewKey[] => framesSteps(c).flatMap((s) => (s.kind === 'keys' ? s.keys : []));
 
 // ── the version ──────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** FNV-1a over a string's UTF-16 code units, from `seed`: 32 bits. Pure and the same on every engine (the delivery
- *  recipe's rule, kept beside its own version as that one is). Exported for the frames files' other hash, the shape rule's
- *  (`framesShape.ts`, wave 198), so they keep one copy. */
-export function fnv1a(text: string, seed: number): number {
-  let h = seed >>> 0;
-  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h >>> 0;
-}
 
 /** The recipe's version: 16 hex characters computed from the part list, every case's steps, every draft at every pane, the
  *  turn, hold and reply texts, the person's shape, the view pause and `extra` (the reducer's answers on its probe table,

@@ -11,9 +11,9 @@ ccrc's method — brainstorm, spec, plan, dispatch waves, re-measure wave-done, 
 three skills and as constants in the server. Nobody can change it without a ccrc release. This design makes the method
 **data**: a **Flow** is a graph of **blocks** joined by **outcome edges**, each block carrying the prompt a session is given
 when a programme reaches it. ccrc ships **templates** (its own flow, `ccrc`); a plugin may ship more (a lifecycle of its own,
-for one). The operator copies a template, edits it in the PWA — drag and drop on the desk, an outline on the phone — and
-publishes immutable versions. A programme **pins** the version it opened with, and moves to a later one only when the
-operator asks (§13 Q1). ccrc's fleet protocol (open a run, dispatch,
+for one). The operator can build a draft by chatting with a session (§14.5), or edit it in the PWA — drag and drop on
+the desk, an outline on the phone. The operator publishes immutable versions. A programme **pins** the version it opened
+with, and moves to a later one only when the operator asks (§13 Q1). ccrc's fleet protocol (open a run, dispatch,
 re-measured wave-done, the review handoff) appears as **locked blocks**: they can be placed, never edited or deleted,
 because the server's re-measurement depends on them. Wave 1 builds the definitions, their store and the editor; **nothing
 executes a flow until wave 3**, and then in shadow first.
@@ -52,8 +52,9 @@ to be programmatically managed, to be able to install plugins in the future and 
 
 ## 3. Goals, non-goals, anti-goals
 
-Goals: the method is data; the operator edits it in the PWA; templates ship from code and from plugins; a programme follows
-one pinned version; gates the server can measure are enforced; the PWA shows where every programme is on its flow.
+Goals: the method is data; the operator can build and refine a draft by chatting with a session or edit it directly in
+the PWA; templates ship from code and from plugins; a programme follows one pinned version; gates the server can measure
+are enforced; the PWA shows where every programme is on its flow.
 
 Non-goals: multi-user ownership; a hosted service for sharing flows (sharing is a file, §14); a generic workflow
 engine for anything but ccrc programmes; replacing Claude Code's own Workflow tool.
@@ -132,6 +133,11 @@ problems (it is a draft). The rules:
 6. `{{var}}` names only `FLOW_VARS` (`plan.path`, `wave.tasks`, `run.id`, `programme.slug`, `review.report`).
 7. Sizes: ≤ 60 blocks, prompt ≤ 4000 chars, title ≤ 80, and a block's `at.x` and `at.y` each from 0 to 10000 (D-9210), so an
    imported file can neither size the diagram past any screen nor draw a block off its edge.
+8. `requires` (§14.3): each entry's `package` and `version` use the kit's route grammar, its `source` is 1 to 96 characters
+   of the same name class, no `package`/`source` pair appears twice, there are at most 20 entries, and `package` is never the
+   built-in `ccrc`. *As built (`plans/2026-12-16-kit-w6-flow.md`, Kit wave 19, D-9835):* like rules 1 to 7 it runs at
+   publish; the parser checks shape only. Neither `package` nor `source` holds an `@`, since the store's name is composed
+   `<package>@<source>` and an `@` inside either would make it ambiguous.
 
 Every list here (`BLOCK_KINDS`, `ROLES`, `GATE_KINDS`, `PROTOCOL_STEPS`, `FLOW_VARS`) is derived once from its type, per the
 single-definition rule.
@@ -162,11 +168,17 @@ single-definition rule.
   *As built (`plans/2026-11-19-flows-w2.md`, D-8893):* wave 2 does not move the clauses; `ccrc@2` and the split ship with
   the wave that sends the composed brief live, because removing the method from the skills before then removes it from
   every session. Until then `ccrc@1` stays the only template.
-- A plugin contributes templates as `flows/*.json` in its own tree (wave 6). ccrc's repository is public, so no private
-  plugin's template, name or marketplace is ever written here.
-- A flow lists the plugins it needs (§14.3); they install when the operator confirms them, which adds them to the operator's
-  allowlist, and the spawn loads them per session (wave 6, after measuring that Claude Code can load a plugin for one session without enabling it in the home — the
-  `overlord-mods` check stays green).
+- A plugin contributes templates as `flows/*.json` in its own tree (wave 6, which is Kit wave 19). ccrc's repository is
+  public, so no private plugin's template, name or marketplace is ever written here.
+  *As built (`plans/2026-12-16-kit-w6-flow.md`, Kit wave 19, D-9839):* a template file is `flows/<stem>.json`, a shared flow
+  file (§14.1) with an optional `template` key (a version, default 1, and a note of up to 200 characters). Its id is
+  `<package>:<stem>`, it is listed beside `ccrc@1` with its package named, and a file that does not read or breaks a rule is
+  listed as skipped with its reason. Hide applies by id (§13 Q2). The catalogue's package source is a port with no adapter
+  until Kit's install path (wave 25) first reads a package's contents: the fleet box holds no package tree today.
+- A flow lists the plugins it needs (§14.3). Kit's store is the one install path (Kit design K16), so there is no second
+  install verb here: a flow's `requires`, and the plugin of every `skill` block, join the kit of the sessions a programme's
+  runs are given, per session and never by enabling a plugin in the home (the `overlord-mods` check stays green). Wave 6
+  is Kit wave 19, and it shrinks to that. *As built (D-9836):* the flow layer is resolved at every read, never stored.
 
 ## 7. Storage (coord.db; context C5 Coordination)
 
@@ -183,7 +195,11 @@ both. Wave 2 adds `flow_settings` (one row: `defaultFlowId`, the flow new progra
 `programs.flowId` and `programs.flowVersion`, written by the programme row's creator. Wave 3b adds the append-only
 `flow_outcomes (id, program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at)`, indexed by programme,
 flow and time. The programmes read selects the latest outcome per programme and flow. A deleted flow's outcomes remain
-as history; its auto-incremented ID is never reused. coord.db's snapshot carries all four tables.
+as history; its auto-incremented ID is never reused. coord.db's snapshot carries every Flows table (wave 17 added the pin
+history, `flow_pin_moves`; `plans/2026-12-15-kit-flows-move-vn.md`).
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18, D-9801):* the hidden templates list (§13 Q2) is one more table,
+`flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL)`, one row per hidden template id, so every version of
+a hidden template stays hidden. `flowsStore.ts#setTemplateHidden` is its one writer, and the list answer is its one reader.
 
 ## 8. Doors (all session-gated operator doors; no box token)
 
@@ -193,6 +209,9 @@ as history; its auto-incremented ID is never reused. coord.db's snapshot carries
 pins the flow, wave 2), `GET /api/flows/:id/versions/:v`, and `PUT /api/flows/default` (wave 2: `{ flowId }`, the flow new programmes pin, or
 null; refuses a flow with no published version).
 Registered from `server/src/flows/routes.ts`, a lane source the box-token census reads with a hand-kept `FLOW_DOORS`.
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18, D-9801):* `PUT /api/flows/templates/hidden` (`{ template, hidden }`)
+hides or shows one template in the Flows list. It asks the account gate with no step-up, so it refuses `auth-off` while
+sign-in is dark, and it changes no flow or programme. `GET /api/flows` answers the list as `hiddenTemplates`.
 
 ## 9. The PWA
 
@@ -206,6 +225,20 @@ door, so the default bar keeps its five uncrowded tabs, and a desk reaches Flows
 Wave 1's diagram takes no input — the outline selects — and kinds are told apart by label and shape; the canvas wave adds
 dragging, selection on the canvas, kind colour tokens (generated with the theme seeds, through the contrast gate; account
 hues stay accounts') and live positions (a breathing dot on a block).
+*As built (`plans/2026-12-15-kit-flows-w5b.md`, 5b):*
+- **Selection** on the canvas goes through the editor's one selection; the diagram keeps no copy.
+- **Connecting**: each outcome has a handle on its step's bottom edge. A drag from it to another step connects that outcome
+  there; so do Enter, Space or a click on the handle followed by a press on the step. Escape, or a second press on the
+  same handle, cancels, and the diagram's status line says each step. A release still on the handle (inside its hit
+  circle) is no drag, and a release strictly within the pointer's slop of its own press point is no drag either (under 4 px
+  for a mouse, under 10 px for a finger, the slops the step move uses). A release in the body of its own step beyond both
+  still connects, as a loop. The drop is where the pointer is.
+- **Kind colours**: each kind has a `--kind-*` token. The theme seeds generate it in ten palettes; the two hand-tuned
+  palettes, which have no seeds, carry hand values (D-9800). The contrast gate holds each at 3:1 on the surface and on the
+  raised surface, and no kind takes an account or a status colour of its own palette (kept apart by value, D-9805).
+- **Live positions**: a pinned flow's diagram draws a breathing dot where each programme stands, from the one programmes
+  read. A programme on `end` is a still dot, and one on a step the draft no longer has is listed but not drawn (D-9803).
+- **Hide a template** (§13 Q2): Hide on each template in the Flows list, and "Show hidden" brings it back.
 
 ## 10. Waves
 
@@ -230,7 +263,13 @@ hues stay accounts') and live positions (a breathing dot on a block).
    PR state are 4b (D-8897).
 5. **The canvas**: drag and drop, connect by dragging, live positions. *As built so far (`plans/2026-11-20-flows-w5a.md`, 5a):*
    moving a step by pointer or keyboard, with no library; connecting and live positions are 5b (D-8898).
-6. **Plugins**: per-session loading, plugin templates, `requires` and the confirm-to-install screen (§14.3).
+   *As built (`plans/2026-12-15-kit-flows-w5b.md`, 5b):* connecting by drag with its keyboard twin, selection on the
+   canvas, the kind colour tokens and live positions, still with no library (§9). The canvas wave is complete.
+6. **Plugins**: per-session loading, plugin templates, `requires` and the confirm-to-install screen (§14.3). This wave is
+   Kit wave 19 (Kit design K16: Kit's store is the one install path, so the wave shrinks to a flow's `requires` joining the
+   kit). *As built (`plans/2026-12-16-kit-w6-flow.md`, Kit wave 19):* everything in it but the install: `requires`, the flow
+   layer, the refusals, and package templates with their source unwired (§6, §14.3). The install verb and the confirm screen
+   are Kit's open-install wave 25.
 7. **Harnesses** (§14.2), once the harness adapter seam exists: capability tables, derived support levels, the policy hook.
 8. **Managed flows** (§14.4): the managed door and read-only managed flows.
 
@@ -277,6 +316,10 @@ gate; editable protocol blocks; per-home plugin enablement.
 - Q2 (ruled by the operator 2026-11-25: yes). A Hide action on each template in the Flows list, with "Show hidden" to bring
   it back; one hidden list per installation, like flows. Hiding changes only the list: a flow copied from a hidden template
   keeps working and still gets its "template moved to vN" notice. Small; it fits any later wave (§10).
+  *As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18):* Hide and Unhide on each template, and "Show hidden (N)".
+  The "template moved to vN" notice does not exist until `ccrc@2` ships (D-8893), so the rule is held by construction: the
+  hidden list's one reader is the list answer, the template catalogue never reads it, and a hidden template can still be
+  copied (D-9802).
 - Q3 (ruled by the operator 2026-11-19: anything may be added, with a notice that the source is unknown and an offer to
   trust it; once trusted, it is not asked again). The confirm screen marks a package from an unknown source and offers
   "Trust this source"; a trusted source is never asked about again, and the confirm screen still lists what each package
@@ -336,8 +379,11 @@ A flow states, per harness, one of three levels:
 - **Signatures** are checked by ccrc before install, against publisher keys the operator trusts (Settings). An unsigned
   package installs only if the operator has allowed unsigned packages from that source.
 - **If Claude Code cannot load a plugin for one session only** (the wave 6 measurement fails), wave 6 stops there and comes
-  back to the operator as a decision; it does not fall back to enabling plugins for a whole home.
+  back to the operator as a decision; it does not fall back to enabling plugins for a whole home. *Superseded: K16 makes the
+  per-session load Kit's, so this measurement and stop are not this wave's; see the as-built paragraph below.*
 - A flow with an unmet requirement can be edited but **not published or pinned**, and shows "needs N plugins · Install".
+  *Superseded: Publish, naming the default and Move refuse it, but a first pin follows the default unchecked, versions
+  published before are not re-checked, and no Install is drawn until wave 25; see the as-built paragraph below.*
 - **The confirm screen** lists, per plugin: name, source, version, already installed or not, and what it brings (skills,
   agents, MCP servers, hooks). **Hooks get a warning line**, because a plugin's hook can approve what a guard denies (§2,
   `overlord-mods`). Buttons: "Install and continue", and "Continue without" (the flow stays blocked).
@@ -347,6 +393,37 @@ A flow states, per harness, one of three levels:
 - **A plugin declares its harnesses too.** Its parts per harness feed the same capability tables, so a flow's level
   accounts for the plugins it requires.
 
+*As built (`plans/2026-12-16-kit-w6-flow.md`, Kit wave 19; wave 6 is Kit wave 19, and Kit's store is the one install path,
+K16):*
+- **The requirement** is `requires: { package, source, version? }[]`, optional and additive, `schema` still 1. An empty list
+  is not carried, so a document with `requires: []` and one without are the same canonical text. Publish rule 8 (§4)
+  checks it (D-9835).
+- **Resolution** happens at every read, never stored. A `requires` entry names the store package `<package>@<source>`. A
+  `skill` block's `plugin:skill` names the one store package of that plugin name, and a `requires` entry settles which
+  source when two share it. The built-in `ccrc` and a bare skill name need nothing. A package the flow names and the store
+  cannot serve is a **need**, of five kinds: `absent`, `not-seeded` (a store never seeded, whose remedy is the seed),
+  `ambiguous`, `untrusted-source`, `other-version`. The store rule
+  is the kit decider's own, called by both. The met packages join the kits a dispatch mints for a programme's runs (workers
+  and reviewers); a coordinator, a console create, the Overlord and a hand run get no flow layer. An unmet need never
+  refuses the kit (D-9836, the coordinator's call 5958): it is left out of the kit, journalled by the dispatch as
+  `kit-flow-needs:<n>`, and named in the drift's flow line, so the role and project layers always compose, with one
+  exception. A flow whose met packages push the encoded route past `KIT_ROUTE_MAX_BYTES` makes the mint answer
+  `too-large`: the whole kit is omitted and journalled `kit-omitted:too-large`, without `kit-flow-needs`. That limit is
+  known, and the follow-up `kit-flow-budget-1` (Publish, the default and a move refuse a version whose flow layer alone
+  cannot fit the budget) is owed before any Kit launch row goes Live. A pin or version that cannot be read refuses the kit
+  `flow-unreadable`.
+- **Three refusals** (D-9837): Publish, naming a flow the default, and Move to vN refuse a version with needs,
+  `needs-packages` (409) with the list, and a version whose needs cannot be read because the kit store cannot be read,
+  `store-unreadable` (503) with why. A move is refused at its preview, and again at its apply if the store changed in
+  between. A draft with needs can be edited and saved, and shows "needs N plugins". A
+  programme's first pin follows the default unchecked, and versions published before this wave are not re-checked, because
+  the rules run at publish only (§7); at a dispatch their unmet needs are left out of the kit, never refuse it.
+- **Open Kit until Install a package** (D-9838): the needs line names each package's remedy ("not in the kit store", or
+  "its source is not trusted") and offers Open Kit. No Install button is drawn that does nothing.
+- **Not built here:** the install verb and its confirm screen (the bullets above on signatures, the confirm screen and the
+  `ccd` verb) are the open-install spec's wave 25 (`2026-12-08-kit-open-install-design.md`), through Kit's one install path,
+  not a second one.
+
 ### 14.4 Managed flows (wave 8)
 
 - A deployment that runs many ccrc servers may push flows into each one as **managed** flows: read-only there, labelled
@@ -354,3 +431,21 @@ A flow states, per harness, one of three levels:
   policy hook forbids it.
 - They arrive through one new door with its own credential (not the operator's session, not the box token). It is a door
   like any other: it joins the door census, and `CoordStore` stays the one writer of the flow tables.
+
+### 14.5 Authoring a flow in session chat
+
+The operator can describe a method in plain language in a session they are already chatting with, refine it over
+several turns, and get a reviewable flow draft without recreating blocks and edges in Settings or editing JSON by hand.
+For example: "Start from the standard flow. If review finds issues, send them back to the worker and run review again."
+The console editor remains a full alternative, not a prerequisite for authoring.
+
+The initial design uses the existing `FlowDoc` and the draft-import path (§14.1): the session prepares a proposal, and
+Overlord validates it and shows the graph, prompts and package requirements before the operator accepts it as a draft.
+Validation errors must be specific enough to take back to the chat and fix. Model output is untrusted data, not an
+authorization: it cannot write a flow directly, unlock protocol blocks, install packages, publish, set a default, or
+move a running programme. Publishing still requires the operator's separate step-up for the exact draft shown.
+
+Acceptance: from a normal session conversation, create and refine a branching flow, bring it into Overlord for review
+without manually reconstructing it, and publish it by the existing operator action. Before that action no new version
+exists, and publishing by itself changes no running programme's pin. The build plan will settle how the proposal opens
+in the review screen; it does not need a new model provider or chat surface.

@@ -271,6 +271,7 @@ describe('renderMailNudge', () => {
 
   it('is short — still well under a kilobyte, the whole point of a "tiny" nudge', () => {
     const nudge = renderMailNudge('demo-coordinator');
-    expect(nudge.length).toBeLessThan(600);
+    // 600 until D-9707 added the one sentence that asks for the work after the ack (about 125 characters).
+    expect(nudge.length).toBeLessThan(700);
   });
 });

@@ -13,6 +13,7 @@
 // The lexer is a heuristic, as every regular-expression-versus-division guess without a parser is: a misread finds a
 // specifier that is not one, or misses one. Neither moves a wall: a rewrite only replaces the content between a string's
 // quotes with `#mockup/<n>`, and the policy, not this scan, is what stops a page reaching anything.
+import { mermaidPageModule } from '@synapsium-labs/pinax-lib/frame';
 import { resolveDocRef, type DocSectionSlug } from '../../../../shared/docs';
 import { utf8Bytes } from '../../../../shared/utf8';
 import { listedDirectoryOf, listedFileOf } from './libraries';
@@ -588,26 +589,14 @@ export function listedImportSites(text: string): readonly ScriptString[] {
  *  (`load.ts#MOCKUP_MODULE_ID_PREFIX`). A page that imports it directly gets the same build. */
 export const MOCKUP_MERMAID_BUILD_KEY = '#mockup/mermaid-build';
 
-/** The console's own front module for Mermaid (LIB.2; the coordinator's ruling of 2026-12-05, its seven conditions). A frame's
- *  import map names it by every Mermaid address the page writes, and it imports the checked build by
- *  `MOCKUP_MERMAID_BUILD_KEY`. The build the reader library ships sets its default layout to ELK, which it leaves out, and
- *  turns drawing on load off; this module changes those two things only:
- *    - it sets `layout` and `state.layout` to `dagre` where the page names none, at import and in every `initialize` the page
- *      makes (the page's own options keep every key; a page that names `elk` gets the build's own error);
- *    - it sets the export's `startOnLoad` back to Mermaid's default, true, so drawing on load is decided by the configuration
- *      as in Mermaid itself (a page that initializes with `startOnLoad: false` draws only when it calls `run`).
- *  It sets no theme and no security level, makes no call but that `initialize`, and words no error. Every other property is
- *  the build's own, through a Proxy over its default export (the build has no other export). Plain ASCII with no `<`, so it
- *  can never end the element it is written in. */
-export const MOCKUP_MERMAID_FRONT = `import m from '${MOCKUP_MERMAID_BUILD_KEY}';\n`
-  + "const fill = (o) => { const c = o ?? {}; return { ...c, layout: c.layout ?? 'dagre', state: { ...(c.state ?? {}), layout: c.state?.layout ?? 'dagre' } }; };\n"
-  + 'm.initialize(fill({}));\n'
-  + 'm.startOnLoad = true;\n'
-  + 'const initialize = (o) => m.initialize(fill(o));\n'
-  + "export default new Proxy(m, { get: (t, k) => (k === 'initialize' ? initialize : Reflect.get(t, k)) });\n";
+/** The module a frame's import map names by every Mermaid address the page writes: the reader library's page module
+ *  (`mermaidPageModule`, library 1.3.0) for the checked build's key `MOCKUP_MERMAID_BUILD_KEY`. It puts a page written for the
+ *  open web in front of the build and restores two defaults the build leaves out: drawing on load (the window's load event
+ *  draws every `.mermaid` element while `startOnLoad` is true), and layout `dagre` in the site configuration where the page
+ *  names no global layout. A mindmap keeps its own layout and a swimlane-beta its own, and the page's options win, `elk`
+ *  included (the build's own error). Plain ASCII with no `<`, so it can never end the element it is written in. */
+export const MOCKUP_MERMAID_FRONT = mermaidPageModule(MOCKUP_MERMAID_BUILD_KEY);
 
-/** The front module's length in characters, derived from its one definition (the coordinator's ruling of 2026-12-05,
- *  condition 4, as corrected: the frame's cap is unchanged in wave LIB-1, and this length is exported for the cap's
- *  derivation, which wave LIB-2 builds). Today the build charges the written module against the cap as it charges a listed
- *  file's text. */
+/** The front module's length in characters, derived from its one definition. The build charges the written module against the
+ *  cap as it charges a listed file's text, and the cap carries no term of its own for it (`frameCap.ts`). */
 export const MOCKUP_MERMAID_FRONT_CHARS = MOCKUP_MERMAID_FRONT.length;

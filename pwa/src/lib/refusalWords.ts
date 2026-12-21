@@ -4,10 +4,11 @@
 import type {
   AskRefuseCode, InterruptRefusal, MoveSkipWhy, QuestionDoorRefusal, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateRouteError,
 } from '../../../shared/api';
-import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
+import { ARCHIVE_REFUSALS, CLIP_MAX_BYTES, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
+import { isOperatorTapRefusalDetail, type OperatorTapRefusalDetail } from '../../../shared/overlordRequests';
 import type { DecisionModelRefusal, HandoffRefusal, NextStepTapRefusal, RouteRefusal } from '../../../shared/refusal';
 import { ANSWER_MAX, type LinearItemAct } from '../../../shared/ledgers';
 import { LANE_ARM_TEXT, isLaneArmLane } from '../../../shared/lane-arm';
@@ -44,14 +45,22 @@ const SEND_ERROR_TEXT: Record<string, string> = {
   // the lines before it may be sitting in the box (Retry sees them as a draft).
   'type-failed': "Couldn't type the whole message, so it wasn't sent.",
   'draft-clear-failed': "Couldn't clear the existing draft — open the terminal.",
-  // The box is TALLER THAN THE PANE, so its `❯` row has scrolled out of the
-  // capture the server reads and nothing in the box can be read at all
-  // (`send.ts`'s `box-unreadable`, measured on a live session 2026-09-18).
-  // This sentence has to name the remedy, because it is the one failure the
-  // PWA genuinely cannot fix from here: nothing typed from this app can shrink
-  // that draft — every attempt used to make it taller. The operator clears the
-  // box in the terminal (Ctrl-C once), and sends work again immediately.
-  'box-unreadable': 'The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.',
+  // The server's capture holds no box marker row (`send.ts`'s `box-unreadable`):
+  // the box is taller than the pane (measured on a live session 2026-09-18),
+  // sits under a labelled top rule (wave 185), or no prompt row is on screen.
+  // No plain Enter is pressed on any arm, but the words do not say "nothing
+  // was sent" (review 6164 F1): on the arms that answer after our message was
+  // typed, the line loop's M-Enter can submit a long first line alone (the
+  // auto-submit split the sender records), and nothing checks that before
+  // this answer. The code does not tell the arms apart, so one sentence fits
+  // them all: part of the message may already be in the session or the box.
+  // The words never advise a clear: the box may hold the person's own draft,
+  // our own message or a fragment of either, and the console cannot tell
+  // which. The advice is to look first, in the terminal. The last clause is
+  // for this code's failed bubble, whose Retry types the message again (it
+  // does not resume): a person who sends it from the terminal discards it
+  // here (review 6164 F2).
+  'box-unreadable': 'The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
   'not-alive': 'That session is not running.',
   // D-2368/D-2369: the recipient's OWN limit recovery is armed (any keystroke
   // cancels it) — only the mail lane's `holdIfAutoContinueArmed` opt-in ever
@@ -125,19 +134,27 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
   'dialog-open': 'A question is up — answer that first.',
   'not-alive': 'That session is not running.',
   'enter-ignored': "Still not taking it — open the terminal.",
-  // `submitEnter`'s own copy of the refusal above. Same remedy, and the same
-  // reason it cannot be done from here.
-  'box-unreadable': 'The box is too full to read — clear it in the terminal (Ctrl-C once).',
+  // `submitEnter`'s own copy of the refusal above. Its one path answers before
+  // its one Enter, so "Enter was not pressed" is true here; the advice is the
+  // send sentence's, for the same reasons. No Discard clause (review 6175 F1):
+  // Send it shows only on `enter-ignored` and `verify-failed` bubbles, whose
+  // Retry resumes and types nothing, so it cannot send the message twice.
+  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.',
 };
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;
+
+/** The per-file attachment limit as the words say it ("12 MB"): the ONE place
+ *  `CLIP_MAX_BYTES` becomes megabytes, read by the table below and by the
+ *  composer's own size refusals (`session/useAttachImage.ts`). */
+export const CLIP_LIMIT_MB_WORDS = `${String(CLIP_MAX_BYTES / (1024 * 1024))} MB`;
 
 /** Upload failures the server names by code. Same reason as SEND_ERROR_TEXT,
  *  sharper consequence: a failed chip's only affordance is retry, and for a 413
  *  retry can never succeed — so the chip has to say what went wrong, in words
  *  that imply what to do instead. */
 const UPLOAD_ERROR_TEXT: Record<string, string> = {
-  'too-large': 'That file is too large — 12 MB is the limit.',
+  'too-large': `That file is too large — ${CLIP_LIMIT_MB_WORDS} is the limit.`,
   // Any file is admitted (2026-11-24): the server refuses only a name with no
   // extension of the admitted shape. The composer gives every name such an
   // extension before upload (a declared picture's, or `.noext`), reading its
@@ -268,6 +285,8 @@ export const ARCHIVE_REFUSAL_TEXT: Readonly<Record<ArchiveRefusal, string>> = {
   [ARCHIVE_REFUSALS.manifestUnbuildable]: 'It cannot be described truthfully for the archive record. Nothing was touched.',
   // D-8199: a release or hand-over of its runs was refused; the sheet names which runs and why.
   [ARCHIVE_REFUSALS.claimsNotMoved]: 'Its runs could not be moved. Nothing was stopped or archived.',
+  // D-9773: the bound coordinator of a programme that has not ended; the sheet asks what happens to the programme.
+  [ARCHIVE_REFUSALS.coordinatorOfProgramme]: 'It coordinates a programme that has not ended.',
 };
 
 /**
@@ -670,10 +689,11 @@ export function refusalText<K extends string>(err: unknown, table: Readonly<Reco
 export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   'programme-ended' | 'programme-unclaimed' | 'not-open' | 'duplicate' | 'programme-live' | 'use-secret-route'
   | 'not-a-secret-item' | 'bad-slot' | 'stored-not-ticked' | 'secret-not-one-line' | 'slot-busy' | 'secret-not-stored'
-  | 'secrets-unreadable' | 'remove-failed' | 'secret-name-collides' | 'outside-doc-link' | 'bad-request' | 'too-large' | 'unknown-item' | 'not-big' | 'rank-changed' | 'goals-changed' | 'not-markable' | 'unknown-ask'
+  | 'secrets-unreadable' | 'remove-failed' | 'secret-name-collides' | 'outside-doc-link' | 'bad-request' | 'conflict' | 'too-large' | 'unknown-item' | 'not-big' | 'rank-changed' | 'goals-changed' | 'not-markable' | 'unknown-ask'
   | 'ask-unreadable' | 'not-configured' | 'pair-changed' | 'pair-not-rulable' | 'pair-unreadable'
-  | 'lane-already' | 'switch-item-open' | 'actor-not-entrusted' | 'rebind-refused' | 'rebind-placeholder', string
+  | 'lane-already' | 'switch-item-open' | 'actor-not-entrusted' | 'rebind-refused' | 'rebind-placeholder' | 'yours-to-decide', string
 >> = {
+  'yours-to-decide': 'This item is yours to decide: it is irreversible, spends beyond plan, or touches credentials, so it is not sent back to the coordinator.',
   'programme-ended': 'This programme has no open run, so no coordinator is waiting for this. Dismiss the item instead.',
   'programme-unclaimed': 'This programme has an open run, but no coordinator holds it, so nobody would see your tick. Abandon that run from the Runs screen first, or wait for a coordinator to take it.',
   'not-open': 'This item is not open any more: it was already marked done, or the coordinator closed it. The list will update.',
@@ -695,7 +715,11 @@ export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   'secret-name-collides': "A secret for this programme is already stored under a name spelled differently, only in capital letters, so nothing was saved. Remove that stored secret from its programme's Stored secrets (or from the box by hand), then save this one again.",
   // The raise route's word (desktop-polish PL10, D-7952): the coordinator's own refusal, said here in case one reaches the console.
   'outside-doc-link': 'That item linked a document outside the console, so it was not raised. A document link is its repository path, which opens in Docs.',
-  'bad-request': `The server did not accept that answer. An answer is between 1 and ${ANSWER_MAX} characters; shorten it and try again.`,
+  // The tick's one `bad-request` also answers an approval gate's item given text that is none of the gate's outcomes (`answer one
+  // of: ...`, Kit wave 16), so the sentence says both; the code is the only key `refusalText` reads.
+  'bad-request': `The server did not accept that answer. An answer is between 1 and ${ANSWER_MAX} characters; shorten it and try again. On an approval gate, take one of its options: nothing was changed.`,
+  // The tick of an approval gate's item when the engine cannot find the item's programme (Kit wave 16, `readEngine`).
+  'conflict': 'The box cannot find the programme this approval gate belongs to, so nothing was changed. Reload the list; if the programme is gone, there is nothing to answer.',
   'too-large': 'That answer, with its note, is too long to send to the coordinator. Shorten it and try again.',
   'unknown-item': 'The server has no such item any more. The list will update.',
   // The Seen door (D-8126): only a big call can be marked Seen.
@@ -913,7 +937,7 @@ export function testboxRouteText(err: unknown): string | null {
 export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
   | 'capability-missing' | 'authority-rolled-back' | 'journal-unreadable' | 'unavailable' | 'overlord-exists' | 'overlord-single-account'
   | 'launch-profile-unmet' | 'overlord-sandbox-unmet' | 'overlord-body-alive' | 'overlord-attempt-pending' | 'auth-off' | 'not-found'
-  | 'overlord-lanes-unarmed',
+  | 'overlord-lanes-unarmed' | 'fleetFailed',
   string>> = {
   'capability-missing': 'This server does not advertise a capability word this needs, so nothing was changed.',
   'authority-rolled-back': "The Overlord's authority reads rolled back, so nothing was changed. Confirm the restore first.",
@@ -929,8 +953,29 @@ export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
   'not-found': 'No Overlord is designated, so there is nothing to act on.',
   // overlord-v1's guard (call 1887): Start and a Rebind that starts a body, while a lane the body needs is not live; and Restart,
   // while the anchor slot is not live (call 1941).
-  'overlord-lanes-unarmed': 'A lane The Overlord needs is not live, so it was not started. Set it live in Settings, on the Shadow lanes card.',
+  'overlord-lanes-unarmed': 'A lane The Overlord needs is not live, so it was not started. Set it live on the Shadow lanes card, in Settings › Debug.',
+  // Start, Rebind and Restart, when ccd refused to make or wake the session (overlord-start-own-repo); its reason rides `detail`.
+  fleetFailed: "The fleet box refused to start The Overlord's session, so it is not running.",
 };
+
+/** The longest reason from the fleet box drawn beside a refusal, in code points: ccd's line is one line already, so this only
+ *  bounds a runaway one. */
+export const FLEET_DETAIL_MAX = 300;
+/** An absolute path in ccd's words: a `/` after a start, a space, a bracket or a separator, then two or more segments. */
+const ABSOLUTE_PATH = /(^|[\s:;=(\[<,'"`])\/(?:[^\s/'"`]+\/)+([^\s/'"`]*)/g;
+
+/** The fleet box's reason as the console draws it (overlord-start-own-repo): its first line, every absolute path cut to its last
+ *  segment (`…/CLAUDE.md`), since the console names workspaces and files and never where they sit on the fleet box, and at most
+ *  `FLEET_DETAIL_MAX` code points. The server masks token-shaped strings before it answers (`detailOf`, `coord/redact.ts`), so
+ *  nothing here masks a secret; null when no line is left. */
+export function fleetDetailText(detail: unknown): string | null {
+  if (typeof detail !== 'string') return null;
+  const line = detail.split('\n').map((l) => l.trim()).find((l) => l !== '');
+  if (line === undefined) return null;
+  const cut = line.replace(ABSOLUTE_PATH, (_m, pre: string, last: string) => `${pre}…/${last}`);
+  const points = [...cut];
+  return points.length <= FLEET_DETAIL_MAX ? cut : `${points.slice(0, FLEET_DETAIL_MAX - 1).join('')}…`;
+}
 
 /** How a lane the refusal names reads, in the card's words (overlord-v1's guard): the server's three readings only. */
 const LANE_READING_TEXT: Readonly<Record<string, string>> = { shadow: 'in shadow', gated: 'set live, but its gate is closed', unread: 'could not be read' };
@@ -986,6 +1031,7 @@ const OVERLORD_NAMED_TEXT: Readonly<Record<string, (body: Record<string, unknown
   'capability-missing': (b) => (typeof b.needs === 'string' ? `It needs ${b.needs}.` : null),
   'overlord-single-account': (b) => (typeof b.count === 'number' ? `It counts ${b.count}.` : null),
   'overlord-lanes-unarmed': unarmedLanesText,
+  fleetFailed: (b) => { const why = fleetDetailText(b.detail); return why === null ? null : `(${why})`; },
 };
 
 /** A failed Overlord door in words: its word's sentence, with the capability word a raise `needs`, the accounts counted, or the
@@ -1004,6 +1050,52 @@ export function overlordRefusalText(err: unknown, act: OverlordDoorAct): string 
   if (named !== null) return `${said} ${named}`;
   if (OVERLORD_DETAIL_WORDS.has(word) && typeof body.detail === 'string' && body.detail.length > 0) return `${said} (${body.detail})`;
   return said;
+}
+
+/** The words a request door can answer (Overlord W2, the operator's request doors; plan §3, Table 1): the account gate's five,
+ *  `step-up-required` among them (hand back only), then the door's own. Declared once, so `REQUEST_DOOR_REFUSAL_TEXT` is a compile
+ *  error until each word has its sentence. */
+export const REQUEST_DOOR_REFUSAL_WORDS = [
+  'auth-off', 'insecure-origin', 'unauthenticated', 'unsupported', 'step-up-required',
+  'not-configured', 'bad-request', 'not-found', 'run-unreadable', 'internal', 'bad-transition',
+] as const;
+export type RequestDoorRefusalWord = (typeof REQUEST_DOOR_REFUSAL_WORDS)[number];
+
+/** A tap's refusal in words, one sentence per word. Each says nothing was changed (a refused door writes nothing) and what to do
+ *  next, and none quotes a value the operator sent. `bad-transition` is the generic sentence; `requestDoorRefusalText` prefers the
+ *  answer's detail (`REQUEST_TAP_DETAIL_TEXT`) when it carries one. */
+export const REQUEST_DOOR_REFUSAL_TEXT: Readonly<Record<RequestDoorRefusalWord, string>> = {
+  'auth-off': 'Sign-in must be on to act on a request, so nothing was changed.',
+  'insecure-origin': 'Open the console over its secure address to act on a request, so nothing was changed.',
+  unauthenticated: 'Sign in first, then tap again. Nothing was changed.',
+  unsupported: "This server's box does not support that tap yet, so nothing was changed. Update it, then tap again.",
+  'step-up-required': 'Handing a request back needs a fresh sign-in. Confirm it, then tap again. Nothing was changed.',
+  'not-configured': 'The console cannot reach what it needs for requests yet, so nothing was changed. Try again shortly.',
+  'bad-request': 'That tap was not understood, so nothing was changed. Reload the console and try again.',
+  'not-found': 'That request is gone from this server, so nothing was changed. Reload the list.',
+  'run-unreadable': "The request's run could not be read, so nothing was changed. Try again shortly.",
+  internal: 'The server failed before it could act, so nothing is known to have changed. Reload and look before tapping again.',
+  'bad-transition': 'That request is not where this tap applies, so nothing was changed. Reload the list.',
+};
+
+/** What a `bad-transition` means by its answer's `detail` (OD3). Keyed by the L0 word, read by `Object.hasOwn`, never a literal branch. */
+export const REQUEST_TAP_DETAIL_TEXT: Readonly<Record<OperatorTapRefusalDetail, string>> = {
+  raced: 'The Overlord or the server acted on this request after the version you saw, so nothing was changed. Look at what it did, and Overturn it if it is wrong.',
+  state: 'That request is not in a state this tap applies to, and nothing raced it, so nothing was changed. Reload the list.',
+};
+
+/** A failed request tap in words: its word's sentence; a `bad-transition` by its detail, with how many acts raced it; a word this
+ *  build does not know is drawn `Refused: <word>`; a failure with no word (a network failure, a timeout) is its message. */
+export function requestDoorRefusalText(err: unknown): string {
+  if (!(err instanceof ApiError) || typeof err.body !== 'object' || err.body === null) return err instanceof Error ? err.message : String(err);
+  const body = err.body as { error?: unknown; detail?: unknown; raced?: unknown };
+  const word = body.error;
+  if (typeof word !== 'string') return err.message;
+  const said = refusalText(err, REQUEST_DOOR_REFUSAL_TEXT);
+  if (said === null) return `Refused: ${word}`;
+  const detail = isOperatorTapRefusalDetail(body.detail) ? REQUEST_TAP_DETAIL_TEXT[body.detail] : null;
+  if (detail === null) return said;
+  return Array.isArray(body.raced) && body.raced.length > 0 ? `${detail} (${body.raced.length} act${body.raced.length === 1 ? '' : 's'} raced it.)` : detail;
 }
 
 /**

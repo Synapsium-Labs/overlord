@@ -275,7 +275,7 @@ function scripted(id: string, o: Script = {}) {
         if (text.startsWith('/model')) { hook('PreModelSwitch'); hook('PostModelSwitch'); if (o.preRequest === true) h.request('messages', 'before the case'); }
         if (text === '/exit') { order.push('type:/exit'); hook('SessionEnd'); }
       },
-      life: async () => 'alive', stop: async () => undefined,
+      pid: null, life: async () => 'alive', stop: async () => undefined,
     },
     life: async () => o.life?.(lives++) ?? 'alive',
     requests, routes, others, records: () => records, input: { capture: '/c', tmux: '/t' }, place: { path: '', tmpBase: '' },
@@ -521,6 +521,7 @@ describe('the runner\'s frames branch', () => {
         setTimeout(() => { try { hook('SessionStart'); } catch { /* the capture's directory is gone */ } }, 30);
         return {
           type: async (text) => { if (text.startsWith('/model')) { hook('PreModelSwitch'); hook('PostModelSwitch'); } if (text === '/exit') { hook('SessionEnd'); alive = false; } },
+          pid: null,
           life: async () => (alive ? 'alive' as const : 'gone' as const),
           stop: async () => { alive = false; },
         };

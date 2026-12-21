@@ -20,12 +20,12 @@ import { hashLine, type ScryptParams } from '../src/auth/secret.js';
 import { NO_SESSION, type GateDecision } from '../src/auth/gate.js';
 import {
   decideLaneArmCoordLive, decideLaneArmPost, laneArmConfirmKey, laneArmRowRefusal, laneArmRowViewOf,
-  type LaneArmBaseline, type LaneArmRecordCount,
+  type LaneArmBaseline, type LaneArmKitRead, type LaneArmRecordCount,
 } from '../src/coord/laneArm.js';
 import { decideSwitchItemAct } from '../src/coord/switchItem.js';
 import { decideLaneArmStartLane } from '../src/coord/overlordAutoStart.js';
 import {
-  FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, WORK_STATE_LANE, type LaneArmLane,
+  FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, STALL_UNATTENDED_LANE, WORK_STATE_LANE, type LaneArmLane,
 } from '../../shared/lane-arm.js';
 import { W1A_ARM_ROWS } from '../src/continuity/quiz.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
@@ -40,6 +40,8 @@ const EXISTS: LaneArmBaseline = { ok: true, exists: true };
 const MISSING: LaneArmBaseline = { ok: true, exists: false };
 const counted = (value: number): LaneArmRecordCount => ({ ok: true, value });
 const UNCOUNTED: LaneArmRecordCount = { ok: false, detail: 'no table' };
+/** The package store's measurement for a Kit row (Kit W24): ok, so these floor cases ask nothing of it. */
+const KIT: LaneArmKitRead = { kind: 'read', verdict: { kind: 'ok' } };
 const OPERATOR: ActorWire = { kind: 'operator', subject: 'device-a 0123abcd', issuer: 'account-gate', strength: 'operator' };
 
 const view = (lane: LaneArmLane, choice = 'shadow', updatedAt = 0) =>
@@ -49,9 +51,11 @@ const KEY = `${LANE}:shadow:0`;
 // ── The deciders ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('the floor is one named threshold', () => {
-  it('LANE_ARM_RECORD_MIN names flows-engine at 3 and no other row', () => {
+  it('LANE_ARM_RECORD_MIN names flows-engine at 3, stall-unattended at 20 and no other row', () => {
+    // Re-keyed with the unattended-step lane's row (plan 2026-12-12-coordinator-unattended-work U1-2): its floor is in
+    // digests, 20, and lands with the row so Live is refused from the first merge (spec §6.6).
     expect(FLOWS_ENGINE_LANE).toBe(LANE);
-    expect(LANE_ARM_RECORD_MIN).toEqual({ [LANE]: FLOOR });
+    expect(LANE_ARM_RECORD_MIN).toEqual({ [LANE]: FLOOR, [STALL_UNATTENDED_LANE]: 20 });
   });
   it('flows-engine is a card row, next after the work state in the order, ruled by no baseline and no gate', () => {
     // It was last when it landed; the produced clock's row (collaboration 6.1 A) follows it now.
@@ -63,30 +67,30 @@ describe('the floor is one named threshold', () => {
 describe('laneArmRowRefusal: the record floor', () => {
   it('Live is refused shadow-record-short at 0, 1 and 2 recorded sends, with the count read and the floor in the verdict', () => {
     for (const n of [0, 1, 2]) {
-      expect(laneArmRowRefusal(LANE, view(LANE), true, EXISTS, counted(n)), `${n} sends`).toEqual({ kind: 'shadow-record-short', count: n, min: FLOOR });
+      expect(laneArmRowRefusal(LANE, view(LANE), true, EXISTS, counted(n), KIT), `${n} sends`).toEqual({ kind: 'shadow-record-short', count: n, min: FLOOR });
     }
   });
   it('Live passes at 3 and above', () => {
-    for (const n of [3, 4, 100]) expect(laneArmRowRefusal(LANE, view(LANE), true, EXISTS, counted(n)), `${n} sends`).toBeNull();
+    for (const n of [3, 4, 100]) expect(laneArmRowRefusal(LANE, view(LANE), true, EXISTS, counted(n), KIT), `${n} sends`).toBeNull();
   });
   it('an unreadable count refuses as unreadable, with the reason, and never as zero (shadow-record-short)', () => {
-    const v = laneArmRowRefusal(LANE, view(LANE), true, EXISTS, UNCOUNTED);
+    const v = laneArmRowRefusal(LANE, view(LANE), true, EXISTS, UNCOUNTED, KIT);
     expect(v).toEqual({ kind: 'unreadable', detail: `${LANE_ARM_TEXT.recordUnreadable}: no table` });
     expect(v).not.toMatchObject({ kind: 'shadow-record-short' });
   });
   it('Shadow never asks: no count, a short count or an unreadable one all pass', () => {
-    for (const r of [counted(0), counted(2), UNCOUNTED]) expect(laneArmRowRefusal(LANE, view(LANE), false, EXISTS, r)).toBeNull();
+    for (const r of [counted(0), counted(2), UNCOUNTED]) expect(laneArmRowRefusal(LANE, view(LANE), false, EXISTS, r, KIT)).toBeNull();
   });
   it('a row without a floor ignores the count, whatever it is', () => {
     for (const lane of LANE_ARM_LANES.filter((l) => LANE_ARM_RECORD_MIN[l] === undefined && !(W1A_ARM_ROWS as readonly LaneArmLane[]).includes(l))) {
-      for (const r of [counted(0), UNCOUNTED]) expect(laneArmRowRefusal(lane, view(lane), true, EXISTS, r), lane).toBeNull();
+      for (const r of [counted(0), UNCOUNTED]) expect(laneArmRowRefusal(lane, view(lane), true, EXISTS, r, KIT), lane).toBeNull();
     }
   });
   it('an unreadable ROW outranks the count, and the baseline is not asked of this row', () => {
     const lost = laneArmRowViewOf(LANE, { kind: 'unreadable', detail: 'disk' });
-    expect(laneArmRowRefusal(LANE, lost, true, EXISTS, counted(0))).toEqual({ kind: 'unreadable', detail: 'disk' });
-    expect(laneArmRowRefusal(LANE, view(LANE), true, MISSING, counted(3))).toBeNull();
-    expect(laneArmRowRefusal(LANE, view(LANE), true, { ok: false, detail: 'locked' }, counted(3))).toBeNull();
+    expect(laneArmRowRefusal(LANE, lost, true, EXISTS, counted(0), KIT)).toEqual({ kind: 'unreadable', detail: 'disk' });
+    expect(laneArmRowRefusal(LANE, view(LANE), true, MISSING, counted(3), KIT)).toBeNull();
+    expect(laneArmRowRefusal(LANE, view(LANE), true, { ok: false, detail: 'locked' }, counted(3), KIT)).toBeNull();
   });
 });
 
@@ -94,7 +98,7 @@ describe('decideLaneArmPost: the card door\'s decision over the floor', () => {
   const post = (o: { choice?: 'live' | 'shadow'; recorded: LaneArmRecordCount; signedIn?: boolean; confirm?: string; row?: ReturnType<typeof view> }) =>
     decideLaneArmPost({
       request: { lane: LANE, choice: o.choice ?? 'live', ...(o.confirm === undefined ? {} : { confirm: o.confirm }) },
-      row: o.row ?? view(LANE), signedIn: o.signedIn ?? true, baseline: EXISTS, recorded: o.recorded,
+      row: o.row ?? view(LANE), signedIn: o.signedIn ?? true, baseline: EXISTS, recorded: o.recorded, kit: KIT,
     });
   it('Live below the floor is shadow-record-short, even with the right confirm key (the floor is asked before the key)', () => {
     for (const n of [0, 1, 2]) {
@@ -127,7 +131,7 @@ describe('decideSwitchItemAct: the act cannot pass the floor', () => {
   const act = (o: { target?: 'live' | 'shadow'; stored?: string; recorded: LaneArmRecordCount; confirm?: string | null }) =>
     decideSwitchItemAct({
       actor: OPERATOR, action: { lane: LANE, target: o.target ?? 'live' }, row: view(LANE, o.stored ?? 'shadow'),
-      baseline: EXISTS, recorded: o.recorded, confirm: o.confirm ?? null,
+      baseline: EXISTS, recorded: o.recorded, kit: KIT, confirm: o.confirm ?? null,
     });
   it('Live is refused shadow-record-short at 0, 1 and 2, with or without the key', () => {
     for (const n of [0, 1, 2]) {
@@ -139,7 +143,7 @@ describe('decideSwitchItemAct: the act cannot pass the floor', () => {
     for (const r of [counted(0), counted(2), counted(3), counted(9), UNCOUNTED]) {
       for (const confirm of [null, KEY]) {
         expect(act({ recorded: r, confirm }), JSON.stringify([r, confirm])).toEqual(decideLaneArmPost({
-          request: { lane: LANE, choice: 'live', ...(confirm === null ? {} : { confirm }) }, row: view(LANE), signedIn: true, baseline: EXISTS, recorded: r,
+          request: { lane: LANE, choice: 'live', ...(confirm === null ? {} : { confirm }) }, row: view(LANE), signedIn: true, baseline: EXISTS, recorded: r, kit: KIT,
         }));
       }
     }
@@ -196,7 +200,7 @@ function seed(coord: CoordStore, n: number,
   for (let i = 0; i < n; i++) {
     coord.recordFlowOutcome({
       program: over.program ?? 'prog-a', flowId: 1, version: 1, blockId: over.blockId ?? `step-${i}`, outcome: over.outcome ?? 'done', nextBlock: 'build',
-      wouldSend: over.wouldSend ?? SEND, byId: 'lane-a', at: 1000 + i, evidence: null, entry: over.entry ?? 'shadow', clientKey: null,
+      wouldSend: over.wouldSend ?? SEND, byId: 'lane-a', at: 1000 + i, evidence: null, entry: over.entry ?? 'shadow', clientKey: null, gateItemId: null,
     });
   }
 }

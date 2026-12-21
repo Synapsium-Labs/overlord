@@ -6,13 +6,13 @@
 //
 // An item's state is its `state` column only (plan PL5b R2): `Came back` is an OPEN item whose latest coordinator move was
 // a return, read from its history, never from a field that keeps the last round's value.
-import { shapeProgramSlug, type CallView, type FleetSession, type RunSummary } from '../../../shared/api';
+import { shapeProgramSlug, type FleetSession, type RunSummary } from '../../../shared/api';
 import { CLEARED_WINDOW_MS, orderItems, waitingCount, type ItemKind, type ItemView, type WaitingView } from '../../../shared/ledgers';
 import { operatorAsk } from '../fleet/rollup';
 import { sessionLabel } from '../fleet/sessionLabel';
 import { isRunClosed, sessionProgramme } from '../fleet/runWords';
 import { needsYou, needsYouCount } from './needsYou';
-import { waitingPath } from '../lib/routes';
+import { ITEM_PATH_HEAD } from '../lib/routes';
 import type { AskMarkRow } from '../../../shared/answerMarks';
 import { isRatificationWhy, isRatifiedByKind, type GoalsView, type Ratification, type RatificationWhy, type RatifiedBy } from '../../../shared/ledgers';
 
@@ -61,36 +61,16 @@ export const CLEARED_SHOWN = 5;
 export const showAllWord = (n: number): string => `Show all ${n}`;
 export const SHOW_FEWER_WORD = 'Show fewer';
 
-/** One row of the Recently cleared trail: an item the coordinator confirmed, (answer marks B) an ask the operator has that is
- *  not live, or (D-8126) a big call that left "Calls made for you". `at` is when it cleared (an item's `closedAt`, an ask's last
- *  change of state, a call's `callClearedOn`); an ask's `program` is null when its child is in no programme. */
+/** One row of the Recently cleared trail: an item the coordinator confirmed, or (answer marks B) an ask the operator has that is
+ *  not live. `at` is when it cleared (an item's `closedAt`, an ask's last change of state); an ask's `program` is null when its
+ *  child is in no programme. A coordinator's call is never on it: calls live on their programme's Decisions tab alone
+ *  (programme console C3, spec 2026-12-15 §6 call 7). */
 export type ClearedEntry =
   | { readonly kind: 'item'; readonly item: ItemView; readonly at: number; readonly program: string }
-  | { readonly kind: 'ask'; readonly ask: AskMarkRow; readonly at: number; readonly program: string | null }
-  | { readonly kind: 'call'; readonly call: CallView; readonly at: number; readonly program: string };
+  | { readonly kind: 'ask'; readonly ask: AskMarkRow; readonly at: number; readonly program: string | null };
 
-/** When a cleared call left the operator's group (D-8126): `clearedAt` as the server decided it (`callClearedAt`, review 2792 F3),
- *  or, from an older server that omits it, the console's own reading: the operator's Seen or Overturn, the earlier of the two,
- *  and for a call that aged out with neither, when it was made. */
-export function callClearedOn(c: CallView): number {
-  if (c.clearedAt !== undefined) return c.clearedAt;
-  const acts = [c.seenAt, c.overturnedAt].filter((t): t is number => t !== null);
-  return acts.length === 0 ? c.at : Math.min(...acts);
-}
-
-/** How a cleared call left the operator's group (review 2792 F8), by the same reading as `callClearedOn`: the act whose time is
- *  the server's `clearedAt` (Overturn first at the same instant), else aged out; from an older server, the earlier of Overturn
- *  and Seen, or neither, when it aged out. */
-export type CallClearedHow = 'seen' | 'overturned' | 'aged';
-export const CALL_CLEARED_WORD: Readonly<Record<CallClearedHow, string>> = { seen: 'seen', overturned: 'overturned', aged: 'aged out' };
-export function callClearedHow(c: CallView): CallClearedHow {
-  if (c.clearedAt !== undefined) return c.overturnedAt === c.clearedAt ? 'overturned' : c.seenAt === c.clearedAt ? 'seen' : 'aged';
-  if (c.overturnedAt !== null && (c.seenAt === null || c.overturnedAt <= c.seenAt)) return 'overturned';
-  return c.seenAt !== null ? 'seen' : 'aged';
-}
-
-/** The order of kinds at the same instant on the trail: an item, then an ask, then a call. */
-const CLEARED_KIND_RANK: Readonly<Record<ClearedEntry['kind'], number>> = { item: 0, ask: 1, call: 2 };
+/** The order of kinds at the same instant on the trail: an item, then an ask. */
+const CLEARED_KIND_RANK: Readonly<Record<ClearedEntry['kind'], number>> = { item: 0, ask: 1 };
 
 /** The Recently cleared trail opened whole, by programme (D-8194): one group per programme in the order of its newest clear (the
  *  trail is newest first), each holding its rows in the trail's order. The asks in no programme are one group, `null`. */
@@ -108,46 +88,19 @@ export const itemRefWord = (id: number): string => `item ${id}`;
 export const clearedCountWord = (n: number): string => `${n} cleared`;
 
 /** What the Recently cleared trail draws (D-8194): the items cleared inside `CLEARED_WINDOW_MS` of the page clock, the edge
- *  included as the server's list includes it, (answer marks B) the asks the operator has that are not live and changed state
- *  inside the same window, and (D-8126) the big calls that cleared inside it, together, newest first (an item, then an ask,
- *  then a call at the same instant, then the id breaks a tie). The server sends the same window; this read keeps a list heard a
- *  while ago, or the device's saved copy, from showing what has since aged out. A copy: the inputs are not touched. */
-export function clearedTrail(items: readonly ItemView[], now: number, asks: readonly AskMarkRow[] = [], calls: readonly CallView[] = []): ClearedEntry[] {
+ *  included as the server's list includes it, and (answer marks B) the asks the operator has that are not live and changed state
+ *  inside the same window, together, newest first (an item before an ask at the same instant, then the id breaks a tie). The
+ *  server sends the same window; this read keeps a list heard a while ago, or the device's saved copy, from showing what has since
+ *  aged out. A copy: the inputs are not touched. */
+export function clearedTrail(items: readonly ItemView[], now: number, asks: readonly AskMarkRow[] = []): ClearedEntry[] {
   const entries: ClearedEntry[] = [
     ...items.filter((i) => i.closedAt !== null && i.closedAt >= now - CLEARED_WINDOW_MS)
       .map((item) => ({ kind: 'item' as const, item, at: item.closedAt ?? 0, program: item.program })),
     ...asks.filter((a) => a.live !== true && a.at >= now - CLEARED_WINDOW_MS).map((ask) => ({ kind: 'ask' as const, ask, at: ask.at, program: ask.program })),
-    ...calls.map((call) => ({ kind: 'call' as const, call, at: callClearedOn(call), program: call.program })).filter((e) => e.at >= now - CLEARED_WINDOW_MS),
   ];
-  const idOf = (e: ClearedEntry): number => (e.kind === 'item' ? e.item.id : e.kind === 'ask' ? e.ask.id : e.call.id);
+  const idOf = (e: ClearedEntry): number => (e.kind === 'item' ? e.item.id : e.ask.id);
   return entries.sort((a, b) => b.at - a.at || CLEARED_KIND_RANK[a.kind] - CLEARED_KIND_RANK[b.kind] || idOf(b) - idOf(a));
 }
-
-/** Where a call a link names stands in the Recently cleared trail (D-8808): `null` when the trail holds no such call, else whether
- *  it lies beyond the newest `CLEARED_SHOWN` (the trail must then start expanded) and its programme (whose group must start
- *  open when the expanded trail is grouped). */
-export function clearedCallPlace(trail: readonly ClearedEntry[], id: number): { beyond: boolean; program: string | null } | null {
-  const at = trail.findIndex((e) => e.kind === 'call' && e.call.id === id);
-  const found = trail[at];
-  return found === undefined ? null : { beyond: at >= CLEARED_SHOWN, program: found.program };
-}
-
-/** What the FOLDED trail draws (D-8808, review 3222 A-i): the newest `CLEARED_SHOWN` entries, and, when the call a link names lies
- *  beyond them, that call's entry after them, so a notice saying the row is marked below never outlives the row. */
-export function clearedFolded(trail: readonly ClearedEntry[], place: { beyond: boolean } | null, id: number | null): ClearedEntry[] {
-  const shown = trail.slice(0, CLEARED_SHOWN);
-  const extra = place !== null && place.beyond && id !== null ? trail.find((e) => e.kind === 'call' && e.call.id === id) : undefined;
-  return extra === undefined ? shown : [...shown, extra];
-}
-
-/** The programme groups Show all opens (D-8808, review 3222 A-i): the named call's own, so the row stays drawn; none otherwise. */
-export const clearedOpenOnShowAll = (place: { program: string | null } | null): ReadonlySet<string | null> =>
-  new Set(place === null ? [] : [place.program]);
-
-/** A key that changes when the target's place in the trail does (D-8808), so the trail can tell a new place and expand to it,
- *  keeping the operator's own Show all and open groups (review 3217 A2). */
-export const clearedCallPlaceKey = (place: { beyond: boolean; program: string | null } | null): string =>
-  place === null ? 'none' : `${place.beyond ? 'beyond' : 'shown'}:${place.program ?? ''}`;
 
 /** What a pill's colour means; a pill always says it in words too, so no state is read out of colour alone. */
 export type PillTone = 'blocking' | 'soon' | 'later' | 'checking' | 'stale' | 'bounced' | 'ask';
@@ -330,6 +283,10 @@ export interface ProgrammeGroup {
  *  programme header's Waiting counter takes its danger tone from it (review 4952 C5). */
 export const isBlockingItem = (i: ItemView): boolean => i.state === 'open' && i.neededBy === 'blocking';
 
+/** Whether an open item of this programme blocks: the programme header's waiting counter's danger tone (which the Waiting tab
+ *  reads), and the first rule of the programme ranking (`programmeRank.ts`, design 2026-12-15 §6 call 9). */
+export const programmeBlocks = (slug: string, items: readonly ItemView[]): boolean => items.some((i) => i.program === slug && isBlockingItem(i));
+
 /** The list grouped by programme: programmes with a blocking item first, then by slug, "Not in a programme" last. Within a
  *  group the open blocking items come first, then the sessions stopped on a usage limit (D-8123: a stopped session is the most
  *  urgent thing a session can ask), then the session questions, then the review caps that wait (`caps`: the runs `capWaiting`
@@ -485,7 +442,7 @@ export const FROM_QUERY = 'from';
 /** The one builder of an item's path, `/waiting/<id>`, which the `item` row of the route table parses, with `?from=` naming the
  *  list it is opened from (plan PL9). The combined list, unfiltered, is the default and writes no query. */
 export const itemPath = (id: number, list: ItemList = COMBINED_LIST): string =>
-  `${waitingPath()}/${id}${list.programme === null ? '' : `?${new URLSearchParams({ [FROM_QUERY]: fromWord(list) })}`}`;
+  `${ITEM_PATH_HEAD}/${id}${list.programme === null ? '' : `?${new URLSearchParams({ [FROM_QUERY]: fromWord(list) })}`}`;
 
 /** The list a `from` word names, or the combined list for a word that names none (absent, unknown or malformed). An older page's
  *  `programme:<slug>` (its programme view's share of the list, before PL11) names the combined list filtered to that programme;

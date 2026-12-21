@@ -121,7 +121,7 @@ function useSpecHref(run: RunSummary | null): string | null {
  *  else, a cold link included (A42). Named "Back to …" for a screen reader (o3). */
 export function WayStrip({ to, label }: { to: string; label: string }): ReactNode {
   return (
-    <nav className="wi-nav rd-strip" aria-label={RUN_PAGE_WORDS.stripLabel}>
+    <nav className="rd-strip" aria-label={RUN_PAGE_WORDS.stripLabel}>
       <WayBack to={to} label={label} />
     </nav>
   );

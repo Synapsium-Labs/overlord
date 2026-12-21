@@ -5,11 +5,25 @@
 // by construction. Three writers write a decided switch through it (`writeLaneArm`): those two and the coordinator's Live door
 // (`POST /api/continuity/quiz-baseline/live`, `quizRoutes.ts`), so the write and its feed row are one sequence (review 4828 D).
 import type { FastifyReply } from 'fastify';
-import { LANE_ARM_FEED_TITLE, LANE_ARM_TEXT, type LaneArmChoice, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
+import { LANE_ARM_FEED_TITLE, type LaneArmChoice, type LaneArmLane, type LaneArmRequest, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { NoticeSink } from '../notice.js';
 import { refuseRoute } from '../refuse.js';
-import { laneArmChangeLine, laneArmRowViewOf, type LaneArmPostVerdict } from './laneArm.js';
+import { decideLaneArmPost, laneArmChangeLine, laneArmRefusalOf, laneArmRowViewOf, type LaneArmKitRead, type LaneArmPostVerdict } from './laneArm.js';
 import type { CoordStore } from './store.js';
+
+/** The degraded sentence of the Shadow lanes door's feed row, spelled once for the door (`routes.ts`) and the settings writer
+ *  (`coordSettingActs.ts`). The switch item's act (`ledgersRoutes.ts`) writes the same row, so it names this one too. */
+export const LANE_ARM_DEGRADED = 'shadow lane switch written, feed archive degraded';
+
+/** The Shadow lanes door's verdict over one request and the row it was read on, with the two reads the decision needs (the replay
+ *  quiz's baseline and the floored rows' shadow record) taken here, so the door and the settings writer ask one question in one
+ *  way: neither re-composes the reads. `signedIn` is the caller's own fact (the door measures it per request, the writer takes the
+ *  server's `authEnabled`). `kit` is the package store's measurement (Kit W24), which the caller awaited beforehand
+ *  (`kitArmRead.ts#kitArmReadFor`) because this verdict is synchronous and runs beside the row's write. */
+export function laneArmVerdictOf(coord: Pick<CoordStore, 'quizBaseline' | 'laneRecordCount'>, request: LaneArmRequest, row: LaneArmRowView,
+  signedIn: boolean, kit: LaneArmKitRead): LaneArmPostVerdict {
+  return decideLaneArmPost({ request, row, signedIn, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(request.lane), kit });
+}
 
 /** A decided switch, written: the store's one write, then, when the row changed, one record-only feed row naming the actor
  *  (`laneArmChangeLine`). `degraded` is the writer's sentence for a failed feed archive. A record-only notice records nothing
@@ -31,15 +45,10 @@ export type LaneArmRefusalVerdict = Exclude<LaneArmPostVerdict, { kind: 'write' 
 
 /** Sends a refusal exactly as the Shadow lanes door answers it: 409 `lane-gated` with the gate's reason, 409
  *  `baseline-missing` with its words, 409 `shadow-record-short` with the count read and the floor (Kit wave 15), 403
- *  `sign-in-unarmed`, 503 `state-unreadable` with the detail, and the 409 `confirm-required` body with the facts and the key
+ *  `sign-in-unarmed`, 409 `kit-store` with the words and each package's gap (Kit W24), 503 `state-unreadable` with the detail, and the 409 `confirm-required` body with the facts and the key
  *  that binds them. */
 export function sendLaneArmRefusal(reply: FastifyReply, verdict: LaneArmRefusalVerdict): FastifyReply {
-  switch (verdict.kind) {
-    case 'gated': return refuseRoute(reply, 'lane-gated', { detail: verdict.reason });
-    case 'baseline-missing': return refuseRoute(reply, 'baseline-missing', { detail: LANE_ARM_TEXT.baselineMissing });
-    case 'shadow-record-short': return refuseRoute(reply, 'shadow-record-short', { detail: LANE_ARM_TEXT.recordShort(verdict.count, verdict.min) });
-    case 'sign-in-unarmed': return refuseRoute(reply, 'sign-in-unarmed');
-    case 'unreadable': return refuseRoute(reply, 'state-unreadable', { detail: verdict.detail });
-    case 'confirm': return reply.code(409).send(verdict.body);
-  }
+  if (verdict.kind === 'confirm') return reply.code(409).send(verdict.body);
+  const r = laneArmRefusalOf(verdict);   // the words, spelled once beside the verdict (`laneArm.ts`)
+  return refuseRoute(reply, r.word, { ...(r.detail === null ? {} : { detail: r.detail }), ...(r.gaps === undefined ? {} : { gaps: r.gaps }) });
 }

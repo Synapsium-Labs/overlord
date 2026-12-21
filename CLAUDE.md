@@ -117,6 +117,9 @@ real values: `deploy/reference-fleet.md` (gitignored).
   the run its marker reads as), with a token that binds that archive and is re-proved on the box (for a child it binds the run too) — never a session's verb, and never run against the live host from a shell or a test.
   **`ws-collect` is forbidden to every session too**: it is the SERVER's act on an ORPHANED, WITNESSED temp root only,
   behind a token re-proved on the box — never a session's verb, and never run against the live host from a shell or a test.
+  Its `--newclass-stop` form (`ccd ws-collect --expect <digest> --newclass-stop`, forbidden as `ovd ws-collect` too) is the server's act on a confirmed Live
+  of the collector switch only: it removes the temp-root cleanup stop's box latch `$REG/leaf-newclass-stop` and nothing
+  else, while the latch's bytes still hash to the digest the server read, behind the same direct entry.
   **`ws-orphan` is forbidden to every session too** (D-6629): it is the SERVER's act on an ORPHANED worktree only (a linked
   worktree no registry row names, under the ccd worktree root or a `.claude`/`.superpowers` worktrees directory), behind a
   token re-proved on the box, never `--force` — never a session's verb, and never run against the live host from a shell or a test.
@@ -195,6 +198,8 @@ real values: `deploy/reference-fleet.md` (gitignored).
   preflight, no actor added. So does — UNATTENDED — a `server`/`both` Linux box's `ccrc-update-watchdog.timer`,
   whose `ccrc rollback --from watchdog` sweeps that box's supervisors with no human in the loop, by either route
   (design 2026-09-20 §11: R1 inherited, never re-argued). The gate-failure restore (`--from restore`) never sweeps.
+- **`deploy/ci-runners/` is the operator's** (fast-merge spec §15.9): applied, rebuilt and destroyed by the operator
+  only, from their own shell, never by a session; no session reads the runners' SSM parameters or the App's key.
 - **In tests, use FIXTURE HOMEs only — never run `ccd` or `ovd` against the live `$HOME`.** `HOME` is the single isolation
   boundary the whole ccd suite relies on. Harness: `makeCcdHarness(prefix)` (`server/test/ccdWsHelpers.ts`);
   cleanup in `tmpHelpers.ts`, inside one per-run `$TMPDIR/ccrc-testrun-*` parent that teardown or a signal removes at once and a later run under
@@ -229,6 +234,17 @@ real values: `deploy/reference-fleet.md` (gitignored).
   refuses inside a Claude Code session, without a terminal and inside a `cc-*` pane (`_ccrc_operator_only`): speed
   bumps, not walls. The classifier's forbidden row, the child deny file and its bash twin name it under both names.
   Bare `ccrc sizing`, which only reads, stays open to every session.
+- **Writing a box setting with `ccrc settings set` or `overlord settings set`, and applying a settings file with
+  `ccrc settings apply` or `overlord settings apply` (its `--box-only` form included), are the OPERATOR's, never a
+  session's** (settings plan 2026-12-13, wave S5): `settings set` writes one setting's line in `~/.ccrc/ccrc.env`, the
+  value settings outside the test box's only, under `~/.ccrc/update.lock`. Its plain form refuses inside a Claude Code
+  session, without a terminal and inside a `cc-*` pane (`_ccrc_operator_only`). The console reaches it only through the
+  `settings-write` agent op (wave S6), as `ccrc settings set <KEY> <VALUE> --expect <old> --from console`: that form keeps
+  both session refusals, skips only the terminal test, and is refused without `--expect`, so it writes only over the value
+  the console read (D-9651, D-9652). Speed bumps, not walls. The classifier's forbidden row, the session hook's row and
+  the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings` and `ccrc settings --from
+  timer`, which only read (`--write` records `~/.ccrc/box-settings.json`, never `ccrc.env`), stay open to every session;
+  so will `ccrc settings export` once wave S6 lands, and this build answers that it is not there yet.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
@@ -391,7 +407,11 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   (release-stable's gate) runs the tests, a dispatched full run only with `-f macos=true` (D-8396), and `gh workflow
   run macos.yml` runs both on demand; a red
   one is a failing run on `main`, never a PR's or a queue entry's. **CodeQL** is an advanced setup (`.github/workflows/codeql.yml`, D-7744), not GitHub's default setup: it scans every pull request to `main` and `main` once a day, never a push to `main` and never the merge queue, and it feeds no required check. **A merge
-  to `main`** starts no `ci.yml` run: a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
+  to `main`** (other than one of docs or root `*.md` only) starts the **post-merge verify** run (fast-merge plan PR 3,
+  shadow: nothing reads it yet): the full Linux suite on the merged head, judged by its `post-merge verify` job, in a
+  concurrency group of its own that coalesces pending pushes, with no macOS legs, no storybook-a11y, no install proof
+  and no `full-suite`. While it is shadow-only it yields to the merge queue (D-9736): with a queue run queued or running it
+  is deferred, every leg skipped and no verdict either way, and `verify-catchup.yml` re-runs it once the queue is idle. Separately, a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
   group so runs coalesce; the scheduled one traces nothing when `main` has not moved since the newest map, D-7747) re-traces the tests every merge since the last refresh affected and updates the map, running
   no test legs and reporting newly failing or timed-out tests as a warning and a job summary, never a red job (D-6769).
   **Daily**, on `main`, every leg runs in full, macOS included, and the map is rebuilt — skipped when `main`'s
@@ -399,6 +419,10 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   gate; never a pull request's). **A promotion to `stable`** needs such a green `full-suite` on the commit:
   `release-stable.yml`'s `gate` finds one or runs `ci.yml` in full mode first. So a green PR proves its fast checks,
   not the whole suite; the merge queue runs the whole Linux suite before a merge, and the daily run and the stable gate catch the rest.
+  **Spot runners** (fast-merge spec §15.8): the queue's jobs run on ephemeral arm64 spot runners on AWS only when the
+  repository variable `CI_POOL_EVENTS` names their event (unset or `[]`, the default, keeps every job hosted, and `[]` is
+  the way back); a queue group that runs the whole suite stays hosted, and a pull request's job is refused there before
+  its first step (spec §15.1). `ci-pool-routing.test.ts` evaluates the one routing expression.
 - **Node floor `>=22.16.0`, identical across the three engines**, pinned by `server/test/node-floor.test.ts`
   (server-only; CI's `node-floor` job runs it on exactly 22.16.0). Two reasons: `server/src/coord/db.ts` imports
   `node:sqlite` unconditionally (below 22.13 the server fails to boot), and below 22.16 that `node:sqlite` has no
@@ -651,7 +675,7 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   for the census, attribution- then ownership-checked the same way, and in the EXEMPT table) and the remaining-work door
   `POST /api/coord/programmes/:slug/remaining` (Overlord W2; its handler is in `server/src/coord/programmeRemainingRoute.ts`,
   a lane source of its own, checked the same way and in the EXEMPT table) and the flow outcome door
-  `POST /api/coord/programmes/:slug/flow-outcome` (Flows wave 3b; an attested gate's evidence since 4a; since Kit wave 15 it mails an instruction or skill step's prompt once, through the system-mail writer, while the `flows-engine` Shadow lanes row is Live, and writes no run; its handler is in `server/src/flows/outcomeRoute.ts`,
+  `POST /api/coord/programmes/:slug/flow-outcome` (Flows wave 3b; an attested gate's evidence since 4a; since Kit wave 15 it mails an instruction or skill step's prompt once, through the system-mail writer, while the `flows-engine` Shadow lanes row is Live, and writes no run; since Kit wave 16 a PR-state gate's report is accepted only when the server's own PR read matches it, and while the row is Live a report into an approval gate raises the operator's item; its handler is in `server/src/flows/outcomeRoute.ts`,
   a lane source of its own, checked the same way and in the EXEMPT table) and the coordinator's request doors
   `POST /api/requests/:id/ack`, `POST /api/requests/:id/decline`, `POST /api/requests/:id/blocked` and
   `POST /api/requests/:id/failed` (Overlord W2; their handlers are in `server/src/coord/requestRoutes.ts`, a lane source of
@@ -735,7 +759,9 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   registered in `server.ts` for the kickoff route's reason, so `box-token-census.test.ts` names it beside that
   route's literal. So does `POST /api/digest/correct` (coordinator-first routing D-5300): it queues the operator's
   correction of a digest line as durable system mail to that line's coordinator, consults no box token, is
-  session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal too. So does `POST /api/sessions/:id/prompt` (Overlord W1 private store B): for the designated session it records the operator's message in the private store, then queues the nudge as system mail and writes the `@overlord` operator mark in one `coord.db` transaction, and types nothing; it consults no box token, is session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal as well. The programme ledgers' operator doors (plan PL4), `GET /api/waiting`, `GET /api/items/:id` (one item by its id, whatever its state and age, D-8194), `GET /api/programmes/:slug/goals`,
+  session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal too. So does `POST /api/sessions/:id/prompt` (Overlord W1 private store B): for the designated session it records the operator's message in the private store, then queues the nudge as system mail and writes the `@overlord` operator mark in one `coord.db` transaction, and types nothing; it consults no box token, is session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal as well. The programme ledgers' operator doors (plan PL4), `GET /api/waiting`, `GET /api/items/:id` (one item by its id, whatever its state and age, D-8194), `GET /api/programmes/:slug/decisions` (the Decisions tab's read: the programme's calls of every class and the asks measure, programme console C3), `GET /api/programmes/:slug/goals`,
+  `POST /api/items/:id/decide-yourself` (programme console C2: the operator sends an open item back to its coordinator, its
+  withdraw, mail and ruling in one transaction),
   `POST /api/items/:id/tick`, `POST /api/items/:id/dismiss`, `POST /api/items/:id/act` and `POST /api/items/:id/decline` (the operator's
   Abandon run and Keep the run on an end-request item: body-less, the act running the abandon arm inside the coordination hold as
   the operator and closing its item, the decline mailing the asker; on a programme end proposal, programme lifecycle W2, the act
@@ -744,7 +770,8 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   the Shadow lanes row the item names through that door's own decision and answers its refusals alike, behind the account
   gate with no step-up, so it refuses while sign-in is dark; the decline ("Not now") closes it and sets nothing, working while
   sign-in is dark as the Keep does, and a tick never closes it), `POST /api/calls/:id/seen` (D-8126: the operator's Seen on a big call a coordinator made in their name), `PUT /api/items/:id/secret` (plan PL6), and
-  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/portfolio`
+  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/programmes/:slug/mail`
+  (programme console C4: the operator's read of a programme's mail, its deliveries' subjects and names, never a body), `GET /api/portfolio`
   and `POST /api/portfolio/rank` (Overlord W1: the operator's portfolio read and the rank door, which works while sign-in is dark
   and records `flag-off` then; Overlord W2 overlaps B: the read also answers the standing programme pairs and their firing rate),
   and `POST /api/programme-pairs/rule` (Overlord W2 overlaps B: the operator's ruling of a goal-conflict pair, which, as the
@@ -763,7 +790,15 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   behind a step-up, and every one is session-gated when armed. They are
   registered by `registerLedgerOperatorRoutes` in `server/src/coord/ledgersRoutes.ts`, called from `server.ts`; the census reads
   that file as a lane source of its own and keeps their names in a hand-kept `LEDGER_OPERATOR_DOORS`, checked against it in both
-  directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
+  directions. The operator's request doors (Overlord W2), `GET /api/requests` (every open request and every one ended in the last
+  seven days, grouped, with ids and words only) and the five taps `POST /api/requests/:id/answer`, `POST /api/requests/:id/confirm`,
+  `POST /api/requests/:id/withdraw`, `POST /api/requests/:id/take` and `POST /api/requests/:id/hand-back` (each one move of the
+  request record's writer as the operator, behind the account gate, so each refuses `auth-off` while sign-in is dark, and hand back
+  behind the step-up; a tap is never refused for its revision alone; a tap that moves the request, or finds its intent already
+  reached, marks each act it raced `concurred` or `superseded`, a tap a race made impossible answers `bad-transition` with detail
+  `raced` and marks no act, and a repeated tap marks none), consult no box token either and are session-gated when armed; they register from `server/src/coord/requestRoutes.ts` beside the
+  coordinator's four lanes, through `registerOperatorRequestRoutes`, called from `server.ts`, and the census keeps their names in a
+  hand-kept `OVERLORD_REQUEST_DOORS`, checked against that file less its lanes in both directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
   and `POST /api/sessions/:id/timers/:timerId/cancel`, the operator's daily backstop setting (Overlord W1, the renewal readings),
   `GET` and `POST /api/continuity/renewal-backstop`, the operator's Renew now, `POST /api/sessions/:id/renew`, the Setting
   "when soft renewals happen", `GET`/`POST /api/coord/renewal-mode` (the renewal hand-offs), and the account holds' read and clear
@@ -791,7 +826,7 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   is session-gated when armed, and refuses `auth-off` while sign-in is dark. The operator's reads of the chat, `GET /api/overlord/chat` (the thread) and `GET /api/overlord/chat/earlier` (an
   earlier generation's page; Overlord W1 chat), behind the account gate, consult no box token either and are session-gated when armed;
   each refuses `auth-off` dark, before any read. These doors all register from `server/src/coord/overlordRoutes.ts`
-  and the census keeps their names in a hand-kept `OVERLORD_OPERATOR_DOORS`, checked against that file in both directions. The operator's decision-model doors (Overlord W2, decision model B), `GET /api/decision-model`, `POST /api/decision-model/rows/:id/arm`, `POST /api/decision-model/rows/:id/off`, `POST /api/decision-model/rows/:id/ceiling`, and `PUT` and `DELETE /api/decision-model/key`, consult no box token either and are session-gated when armed: the five writes refuse `auth-off` while sign-in is dark and ask the account gate's step-up for a widening only (arming and setting a key always; switching an armed gate off and raising a ceiling; never a narrowing, so an emergency off is one tap), and the read never answers any part of the key; they register from `server/src/coord/decisionModelRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `DECISION_MODEL_DOORS` in both directions. The operator's label card doors (Overlord W2, the label queue), `GET /api/labels` and `POST /api/labels/:id`, consult no box token either and are session-gated when armed: both ask the account gate with no step-up, so both refuse `auth-off` while sign-in is dark, and a label records the gate's actor; they register from `server/src/coord/labelCardRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `LABEL_DOORS` in both directions. The Overlord's Seen door, `POST /api/acts/:id/seen` (Overlord W2 act reads: the operator's Seen on an act, behind the account gate with no step-up, so it refuses while sign-in is dark), consults no box token either and is session-gated when armed; it registers from `server/src/coord/overlordActRoutes.ts`, beside the act read, which the census reads as a lane source of its own and checks against a hand-kept `ACT_DOORS` in both directions. The Models sheet's write door, `POST /api/models/:lane` (Revert of a class only, behind a fresh read that the fleet box ends a revert's hold by itself; the answer re-read, never inferred), consults no box token either and is session-gated when armed, its audit line naming the device; it registers from `server/src/laneModelsRoutes.ts` (the read beside it, `GET /api/models/:lane`, is in `server.ts`), which the census reads as a lane source of its own and checks against a hand-kept `MODELS_DOORS` in both directions. The approval census's read, `GET /api/approvals/census` (approvals PR 1: counts by path, state, class, thread, deny currency, programme and authority, M38 and the redacted rows, never an input), consults no box token either and is session-gated when armed; it registers from `server/src/coord/approvalCensusRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `APPROVAL_CENSUS_DOORS` in both directions. The door of the one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874), `GET /api/coord/delegation-backfill` (the dry run, which writes nothing) and `POST /api/coord/delegation-backfill` (the pass, which carries the dry run's count and refuses `count-changed` on any other, or its undo), consults no box token either and is session-gated when armed: the pass refuses `sign-in-unarmed` while sign-in is dark or the caller holds no session; it registers from `server/src/coord/delegationBackfillRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `DELEGATION_BACKFILL_DOORS` in both directions. The replay quiz's
+  and the census keeps their names in a hand-kept `OVERLORD_OPERATOR_DOORS`, checked against that file in both directions. The operator's decision-model doors (Overlord W2, decision model B), `GET /api/decision-model`, `POST /api/decision-model/rows/:id/arm`, `POST /api/decision-model/rows/:id/off`, `POST /api/decision-model/rows/:id/ceiling`, and `PUT` and `DELETE /api/decision-model/key`, consult no box token either and are session-gated when armed: the five writes refuse `auth-off` while sign-in is dark and ask the account gate's step-up for a widening only (arming and setting a key always; switching an armed gate off and raising a ceiling; never a narrowing, so an emergency off is one tap), and the read never answers any part of the key; they register from `server/src/coord/decisionModelRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `DECISION_MODEL_DOORS` in both directions. The operator's label card doors (Overlord W2, the label queue), `GET /api/labels` and `POST /api/labels/:id`, consult no box token either and are session-gated when armed: both ask the account gate with no step-up, so both refuse `auth-off` while sign-in is dark, and a label records the gate's actor; they register from `server/src/coord/labelCardRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `LABEL_DOORS` in both directions. The Overlord's Seen door, `POST /api/acts/:id/seen` (Overlord W2 act reads: the operator's Seen on an act, behind the account gate with no step-up, so it refuses while sign-in is dark), consults no box token either and is session-gated when armed; it registers from `server/src/coord/overlordActRoutes.ts`, beside the act read, which the census reads as a lane source of its own and checks against a hand-kept `ACT_DOORS` in both directions. The Models sheet's write door, `POST /api/models/:lane` (Revert of a class only, behind a fresh read that the fleet box ends a revert's hold by itself; the answer re-read, never inferred), consults no box token either and is session-gated when armed, its audit line naming the device; it registers from `server/src/laneModelsRoutes.ts` (the read beside it, `GET /api/models/:lane`, is in `server.ts`), which the census reads as a lane source of its own and checks against a hand-kept `MODELS_DOORS` in both directions. The approval census's read, `GET /api/approvals/census` (approvals PR 1: counts by path, state, class, thread, deny currency, programme and authority, M38 and the redacted rows, never an input), consults no box token either and is session-gated when armed; it registers from `server/src/coord/approvalCensusRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `APPROVAL_CENSUS_DOORS` in both directions. The operator's project doors (Projects P1: the project is the operator's unit of ownership, holding repositories and programmes), `GET /api/products`, `POST /api/products`, `POST /api/products/:id/name`, `POST /api/products/:id/repositories`, `POST /api/products/:id/merge`, `POST /api/products/:id/delete` (where supported, removes only the grouping after name confirmation and an open-run check), `POST /api/products/:id/sources` (Projects P2: whose pool and Linear team the project keeps, and since programme console C7 its tracker link), `POST /api/programmes/:slug/product` and `GET /api/products/:id/keryx/tickets/:key` (programme console C7: one Keryx ticket read for the drawer), consult no box token either and are session-gated when armed; they register from `server/src/coord/productsRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `PRODUCT_DOORS` in both directions. The door of the one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874), `GET /api/coord/delegation-backfill` (the dry run, which writes nothing) and `POST /api/coord/delegation-backfill` (the pass, which carries the dry run's count and refuses `count-changed` on any other, or its undo), consults no box token either and is session-gated when armed: the pass refuses `sign-in-unarmed` while sign-in is dark or the caller holds no session; it registers from `server/src/coord/delegationBackfillRoutes.ts`, which the census reads as a lane source of its own and checks against a hand-kept `DELEGATION_BACKFILL_DOORS` in both directions. The replay quiz's
 rule door (Overlord W1a quiz record), `POST /api/continuity/quiz-runs/:id/rule` (the operator's Confirm or Discard of a recorded
 run on the Shadow lanes card, behind the account gate's step-up, so it refuses while sign-in is dark), consults no box token
 either and is session-gated when armed; its record door, `POST /api/continuity/quiz-runs`, is a box-token lane whose caller is
@@ -826,6 +861,22 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The package install doors (Kit W25), `POST /api/kit/installs`, `GET /api/kit/installs`, `POST /api/kit/installs/:id/confirm`
+  and `POST /api/kit/installs/:id/decline`, are session-gated when armed and consult no box token. Each asks the account gate,
+  so each refuses `auth-off` while sign-in is dark; Confirm takes the step-up when it trusts the source or when a layer or a
+  flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
+  which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
+  The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
+  settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
+  sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
+  hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
+  Check and Apply (wave S2), `POST /api/settings/plan` and `POST /api/settings/apply`, consult no box token and are
+  session-gated when armed, with no EXEMPT row. Check changes nothing and answers while sign-in is dark (D-9656). Apply asks
+  the account gate first, so it refuses `auth-off` dark, re-plans under the coordination serialiser, asks the step-up once
+  when a line asks it, and writes each line through its owner's writer outside the hold. Neither logs or records the pasted
+  text. They register from `server/src/settings/applyRoutes.ts`, which the census reads as a lane source of its own beside
+  the read, in `SETTINGS_DOORS`, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A
@@ -838,11 +889,13 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   `GET /api/flows/:id/versions/:version`, `POST /api/flows`, `PUT /api/flows/:id/draft`, `POST /api/flows/:id/publish`
   and `DELETE /api/flows/:id`, wave 2's `PUT /api/flows/default` (the flow new programmes pin), and wave 3a's
   `GET /api/flows/:id/programmes` (the programmes on a flow and where each one is, derived from their runs on the read and
-  masked by the one answer hook), are session-gated when
-  armed and consult no box token: a session never writes a flow. The four reads ask no account gate, but each of the five
+  masked by the one answer hook), and Kit wave 17's `POST /api/flows/:id/programmes/:slug/move` (the operator's Move to vN: a
+  preview, then the move itself), and Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows
+  list: one hidden list per installation, changing no flow or programme), are session-gated when
+  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the seven
   writes asks it first (Kit wave 15), so every write refuses `auth-off` while sign-in is dark and `unauthenticated` without
-  a session. Publish and setting the default to a flow take the step-up, Publish by the Kit ledger's carried constraint and the
-  default by D-9305; a new flow, a draft, a delete and clearing the default take none. All nine register from
+  a session. Publish, setting the default to a flow and applying a move take the step-up, Publish by the Kit ledger's carried constraint, the
+  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete, clearing the default and hiding or showing a template take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All eleven register from
   `server/src/flows/routes.ts`, which the census checks against `FLOW_DOORS` in both directions, outside the
   coordination-write counts.
   Comments on a document section (native Docs reader SC1 to SC3, spec 2026-11-30 §6 to §10) have two sets of doors.

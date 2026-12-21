@@ -1,8 +1,9 @@
 // The plan vocabulary (Linear hierarchy design 2026-11-10, wave 2, D-8181). L0: this file imports `./api.js` (the programme
-// slug grammar) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
+// slug grammar, and the run's state and closer types) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
 // `collect-lane-l0.test.ts`). Every list, bound and reserved word of the plan is spelled once, here
 // (`server/test/single-definition/plan.test.ts`).
-import { shapeProgramSlug } from './api.js';
+import { shapeProgramSlug, type RunClosedBy, type RunState } from './api.js';
+import type { ProductTrackerLink } from './products.js';
 
 /** An epic's states: planned, running, finished, or dropped from the plan. */
 export const EPIC_STATES = ['planned', 'active', 'done', 'dropped'] as const;
@@ -127,6 +128,9 @@ export interface PlanCheckpointBody {
 }
 export interface PlanTicketBody {
   key: string; kind: TicketKind; title: string; body?: string; project?: string; checkpoint?: string;
+  /** Programme console C7: the ticket's key in its project's Jira or Keryx (`ABC-12`, `isTrackerTicketKey`). A put that
+   *  omits it keeps the stored one; null clears it. */
+  trackerKey?: string | null;
 }
 /** `waves` is optional (programme work map WM6, D-8780; spec Q5): `[]` is an epic with no wave range, and an absent field
  *  keeps a stored epic's range (a new epic lists none). Read it through `listedWaves` (`server/src/coord/planPolicy.ts`). */
@@ -169,6 +173,8 @@ export interface TicketView {
   key: string; kind: TicketKind; title: string; project: string; checkpoint: string | null; source: TicketSource;
   state: TicketState; runId: number | null; identifier: string | null; url: string | null; sync: SyncWord;
   syncWord: string | null;
+  /** Programme console C7: the ticket's Jira or Keryx key, absent for none and from an older server. */
+  trackerKey?: string;
 }
 export interface EpicView {
   key: string; title: string; summary: string; project: string; waves: number[]; state: EpicState; url: string | null;
@@ -193,6 +199,10 @@ export interface PlanView {
   /** The phases in order; absent when the programme declares none, so a plan with no phases reads as it did before WM0.
    *  Optional on the wire (review 2268 F6); its reader is `ccrc-api plan show`. */
   phases?: PhaseView[];
+  /** Programme console C7: the programme's project and its tracker link, what a ticket's name opens
+   *  (`pwa/src/ledgers/ticketTargetWords.ts`). Absent when the programme is in no project, and from an older server. Served by
+   *  the plan read (`GET /api/programmes/:slug/plan`) only. */
+  tracker?: { product: number; link: ProductTrackerLink };
 }
 
 // ── The work map (programme work map WM2, D-8779; spec 2026-11-16 §3.1, §4, §5.1 and §7, D2, D3, D4, D19 and D20) ──────
@@ -225,6 +235,9 @@ export const WORK_READ_FAILED = 'read-failed';
 /** Why `work` could not be read: the store's run read-failure word (`run-unreadable`, its own family's, which the plan's
  *  words do not admit), or `read-failed`. */
 export type WorkUnreadable = 'run-unreadable' | typeof WORK_READ_FAILED;
+/** One work run that held a ticket, as the plan read names it (`runs.ticketId`). `closedBy` and `closeDetail` are the run's
+ *  own (`RunSummary`), read ONLY through `closeWords`, so an abandoned run never reads "failed". */
+export interface WorkItemRun { runId: number; wave: number; state: RunState; closedBy: RunClosedBy | null; closeDetail: string | null }
 /** One ticket (or, in the no-plan fallback, one work run) on the map. */
 export interface WorkItemView {
   key: string;
@@ -251,6 +264,9 @@ export interface WorkItemView {
   itemIds: number[];
   /** The newest failed run that held a ticket now back at not-started. */
   lastFailedRunId: number | null;
+  /** Every work run that held this ticket, oldest first. ABSENT from a server older than this field: the console then draws
+   *  the run and last-failed pills as before. Read ONLY through `runHistoryOf` (`pwa/src/ledgers/workTree.ts`). */
+  runHistory?: WorkItemRun[];
 }
 export type PhaseFinish = null | { at: number } | { at: 'unknown' };
 export interface WorkPhaseView {
@@ -278,8 +294,10 @@ export interface WorkEpicView {
   dropped: boolean;
   /** Dropped checkpoints are in neither (F23), nor listed. */
   checkpointsMet: number; checkpointsTotal: number;
+  /** `itemId` (programme console C5): the open operator item an `operator-act` checkpoint waits on (`checkpointItems`),
+   *  absent for none and from an older server. */
   checkpoints: { key: string; title: string; kind: CheckpointKind; state: CheckpointState; metAt: number | null;
-    evidence: CheckpointEvidence | null; url: string | null }[];
+    evidence: CheckpointEvidence | null; url: string | null; itemId?: number }[];
   items: string[];
 }
 export interface WorkMapView {

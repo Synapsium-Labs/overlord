@@ -4,7 +4,7 @@ import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import {
-  applyPairMoves, claimHistory, goalsStamp, newestEpisodes, programmeLandedSince, stampPairGoalsInTx,
+  applyPairMoves, claimHistory, goalsStamp, newestEpisodes, pairEpisodeRulings, programmeLandedSince, stampPairGoalsInTx,
   standingPairs,
 } from '../src/coord/programmePairsStore.js';
 import type { PairMoves } from '../src/coord/overlaps.js';
@@ -160,6 +160,29 @@ describe('standingPairs', () => {
     const r = standingPairs(s.db);
     expect(r.ok).toBe(false);
     expect(newestEpisodes(s.db).ok).toBe(false);
+  });
+});
+
+describe('pairEpisodeRulings', () => {
+  const GC_KEY = 'goal-conflict:prog-a:prog-b';
+  const ruledEpisode = (s: CoordStore): void => {
+    applyPairMoves(s.db, moves({ open: [opening(GC_KEY, 1, 'prog-a', 'prog-b', evidence({ triples: 2 }), 'goal-conflict')] }), NOW);
+    s.db.prepare("UPDATE programme_pairs SET ruled = 'both-stand', ruledAt = 5, ruledBy = 'op-a'").run();
+  };
+
+  it('answers each episode with its ruling, oldest first', () => {
+    const s = mkStore();
+    ruledEpisode(s);
+    expect(pairEpisodeRulings(s.db, GC_KEY)).toEqual([{ episode: 1, ruled: { choice: 'both-stand', at: 5, by: 'op-a' } }]);
+  });
+
+  it('a ruling whose time is not a safe integer is unreadable, never a ruling with a bad time (review 5865 A2)', () => {
+    for (const bad of ["'later'", '1.5']) {
+      const s = mkStore();
+      ruledEpisode(s);
+      s.db.prepare(`UPDATE programme_pairs SET ruledAt = ${bad}`).run();
+      expect(pairEpisodeRulings(s.db, GC_KEY)).toEqual([{ episode: 1, ruled: 'unreadable' }]);
+    }
   });
 });
 

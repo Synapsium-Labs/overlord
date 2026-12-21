@@ -36,16 +36,22 @@ import {
   actAbandons, doneWhenOf, earlierTickBlocks, isCloseRefusedAction, parseItemActBody, refusedCloseDetail, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction, isOneLine, isSecretValue, isSlotSlug, isSpecPath, itemIsStale,
   laneArmItemAction, nextItemState, outsideDocLink, parseGoalsVersion, secretAnswer, secretTailOf,
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
-  type StoredSecret, type StoredSecretsAnswer, type WaitingView,
+  PROGRAMME_MAIL_LIMIT, type ProgrammeMailAnswer, type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
+import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateItemNotOpenDetail, gateTickKey } from '../flows/gatePass.js';
+import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
+import { readEngine } from '../flows/engineRead.js';
+import { wouldSendOf } from '../flows/outcome.js';
+import type { FlowEntryRow } from '../flows/flowsStore.js';
+import { kickoffPrefixFor } from './dispatch.js';
 import { ASK_CLASS_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { classMixOf, classToStore, readStatedClass, readStatedEffect } from './askClass.js';
 import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.js';
 import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './incarnationRebindPolicy.js';
 import { isDegradedRenewalItem } from '../continuity/renewalFeed.js';
-import { operatorWasShown } from './ledgersStore.js';
-import { laneArmRowViewOf } from './laneArm.js';
-import { sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
+import { operatorWasShown, type RaiseItemInput } from './ledgersStore.js';
+import { laneArmRowViewOf, type LaneArmKitRead } from './laneArm.js';
+import { LANE_ARM_DEGRADED, sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import {
   decideSwitchItemAct, switchItemDeclinedMail, switchItemDeclineNote, switchItemDoneMail, switchItemDoneNote, switchItemRaiseRefusal,
   switchItemTickDetail,
@@ -56,8 +62,10 @@ import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { endRequestEndedMail, itemMailSubject, tickMail } from './ledgersMail.js';
 import { callViewOf } from './coordCalls.js';
 import { actsInOf, callsFor, operatorActsSince } from './callsFor.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { insertSystemMailTx, sendRunNoticeTx, warnUnboundNotice } from './rundefsTx.js';
+import { DECIDE_YOURSELF_BY, decideYourselfPlan } from './decideYourself.js';
 import { programmeRequestVerdict } from './requestMail.js';
+import { WITHDRAWN_DUPLICATE_WINDOW_MS, decideItemRaise, readDoneWhenLine } from './itemRaisePolicy.js';
 import type { PlanStorePort } from './planStore.js';
 import type { PlanEndOutcome } from '../../../shared/plan.js';
 import { parseRankWrite, type PortfolioView } from '../../../shared/portfolio.js';
@@ -79,11 +87,12 @@ import {
   removeOperatorSecret, programmeChainKey, sweepOperatorSecretTemps, writeOperatorSecret, type OperatorSecretMeta, type OperatorSecretState,
   type RegisterSecret,
 } from './ledgersSecrets.js';
-import type { BoundRowRef } from './pushOutboxStore.js';
+import type { BoundOf, BoundRowRef } from './pushOutboxStore.js';
 import { WAITING_URL } from '../pushOutbox.js';
 import { itemBoundOf, type OutboxView } from '../pushSender.js';
 import type { OtherLane } from './otherLanes.js';
-import { isEndProgrammeAction } from '../../../shared/ledgers.js';
+import { ASKS_WINDOW_MS, DECISIONS_CALLS_PER_CLASS, isEndProgrammeAction, isProgramSlug, type DecisionsRead } from '../../../shared/ledgers.js';
+import { asksMeasureOf } from './asksMeasure.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { parseEndProposal, programmeDoors, raiseEndProposal, type ProgrammeDoorPorts } from './programmeLifecycleRoutes.js';
@@ -174,7 +183,12 @@ export function viewOfItem(
     });
   }
   const secret = row.kind === 'secret' && row.secretSlot !== null ? secretOf(row.program, row.secretSlot) : null;
-  const view = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  const plain = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  // An approval gate's item says so (Kit wave 16, review 6019 A3), so the console offers no own answer on it. It is set from the
+  // one gate read (`flowGateOfItem`), here, in the one builder. A failed read leaves the field absent: "not stated", which the
+  // console draws as before (the tick's refusal is the backstop).
+  const gate = coord.flowGateOfItem(row.id);
+  const view: ItemView = gate.ok && gate.value !== null ? { ...plain, approvalGate: true } : plain;
   if (marks === 'none') return view;
   const answerMarks = itemMarksView(row, now, marksOfRow(marks, row.id));
   return answerMarks === undefined ? view : { ...view, answerMarks };
@@ -293,18 +307,21 @@ function parseRaise(b: Body):
   }
   // The recommendation (plan PL9, spec §3.2, D24): a decide item names the option its raiser recommends, by its 0-based index
   // among the options, and why it beats each alternative. Both are required of a decide item; a null is "not given", so on
-  // any other kind null is the same as leaving them out, and anything else is refused.
+  // any other kind null is the same as leaving them out, and anything else is refused. A decide item that leaves either out
+  // (absent, null, or blank reasons) reads null here and is refused `decide-needs-recommendation` by the raise's decider
+  // (D-9769, `itemRaisePolicy.ts`); one that gives a malformed value is refused here, `bad-request`.
   const given = (v: unknown): boolean => v !== undefined && v !== null;
   let recommended: number | null = null;
   let recommendedWhy: string | null = null;
   if (kind === 'decide') {
     const index = b['recommended'];
-    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= (options as string[]).length) {
+    if (given(index) && (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= (options as string[]).length)) {
       return no(`a decide item names the option it recommends: recommended is the 0-based index of one of its ${(options as string[]).length} options`);
     }
-    recommended = index;
-    recommendedWhy = text(b['recommendedWhy'], RECOMMEND_WHY_MAX);
-    if (recommendedWhy === null) return no(`a decide item says why it recommends that option: recommendedWhy is 1 to ${RECOMMEND_WHY_MAX} characters`);
+    recommended = given(index) ? index as number : null;
+    const reasons = optionalText(b['recommendedWhy'], RECOMMEND_WHY_MAX);
+    if (!reasons.ok) return no(`a decide item says why it recommends that option: recommendedWhy is 1 to ${RECOMMEND_WHY_MAX} characters`);
+    recommendedWhy = reasons.text;
   } else if (given(b['recommended']) || given(b['recommendedWhy'])) {
     return no('only a decide item carries a recommendation (recommended and recommendedWhy)');
   }
@@ -411,6 +428,9 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
     // here, before any write, in shadow as in live.
     const stateEffect = readStatedEffect({ effect: b['effect'] }, parsed.v.kind, stated.stated);
     if (!stateEffect.ok) return refuseRoute(reply, stateEffect.why, { detail: stateEffect.detail });
+    // The line of the goals an O3 item changes (D-9769): read with the class it goes with, before any write.
+    const cite = readDoneWhenLine(b['doneWhenLine'], stated.stated?.cls ?? null);
+    if (!cite.ok) return bad(reply, cite.detail);
     // A link to a document is its repository path, which the console opens in the Docs reader (desktop-polish PL10, D-7952;
     // spec D28): an artifact page or an outside document server in any field the operator reads is refused before any write.
     const outside = outsideDocLink([parsed.v.title, parsed.v.why, ...parsed.v.how, ...(parsed.v.options ?? []),
@@ -442,11 +462,19 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
       }
       action = laneArmItemAction(laneArm.lane, laneArm.target);
     }
+    // An ask the operator does not need (D-9769; the operator ruled "refuse" on 2026-12-15): `decideItemRaise` (L1) over the
+    // pinned goals and the items a duplicate is measured against, read here, after a switch item's own
+    // checks, so a second switch item for one row keeps its `switch-item-open`. No await from these reads to the raise.
+    const now = deps.now();
+    const verdict = decideItemRaise({ ...v, cls: stated.stated?.cls ?? null, doneWhenLine: cite.cite }, coord.goalsFor(slug),
+      coord.raiseNeighbours(slug, now - WITHDRAWN_DUPLICATE_WINDOW_MS), now);
+    if (!verdict.ok) {
+      return refuseRoute(reply, verdict.why, { detail: verdict.detail, remedy: verdict.remedy, ...(verdict.id === undefined ? {} : { id: verdict.id }) });
+    }
     // The class to store: none stated is `class-required` while the `ask-class` row is live, and `unclassed` while it is shadow
     // (§4.5, D-9318). No await from this read to the raise.
     const store = classToStore(stated.stated, laneArmRowViewOf(ASK_CLASS_LANE, coord.laneArmSetting(ASK_CLASS_LANE)).live);
     if (!store.ok) return refuseRoute(reply, store.why, { detail: store.detail });
-    const now = deps.now();
     const input = {
       program: slug, raisedBy: who.byId, ...fields, ...(action === null ? {} : { action }),
       operatorClass: store.cls, classProof: store.proof, effect: stateEffect.effect,
@@ -507,13 +535,30 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
     if (act === 'withdraw' && isActing(coord, item.id)) return refuseRoute(reply, 'not-open', { detail: ACT_IN_FLIGHT_DETAIL(item.id) });
     const ending = act === 'withdraw' && isEndRunAction(item.action) ? item.action : null;
     const asker = ending !== null && item.raisedBy !== byId ? item.raisedBy : null;
+    // The mail is `send-unbound` (run notice provenance): another programme or a run with no witness still tells the asker, and the log says so.
+    let sent = null as { queued: boolean } | null;
     const res = asker !== null && ending !== null
       ? coord.moveItemWithMail(item.id, act, 'coordinator', {}, deps.now(), { programmeHasOpenRun: true }, (moved) => {
         const endedMail = endRequestEndedMail(moved, ending.runId, 'withdrawn');
-        return insertSystemMailTx(coord, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
+        sent = sendRunNoticeTx(coord, { notice: 'end-request-withdrawn', runId: ending.runId, want: { program: item.program },
+          mode: 'send-unbound', handle: coord }, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
+        return sent;
       })
       : coord.moveItem(item.id, act, 'coordinator', act === 'return' ? { note } : {}, deps.now(), { programmeHasOpenRun: true });
-    if (!res.ok) return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn'} from here` });
+    if (sent !== null && ending !== null) warnUnboundNotice('end-request-withdrawn', ending.runId, sent);
+    if (!res.ok) {
+      const verbed = act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn';
+      // A flow gate's item is the operator's to answer and settles on their answer (D-9735), so a confirm or return finds it
+      // not open whether it was already answered (done) or not yet (open). The sentence follows the item's state as it stands
+      // after the refused move (`gatePass.ts#gateItemNotOpenDetail`, review 6027 M1); a state it has none for gets the generic one.
+      const gate = res.why === 'not-open' ? coord.flowGateOfItem(item.id) : null;
+      if (gate !== null && gate.ok && gate.value !== null) {
+        const now = coord.itemById(item.id);
+        const detail = now === null ? null : gateItemNotOpenDetail(now.state, item.id, verbed);
+        if (detail !== null) return refuseRoute(reply, res.why, { detail });
+      }
+      return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${verbed} from here` });
+    }
     changed();
     return reply.code(200).send({ ok: true });
   };
@@ -744,6 +789,10 @@ export interface LedgerOperatorDeps {
   /** The caller identity port (Overlord W1 gates A, Q17): the ratify door's gate actor at `operator` strength, and the rank
    *  door's console arm (signed in, no device, or dark). */
   identity: Pick<CallerIdentity, 'operator' | 'console'>;
+  /** The item bound write a tick's gate pass hands to the store when it raises the NEXT approval gate's item, so that item
+   *  carries its push as the outcome door's raise does (Kit wave 17, R9). It is the composition's one builder
+   *  (`CoordRoutesHandle.itemBound`). Absent (a narrow test), the raised item writes no outbox row. */
+  itemBound?: ((item: RaiseItemInput) => BoundOf) | undefined;
   /** Where the operator-secret slots live (`cfg.ccrcDir`, `coord/ledgersSecrets.ts`). */
   ccrcDir: string;
   /** The egress masker's one registration of a server-held secret (`SecretMasker.ingestSecret`), `beside` the lane's rows when
@@ -781,6 +830,14 @@ export interface LedgerOperatorDeps {
   /** Programme lifecycle W2: the reclaim ladder, the serialiser and one registry reading, for the start naming a session,
    *  the hand-over and the session's programme read. Absent, those answer `not-configured`. */
   lifecycle?: ProgrammeDoorPorts;
+  /** The server's build stamp, the one `/health` answers as `version`, for the operator's ruling recorded as a call ("Decide this
+   *  yourself"); absent or null where the build carries none, as the coordinator's call door has it. */
+  build?: string | null;
+  /** Kit W24 (D-9906): the package store measurement a switch item's act on a Kit launch row asks before the Shadow lanes decision
+   *  (`kitArmRead.ts#kitArmReadFor` over the server's own reads, composed in `server.ts`). Awaited before the act's one synchronous
+   *  step. Absent (a narrow test, a server with no coordination store), the act answers `not-asked`, which refuses a Kit row's Live
+   *  as unreadable and changes no other row. */
+  kitArm?: (lane: LaneArmLane, live: boolean) => Promise<LaneArmKitRead>;
 }
 
 /** What the tick of a degraded renewal's item carries into the store: the registry's two readings and who ticked. */
@@ -875,12 +932,15 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    * the mail ready to queue, or the refusal (its word and detail), which each door sends in its own words.
    */
   type TickPlan = { ok: true; coordinator: string; mail: { subject: string; body: string } } | { ok: false; why: RouteRefusal; detail: string };
-  const tickPlan = (coord: CoordStore, item: ItemRow, answer: string | null): TickPlan => {
+  type GateRead = ReturnType<CoordStore['flowGateOfItem']>;
+  /** `gateRead` is the tick's ONE read of the item's gate (`flowGateOfItem`), handed on to `gatePassOf` too (review 6027 M8). */
+  const tickPlan = (coord: CoordStore, item: ItemRow, answer: string | null, gateRead: GateRead): TickPlan => {
     const row = coord.programmeLifecycleRow(item.program);
     if (row === null || isEnded(row.state)) return { ok: false, why: LEDGER_ROUTE_REFUSALS.programmeEnded, detail: PROGRAMME_ENDED_SENTENCE };
     const coordinator = row.coordinator;
     if (coordinator === null) return { ok: false, why: 'no-coordinator', detail: NO_COORDINATOR_SENTENCE };
-    const mail = tickMail(item, answer);
+    // An approval gate's item gets the gate form of the body (D-9735); an unreadable gate read is the pass's refusal to make (`gatePassOf`).
+    const mail = tickMail(item, answer, gateRead.ok && gateRead.value !== null);
     if (!mail.ok) {
       return { ok: false, why: LEDGER_ROUTE_REFUSALS.tooLarge, detail: `the mail to the coordinator would be ${mail.bytes} bytes, past the ${mail.limit} byte cap` };
     }
@@ -900,10 +960,56 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    *  unacknowledged mail of the run it closes. System mail to a literal session id with no run is deliverable whatever the
    *  runs do (the digest's correction is the same shape). */
   const tickNow = (coord: CoordStore, id: number, answer: string | null, plan: { coordinator: string; mail: { subject: string; body: string } }, now: number,
-    renewal?: TickRenewal) =>
+    renewal?: TickRenewal, flow?: (item: ItemRow) => void) =>
     coord.tickWithMail(id, answer, now, () => insertSystemMailTx(coord, null, {
       fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body,
-    }), renewal);
+    }), renewal, flow);
+
+  /** The pass of an approval gate's item (Kit wave 16, Decision 2): what the tick writes beside its mail, decided before any write.
+   *  Synchronous, like the tick. Null: the item is no flow's gate item (the tick is as it ever was). `refuse` is the tick's refusal
+   *  (nothing written); `write` is the closure `tickWithMail` runs inside the tick's own transaction. */
+  type GatePass = { kind: 'none' } | { kind: 'refuse'; why: RouteRefusal; detail: string } | { kind: 'write'; flow: (item: ItemRow) => void };
+  const gatePassOf = (coord: CoordStore, id: number, answer: string | null, coordinator: string, now: number, gateRead: GateRead): GatePass => {
+    if (!gateRead.ok) return { kind: 'refuse', why: 'unavailable', detail: gateRead.detail };
+    const g = gateRead.value;
+    if (g === null) return { kind: 'none' };
+    // The pinned version that raised the item: unreadable or gone refuses the tick, which would otherwise lose the pass.
+    const vr = coord.readFlowVersion(g.flowId, g.version);
+    if (!vr.ok) return { kind: 'refuse', why: 'unavailable', detail: vr.detail };
+    const parsed = vr.value?.doc;
+    if (parsed === undefined || !parsed.ok) {
+      return { kind: 'refuse', why: 'unavailable', detail: `flow ${g.flowId} version ${g.version}, which raised item ${id}, cannot be read` };
+    }
+    const doc = parsed.doc;
+    const pass = decideGatePass({ doc, blockId: g.blockId, answer });
+    if (!pass.ok) return { kind: 'refuse', why: 'bad-request', detail: pass.detail };
+    // The engine's state by the one reader both doors share (`flows/engineRead.ts`), its words too: a programme not found is `conflict`.
+    const eng = readEngine(coord, doc, pass.next, g.program);
+    if (!eng.ok) return { kind: 'refuse', why: eng.refusal, detail: eng.detail };
+    // The facts were read while the ticked item is still open, but the tick settles it in its own transaction (below), so the entry
+    // is decided against the engine as it stands after the settle: a gate whose outcome leads back to itself raises a fresh item
+    // instead of being held by the very item being answered (review 6019 F1).
+    // `hasKey: true`, so the decision is always one the store can write (`decideEntry`'s overload); `entryWriteOf` maps it.
+    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine: engineAfterSettling(eng.engine, id), reporter: coordinator,
+      slug: g.program, hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
+    const entry = entryWriteOf(decided);
+    const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
+      wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: gateTickKey(id) };
+    // A raise reached from a tick carries its push, as the outcome door's does: the composition's `itemBound` writes the item's
+    // outbox row in the tick's own transaction (review 6027 R9). Without one (a narrow test) the item reaches the console's list only.
+    return { kind: 'write', flow: () => {
+      // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
+      // through the item move's one writer. It is never `checking` for a coordinator to confirm or return. The settle comes BEFORE
+      // the gate row: the entry is recorded (and, for a raise, checked for an item still waiting, D-9713) against the item as
+      // settled, so a flow that loops back to the gate, a self-arrow included, raises a fresh item (review 6019 F1). The tick's
+      // mail already tells the coordinator, so the settle sends none (`moveItemInTx` queues no mail).
+      const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
+      if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
+      const w = coord.recordFlowEntryInTx(row, entry, entry.kind === 'raise' ? deps.itemBound?.(entry.item) : undefined);
+      // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
+      if (w.kind === 'conflict') throw new Error(w.detail);
+    } };
+  };
 
   // NO AWAIT in the two moves below, deliberately: the handlers are synchronous, so the state they read (the item, the
   // programme's runs, the outstanding mail) is the state they write against; `tickWithMail` and `moveItem` re-decide inside
@@ -1080,6 +1186,23 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     return reply.code(200).send({ ok: true, ...goalsReadOf(coord, (req.params as { slug: string }).slug, deps.now()) });
   });
 
+  // Programme console C3 (spec 2026-12-15 §5.3, §5.4 item 3): the Decisions tab's read. The programme's calls of every class,
+  // newest first (`DECISIONS_CALLS_PER_CLASS` of each), and the asks measure (`asksMeasure.ts`, the one reader). The operator's
+  // read: session-gated only, no box token (`LEDGER_OPERATOR_DOORS`). A slug the owner's grammar refuses is `bad-request`.
+  app.get('/api/programmes/:slug/decisions', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    if (!isProgramSlug(slug)) return bad(reply, 'the programme is a slug of letters, digits, \'_\' and \'-\'');
+    const now = deps.now();
+    const decisions: DecisionsRead = {
+      program: slug,
+      calls: coord.programmeCalls(slug, DECISIONS_CALLS_PER_CLASS).map(callViewOf),
+      asks: asksMeasureOf(coord.askFactsSince(slug, now - ASKS_WINDOW_MS), now),
+    };
+    return reply.code(200).send({ ok: true, decisions });
+  });
+
   // ── programme lifecycle W2: the operator's doors and the two reads (spec §5, §11, §14; D-8987, D-8989, D-8992, D-8993) ──
   // Each door's credential is `doorCredential`'s (spec §14), asked first by the handler in `programmeLifecycleRoutes.ts`; none
   // consults the box token. The two reads are EXEMPT-BUT-AUTHENTICATED: a live session OR the box token, 401 only when both
@@ -1191,10 +1314,19 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       answer = text(given, ANSWER_MAX);
       if (answer === null) return bad(reply, `a ${item.kind} item needs an answer of 1 to ${ANSWER_MAX} characters`);
     }
-    const plan = tickPlan(coord, item, answer);
+    // The tick's one read of the item's gate: the mail's wording and the gate pass both take it (review 6027 M8).
+    const gateRead = coord.flowGateOfItem(id);
+    const plan = tickPlan(coord, item, answer, gateRead);
     if (!plan.ok) return refuseRoute(reply, plan.why, { detail: plan.detail });
     const now = deps.now();
-    const res = tickNow(coord, id, answer, plan, now, renewal);
+    // Kit wave 16 (Decision 2): an approval gate's item passes its gate in the tick's own transaction. Decided before any write.
+    const pass = gatePassOf(coord, id, answer, plan.coordinator, now, gateRead);
+    if (pass.kind === 'refuse') return refuseRoute(reply, pass.why, { detail: pass.detail });
+    let res: ReturnType<typeof tickNow>;
+    try { res = tickNow(coord, id, answer, plan, now, renewal, pass.kind === 'write' ? pass.flow : undefined); } catch (err) {
+      if (pass.kind === 'none') throw err;
+      return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
+    }
     // A refused rebind refuses the tick (`tickRebindVerdict`, decided once in L1, review A4): nothing was written and the item
     // stays open; the answer names the reason, which the console words.
     if (!res.ok && 'verdict' in res) {
@@ -1206,7 +1338,9 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     deps.bus.emit('waiting');
     const stood = 'rebound' in res && res.rebound !== undefined ? res.rebound.decision : undefined;
     const rebind = stood === undefined || stood.kind === 'refuse' ? undefined : rebindAnswer(stood);
-    return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now), ...(rebind === undefined ? {} : { rebind }) });
+    // A gate item settles inside the tick (D-9735), so the answer shows the item as the transaction left it.
+    const shown = pass.kind === 'write' ? coord.itemById(id) ?? res.item : res.item;
+    return reply.code(200).send({ ok: true, item: operatorView(coord, shown, now), ...(rebind === undefined ? {} : { rebind }) });
   };
 
   /**
@@ -1229,22 +1363,38 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    * here), so a dark server answers `auth-off` and a caller with no console session 401; the body (`{confirm}` at most); then
    * `decideSwitchItemAct` (L1) over the gate's actor, the row and the quiz baseline. An actor it does not entrust is 403
    * `actor-not-entrusted`; a row already at the target closes the item with nothing written; the Shadow lanes decision's
-   * refusals are sent by that door's own sender, and the item stays raised; a write is the door's store write, its feed row
+   * refusals are sent by that door's own sender, and the item stays raised (a Live on a Kit launch row first awaits the package
+   * store's measurement, once the gate and the body have passed: Kit W24); a write is the door's store write, its feed row
    * naming the item, and the item moves `act` with the done note, its raiser mailed in the move's transaction.
    */
-  const switchItemAct = (req: FastifyRequest, reply: FastifyReply, coord: CoordStore, item: ItemRow, action: LaneArmItemAction): FastifyReply => {
+  const switchItemAct = async (req: FastifyRequest, reply: FastifyReply, coord: CoordStore, item: ItemRow, action: LaneArmItemAction): Promise<FastifyReply> => {
     const now = deps.now();
-    const open = nextItemState(item.state, 'act', 'operator', { programmeHasOpenRun: true });
-    if (!open.ok) return refuseRoute(reply, open.why, { detail: `item ${item.id} is ${item.state}, not open` });
-    if (item.heldUntil !== null && item.heldUntil > now) return refuseRoute(reply, 'not-open', { detail: `item ${item.id} is held and is not yet on the operator's list` });
+    // The same open-and-not-held check runs twice: on the item the route read, and again on the item as it stands after the awaited
+    // package store read, so an item closed during that read is answered as closed and switches nothing.
+    const notOpen = (it: ItemRow): FastifyReply | null => {
+      const open = nextItemState(it.state, 'act', 'operator', { programmeHasOpenRun: true });
+      if (!open.ok) return refuseRoute(reply, open.why, { detail: `item ${it.id} is ${it.state}, not open` });
+      if (it.heldUntil !== null && it.heldUntil > now) return refuseRoute(reply, 'not-open', { detail: `item ${it.id} is held and is not yet on the operator's list` });
+      return null;
+    };
+    const closed = notOpen(item);
+    if (closed !== null) return closed;
     const g = deps.gate(req, reply, { cap: null });
     if (!g.pass) return reply;
     const body = parseItemActBody(req.body ?? undefined, item.action);
     if (!body.ok) return bad(reply, body.detail);
     const actor = deps.identity.operator(g.actor);
+    // Kit W24: a Live on a Kit launch row asks the fleet box's package store (ccd over the agent link), awaited here, outside any
+    // hold, only for the caller the gate let through and before the row is read, so the row's read, the verdict and its write
+    // still run with no await between them.
+    const kit = await (deps.kitArm?.(action.lane, action.target === 'live') ?? Promise.resolve<LaneArmKitRead>({ kind: 'not-asked' }));
+    const current = coord.itemById(item.id);
+    if (current === null) return refuseRoute(reply, 'unknown-item', { detail: `no item ${item.id}` });
+    const closedMeanwhile = notOpen(current);
+    if (closedMeanwhile !== null) return closedMeanwhile;
     const before = laneArmRowViewOf(action.lane, coord.laneArmSetting(action.lane));
-    const decided = decideSwitchItemAct({ actor, action, row: before, baseline: coord.quizBaseline(), recorded: coord.flowShadowSends(),
-      confirm: body.confirm });
+    const decided = decideSwitchItemAct({ actor, action, row: before, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(action.lane),
+      kit, confirm: body.confirm });
     if (decided.kind === 'unentrusted') return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.actorNotEntrusted, { detail: decided.detail });
     let note: string;
     let switched = false;
@@ -1254,7 +1404,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       return sendLaneArmRefusal(reply, decided);
     } else {
       writeLaneArm(coord, deps.notice, { lane: decided.lane, choice: decided.choice, before, actor: `${actor.subject} via item ${item.id}`,
-        at: now, degraded: 'shadow lane switch written, feed archive degraded' });
+        at: now, degraded: LANE_ARM_DEGRADED });
       note = switchItemDoneNote(action, false);
       switched = true;
     }
@@ -1299,7 +1449,8 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       deps.bus.emit('waiting');
       return reply.code(200).send({ ok: true, released: true, item: operatorView(coord, moved.item, now) });
     }
-    // Overlord wave 311: the operator's tap on a switch item sets its Shadow lanes row. No await: read and written in one step.
+    // Overlord wave 311: the operator's tap on a switch item sets its Shadow lanes row. Kit W24: one await, for a Live on a Kit
+    // launch row's package store, after the gate and the body and before the row is read; from there to the write there is none.
     if (isLaneArmItemAction(first.action)) return switchItemAct(req, reply, coord, first, first.action);
     return deps.withAbandon(coord, async (abandon) => {
       // Read again inside the hold: the item may have moved while this act waited for it.
@@ -1401,9 +1552,11 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const action = item.action as { runId: number };
     const res = coord.moveItemWithMail(id, 'decline', 'operator', {}, now, { programmeHasOpenRun: true }, (moved) => {
       const mail = endRequestEndedMail(moved, action.runId, 'declined');
-      return insertSystemMailTx(coord, null, { fromId: 'operator', toId: moved.raisedBy, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
+      return sendRunNoticeTx(coord, { notice: 'end-request-declined', runId: action.runId, want: { program: item.program },
+        mode: 'send-unbound', handle: coord }, null, { fromId: 'operator', toId: moved.raisedBy, runId: null, kind: 'status', subject: mail.subject, body: mail.body });
     });
     if (!res.ok) return refuseRoute(reply, res.why, { detail: `item ${id} cannot be declined from here` });
+    warnUnboundNotice('end-request-declined', action.runId, res.mail);
     deps.bus.emit('waiting');
     return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now) });
   });
@@ -1442,6 +1595,36 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     }
     deps.bus.emit('waiting');
     return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now) });
+  });
+
+  /**
+   * `POST /api/items/:id/decide-yourself` (programme console C2, spec 2026-12-15 §5.4 item 1): the operator sends an open item
+   * back to its programme's coordinator, "this was yours to decide; record the call and continue". SESSION ONLY: no box token,
+   * no body. Decided by `decideYourselfPlan` (L1: never an O1, O2 or O4 item, a secret, an item with an action, a held or closed
+   * one, an ended programme's or one with no coordinator), then ONE transaction (`moveItemWithMail`): the item's withdraw by the
+   * operator with the note, the system mail to the coordinator, and the ruling's call (`routine`, made by `operator`). A throw in
+   * either write rolls all three back. Synchronous from its first read to its write, as the tick is.
+   */
+  app.post('/api/items/:id/decide-yourself', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const id = itemIdOf(req);
+    if (id === null) return bad(reply, 'the item id is a positive integer');
+    const item = coord.itemById(id);
+    if (item === null) return refuseRoute(reply, 'unknown-item', { detail: `no item ${id}` });
+    const now = deps.now();
+    const plan = decideYourselfPlan(item, coord.programmeLifecycleRow(item.program), now);
+    if (!plan.ok) {
+      const why = plan.why === 'programme-ended' ? LEDGER_ROUTE_REFUSALS.programmeEnded : plan.why;
+      return refuseRoute(reply, why, { detail: plan.detail });
+    }
+    const moved = coord.moveItemWithMail(id, 'withdraw', 'operator', { note: plan.note }, now, { programmeHasOpenRun: true }, (m) => ({
+      mail: insertSystemMailTx(coord, null, { fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body }),
+      callId: coord.insertCall(m.program, DECIDE_YOURSELF_BY, plan.call, deps.build ?? null, now),
+    }));
+    if (!moved.ok) return refuseRoute(reply, moved.why, { detail: `item ${id} cannot be sent back from here` });
+    deps.bus.emit('waiting');
+    return reply.code(200).send({ ok: true, item: operatorView(coord, moved.item, now), callId: moved.mail.callId });
   });
 
   /**
@@ -1504,7 +1687,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       const value = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Body)['value'] : undefined;
       if (!isSecretValue(value)) return bad(reply, `the value is 1 to ${SECRET_VALUE_MAX} characters`);
       if (!isOneLine(value)) return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.secretNotOneLine, { detail: 'a secret is one line: it holds no line break' });
-      const before = tickPlan(coord, item, secretAnswer({ setAt: deps.now(), tail: secretTailOf(value) }));
+      const before = tickPlan(coord, item, secretAnswer({ setAt: deps.now(), tail: secretTailOf(value) }), coord.flowGateOfItem(item.id));
       if (!before.ok) return refuseRoute(reply, before.why, { detail: before.detail });
       const setAt = deps.now();
       let meta: OperatorSecretMeta;
@@ -1524,7 +1707,8 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
         const answer = secretAnswer({ setAt: meta.setAt, tail: meta.tail });
         const fresh = coord.itemById(id);
         if (fresh === null) return storedNotTicked(reply, id);
-        const plan = tickPlan(coord, fresh, answer);
+        // This route's own read of the fresh item's gate, after the slot write; it is not the tick's one read (`tickPlan`'s `gateRead`).
+        const plan = tickPlan(coord, fresh, answer, coord.flowGateOfItem(id));
         if (!plan.ok) return storedNotTicked(reply, id);
         const res = tickNow(coord, id, answer, plan, setAt);
         if (!res.ok) return storedNotTicked(reply, id);
@@ -1564,6 +1748,19 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       return { slot: s.slot, setAt: s.setAt, item: item !== null && item.program === slug ? { id: item.id, title: item.title } : null };
     });
     const answer: StoredSecretsAnswer = { ok: true, program: slug, slots };
+    return reply.code(200).send(answer);
+  });
+
+  // `GET /api/programmes/:slug/mail` (programme console C4; design 2026-12-15 §6 call 3): the programme's mail for the folded
+  // section of its Runs & claims tab. The operator's read: session-gated, no box token, not EXEMPT; masked by the answer hook
+  // (`MASKED_GET_ROUTES`). The store's `mailForProgram` (deliveries of mail naming one of the programme's runs, every state),
+  // as `GET /api/mail?program=`'s `all` arm reads it, with no body: a row opens the Inbox. A programme with no mail, or none
+  // by that name, answers an empty list, as that arm does. D-9810: no body, so not plan 2026-12-05 §5's account-gated door.
+  app.get('/api/programmes/:slug/mail', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    const answer: ProgrammeMailAnswer = { ok: true, program: slug, mail: coord.mailForProgram(slug, { limit: PROGRAMME_MAIL_LIMIT, all: true }) };
     return reply.code(200).send(answer);
   });
 

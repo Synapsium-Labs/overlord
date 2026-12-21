@@ -23,8 +23,9 @@ export function injectedRowCases(m: InjectedPromptsModule): Record<string, Suite
   const of = (v: unknown): string | null => m.injectedPromptOf(v);
   const keys = Object.keys(rows);
   return {
-    'the ten keys, kebab and unique (the renewal act added renewal-first-prompt, the designation overlord-first-prompt)': () => {
-      expect(keys).toEqual(['mail-nudge', 'idle-compact-nudge', 'clear', 'resume', 'compact', 'effort', 'effort-ultracode', 'model', 'renewal-first-prompt', 'overlord-first-prompt']);
+    'the thirteen keys, kebab and unique (the renewal act added renewal-first-prompt and, D-9704, renewal-continue; the designation overlord-first-prompt; coordinator unattended work M2 coordinator-renewal-first-prompt and renewal-continue-nudge)': () => {
+      expect(keys).toEqual(['mail-nudge', 'idle-compact-nudge', 'clear', 'resume', 'compact', 'effort', 'effort-ultracode', 'model', 'renewal-first-prompt', 'renewal-continue',
+        'overlord-first-prompt', 'coordinator-renewal-first-prompt', 'renewal-continue-nudge']);
       for (const k of keys) expect(k, k).toMatch(/^[a-z]+(?:-[a-z]+)*$/);
       expect(new Set(keys).size).toBe(keys.length);
     },

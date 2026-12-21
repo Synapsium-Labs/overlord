@@ -28,6 +28,7 @@ import { Viewers } from './viewer.js';
 import { KeyedQueue } from './inject/queue.js';
 import { systemTimePorts } from './time/system.js';
 import { OverlordAuthorityJournal, overlordAuthorityFileAt } from './coord/overlordAuthorityJournal.js';
+import { keryxHttpReader } from './coord/keryxHttp.js';
 import { OverlordAuthorityGuard, runOverlordAuthorityBoot, type AuthorityBootPort } from './coord/overlordAuthorityGuard.js';
 import { OverlordActJournal, overlordActsFileAt } from './coord/overlordActJournal.js';
 import { readActHeadAnswer, runActHeadSignPass } from './coord/overlordActHeadLane.js';
@@ -71,6 +72,7 @@ import { COORDINATOR_SKILL_REVISION } from './coord/skillRollout.js';
 import { quizLanePortOf } from './continuity/quizStore.js';
 import { QUIZ_RECORD_READY } from './continuity/quiz.js';
 import { SERVER_CAPS, canonicalJson } from '../../shared/api.js';
+import { ownListsRecipeVersion } from '../../shared/ownListsResult.js';
 import { followUpLanePortOf } from './coord/followUpLane.js';
 import { NO_WITNESS_YET, ladderConditionInputs, ladderRead } from './coord/overlordLadderRead.js';
 import { loadFactsOf } from './accountLoad.js';
@@ -81,6 +83,7 @@ import { decisionArmingStore, decisionAskStore, releaseDecisionReservations } fr
 import type { DecisionEgress, DecisionFetch, DecisionStateReads, LabelledCases } from './coord/decisionModelPort.js';
 import { labelLaneReadsOf, labelledCasesOf, labelRefFactsOf } from './coord/labelQueueStore.js';
 import type { MeasuredLabels } from './coord/labelQueuePorts.js';
+import { measuredLabelsOf } from './coord/labelSources.js';
 import { allowAll } from './linear/policyPoint.js';
 import { LinearRateService } from './linear/rate.js';
 import { LinearRefresher } from './linear/refresher.js';
@@ -385,6 +388,8 @@ if (cfg.fleetMode === 'remote') {
 // of the link, by word and cause only.
 deps.isolation = wireIsolation(cfg.fleetMode, measureServerFacts(cfg, codeRootOf(fileURLToPath(import.meta.url))),
   cfg.agentToken, cfg.fleetMode === 'remote' ? fleetClient : null, (line) => console.warn(line));
+// The act journal's port, for the operator's request doors' outcome writes (Overlord W2).
+deps.actJournal = overlordActs;
 
 // Loaded before anything that could touch it (the watcher's first tick can
 // fire a push the instant it starts) — a load racing a record would let a
@@ -425,6 +430,9 @@ deps.tokenDriver = tokenDriver;
 // each call, so nothing else holds a bucket. Its state lives in memory and starts each lane at a quarter on a restart.
 const linearRate = new LinearRateService(Date.now);
 deps.linearRate = linearRate;
+// The Keryx port's adapter (programme console C7, D-9817): one read-only GET of a ticket under a project's base address, no
+// credential, for the Keryx drawer.
+deps.keryx = keryxHttpReader({ fetch: (...a) => fetch(...a) });
 // The ONE background refresher (D-7668; spec §4.3), over the same rate service: it alone asks Linear for a slot's teams
 // after a routing miss, a slot at a time, on each slot's floor, never inside a request.
 const linearRefresher = new LinearRefresher({ ccrcDir: cfg.ccrcDir, rate: linearRate });
@@ -443,6 +451,9 @@ deps.testboxAudit = testboxAudit;
 deps.testboxAdmin = testboxAdminOpsFor(cfg, deps.io);
 // D-8289: the capture queue's transport, over the fleet connection's `testbox-capture` op (build capture runner spec §2.5).
 deps.buildCapture = testboxCaptureTransport(() => deps.io);
+// Own lists W2 (review 6091 K2): the own-lists recipe's version, bound here only; from here on the capture lane sends own-lists
+// jobs, after the trust part and before delivery and frames.
+deps.ownListsRecipeVersion = ownListsRecipeVersion;
 // Spec §2.2: the copy the lane asks for after a `build-absent`, over the same one admin lane arm.
 deps.buildCopy = testboxBuildCopy(() => deps.testboxAdmin);
 // The Linear write journal (D-7671) over the same coord.db, its one instance, and the policy point's default (D-7672):
@@ -475,8 +486,12 @@ deps.limitSamples = coord;
 const egressScreen: DecisionEgress['screen'] = (texts) => decisionEgressOf(texts, readPrivateNameList(operatorModel.store, cfg.ccrcDir));
 /** Every address a host name resolves to, built once (review 2418 F9): the key door and the adapter use it. */
 const decisionResolve = async (name: string): Promise<readonly string[]> => (await lookup(name, { all: true })).map((a) => a.address);
-/** The measured labels (the label queue, LQ8): none until its PR B adds `operator-answer` and `routed-to`. */
-const labelMeasured: MeasuredLabels = { labelsFor: () => [] };
+/** The decision model's own hash port: its caller keys records by it, and the label queue's `operator-answer` reader recomputes the
+ *  overlaps arm's signal token through the same function, so the two agree. */
+const decisionStateHash = (state: unknown): string => createHash('sha256').update(canonicalJson(state) ?? JSON.stringify(state)).digest('hex');
+/** The measured labels (the label queue, LQ8, PR B): `operator-answer` from the pair rulings, `routed-to` from the request record,
+ *  read at each call and never copied. */
+const labelMeasured: MeasuredLabels = measuredLabelsOf(coordDb, { stateHash: decisionStateHash });
 /** The labelled cases (question 8): the operator's card labels and the measured ones, through the label queue's store. */
 const labelledCases: LabelledCases = labelledCasesOf(coordDb, labelMeasured);
 /** The weekly label lane's ports: coord.db, and the owners' facts reads for whether a card's refs still exist. */
@@ -516,7 +531,7 @@ deps.decisions = {
       fetch: decisionFetch, resolve: decisionResolve, time, isPrivateAddress,
     }),
     egress: egressScreen,
-    stateHash: (state) => createHash('sha256').update(canonicalJson(state) ?? JSON.stringify(state)).digest('hex'),
+    stateHash: decisionStateHash,
   },
 };
 // A crash's unsettled reservations are released at boot, counted as maintenance (spend is over-counted, never under-counted).

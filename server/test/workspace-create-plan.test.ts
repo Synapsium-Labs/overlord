@@ -1,8 +1,32 @@
 // `server/src/workspaceCreate.ts` (L1) on its own: the decisions of the named create that the route test reaches only
 // through a whole server. Pure functions, no fixtures.
 import { describe, it, expect } from 'vitest';
-import { classifyAddFailure, isWsWrapper, planCreate } from '../src/workspaceCreate.js';
+import { classifyAddFailure, isWsWrapper, planCreate, productArgvOf } from '../src/workspaceCreate.js';
 import { WS_ID_MAX, WS_SLUG_MAX, workspaceId } from '../../shared/slug.js';
+
+describe('productArgvOf (D-9887)', () => {
+  const read = { product: 7, repositories: ['repo-a', 'repo-b'] };
+  it('no project: nothing sent, nothing journalled', () => {
+    expect(productArgvOf(null, 'repo-a', true)).toEqual({ product: null, omitted: null });
+    expect(productArgvOf(null, 'repo-a', false)).toEqual({ product: null, omitted: null });
+  });
+  it('a repository the project does not hold is withheld whatever the cap says', () => {
+    expect(productArgvOf(read, 'repo-c', true)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+    expect(productArgvOf(read, 'repo-c', false)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+    expect(productArgvOf(read, 'repo-A', true)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+  });
+  it('a project that holds no repository is withheld for every repository, whatever the cap says', () => {
+    const empty = { product: 7, repositories: [] };
+    expect(productArgvOf(empty, 'repo-a', true)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+    expect(productArgvOf(empty, 'repo-a', false)).toEqual({ product: null, omitted: 'repository-not-in-product' });
+  });
+  it('a held repository without the cap is withheld for the cap', () => {
+    expect(productArgvOf(read, 'repo-a', false)).toEqual({ product: null, omitted: 'no-product-argv-cap' });
+  });
+  it('a held repository with the cap sends the project', () => {
+    expect(productArgvOf(read, 'repo-b', true)).toEqual({ product: 7, omitted: null });
+  });
+});
 
 describe('classifyAddFailure', () => {
   it("reads the lane's reason out of the sentence, up to ccd's tail", () => {

@@ -14,9 +14,23 @@ import { ApiError } from '../src/lib/apiError';
 import { CLIP_MAX_BYTES, composePrompt, type StagedClip } from '../../shared/api';
 import { PASTE_UPLOAD_NAME, pastePointer, readPastePointer } from '../../shared/pastePointer';
 import {
-  PASTE_SAVING_TEXT, PASTE_TYPED_LABEL, pasteRetryLabel, pasteUnpointableText,
+  PASTE_DRAFT_MOVED_TEXT, PASTE_SAVING_TEXT, PASTE_TYPED_LABEL, pasteRetryLabel, pasteUnpointableText,
 } from '../src/session/longPasteWords';
 import { PASTE_SAVE_DEADLINE_MS, usePasteSave } from '../src/session/usePasteSave';
+
+// The hook, wrapped transparently so a case can see the composer's `reset` calls (review 4157 A6: nothing a composer
+// renders or sends differs when the deliver path drops the call, so only the call itself can be pinned).
+const resetCalls = vi.hoisted(() => ({ n: 0 }));
+vi.mock('../src/session/usePasteSave', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/session/usePasteSave')>();
+  return {
+    ...actual,
+    usePasteSave: (...args: Parameters<typeof actual.usePasteSave>) => {
+      const hook = actual.usePasteSave(...args);
+      return { ...hook, reset: () => { resetCalls.n += 1; hook.reset(); } };
+    },
+  };
+});
 
 type Prompt = NonNullable<SessionStoreDeps['api']>['prompt'];
 
@@ -281,6 +295,39 @@ describe('a failed save sends nothing', () => {
     expect(upload).toHaveBeenCalledTimes(1);
   });
 
+  it('after that failure Send and Enter meet it again: nothing goes as typed text, the notice stays, no new upload (review 4157 A4)', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue({
+      path: '/home/user-a/.cc-clips/lane-b/clip-20261127-153012-00000000-paste.txt', name: 'x', bytes: 1,
+    });
+    const { onSend } = mount();
+    pasteText(lines(20));
+    await tapSend();
+    expect(upload).toHaveBeenCalledTimes(1);
+    const noticeText = (): string | undefined => screen.getByRole('alert').querySelector('.paste-notice-text')?.textContent ?? undefined;
+    expect(noticeText()).toBe(pasteUnpointableText(1));
+    // The main Send button: the same path again, the same notice, the typed text goes only on the operator's own tap.
+    await tapSend();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(noticeText()).toBe(pasteUnpointableText(1));
+    expect(upload).toHaveBeenCalledTimes(1);
+    // Enter, with and without a modifier (which key sends depends on the pointer): the same again.
+    for (const mods of [{ ctrlKey: true }, {}]) {
+      await act(async () => { fireEvent.keyDown(field(), { key: 'Enter', ...mods }); });
+      await act(async () => { await Promise.resolve(); });
+      expect(onSend).not.toHaveBeenCalled();
+      expect(noticeText()).toBe(pasteUnpointableText(1));
+      expect(upload).toHaveBeenCalledTimes(1);
+    }
+    expect(field().value).toBe(label(1, 20));
+    expect(screen.queryByRole('button', { name: pasteRetryLabel(1) })).toBeNull();
+    expect(screen.getByRole('button', { name: PASTE_TYPED_LABEL })).toBeInTheDocument();
+    // The one way out is still the operator's tap on "Send as typed text".
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: PASTE_TYPED_LABEL })); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(sentText(onSend)).toBe(lines(20));
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
   it('Retry saves only what is still missing and reuses the saved file', async () => {
     const up = mockUpload((call) => (call === 1 ? new ApiError(502, { ok: false, error: 'agent-down' }) : 'ok'));
     const { onSend } = mount();
@@ -408,6 +455,94 @@ describe('Send is held while saving', () => {
     });
     expect(onSend).not.toHaveBeenCalled();
     expect(field().value).toBe(`${label(1, 20)} more`);
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+  });
+
+  it('a cut of a selected chip during a save is not sent, and the composer says why (review 4157 A1)', async () => {
+    let release!: (c: StagedClip) => void;
+    const upload = vi.spyOn(api, 'upload').mockImplementation(() => new Promise((r) => { release = r; }));
+    const { onSend } = mount();
+    edit('keep ', 5);
+    pasteText(lines(20));
+    await act(async () => { fireEvent.click(sendButton()); });
+    expect(field().readOnly).toBe(true);
+    // `readOnly` does not reach the composer's own cut handler: it takes the chip out of the draft through `change`.
+    const setData = vi.fn();
+    field().setSelectionRange(5, field().value.length);
+    fireEvent.cut(field(), { clipboardData: { setData, getData: () => '', items: [], files: [] } });
+    expect(setData).toHaveBeenCalledWith('text/plain', lines(20));
+    expect(field().value).toBe('keep ');
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
+    await act(async () => {
+      release({ path: `${STORE}/clip-20261127-153012-00000000-paste.txt`, name: 'n', bytes: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+    expect(field().value).toBe('keep ');
+    // The words go with the next edit, and a fresh send on the shortened draft is the operator's to make.
+    edit('keep this', 9);
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
+    await tapSend();
+    expect(sentText(onSend)).toBe('keep this');
+  });
+
+  it('a save that fails while its failing chip is cut still says the draft changed, and sends nothing (review 4157 round 1)', async () => {
+    let refuse!: (e: Error) => void;
+    vi.spyOn(api, 'upload').mockImplementation(() => new Promise((_, r) => { refuse = r; }));
+    const { onSend } = mount();
+    edit('keep ', 5);
+    pasteText(lines(20));
+    await act(async () => { fireEvent.click(sendButton()); });
+    const setData = vi.fn();
+    field().setSelectionRange(5, field().value.length);
+    fireEvent.cut(field(), { clipboardData: { setData, getData: () => '', items: [], files: [] } });
+    expect(field().value).toBe('keep ');
+    await act(async () => {
+      refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The failure is for a chip no longer in the draft, so the chip bar draws nothing: the draft-moved words say why.
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+    expect(field().value).toBe('keep ');
+  });
+
+  // Review 6013 F5: the other cases clear the words with an edit before the next Send, so none sees the Send itself
+  // clear them. Here no edit comes between: the chip is still in the draft, and the second save is held.
+  it('the draft-moved words go when the next Send is tapped, with no edit between, and stay gone while it saves', async () => {
+    const holds: Array<{ release: (c: StagedClip) => void; refuse: (e: Error) => void }> = [];
+    const upload = vi.spyOn(api, 'upload').mockImplementation(() => new Promise((release, refuse) => {
+      holds.push({ release, refuse });
+    }));
+    const { onSend } = mount();
+    pasteText(lines(20));
+    await act(async () => { fireEvent.click(sendButton()); });
+    edit(`${field().value} more`);
+    await act(async () => {
+      holds[0]!.refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field().value).toBe(`${label(1, 20)} more`);
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+    // The second Send, no edit between; its upload stays pending.
+    await act(async () => { fireEvent.click(sendButton()); });
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(field().readOnly).toBe(true);
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
+    await act(async () => {
+      holds[1]!.release({ path: `${STORE}/clip-20261127-153012-00000001-paste.txt`, name: 'n', bytes: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
   });
 
   it('a question card that comes up while saving keeps the draft: nothing is sent, and the saved file is reused later', async () => {
@@ -553,6 +688,40 @@ describe('a send is one snapshot taken at the tap (review 4119 F1)', () => {
   });
 });
 
+describe('the composer forgets the saved files and failures once a send is delivered (review 4157 A6)', () => {
+  // No render or send differs when the deliver path drops `reset()`: chip numbers are never reused, so a stale file or
+  // failure is never read again (measured with the call removed: same sends, same notices, same uploads). The call is
+  // pinned itself, through the transparent wrapper above.
+  it('a delivered send resets once; a send that did not go resets nothing', async () => {
+    mockUpload((call) => (call === 0 ? new ApiError(502, { ok: false, error: 'agent-down' }) : 'ok'));
+    const { onSend } = mount();
+    resetCalls.n = 0;
+    pasteText(lines(20));
+    await tapSend();
+    expect(onSend).not.toHaveBeenCalled();
+    expect(resetCalls.n).toBe(0);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: pasteRetryLabel(1) })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(resetCalls.n).toBe(1);
+  });
+
+  it('the typed-text send, and a send with no chip, reset too', async () => {
+    mockUpload(() => new ApiError(502, { ok: false, error: 'agent-down' }));
+    const { onSend } = mount();
+    resetCalls.n = 0;
+    pasteText(lines(20));
+    await tapSend();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: PASTE_TYPED_LABEL })); });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(resetCalls.n).toBe(1);
+    edit('plain words');
+    await tapSend();
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(resetCalls.n).toBe(2);
+  });
+});
+
 describe('the save hook on its own', () => {
   it('answers null to a second save while one runs, and uploads nothing more for it', async () => {
     let release!: (c: StagedClip) => void;
@@ -573,6 +742,31 @@ describe('the save hook on its own', () => {
   });
 
   it('a session change in place while a save runs ends the hold: the answer is dropped, nothing fails', async () => {
+    // The upload FAILS after the re-render with the new id (review 4157 A2): a failure is then in hand when the answer
+    // is dropped, so a hook that kept it would show it. An upload that succeeded would leave nothing to keep.
+    let refuse!: (e: Error) => void;
+    const upload = vi.fn(() => new Promise<StagedClip>((_, r) => { refuse = r; }));
+    const { result, rerender } = renderHook(({ sid }) => usePasteSave(sid, upload), { initialProps: { sid: SID } });
+    const a = addChip(emptyChips(), lines(20), 1);
+    let saved!: Promise<unknown>;
+    act(() => { saved = result.current.save(a.field, a.chips); });
+    expect(result.current.saving).toBe(true);
+    rerender({ sid: 'lane-b-project-a' });
+    await act(async () => {
+      refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await saved;
+    });
+    await expect(saved).resolves.toBeNull();
+    expect(result.current.saving).toBe(false);
+    expect(result.current.failures.size).toBe(0);
+  });
+
+  // The scenario review 4157 A2 narrowed, put back beside the failing one (review 6013 F4): an upload that SUCCEEDS
+  // after the id changed. Nothing is in hand to keep, so only the id-change arm itself drops the answer: without it
+  // the save answers an empty table instead of null. The store records a saved path only while the id is unchanged,
+  // and the id effect empties the table, so a send would find the paste unsaved and attach nothing; what goes red
+  // here is the answer, which is no longer null.
+  it('a session change in place while a save runs, then the upload succeeds: nothing is sent, the hold ends, no failure shows', async () => {
     let release!: (c: StagedClip) => void;
     const upload = vi.fn(() => new Promise<StagedClip>((r) => { release = r; }));
     const { result, rerender } = renderHook(({ sid }) => usePasteSave(sid, upload), { initialProps: { sid: SID } });

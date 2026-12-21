@@ -138,6 +138,8 @@ const CAP_GATED_VERBS: ReadonlySet<string> = new Set([
  */
 const PROBE_ARGS: Partial<Record<string, readonly unknown[]>> = {
   routeSet: ['x', { effort: 'x' }, null],
+  // Projects P2: `wsAdd`'s fourth parameter is a project id, refused unless a positive integer, so the default probe would throw.
+  wsAdd: ['x', null, null, null],
   // `wsTitle`'s second parameter is a `WsTitleChange` object, not a string (named workspaces S9).
   wsTitle: ['x', { title: 'x' }],
   // An orphaned tree travels as even-length lowercase hex; the builders refuse anything else (D-6630). The probe passes valid hex so the table loads.
@@ -153,6 +155,7 @@ const PROBE_ARGS: Partial<Record<string, readonly unknown[]>> = {
   // A loose entry travels as even-length lowercase hex; the builders refuse anything else, which is correct production behaviour (D-6626). The probe passes valid hex so the table loads.
   wsCollectLooseAudit: ['00'],
   wsCollectLoose: ['x', '00', null],
+  wsCollectNewClassStop: ['0'.repeat(64)],
   // D-6784: `prLanding` takes a list of {id, pr} pairs, not a string.
   prLanding: ['x', [{ id: 'x', pr: 1 }]],
   // Landing order wave 5c: `prStatePr`'s pr number is checked (`PR_NUMBER_RE`), so the default probe `'x'` would throw at load.

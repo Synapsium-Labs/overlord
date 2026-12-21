@@ -14,7 +14,9 @@ import { AUTOSTART_FAILED_ITEM_SETTLED, recordActIntentInTx, recordLaneBoot } fr
 import { AUTOSTART_FAILED_ITEM_WORDS, type AutoStartVerdict } from '../src/coord/overlordAutoStart.js';
 import { consentKeyOf } from '../src/coord/overlordConsent.js';
 import { tx } from '../src/coord/tx.js';
+import { moveItemInTx } from '../src/coord/ledgersStore.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
+import { ITEM_SUBJECT_COOLDOWN_MS } from '../../shared/ledgers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 const NOW = 1_800_000_000_000;
@@ -143,6 +145,38 @@ describe('the lane\'s one failed item (D-9344)', () => {
     expect(rawRow(coord.db)).toMatchObject({ stopped: null, failedItemId: null, attemptId: null });
     const note = coord.db.prepare("SELECT note FROM operator_item_events WHERE itemId = ? AND act = 'settle'").get(raised?.id) as { note: string } | undefined;
     expect(note?.note).toBe(AUTOSTART_FAILED_ITEM_SETTLED);
+  });
+
+  // D-9770: the stop item's subject is one for every stop, so a stop after the lane went live, inside the cool-down, raises no
+  // second item; the column stays empty and a pass once the cool-down has passed raises one.
+  it('a stop stored again inside the cool-down after its item settled raises none; the first pass after it raises one', () => {
+    const coord = openStore();
+    seedConsentOn(coord.db);
+    coord.db.prepare("UPDATE overlord_autostart SET digest = 'd1'").run();
+    pass(coord, { ...FAILED_CEILING, stop: 'third' } as AutoStartVerdict);
+    coord.db.prepare("UPDATE overlord_autostart SET attemptId = 'overlord-x'").run();
+    const settledAt = NOW + 60_000;
+    pass(coord, LIVE, { facts: { ...LIVE_FACTS, now: settledAt }, at: settledAt });
+    expect(items(coord.db).map((i) => i.state)).toEqual(['done']);
+    const later = settledAt + 2 * 3600_000;
+    expect(pass(coord, FAILED_CEILING, { facts: { now: later }, at: later })).toMatchObject({ ok: true });
+    expect(rawRow(coord.db)).toMatchObject({ stopped: 'ceiling', failedItemId: null });
+    expect(items(coord.db).map((i) => i.state)).toEqual(['done']);
+    const after = settledAt + ITEM_SUBJECT_COOLDOWN_MS;
+    pass(coord, FAILED_CEILING, { facts: { now: after }, at: after });
+    const all = items(coord.db);
+    expect(all.map((i) => [i.state, i.title])).toEqual([['done', AUTOSTART_FAILED_ITEM_WORDS.third.title], ['open', AUTOSTART_FAILED_ITEM_WORDS.ceiling.title]]);
+    expect(rawRow(coord.db)).toMatchObject({ stopped: 'ceiling', failedItemId: all[1]?.id });
+  });
+
+  it('a stop item the operator dismissed while the stop stands is not raised again (the column keeps it)', () => {
+    const coord = openStore();
+    seedConsentOn(coord.db);
+    pass(coord, FAILED_CEILING);
+    const [raised] = items(coord.db);
+    expect(moveItemInTx(coord.db, raised!.id, 'dismiss', 'operator', {}, NOW + 1, { programmeHasOpenRun: false }).ok).toBe(true);
+    pass(coord, FAILED_CEILING, { at: NOW + ITEM_SUBJECT_COOLDOWN_MS * 2 });
+    expect(items(coord.db).map((i) => i.state)).toEqual(['dismissed']);
   });
 
   it('another door\'s go-live leaves the item open: the stop stands', () => {

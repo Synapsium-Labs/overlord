@@ -24,7 +24,7 @@ const result = (part: number): Record<string, unknown> => {
 
 describe('the submission: a frames capture names its recipe and a part of it', () => {
   it('frames is a capture recipe', () => {
-    expect(Object.keys(CAPTURE_RECIPE_MAP)).toEqual(['build-trust', 'delivery', 'frames']);
+    expect(Object.keys(CAPTURE_RECIPE_MAP)).toEqual(['build-trust', 'delivery', 'frames', 'own-lists']);
     expect(captureRecipeOf({ recipe: 'frames' })).toBe('frames');
   });
   it('a frames submission carries its recipe and any part of the list', () => {

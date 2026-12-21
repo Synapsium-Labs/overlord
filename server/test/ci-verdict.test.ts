@@ -18,11 +18,11 @@
 // tautological.
 import { describe, it, expect } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp } from './tmpHelpers.js';
-import { serverVerdict, fullVerdict, DELIBERATE_SKIPS } from '../../.github/ci/verdict.mjs';
+import { serverVerdict, fullVerdict, verifyVerdict, verifyReport, VERIFY_LEGS, DELIBERATE_SKIPS, NEVER_SKIPPED } from '../../.github/ci/verdict.mjs';
 import type { JobResult, TestsMode } from '../../.github/ci/verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -253,6 +253,42 @@ describe('fullVerdict — the macOS legs a dispatch skipped on purpose (D-8396)'
   });
 });
 
+describe('fullVerdict — the install proof is never skipped on purpose (wave 11, call 5008)', () => {
+  const legs = { select: { result: 'success' }, server: { result: 'success' }, pwa: { result: 'success' }, macos: { result: 'success' } };
+  const REASON = 'install-e2e is never skipped on purpose (call 5008)';
+
+  it('NEVER_SKIPPED is exactly install-e2e and frozen', () => {
+    expect(NEVER_SKIPPED).toEqual(['install-e2e']);
+    expect(Object.isFrozen(NEVER_SKIPPED)).toBe(true);
+  });
+
+  it('a skipped install-e2e named on purpose is red with the reason, alone or beside macos', () => {
+    for (const purpose of [['install-e2e'], ['macos', 'install-e2e']]) {
+      const v = fullVerdict({ ...legs, 'install-e2e': { result: 'skipped' } }, purpose);
+      expect(v.ok, purpose.join()).toBe(false);
+      expect(v.reason).toContain(REASON);
+    }
+  });
+
+  it('a naming of install-e2e is red even when it succeeded', () => {
+    const v = fullVerdict({ ...legs, 'install-e2e': { result: 'success' } }, ['install-e2e']);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain(REASON);
+  });
+
+  it('a skipped install-e2e not named on purpose is red, and so are its failure and cancellation', () => {
+    expect(fullVerdict({ ...legs, 'install-e2e': { result: 'skipped' } }).ok).toBe(false);
+    expect(fullVerdict({ ...legs, 'install-e2e': { result: 'skipped' } }, ['macos']).ok).toBe(false);
+    expect(fullVerdict({ ...legs, 'install-e2e': { result: 'failure' } }).ok).toBe(false);
+    expect(fullVerdict({ ...legs, 'install-e2e': { result: 'cancelled' } }).ok).toBe(false);
+  });
+
+  it('every leg green, install-e2e included, is ok, with or without the macOS skip', () => {
+    expect(fullVerdict({ ...legs, 'install-e2e': { result: 'success' } }).ok).toBe(true);
+    expect(fullVerdict({ ...legs, macos: { result: 'skipped' }, 'install-e2e': { result: 'success' } }, ['macos']).ok).toBe(true);
+  });
+});
+
 describe('the CLI', () => {
   const cliPath = path.join(repoRoot, '.github', 'ci', 'verdict.mjs');
 
@@ -354,5 +390,74 @@ describe('the CLI', () => {
     expect(runFull('').status).not.toBe(0);
     expect(runFull(undefined).status).not.toBe(0);
     expect(runFull('select=success nonsense').status).not.toBe(0);
+  });
+});
+
+describe('verifyVerdict: post-merge verify, every leg it needs succeeded (fast-merge plan 3.4)', () => {
+  const green = (): Record<string, { result: string }> => Object.fromEntries(VERIFY_LEGS.map((n) => [n, { result: 'success' }]));
+
+  it('names exactly the legs the job needs: not the perf legs, not macos, not install-e2e (D-9696)', () => {
+    expect([...VERIFY_LEGS]).toEqual(['select', 'server', 'server-shard', 'server-typecheck', 'test', 'pwa', 'build-pwa', 'node-floor', 'browser-pwa']);
+  });
+
+  it('is green when every leg succeeded', () => {
+    expect(verifyVerdict(green()).ok).toBe(true);
+  });
+
+  it('a skipped browser-pwa is red: nothing is skipped on purpose in a verify run', () => {
+    const needs = { ...green(), 'browser-pwa': { result: 'skipped' } };
+    const v = verifyVerdict(needs);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain('browser-pwa=skipped');
+  });
+
+  it('a failed or cancelled leg is red, and so is a missing one or an unknown one', () => {
+    for (const result of ['failure', 'cancelled', '']) expect(verifyVerdict({ ...green(), server: { result } }).ok, result).toBe(false);
+    const missing = green(); delete missing['node-floor'];
+    expect(verifyVerdict(missing).reason).toContain('node-floor');
+    expect(verifyVerdict({ ...green(), macos: { result: 'success' } }).ok).toBe(false);
+  });
+});
+
+describe('verifyReport: the files a post-merge verify run left red, for the culprit finder (fast-merge plan 3.4, D-9697)', () => {
+  const abs = (f: string) => `/home/runner/work/repo/repo/${f}`;
+  it('every server file that failed, less those that passed on their one retry, repo-relative and sorted once', () => {
+    const r = verifyReport({
+      head: 'b'.repeat(40), base: 'a'.repeat(40),
+      reports: [
+        { testResults: [{ name: abs('server/test/z.test.ts'), state: 'fail' }, { name: abs('server/test/ok.test.ts'), state: 'pass' }] },
+        { testResults: [{ name: abs('server/test/flaky.test.ts'), state: 'fail' }, { name: abs('server/test/a.test.ts'), state: 'fail' }] },
+      ],
+      retried: [{ file: 'server/test/flaky.test.ts', retryState: 'pass' }, { file: 'server/test/a.test.ts', retryState: 'fail' }],
+    });
+    expect(r).toEqual({ head: 'b'.repeat(40), base: 'a'.repeat(40), failedFiles: ['server/test/a.test.ts', 'server/test/z.test.ts'] });
+  });
+
+  it('a green run reports no files; a name outside server/test is left out, never guessed', () => {
+    expect(verifyReport({ head: 'h', base: 'b', reports: [{ testResults: [{ name: abs('server/test/x.test.ts'), state: 'pass' }] }], retried: [] }).failedFiles).toEqual([]);
+    expect(verifyReport({ head: 'h', base: 'b', reports: [{ testResults: [{ name: '/elsewhere/x.test.ts', state: 'fail' }] }], retried: [] }).failedFiles).toEqual([]);
+  });
+});
+
+describe('the verify and verify-report CLIs', () => {
+  const cli = path.join(repoRoot, '.github', 'ci', 'verdict.mjs');
+  it('verify-report reads the downloaded times and flakes directories and writes the report', () => {
+    const dir = mkTmp('ccrc-verify-report-');
+    const times = path.join(dir, 'times'); const flakes = path.join(dir, 'flakes'); const out = path.join(dir, 'out', 'verify-report.json');
+    mkdirSync(path.join(times, 'times-1'), { recursive: true }); mkdirSync(path.join(flakes, 'flakes-server-shard-1'), { recursive: true });
+    writeFileSync(path.join(times, 'times-1', 'times.json'), JSON.stringify({ testResults: [
+      { name: '/w/repo/server/test/red.test.ts', state: 'fail' }, { name: '/w/repo/server/test/flaky.test.ts', state: 'fail' }] }));
+    writeFileSync(path.join(flakes, 'flakes-server-shard-1', 'retry.json'), JSON.stringify([{ kind: 'retried', file: 'server/test/flaky.test.ts', retryState: 'pass' }]));
+    const r = spawnSync(process.execPath, [cli, 'verify-report'], {
+      encoding: 'utf8', env: { ...process.env, TIMES_DIR: times, FLAKES_DIR: flakes, OUT: out, HEAD_SHA: 'h', BASE_SHA: 'b' },
+    });
+    expect(r.status).toBe(0);
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ head: 'h', base: 'b', failedFiles: ['server/test/red.test.ts'] });
+  });
+
+  it('verify exits 0 only on every leg green, and 1 on a skipped one', () => {
+    const results = (over: Record<string, string>) => VERIFY_LEGS.map((n) => `${n}=${over[n] ?? 'success'}`).join(' ');
+    expect(spawnSync(process.execPath, [cli, 'verify'], { encoding: 'utf8', env: { ...process.env, RESULTS: results({}) } }).status).toBe(0);
+    expect(spawnSync(process.execPath, [cli, 'verify'], { encoding: 'utf8', env: { ...process.env, RESULTS: results({ 'browser-pwa': 'skipped' }) } }).status).toBe(1);
   });
 });

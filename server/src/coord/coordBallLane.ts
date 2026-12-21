@@ -9,7 +9,8 @@ import {
   BACKLOG_HORIZON_MS, stallReactivation, stallRunMail,
   type StallCoordBlockedInput, type StallCoordEpisode, type StallInput, type StallRunRow, type StallSessionInput,
 } from './stall.js';
-import { coordBallSince, coordWaitSentAt, stallR7Breach, type StallCoordBallInput } from './coordBall.js';
+import { coordBallRunIds, coordBallSince, coordWaitSentAt, stallR7Breach, type StallCoordBallInput } from './coordBall.js';
+import { blockNamesTicket } from './unattended.js';
 import { runsClaimedBy } from './runBinding.js';
 import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import type { IdleNudgeOpenRun } from '../idlenudge.js';
@@ -67,7 +68,8 @@ export function coordBallInputOf(
   const programmes = [...new Set(claimed.runs.map((r) => r.program))];
   return {
     session: si, runs: claimed.runs, blockingItem: programmes.some((p) => store.programmeHasBlockingItem(p)),
-    liveBlock: store.liveBlocksOf(id, now).length > 0, waitSentAt: coordWaitSentAt(si), ballSince: coordBallSince(perRun),
+    // A block that names a ticket holds that ticket alone, so it never silences the notice (spec §3.7; U5 step 0, F-A).
+    liveBlock: store.liveBlocksOf(id, now).some((b) => !blockNamesTicket(b)), waitSentAt: coordWaitSentAt(si), ballSince: coordBallSince(perRun), ballRuns: coordBallRunIds(perRun),
   };
 }
 

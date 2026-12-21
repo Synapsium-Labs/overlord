@@ -21,7 +21,7 @@ import {
 import { parseLandingJournal } from './landingJournalPolicy.js';
 import type { LandingMutationDecision, LandingWithdrawNotice } from './landingWrites.js';
 import type { WatcherCoordPort } from './ports.js';
-import { queueRunlessNoticeTx } from './rundefsTx.js';
+import { queueRunlessNoticeTx, warnUnboundNotice } from './rundefsTx.js';
 
 /** The terminal words, as one SQL list: a `landed` or `closed` row keeps what the sweep wrote ("the sweep wins for landed
  *  state"), and a `withdrawn` one stays as its first withdrawal wrote it. */
@@ -52,16 +52,37 @@ export function landingAppendParses(text: string, record: LandingJournalRecord, 
   return p.ok && p.lastSeq === record.seq;
 }
 
+/** One run-bound notice of a withdrawal and what its binding answered, for the log line after the commit. */
+export interface LandingNoticeSent { notice: LandingWithdrawNotice['word']; runId: number; sent: { queued: boolean } }
+
+/** The log lines of the notices that went out unbound (`warnUnboundNotice`, the one line every send-unbound producer
+ *  writes), once each. The caller runs it AFTER the transaction that queued them committed, so a write that rolled back logs
+ *  nothing. It decides nothing: `warnUnboundNotice` logs only the answers that say `unbound`. */
+export function logUnboundLandingNotices(sent: readonly LandingNoticeSent[]): void {
+  for (const s of sent) warnUnboundNotice(s.notice, s.runId, s.sent);
+}
+
 /** The withdrawal's notices (D-9050), inside the authority writer's transaction: each built notice through
  *  `queueRunlessNoticeTx` (subject `<word>:#<pr>:<64 hex of the identity>`, kind `status`, from `operator`), and one outcome
  *  per recipient of the decision, in its order: the entry's, then each direct dependant's. A `duplicate` cannot happen (the
- *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase. */
+ *  identity carries the record's unique seq), so it throws, and the store rolls the write back and classifies the phase.
+ *  A notice with a run is passed a send-unbound binding to its entry's run, and a run-less one none. Each such binding's
+ *  answer is pushed to `sent` (a list the caller owns and logs after its commit, `logUnboundLandingNotices`): this pushes it
+ *  and logs nothing, since a line written inside the transaction would survive a rollback. */
 export function queueLandingDoorNoticesTx(coord: WatcherCoordPort,
-  m: Extract<Extract<LandingMutationDecision, { ok: true }>['mutation'], { kind: 'withdraw' }>, notices: LandingWithdrawNotice[]): LandingNoticeOutcome[] {
+  m: Extract<Extract<LandingMutationDecision, { ok: true }>['mutation'], { kind: 'withdraw' }>, notices: LandingWithdrawNotice[],
+  sent: LandingNoticeSent[] = []): LandingNoticeOutcome[] {
   const queued = new Map<string, LandingNoticeOutcome>();
   for (const n of notices) {
     const subject = `${n.word}:#${n.pr}:${createHash('sha256').update(n.identity).digest('hex')}`;
-    const q = queueRunlessNoticeTx(coord, { toId: n.toId, kind: 'status', subject, body: n.body });
+    const notice = { toId: n.toId, kind: 'status' as const, subject, body: n.body };
+    // The decision is the pure function's (`runId` is null for a creation-record recipient); this only passes it on.
+    let q;
+    if (n.runId === null) q = queueRunlessNoticeTx(coord, notice);
+    else {
+      q = queueRunlessNoticeTx(coord, notice, { notice: n.word, runId: n.runId, want: { recipient: { column: 'claimedBy', id: n.toId } }, mode: 'send-unbound', handle: coord });
+      sent.push({ notice: n.word, runId: n.runId, sent: q });
+    }
     if (!q.queued) throw new Error(`landing: a withdrawal notice answered ${q.why}`);
     queued.set(`${n.word} ${n.entryId}`, { word: n.word, entryId: n.entryId, kind: 'queued', toId: n.toId, mailId: q.mailId, deliveryId: q.deliveryId });
   }

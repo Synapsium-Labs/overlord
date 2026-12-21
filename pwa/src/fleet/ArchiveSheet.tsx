@@ -12,7 +12,11 @@
 //     "Stop only" asks the same question, without End programme, before it stops a session that claims runs — when the
 //     frame shows the claims, or when the stop door refuses `coordinator-has-open-runs` naming them: the sheet sends the
 //     stop itself, awaits it and answers its refusal words here (the question, then the stop repeated with the choice);
-//   - a workspace a run still claims (`run-open`): `ArchiveConflictSheet`'s own words — `force`.
+//   - a workspace a run still claims (`run-open`): `ArchiveConflictSheet`'s own words — `force`;
+//   - the coordinator of a programme that has not ended, with no open run (D-9773, `coordinator-of-programme`, read off the
+//     server's refusal, which names the programme): "It coordinates programme P. What happens to it?" — Hand over to a
+//     live coordinator (`runs: 'handover'`, which moves the programme's binding), End programme (`programme: 'end'`), or
+//     Keep it bound (`programme: 'keep'`: archived, the programme still names it, and its workspace is kept past cleanup).
 // Once a programme was ended, or its runs released or handed over, every later refusal says so first (the server's
 // `ended` and `moved`): a refusal only ccd can measure may arrive AFTER the end or the move, and the operator is never
 // shown only the second half of what happened.
@@ -62,6 +66,12 @@ type ClaimsPick =
   | { readonly kind: 'handover'; readonly heir: ResumeHeir }
   | { readonly kind: 'end' };
 
+/** D-9773: the answer picked on the programme question's first tap. */
+type BoundPick =
+  | { readonly kind: 'handover'; readonly heir: ResumeHeir }
+  | { readonly kind: 'end' }
+  | { readonly kind: 'keep' };
+
 /** What the sheet is asking right now. */
 type Ask =
   | { readonly kind: 'confirm' }
@@ -71,6 +81,9 @@ type Ask =
   /** D-8199: the second tap — the picked answer, said in full, before it is sent. */
   | { readonly kind: 'claims-confirm'; readonly runs: readonly ArchiveConflictRun[]; readonly mode: ClaimsMode; readonly pick: ClaimsPick }
   | { readonly kind: 'claimed'; readonly runs: readonly ArchiveConflictRun[] }
+  /** D-9773: the programme question — the coordinator of `programme` with no open run. `error`: why an answer failed. */
+  | { readonly kind: 'bound'; readonly programme: string; readonly error?: string }
+  | { readonly kind: 'bound-confirm'; readonly programme: string; readonly pick: BoundPick }
   /** `unfixable`: a refusal outside `ARCHIVE_STOP_ONLY` that the phone cannot fix either — a store the server could
    *  not read refuses every consent, `force` and `programme: 'end'` included, and a box whose ccd has no `ws-archive`
    *  (`501 unsupported`) refuses every archive. */
@@ -79,6 +92,8 @@ type Ask =
 
 interface Consent {
   readonly force: boolean; readonly interrupt: boolean; readonly programme: boolean;
+  /** D-9773: `programme: 'keep'`, archive it and leave the programme bound to it. */
+  readonly keep?: true;
   /** D-8199: the claims choice, when one was confirmed. */
   readonly claims?: ClaimsChoiceBody;
 }
@@ -222,6 +237,20 @@ export function ArchiveSheet({
   // sheet's own picker).
   const heirs = resumeHeirs(sessions, session.project, sid, frameSeen);
   const heir = heirs.find((h) => h.id === heirId) ?? null;
+  /** The hand-over picker (D-8199), shared by the runs question and the programme question (D-9773): the project's live
+   *  coordinators, or why there is none to hand `what` to. */
+  const heirPicker = (what: 'them' | 'it'): ReactNode => (heirs.length > 0 ? (
+    <label className="archive-claims-heir">
+      <span className={QC_CONSEQUENCE}>Hand over to</span>
+      <Select aria-label="Hand over to" value={heir === null ? '' : heir.id} disabled={busy}
+              onChange={(e) => setHeirId(e.target.value)}>
+        <option value="">Choose a coordinator</option>
+        {heirs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+      </Select>
+    </label>
+  ) : (
+    <p className={QC_CONSEQUENCE}>{`No other live coordinator of ${session.project} to hand ${what} to.`}</p>
+  ));
   /** `moved`, said: "released" or "handed to <the name the fleet shows>". */
   const movedVerb = (m: MovedRuns): string => {
     if (m.to === null) return 'released';
@@ -250,7 +279,7 @@ export function ArchiveSheet({
     void archive(sid, {
       ...(next.force ? { force: true } : {}),
       ...(next.interrupt ? { interrupt: true } : {}),
-      ...(next.programme ? { programme: 'end' as const } : {}),
+      ...(next.programme ? { programme: 'end' as const } : next.keep === true ? { programme: 'keep' as const } : {}),
       ...(next.claims ?? {}),
     }).then(
       (answer) => {
@@ -286,9 +315,18 @@ export function ArchiveSheet({
             return setAsk(named.length > 0 ? { kind: 'programme', runs: named, mode: 'archive' } : { kind: 'refused', refusal: code,
               unfixable: true, text: `${ARCHIVE_REFUSAL_TEXT[code]} This box could not read them, so it will not archive it.` });
           }
+          if (code === ARCHIVE_REFUSALS.coordinatorOfProgramme) {
+            const programme = (err.body as { programme?: unknown } | null)?.programme;
+            return setAsk(typeof programme === 'string' && programme !== '' ? { kind: 'bound', programme } : { kind: 'refused',
+              refusal: code, unfixable: true, text: `${ARCHIVE_REFUSAL_TEXT[code]} This box could not read it, so it will not archive it.` });
+          }
           // D-8199: the move was refused — back to the question, saying why, with the runs still to move.
           if (code === ARCHIVE_REFUSALS.claimsNotMoved) {
             const left = runsOf({ runs: (err.body as { notMoved?: unknown } | null)?.notMoved });
+            // D-9773: a programme's hand-over (no run to move) goes back to the programme question.
+            if (ask.kind === 'bound-confirm' && left.length === 0) {
+              return setAsk({ kind: 'bound', programme: ask.programme, error: claimsNotMovedText(err.body) });
+            }
             return setAsk({ kind: 'programme', runs: left.length > 0 ? left : claimedOf(sid), mode: 'archive',
               error: claimsNotMovedText(err.body) });
           }
@@ -412,18 +450,7 @@ export function ArchiveSheet({
             Hand over gives them to a live coordinator now.
             {mode === 'archive' ? ' End programme abandons every run and cleans up its workers.' : ''}
           </p>
-          {heirs.length > 0 ? (
-            <label className="archive-claims-heir">
-              <span className={QC_CONSEQUENCE}>Hand over to</span>
-              <Select aria-label="Hand over to" value={heir === null ? '' : heir.id} disabled={busy}
-                      onChange={(e) => setHeirId(e.target.value)}>
-                <option value="">Choose a coordinator</option>
-                {heirs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
-              </Select>
-            </label>
-          ) : (
-            <p className={QC_CONSEQUENCE}>{`No other live coordinator of ${session.project} to hand them to.`}</p>
-          )}
+          {heirPicker('them')}
           {ask.error !== undefined && <p className="abandon-error">{ask.error}</p>}
         </>
       );
@@ -480,6 +507,62 @@ export function ArchiveSheet({
             {busy ? (mode === 'stop' ? 'Stopping…' : 'Archiving…') : label}
           </Button>
           <Button variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'programme', runs: asked, mode })}>
+            Back
+          </Button>
+        </>
+      );
+      break;
+    }
+    case 'bound': {
+      const { programme } = ask;
+      title = `It coordinates programme ${programme}. What happens to it?`;
+      body = (
+        <>
+          <p className={QC_CONSEQUENCE}>
+            {`${programme} has not ended. Hand over gives it to a live coordinator now. End programme ends it. Keep it bound `
+              + 'archives this session and leaves the programme waiting for it: its workspace is kept past its cleanup date '
+              + 'while the programme names it.'}
+          </p>
+          {heirPicker('it')}
+          {ask.error !== undefined && <p className="abandon-error">{ask.error}</p>}
+        </>
+      );
+      primary = null;
+      claimsFooter = (
+        <>
+          <Button variant="primary" disabled={busy || heir === null}
+                  onClick={() => heir !== null && setAsk({ kind: 'bound-confirm', programme, pick: { kind: 'handover', heir } })}>
+            {heir === null ? 'Hand over' : `Hand over to ${heir.name}`}
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'bound-confirm', programme, pick: { kind: 'end' } })}>
+            End programme
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'bound-confirm', programme, pick: { kind: 'keep' } })}>
+            Keep it bound
+          </Button>
+        </>
+      );
+      break;
+    }
+    case 'bound-confirm': {
+      const { programme, pick } = ask;
+      title = pick.kind === 'handover' ? `Hand ${programme} to ${pick.heir.name} and archive?`
+        : pick.kind === 'end' ? `End ${programme} and archive?` : `Archive it and keep ${programme} bound to it?`;
+      body = <p className={QC_CONSEQUENCE}>{pick.kind === 'handover'
+        ? `${pick.heir.name} coordinates ${programme} from now on.`
+        : pick.kind === 'end' ? `${programme} ends, abandoned. Its finished runs stay as they are.`
+          : `${programme} keeps waiting for this session: restore it to go on, or hand the programme over later.`}</p>;
+      primary = null;
+      claimsFooter = (
+        <>
+          <Button variant="danger" disabled={busy} onClick={() => send(pick.kind === 'handover'
+            ? { ...consent, programme: false, keep: undefined, claims: claimsBody(pick) }
+            : pick.kind === 'end' ? { ...consent, programme: true, keep: undefined, claims: undefined }
+              : { ...consent, programme: false, keep: true, claims: undefined })}>
+            {busy ? 'Archiving…' : pick.kind === 'handover' ? 'Hand over and archive'
+              : pick.kind === 'end' ? 'End programme and archive' : 'Keep it bound and archive'}
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => setAsk({ kind: 'bound', programme })}>
             Back
           </Button>
         </>

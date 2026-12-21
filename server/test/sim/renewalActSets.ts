@@ -12,6 +12,7 @@ import { GENERATION_STATES, RENEWAL_LANE_PERIOD_MS, type GenerationState } from 
 import { ITEM_STATES, OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers.js';
 import type { HibernateLive, HibernateMark, HibernateRow } from '../../src/coord/hibernate.js';
 import type { RenewKind, RenewResult, SessionHost } from '../../src/continuity/sessionHost.js';
+import type { RenewalAct } from '../../src/continuity/renewalFeed.js';
 import { openCoordDb } from '../../src/coord/db.js';
 import { CoordStore } from '../../src/coord/store.js';
 import { mkTmp } from '../tmpHelpers.js';
@@ -185,7 +186,9 @@ export function feedCases(m: FeedModule): Record<string, SuiteCase> {
       const p = m.renewalItemPrefix('s-a', 3);
       const it = (title: string, state: ItemState) => ({ title, state, raisedAt: T0, closedAt: null });
       const items = [it(`${p}: x`, 'open'), it(`${p}: y`, 'checking'), it(`${p}: z`, 'done'), it(`${p}: w`, 'dismissed'),
-        it(`${p}: v`, 'withdrawn'), it(`${m.renewalItemPrefix('s-a', 3, 'kill-failed')}: u`, 'open'), it(`${m.renewalItemPrefix('s-a', 4)}: t`, 'open')];
+        it(`${p}: v`, 'withdrawn'), it(`${m.renewalItemPrefix('s-a', 3, 'unit')}: u`, 'open'), it(`${m.renewalItemPrefix('s-a', 4)}: t`, 'open'),
+        // Wave 363: a degrade that followed exit 6 is a degrade's item, but a late proof leaves it open as it leaves exit 6's own.
+        it(`${m.renewalItemHead('s-a', 3, { about: 'kill-failed' })}: s`, 'open')];
       expect(m.itemsToSettle(items, p)).toEqual([items[0]]);
     },
     'a disarmed live walk is fed disarmed alone in every renewing state, and nothing at rest (review 2149 F13)': () => {
@@ -201,14 +204,19 @@ export function feedCases(m: FeedModule): Record<string, SuiteCase> {
         expect(feed(m, { state: s, deadlineAt: T0 + 1 }).some((e) => e.kind === 'deadline'), s).toBe(false);
       }
     },
-    'a handover counts for the walk only when written since checkpointed began, and for a seal only after the earlier renewal': () => {
+    'a handover counts for the walk only when written since checkpointed began, and for a seal only from the walk\'s stored entry': () => {
       expect(m.handoverSince(T0, T0)).toBe(T0);
       expect(m.handoverSince(T0 - 1, T0)).toBeNull();
       expect(m.handoverSince(null, T0)).toBeNull();
-      // Wave 357 fix round 1, F2: the seal's window opens at the newest earlier episode, never at a fixed span before its own.
-      expect(m.handoverInRenewal(T0 + 1, T0)).toBe(true);
-      expect(m.handoverInRenewal(T0, T0)).toBe(false);
-      expect(m.handoverInRenewal(T0 - 3_600_000, null)).toBe(true);
+      // Wave 358: the seal's window opens at the walk's stored entry into checkpointed, a note at the entry itself included, and
+      // it has no end, so a late deadline beat never drops a note of this walk.
+      expect(m.handoverInRenewal(T0, { kind: 'entry', at: T0 })).toBe(true);
+      expect(m.handoverInRenewal(T0 - 1, { kind: 'entry', at: T0 })).toBe(false);
+      expect(m.handoverInRenewal(T0 + 3_600_000, { kind: 'entry', at: T0 })).toBe(true);
+      // With no stored entry, wave 357 fix round 1's episode form (F2): the window opens after the newest earlier episode.
+      expect(m.handoverInRenewal(T0 + 1, { kind: 'episode', earlier: T0 })).toBe(true);
+      expect(m.handoverInRenewal(T0, { kind: 'episode', earlier: T0 })).toBe(false);
+      expect(m.handoverInRenewal(T0 - 3_600_000, { kind: 'episode', earlier: null })).toBe(true);
     },
     'beforeDeadline: strictly before, and a state with no deadline takes every fact': () => {
       expect(m.beforeDeadline(T0 - 1, T0)).toBe(true);
@@ -246,6 +254,7 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
     },
     'a step\'s acts: the checkpoint, the ask, the nudge, the hold-off and the item; never a renew, a hold or a mint': () => {
       expect(m.actsOfStep(['hold-deliveries', 'release-deliveries', 'start-probes', 'mint-next', 'end-this', 'renew'], 'clearing', { kind: 'deadline' })).toEqual([]);
+      expect(m.actsOfStep(['release-deliveries', 'resume-work'], 'probing', { kind: 'probes', passed: true })).toEqual([{ kind: 'resume-work' }]);
       expect(m.actsOfStep(['assemble-checkpoint', 'ask-handover'], 'draining', { kind: 'drained' }))
         .toEqual([{ kind: 'assemble-checkpoint' }, { kind: 'ask-handover' }]);
       expect(m.actsOfStep(['release-deliveries', 'set-hold-off'], 'clearing', { kind: 'host-failed', afterEnd: false })).toEqual([{ kind: 'set-hold-off' }]);
@@ -262,20 +271,98 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', { kind: 'deadline' }, 'unproven'))
         .toEqual([{ kind: 'raise-item', why: m.degradeWhy('clearing', { kind: 'deadline' }), about: 'unproven' }, { kind: 'set-hold-off' }]);
       expect(m.actsOfStep(['release-deliveries', 'set-hold-off'], 'draining', { kind: 'deadline' })).toEqual([{ kind: 'set-hold-off' }]);
+      // Wave 361: a refusal before the call degrades with its own words, which step refused and its detail.
+      const lasting = { kind: 'refused-before-call', lasting: true, why: 'the set write was refused: route exited 2' } as const;
+      expect(m.degradeWhy('clearing', lasting)).toBe('the set write was refused: route exited 2');
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', lasting))
+        .toEqual([{ kind: 'raise-item', why: 'the set write was refused: route exited 2', refused: true }, { kind: 'set-hold-off' }]);
+      // Review 5778 F3: only a refusal before the call marks its item `refused`, so only it reads the refusal how lines.
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'probing', { kind: 'probes', passed: false } as const))
+        .toEqual([{ kind: 'raise-item', why: m.degradeWhy('probing', { kind: 'probes', passed: false } as const) }, { kind: 'set-hold-off' }]);
+      // Review 5795 N3: and only a lasting one: a passing refusal that degrades an unproven generation reads the role's own lines.
+      const passing = { kind: 'refused-before-call', lasting: false, why: 'the limits could not be read' } as const;
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', passing))
+        .toEqual([{ kind: 'raise-item', why: 'the limits could not be read' }, { kind: 'set-hold-off' }]);
     },
-    'exit 6 raises its own item whatever the step; no other answer does (review 2149 F4)': () => {
+    'exit 6 raises its own item where its fed step did not degrade; no other answer does (review 2149 F4, review 5795 N1); a degrade raises the degrade\'s item alone (review 5813 R3-1), by every state (R3-5)': () => {
+      const kill = ANSWERS['kill-failed']!;
+      const raise = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed' };
       for (const [k, r] of Object.entries(ANSWERS)) {
-        expect(m.answerActs(r), k).toEqual(k === 'kill-failed' ? [{ kind: 'raise-item', why: expect.any(String), about: 'kill-failed' }] : []);
+        for (const s of GENERATION_STATES) {
+          if (k !== 'kill-failed') { expect(m.answerActs(r, { kind: 'fed', next: s }), `${k} ${s}`).toEqual([]); continue; }
+          const after = s === 'degraded' ? null : s === 'active' ? 'active' : s === 'clearing' ? 'retry' : 'unread';
+          expect(m.answerActs(kill, { kind: 'fed', next: s }), String(s)).toEqual(after === null ? [] : [{ ...raise, after }]);
+          // Review 5833 F5: a generation that moved on says it degraded only when it holds `degraded` now.
+          expect(m.answerActs(kill, { kind: 'moved', now: s }), `moved ${s}`).toEqual([{ ...raise, after: s === 'degraded' ? 'degraded' : 'unread' }]);
+        }
+      }
+      expect(m.answerActs(kill, { kind: 'moved', now: 'gone' })).toEqual([{ ...raise, after: 'unread' }]);
+      expect(m.answerActs(kill, { kind: 'unfed' })).toEqual([{ ...raise, after: 'unread' }]);
+      // The degrade's own item, raised by the step, names exit 6 (review 5813 R3-1); no other host failure does.
+      const failed = { kind: 'host-failed', afterEnd: false } as const;
+      expect(m.degradeWhy('clearing', failed, 'kill-failed')).toBe('ccd could not end its conversation');
+      expect(m.degradeWhy('clearing', failed)).not.toBe('ccd could not end its conversation');
+      expect(m.degradeWhy('clearing', { kind: 'deadline' }, 'kill-failed')).toMatch(/clearing deadline/);
+      expect(m.actsOfStep(['raise-item', 'set-hold-off'], 'clearing', failed, 'kill-failed'))
+        .toEqual([{ ...raise }, { kind: 'set-hold-off' }]);
+    },
+    'an item\'s words by its act (review 5795 N1 to N3): exit 6\'s item that did not degrade never says degraded; the standing raise and a lasting refusal read their own how lines': () => {
+      const o = m.RENEWAL_ITEM_HOME.overlord!;
+      const c = m.RENEWAL_ITEM_HOME.coordinator!;
+      const kill = { kind: 'raise-item', why: 'w', about: 'kill-failed' } as const;
+      for (const after of ['active', 'retry', 'degraded', 'unread'] as const) {
+        const w = m.itemWordsOf({ ...kill, after }, o);
+        // The one arm that met a degrade says so as a fact; none carries the role's degraded sentence, which the degrade's own item does.
+        expect(w.stands, after).not.toMatch(after === 'degraded' ? /chat rung/ : /degraded|chat rung/);
+        expect(w.stands, after).toBe(`${m.itemStandsWords('kill-failed')} ${o.killed!.after[after]}`);
+        expect(w.how, after).toEqual(o.killed!.how);
+        // A role with no `killed` words keeps the item it had: the session's words and its how lines.
+        expect(m.itemWordsOf({ ...kill, after }, c), after).toEqual({ stands: m.itemStandsWords('kill-failed'), how: c.how });
+      }
+      // Review 5813: each says only what the server measured when it is raised: the step (R3-6), another try and no outcome (R3-2).
+      expect(o.killed!.after.active).toMatch(/stepped the Overlord back to active/);
+      expect(o.killed!.after.active).not.toMatch(/back at work/);
+      expect(o.killed!.after.retry).toMatch(/goes on to another try/);
+      expect(o.killed!.after.retry).not.toMatch(/is tried again/);
+      // Review 5833 F6: no promise of a later item, which an item already open, or no programme, can stand in for.
+      expect(o.killed!.after.retry).not.toMatch(/separate item/);
+      expect(o.killed!.after.degraded).toMatch(/had already degraded when ccd answered/);
+      // A degrade's exit-6 item, and every other item, is a degrade's: the role's sentence follows the session's.
+      expect(m.itemWordsOf(kill, o)).toEqual({ stands: `${m.itemStandsWords('kill-failed')} ${o.degraded}`, how: o.how });
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w' }, o)).toEqual({ stands: o.degraded, how: o.how });
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', refused: true }, o).how).toEqual(o.refusedHow);
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', standing: true }, o)).toEqual({ stands: o.degraded, how: o.standingHow });
+      expect(o.standingHow!.join(' ')).toMatch(/reason was not recorded/);
+      expect(o.standingHow!.join(' ')).toMatch(/starts at once unless a hold-off is current/);
+      expect(o.standingHow!.join(' ')).not.toMatch(/Read the reason above/);
+      // The coordinator reads its own lines for all three.
+      for (const x of [{ refused: true }, { standing: true }, {}] as const) {
+        expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', ...x }, c), JSON.stringify(x)).toEqual({ stands: m.itemStandsWords(undefined), how: c.how });
       }
     },
     'a degraded generation re-plans its item on every pass while none stands on its programme; no other state does (review 2149 F3)': () => {
       for (const s of GENERATION_STATES) {
-        expect(m.standingActs(s, 'none'), s).toEqual(s === 'degraded' ? [{ kind: 'raise-item', why: expect.any(String) }] : []);
+        expect(m.standingActs(s, 'none'), s).toEqual(s === 'degraded' ? [{ kind: 'raise-item', why: expect.any(String), standing: true }] : []);
       }
       expect(m.standingActs('degraded', 'stands')).toEqual([]);
       expect(m.standingActs('degraded', 'no-programme')).toEqual([]);
       expect(m.renewalItemPrefix('a', 2)).toBe('Renewal of a (generation 2) degraded');
-      expect(m.renewalItemPrefix('a', 2, 'kill-failed')).toBe('Renewal of a (generation 2) stopped its unit');
+      expect(m.renewalItemPrefix('a', 2, 'unit')).toBe('Renewal of a (generation 2) stopped its unit');
+    },
+    'wave 363 (review 5813 R3-1, R3-2): an item\'s title by its kind: a degrade under the degraded head, after exit 6 with its tail; exit 6\'s own item under its own; neither prefix starts the other': () => {
+      const deg = m.renewalItemPrefix('a', 2);
+      const unit = m.renewalItemPrefix('a', 2, 'unit');
+      expect(m.renewalItemKindOf({})).toBe('degrade');
+      for (const after of ['active', 'retry', 'unread'] as const) expect(m.renewalItemKindOf({ after }), after).toBe('unit');
+      expect(m.renewalItemHead('a', 2, {})).toBe(deg);
+      expect(m.renewalItemHead('a', 2, { about: 'unproven' })).toBe(deg);
+      expect(m.renewalItemHead('a', 2, { about: 'kill-failed' })).toBe(`${deg}${m.UNIT_STOPPED_TAIL}`);
+      for (const after of ['active', 'retry', 'unread'] as const) expect(m.renewalItemHead('a', 2, { about: 'kill-failed', after }), after).toBe(unit);
+      expect(unit.startsWith(deg) || deg.startsWith(unit)).toBe(false);
+      expect(`${deg}${m.UNIT_STOPPED_TAIL}`.startsWith(unit)).toBe(false);
+      // Both kinds read back their generation, the coordinator's binding move (D-9495) included.
+      expect(m.renewalItemGenerationOf('a', `${m.renewalItemHead('a', 2, { about: 'kill-failed' })}: w`)).toBe(2);
+      expect(m.renewalItemGenerationOf('a', `${unit}: w`)).toBe(2);
     },
     'an item raised in this stay stands in every state; one of an earlier stay while it waits, or once closed in this stay (wave 352)': () => {
       const p = m.renewalItemPrefix('a', 2);
@@ -300,7 +387,9 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       // No item, or only items of another generation, another session or the exit-6 item: none stands (review 2149 F3).
       expect(m.renewalItemStanding([], p, STAY)).toBe(false);
       expect(m.renewalItemStanding([item('done', STAY, STAY + 1, `${m.renewalItemPrefix('a', 3)}: why`)], p, STAY)).toBe(false);
-      expect(m.renewalItemStanding([item('open', STAY, STAY, `${m.renewalItemPrefix('a', 2, 'kill-failed')}: why`)], p, STAY)).toBe(false);
+      expect(m.renewalItemStanding([item('open', STAY, STAY, `${m.renewalItemPrefix('a', 2, 'unit')}: why`)], p, STAY)).toBe(false);
+      // Wave 363 (review 5813 R3-1): a degrade that followed exit 6 is a degrade's item, so it stands for the degrade prefix.
+      expect(m.renewalItemStanding([item('open', STAY, STAY, `${m.renewalItemHead('a', 2, { about: 'kill-failed' })}: why`)], p, STAY)).toBe(true);
       expect(m.renewalItemStanding([item('open', STAY, STAY, 'Something else')], p, STAY)).toBe(false);
     },
     'the item\'s words are true for each answer (review 2149 F5): asleep on 4, nothing proven on 5, the old conversation on 7': () => {
@@ -474,16 +563,36 @@ const ACT_COORD = 'lane-a-project-a';
  *  programme whose work run the coordinator claims, and gives each run of the act a fresh memo, as a restarted server has. */
 export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
   const STAY = 5_000;
+  const KILL_DEGRADE: RenewalAct = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed' };
   const target = { genId: 1, identity: ACT_COORD, sessionId: ACT_COORD, role: 'coordinator' as const, n: 1, startId: 1, cls: 'hard' as const, episode: STAY };
   const setUp = () => {
     const s = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-raise-act-'), '.ccrc', 'coord.db')));
     s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
     s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(ACT_COORD);
     // No live generation row: the act takes the target's episode as the stay.
-    const run = (now: number) => m.runRenewalActs({ coord: s, host: {} as SessionHost, mail: () => true, now: () => now, log: () => {}, memo: new Set() },
-      [{ target, act: { kind: 'raise-item', why: 'its renewal did not complete' } }]);
+    const mails: string[] = [];
+    // `memo`: the acts' memo, kept across calls as the watcher keeps it (wave 396); a fresh one per call unless one is passed.
+    // `over`: the target's fields a case changes (wave 399: a session that claims no programme).
+    const logs: string[] = [];
+    const actOf = (act: RenewalAct, now: number, episode = STAY, memo = new Set<string>(), over: Partial<typeof target> = {}) => m.runRenewalActs({
+      coord: s, host: {} as SessionHost,
+      mail: (to: string, subject: string) => { mails.push(`${to} ${subject}`); return true; }, now: () => now,
+      log: (line: string) => { logs.push(line); }, memo }, [{ target: { ...target, episode, ...over }, act }]);
+    // The per-stay rule's own path (D-9771: a plain degrade takes the streak's): a degrade after exit 6.
+    const run = (now: number) => actOf(KILL_DEGRADE, now);
+    const plain = (now: number, episode: number) => actOf({ kind: 'raise-item', why: 'its renewal did not complete' }, now, episode);
     const items = () => s.db.prepare('SELECT state FROM operator_items ORDER BY id').all();
-    return { s, run, items };
+    // An item of an earlier stay, still open, raised as the act raises them (review 5833 F1).
+    const earlier = (title: string) => s.raiseItem({ program: 'prog-a', runId: null, raisedBy: ACT_COORD, kind: 'do', title, why: 'w', how: ['h'],
+      options: null, neededBy: 'soon', soonLabel: 'renewal', secretSlot: null, operatorClass: 'O5' }, STAY - 100, 'ccrc');
+    const titles = () => (s.db.prepare('SELECT title FROM operator_items ORDER BY id').all() as { title: string }[]).map((x) => x.title);
+    const programmes = () => (s.db.prepare('SELECT program FROM operator_items ORDER BY id').all() as { program: string }[]).map((x) => x.program);
+    // The coordinator's claim moves to another programme (a newer work run it claims), so the item programme is prog-b now.
+    const claimMoves = () => {
+      s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-b', 'Q', 2, 'active')");
+      s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-b', 1, 2, 'project-a', 'working', ?, 2, 'work')").run(ACT_COORD);
+    };
+    return { s, run, actOf, plain, items, earlier, titles, programmes, claimMoves, mails, logs };
   };
   return {
     'with no item for the stay, the act raises one (control)': async () => {
@@ -498,6 +607,90 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
       expect(f.s.moveItem(id, 'dismiss', 'operator', {}, STAY + 2, { programmeHasOpenRun: false }).ok).toBe(true);
       expect((await f.run(STAY + 3)).raised).toBe(0);
       expect(f.items()).toEqual([{ state: 'dismissed' }]);
+    },
+    'a degrade after exit 6 is raised while an earlier stay\'s plain degrade item is still open, so exit 6 is reported (review 5833 F1)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded: its renewal did not complete`);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1)).raised).toBe(1);
+      expect(f.titles()[1]).toBe(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`);
+    },
+    'an earlier stay\'s item that already says the unit stopped, still open, stands for a degrade after exit 6 (control)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1)).raised).toBe(0);
+      expect(f.items()).toEqual([{ state: 'open' }]);
+    },
+    'D-9771: a plain degrade is told to the session once a generation, and reaches the operator only on its third stay in a row': async () => {
+      const f = setUp();
+      const notice = `${ACT_COORD} renewal degraded (generation 1)`;
+      expect((await f.plain(STAY + 1, STAY)).raised).toBe(0);
+      expect(f.mails).toEqual([notice]);
+      // The same stay again (a standing re-plan, a restart): noted once, told once.
+      expect((await f.plain(STAY + 2, STAY)).raised).toBe(0);
+      // A second stay of the same generation: noted, not told again, and still short of the run.
+      expect((await f.plain(STAY + 3, STAY + 100)).raised).toBe(0);
+      expect(f.items()).toEqual([]);
+      expect(f.mails).toEqual([notice]);
+      // The third stay in a row raises the one item.
+      expect((await f.plain(STAY + 4, STAY + 200)).raised).toBe(1);
+      expect(f.items()).toEqual([{ state: 'open' }]);
+      expect(f.mails).toEqual([notice]);
+    },
+    'D-9771: a run raises one item: a fourth stay, and a fifth after the item was dismissed, raise none': async () => {
+      const f = setUp();
+      for (let k = 0; k < 3; k++) await f.plain(STAY + 1 + k, STAY + 100 * k);
+      expect(f.items()).toEqual([{ state: 'open' }]);
+      expect((await f.plain(STAY + 10, STAY + 300)).raised).toBe(0);
+      const id = (f.s.db.prepare('SELECT id FROM operator_items').get() as { id: number }).id;
+      expect(f.s.moveItem(id, 'dismiss', 'operator', {}, STAY + 11, { programmeHasOpenRun: false }).ok).toBe(true);
+      expect((await f.plain(STAY + 12, STAY + 400)).raised).toBe(0);
+      expect(f.items()).toEqual([{ state: 'dismissed' }]);
+    },
+    'wave 396: the memo is keyed by the programme: a claim moved within the stay is raised on its new programme, as after a restart': async () => {
+      const f = setUp();
+      const memo = new Set<string>();
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1, STAY, memo)).raised).toBe(1);
+      // The same programme again: the store check skips it, and the memo with it.
+      expect((await f.actOf(KILL_DEGRADE, STAY + 2, STAY, memo)).raised).toBe(0);
+      f.claimMoves();
+      expect((await f.actOf(KILL_DEGRADE, STAY + 3, STAY, memo)).raised).toBe(1);
+      expect(f.programmes()).toEqual(['prog-a', 'prog-b']);
+      // A fresh memo (a restart) agrees: nothing more on either programme.
+      expect((await f.actOf(KILL_DEGRADE, STAY + 4, STAY, new Set())).raised).toBe(0);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 5, STAY, memo)).raised).toBe(0);
+    },
+    'wave 396: the memo is keyed by the head: exit 6\'s own item and a degrade after exit 6 in one stay are each raised once': async () => {
+      const f = setUp();
+      const memo = new Set<string>();
+      expect((await f.actOf({ kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed', after: 'degraded' }, STAY + 1, STAY, memo)).raised).toBe(1);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 2, STAY, memo)).raised).toBe(1);
+      expect(f.titles()).toEqual([`Renewal of ${ACT_COORD} (generation 1) stopped its unit: ccd could not end its conversation`,
+        `Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`]);
+    },
+    'wave 399, arm 3: with no programme to raise on, the log line is printed once per generation and head, so exit 6\'s own line still prints after a degrade\'s': async () => {
+      const f = setUp();
+      const memo = new Set<string>();
+      // A coordinator that claims no run: no programme can be read, so each act only logs.
+      const none = { sessionId: 'session-b', identity: 'session-b' };
+      const lines = () => f.logs.filter((l) => l.includes('claims no programme that could be read'));
+      const exit6Own: RenewalAct = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed', after: 'degraded' };
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1, STAY, memo, none)).raised).toBe(0);
+      expect(lines()).toHaveLength(1);
+      expect((await f.actOf(exit6Own, STAY + 2, STAY, memo, none)).raised).toBe(0);
+      expect(lines()).toHaveLength(2);
+      // Each head's line once a generation: asking either again prints nothing more, and nothing is raised.
+      await f.actOf(KILL_DEGRADE, STAY + 3, STAY, memo, none);
+      await f.actOf(exit6Own, STAY + 4, STAY, memo, none);
+      expect(lines()).toHaveLength(2);
+      expect(f.items()).toEqual([]);
+    },
+    'wave 396: the standing raise of a stay that followed exit 6 raises the degrade after exit 6\'s item beside an earlier stay\'s plain one (control: the act was ready)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded: its renewal did not complete`);
+      expect((await f.actOf({ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }, STAY + 1)).raised).toBe(1);
+      expect(f.titles()[1]).toBe(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: its renewal did not complete`);
+      const [, raised] = f.s.db.prepare('SELECT why FROM operator_items ORDER BY id').all() as { why: string }[];
+      expect(raised!.why).toContain('could not end the conversation (exit 6)');
     },
   };
 }
@@ -514,8 +707,9 @@ export function settleActCases(m: ActsModule): Record<string, SuiteCase> {
     const raise = (title: string) => s.raiseItem({ program: 'prog-a', runId: null, raisedBy: ACT_COORD, kind: 'do', title, why: 'w', how: ['h'],
       options: null, neededBy: 'soon', soonLabel: 'renewal', secretSlot: null, operatorClass: 'O5' }, 5_000, 'ccrc');
     const logs: string[] = [];
-    const run = (role: 'coordinator' | 'overlord' = 'coordinator') => m.runRenewalActs({ coord: s, host: {} as SessionHost, mail: () => true,
-      now: () => 9_000, log: (line: string) => { logs.push(line); }, memo: new Set() }, [{ target: { ...target, role }, act: { kind: 'settle-item', why: WHY } }]);
+    const run = (role: 'coordinator' | 'overlord' = 'coordinator', quiet = false) => m.runRenewalActs({ coord: s, host: {} as SessionHost, mail: () => true,
+      now: () => 9_000, log: (line: string) => { logs.push(line); }, memo: new Set() },
+    [{ target: { ...target, role }, act: { kind: 'settle-item', why: WHY, ...(quiet ? { quiet: true as const } : {}) } }]);
     const rows = () => s.db.prepare('SELECT state FROM operator_items ORDER BY id').all();
     return { s, raise, run, rows, logs };
   };
@@ -537,12 +731,19 @@ export function settleActCases(m: ActsModule): Record<string, SuiteCase> {
       expect((await f.run()).settled).toBe(0);
       expect(f.rows()).toEqual([{ state: 'checking' }]);
     },
-    'exit 6\'s item and another generation\'s item are left open': async () => {
+    'exit 6\'s item and a degrade after exit 6 (wave 363) are left open; another generation\'s plain degrade item is settled (D-9771)': async () => {
       const f = setUp();
       f.raise(UNIT);
-      f.raise(`Renewal of ${ACT_COORD} (generation ${N + 1}) degraded: x`);
-      expect((await f.run()).settled).toBe(0);
-      expect(f.rows()).toEqual([{ state: 'open' }, { state: 'open' }]);
+      f.raise(`Renewal of ${ACT_COORD} (generation ${N}) degraded with its unit stopped: x`);
+      f.raise(`Renewal of ${ACT_COORD} (generation ${N - 1}) degraded: x`);
+      f.raise(`Renewal of lane-b-project-a (generation ${N}) degraded: x`);
+      expect((await f.run()).settled).toBe(1);
+      expect(f.rows()).toEqual([{ state: 'open' }, { state: 'open' }, { state: 'done' }, { state: 'open' }]);
+    },
+    'D-9771: a quiet settle (a passed probe round) that finds nothing logs nothing': async () => {
+      const f = setUp();
+      expect((await f.run('coordinator', true)).settled).toBe(0);
+      expect(f.logs.filter((l) => l.includes('holds no open item titled'))).toEqual([]);
     },
     'a role with no programme settles nothing': async () => {
       const f = setUp();
@@ -557,7 +758,314 @@ export function settleActCases(m: ActsModule): Record<string, SuiteCase> {
       const said = f.logs.filter((l) => l.includes('holds no open item titled'));
       expect(said, f.logs.join('\n')).toHaveLength(1);
       expect(said[0]).toContain('programme prog-a');
-      expect(said[0]).toContain(`"Renewal of ${ACT_COORD} (generation ${N}) degraded`);
+      expect(said[0]).toContain(`"Renewal of ${ACT_COORD} (generation …`);
+    },
+  };
+}
+
+// ------------------------------------------------------------------------------------------- D-9771: a degrade's report
+
+/** D-9771: the streak, the item's owing and standing, the standing re-plan's word, the settle's reach and the notice. */
+export function degradeStreakCases(m: FeedModule): Record<string, SuiteCase> {
+  const S = 'a';
+  const item = (title: string, state: ItemState, raisedAt: number, closedAt: number | null = null) => ({ title, state, raisedAt, closedAt });
+  const deg = (n: number): string => `${m.renewalItemPrefix(S, n)}: x`;
+  return {
+    'the streak counts the uncleared stays and the current one once, from the first noted': () => {
+      const rows = [{ genId: 1, stayAt: 10, at: 100 }, { genId: 2, stayAt: 20, at: 200 }];
+      expect(m.degradeStreakOf(rows, { genId: 2, stayAt: 20, at: 999 })).toEqual({ stays: 2, since: 100 });
+      expect(m.degradeStreakOf(rows, { genId: 2, stayAt: 30, at: 300 })).toEqual({ stays: 3, since: 100 });
+      expect(m.degradeStreakOf([], { genId: 3, stayAt: 5, at: 50 })).toEqual({ stays: 1, since: 50 });
+      expect(m.degradeStayNoted(rows, 2, 20)).toBe(true);
+      expect(m.degradeStayNoted(rows, 2, 21)).toBe(false);
+      expect(m.degradeStayNoted(rows, 3, 20)).toBe(false);
+    },
+    'the item is owed at the role\'s raiseAfter and not before: three for a coordinator, one for the Overlord': () => {
+      expect(m.DEGRADE_ITEM_AFTER).toBe(3);
+      expect(m.RENEWAL_ITEM_HOME.coordinator!.raiseAfter).toBe(m.DEGRADE_ITEM_AFTER);
+      expect(m.RENEWAL_ITEM_HOME.overlord!.raiseAfter).toBe(1);
+      expect(m.degradeItemOwed(3, { stays: 2, since: 0 })).toBe(false);
+      expect(m.degradeItemOwed(3, { stays: 3, since: 0 })).toBe(true);
+      expect(m.degradeItemOwed(1, { stays: 1, since: 0 })).toBe(true);
+    },
+    'only a degrade that did not follow exit 6 takes the streak': () => {
+      expect(m.degradeTakesStreak({})).toBe(true);
+      expect(m.degradeTakesStreak({ about: 'unproven' })).toBe(true);
+      expect(m.degradeTakesStreak({ about: 'kill-failed' })).toBe(false);
+      expect(m.degradeTakesStreak({ about: 'kill-failed', after: 'active' })).toBe(false);
+      expect(m.degradeTakesStreak({ after: 'retry' })).toBe(false);
+    },
+    'an item stands for the run: a degrade item open or checking, of any generation, or raised or closed since the run began': () => {
+      const since = 1_000;
+      expect(m.degradeItemStands([item(deg(1), 'open', 10)], S, since)).toBe(true);
+      expect(m.degradeItemStands([item(deg(1), 'checking', 10)], S, since)).toBe(true);
+      expect(m.degradeItemStands([item(deg(1), 'done', 10, 20)], S, since)).toBe(false);
+      expect(m.degradeItemStands([item(deg(2), 'dismissed', 10, since)], S, since)).toBe(true);
+      expect(m.degradeItemStands([item(deg(2), 'done', since, since + 1)], S, since)).toBe(true);
+      expect(m.degradeItemStands([item(deg(2), 'done', since - 1, since - 1)], S, since)).toBe(false);
+      // A degrade after exit 6 reports the degrade too; exit 6's own item, and another session's, never stand.
+      expect(m.degradeItemStands([item(`${m.renewalItemPrefix(S, 1)}${m.UNIT_STOPPED_TAIL}: x`, 'open', 10)], S, since)).toBe(true);
+      expect(m.degradeItemStands([item(`${m.renewalItemPrefix(S, 1, 'unit')}: x`, 'open', 10)], S, since)).toBe(false);
+      expect(m.degradeItemStands([item(`${m.renewalItemPrefix('ab', 1)}: x`, 'open', 10)], S, since)).toBe(false);
+    },
+    'the standing re-plan: a stay not noted is owed its act; then the item only when owed, on a programme, with none standing': () => {
+      const f = (noted: boolean, owed: boolean, program: boolean, stands: boolean) => m.degradedItemStanding({ noted, owed, program, stands });
+      expect(f(false, false, false, false)).toBe('none');
+      expect(f(false, true, true, true)).toBe('none');
+      expect(f(true, false, true, false)).toBe('not-owed');
+      expect(f(true, true, false, false)).toBe('no-programme');
+      expect(f(true, true, true, true)).toBe('stands');
+      expect(f(true, true, true, false)).toBe('none');
+      expect(m.standingActs('degraded', 'not-owed')).toEqual([]);
+    },
+    'a proof settles the session\'s open degrade items of every generation; never exit 6\'s, a degrade after it, a checking one or another session\'s': () => {
+      const items = [item(deg(1), 'open', 1), item(deg(2), 'open', 2), item(deg(2), 'checking', 3),
+        item(`${m.renewalItemPrefix(S, 2, 'unit')}: x`, 'open', 4), item(`${m.renewalItemPrefix(S, 2)}${m.UNIT_STOPPED_TAIL}: x`, 'open', 5),
+        item(`${m.renewalItemPrefix('b', 2)}: x`, 'open', 6)];
+      expect(m.degradedItemsToSettle(items, S).map((i) => i.raisedAt).sort()).toEqual([1, 2]);
+      expect(m.renewalSessionPrefix(S)).toBe('Renewal of a (generation ');
+    },
+    'the notice: its subject names the generation, and its body the reason and the role\'s ask': () => {
+      expect(m.degradeNoticeSubject(4)).toBe('renewal degraded (generation 4)');
+      expect(m.degradeNoticeBody('coordinator', 4, 'why')).toBe(`Your renewal degraded in generation 4: why. ${m.DEGRADED_NOTICE_ASK}`);
+      expect(m.degradeNoticeBody('overlord', 4, 'why')).toBe(`Your renewal degraded in generation 4: why. ${m.OVERLORD_DEGRADED_NOTICE_ASK}`);
+    },
+    'a passed probe round plans the quiet settle, beside the carry-on line': () => {
+      expect(m.actsOfStep(['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work'], 'probing', { kind: 'probes', passed: true }))
+        .toEqual([{ kind: 'resume-work' }, { kind: 'settle-item', why: m.RENEWED_PROOF_WORDS, quiet: true }]);
+    },
+    ...tailCases(m),
+  };
+}
+
+// ------------------------------------------------------------------------- wave 396: the standing check knows the tail
+
+/** Wave 396: the standing re-plan's deciders take the stay's tail (`degradeStayTailed`), so a degrade after exit 6 whose raise
+ *  was lost is reported with exit 6's words (arm 1), and an earlier stay's plain item no longer hides it (arm 2). These cases
+ *  run the deciders' composition, not the lane: `plan` composes the tail, the owing, the standing, the word and the act, which
+ *  the lane's standing check (`generationsLane.ts#itemStandingOf`) passes since wave 399; the lane's own cases, end to end, are
+ *  in `continuity-renewal-acts.test.ts` (`wave 396, arm 1` and `arm 2`, both roles). With `tail: 'absent'` it composes them as
+ *  `main` does. */
+function tailCases(m: FeedModule): Record<string, SuiteCase> {
+  const S = 'a';
+  const GEN = 7; const N = 1; const EPISODE = 1_000; const STAY = 2_000;
+  const item = (title: string, state: ItemState, raisedAt: number, closedAt: number | null = null) => ({ title, state, raisedAt, closedAt });
+  const plainTitle = `${m.renewalItemPrefix(S, N)}: its renewal did not complete`;
+  const tailedTitle = `${m.renewalItemPrefix(S, N)}${m.UNIT_STOPPED_TAIL}: ccd could not end its conversation`;
+  const unitTitle = `${m.renewalItemPrefix(S, N, 'unit')}: ccd could not end its conversation`;
+  const kill = [{ answer: 'kill-failed' }];
+  const read = (calls: readonly { answer: string | null }[] = kill, stays: readonly { genId: number; stayAt: number; at: number }[] = []) =>
+    ({ episode: { ok: true as const, episode: EPISODE }, calls: { ok: true as const, calls }, stays, genId: GEN, stayAt: STAY });
+  const NOTED = [{ genId: GEN, stayAt: STAY, at: STAY + 1 }];
+  type Plan = { noted: boolean; raiseAfter: number; items: ReturnType<typeof item>[]; stays?: readonly { genId: number; stayAt: number; at: number }[];
+    calls?: readonly { answer: string | null }[]; tail?: 'absent' };
+  const plan = (p: Plan): readonly RenewalAct[] => {
+    const stays = p.stays ?? (p.noted ? NOTED : []);
+    // The lane passes `tailed` for the word `tailed` alone, and waits the pass on `unread` (wave 399), which no plan here reads.
+    const tailed = p.tail === 'absent' ? undefined : m.degradeStayTailed(read(p.calls, stays)) === 'tailed';
+    const streak = m.degradeStreakOf(stays, { genId: GEN, stayAt: STAY, at: STAY + 1 });
+    const owed = m.degradeItemOwed(p.raiseAfter, streak, tailed);
+    const stands = m.degradedStayItemStands(p.items, S, { n: N, stayAt: STAY, since: streak.since, ...(tailed === undefined ? {} : { tailed }) });
+    return m.standingActs('degraded', m.degradedItemStanding({ noted: p.noted, owed, program: true, stands, ...(tailed === undefined ? {} : { tailed }) }));
+  };
+  const TAILED = [{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }];
+  const PLAIN = [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }];
+  return {
+    'wave 396, arm 1, the deciders\' composition (the lane\'s cases are its own): a degrade after exit 6 whose raise was lost, with no item: the deciders plan the tailed standing raise, owed at once, for either role': () => {
+      for (const raiseAfter of [1, m.DEGRADE_ITEM_AFTER]) {
+        // Lost by a crash before the note, or by a throwing raise after it.
+        for (const noted of [false, true]) {
+          expect(plan({ noted, raiseAfter, items: [] }), `raiseAfter ${raiseAfter}, noted ${noted}`).toEqual(TAILED);
+        }
+      }
+      // What `main` composes: a plain raise without exit 6's words, or nothing for a coordinator short of its streak.
+      expect(plan({ noted: false, raiseAfter: 1, items: [], tail: 'absent' })).toEqual(PLAIN);
+      expect(plan({ noted: true, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [], tail: 'absent' })).toEqual([]);
+    },
+    'wave 396, arm 2, the deciders\' composition (the lane\'s cases are its own): a degrade after exit 6 whose raise was lost while an earlier stay\'s plain degrade item stands: the deciders plan the tailed raise': () => {
+      for (const state of ['open', 'checking'] as const) {
+        const items = [item(plainTitle, state, STAY - 500)];
+        for (const noted of [false, true]) expect(plan({ noted, raiseAfter: 1, items }), `${state}, noted ${noted}`).toEqual(TAILED);
+        // `main` finds the plain item and plans nothing.
+        expect(plan({ noted: true, raiseAfter: 1, items, tail: 'absent' }), state).toEqual([]);
+      }
+      // Another generation's degrade item of the session, open, does not hide it either.
+      expect(plan({ noted: true, raiseAfter: 1, items: [item(`${m.renewalItemPrefix(S, N + 1)}: x`, 'open', STAY - 500)] })).toEqual(TAILED);
+    },
+    'wave 396: what stands for a tailed stay: its own tailed item, an earlier stay\'s still waiting, or any item of the generation raised in the stay': () => {
+      const stands = (items: ReturnType<typeof item>[]): boolean => m.tailedItemStands(items, S, N, STAY);
+      expect(stands([])).toBe(false);
+      expect(stands([item(tailedTitle, 'open', STAY + 5)])).toBe(true);
+      expect(stands([item(tailedTitle, 'dismissed', STAY + 5, STAY + 6)])).toBe(true);
+      expect(stands([item(tailedTitle, 'open', STAY - 500)])).toBe(true);
+      expect(stands([item(tailedTitle, 'done', STAY - 500, STAY - 10)])).toBe(false);
+      // The step's own plain item, and exit 6's own item raised after the degrade (review 5833 F5), raised in the stay.
+      expect(stands([item(plainTitle, 'open', STAY)])).toBe(true);
+      expect(stands([item(unitTitle, 'open', STAY + 1)])).toBe(true);
+      // An earlier stay's plain item (review 5833 F1) and exit 6's own item of an earlier stay (review 5813 R3-2) never do,
+      // nor another generation's or another session's item raised in the stay.
+      expect(stands([item(plainTitle, 'open', STAY - 1)])).toBe(false);
+      expect(stands([item(unitTitle, 'open', STAY - 1)])).toBe(false);
+      expect(stands([item(`${m.renewalItemPrefix(S, N + 1)}: x`, 'open', STAY + 1)])).toBe(false);
+      expect(stands([item(`${m.renewalItemPrefix('ab', N)}: x`, 'open', STAY + 1)])).toBe(false);
+      // The lane's question by the tail: a tailed stay asks this rule, any other the streak's.
+      const open = [item(plainTitle, 'open', STAY - 500)];
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0, tailed: true })).toBe(false);
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0, tailed: false })).toBe(true);
+      expect(m.degradedStayItemStands(open, S, { n: N, stayAt: STAY, since: 0 })).toBe(true);
+    },
+    'wave 396: a tailed stay an item already stands for plans nothing, and one not yet noted is re-planned plain, for its notice': () => {
+      expect(plan({ noted: true, raiseAfter: 1, items: [item(tailedTitle, 'open', STAY + 5)] })).toEqual([]);
+      expect(plan({ noted: true, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [item(unitTitle, 'open', STAY + 1)] })).toEqual([]);
+      // Not noted (its notice owed), with exit 6's own item raised in the stay: the plain re-plan, as `main` plans it, so a
+      // coordinator short of its streak gets its notice and no second item.
+      expect(plan({ noted: false, raiseAfter: m.DEGRADE_ITEM_AFTER, items: [item(unitTitle, 'open', STAY + 1)] })).toEqual(PLAIN);
+      expect(m.degradedItemStanding({ noted: false, owed: true, program: true, stands: true, tailed: true })).toBe('none');
+      expect(m.degradedItemStanding({ noted: false, owed: true, program: false, stands: false, tailed: true })).toBe('none-tailed');
+      expect(m.degradedItemStanding({ noted: true, owed: true, program: false, stands: false, tailed: true })).toBe('no-programme');
+      expect(m.degradedItemStanding({ noted: true, owed: false, program: true, stands: false, tailed: true })).toBe('not-owed');
+      for (const s of GENERATION_STATES) expect(m.standingActs(s, 'none-tailed'), s).toEqual(s === 'degraded' ? TAILED : []);
+    },
+    'wave 396: the tail is the newest answered try of the newest renewal before the stay, with no noted stay of the generation between': () => {
+      // Every read here succeeds, so the answer is `tailed` or `untailed`; the failed reads are asked by word below.
+      const t = (calls: readonly { answer: string | null }[], stays: readonly { genId: number; stayAt: number; at: number }[] = []): boolean => {
+        const tail = m.degradeStayTailed(read(calls, stays));
+        expect(tail).not.toBe('unread');
+        return tail === 'tailed';
+      };
+      expect(t(kill)).toBe(true);
+      // A claim never answered after exit 6 keeps it (wave 363 F4); a later different answer ends it; an earlier one does not.
+      expect(t([{ answer: 'kill-failed' }, { answer: null }])).toBe(true);
+      expect(t([{ answer: 'kill-failed' }, { answer: 'unreachable' }])).toBe(false);
+      expect(t([{ answer: 'unreachable' }, { answer: 'kill-failed' }])).toBe(true);
+      expect(t([{ answer: 'wake-failed' }])).toBe(false);
+      expect(t([{ answer: null }])).toBe(false);
+      expect(t([])).toBe(false);
+      // A stay of the generation noted between the episode and this stay: a later walk degraded again, after no answer of its own.
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE + 10, at: EPISODE + 11 }])).toBe(false);
+      // A stay at or before the episode, this stay itself, and another generation's stay leave it.
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE - 10, at: EPISODE - 9 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN, stayAt: EPISODE, at: EPISODE + 1 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN, stayAt: STAY, at: STAY + 1 }])).toBe(true);
+      expect(t(kill, [{ genId: GEN + 1, stayAt: EPISODE + 10, at: EPISODE + 11 }])).toBe(true);
+      // A renewal that began in the millisecond the stay was written is the stay's own (the lane reads at or before it).
+      const base = read();
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: STAY } })).toBe('tailed');
+      // No renewal before the stay is no tail.
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: null }, calls: null })).toBe('untailed');
+      expect(m.degradeStayTailed({ ...base, calls: null })).toBe('untailed');
+      // Wave 399 (review 6318 F2): a read that failed is its own word, never no tail, whatever the other read says.
+      expect(m.degradeStayTailed({ ...base, episode: { ok: false } })).toBe('unread');
+      expect(m.degradeStayTailed({ ...base, episode: { ok: false }, calls: null })).toBe('unread');
+      expect(m.degradeStayTailed({ ...base, calls: { ok: false } })).toBe('unread');
+      expect(m.degradeStayTailed({ ...base, episode: { ok: true, episode: null }, calls: { ok: false } })).toBe('unread');
+      expect(m.newestAnswerAbout([{ answer: 'kill-failed' }, { answer: 'unproven' }, { answer: null }])).toBe('unproven');
+    },
+    'wave 396: with the tail absent or false the deciders answer as before this wave': () => {
+      for (const tailed of [undefined, false]) {
+        const t = tailed === undefined ? {} : { tailed };
+        expect(m.degradeItemOwed(3, { stays: 2, since: 0 }, tailed)).toBe(false);
+        expect(m.degradeItemOwed(3, { stays: 3, since: 0 }, tailed)).toBe(true);
+        for (const noted of [false, true]) for (const owed of [false, true]) for (const program of [false, true]) for (const stands of [false, true]) {
+          expect(m.degradedItemStanding({ noted, owed, program, stands, ...t }), `${noted} ${owed} ${program} ${stands}`)
+            .toBe(!noted ? 'none' : !owed ? 'not-owed' : !program ? 'no-programme' : stands ? 'stands' : 'none');
+        }
+      }
+      expect(m.degradeItemOwed(3, { stays: 1, since: 0 }, true)).toBe(true);
+    },
+  };
+}
+
+// ------------------------------------------------------------------------------------------------------------ wakeOwed
+
+/** `wakeOwed` (plan M2-3, spec §10.4): one case per condition, in the order the decider asks them. */
+export function wakeOwedCases(m: FeedModule): Record<string, SuiteCase> {
+  type Facts = Parameters<FeedModule['wakeOwed']>[0];
+  type Prog = Facts['programmes'][number];
+  const READY: Prog = { ready: { kind: 'read', steps: 1, unsequenced: 0 }, standing: 1, moved: false };
+  const base: Facts = { live: true, idle: { held: false }, nudgeHold: null, queued: false, programmes: [READY],
+    block: { resume: false, thread: false }, woken: false, phaseWoken: false };
+  const w = (over: Partial<Facts>): ReturnType<FeedModule['wakeOwed']> => m.wakeOwed({ ...base, ...over });
+  const WAKE = { kind: 'wake', phase: false };
+  const hold = (why: string, detail?: string) => (detail === undefined ? { kind: 'hold', why } : { kind: 'hold', why, detail });
+  const prog = (over: Partial<Prog>): Prog => ({ ...READY, ...over });
+  return {
+    'every condition met: a ready step standing, idle, no hold, nothing queued, no move: wake': () => { expect(w({})).toEqual(WAKE); },
+    'a generation that is not live holds not-live, before every other word': () => {
+      expect(w({ live: false, idle: undefined, queued: true })).toEqual(hold('not-live'));
+    },
+    'an unread drain is never idle': () => { expect(w({ idle: undefined })).toEqual(hold('not-idle', 'unread')); },
+    'a held drain holds not-idle with its reason': () => { expect(w({ idle: { held: true, reason: 'live-word' } })).toEqual(hold('not-idle', 'live-word')); },
+    'a standing idle-nudge hold (an open ask, its kill switch, operator-typed) holds nudge-hold with its word': () => {
+      expect(w({ nudgeHold: 'ask' })).toEqual(hold('nudge-hold', 'ask'));
+      expect(w({ nudgeHold: 'operator-typed' })).toEqual(hold('nudge-hold', 'operator-typed'));
+    },
+    'a queued delivery holds queued, and one that could not be measured holds as one, saying so': () => {
+      expect(w({ queued: true })).toEqual(hold('queued'));
+      expect(w({ queued: 'unmeasured' })).toEqual(hold('queued', 'unmeasured'));
+    },
+    'every bound programme held holds held; one that is not held keeps the wake': () => {
+      const held = prog({ ready: { kind: 'held' }, standing: 0 });
+      expect(w({ programmes: [held] })).toEqual(hold('held'));
+      expect(w({ programmes: [held, held], block: { resume: true, thread: true } })).toEqual(hold('held'));
+      expect(w({ programmes: [held, READY] })).toEqual(WAKE);
+    },
+    'a ready-step move since the start holds moved, and one that could not be measured holds as one, saying so': () => {
+      expect(w({ programmes: [prog({ moved: true })] })).toEqual(hold('moved'));
+      expect(w({ programmes: [prog({ moved: 'unmeasured' })] })).toEqual(hold('moved', 'unmeasured'));
+      expect(w({ programmes: [READY, prog({ moved: true })] })).toEqual(hold('moved'));
+    },
+    'the conditions are asked in order: queued before held before moved before the work': () => {
+      const held = prog({ ready: { kind: 'held' }, moved: true });
+      expect(w({ queued: true, programmes: [held] })).toEqual(hold('queued'));
+      expect(w({ programmes: [held] })).toEqual(hold('held'));
+      expect(w({ programmes: [prog({ moved: true }), prog({ ready: { kind: 'held' } })] })).toEqual(hold('moved'));
+      expect(w({ nudgeHold: 'ask', queued: true })).toEqual(hold('nudge-hold', 'ask'));
+      expect(w({ idle: undefined, nudgeHold: 'ask' })).toEqual(hold('not-idle', 'unread'));
+    },
+    'a ready step standing wakes; none standing and an empty block holds no-work': () => {
+      expect(w({ programmes: [prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the handover note\'s resume is work, though no ready step stands': () => {
+      expect(w({ programmes: [prog({ standing: 0 })], block: { resume: true, thread: false } })).toEqual(WAKE);
+    },
+    'a live thread note is work, though no ready step stands': () => {
+      expect(w({ programmes: [prog({ standing: 0 })], block: { resume: false, thread: true } })).toEqual(WAKE);
+    },
+    'a programme with no open run still wakes: the programmes are the bound ones, and a block alone is work': () => {
+      expect(w({ programmes: [], block: { resume: true, thread: false } })).toEqual(WAKE);
+      expect(w({ programmes: [] })).toEqual(hold('no-work'));
+    },
+    'a held programme\'s standing steps are no work': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'held' }, standing: 3 }), prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the notice of this trigger: work already woken holds woken': () => { expect(w({ woken: true })).toEqual(hold('woken')); },
+    'the phase wake: no ready step and an unsequenced candidate wakes with the phase key': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 2 }, standing: 0 });
+      expect(w({ programmes: [gap] })).toEqual({ kind: 'wake', phase: true });
+    },
+    'the phase wake once a generation: its own notice holds woken with the phase detail, and the trigger\'s notice does not hold it': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 1 }, standing: 0 });
+      expect(w({ programmes: [gap], phaseWoken: true })).toEqual(hold('woken', 'phase'));
+      expect(w({ programmes: [gap], woken: true })).toEqual({ kind: 'wake', phase: true });
+    },
+    'the phase wake fires on `unsequenced` above 0, never on no candidate': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 0, unsequenced: 0 }, standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the phase wake is for no ready step: ready steps standing take the ordinary wake, and ready steps with none standing hold no-work': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 2, unsequenced: 3 }, standing: 0 })] })).toEqual(hold('no-work'));
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 1, unsequenced: 3 }, standing: 0 })] })).toEqual(hold('no-work'));
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 2, unsequenced: 3 }, standing: 1 })] })).toEqual(WAKE);
+    },
+    'a ready list that could not be read is no gap': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'unmeasured' }, standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'a held programme is no gap either': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'held' }, standing: 0 }), prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'ordinary work wins over the gap: a woken trigger holds woken, never falls through to the phase wake': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 2 }, standing: 0 });
+      expect(w({ programmes: [gap, READY], woken: true })).toEqual(hold('woken'));
     },
   };
 }
@@ -597,7 +1105,7 @@ const FEED_SET: MutantSet<FeedModule> = {
     { id: 'F7 the deadline one tick late', old: 'if (f.deadlineAt !== null && f.now >= f.deadlineAt) events.push', new: 'if (f.deadlineAt !== null && f.now > f.deadlineAt) events.push' },
     { id: 'F8 drained outside draining', old: "if (f.state === 'draining' && f.drained)", new: 'if (f.drained)' },
     { id: 'F9 an earlier renewal\'s handover counts', old: 'return handoverAt !== null && handoverAt >= checkpointedSince ? handoverAt : null;', new: 'return handoverAt;' },
-    { id: 'F10 the seal takes any note', old: 'return earlierEpisode === null || handoverAt > earlierEpisode;', new: 'return true;' },
+    { id: 'F10 the seal takes any note', old: 'return window.earlier === null || handoverAt > window.earlier;', new: 'return true;' },
     { id: 'F12 a nudge at the deadline', old: ' && f.now < f.deadlineAt) {', new: ') {' },
     { id: 'F13 an unanswered try read as before the first half', old: "event: { kind: 'host-failed', afterEnd: true } });", new: "event: { kind: 'host-failed', afterEnd: false } });" },
     { id: 'F14 an unanswered try ignored', old: "  if (f.state === 'clearing' && f.unansweredClaimAt !== null", new: "  if (false && f.state === 'clearing' && f.unansweredClaimAt !== null" },
@@ -613,8 +1121,11 @@ const FEED_SET: MutantSet<FeedModule> = {
     { id: 'F23 no margin on the marker', old: 'hibernatedAt.value < episodeFrom - RENEWAL_LANE_PERIOD_MS', new: 'hibernatedAt.value < episodeFrom' },
     { id: 'F20 the re-measure in every state', old: "if (f.state === 'clearing' && f.deadlineAt !== null && f.now >= f.deadlineAt && processKept(", new: "if (f.deadlineAt !== null && f.now >= f.deadlineAt && processKept(" },
     // Wave 357 fix round 1 (F2): the seal's window opens at the newest earlier renewal episode.
-    { id: 'F11 the seal window takes a note of the earlier episode itself', old: 'return earlierEpisode === null || handoverAt > earlierEpisode;', new: 'return earlierEpisode === null || handoverAt >= earlierEpisode;' },
-    { id: 'F24 no earlier renewal seals no note', old: 'return earlierEpisode === null || handoverAt > earlierEpisode;', new: 'return earlierEpisode !== null && handoverAt > earlierEpisode;' },
+    { id: 'F11 the seal window takes a note of the earlier episode itself', old: 'return window.earlier === null || handoverAt > window.earlier;', new: 'return window.earlier === null || handoverAt >= window.earlier;' },
+    { id: 'F24 no earlier renewal seals no note', old: 'return window.earlier === null || handoverAt > window.earlier;', new: 'return window.earlier !== null && handoverAt > window.earlier;' },
+    // Wave 358: the stored entry opens the window when there is one.
+    { id: 'F25 a note at the stored entry itself refused', old: "if (window.kind === 'entry') return handoverAt >= window.at;", new: "if (window.kind === 'entry') return handoverAt > window.at;" },
+    { id: 'F26 the stored entry ignored: any note', old: "if (window.kind === 'entry') return handoverAt >= window.at;", new: "if (window.kind === 'entry') return true;" },
   ],
   suite: allFeed,
 };
@@ -626,9 +1137,10 @@ const ANSWER_SET: MutantSet<FeedModule> = {
       new: "case 'unreachable': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unproven': return { kind: 'host-failed', afterEnd: true };" },
     { id: 'A2 unproven read as before', old: "case 'wake-unrestored': case 'unproven': case 'unreachable':", new: "case 'unproven': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unreachable':" },
     { id: 'A4 wake-failed retried', old: "case 'wake-failed': return { kind: 'host-gave-up' };", new: "case 'wake-failed': return { kind: 'host-failed', afterEnd: true };" },
-    { id: 'A5 exit 6 raises no item', old: "return answer.kind === 'kill-failed' ? [", new: "return answer.kind === 'never' as string ? [" },
-    { id: 'A6 the degraded item not re-planned', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'never' as string && item === 'none' ? [" },
-    { id: 'A8 re-planned over an open item', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'degraded' && item !== 'no-programme' ? [" },
+    { id: 'A5 exit 6 raises no item', old: "  if (answer.kind !== 'kill-failed') return [];", new: "  if (answer.kind !== 'never' as string) return [];" },
+    // Wave 396 moved both onto standingActs' two lines (it gained the tailed raise); each keeps its meaning.
+    { id: 'A6 the degraded item not re-planned', old: "if (state !== 'degraded') return [];", new: "if (state !== 'never' as string) return [];" },
+    { id: 'A8 re-planned over an open item', old: "if (item === 'none') return [", new: "if (item !== 'no-programme') return [" },
     // Wave 352: an answered item stands for its stay. A9 is main's reading on the states (main also left out a held item,
     // which the lane's case (b2) pins, since this decider is never told whether an item is held).
     { id: 'A9 only an open item stands', old: '(i.raisedAt >= stay || OPEN_ITEM_STATES.includes(i.state) || (i.closedAt !== null && i.closedAt >= stay))', new: 'OPEN_ITEM_STATES.includes(i.state)' },
@@ -642,15 +1154,36 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A3 a kill failure read as after', old: "case 'refused': case 'kill-failed': case 'capability-missing':", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };\n    case 'refused': case 'capability-missing':" },
     { id: 'O1 a claimed try owed again', old: 'return claimedTries.includes(attempts) ? null : attempts;', new: 'return attempts;' },
     { id: 'O2 owed outside clearing', old: "if (state !== 'clearing' || attempts < 1) return null;", new: 'if (attempts < 1) return null;' },
-    { id: 'S1 a renew run straight off a step', old: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off') out.push({ kind: a });",
-      new: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off') out.push({ kind: a });\n    else if (a === 'renew') out.push({ kind: 'renew', try: 1 });" },
-    { id: 'S2 the hold-off dropped', old: "a === 'renudge-card' || a === 'set-hold-off')", new: "a === 'renudge-card')" },
+    { id: 'S1 a renew run straight off a step', old: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });",
+      new: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });\n    else if (a === 'renew') out.push({ kind: 'renew', try: 1 });" },
+    { id: 'S2 the hold-off dropped', old: "a === 'renudge-card' || a === 'set-hold-off' ||", new: "a === 'renudge-card' ||" },
+    // D-9704: the carry-on line a passed probe round asks for.
+    { id: 'S4 the carry-on line dropped', old: " || a === 'resume-work') out.push({ kind: a });", new: ") out.push({ kind: a });" },
     { id: 'S3 a degraded generation sets no hold-off', old: "  if (actions.includes('raise-item') && !actions.includes('set-hold-off'))", new: "  if (false && actions.includes('raise-item') && !actions.includes('set-hold-off'))" },
     // Wave 356, the late proof's settle.
     { id: 'S5 the settle ignores the item\'s state', old: "i.title.startsWith(prefix) && i.state === 'open'", new: 'i.title.startsWith(prefix)' },
     { id: 'S6 the settle takes any title', old: "i.title.startsWith(prefix) && i.state === 'open'", new: "i.state === 'open'" },
     { id: 'S7 the settle not planned', old: "    else if (a === 'settle-item' && event.kind === 'late-proof') out.push", new: '    else if (false) out.push' },
-    { id: 'S4 the item forgets the last answer', old: "out.push(about === undefined ? { kind: 'raise-item', why: degradeWhy(from, event) } :", new: "out.push(true ? { kind: 'raise-item', why: degradeWhy(from, event) } :" },
+    { id: 'S4 the item forgets the last answer', old: "...(about === undefined ? {} : { about })", new: '...({})' },
+    // Review 5778 F3: a refusal's item is marked, and no other item is.
+    { id: 'S8 a refusal\'s item unmarked', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: 'about, false));' },
+    { id: 'S9 every item marked a refusal', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: 'about, true));' },
+    // Review 5795 N1 to N3: an item's words by its act.
+    { id: 'S10 every refusal marked, a passing one too', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: "about, event.kind === 'refused-before-call'));" },
+    { id: 'S11 the degraded sentence back on exit 6\'s own item', old: 'stands: `${itemStandsWords(a.about)} ${home.killed.after[a.after]}`',
+      new: 'stands: `${itemStandsWords(a.about, home.degraded)} ${home.killed.after[a.after]}`' },
+    // Wave 363 (review 5813): S12 moved with `answerActs` (raised after the feed), and now reads as R3-1's second item; its line
+    // sits in `afterStepOf`, the written step's arm, since review 5833 F5 split the feed's outcome.
+    { id: 'S12 exit 6 raises its own item beside the degrade\'s', old: "    case 'degraded': return null;\n", new: "    case 'degraded': return 'unread';\n" },
+    { id: 'S13 the standing raise reads the role\'s own lines', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]", new: "[{ kind: 'raise-item', why: 'its renewal did not complete' }]" },
+    { id: 'S14 a degrade after exit 6 spelled as exit 6\'s own item (R3-1)', old: "${kind === 'degrade' && a.about === 'kill-failed' ? UNIT_STOPPED_TAIL : ''}`;",
+      new: "${''}`.replace(/degraded$/, a.about === 'kill-failed' ? 'stopped its unit' : 'degraded');" },
+    { id: 'S15 exit 6\'s own item read as a degrade (R3-2)', old: "(a.after === undefined ? 'degrade' : 'unit')", new: "('degrade' as const)" },
+    { id: 'S16 a late proof settles a degrade after exit 6', old: " && !i.title.startsWith(`${prefix}${UNIT_STOPPED_TAIL}`)", new: '' },
+    { id: 'S17 the degrade after exit 6 does not name it', old: "  if (event.kind === 'host-failed' && about === 'kill-failed') return KILL_FAILED_WHY;\n", new: '' },
+    { id: 'S18 an unfed exit 6 read as back to active (R3-3)', old: "    case 'unfed': return 'unread';\n", new: "    case 'unfed': return 'active';\n" },
+    { id: 'S19 a generation the deadline degraded read as not known (review 5833 F5)', old: "case 'moved': return fed.now === 'degraded' ? 'degraded' : 'unread';",
+      new: "case 'moved': return 'unread';" },
   ],
   suite: allFeed,
 };
@@ -720,6 +1253,23 @@ const RAISE_ACT_SET: MutantSet<ActsModule> = {
     // Wave 356: a second decider of standing beside `renewalItemStanding` (the settle's open-only rule read as standing).
     { id: 'R2 a second decider of standing', old: 'if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay))',
       new: 'if (itemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix).length > 0)' },
+    // Review 5833 F1: a degrade after exit 6 held back by any degrade item, so an earlier stay's plain one hides exit 6. Its id
+    // is RA3, not R3, which the order set already holds (review 5843 I).
+    { id: 'RA3 a degrade after exit 6 held back by a plain degrade item', old: '  const prefix = head;\n',
+      new: "  const prefix = `Renewal of ${t.sessionId} (generation ${t.n}) ${a.after === undefined ? 'degraded' : 'stopped its unit'}`;\n" },
+    // D-9771: the notice and the streak.
+    { id: 'RS1 the streak ignored', old: '  if (!degradeItemOwed(home.raiseAfter, streak)) { r.skipped += 1; return; }\n', new: '' },
+    { id: 'RS2 a second item for one run', old: '  if (degradeItemStands(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), t.sessionId, streak.since)) { r.skipped += 1; return; }\n', new: '' },
+    { id: 'RS3 the session told every stay', old: '  if (!noted.first) return;\n', new: '  if (!noted.noted) return;\n' },
+    { id: 'RS4 the session never told', old: '  mailOnce(deps, t, degradeNoticeSubject(t.n), degradeNoticeBody(t.role, t.n, a.why), r, say);\n', new: '' },
+    { id: 'RS5 a plain degrade raised at once', old: 'if (degradeTakesStreak(a)) { raiseStreakItem(', new: 'if (false) { raiseStreakItem(' },
+    { id: 'RS6 a stay never noted', old: "if (renewalItemKindOf(a) === 'degrade') noticeDegrade(", new: 'if (false) noticeDegrade(' },
+    // Wave 396: the memo's key, by its programme and its head (review 5843 E called it belt-and-braces with no mutant).
+    { id: 'MK1 the memo keyed without the programme', old: '`raised:${program}:${t.genId}:${stay}:${head}`', new: '`raised:${t.genId}:${stay}:${head}`' },
+    { id: 'MK2 the memo keyed without the head', old: '`raised:${program}:${t.genId}:${stay}:${head}`', new: '`raised:${program}:${t.genId}:${stay}`' },
+    // Wave 399: arm 3's log line keyed by the head too.
+    { id: 'MK3 the none memo keyed by the generation alone', old: '`none:${t.genId}:${head}`', new: '`none:${t.genId}`' },
+    { id: 'MK4 the none line printed every time', old: '    if (deps.memo?.has(k) === true) return;\n', new: '' },
   ],
   suite: raiseActCases,
 };
@@ -727,15 +1277,19 @@ const RAISE_ACT_SET: MutantSet<ActsModule> = {
 const SETTLE_ACT_SET: MutantSet<ActsModule> = {
   modulePath: path.join(SRC, 'renewalActs.ts'),
   mutants: [
-    { id: 'D1 exit 6\'s item settled too', old: '  const prefix = renewalItemPrefix(t.sessionId, t.n);\n  const now = deps.now();\n  for (const item of itemsToSettle(',
-      new: '  const prefix = `Renewal of ${t.sessionId} (generation ${t.n}) `;\n  const now = deps.now();\n  for (const item of itemsToSettle(' },
-    { id: 'D2 the settle ignores the item\'s state', old: 'for (const item of itemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix)) {',
+    { id: 'D1 exit 6\'s item settled too', old: 'for (const item of degradedItemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), t.sessionId)) {',
+      new: "for (const item of deps.coord.itemsTitledFrom(program, t.sessionId, prefix).filter((i) => i.state === 'open')) {" },
+    { id: 'D2 the settle ignores the item\'s state', old: 'for (const item of degradedItemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), t.sessionId)) {',
       new: 'for (const item of deps.coord.itemsTitledFrom(program, t.sessionId, prefix)) {' },
+    // D-9771: the session's items of every generation.
+    { id: 'D6 only its own generation settled', old: '  const prefix = renewalSessionPrefix(t.sessionId);\n  const now = deps.now();\n',
+      new: '  const prefix = `Renewal of ${t.sessionId} (generation ${t.n}) `;\n  const now = deps.now();\n' },
+    { id: 'M3 the quiet settle logs', old: 'found === 0 && a.quiet !== true', new: 'found === 0' },
     { id: 'D3 the settle in the coordinator\'s name', old: "moveItem(item.id, 'settle', 'ccrc',", new: "moveItem(item.id, 'withdraw', 'coordinator'," },
     { id: 'D4 the proof dropped from the note', old: "{ note: a.why }, now, { programmeHasOpenRun: true });\n    if (res.ok) { r.settled", new: "{ note: null }, now, { programmeHasOpenRun: true });\n    if (res.ok) { r.settled" },
     { id: 'D5 the settle never taken', old: "    case 'settle-item': return settleDegraded(deps, t, a, r, say);\n", new: "    case 'settle-item': return;\n" },
     // Fix round 1 (m2), committed in fix round 2 (F3): the empty settle's log line.
-    { id: 'M2 the empty settle says nothing', old: '  if (found === 0) say(', new: '  if (false) say(' },
+    { id: 'M2 the empty settle says nothing', old: '  if (found === 0 && a.quiet !== true) say(', new: '  if (false) say(' },
   ],
   suite: settleActCases,
 };
@@ -752,8 +1306,82 @@ const HIBERNATED_READING_SET: MutantSet<FeedModule> = {
   suite: hibernatedReadingCases,
 };
 
+const WAKE_OWED_SET: MutantSet<FeedModule> = {
+  modulePath: FEED_TS,
+  mutants: [
+    { id: 'W1 liveness dropped', old: "  if (!f.live) return hold('not-live');\n", new: '' },
+    { id: 'W2 idle dropped', old: "  if (f.idle === undefined || f.idle.held) return hold('not-idle', f.idle === undefined ? 'unread' : f.idle.reason);\n", new: '' },
+    { id: 'W3 an unread drain read as idle', old: 'if (f.idle === undefined || f.idle.held) return hold(', new: 'if (f.idle !== undefined && f.idle.held) return hold(' },
+    { id: 'W4 the idle nudge\'s hold dropped', old: "  if (f.nudgeHold !== null) return hold('nudge-hold', f.nudgeHold);\n", new: '' },
+    { id: 'W5 queued dropped', old: "  if (f.queued !== false) return hold('queued', f.queued === 'unmeasured' ? 'unmeasured' : undefined);\n", new: '' },
+    { id: 'W6 an unmeasured queue read as empty', old: 'if (f.queued !== false) return hold(', new: 'if (f.queued === true) return hold(' },
+    { id: 'W7 held dropped', old: "  if (f.programmes.length > 0 && f.programmes.every((p) => p.ready.kind === 'held')) return hold('held');\n", new: '' },
+    { id: 'W8 held on any one programme', old: 'f.programmes.every((p) => p.ready.kind === \'held\')', new: 'f.programmes.some((p) => p.ready.kind === \'held\')' },
+    { id: 'W9 moved dropped', old: "  if (moved !== undefined) return hold('moved', moved.moved === 'unmeasured' ? 'unmeasured' : undefined);\n", new: '' },
+    { id: 'W10 an unmeasured move read as none', old: 'f.programmes.find((p) => p.moved !== false)', new: 'f.programmes.find((p) => p.moved === true)' },
+    { id: 'W11 the block\'s resume dropped', old: 'f.block.resume || f.block.thread || ', new: 'f.block.thread || ' },
+    { id: 'W12 the block\'s thread dropped', old: 'f.block.resume || f.block.thread || ', new: 'f.block.resume || ' },
+    { id: 'W13 standing steps dropped', old: ' || open.some((p) => p.standing > 0);', new: ';' },
+    { id: 'W14 a held programme\'s steps count', old: "const open = f.programmes.filter((p) => p.ready.kind !== 'held');", new: 'const open = f.programmes;' },
+    { id: 'W15 the notice dropped', old: "  if (work) return f.woken ? hold('woken') : { kind: 'wake', phase: false };", new: "  if (work) return { kind: 'wake', phase: false };" },
+    { id: 'W16 no work falls through to the gap', old: "  if (work) return f.woken ? hold('woken') : { kind: 'wake', phase: false };\n", new: "  if (work && !f.woken) return { kind: 'wake', phase: false };\n" },
+    { id: 'W17 the phase gap dropped', old: "  if (!gap) return hold('no-work');\n", new: '' },
+    { id: 'W18 the phase key dropped', old: "  return f.phaseWoken ? hold('woken', 'phase') : { kind: 'wake', phase: true };", new: "  return { kind: 'wake', phase: true };" },
+    { id: 'W19 the phase wake keyed on the trigger\'s notice', old: "  return f.phaseWoken ? hold('woken', 'phase')", new: "  return f.woken ? hold('woken', 'phase')" },
+    { id: 'W20 the phase wake keyed on no candidate', old: 'p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.steps === 0 && p.ready.unsequenced === 0' },
+    { id: 'W21 the phase wake with ready steps standing', old: 'p.ready.kind === \'read\' && p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.kind === \'read\' && p.ready.unsequenced > 0' },
+    { id: 'W22 the phase wake keyed on a different count', old: 'p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.steps <= 1 && p.ready.unsequenced > 0' },
+  ],
+  suite: wakeOwedCases,
+};
+
+const DEGRADE_STREAK_SET: MutantSet<FeedModule> = {
+  modulePath: FEED_TS,
+  mutants: [
+    { id: 'DS1 the current stay counted twice', old: 'degradeStayNoted(rows, current.genId, current.stayAt) ? rows : [...rows, current]', new: '[...rows, current]' },
+    { id: 'DS2 the run dated from its newest stay', old: 'Math.min(...all.map((r) => r.at))', new: 'Math.max(...all.map((r) => r.at))' },
+    { id: 'DS3 owed one stay early', old: 'return streak.stays >= raiseAfter;', new: 'return streak.stays + 1 >= raiseAfter;' },
+    { id: 'DS4 owed at once', old: 'return streak.stays >= raiseAfter;', new: 'return true;' },
+    { id: 'DS5 the threshold at two', old: 'export const DEGRADE_ITEM_AFTER = 3;', new: 'export const DEGRADE_ITEM_AFTER = 2;' },
+    { id: 'DS6 a degrade after exit 6 takes the streak', old: "renewalItemKindOf(a) === 'degrade' && a.about !== 'kill-failed'", new: "renewalItemKindOf(a) === 'degrade'" },
+    { id: 'DS7 only an open item stands', old: '(OPEN_ITEM_STATES.includes(i.state) || i.raisedAt >= since || (i.closedAt !== null && i.closedAt >= since))', new: 'OPEN_ITEM_STATES.includes(i.state)' },
+    { id: 'DS8 an item closed in the run does not stand', old: ' || (i.closedAt !== null && i.closedAt >= since)));', new: '));' },
+    { id: 'DS9 exit 6\'s own item stands', old: 'return n !== null && title.startsWith(renewalItemPrefix(sessionId, n));', new: 'return n !== null;' },
+    { id: 'DS10 a stay not noted plans nothing', old: "  if (!f.noted) return f.stands ? 'none' : none;\n", new: '' },
+    { id: 'DS11 not-owed re-planned', old: "if (!f.owed) return 'not-owed';", new: "if (!f.owed) return 'none';" },
+    { id: 'DS12 only the newest generation settled', old: 'return [...gens].flatMap(', new: 'return [...gens].slice(-1).flatMap(' },
+    { id: 'DS13 the passed round settles nothing', old: "    else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });\n", new: '' },
+    { id: 'DS14 the notice subject names no generation', old: '`renewal degraded (generation ${n})`', new: "'renewal degraded'" },
+    { id: 'DS15 the Overlord waits for a run', old: 'soonLabel: null, raiseAfter: 1,', new: 'soonLabel: null, raiseAfter: DEGRADE_ITEM_AFTER,' },
+    // Wave 396: the standing check knows the tail.
+    { id: 'TL1 a tailed stay waits for the streak', old: '  if (tailed === true) return true;\n', new: '' },
+    { id: 'TL2 a tailed stay asks the streak\'s standing', old: 'return s.tailed === true ? tailedItemStands(items, sessionId, s.n, s.stayAt) : degradeItemStands(',
+      new: 'return false ? tailedItemStands(items, sessionId, s.n, s.stayAt) : degradeItemStands(' },
+    { id: 'TL3 the tailed standing raise loses the tail', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', about: 'kill-failed', standing: true }]",
+      new: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]" },
+    { id: 'TL4 the tailed raise never planned', old: "  const none: ItemStanding = f.tailed === true ? 'none-tailed' : 'none';", new: "  const none: ItemStanding = 'none';" },
+    { id: 'TL5 a later walk\'s degrade keeps the tail', old: '  if (r.stays.some((s) => s.genId === r.genId && s.stayAt > episode && s.stayAt < r.stayAt)) return \'untailed\';\n', new: '' },
+    { id: 'TL6 the oldest answer read as the newest', old: 'itemAboutOf([...calls].reverse().find(', new: 'itemAboutOf([...calls].find(' },
+    { id: 'TL7 a failed read reads as a tail', old: "  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'unread';\n",
+      new: "  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'tailed';\n" },
+    // Wave 399 (review 6318 F2): the tail read is three-valued.
+    { id: 'TL12 a failed read reads as no tail', old: "  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'unread';\n",
+      new: "  if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'untailed';\n" },
+    { id: 'TL13 a failed episode read passes', old: 'if (!r.episode.ok || (r.calls !== null', new: 'if ((r.calls !== null' },
+    { id: 'TL14 a failed calls read passes', old: "if (!r.episode.ok || (r.calls !== null && !r.calls.ok)) return 'unread';", new: "if (!r.episode.ok) return 'unread';" },
+    { id: 'TL8 an earlier stay\'s item of any head stands', old: '|| items.some((i) => i.raisedAt >= stayAt && renewalItemGenerationOf(',
+      new: '|| items.some((i) => renewalItemGenerationOf(' },
+    { id: 'TL9 only the tailed head stands for a tailed stay', old: '\n    || items.some((i) => i.raisedAt >= stayAt && renewalItemGenerationOf(sessionId, i.title) === n);', new: ';' },
+    { id: 'TL10 a tailed stay not noted raises a second item', old: "  if (!f.noted) return f.stands ? 'none' : none;", new: '  if (!f.noted) return none;' },
+    { id: 'TL11 another generation\'s stay between ends the tail', old: 's.genId === r.genId && s.stayAt > episode', new: 's.stayAt > episode' },
+  ],
+  suite: degradeStreakCases,
+};
+
 export const RENEWAL_ACT_MUTANT_SETS: Record<string, MutantSet<never>> = {
+  'server/src/continuity/renewalFeed.ts#degradeItemOwed': DEGRADE_STREAK_SET as MutantSet<never>,
   'server/src/continuity/renewalFeed.ts#renewalPermit': PERMIT_SET as MutantSet<never>,
+  'server/src/continuity/renewalFeed.ts#wakeOwed': WAKE_OWED_SET as MutantSet<never>,
   'server/src/continuity/renewalFeed.ts#renewalFeed': FEED_SET as MutantSet<never>,
   'server/src/continuity/renewalActs.ts#settleDegraded': SETTLE_ACT_SET as MutantSet<never>,
   'server/src/continuity/renewalFeed.ts#renewAnswerEvent': ANSWER_SET as MutantSet<never>,

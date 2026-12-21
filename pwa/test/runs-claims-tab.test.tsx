@@ -3,7 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { useState, type ReactNode } from 'react';
 import type { ClaimSummary, ClaimsListAnswer, RunHit, RunSummary } from '../../shared/api';
 import { createApi, type RunSignalsAnswer } from '../src/lib/api';
 import { ApiError } from '../src/lib/apiError';
@@ -444,6 +446,148 @@ describe('the Runs panel', () => {
     expect(moreSaid()).toBe('');
   });
 
+  // A PRESS BETWEEN A PAGE ANSWER'S DRAW AND ITS EFFECTS (desktop polish task 6f, `runs-claims-show-more-ordering-carry`; reported
+  // on #4318, reproduced by review 5075). The page answer lands the way the read lands it: a state update made outside any event,
+  // so React draws it in the default lane and runs its effects in a later task. The press is a native click made in the microtask
+  // right after that draw commits (a MutationObserver on the fold), so it lands after the answer's rows are on screen and before
+  // their effects have said them. No timer and no sleep decide the order: the observer runs before any later task can. Each case
+  // first proves the press landed in that window (the status still says the page is reading), then what the press drew and what
+  // the one polite region said, node by node.
+  describe('a press after a page answer draws but before its effects settle', () => {
+    const next = { beforeAt: 1, beforeId: 1 };
+    // React's own scheduler, the instance react-dom runs on (both resolve `scheduler` from this package's tree). A task at idle
+    // priority runs only once no other task waits, so it runs after the answer's pending effects: the cases wait on React's
+    // queue itself, never on a clock.
+    const scheduler = createRequire(import.meta.url)('scheduler') as {
+      unstable_scheduleCallback: (priority: number, task: () => void) => unknown; unstable_IdlePriority: number;
+    };
+    const reactSettled = (): Promise<void> =>
+      new Promise((resolve) => { scheduler.unstable_scheduleCallback(scheduler.unstable_IdlePriority, () => resolve()); });
+    let answer: (c: ClosedRead) => void = () => {};
+    function Harness({ first }: { first: ClosedRead }): ReactNode {
+      const [closed, setClosed] = useState(first);
+      answer = setClosed;
+      return <RunsPanel {...panel({ closed })} />;
+    }
+    /** The texts the status said, one per node put in it, from the moment this is called. */
+    function sayings(): string[] {
+      const said: string[] = [];
+      const region = document.querySelector('.prc-more-said')!;
+      const watch = new MutationObserver((records) => {
+        for (const r of records) for (const n of r.addedNodes) said.push(n.textContent ?? '');
+      });
+      watch.observe(region, { childList: true });
+      observers.push(watch);
+      return said;
+    }
+    const observers: MutationObserver[] = [];
+    afterEach(() => { for (const o of observers.splice(0)) o.disconnect(); });
+    /** Lands `page` as the read would (outside act and outside any event), and runs `press` in the microtask after its draw
+     *  commits, before its effects; answers what the status said at that moment, once React has settled. */
+    async function landThenPress(page: ClosedRead, press: () => void): Promise<string> {
+      // What only the answer's draw changes: a page with rows adds rows to the list, and a failed page adds its alert to the fold.
+      // Nothing deeper is watched, so a row's suite cell settling cannot open the window early.
+      const failed = page.kind === 'ok' && page.more === 'failed';
+      const target = document.querySelector(failed ? '.prc-fold-body' : '.prc-fold-body ul.prc-rows')!;
+      const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const was = g.IS_REACT_ACT_ENVIRONMENT;
+      g.IS_REACT_ACT_ENVIRONMENT = false;
+      let before: string;
+      try {
+        before = await new Promise<string>((resolve) => {
+          const watch = new MutationObserver(() => {
+            watch.disconnect();
+            const at = moreSaid();
+            press();
+            resolve(at);
+          });
+          watch.observe(target, { childList: true });
+          answer(page);
+        });
+      } finally {
+        g.IS_REACT_ACT_ENVIRONMENT = was;
+      }
+      // The window is past. What the answer's draw still owes (its effects, which the scheduler runs in a later task) runs inside
+      // act, which then drains every draw and effect those ask for.
+      await act(async () => { await reactSettled(); });
+      return before;
+    }
+    /** Rows 41 to 60 asked for: 40 held and drawn by the first press, the second press waiting on the next page. */
+    function waitingSecondPress(): void {
+      render(<Harness first={okClosed(many(40), { next })} />);
+      fireEvent.click(more());
+      expect(drawnIds()).toHaveLength(40);
+      act(() => answer(okClosed(many(40), { next, more: 'reading' })));
+      fireEvent.click(more());
+      expect(moreSaid()).toBe(READING_MORE);
+    }
+    const nativeClick = (): void => { screen.getByRole('button', { name: 'Show 20 more' }).click(); };
+
+    it('success: the waiting press says the rows its page drew, and the next press says the rows it draws', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(80), { next }), nativeClick);
+      expect(atPress, 'the press landed after the answer drew and before its effects ran').toBe(READING_MORE);
+      expect(drawnIds(), 'the answer drew rows 41 to 60 and the press drew rows 61 to 80').toHaveLength(80);
+      expect(said, 'each press said what it drew, each in a fresh node').toEqual([moreShownWords(20), moreShownWords(20)]);
+      expect(moreSaid()).toBe(moreShownWords(20));
+      expect(more().getAttribute('aria-busy')).toBe('false');
+    });
+
+    it('success: a press that draws the last held rows says them, and the focus goes to the first of them as the button leaves', async () => {
+      waitingSecondPress();
+      more().focus();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(70), { next: null }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(70);
+      expect(said).toEqual([moreShownWords(20), moreShownWords(10)]);
+      expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Open run 40' }));
+    });
+
+    it('success: a press whose rows need the page after says it is reading, and says its rows once that page lands', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(60), { next }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(60);
+      expect(moreSaid()).toBe(READING_MORE);
+      expect(more().getAttribute('aria-busy')).toBe('true');
+      // Async act: the status observer's records are delivered in a microtask after the draw.
+      await act(async () => { answer(okClosed(many(90), { next })); });
+      expect(drawnIds()).toHaveLength(80);
+      expect(said).toEqual([moreShownWords(20), READING_MORE, moreShownWords(20)]);
+    });
+
+    it('failure: a press after a failed answer draws and says nothing; the alert says the failure and Try again stays', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(40), { next, more: 'failed' }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(40);
+      expect(said).toEqual([]);
+      expect(moreSaid()).toBe('');
+      expect(screen.getByRole('alert').textContent).toContain(CLOSED_FAILED);
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    });
+
+    it('failure: a press that drew held rows before its page failed still says them when a further press lands in the window', async () => {
+      render(<Harness first={okClosed(many(50), { next })} />);
+      fireEvent.click(more());
+      act(() => answer(okClosed(many(50), { next, more: 'reading' })));
+      fireEvent.click(more());
+      expect(drawnIds()).toHaveLength(50);
+      expect(moreSaid()).toBe(READING_MORE);
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(50), { next, more: 'failed' }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(50);
+      expect(said).toEqual([moreShownWords(10)]);
+      expect(screen.getByRole('alert').textContent).toContain(CLOSED_FAILED);
+    });
+  });
+
   it('a failed next page keeps the held rows and says so with Try again, which reads that page again', () => {
     const moreClosed = vi.fn();
     render(<RunsPanel {...panel({ closed: okClosed([hit(5, NOW - HOUR)], { next: { beforeAt: 1, beforeId: 1 }, more: 'failed' }), moreClosed })} />);
@@ -480,6 +624,132 @@ describe('the Runs panel', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // The panel's two clocks (Runs & claims 5045 carries, Task 2): only a row whose dispatch is pending reads the 1 s clock; every
+  // other live row reads the 30 s one, so a 1 s tick draws the pending row alone. The suite reader never answers, so no suite
+  // answer draws a row mid-count.
+  describe('only a row whose dispatch is pending takes the 1 s clock', () => {
+    const pendingRun = (state: RunSummary['state'] = 'planned'): RunSummary =>
+      live(6, { state, dispatchStartedAt: NOW - 10_000 } as Partial<RunSummary>);
+    const sixRuns = (state: RunSummary['state'] = 'planned'): RunSummary[] => [live(1), live(2), live(3), live(4), live(5), pendingRun(state)];
+    const never = () => vi.fn(() => new Promise<never>(() => {}));
+    const step = (ms: number): void => { act(() => { vi.advanceTimersByTime(ms); }); };
+
+    it('with a dispatch pending, a 1 s tick draws the pending row only, and the 30 s tick draws every live row', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const drawsOf = (id: number): number => facts.mock.calls.filter((c) => c[0].run.id === id).length;
+        const dispatchNote = (): string => document.querySelector('li[data-run="6"] .prc-dispatch')!.textContent ?? '';
+        render(<RunsPanel {...panel({ open: sixRuns(), readSignals: never() })} />);
+        facts.mockClear();
+        let said = dispatchNote();
+        for (let s = 1; s <= 29; s++) {
+          step(1_000);
+          expect(drawsOf(6), `run 6 drawn at ${s} s`).toBeGreaterThanOrEqual(1);
+          for (const id of [1, 2, 3, 4, 5]) expect(drawsOf(id), `run ${id} drawn by a 1 s tick at ${s} s`).toBe(0);
+          expect(dispatchNote(), `run 6's dispatch note at ${s} s`).not.toBe(said);
+          said = dispatchNote();
+          facts.mockClear();
+        }
+        step(1_000);
+        for (const id of [1, 2, 3, 4, 5]) expect(drawsOf(id), `run ${id} drawn by the 30 s tick`).toBeGreaterThanOrEqual(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Review 6197 F3: a row entering pending in the frame it turns pending is handed a clock no older than that frame's slow one.
+    it('a dispatch that turns pending after minutes of the 30 s clock is never drawn with the clock frozen at mount', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const props = panel({ open: [live(1), live(2), live(3), live(4), live(5), live(6)], readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        step(10 * MIN);
+        const turned = NOW + 10 * MIN;
+        facts.mockClear();
+        view.rerender(<RunsPanel {...props} open={sixRuns()} />);
+        step(3_000);
+        const nows = facts.mock.calls.filter((c) => c[0].run.id === 6).map((c) => c[1].now);
+        expect(nows.length, 'run 6 drawn after it turned pending').toBeGreaterThanOrEqual(1);
+        for (const n of nows) expect(n, 'a clock older than the frame run 6 turned pending in').toBeGreaterThanOrEqual(turned - 30_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Review 6197 F4: the idle half. The first half of the landing case below (the row draws `working` at once) guards the draw;
+    // this case guards the clock: after a dispatch has been pending and then lands, no 1 s interval stands.
+    it('after a pending dispatch lands, no 1 s interval stands', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      const fakeSet = globalThis.setInterval;
+      const fakeClear = globalThis.clearInterval;
+      const standing = new Map<unknown, unknown>();
+      globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+        const id = fakeSet(...args);
+        standing.set(id, args[1]);
+        return id;
+      }) as typeof setInterval;
+      globalThis.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => { standing.delete(id); return fakeClear(id); }) as typeof clearInterval;
+      try {
+        const props = panel({ open: sixRuns(), readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        expect([...standing.values()], 'a 1 s interval stands while the dispatch is pending').toContain(1_000);
+        view.rerender(<RunsPanel {...props} open={sixRuns('working')} />);
+        expect([...standing.values()], 'a 1 s interval standing after the dispatch landed').not.toContain(1_000);
+      } finally {
+        cleanup();
+        globalThis.setInterval = fakeSet;
+        globalThis.clearInterval = fakeClear;
+        vi.useRealTimers();
+      }
+    });
+
+    // Review Focus 4's pin. Its first half (the landed row draws `working` at once, whichever clock it reads) is what it guards; no
+    // mutant of this wave's guard turns that half red. A 1 s clock left standing after the landing is the case above's half, and
+    // this case's last assertion only sees it when that clock draws a row.
+    it('a run whose dispatch lands draws its new state at once and leaves the 1 s clock', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const props = panel({ open: sixRuns(), readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        expect(document.querySelector('li[data-run="6"] .prc-dispatch')).not.toBeNull();
+        view.rerender(<RunsPanel {...props} open={sixRuns('working')} />);
+        const row = document.querySelector<HTMLElement>('li[data-run="6"]')!;
+        expect(row.querySelector('[data-col="state"]')!.textContent).toContain('working');
+        expect(row.querySelector('.prc-dispatch')).toBeNull();
+        facts.mockClear();
+        for (let s = 1; s <= 5; s++) step(1_000);
+        expect(facts.mock.calls.map((c) => c[0].run.id), 'a row drawn by a 1 s tick after the dispatch landed').toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('with no dispatch pending the panel keeps no 1 s clock', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      // The recorder wraps the FAKE setInterval, and is put back before the real timers return, so no later case finds it standing.
+      const fake = globalThis.setInterval;
+      const delays: unknown[] = [];
+      globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { delays.push(args[1]); return fake(...args); }) as typeof setInterval;
+      try {
+        render(<RunsPanel {...panel({ open: [live(1), live(2), live(3), live(4), live(5), live(6)], readSignals: never() })} />);
+        expect(delays.length, 'the panel keeps its 30 s clock').toBeGreaterThanOrEqual(1);
+        expect(delays, 'a 1 s interval standing with no dispatch pending').not.toContain(1_000);
+      } finally {
+        cleanup();
+        globalThis.setInterval = fake;
+        vi.useRealTimers();
+      }
+    });
   });
 
   // The comparator's other direction (review 5061 R3-P1, R3-P2): a row is drawn again when its own run or its place moves. Each
@@ -526,13 +796,36 @@ describe('the Runs panel', () => {
     });
   });
 
-  it('a stuck row carries Abandon on the row beside its run link', () => {
+  // Programme console C5 (the operator's rulings of 2026-12-15): Abandon is a fallback, on a row only once the stall watch has
+  // escalated its run to the operator; a stuck verdict alone no longer offers it. Reclaim joins it when the claimant reads gone.
+  it('an escalated row carries Abandon beside its run link; a stuck row the watch has not escalated carries none', () => {
     const stuck = { reason: 'overtaken', cause: null, since: NOW - 86_400_000, closes: null };
-    render(<RunsPanel {...panel({ open: [live(10, { stuck } as never), live(11)] })} />);
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation } as never), live(11, { stuck } as never)] })} />);
     const row = document.querySelector<HTMLElement>('li[data-run="10"]')!;
     expect(within(row).getByRole('button', { name: 'Abandon run 10' })).toBeTruthy();
     expect(within(row).getByRole('link', { name: 'Open run 10' })).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: 'Reclaim' })).toBeNull();
     expect(within(document.querySelector<HTMLElement>('li[data-run="11"]')!).queryByRole('button', { name: /Abandon/ })).toBeNull();
+  });
+
+  it('an escalated row whose claimant reads gone offers Reclaim too, at the resume sheet\'s hand-over', () => {
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation, coordinatorGone: true, claimedBy: 'lane-a-coord' } as never)] })} />);
+    const row = document.querySelector<HTMLElement>('li[data-run="10"]')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Reclaim' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('the abandon sheet names the run\'s ticket and what the abandon does to it', () => {
+    const stallEscalation = { arm: 'quiet', rung: 3, at: NOW - HOUR };
+    const plan = { program: 'prog-a', planned: true, initiatives: [], doneWhen: [], epics: [{ key: 'e1', title: 'Epic one', summary: '', project: 'project-a',
+      waves: [1], state: 'active', url: null, sync: 'none', syncWord: null, checkpoints: [], tickets: [{ key: 't7', kind: 'work', title: 'Ticket seven',
+        project: 'project-a', checkpoint: null, source: 'plan', state: 'started', runId: 10, identifier: null, url: null, sync: 'none', syncWord: null }] }] };
+    render(<RunsPanel {...panel({ open: [live(10, { stallEscalation } as never)] })} plan={plan as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Abandon run 10' }));
+    expect(screen.getByText('Ticket t7: Ticket seven')).toBeTruthy();
+    expect(screen.getByText(/Its ticket t7 goes back to open with no run/)).toBeTruthy();
   });
 });
 
@@ -580,7 +873,7 @@ describe('the tab', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(document.querySelector('li[data-claim="87"]')).toBeNull());
     expect(claims).toHaveBeenCalledTimes(2);
-    expect(claimsStatus().textContent).toBe('Claim #87 broken');
+    await waitFor(() => expect(claimsStatus().textContent).toBe('Claim #87 broken'));
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(document.activeElement).toBe(claimsHeading());
@@ -596,7 +889,7 @@ describe('the tab', () => {
     fireEvent.click(opener);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87));
+    await waitFor(() => expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87)));
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: 'Break claim 87' })).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));
@@ -643,6 +936,132 @@ describe('the tab', () => {
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(1));
     await act(async () => { r.rerender(<RunsClaimsTab {...props} epoch={1} />); });
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(2));
+  });
+
+  // A claim past its lease (item 3). The clock is faked from before the render, and promises are flushed by advancing it. The
+  // claims read is re-read by its 30 s poll inside these cases, so a read count is asserted as a difference, never as a total.
+  describe('a lease that ends', () => {
+    const faked = async (body: () => Promise<void>): Promise<void> => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try { await body(); } finally { cleanup(); vi.useRealTimers(); }
+    };
+    const advance = (ms: number): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const row = (id: number): HTMLElement | null => document.querySelector<HTMLElement>(`li[data-claim="${id}"]`);
+
+    it('a Break pressed after the claim\'s lease has passed calls no door, says it had lapsed and reads the list again', async () => {
+      await faked(async () => {
+        const claims = vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 })]));
+        const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+        breakTab(claims, breakClaim);
+        await advance(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+        const sheet = screen.getByRole('dialog');
+        await advance(40_000);
+        const before = claims.mock.calls.length;
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+        await advance(0);
+        expect(breakClaim).toHaveBeenCalledTimes(0);
+        expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT.lapsed);
+        expect(claims.mock.calls.length - before).toBe(1);
+      });
+    });
+
+    // Review 6216 N1, on the shape the tab's read really has: a claim released or broken while the sheet is open drops out of
+    // the next read (the read carries live and lapsed rows only), so no row is held for it and the door answers, as on main.
+    it('a Break pressed after the claim dropped out of the read asks the door and says its sentence (released)', async () => {
+      await faked(async () => {
+        let reads = 0;
+        const claims = vi.fn(async () => answer(reads++ === 0 ? [claim({ id: 87, expiresAt: NOW + 5_000 })] : []));
+        const breakClaim = vi.fn(async () => { throw new ApiError(409, { ok: false, error: 'claim-terminal', state: 'released' }); });
+        breakTab(claims, breakClaim);
+        await advance(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+        const sheet = screen.getByRole('dialog');
+        await advance(40_000);
+        expect(reads).toBeGreaterThan(1);
+        expect(row(87)).toBeNull();
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+        await advance(0);
+        expect(breakClaim).toHaveBeenCalledTimes(1);
+        expect(breakClaim).toHaveBeenCalledWith(87);
+        expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT.released);
+      });
+    });
+
+    // Review 6197 F2, kept as decider cases (6216 N1): the decider's released and broken arms, driven through a read shape
+    // today's server does not send (a released or broken row in the live list), so the arms stay total and pinned.
+    it.each([['released', 'released'], ['broken', 'broken']] as const)(
+      'the decider\'s %s arm: a read that carries the claim %s (a shape today\'s server does not send) calls no door and reads the list again', async (state, key) => {
+        await faked(async () => {
+          let reads = 0;
+          const claims = vi.fn(async () => answer([claim(reads++ === 0 ? { id: 87 } : { id: 87, state, endedAt: NOW })]));
+          const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+          breakTab(claims, breakClaim);
+          await advance(0);
+          fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+          const sheet = screen.getByRole('dialog');
+          await advance(40_000);
+          expect(reads).toBeGreaterThan(1);
+          const before = claims.mock.calls.length;
+          fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+          await advance(0);
+          expect(breakClaim).toHaveBeenCalledTimes(0);
+          expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT[key]);
+          expect(claims.mock.calls.length - before).toBe(1);
+        });
+      });
+
+    it('a Break pressed after the sheet\'s snapshot lapsed but a newer read renewed the lease calls the door', async () => {
+      await faked(async () => {
+        let reads = 0;
+        const claims = vi.fn(async () => answer([claim({ id: 87, expiresAt: reads++ === 0 ? NOW + 5_000 : NOW + 45 * MIN })]));
+        const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+        breakTab(claims, breakClaim);
+        await advance(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+        const sheet = screen.getByRole('dialog');
+        await advance(40_000);
+        expect(reads).toBeGreaterThan(1);
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+        await advance(0);
+        expect(breakClaim).toHaveBeenCalledTimes(1);
+        expect(breakClaim).toHaveBeenCalledWith(87);
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+    });
+
+    it('a claim turns lapsed when its lease ends, not at the next clock tick', async () => {
+      await faked(async () => {
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 })])), vi.fn());
+        await advance(0);
+        expect(row(87)!.dataset.word).toBe('active');
+        await advance(6_000);
+        expect(row(87)!.dataset.word).toBe('lapsed');
+        expect(row(87)!.querySelector('.prc-expiry')!.textContent).toBe('Lease: lapsed');
+        expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
+        // The timer is held by the effect and cleared with it: a lease still pending at unmount leaves none behind.
+        cleanup();
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5 * MIN })])), vi.fn());
+        await advance(2_000);
+        expect(row(87)!.dataset.word).toBe('active');
+        cleanup();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+
+    it('two claims whose leases end inside one clock window both turn lapsed when each ends', async () => {
+      await faked(async () => {
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 }), claim({ id: 88, expiresAt: NOW + 10_000 })])), vi.fn());
+        await advance(0);
+        // One second at a time: React holds a state change made inside one `act` until the act ends, so a single 11 s advance would
+        // run the second timer before the first end's redraw had armed it, which a real clock never does.
+        for (let s = 0; s < 11; s++) await advance(1_000);
+        expect(row(87)!.dataset.word).toBe('lapsed');
+        expect(row(88)!.dataset.word).toBe('lapsed');
+        expect(screen.queryByRole('button', { name: /^Break claim/ })).toBeNull();
+      });
+    });
   });
 });
 

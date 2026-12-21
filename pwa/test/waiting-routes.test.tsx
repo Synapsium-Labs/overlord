@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { ApiError } from '../src/lib/apiError';
 import { api } from '../src/lib/api';
 import { createFleetStore } from '../src/stores/fleet';
-import { ROUTES, callParamOf, callPath, matchRoute } from '../src/lib/routes';
+import { ITEM_PATH_HEAD, ROUTES, callParamOf, callPath, decisionsCallPath, matchRoute, programmeTabOf, programmeTabPath, topRouteOf } from '../src/lib/routes';
 import { ItemListColumn, ItemRoute, ItemRouteAt, WaitingRoute } from '../src/ledgers/WaitingRoutes';
 import { navigate, useLocation } from '../src/lib/router';
 import { refetchWaiting } from '../src/ledgers/waitingStore';
@@ -16,6 +16,7 @@ import { fleetSession } from './fleetFixture';
 import { MIN, NOW, itemView, runRow, waitingView } from './ledgersFixture';
 import type { MigrationView } from '../../shared/plan';
 import { MIGRATION_BODY_TEXT } from '../src/ledgers/migrationWords';
+import { CALL_REDIRECT_WORDS } from '../src/ledgers/callWords';
 
 const makeSocket = (): WebSocket => ({ close() {}, set onopen(_v: unknown) {}, set onmessage(_v: unknown) {}, set onclose(_v: unknown) {}, set onerror(_v: unknown) {} }) as unknown as WebSocket;
 const mk = () => createFleetStore({ makeSocket });
@@ -96,7 +97,7 @@ describe('ItemRoute', () => {
     history.replaceState(null, '', '/waiting/3');
     render(<ItemRoute id={3} store={store} />);
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(location.pathname).toBe('/waiting'));
+    await waitFor(() => expect(location.pathname).toBe('/programmes/all/waiting'));
     expect(dismiss).toHaveBeenCalledWith(3);
     expect(api.waiting).toHaveBeenCalledTimes(1); // the re-read after the move
   });
@@ -215,59 +216,50 @@ describe('WaitingRoute', () => {
   });
 });
 
-describe('calls made for you on the route (D-8126)', () => {
+// D-8808, D-8809: a call's address is `?call=<id>` on the Waiting on you route. Since programme console C3 (spec 2026-12-15 §6
+// call 7) the calls live on their programme's Decisions tab alone, so the route forwards the address there once the list is heard.
+describe('a call named in the URL forwards to its programme\'s Decisions tab (programme console C3)', () => {
   const call = { id: 7, program: 'prog-a', runId: null, madeBy: 'coord', class: 'big' as const, question: 'Which store?', options: ['sql', 'files'],
     chosen: 'sql', why: 'it is already there', reversible: true, wakeOn: null, at: NOW - 5 * MIN, seenAt: null, overturnedAt: null, overturnNote: null };
+  const view = () => waitingView({ items: [itemView({ id: 1, program: 'prog-a' })], calls: [{ ...call, id: 6 }, call], callsCleared: [{ ...call, id: 8, program: 'prog-b', seenAt: NOW - MIN }] });
+  const here = (): string => location.pathname + location.search;
 
-  it('Seen posts the operator\'s Seen door for that call, with no body', async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ ok: true, call: { ...call, seenAt: NOW } }), { status: 200, headers: { 'content-type': 'application/json' } }));
-    vi.stubGlobal('fetch', fetchMock);
-    const store = mk();
-    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 1, program: 'prog-a' })], calls: [call] }) }));
-    render(<WaitingRoute store={store} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Seen' }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/calls/7/seen'))).toBe(true));
-    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/calls/7/seen')) as unknown as [string, RequestInit];
-    expect(init.method).toBe('POST');
-  });
-
-  it('Overturn… sends the one correction door\'s body, rowKind call', async () => {
-    const correct = vi.spyOn(api, 'correctDigest').mockResolvedValue({ ok: true, mailId: 1, deliveryId: 2 } as never);
-    const store = mk();
-    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 1, program: 'prog-a' })], calls: [call] }) }));
-    render(<WaitingRoute store={store} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Overturn…' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'What should it have decided?' }), { target: { value: 'use files' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(correct).toHaveBeenCalledWith({ rowKind: 'call', id: 7, text: 'use files' }));
-  });
-});
-
-describe('a call named in the URL (D-8808, D-8809)', () => {
-  const call = { id: 7, program: 'prog-a', runId: null, madeBy: 'coord', class: 'big' as const, question: 'Which store?', options: ['sql', 'files'],
-    chosen: 'sql', why: 'it is already there', reversible: true, wakeOn: null, at: NOW - 5 * MIN, seenAt: null, overturnedAt: null, overturnNote: null };
-  const view = () => waitingView({ items: [itemView({ id: 1, program: 'prog-a' })], calls: [{ ...call, id: 6 }, call] });
-
-  it('a cold start at /waiting?call=7 opens the group and marks the call', () => {
+  it('a cold start at /waiting?call=7 replaces itself with /programmes/prog-a/decisions?call=7', async () => {
     history.replaceState(null, '', callPath(7));
     const store = mk();
     act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: view() }));
     render(<WaitingRoute store={store} />);
-    const li = document.querySelector('li[data-call="7"]')!;
-    expect(li.getAttribute('aria-current')).toBe('true');
-    expect(li.closest('details')!.hasAttribute('open')).toBe(true);
-    expect(document.querySelector('li[data-call="6"]')!.hasAttribute('aria-current')).toBe(false);
+    await waitFor(() => expect(here()).toBe('/programmes/prog-a/decisions?call=7'));
   });
 
-  it('the live list with the device\'s session rows says gone for a call no longer on it, never "not saved on this device" (review 3217 F2)', () => {
+  it('a cleared call forwards too, to its own programme', async () => {
+    history.replaceState(null, '', callPath(8));
+    const store = mk();
+    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: view() }));
+    render(<WaitingRoute store={store} />);
+    await waitFor(() => expect(here()).toBe('/programmes/prog-b/decisions?call=8'));
+  });
+
+  it('a view that arrives after the mount forwards then', async () => {
+    history.replaceState(null, '', callPath(7));
+    const store = mk();
+    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: null }));
+    render(<WaitingRoute store={store} />);
+    expect(here()).toBe(callPath(7)); // the list's own address, `/programmes/all/waiting?call=7` since programme console C2
+    act(() => store.setState({ waiting: view() }));
+    await waitFor(() => expect(here()).toBe('/programmes/prog-a/decisions?call=7'));
+  });
+
+  it('the live list with the device\'s session rows says gone for a call no longer on it, and stays (review 3217 F2)', () => {
     history.replaceState(null, '', callPath(99));
     const store = mk();
     // The waiting frame first, the fleet frame after: the view is live, the rows are the device's (`saved-rows`).
     act(() => store.setState({ waiting: view(), sessions: [fleetSession({ id: 'project-a-ask', bucket: 'attention', title: 'A question' })] }));
     render(<WaitingRoute store={store} />);
     expect(screen.getAllByRole('status').map((n) => n.textContent)).toContain(SAVED_ROWS_WORD);
-    expect(document.querySelector('[data-call-target="gone"]')).not.toBeNull();
+    expect(document.querySelector('[data-call-target="gone"]')!.textContent).toBe(CALL_REDIRECT_WORDS.gone);
     expect(document.querySelector('[data-call-target="unheard"]')).toBeNull();
+    expect(here()).toBe(callPath(99));
   });
 
   it('the device\'s saved list says "not in the list saved on this device" for a call it holds in neither list, never gone (review 3222 F1)', () => {
@@ -281,25 +273,35 @@ describe('a call named in the URL (D-8808, D-8809)', () => {
     expect(document.querySelector('[data-call-target="gone"]')).toBeNull();
   });
 
-  it('a view that arrives after the mount still opens and marks the call', () => {
-    history.replaceState(null, '', callPath(7));
+  it('the list itself draws no call', () => {
     const store = mk();
-    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: null }));
+    act(() => store.setState({ fleetFrameSeen: true, sessions: [], waiting: view() }));
     render(<WaitingRoute store={store} />);
-    act(() => store.setState({ waiting: view() }));
-    const li = document.querySelector('li[data-call="7"]')!;
-    expect(li.getAttribute('aria-current')).toBe('true');
-    expect(li.closest('details')!.hasAttribute('open')).toBe(true);
+    expect(document.querySelector('[data-call]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Seen' })).toBeNull();
   });
 });
 
 describe('the routes\' own paths', () => {
   // D-8808, D-8809: a call is a place in the list, so its address is a query on the list's route.
   it('a call\'s path is the list\'s path with ?call=, on the waiting route, and reads back', () => {
-    expect(callPath(7)).toBe('/waiting?call=7');
+    expect(callPath(7)).toBe('/programmes/all/waiting?call=7');
     expect(matchRoute(callPath(7).split('?')[0]!)?.route.id).toBe('waiting');
     expect(callParamOf(callPath(7).slice(callPath(7).indexOf('?')))).toBe(7);
     expect(callParamOf('?call=7&programme=prog-a')).toBe(7);
+  });
+  // Programme console C3: a call's place on its programme's Decisions tab, and the tab's own route.
+  it('a call\'s Decisions path is the programme\'s tab path with ?call=, on the programme-tab route, and reads back', () => {
+    expect(programmeTabPath('prog-a', 'decisions')).toBe('/programmes/prog-a/decisions');
+    expect(decisionsCallPath('prog-a', 7)).toBe('/programmes/prog-a/decisions?call=7');
+    const at = matchRoute('/programmes/prog-a/decisions');
+    expect([at?.route.id, at?.param, at?.rest]).toEqual(['programme-tab', 'prog-a', ['decisions']]);
+    expect(programmeTabOf(at)).toBe('decisions');
+    expect(callParamOf(decisionsCallPath('prog-a', 7).slice(decisionsCallPath('prog-a', 7).indexOf('?')))).toBe(7);
+    for (const t of ['work', 'runs', 'waiting', 'decisions', 'history']) expect(matchRoute(`/programmes/prog-a/${t}/`)?.route.id, t).toBe('programme-tab');
+    for (const bad of ['/programmes/prog-a/mail', '/programmes/a.b/decisions', '/programmes/prog-a/decisions/x']) expect(matchRoute(bad)?.route.id ?? null, bad).not.toBe('programme-tab');
+    expect(programmeTabOf(matchRoute('/programmes/prog-a'))).toBe('work');
+    expect(programmeTabOf(matchRoute('/programmes/prog-a/history'))).toBe('history');
   });
   it('callParamOf refuses anything but a canonical positive safe integer', () => {
     for (const bad of ['?call=0', '?call=07', '?call=-1', '?call=abc', '', '?programme=x', `?call=${Number.MAX_SAFE_INTEGER + 1}`]) {
@@ -313,7 +315,10 @@ describe('the routes\' own paths', () => {
     expect(matchRoute(itemPath(12))?.param).toBe('12');
     const row = ROUTES.find((r) => r.id === 'waiting')!;
     expect(matchRoute(row.path!)?.route.id).toBe('waiting');
-    expect(itemPath(1).startsWith(`${row.path}/`)).toBe(true);
+    // Programme console C2: the list moved to the All programmes scope and an item kept its address, so an item's page is
+    // the item row's (`ITEM_PATH_HEAD`), no longer under the list's path; both still sit under the Waiting place.
+    expect(itemPath(1).startsWith(`${ITEM_PATH_HEAD}/`)).toBe(true);
+    expect(topRouteOf(itemPath(1))?.id).toBe('waiting');
   });
 
   // The map and report items read their migration (D-8186, D-8737's handover): the page hands `ItemView` the body.
@@ -365,7 +370,7 @@ describe('the routes\' own paths', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
   });
 
-  // Put back on a settled report only while its migration reads applied (D-9492, P13).
+  // Put back on a settled report only while its migration reads `applied` or `failed` (D-9492, D-9518, P13).
   const settledReport = (id: number, over: Record<string, unknown> = {}) => itemView({ id, state: 'done', action: { verb: 'linear-report', migrationId: 4 }, ...over });
   const showReport = async (item: ReturnType<typeof itemView>, read: Promise<MigrationView>, settle: () => Promise<void>) => {
     const store = mk();
@@ -387,7 +392,14 @@ describe('the routes\' own paths', () => {
     expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull();
   });
 
-  it('a settled report whose migration read failed draws no Put back', async () => {
+  it('a settled report whose migration reads failed draws Put back and not Done (D-9518)', async () => {
+    // A read that SUCCEEDS and answers state `failed` (the cutover failed): not the refused read of the next case.
+    await showReport(settledReport(36), Promise.resolve(migrationView({ id: 4, state: 'failed' as MigrationView['state'] })),
+      async () => { await screen.findByRole('button', { name: 'Put back' }); });
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+
+  it('a settled report whose migration read is refused draws no Put back', async () => {
     await showReport(settledReport(33), Promise.reject(new ApiError(404, { ok: false, error: 'not-found' })),
       async () => { await screen.findByText(MIGRATION_BODY_TEXT.unread); });
     expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull();
@@ -399,7 +411,7 @@ describe('the routes\' own paths', () => {
     expect(screen.queryByRole('button', { name: 'Put back' })).toBeNull();
   });
 
-  it('an open report whose migration read failed still draws Put back and Done', async () => {
+  it('an open report whose migration read is refused still draws Put back and Done', async () => {
     await showReport(itemView({ id: 35, action: { verb: 'linear-report', migrationId: 4 } }), Promise.reject(new ApiError(404, { ok: false, error: 'not-found' })),
       async () => { await screen.findByText(MIGRATION_BODY_TEXT.unread); });
     expect(screen.getByRole('button', { name: 'Put back' })).toBeTruthy();
@@ -488,7 +500,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     fireEvent.click(within(strip()).getByRole('button', { name: 'Previous item' }));
     expect(here()).toBe('/waiting/2');
     fireEvent.click(within(strip()).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
   });
 
   it('each step is a history entry: Back returns to the item it came from, with its own place', async () => {
@@ -510,7 +522,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     expect(location.pathname).toBe('/waiting/1');
     expect(new URLSearchParams(location.search).get('from')).toBe('waiting:prog-a');
     fireEvent.click(within(nav).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting?programme=prog-a');
+    expect(here()).toBe('/programmes/all/waiting?programme=prog-a');
   });
 
   // REVIEW 1537 F2 (keeping review 1402's F3, as ruled in fix round 1): an item opened from its programme's Goals page steps along
@@ -559,12 +571,12 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
   function Ladder({ store }: { store: ReturnType<typeof mk> }) {
     const { path } = useLocation();
     const id = /^\/waiting\/(\d+)$/.exec(path)?.[1] ?? null;
-    if (path === '/waiting') return <WaitingRoute store={store} />;
+    if (path === '/programmes/all/waiting') return <WaitingRoute store={store} />;
     return id === null ? <p>at {path}</p> : <ItemRouteAt param={id} store={store} />;
   }
 
   it('an item opened from a filtered list steps along it and goes back to it', () => {
-    history.replaceState(null, '', '/waiting?programme=prog-b');
+    history.replaceState(null, '', '/programmes/all/waiting?programme=prog-b');
     render(<Ladder store={rig()} />);
     expect(screen.queryByRole('button', { name: /Four/ })).toBeNull(); // prog-a's: not on the filtered list
     fireEvent.click(screen.getByRole('button', { name: /Three/ }));
@@ -575,13 +587,13 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     expect(within(strip()).getByText('2 of 2')).toBeTruthy();
     expect((within(strip()).getByRole('button', { name: 'Next item' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(strip()).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting?programme=prog-b');
+    expect(here()).toBe('/programmes/all/waiting?programme=prog-b');
     expect(within(screen.getByRole('navigation', { name: 'Programmes' })).getByRole('button', { name: /prog-b/ })
       .getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('button', { name: /Four/ })).toBeNull();
     // Clearing the filter shows every programme.
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Programmes' })).getByRole('button', { name: /All programmes/ }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
     expect(screen.getByRole('button', { name: /Four/ })).toBeTruthy();
   });
 
@@ -592,7 +604,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     expect(location.pathname).toBe('/waiting/2');
     expect(new URLSearchParams(location.search).get('from')).toBe('waiting:prog-b');
     fireEvent.click(within(nav).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(location.pathname).toBe('/waiting');
+    expect(location.pathname).toBe('/programmes/all/waiting');
     expect(new URLSearchParams(location.search).get('programme')).toBe('prog-b');
   });
 
@@ -610,7 +622,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     const nav = openAt(`/waiting/2?from=${encodeURIComponent(from)}`, 2);
     expect(within(nav).getByText('2 of 4')).toBeTruthy();
     fireEvent.click(within(nav).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
   });
 
   it('the way back is a labelled control at every width, never the chevron the desk shell hides', () => {
@@ -632,14 +644,14 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     render(<ItemRouteAt param="77" store={rig()} />);
     expect(screen.getByText('That item is not on the list any more.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
   });
 
   it('an item that is gone goes back to the combined list when its from names a programme no list holds', () => {
     history.replaceState(null, '', `/waiting/77?from=${encodeURIComponent('programme:zzz')}`);
     render(<ItemRouteAt param="77" store={rig()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
   });
 
   it('a programme whose items are all cleared has nothing to filter to: the way back from its cleared item is the combined list', () => {
@@ -650,7 +662,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
     history.replaceState(null, '', `/waiting/9?from=${encodeURIComponent('waiting:prog-a')}`);
     render(<ItemRouteAt param="9" store={store} />);
     fireEvent.click(within(strip()).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(here()).toBe('/waiting');
+    expect(here()).toBe('/programmes/all/waiting');
   });
 
   /** The column the frame draws beside the item on a desk (`ItemListColumn`), at `url`, with a stand-in for the fleet column. */
@@ -720,20 +732,20 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
   });
 
   it('the combined list opens an item with its side rail\'s filter in the link, and keeps the filter in its own URL', () => {
-    history.replaceState(null, '', '/waiting');
+    history.replaceState(null, '', '/programmes/all/waiting');
     render(<WaitingRoute store={rig()} />);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Programmes' })).getByRole('button', { name: /prog-a/ }));
-    expect(here()).toBe('/waiting?programme=prog-a');
+    expect(here()).toBe('/programmes/all/waiting?programme=prog-a');
     fireEvent.click(screen.getByRole('button', { name: /Four/ }));
     expect(location.pathname).toBe('/waiting/4');
     expect(new URLSearchParams(location.search).get('from')).toBe('waiting:prog-a');
   });
 
   it('the filter is the URL\'s alone: a door tap to the bare list shows every programme', () => {
-    history.replaceState(null, '', '/waiting?programme=prog-a');
+    history.replaceState(null, '', '/programmes/all/waiting?programme=prog-a');
     render(<WaitingRoute store={rig()} />);
     expect(screen.queryByRole('button', { name: /Two/ })).toBeNull();
-    act(() => navigate('/waiting'));
+    act(() => navigate('/programmes/all/waiting'));
     expect(screen.getByRole('button', { name: /Two/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Four/ })).toBeTruthy();
     expect(within(screen.getByRole('navigation', { name: 'Programmes' })).getByRole('button', { name: /All programmes/ })
@@ -741,7 +753,7 @@ describe('moving between items (plan PL9; spec §2 "Moving between items", D23)'
   });
 
   it('the combined list reads its filter back from its URL, as the way back leaves it', () => {
-    history.replaceState(null, '', '/waiting?programme=prog-b');
+    history.replaceState(null, '', '/programmes/all/waiting?programme=prog-b');
     render(<WaitingRoute store={rig()} />);
     expect(screen.queryByRole('button', { name: /Four/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Two/ })).toBeTruthy();
@@ -901,7 +913,7 @@ describe('the walk keeps its place while the operator stays on one item (fix rou
     const beside = screen.getByRole('complementary', { name: 'The list beside this item' });
     expect(within(beside).queryAllByRole('button').filter((b) => b.hasAttribute('data-item')).map((b) => b.getAttribute('data-item'))).toEqual(['30']);
     fireEvent.click(within(strip()).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+    expect(location.pathname + location.search).toBe('/programmes/all/waiting?programme=prog-a');
   });
 
   it('the column draws the list the strip names: an item its from-list does not hold walks the combined list, before and after it leaves (follow-up F3)', () => {
@@ -932,7 +944,7 @@ describe('the walk keeps its place while the operator stays on one item (fix rou
     const beside = screen.getByRole('complementary', { name: 'The list beside this item' });
     expect(within(beside).queryAllByRole('button').filter((b) => b.hasAttribute('data-item')).map((b) => b.getAttribute('data-item'))).toEqual(['30']);
     fireEvent.click(within(strip()).getByRole('button', { name: 'Back to Waiting on you' }));
-    expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+    expect(location.pathname + location.search).toBe('/programmes/all/waiting?programme=prog-a');
   });
 
   // Carry C (D-7951), review 1408 F3: with the item gone and its place kept, the region says the place alone, never "2 of 3, ".

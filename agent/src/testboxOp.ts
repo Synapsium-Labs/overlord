@@ -31,12 +31,14 @@ import { closeSync, constants as fsConstants, openSync, readSync } from 'node:fs
 import os from 'node:os';
 import path from 'node:path';
 import {
-  TESTBOX_CAPTURE_DEADLINE_MS, TESTBOX_PROBE_DEADLINE_MS, readTestboxCaptureReply, updateLauncherPath,
+  OWN_LISTS_UNREAD_DETAIL, TESTBOX_CAPTURE_DEADLINE_MS, TESTBOX_PROBE_DEADLINE_MS, readTestboxCaptureReply, updateLauncherPath,
   type TestboxBoxRead, type TestboxCaptureReply, type TestboxHostMeasure, type TestboxHostTools, type TestboxOpReply, type TestboxToolsSyncReply,
 } from '../../shared/agent-protocol.js';
 import { isReleaseTag } from '../../shared/api.js';
 import type { CaptureRecipe } from '../../shared/claudeBuildCapture.js';
+import type { FleetRole } from '../../shared/fleetRoles.js';
 import { parseBuildInfo } from '../../shared/buildinfo.js';
+import { ownListsResultUnread } from '../../shared/ownListsResult.js';
 import { readTestboxFrame, TESTBOX_TOOLS, type StatusAnswer, type TestboxTool, type ToolsSync } from '../../shared/testbox.js';
 import { absPath, durationMs, parseKnobLines, type KnobLine } from './testbox/config.js';
 import { boundedExec, type Exec } from './testbox/exec.js';
@@ -57,7 +59,7 @@ export const PROBES: Readonly<Record<TestboxTool, { readonly file: string | 'CCR
 /** The longest a token or build stamp read may be. */
 const SMALL_FILE_MAX = 64 * 1024;
 /** The WebSocket close code of a frame the service will not take (the service's `POLICY_CLOSE_CODE`). */
-const POLICY_CLOSE_CODE = 1008;
+export const POLICY_CLOSE_CODE = 1008;
 
 export interface TestboxOpSeams {
   /** The bounded spawner, given the child's whole environment and its bound. */
@@ -128,7 +130,7 @@ export function hostRelease(home: string): string | null {
   return isReleaseTag(v) ? v : null;
 }
 
-interface HostRead {
+export interface HostRead {
   readonly measure: TestboxHostMeasure;
   /** The settings, or why they could not be read. */
   readonly knobs: { readonly ok: true; readonly lines: ReadonlyMap<string, KnobLine> } | { readonly ok: false; readonly why: string };
@@ -139,7 +141,7 @@ const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== 
 /** The fleet host's test box settings: the fixed `ccrc test --testbox-knobs host` spawn on `pathEnv`, validated by the
  *  wrapper's own printer. The settings printer needs a shell's PATH of its own; the `testbox` ops give it the user
  *  manager's, the capture op the agent's. Never throws. */
-async function readKnobs(home: string, pathEnv: string, s: TestboxOpSeams): Promise<HostRead['knobs']> {
+export async function readKnobs(home: string, pathEnv: string, s: TestboxOpSeams): Promise<HostRead['knobs']> {
   // The launcher every fixed spawn of the update, token-sync and account ops starts from (`updateLauncherPath`).
   const knobRun = await Promise.resolve().then(() => s.exec({ HOME: home, PATH: pathEnv, LANG: 'C' }, TESTBOX_PROBE_DEADLINE_MS)(
     updateLauncherPath(home), KNOBS_ARGV,
@@ -170,12 +172,12 @@ async function readHost(home: string, s: TestboxOpSeams): Promise<HostRead> {
   return { measure: { tools: ordered, release: hostRelease(home), measuredAt: utcSecond(s.now()) }, knobs };
 }
 
-interface BoxTarget { readonly url: string; readonly token: string; readonly deadlineMs: number }
+export interface BoxTarget { readonly url: string; readonly token: string; readonly deadlineMs: number }
 
 const knob = (lines: ReadonlyMap<string, KnobLine>, key: string): string | null => lines.get(key)?.value ?? null;
 
 /** The settings to the box to call, or the op's failure. */
-function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<TestboxBoxRead, { ok: false }> {
+export function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<TestboxBoxRead, { ok: false }> {
   if (!knobs.ok) return { ok: false, failure: 'unreachable', detail: `the test box settings cannot be read: ${knobs.why}` };
   const url = knob(knobs.lines, 'CCRC_TESTBOX_URL');
   if (url === null) return { ok: false, failure: 'unreachable', detail: 'the settings printer gave no CCRC_TESTBOX_URL' };
@@ -191,7 +193,7 @@ function boxTarget(home: string, knobs: HostRead['knobs']): BoxTarget | Extract<
   }
 }
 
-const wsUrl = (u: string): string => u.replace(/^http(s?):\/\//, 'ws$1://');
+export const wsUrl = (u: string): string => u.replace(/^http(s?):\/\//, 'ws$1://');
 
 /** One connection: the hello, the status answer, and (for the sync) the frame after it, within the deadline. */
 export function callBox(t: BoxTarget, frame: ToolsSync | null): Promise<TestboxBoxRead> {
@@ -274,15 +276,16 @@ export interface TestboxCaptureSeams {
   readonly deadlineMs?: number;
 }
 
-/** The field a recipe's reply carries as null when there is no result: `delivery` or `frames`, none for build trust. */
-const recipeNull = (recipe: CaptureRecipe): { delivery: null } | { frames: null } | Record<string, never> =>
-  (recipe === 'delivery' ? { delivery: null } : recipe === 'frames' ? { frames: null } : {});
+/** The field a recipe's reply carries as null when there is no result: `delivery`, `frames` or `ownLists`, none for build
+ *  trust. */
+const recipeNull = (recipe: CaptureRecipe): { delivery: null } | { frames: null } | { ownLists: null } | Record<string, never> =>
+  (recipe === 'delivery' ? { delivery: null } : recipe === 'frames' ? { frames: null } : recipe === 'own-lists' ? { ownLists: null } : {});
 
 const freshCaptureId = (): string => randomBytes(16).toString('hex');
 
 /** One connection for a capture: the hello, the status answer, one `capture.submit`, then that capture's states until
  *  `refused` or `ended`. Frames of another type or for another capture id are not this call's and are ignored. */
-function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadlineMs: number, recipe: CaptureRecipe = 'build-trust', part?: number): Promise<TestboxCaptureReply> {
+function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadlineMs: number, recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole): Promise<TestboxCaptureReply> {
   return new Promise((resolve) => {
     let done = false;
     let submitted = false;
@@ -295,10 +298,12 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       try { ws.close(); } catch { /* closed */ }
       // A delivery request's reply always carries `delivery` (Desktop polish wave 178); a build-trust reply never does.
       // A frames request's reply always carries `frames` the same way (wave 187), and never `delivery`.
-      const delivery = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null } : {};
-      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...delivery };
+      // An own-lists request's reply always carries `ownLists` the same way (own lists W1b), and never the others.
+      const recipeField = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null }
+        : recipe === 'own-lists' ? { ownLists: rest.ownLists ?? null } : {};
+      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...recipeField };
       // The server's reader is the judge of a reply: one it would refuse is an unanswered capture, never sent on.
-      if (readTestboxCaptureReply(reply, build, recipe, part) === null) {
+      if (readTestboxCaptureReply(reply, build, recipe, part, role) === null) {
         resolve({ outcome: submitted ? 'unanswered' : 'bad-answer', refusal: null, result: null, detail: 'the reply was off its shape', ...recipeNull(recipe) });
         return;
       }
@@ -321,7 +326,8 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
         submitted = true;
         clearTimeout(timer);
         timer = setTimeout(() => finish('unanswered', { detail: `no verdict within ${deadlineMs} ms` }), deadlineMs);
-        ws.send(JSON.stringify(recipe === 'delivery' || recipe === 'frames' ? { t: 'capture.submit', captureId, build, recipe, part } : { t: 'capture.submit', captureId, build }));
+        ws.send(JSON.stringify(recipe === 'delivery' || recipe === 'frames' ? { t: 'capture.submit', captureId, build, recipe, part }
+          : recipe === 'own-lists' ? { t: 'capture.submit', captureId, build, recipe, role } : { t: 'capture.submit', captureId, build }));
         return;
       }
       // Whether a frame is this capture's is read off its own fields, so a frame the reader refuses is still told apart.
@@ -329,14 +335,26 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       try { raw = JSON.parse(text); } catch { return; }
       if (typeof raw !== 'object' || raw === null || (raw as { t?: unknown }).t !== 'capture.state' || (raw as { captureId?: unknown }).captureId !== captureId) return;
       const r = readTestboxFrame(text);
-      if (!r.ok) { finish('unanswered', { detail: `a frame for this capture was refused: ${r.reason}` }); return; }
+      if (!r.ok) {
+        // An own-lists capture's ended frame whose result this side's reader refuses, with the frame otherwise reading, is
+        // a result shape it refuses (most likely another release's), not a box fault (spec 2026-12-14, review 6121 F1): told apart as `unread`.
+        if (recipe === 'own-lists' && role !== undefined && (raw as { state?: unknown }).state === 'ended'
+          && ownListsResultUnread((raw as { ownLists?: unknown }).ownLists, build, role)) {
+          const bare = readTestboxFrame(JSON.stringify({ ...(raw as Record<string, unknown>), ownLists: null }));
+          if (bare.ok && bare.value.t === 'capture.state' && bare.value.build === build) { finish('unread', { detail: OWN_LISTS_UNREAD_DETAIL }); return; }
+        }
+        finish('unanswered', { detail: `a frame for this capture was refused: ${r.reason}` });
+        return;
+      }
       if (r.value.t !== 'capture.state') return;
       const f = r.value;
       if (f.build !== build) { finish('unanswered', { detail: 'a state for another build' }); return; }
       // A state frame has its submission's shape (the capture owner's call 1135): a delivery capture's frames carry
       // `delivery`, a build-trust capture's never do; either one off it is no answer to trust.
       // The same for a frames capture's `frames`, and a frame carrying the other recipe's field is off shape (wave 187).
-      if ((recipe === 'delivery') !== Object.prototype.hasOwnProperty.call(f, 'delivery') || (recipe === 'frames') !== Object.prototype.hasOwnProperty.call(f, 'frames')) {
+      // An own-lists capture's frames carry `ownLists` and no other recipe's field (own lists W1b).
+      if ((recipe === 'delivery') !== Object.prototype.hasOwnProperty.call(f, 'delivery') || (recipe === 'frames') !== Object.prototype.hasOwnProperty.call(f, 'frames')
+        || (recipe === 'own-lists') !== Object.prototype.hasOwnProperty.call(f, 'ownLists')) {
         finish('unanswered', { detail: `a state frame off its ${recipe} submission's shape` });
         return;
       }
@@ -350,8 +368,18 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
         finish('unanswered', { detail: `a result for part ${f.frames.part}, not the part ${String(part)} submitted` });
         return;
       }
+      // The frame's reader reads an own-lists result for the role it carries; this check alone binds it to the role submitted.
+      if (recipe === 'own-lists' && f.ownLists !== undefined && f.ownLists !== null && f.ownLists.role !== role) {
+        finish('unanswered', { detail: `a result for role ${f.ownLists.role}, not the role ${String(role)} submitted` });
+        return;
+      }
       if (f.state === 'refused') finish('refused', { refusal: f.refusal, detail: f.detail });
-      else if (f.state === 'ended') finish('answered', { result: f.result, detail: f.detail, ...(recipe === 'delivery' ? { delivery: f.delivery ?? null } : recipe === 'frames' ? { frames: f.frames ?? null } : {}) });
+      else if (f.state === 'ended') {
+        finish('answered', {
+          result: f.result, detail: f.detail,
+          ...(recipe === 'delivery' ? { delivery: f.delivery ?? null } : recipe === 'frames' ? { frames: f.frames ?? null } : recipe === 'own-lists' ? { ownLists: f.ownLists ?? null } : {}),
+        });
+      }
     });
     ws.addEventListener('close', (e) => {
       if (!submitted) {
@@ -370,12 +398,12 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
 /** The `testbox-capture` op: one `capture.submit` for `build` on the box named by the fleet host's settings, and the
  *  capture's verdict, refusal or silence. Spawns only the settings printer; reads only the token file. Never throws. */
 export async function captureTestbox(
-  build: string, seams: TestboxOpSeams & TestboxCaptureSeams, home: string = os.homedir(), recipe: CaptureRecipe = 'build-trust', part?: number,
+  build: string, seams: TestboxOpSeams & TestboxCaptureSeams, home: string = os.homedir(), recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole,
 ): Promise<TestboxCaptureReply> {
   const knobs = await readKnobs(home, seams.agentPath, seams);
   const target = boxTarget(home, knobs);
   if (!('url' in target)) {
     return { outcome: target.failure, refusal: null, result: null, detail: target.detail, ...recipeNull(recipe) };
   }
-  return callBoxCapture(target, build, (seams.randomId ?? freshCaptureId)(), seams.deadlineMs ?? TESTBOX_CAPTURE_DEADLINE_MS, recipe, part);
+  return callBoxCapture(target, build, (seams.randomId ?? freshCaptureId)(), seams.deadlineMs ?? TESTBOX_CAPTURE_DEADLINE_MS, recipe, part, role);
 }

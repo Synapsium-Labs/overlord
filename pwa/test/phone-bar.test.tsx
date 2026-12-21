@@ -1,14 +1,15 @@
 // Getting around on a phone (desktop-polish PL10, D-7952; spec 2026-10-31 §2, D25; §9 "Getting around on a phone").
 //
 // The console's ONE list of places (`lib/places.ts`) is read by the phone's bottom bar (`PhoneBar`, both skins' `PhoneNav`),
-// Refined's desk bar and Instrument's top bar doors. The phone bar shows every place, fleet first, with their badges and a Search door,
-// on every page but an open session; a desk's navigation shows no fleet place; nothing changes inside a session. jsdom applies
+// Refined's desk bar and Instrument's top bar doors. The phone bar shows its places (Projects, Waiting, the Throne Room while
+// its door is drawn, the Fleet) with their badges, then More (the Machinery places, programme console C6) and Search, on every
+// page but an open session; a desk's navigation shows no fleet place; nothing changes inside a session. jsdom applies
 // no media query, so the width is the frame's `useMediaQuery` answer (`atWidth`), and the bar's real layout is the browser
 // leg's (`browser/phone-bar.browser.test.ts`).
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { INSTRUMENT, REFINED } from '@ccrc/ui';
 import { fleetSession } from './fleetFixture';
 import type { RunSummary } from '../../shared/api';
@@ -32,9 +33,8 @@ const { useOverlordStore } = await import('../src/stores/overlord');
 
 /** No Overlord: the places every bar draws before `overlord-v1` (Overlord W1 home). */
 const NONE = { kind: 'none' } as const;
-const HOME_NONE = { place: 'fleet', why: 'none' } as const;
 const PLACES = placesFor(false, NONE, 'not-served');
-const DESK_PLACES = deskPlacesFor(false, NONE, HOME_NONE, 'not-served');
+const DESK_PLACES = deskPlacesFor(false, NONE, 'not-served');
 const DESK_DOORS = deskDoorsFor(DESK_PLACES);
 const { setSkin } = await import('../src/lib/skin');
 const { useFleetStore } = await import('../src/stores/fleet');
@@ -56,11 +56,19 @@ function atWidth(width: number): void {
 
 const SESSION = fleetSession({ id: 'lane-a-quiet', bucket: 'idle' });
 /** The places as the operator steers them, written out here rather than read back from `PLACES`. */
-const PHONE_DOORS = ['go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
-const DESK_TABS = ['go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-docs'];
+/** Programme console C6 (design 2026-12-15 §6 call 11): Projects, Waiting, the Fleet, then More (no command: it opens the
+ *  Machinery sheet) and Search (D-9820). */
+const MORE = '(more)';
+const PHONE_DOORS = ['go-projects', 'go-waiting', 'go-fleet', MORE, 'open-palette'];
+/** With the Overlord's door: the Throne Room after Waiting, before the Fleet. */
+const PHONE_DOOR_DOORS = ['go-projects', 'go-waiting', 'go-overlord', 'go-fleet', MORE, 'open-palette'];
+/** A desk's places: Projects alone, then the Machinery menu (C6). */
+const DESK_TABS = ['go-projects'];
 
 const phoneBar = (): HTMLElement | null => document.querySelector<HTMLElement>('nav.shell-phone-nav');
-const doorsOf = (el: Element): string[] => [...el.querySelectorAll('[data-command]')].map((d) => d.getAttribute('data-command')!);
+/** A bar's doors in order: each place's command, and More, which runs no command, as `(more)`. */
+const doorsOf = (el: Element): string[] =>
+  [...el.querySelectorAll('.phone-bar-door, [data-command]')].map((d) => d.getAttribute('data-command') ?? MORE);
 
 /** The app loaded at `path`, as a first load. A Docs page is reached inside the console instead: a tab whose first page is a
  *  Docs address is a Docs tab, which draws no phone bar (desktop polish wave 174; `docs-own-tab.test.tsx`). */
@@ -100,17 +108,17 @@ function withOverlord(words: readonly string[] = ['overlord-v1']): void {
 }
 
 describe('the one list of places', () => {
-  it('every place is a top route, in the operator\'s order, fleet first; the desk list is the same less the fleet', () => {
-    // Flows is a desk place only (`phone: false`, flows design 2026-11-19 §9): `placesFor` leaves it out of the phone's list,
-    // and the desk list carries it.
-    expect(PLACES.map((p) => `go-${p.id}`)).toEqual(PHONE_DOORS.slice(0, -1));
-    expect(DESK_PLACES.filter((p) => p.phone === false).map((p) => p.id)).toEqual(['flows']);
+  it('every place is a top route, in the operator\'s order, Projects first; the desk list is Projects alone', () => {
+    // Waiting and the Fleet are the phone bar's only (`desk: false`): the bell is Waiting's on a desk (C2, call 6), and the side
+    // panel the Fleet's (D25).
+    expect(PLACES.map((p) => `go-${p.id}`)).toEqual(PHONE_DOORS.slice(0, -2));
+    expect(PLACES.filter((p) => p.desk === false).map((p) => p.id)).toEqual(['waiting', 'fleet']);
     for (const p of PLACES) expect(ROUTES.find((r) => r.id === p.id)?.top, p.id).toBe(true);
     expect(DESK_PLACES.map((p) => `go-${p.id}`)).toEqual(DESK_TABS);
   });
 
   it('the bar shows on every page but an open session', () => {
-    for (const path of ['/', '/fleet', '/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/docs/project-a/specs/a.md', '/settings', '/runs', '/nope']) {
+    for (const path of ['/', '/fleet', '/programmes/all/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/docs/project-a/specs/a.md', '/settings', '/runs', '/nope']) {
       expect(phoneBarShown(path), path).toBe(true);
     }
     expect(phoneBarShown(`/s/${SESSION.id}`)).toBe(false);
@@ -138,7 +146,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
 
     it('the phone bar shows the desk places with their badges on the ledger pages', () => {
       for (const width of [360, 390, 899]) {
-        for (const path of ['/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/settings', '/fleet']) {
+        for (const path of ['/programmes/all/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/settings', '/fleet']) {
           atWidth(width);
           mount(path);
           const bar = phoneBar();
@@ -147,13 +155,13 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
           expect(doorsOf(bar!), `${width} ${path}`).toEqual(PHONE_DOORS);
           // The badge is the one count every door reads: one open item waits on the operator, one session asks nothing.
           expect(within(bar!).getByRole('button', { name: 'Waiting, 1 waiting on you' })).toHaveAttribute('data-command', 'go-waiting');
-          expect(within(bar!).getByRole('button', { name: 'Inbox' })).toBeInTheDocument();
+          expect(within(bar!).getByRole('button', { name: 'More' })).toBeInTheDocument();
           // Each door is named by the word it shows, and that word begins its name (review 1723 N1): a place door shows its
-          // place's title, or the place's `short` word where it has one ("Waiting", review 1722); the Search door
-          // (`open-palette`) shows "Search", named "Search and commands" (review 1740 F6).
-          for (const door of bar!.querySelectorAll<HTMLElement>('[data-command]')) {
+          // place's title, or the place's `short` word where it has one ("Waiting", review 1722); More shows "More"; the Search
+          // door (`open-palette`) shows "Search", named "Search and commands" (review 1740 F6).
+          for (const door of bar!.querySelectorAll<HTMLElement>('.phone-bar-door')) {
             const word = door.querySelector('.phone-bar-word')?.textContent ?? '';
-            expect(word, door.getAttribute('data-command')!).not.toBe('');
+            expect(word, door.getAttribute('data-command') ?? MORE).not.toBe('');
             expect(door.getAttribute('aria-label')!.startsWith(word), `${door.getAttribute('aria-label')} begins with ${word}`).toBe(true);
           }
           cleanup();
@@ -161,14 +169,13 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       }
     });
 
-    // Overlord W1 home, Task 3 (plan question 13): the Overlord's door is first while one is designated, under its word only;
-    // a door keeps the width its word needs (`PHONE_DOOR_FIT_PX`), so the bar sheds places from the end, reached through Search.
-    it('with overlord-v1 and an Overlord the Overlord door is first; narrower bars shed Docs, then Accounts, to Search', () => {
+    // Overlord W1 home, Task 3 (plan question 13): the Overlord's door follows Waiting while one is designated; a door keeps the
+    // width its word needs (`PHONE_DOOR_FIT_PX`), so a bar too narrow for six sheds Waiting, reached through Search (programme
+    // console C6: four places beside More and Search fit from 300 px).
+    it('with overlord-v1 and an Overlord the Overlord door follows Waiting; every door fits from 300 px, and Waiting sheds below', () => {
       const cases: ReadonlyArray<readonly [number, readonly string[]]> = [
-        [412, ['go-overlord', ...PHONE_DOORS]],
-        [390, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs')]],
-        [360, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs')]],
-        [320, ['go-overlord', ...PHONE_DOORS.filter((d) => d !== 'go-docs' && d !== 'go-accounts')]],
+        [412, PHONE_DOOR_DOORS], [390, PHONE_DOOR_DOORS], [360, PHONE_DOOR_DOORS], [320, PHONE_DOOR_DOORS], [300, PHONE_DOOR_DOORS],
+        [299, PHONE_DOOR_DOORS.filter((d) => d !== 'go-waiting')],
       ];
       for (const [width, doors] of cases) {
         atWidth(width);
@@ -181,7 +188,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
     });
 
     // Auto-start PR 4 (spec §4, "Its door"): the door is drawn with nothing bound while the start consent is on.
-    it('with the start consent on and nothing bound the Overlord door is first; with it off, or not served, it is not', () => {
+    it('with the start consent on and nothing bound the Overlord door is drawn; with it off, or not served, it is not', () => {
       const at = 1_700_000_000_000;
       const values = { model: 'opus', accountPools: { pools: ['pool-a'], untagged: false }, lanes: [] } as const;
       const consents = [
@@ -199,12 +206,12 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
           ladder: { state: 'answered', value: { operatorRung: 'chat' } as never, at }, consent,
         }));
         mount('/fleet');
-        expect(doorsOf(phoneBar()!), `${skin} ${consent?.read.word}`).toEqual(door ? ['go-overlord', ...PHONE_DOORS] : PHONE_DOORS);
+        expect(doorsOf(phoneBar()!), `${skin} ${consent?.read.word}`).toEqual(door ? PHONE_DOOR_DOORS : PHONE_DOORS);
         cleanup();
       }
     });
 
-    it('without overlord-v1 no Overlord door is drawn, whatever the designation reads; today\'s seven at 360 px', () => {
+    it('without overlord-v1 no Overlord door is drawn, whatever the designation reads; every door at 360 px', () => {
       atWidth(360);
       vi.stubGlobal('innerWidth', 360);
       withOverlord(['continuity-v1']);
@@ -228,15 +235,19 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
     });
 
     // Review 1689 F9: the word and the pill are separated by a space, so the door's whole shown text ("Runs 2") reads as
-    // words and is in its name ("Runs, 2 needs you"). The Waiting door, named by its short word since review 1722, has its
-    // own case below.
-    it('at a low count the door\'s whole shown text is in its name (review 1689 F9)', () => {
+    // words and is in its name ("Runs, 2 needs you"). Runs is a row of the More sheet since programme console C6, and More
+    // itself counts nothing (call 6). The Waiting door, named by its short word since review 1722, has its own case below.
+    it('at a low count the door\'s whole shown text is in its name (review 1689 F9)', async () => {
       atWidth(390);
       mount('/fleet');
       const runs = [1, 2].map((id) => ({ id, program: 'p', state: 'working', closedAt: null, sessionId: null, claimedBy: 'sess-a' }) as unknown as RunSummary);
       act(() => useFleetStore.setState({ sessions: [fleetSession({ id: 'sess-a', bucket: 'attention' })], fleetFrameSeen: true, runs, runsFrameSeen: true }));
-      const door = within(phoneBar()!).getByRole('button', { name: 'Runs, 2 needs you' });
-      expect(door.querySelector('.phone-bar-count')).toHaveTextContent(/^2$/);
+      const more = within(phoneBar()!).getByRole('button', { name: 'More' });
+      expect(more.querySelector('.phone-bar-count')).toBeNull();
+      fireEvent.click(more);
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      const door = within(sheet).getByRole('button', { name: 'Runs, 2 needs you' });
+      expect(door.querySelector('.machinery-row-count')).toHaveTextContent(/^2$/);
       expect(labelInName(shownText(door), door.getAttribute('aria-label')!)).toBe(true);
     });
 
@@ -254,14 +265,15 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       expect(labelInName(shownText(door), door.getAttribute('aria-label')!)).toBe(true);
     });
 
-    it('on a fleet with no sessions the Accounts and Inbox doors are there, the durable doors to both (D-161, D-2)', () => {
+    it('on a fleet with no sessions the Accounts and Inbox doors are there, in the More sheet, the durable doors to both (D-161, D-2)', async () => {
       atWidth(390);
       act(() => { navigate('/fleet'); });
       render(<App />);
       act(() => useFleetStore.setState({ conn: 'open', sessions: [], fleetFrameSeen: true }));
-      const bar = phoneBar();
-      expect(within(bar!).getByRole('button', { name: 'Accounts' })).toHaveAttribute('data-command', 'go-accounts');
-      expect(within(bar!).getByRole('button', { name: 'Inbox' })).toHaveAttribute('data-command', 'go-inbox');
+      fireEvent.click(within(phoneBar()!).getByRole('button', { name: 'More' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      expect(within(sheet).getByRole('button', { name: 'Accounts' })).toHaveAttribute('data-command', 'go-accounts');
+      expect(within(sheet).getByRole('button', { name: 'Inbox' })).toHaveAttribute('data-command', 'go-inbox');
     });
 
     // The ruling of 2026-11-04 and review 1466 F3: a phone's chrome keeps no door to a place the bar holds. The lane cards are
@@ -295,16 +307,22 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       }
     });
 
-    it('the place the page is on or under is current; a tap goes there', () => {
+    it('the place the page is on or under is current; a tap goes there', async () => {
       atWidth(390);
       mount('/docs/project-a/specs/a.md');
       const current = (): string[] => [...phoneBar()!.querySelectorAll('[aria-current="page"]')].map((d) => d.getAttribute('data-command')!);
-      expect(current()).toEqual(['go-docs']);
+      // Docs is a row of the More sheet (programme console C6): no bar door is the page, and the sheet's Docs row is.
+      expect(current()).toEqual([]);
+      fireEvent.click(within(phoneBar()!).getByRole('button', { name: 'More' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Machinery' });
+      expect([...sheet.querySelectorAll('[aria-current="page"]')].map((d) => d.getAttribute('data-command'))).toEqual(['go-docs']);
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'Machinery' })).toBeNull(); });
       fireEvent.click(within(phoneBar()!).getByRole('button', { name: 'Fleet' }));
       expect(location.pathname).toBe('/fleet');
       expect(current()).toEqual(['go-fleet']);
       fireEvent.click(within(phoneBar()!).getByRole('button', { name: /^Waiting\b/ }));
-      expect(location.pathname).toBe('/waiting');
+      expect(location.pathname).toBe('/programmes/all/waiting');
       expect(current()).toEqual(['go-waiting']);
     });
 
@@ -316,7 +334,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
         cleanup();
       }
       for (const width of [900, 1280]) {
-        for (const path of ['/waiting', '/waiting/1', '/', `/s/${SESSION.id}`]) {
+        for (const path of ['/programmes/all/waiting', '/waiting/1', '/', `/s/${SESSION.id}`]) {
           atWidth(width);
           mount(path);
           expect(phoneBar(), `${width} ${path}`).toBeNull();
@@ -327,9 +345,9 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
 
     // Desk-nav Task A (D-8100): Instrument's wordmark is the desk's one way home, a door that runs go-home since Overlord W1 home
     // (it lands on the Fleet while no Overlord is designated); no place door goes to the Fleet at a desk (D25).
-    it('the desk bar shows no fleet place, and the phone bar shows it first', () => {
+    it('the desk bar shows no fleet place, and the phone bar shows Projects first', () => {
       atWidth(1280);
-      mount('/waiting');
+      mount('/programmes/all/waiting');
       const primary = document.querySelector('nav[aria-label="Primary"]')!;
       const desk = doorsOf(primary).filter((c) => c.startsWith('go-') && c !== 'go-home' && c !== 'go-settings' && c !== 'go-archive');
       expect(desk, 'the desk navigation').toEqual(DESK_TABS);
@@ -339,8 +357,8 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       if (skin === INSTRUMENT) expect(home[0]!.querySelector('[data-wordmark]'), 'it holds the wordmark').not.toBeNull();
       cleanup();
       atWidth(390);
-      mount('/waiting');
-      expect(doorsOf(phoneBar()!)[0]).toBe('go-fleet');
+      mount('/programmes/all/waiting');
+      expect(doorsOf(phoneBar()!)[0]).toBe('go-projects');
     });
 
     // Named for what it checks (review 1466 F19): nothing of the bar reaches an open session, at either width.
@@ -372,28 +390,29 @@ describe('the fleet reserves the bar once', () => {
 });
 
 describe("Instrument's desk doors read the one list", () => {
-  it('they are the desk places with Archive after Accounts', () => {
+  it('they are the desk places, then the Machinery menu (programme console C6; Archive is its row now)', () => {
     const ids = DESK_DOORS.filter((i) => !('reserved' in i)).map((i) => i.id);
-    expect(ids).toEqual(['waiting', 'inbox', 'runs', 'flows', 'accounts', 'archive', 'docs']);
+    expect(ids).toEqual(['projects', 'machinery']);
   });
 });
 
-// Review 3319 A5 and A7 (Overlord W1 home, plan question 14 and slug `refined-crowded-bar-sheds-words`): with the Overlord's
-// and the Fleet's tabs drawn, Refined's Fleet tab is current on `/fleet` and on a session, as Instrument's door is; below 1200 px
-// (`REF_ROOMY_QUERY`) the seven-tab bar names Waiting by its short word and draws New session as its "+" alone, and at 1200 and
-// above, or with five tabs, the full words come back. Below 1200 the bar leaves Flows off in both arms, with or without the
-// Overlord's door (`refinedDeskPlaces`, D-9209), so the default bar keeps its five uncrowded tabs there; from 1200 Flows is a
-// tab (flows design 2026-11-19 §9). jsdom lays nothing out, so the widths are the media queries' answers.
-describe("Refined's desk tabs with the Overlord's and the Fleet's", () => {
+// Review 3319 A5 (Overlord W1 home, plan question 14): a desk bar marks the page it is on. Programme console C1 retired the desk
+// Fleet tab (F5), and C6 the Waiting, Inbox and Runs tabs (design §6 call 11): Refined's bar is Projects, the Throne Room and
+// the Machinery menu at every desk width, so the crowded form that shed words below 1200 px retired with them, and Flows is a
+// row of the menu (D-9209's rule has nothing left to drop). jsdom lays nothing out, so the widths are the media queries' answers.
+describe("Refined's desk tabs with the Overlord's", () => {
   beforeEach(() => { setSkin(REFINED); });
   afterEach(() => { setSkin(REFINED); });
   const tabs = (): HTMLElement => document.querySelector<HTMLElement>('header .ref-tabs')!;
   const current = (): string[] => [...document.querySelectorAll('header [aria-current="page"]')].map((d) => d.getAttribute('data-command')!);
 
-  it('the Fleet tab is current on /fleet and on a session, in both skins, and on no other place', () => {
+  // With the Overlord's door, /fleet and a session mark no tab (Instrument's wordmark is current there), a programme marks
+  // Projects, the Throne Room its own, and a Machinery page or Waiting none: the menu's row is the page's (and the bell, C2).
+  it('no tab is current on /fleet, a session, /waiting or /runs; Projects is current on a programme; the Throne Room on its own', () => {
     for (const skin of [REFINED, INSTRUMENT]) {
       setSkin(skin);
-      for (const [where, want] of [['/fleet', ['go-fleet']], [`/s/${SESSION.id}`, ['go-fleet']], ['/waiting', ['go-waiting']]] as const) {
+      const home = skin === INSTRUMENT ? ['go-home'] : [];
+      for (const [where, want] of [['/fleet', home], [`/s/${SESSION.id}`, home], ['/programmes/all/waiting', []], ['/runs', []], ['/programmes/prog-a', ['go-projects']], ['/overlord', ['go-overlord']]] as const) {
         atWidth(1280);
         withOverlord();
         mount(where);
@@ -403,27 +422,16 @@ describe("Refined's desk tabs with the Overlord's and the Fleet's", () => {
     }
   });
 
-  it('below 1200 px the seven tabs shed words (Waiting, a "+" New session) and no bar draws Flows (D-9209); from 1200, or with five tabs, the full words, and from 1200 Flows', () => {
-    const shown = (): { waiting: string; newText: string; newName: string | null } => {
-      const fresh = document.querySelector<HTMLElement>('header .ref-bar-new')!;
-      return {
-        waiting: within(tabs()).getByRole('button', { name: /^Waiting/ }).textContent!.replace(/\s+/g, ' ').trim(),
-        newText: fresh.textContent!.trim(),
-        newName: fresh.getAttribute('aria-label') ?? fresh.textContent,
-      };
-    };
-    for (const [width, words, crowded] of [[1100, ['overlord-v1'], true], [1199, ['overlord-v1'], true], [1200, ['overlord-v1'], false], [1100, [], false], [1200, [], false]] as const) {
+  it('at every desk width the bar is Projects, the Throne Room and the Machinery menu, with New session in words', () => {
+    for (const [width, words] of [[900, ['overlord-v1']], [1100, ['overlord-v1']], [1199, []], [1200, ['overlord-v1']], [1920, []]] as const) {
       atWidth(width);
       withOverlord(words);
       mount('/fleet');
-      const m = shown();
       const label = `${width} ${words.length > 0 ? 'with the Overlord' : 'no Overlord'}`;
-      const flows = within(tabs()).queryByRole('button', { name: /^Flows/ }) !== null;
-      expect(flows, `${label}: Flows is a tab from 1200 only, in both arms (D-9209)`).toBe(width >= 1200);
-      expect(m.waiting.startsWith(crowded ? 'Waiting' : 'Waiting on you'), `${label}: ${m.waiting}`).toBe(true);
-      expect(m.waiting.startsWith('Waiting on you'), `${label}: ${m.waiting}`).toBe(!crowded);
-      expect(m.newText, label).toBe(crowded ? '+' : '+New session');
-      expect(m.newName, label).toMatch(/New session$/);
+      const names = within(tabs()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+      expect(names, label).toEqual(words.length > 0 ? ['Programmes', 'Throne Room', 'Machinery'] : ['Programmes', 'Machinery']);
+      const fresh = document.querySelector<HTMLElement>('header .ref-bar-new')!;
+      expect(fresh.textContent!.trim(), label).toBe('+New session');
       cleanup();
     }
   });

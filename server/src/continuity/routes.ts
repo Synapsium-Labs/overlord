@@ -19,13 +19,13 @@ import { refuseRoute } from '../refuse.js';
 import { REG_GENERATION_SHAPE, shapeProgramSlug, type ChildMark } from '../../../shared/api.js';
 import { CARD_BUDGET_TOKENS, isAnchorForm, type AnchorForm, type Fact } from '../../../shared/continuity-card.js';
 import {
-  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, isRenewalMode, noteKeyText, type ContinuityReadDoor,
-  type HandoverNote, type HandoverThread, type KeyFact, type NoteKey, type RenewalModeView,
+  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, noteKeyText, readHandoverNote, type ContinuityReadDoor,
+  type HandoverNote, type KeyFact, type NoteKey, type RenewalModeView,
 } from '../../../shared/continuity.js';
 import {
   TIMER_FIRED_SHOWN_MS, overlordTimerStamp, timerNoteFits, type FiredTimerView, type OverlordTimersRead, type TimerDoor, type TimerOwner, type TimerView,
 } from '../../../shared/continuity-timers.js';
-import { BACKSTOP_ZONE_MAX, isBackstopHour, isBackstopZone, type BackstopRead } from '../../../shared/renewal-readings.js';
+import type { BackstopRead } from '../../../shared/renewal-readings.js';
 import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
 import { timerCapOf } from '../../../shared/fleetRoles.js';
 import { ANCHOR_SLOT_LANE, CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
@@ -39,6 +39,9 @@ import {
   RENEW_REQUESTS_CURSOR, effectiveGeneration, newestMintedStartOf, sessionLiveGeneration, startByNonce, type TimerRow,
 } from './continuityStore.js';
 import { renewDoorVerdict, renewalModeOf, type RenewDoorFacts } from './renewNow.js';
+import { decideRenewalMode } from './renewalModeDecide.js';
+import { decideBackstop } from './renewalBackstopDecide.js';
+import { applyBackstop, applyRenewalMode } from './renewalSettings.js';
 import type { NoticeSink } from '../notice.js';
 import { designationReadOf, liveGenerationOf } from './liveGeneration.js';
 import { callerIncarnation, noteKeyReader } from './noteKeys.js';
@@ -48,6 +51,8 @@ import { roundVerdict } from './probes.js';
 import { REPORT_ID_RE, startLoadsOf } from './startLoads.js';
 import { sandboxSettle, sandboxVerdict, settleEvidenceStands, type ExpectedSurface, type WorkspaceFact } from './sandboxCheck.js';
 import { holdOfStart } from './renewalReadings.js';
+import { GO_LIVE_PROMPT_GAP_MS, goLivePromptAgain, goLivePromptOwed } from './renewalFeed.js';
+import type { DeliverResult } from './sessionHost.js';
 import type { DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import {
   NOTE_LIST_LIMIT, handoverAsked, handoverVerdict, noteKeyFact, noteListBytes, notesPage, noteVerdict, revisedNoteFact, type NoteInput,
@@ -93,14 +98,24 @@ export interface ReplyRecord {
  *  coordination serialiser, so a settle never interleaves with a designate or a retire. */
 export interface SandboxSettlePort {
   serial<T>(fn: () => Promise<T>): Promise<T>;
-  /** The Overlord's expected surface: `expectedSurfaceOf('overlord')` with the release's own lists (a test's isolated ones). */
+  /** The Overlord's expected surface: `overlordExpectedSurface` (`overlordExpectedSurface.ts`), the own-lists table's lists read
+   *  for the Overlord's launch digest, or a test's isolated ones through the seam that replaces the table. */
   expected(): ExpectedSurface | null;
   read(): DesignationRead;
   /** The pending attempt becomes the binding; `ok: false` names why (the authority journal refused it, a row it cannot read).
    *  `previous` is the old body a rebind's go-live unbound (designation B), which the settle drains next. `failed: 'consent-off'`:
-   *  a lane attempt the go-live ended instead, its stop owed (auto-start PR 3, D-9342), which the settle drains next. */
+   *  a lane attempt the go-live ended instead, its stop owed (auto-start PR 3, D-9342), which the settle drains next. `recarded`
+   *  (Overlord wave 405): the walk whose `carded` clock the go-live restarted, or null; absent (an older wiring) reads as null. */
   goLive(sessionId: string, generation: string, at: number):
-    { readonly ok: boolean; readonly detail?: string; readonly previous?: string | null; readonly failed?: 'consent-off' };
+    { readonly ok: boolean; readonly detail?: string; readonly previous?: string | null; readonly failed?: 'consent-off';
+      readonly recarded?: 'live' | 'shadow' | null };
+  /** Types the Overlord's first prompt into the body (wave 405): the renewal host itself, never through the doors' record of their
+   *  own first prompts (`overlordStartSteps.ts#recordFirstPrompts`), so the go-live's line never covers a later generation's. Absent
+   *  (a test of another door, an older wiring): nothing is typed at go-live, and the restarted clock's re-nudge asks the card. */
+  firstPrompt?(sessionId: string): Promise<DeliverResult>;
+  /** The wait between two tries of that prompt, through the server's scheduler (this file reads no ambient timer). Absent: the
+   *  prompt is tried once. */
+  pause?(ms: number): Promise<void>;
   /** The pending attempt ends `overlord-sandbox-unmet`, its stop owed; `changed` is false when it was no longer pending. `hold`,
    *  when given, is written by the one hold writer in the failure's own transaction, and `held` answers it. */
   failPending(sessionId: string, at: number, hold?: { readonly lane: string; readonly startId: number }):
@@ -865,19 +880,13 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
     const c = await caller(req, reply);
     if (c === null) return reply;
     const { id, b } = c;
-    const rawThreads = b['threads']; const cautions = b['cautions']; const tone = b['tone'];
-    if (!Array.isArray(rawThreads) || !Array.isArray(cautions) || !cautions.every((x) => typeof x === 'string') || typeof tone !== 'string') {
-      return refuseRoute(reply, 'bad-request', { detail: 'threads and cautions are lists, tone a string' });
+    const read0 = readHandoverNote(b, noteKeyOf);
+    if (!read0.ok) {
+      return refuseRoute(reply, 'bad-request', { detail: read0.why === 'lists' ? 'threads and cautions are lists, tone a string'
+        : read0.why === 'thread' ? 'a thread is { ref, waitsOn, next }' : 'resume is a string' });
     }
-    const threads: HandoverThread[] = [];
-    for (const t of rawThreads as unknown[]) {
-      const o = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
-      const ref = noteKeyOf(o['ref']);
-      if (ref === null || typeof o['waitsOn'] !== 'string' || typeof o['next'] !== 'string') {
-        return refuseRoute(reply, 'bad-request', { detail: 'a thread is { ref, waitsOn, next }' });
-      }
-      threads.push({ ref, waitsOn: o['waitsOn'], next: o['next'] });
-    }
+    const note: HandoverNote = read0.note;
+    const threads = note.threads;
     const g = await gate(req, reply, 'handover', { sessionId: id, uuid: b['byUuid'] as string, uuidField: 'byUuid' });
     if (g.kind === 'refused' || g.kind === 'replay') return reply;
     const coord = deps.coord;
@@ -890,7 +899,6 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
       return refuseNote(reply, asked === 'unmeasured' ? 'unmeasured' : NOTE_REFUSALS.notAsked, asked === 'unmeasured' ? ' (the generations)' : '');
     }
     const read = noteKeyReader(coord, { id, uuid: b['byUuid'] as string }, deps.operatorModel?.() ?? undefined, incarnation);
-    const note: HandoverNote = { threads, cautions: cautions as string[], tone };
     const verdict = handoverVerdict(note, threads.map((t) => noteKeyFact(read(t.ref), id, 'thread')));
     if (!verdict.ok) return refuseNote(reply, verdict.refusal);
     // `since`: the generation's entry into `checkpointed` (the door answers only there), so an earlier walk's note is replaced.
@@ -1190,18 +1198,10 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
   app.post('/api/coord/renewal-mode', async (req, reply) => {
     const coord = deps.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
-    const body = req.body as { mode?: unknown } | null | undefined;
-    const mode = body !== null && typeof body === 'object' ? body.mode : undefined;
-    if (!isRenewalMode(mode)) return refuseRoute(reply, 'bad-request', { detail: `mode must be one of ${RENEWAL_MODES.join(', ')}` });
-    let before: ReturnType<typeof renewalModeOf>;
-    try { before = renewalModeOf(coord.setRenewalMode(mode, deps.wall()).before); } catch {
-      return refuseRoute(reply, 'write-failed', { detail: 'renewal_mode_settings could not be written' });
-    }
-    if (before !== mode) {
-      deps.notice?.({ kind: 'coord', sessionId: '', title: 'renewal mode changed', runId: null,
-        body: `when soft renewals happen: ${before ?? 'unreadable'} -> ${mode}; by ${deps.operatorActor?.(req) ?? 'flag-off'}` },
-      'record-only', { degraded: 'renewal mode written, feed archive degraded' });
-    }
+    const d = decideRenewalMode(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const wrote = applyRenewalMode({ coord, notice: deps.notice, wall: deps.wall }, d.next, deps.operatorActor?.(req) ?? 'flag-off');
+    if (!wrote.ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_mode_settings could not be written' });
     return reply.code(200).send({ ok: true, ...renewalModeView(coord) });
   });
 
@@ -1226,14 +1226,11 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
    *  not a whole number from 0 to 23, or a zone `Intl` does not take; `write-failed` when the store could not write it; then
    *  the row read back, as the `GET` answers it. `setBackstop` is the row's one writer. */
   app.post('/api/continuity/renewal-backstop', async (req, reply) => {
-    const body = req.body as { hour?: unknown; zone?: unknown } | null | undefined;
-    const hour = body !== null && typeof body === 'object' ? body.hour : undefined;
-    const zone = body !== null && typeof body === 'object' ? body.zone : undefined;
-    if (!isBackstopHour(hour)) return refuseRoute(reply, 'bad-request', { detail: 'hour must be a whole number from 0 to 23' });
-    if (!isBackstopZone(zone)) return refuseRoute(reply, 'bad-request', { detail: `zone must be an IANA time zone name of at most ${BACKSTOP_ZONE_MAX} characters` });
+    const d = decideBackstop(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
     const coord = deps.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
-    if (!coord.setBackstop({ hour, zone, at: deps.wall() }).ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_backstop_settings could not be written' });
+    if (!applyBackstop({ coord, notice: deps.notice, wall: deps.wall }, d.next).ok) return refuseRoute(reply, 'write-failed', { detail: 'renewal_backstop_settings could not be written' });
     const r = coord.backstopRead();
     if (!r.ok) return refuseRoute(reply, 'unavailable', { detail: r.detail });
     return reply.code(200).send(backstopView(r));
@@ -1439,22 +1436,47 @@ function noRoundFactsOf(coord: Pick<CoordStore, 'liveGenerations' | 'probeRows' 
  *  check runs again inside the serialiser on each call, so a call for a report that is no longer the newest start's, for a
  *  start with no stored report, or for another session or generation, acts on nothing. It is the one settle path: the loads
  *  door calls it after its answer, and designation B's deadline sweep re-runs it from the stored report (ruled in fix
- *  round 1), with these same ports and writers. A rebind's go-live drains the old body it unbound. */
-export function settleLoads(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
+ *  round 1), with these same ports and writers. A rebind's go-live drains the old body it unbound. A go-live that restarted the
+ *  body's live `carded` clock then types its first prompt, after the serialiser is released (Overlord wave 405). */
+export async function settleLoads(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
   wall: () => number): Promise<SettleOutcome> {
-  return port.serial(async () => {
+  const live: GoLiveNote = { recarded: null };
+  const outcome = await port.serial(async () => {
     let act: SettleOutcome['act'] = 'threw';
     try {
-      act = await settleOnce(port, coord, id, startId, wall);
+      act = await settleOnce(port, coord, id, startId, wall, live);
     } catch (e) {
       console.warn(`ccrc-server: the sandbox settle for ${id} threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     // A settle that decided nothing on evidence it could not trust says so (review 3366 F5); it still acts on nothing.
     if (act === 'stale' || act === 'unread') console.warn(`ccrc-server: the sandbox settle for ${id} (start ${startId}) decided nothing: ${SETTLE_IDLE_WHY[act]}`);
-    const outcome = { sessionId: id, startId, act };
-    port.settled?.(outcome);
-    return outcome;
+    const settled = { sessionId: id, startId, act };
+    port.settled?.(settled);
+    return settled;
   });
+  // Overlord wave 405: the go-live restarted the body's `carded` clock, so its first prompt is typed now, outside the serialiser.
+  if (outcome.act === 'go-live' && goLivePromptOwed(live.recarded)) await firstPromptAtGoLive(port, id);
+  return outcome;
+}
+
+/** What the go-live arm of one settle tells `settleLoads`: the walk whose `carded` clock it restarted (wave 405). */
+interface GoLiveNote { recarded: 'live' | 'shadow' | null }
+
+/** The first prompt at go-live (wave 405), tried again by `goLivePromptAgain`'s rule while the pane shows the turn whose Stop hook
+ *  sent the loads report. One that is never typed is logged, and the restarted clock's re-nudge asks the card. */
+async function firstPromptAtGoLive(port: SandboxSettlePort, id: string): Promise<void> {
+  if (port.firstPrompt === undefined) return;
+  for (let tries = 1; ; tries += 1) {
+    let answer: DeliverResult;
+    try { answer = await port.firstPrompt(id); } catch (e) { answer = { kind: 'unreachable', detail: e instanceof Error ? e.message : String(e) }; }
+    if (answer.kind === 'sent') return;
+    if (port.pause === undefined || !goLivePromptAgain(answer, tries)) {
+      const why = answer.kind === 'refused' ? answer.reason : answer.detail;
+      console.warn(`ccrc-server: the Overlord's first prompt at go-live was not typed into ${id} after ${tries} tr${tries === 1 ? 'y' : 'ies'} (${why}); its card re-nudge stands`);
+      return;
+    }
+    await port.pause(GO_LIVE_PROMPT_GAP_MS);
+  }
 }
 
 /** What a settle of `id` would read, for the deadline sweep's decider (`overlordDesignation.ts#pendingDeadlineOf`, designation B):
@@ -1479,7 +1501,7 @@ const SETTLE_IDLE_WHY = {
 } as const;
 
 async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
-  wall: () => number): Promise<SettleOutcome['act']> {
+  wall: () => number, live: GoLiveNote): Promise<SettleOutcome['act']> {
   const expected = port.expected();
   const read = port.read();
   const newest = coord.startLoadsOfNewestStart(id);
@@ -1509,7 +1531,7 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
     // A rebind's go-live put the old body on `stopsOwed` in its own transaction; it is drained here, on the serialiser (plan
     // Task 6, review F4): markers off, its set and digest cleared, then the stop. A stop that fails stays owed for the sweep.
     if (g.ok && typeof g.previous === 'string') await port.drain(g.previous, false);
-    if (g.ok) return 'go-live';
+    if (g.ok) { live.recarded = g.recarded ?? null; return 'go-live'; }
     console.warn(`ccrc-server: the sandbox check held for ${act.sessionId}, but it could not go live: ${g.detail ?? 'refused'}`);
     return 'refused';
   }

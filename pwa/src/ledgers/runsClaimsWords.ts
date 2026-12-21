@@ -2,7 +2,8 @@
 // word the Runs and Claims panels draw is spelt here once, and the Break refusal table is here (`BREAK_REFUSAL_TEXT`), one plain
 // sentence per refusal word the break door and the gate before it can answer, never a bare code.
 import { elapsedShort } from '@overlord/ui';
-import type { SuiteWord } from '../../../shared/api';
+import { CLAIM_STATES } from '../../../shared/api';
+import type { ClaimState, SuiteWord } from '../../../shared/api';
 import { RUN_PAGE_WORDS } from '../fleet/runDetailWords';
 import { ApiError } from '../lib/apiError';
 
@@ -39,13 +40,14 @@ export const NO_HANDOFF = 'no hand-off yet';
 export const CLOSED_TIP_TITLE = 'The closed runs read carries no hand-off commit, so no tip is drawn.';
 export const CLOSED_ABSENT_TITLE = 'The closed runs read does not carry this.';
 /** Why a run's Ticket cell is a dash, by the plan read's state (review 5045 F8; `runsTable.ts#runTicketsOf` decides which). The
- *  join reads each ticket's current run and its last failed run: the plan read carries no done run. */
+ *  join reads each ticket's run history, every run that worked on it (`workTree.ts#runHistoryOf`); an older server sends none,
+ *  and the join then reads each ticket's current run and its last failed run. */
 export const NO_TICKET_TITLE = {
   reading: 'The plan has not been read yet, so no ticket is joined to this run.',
   absent: 'This server sends no plan read, so no ticket is joined to this run.',
   failed: 'The plan could not be read, so no ticket is joined to this run.',
   'no-plan': 'This programme has no plan, so no ticket is joined to this run.',
-  none: 'The plan names no ticket whose current or last failed run this is.',
+  none: 'No ticket in the plan read lists this run.',
 } as const;
 export const COPY_WORD = 'Copy';
 export const COPIED_WORD = 'Copied';
@@ -61,6 +63,9 @@ export const showMoreWords = (n: number): string => `Show ${n} more`;
 export const READING_MORE = 'Reading more finished runs…';
 export const moreShownWords = (n: number): string => `${n} more finished ${n === 1 ? 'run' : 'runs'} shown`;
 export const CLOSED_FAILED = 'Could not load closed waves. Try again.';
+/** A re-read of the first page failed while closed runs were held: the Finished rows stay drawn and this follows them
+ *  (desktop polish Task 6s; review 5978 F8). */
+export const CLOSED_REREAD_FAILED = 'Could not load closed waves again; showing the ones loaded before. Try again.';
 
 export const openRunLabel = (runId: number): string => `Open run ${runId}`;
 /** A work run's kind word, where a review row names the run it reviews. */
@@ -89,6 +94,19 @@ export const claimBrokenWords = (claimId: number): string => `Claim #${claimId} 
 export const breakMaybeLandedWords = (claimId: number): string =>
   `The break of claim #${claimId} may have landed; the list is read again.`;
 
+/** A refusal that came back after its sheet was closed (or open on another claim): the panel's polite status says it, with the
+ *  claim's number, since the sheet that would have shown the sentence is gone. */
+export const breakRefusedWords = (claimId: number, sentence: string): string => `Break of claim #${claimId}: ${sentence}`;
+
+/** Two outcomes said in one status read as two sentences: the held one first, ended with a full stop when it has none. */
+export const saidTogether = (held: string, own: string): string => `${/[.!?]$/.test(held) ? held : `${held}.`} ${own}`;
+
+// The break door's own words stay hand-kept: no shared list of them exists, and making one is a server change outside this wave.
+const DOOR_WORDS = ['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'] as const;
+type DoorWord = (typeof DOOR_WORDS)[number];
+/** Every claim state but live, drawn from the shared list: a state added there is a compile error below until it has a sentence. */
+const TERMINAL_STATES = CLAIM_STATES.filter((s): s is Exclude<ClaimState, 'live'> => s !== 'live');
+
 /** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
  *  none; `unsent` is no answer, or a word this build does not hold. */
 export const BREAK_REFUSAL_TEXT = {
@@ -102,11 +120,7 @@ export const BREAK_REFUSAL_TEXT = {
   unauthenticated: 'Sign in again to break a claim.',
   'foreign-origin': "The break was refused because it did not come from this console's address.",
   unsent: 'The break could not be sent. Try again.',
-} as const;
-
-type RefusalKey = keyof typeof BREAK_REFUSAL_TEXT;
-const DOOR_WORDS: readonly RefusalKey[] = ['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'];
-const TERMINAL_STATES: readonly RefusalKey[] = ['lapsed', 'released', 'broken'];
+} as const satisfies Record<Exclude<ClaimState, 'live'> | 'ended' | DoorWord | 'unsent', string>;
 
 /** The sentence for a failed break: the refusal's word read off the `ApiError` body, anything else the fallback. */
 export function breakRefusalOf(err: unknown): string {

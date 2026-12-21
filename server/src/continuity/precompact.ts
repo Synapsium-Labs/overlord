@@ -10,15 +10,28 @@
 // verdict never refuse, R7a), and no refusal was recorded for this turn (R11: once a turn, so the turn after a refusal
 // may compact; the hook reads an unreadable turn marker as "refused already").
 import { SOFT_BUDGET } from '../../../shared/continuity.js';
+import type { FleetRole } from '../../../shared/fleetRoles.js';
+import { RENEWAL_ROWS } from './renewalDue.js';
 
 /** The route field the generations lane writes for a live long-lived generation (the renewal hand-offs, Task 6): `refuse`
  *  while the soft budget has a renewal left, so the arm sends a proactive compaction to a soft renewal instead, and `allow`
  *  once it is spent. It reads the budget's count alone, never `softRenewalMay`'s answer, which names no budget left and tests
  *  the budget only after the least age and the hold-off (m8; slug precompact-field-from-the-budget). A count that is not one
- *  (a read that failed) is `allow`: the arm then refuses nothing, which fails open. */
+ *  (a read that failed) is `allow`: the arm then refuses nothing, which fails open.
+ *  Only a role whose renewal rows hold `compaction-refused` is ever refused (`RENEWAL_ROWS[role]`, the one list of which roles
+ *  renew instead of compacting): since coordinator unattended work C1-1 (spec 2026-12-12 §9.1) that is the Overlord alone, and
+ *  a coordinator is `allow` at any count, so it compacts first. */
 export type PrecompactField = 'refuse' | 'allow';
-export function precompactField(softRenewalsInWindow: number): PrecompactField {
+export function precompactField(role: FleetRole, softRenewalsInWindow: number): PrecompactField {
+  if (!precompactFieldReadsCount(role)) return 'allow';
   return Number.isInteger(softRenewalsInWindow) && softRenewalsInWindow >= 0 && softRenewalsInWindow < SOFT_BUDGET.count ? 'refuse' : 'allow';
+}
+
+/** Does `precompactField`'s answer for this role read the soft budget's count? Only for a role that may be refused; every
+ *  other role is `allow` whatever the count reads. The generations lane asks it before it asks for a count it could read, so a
+ *  coordinator's old `refuse` is planned back to `allow` when the count is unreadable (review 6070 F1). */
+export function precompactFieldReadsCount(role: FleetRole): boolean {
+  return RENEWAL_ROWS[role].includes('compaction-refused');
 }
 
 /** One registry row as the retraction reads it: its id, and its `precompact` field (null: not set; `unread`: not read). */

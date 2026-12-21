@@ -110,6 +110,43 @@ _authdead_clear() { rm -f -- "$REG/$1-authdead"; }   # lane
 _authdead_sweep_staged() { rm -f -- "$REG"/*-authdead.tmp.* 2>/dev/null; }   # the staged temps a crashed pass left
 # ── END GENERATED AUTH-DEAD WRITERS ──
 
+# rc 0 when the account's own launcher reports Claude Code signed in: `auth status --json` printing `"loggedIn": true`, with no
+# setup token in the environment, under a pure-bash deadline (no `timeout` binary is needed, so a Mac without one answers as the
+# doctor does). This file is installed alone and keeps its own copy of the reading that `_claude_logged_in` (ccd/ccrc) makes for
+# the doctor and the setup finish; a test holds the two bounds equal and the two answers in step.
+readonly AH_LOGIN_PROBE_S=30
+# THE DEADLINE WATCHER BELOW IS THIS FILE'S OWN, and it cleans up after itself (D-9619). It is not the doctor's: macOS installs no
+# `ccd-account-health` (the macOS bin list in ccd/ccrc), so this Darwin arm is a test seam (`CCRC_LOGIN_OS`). What the doctor and the
+# setup finish run on a Mac is `_claude_logged_in` under `_plat_timeout` (ccd/ccrc), which is not touched here: `_plat_timeout` takes
+# its pure-bash arm, which signals one pid (D-2764), only on a box with neither `timeout` nor `gtimeout` on PATH (the one command
+# installs coreutils on macOS, and the doctor's `timeout` check FAILs a box with neither); with either binary it runs GNU
+# `timeout -k` without `--foreground`, which signals its whole group. This function signals a whole group too, because `set -m` gives
+# the probe a fresh process group whose id is the probe's own pid, and POSIX does not reuse a process group id while the group lives,
+# so the group signal cannot reach another process while any member lives. The one window is a probe that ends at the very instant
+# the deadline fires, the same instant `_plat_timeout`'s own single TERM has, and no signal waits on a grace, which is what D-2764
+# ruled out (D-9619). Two things the first copy got wrong, both measured: a
+# probe that answered at once left the watcher and its `sleep` running for the whole bound (the fleet test runner's leak check named
+# three `sleep 30` and exited 1), and the deadline signalled only the pid of `env`, which is the launcher itself once `env` has exec'd
+# it, never what the launcher started beneath it. So the watcher subshell traps TERM and takes its own `sleep` with it, the early
+# return TERMs and reaps the watcher, and the probe runs in a process group of its own (job control, held for these two lines only)
+# that the deadline signals whole: one TERM, then a CONT, as GNU `timeout` does, because a probe stopped by SIGTTIN or SIGTTOU (a
+# launcher touching the terminal on a hand run) takes no TERM until it is continued. No KILL, as `_plat_timeout`'s pure-bash arm has
+# none (D-2764). Plain bash 3.2 constructs only, so a hand run under the Mac's bash 3.2 works.
+_ah_logged_in() {   # <id> <config dir>
+  local f out rc pid watcher
+  f="$(mktemp "${TMPDIR:-/tmp}/ccrc-account-health-login.XXXXXX")" || return 1
+  set -m
+  env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null >"$f" 2>/dev/null &
+  pid=$!
+  set +m
+  ( t=''; trap 't=1' TERM; sleep "$AH_LOGIN_PROBE_S" 2>/dev/null & s=$!; trap 'kill "$s" 2>/dev/null; exit 0' TERM; [ -z "$t" ] || { kill "$s" 2>/dev/null; exit 0; }; wait "$s" || exit 0; trap 'exit 0' TERM; if kill -TERM -- "-$pid" 2>/dev/null; then kill -CONT -- "-$pid" 2>/dev/null; else kill -TERM "$pid" 2>/dev/null; fi ) >/dev/null 2>&1 &
+  watcher=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  out="$(cat -- "$f" 2>/dev/null)"; rm -f -- "$f"
+  [ "$rc" -eq 0 ] && [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
+}
+
 _ah_say() { printf 'account-health: %s\n' "$1" >&2; }
 
 # The endpoint recognizes only an Anthropic setup token. Selection is therefore
@@ -136,7 +173,8 @@ _ah_subjects() {   # stdout: id<TAB>eligible|api-key|login|unsupported<TAB>relat
         if ($account.exec | has("secretsFile")) then
           [$id, "eligible", ($account.exec.secretsFile | string_or_empty)]
         else
-          [$id, "eligible", ".cc-secrets/\($id)-oauth.env"]
+          # The 4th field is the config home the login test needs; only this legacy-convention row carries one.
+          [$id, "eligible", ".cc-secrets/\($id)-oauth.env", ($account.configDirSuffix | string_or_empty)]
         end
       elif $account.exec.kind == "generated" then
         (if ($account.exec | has("provider")) then $account.exec.provider else "anthropic" end) as $provider
@@ -292,12 +330,23 @@ SUBJECTS="$(_ah_subjects 2>/dev/null)" \
 # stdin of every command in the body, so a future stdin reader could eat the rest
 # of the list. Reading from a private fd makes the loop own its input.
 [ -n "$SUBJECTS" ] || exit 0
-while IFS=$'\t' read -r id subject rel <&8; do
+while IFS=$'\t' read -r id subject rel cfg <&8; do
   if [[ ! "$id" =~ $AH_ID_RE ]]; then
     # Refused BY NAME rather than looked for on disk: an id outside the grammar
     # could name a file this probe has no business writing.
     _ah_say "an account id in the roster is not a legal account id ($AH_ID_RE) — skipped"
     continue
+  fi
+  # A LOGIN LANE, read as a generated Anthropic row with no secretsFile is: an upstream row with no declared secretsFile
+  # (it carries a config home), no legacy token file, and the Claude Code login stored in that home. EXISTENCE ONLY, the
+  # file is never opened. `_check_credentials` in ccd/ccrc-doctor-checks holds the same rule; a test keeps the two in step.
+  # On macOS only (Claude Code keeps its login in the Keychain there and leaves no file), a bounded `auth status --json`
+  # reading of loggedIn true from the account's own launcher reads the same way. Linux never probes.
+  if [ "$subject" = eligible ] && [ -n "${cfg:-}" ] && [[ "$cfg" == .* && "$cfg" != *..* && "$cfg" != */ && "$cfg" =~ $AH_SECRET_PATH_RE ]] \
+     && [ ! -e "$HOME/$rel" ]; then
+    if [ -e "$HOME/$cfg/.credentials.json" ] || { [ "${CCRC_LOGIN_OS:-$(uname -s)}" = Darwin ] && _ah_logged_in "$id" "$HOME/$cfg"; }; then
+      subject=login
+    fi
   fi
   case "$subject" in
     api-key)

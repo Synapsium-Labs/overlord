@@ -460,10 +460,10 @@ describe('2. new server, old fleet or old peer: delegation evidence is unmeasure
     await censusPass(w, NOW, { demo: [] });
     expect(old.requests.length).toBeGreaterThan(0);
     for (const r of old.requests) {
-      // the existing op with one optional field: no new request member, and the bound is the shared one
+      // the existing op with two optional fields (`maxBytes` and `bytesOnly`): no new request member, and the bound is the shared one
       expect(r['op']).toBe('readFrom');
       expect(r['maxBytes']).toBeLessThanOrEqual(READ_FROM_MAX_BYTES);
-      expect(Object.keys(r).sort()).toEqual(['maxBytes', 'offset', 'op', 'path', 't']);
+      expect(Object.keys(r).sort()).toEqual(['bytesOnly', 'maxBytes', 'offset', 'op', 'path', 't']);
     }
     expect(disk(w.home).journal, 'bytes are never rebuilt from decoded text').toBe('');
     const hour = Math.floor(NOW / HOUR) * HOUR;
@@ -968,7 +968,9 @@ const W5_OPEN: readonly (readonly [string, RegExp, readonly string[]])[] = [
     // PR8b (D-8112): the marker's one writer, its grant and argv row, the forbidden-verb lists, and the door with its L0 and L1 halves.
     'ccd/ccd', 'ccd/session-hook.sh', 'ccd/install-session-hooks.sh', 'agent/src/whitelist.ts', 'server/src/ccdargv.ts',
     'server/src/coord/approvalguard.ts', 'shared/api.ts', 'server/src/coord/routes.ts', 'server/src/coord/delegation-adopt-switch.ts',
-    'shared/delegation-adopt.ts', 'shared/refusal.ts']],
+    'shared/delegation-adopt.ts', 'shared/refusal.ts',
+    // Settings S3 (Task 2): the door's own decider and act, lifted out of `routes.ts` with the door's words unchanged.
+    'server/src/coord/delegationAdoptDecide.ts', 'server/src/coord/coordSettingActs.ts']],
   ['promotesLease', /\bpromotesLease\b/, []],
 ];
 const STILL_CLOSED = /\bws-lease-clean\b|\bcmd_ws_lease_clean\b|\blease-clean(?:-v1|-live)?\b|cleanup-queue/i;
@@ -1589,7 +1591,7 @@ describe('8. the closed scope census', () => {
       ['constructor', /^this\.journalPath = path\.join\(deps\.dir, DELEGATION_JOURNAL_FILE\);$/],
       ['constructor', /^this\.carriedPath = path\.join\(deps\.dir, DELEGATION_CARRIED_FILE\);$/],
       ['constructor', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, deps\.dir\);$/],
-      ['recover', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
+      ['recoverLocked', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],   // D-9881: recover's body, extracted
       ['healTailLocked', /^await this\.port\.mkdirp\(path\.dirname\(kept\)\);$/],
       ['healTailLocked', /^const existing = await this\.port\.readFile\(kept\);$/],
       ['healTailLocked', /^const handle = await this\.port\.createTemp\(temp\);$/],
@@ -1617,6 +1619,16 @@ describe('8. the closed scope census', () => {
       ['compactJournal', /^await this\.port\.removeTemp\(journalTemp\)\.catch\(\(\) => undefined\);$/],
       ['compactJournal', /^this\.writer = new DelegationJournalWriter\(this\.port, this\.journalPath, this\.deps\.dir\);$/],
       ['planCompactionLocked', /^for await \(const line of readDelegationRetainedRecords\(this\.port, this\.carriedPath, this\.journalPath, undefined, \(bytes, lines\) => \{ currentCarriedBytes = bytes; currentCarriedLines = lines; \}\)\) \{$/],
+      // D-9879: the compaction's pre-check READS only: the carried file whole for its physical size and lines (as the planner's `onCarried`
+      // counts them), the journal's size and last byte, and the journal's prefix up to the cut point, where it stops. It is not a reader
+      // of the retained set (it decides nothing about a record's content), so it does not go through `readDelegationRetainedRecords`.
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.carriedPath\)\) \{ carriedBytes \+= line\.length; carriedLines\+\+; \}$/],
+      ['boundCompactionLocked', /^const handle = await this\.port\.openRead\(this\.journalPath\);$/],
+      ['boundCompactionLocked', /^for await \(const line of readDelegationJournalLines\(this\.port, this\.journalPath\)\) if \(!bounder\.add\(line\.record, line\)\) break;$/],
+      // D-9880: the compaction day file, a file of its own beside the retained set (never a part of it), read, and written as a temp renamed onto it.
+      ['readCompactionDay', /^try \{ bytes = await this\.port\.readFile\(path\.join\(this\.deps\.dir, DELEGATION_COMPACTION_DAY_FILE\)\); \} catch \(err\) \{$/],
+      ['recordCompactionDay', /^const out = await this\.port\.createTemp\(temp\);$/],
+      ['recordCompactionDay', /^await this\.port\.rename\(temp, file\);$/],
       ['writeCarriedLocked', /^held\.out = await this\.port\.createTemp\(temp\);$/],
       ['writeCarriedLocked', /^\? \(held\.carried \?\?= await this\.port\.openRead\(this\.carriedPath\)\)$/],
       ['writeCarriedLocked', /^: \(held\.journal \?\?= await this\.port\.openRead\(this\.journalPath\)\);$/],
@@ -1708,24 +1720,27 @@ describe('8. the closed scope census', () => {
     expect(skills.filter((f) => /\bws-[\w-]*?(?<!re)lease|\blease-(?:mark|audit|clean)\b|ws-add\s+--base/i.test(read(f)))).toEqual([]);
   });
 
-  it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with one optional field', () => {
+  it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with two optional fields', () => {
     expect([FLEET_PROTO, FLEET_PROTO_MIN]).toEqual([1, 1]);
     const proto = read('shared/agent-protocol.ts');
-    // the request ops are a small closed set: twenty-five (the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,
+    // the request ops are a small closed set: twenty-six (the twenty-sixth, `TestboxKitOpReq`, is Kit wave 25's package fetch and check, D-9975:
+    // its `op` is `typeof TESTBOX_KIT_OP`, not a quoted word, so the op scan below does not meet it and only the union does; the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,
     // its Task 6; the twenty-fourth, `testbox-capture`, is the build capture
     // runner's op, spec 2026-11-22 §2.5; the twenty-third, `models`, is model classes R3's W4a op, D-8687,
     // declared as two arms of one request type, so the scan below meets its word twice; the twenty-second, `overlord-history`, is the Overlord W1 history
     // op, its PR A; the twentieth, `backup`, is backup health's D-7858; the twenty-first, `testbox-admin`, is the test box connect plan's TC11, D-8166; the eighteenth and nineteenth, `testbox` and `testbox-tools-sync`, are the test box plan's TB9, D-7411; the seventeenth, `pressure`, is the host-pressure read of #1170; the sixteenth, `disk`, is fleet disk retention's DR-2, D-6614; the fifteenth, `account`, is the accounts plan's A8, not
-    // delegation's), whatever form a new one is declared in (an interface, or a `type X = { ...; op: 'x' }` alias, which an
-    // interface-shaped parse cannot see), and exactly twenty-five members of the union
+    // delegation's). The quoted-word scan sees an op declared as `op: 'x'`, in an interface or in a `type X = { ...; op: 'x' }` alias
+    // (which an interface-shaped parse cannot see), but NOT one declared as `op: typeof SOME_CONST` (`TestboxKitOpReq`): that one is
+    // caught by the closed-union check below, which holds exactly twenty-six members
     const ops = [...proto.matchAll(/\bop:\s*'([\w-]+)'/g)].map((m) => m[1]!);
-    expect(ops, 'every request op the protocol declares').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
+    expect(ops, 'every request op the protocol declares with a quoted word (a typeof-declared op is the union check\'s)').toEqual(['exec', 'read', 'readFrom', 'readB64', 'readdir', 'stat', 'lstat', 'caps', 'writeB64', 'tailOpen',
       'tailClose', 'ptyOpen', 'update', 'token-sync', 'account', 'disk', 'testbox-admin', 'pressure', 'testbox', 'testbox-tools-sync', 'backup',
       'overlord-history', 'models', 'models', 'testbox-capture', 'witness']);
     expect(/export type AgentReq = ([^;]+);/.exec(proto)![1]!.split('|').map((m) => m.trim()), 'the union of requests').toEqual(['ExecReq', 'ReadReq', 'ReadFromReq',
       'ReadB64Req', 'ReaddirReq', 'StatReq', 'LstatReq', 'WriteB64Req', 'TailOpenReq', 'TailCloseReq', 'PtyOpenReq', 'CapsReq', 'UpdateReq', 'TokenSyncReq', 'AccountOpReq', 'DiskReq', 'PressureReq',
-      'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq']);
-    expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number \}/);
+      'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq',
+      'TestboxKitOpReq']);   // D-9975: Kit wave 25's fetch and check, no delegation word
+    expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number; bytesOnly\?: true \}/);
     expect(proto.match(/\bmaxBytes\b/g)!.length).toBeGreaterThan(0);
     // the ready frame, the advertised words and the agent's op switch carry nothing of the broker's
     const ready = proto.slice(proto.indexOf("t: 'ready'"), proto.indexOf("t: 'ready'") + 400);

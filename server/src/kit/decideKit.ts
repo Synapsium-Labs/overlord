@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { FleetRole, LaunchProfile } from '../../../shared/fleetRoles.js';
 import { GATEWAY_SERVICE_VERSION, isGatewayServicePackage } from '../../../shared/gateway.js';
 import {
-  KIT_CCRC_PACKAGE, roleLayersHeldOf, type Kit, type KitDecision, type KitEntry, type KitLayer, type KitPackage, type KitRefusal, type KitSource,
+  KIT_CCRC_PACKAGE, isConcreteKitVersion, roleLayersHeldOf, type Kit, type KitDecision, type KitEntry, type KitLayer, type KitPackage, type KitRefusal, type KitSource,
 } from '../../../shared/kit.js';
 
 /** What the store holds, read whole: the decider never reads a file. */
@@ -13,6 +13,10 @@ export interface KitStoreView {
   packages: ReadonlyMap<string, KitPackage>;
   sources: ReadonlyMap<string, KitSource>;
 }
+
+/** A store view with the time of its recorded seed (null for none), so a reader can ask `seededOf` (the Flows doors' needs read,
+ *  review 6213 F1). */
+export type KitStoreSeedView = KitStoreView & { seededAt: number | null };
 
 export interface KitInputs {
   role: FleetRole;
@@ -46,6 +50,24 @@ export function mayCarryHook(p: KitPackage): boolean {
   return p.parts === 'unmeasured' || p.parts.hookEvents.length > 0;
 }
 
+/** The two ways a name can fail the store, sorted and unique: `unknown` (the store holds no such package) and `untrusted` (it holds
+ *  it, from a source that is not trusted). The ONE reading of both, `decideKit` refuses from it and the flow layer asks it before it
+ *  offers a name, so a name the layer offers is one the decider will not refuse. Built-ins (`ccrc`, a gateway service's package)
+ *  are the caller's to drop first: they have no store row. */
+export function storeGapsOf(names: Iterable<string>, store: KitStoreView): { unknown: string[]; untrusted: string[] } {
+  const unknown = new Set<string>();
+  const untrusted = new Set<string>();
+  for (const name of names) {
+    const p = store.packages.get(name);
+    if (p === undefined) unknown.add(name);
+    else if (store.sources.get(p.source)?.trusted !== true) untrusted.add(p.name);
+  }
+  return { unknown: [...unknown].sort(compare), untrusted: [...untrusted].sort(compare) };
+}
+
+// @anchor kit-version-from-catalogue
+// The version a session launches with is the catalogue row's (`kit_packages.version`), never a store directory's: an install of
+// another commit moves the row (`recordInstall`) and leaves the earlier store version where it is (Kit W25, plan Decision 2).
 export function decideKit(i: KitInputs): KitDecision {
   const names = new Set<string>([...(i.roleLayer?.packages ?? []), ...(i.projectLayer?.packages ?? []), ...i.flowPackages]);
   names.delete(KIT_CCRC_PACKAGE);
@@ -54,16 +76,11 @@ export function decideKit(i: KitInputs): KitDecision {
   const services = [...names].filter(isGatewayServicePackage).sort(compare);
   for (const s of services) names.delete(s);
 
+  const gaps = storeGapsOf(names, i.store);
+  if (gaps.unknown.length > 0) return refused('unknown-package', gaps.unknown);
+  if (gaps.untrusted.length > 0) return refused('untrusted-source', gaps.untrusted);
   const known = new Map<string, KitPackage>();
-  const unknown: string[] = [];
-  for (const name of names) {
-    const p = i.store.packages.get(name);
-    if (p === undefined) unknown.push(name); else known.set(name, p);
-  }
-  if (unknown.length > 0) return refused('unknown-package', unknown);
-
-  const untrusted = [...known.values()].filter((p) => i.store.sources.get(p.source)?.trusted !== true).map((p) => p.name);
-  if (untrusted.length > 0) return refused('untrusted-source', untrusted);
+  for (const name of names) known.set(name, i.store.packages.get(name)!);
 
   if (i.role === 'overlord') {
     const hooked = [...known.values()].filter(mayCarryHook).map((p) => p.name);
@@ -88,7 +105,7 @@ export function layerWidens(before: KitLayer | null, after: KitLayer): boolean {
 
 /** True once the store was seeded: a recorded seed (a seed of homes with no plugin leaves no package row) or any package row.
  *  The one reading the doors and the drift read share, so "seeded" never means two things. */
-export function seededOf(view: { packages: ReadonlyMap<string, KitPackage>; seededAt: number | null }): boolean {
+export function seededOf(view: { packages: { readonly size: number }; seededAt: number | null }): boolean {
   return view.seededAt !== null || view.packages.size > 0;
 }
 
@@ -106,14 +123,17 @@ export function layerSeedRefusalOf(
 
 /** Why a layer write may not name what it names, or null: a name the store does not hold (the built-in `ccrc` is no store package,
  *  so it is unknown here too: every kit holds it already, K12; a gateway service's package is built in and is held by no store, and
- *  is accepted), or, in the Overlord's role layer, a package with a hook (§10).
+ *  is accepted), a package recorded at a version that is not concrete (Kit W24: no staged tree can match it, so a write that keeps
+ *  one carries it and is refused too), or, in the Overlord's role layer, a package with a hook (§10).
  *  Decided before any write, so a refused layer is never stored (`decideKit` still refuses what a stored layer names that later
- *  moved). Unknown outranks the hook: a name the store lacks has no parts to read. */
+ *  moved). Unknown outranks the version, which outranks the hook: a name the store lacks has no version or parts to read. */
 export function layerRefusalOf(
   layer: KitLayer, store: KitStoreView,
-): { word: Extract<KitRefusal, 'unknown-package' | 'overlord-hook'>; packages: readonly string[] } | null {
+): { word: Extract<KitRefusal, 'unknown-package' | 'overlord-hook'> | 'version-not-concrete'; packages: readonly string[] } | null {
   const unknown = [...new Set(layer.packages.filter((n) => !store.packages.has(n) && !isGatewayServicePackage(n)))].sort(compare);
   if (unknown.length > 0) return { word: 'unknown-package', packages: unknown };
+  const unnamed = [...new Set(layer.packages.filter((n) => { const p = store.packages.get(n); return p !== undefined && !isConcreteKitVersion(p.version); }))].sort(compare);
+  if (unnamed.length > 0) return { word: 'version-not-concrete', packages: unnamed };
   if (layer.scope === 'role' && layer.key === 'overlord') {
     const hooked = [...new Set(layer.packages.filter((n) => { if (isGatewayServicePackage(n)) return false; const p = store.packages.get(n); return p !== undefined && mayCarryHook(p); }))].sort(compare);
     if (hooked.length > 0) return { word: 'overlord-hook', packages: hooked };

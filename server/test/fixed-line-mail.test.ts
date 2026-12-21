@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as envelope from '../src/coord/envelope.js';
 import * as gate from '../src/coord/overlordGate.js';
-import { cardHoldVerdictCases, fixedLineMailOfCases, sweepDesignationOfCases, timerLineCases } from './sim/fixedLineMailSets.js';
+import { cardHoldVerdictCases, fixedLineMailOfCases, pairLineCases, sweepDesignationOfCases, timerLineCases } from './sim/fixedLineMailSets.js';
 import {
   FIXED_LINE_MAIL, mailNudgeOf, renderMailNudge, renderOperatorMessageNudge, resumeRuleOf,
 } from '../src/coord/envelope.js';
@@ -25,6 +25,10 @@ describe('fixedLineMailOf: the table\'s row for a mail, or generic', () => {
 
 describe('the Overlord\'s timer line and its card hold (Overlord W1, the timers)', () => {
   for (const [name, run] of Object.entries({ ...timerLineCases(envelope), ...cardHoldVerdictCases(gate) })) it(name, run);
+});
+
+describe('the Overlord\'s pair line (Overlord W2 overlaps B, Task 5)', () => {
+  for (const [name, run] of Object.entries(pairLineCases(envelope))) it(name, run);
 });
 
 describe('sweepDesignationOf: the sweep\'s designation read as the table takes it', () => {

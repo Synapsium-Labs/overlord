@@ -92,10 +92,12 @@ describe('the store: three states per group, default shadow', () => {
     const file = path.join(mkTmp('ccrc-runclose-migrate-'), 'coord.db');
     const fresh = openCoordDb(file);
     fresh.prepare("UPDATE run_close_settings SET neverStarted = 'on', claimantCrashed = 'off', updatedAt = 9").run();
-    // Back to version 53: undo migrations 169 (project_linking.ticketDone, D-9537), 168 (linear_rollout and linear_rollout_shares, the automatic rollout; its
+    // Back to version 53: undo migrations 171 (collect_new_class_stop, the temp-root cleanup stop's latch),
+    // 170 (continuity_generations.checkpointedAt, gone with its table below),
+    // 169 (project_linking.ticketDone, D-9537), 168 (linear_rollout and linear_rollout_shares, the automatic rollout; its
     // startedBy column goes with linear_migrations below), 167 (run_tip_seen, collaboration 6.1 A; its stall-produced row
     // goes with lane_arm_settings below), 166 (the Flows entry columns, their index and the flows-engine row, Kit W15),
-    // 165 (the work state's table and row, collaboration section 3), then keep 164's activity indexes (IF NOT EXISTS),
+    // 165 (the work state's table and row, collaboration section 3), then leave 164's activity indexes standing (not undone: its statements are IF NOT EXISTS, so the replay passes over them),
     // 163 (the research seed, W2r PR 3, gone with lane_arm_settings below),
     // 162 (page memory's two tables, Docs interactive pages M1),
     // 161 (the start lane's failed item, auto-start PR 3, gone with overlord_autostart below),
@@ -157,10 +159,34 @@ describe('the store: three states per group, default shadow', () => {
     // interactive pages M1; the index goes with them), the research seed (163), the work state's table and row (165),
     // the flow entry columns and flows-engine row (166), the produced clock's tip table (167) and the rollout's two
     // tables and startedBy column (168).
-    // 164's four activity indexes (#4434) stay: its `IF NOT EXISTS` replays over them.
-    // Newest first: 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
+    // 164's four activity indexes (#4434) are simply not dropped here: its `IF NOT EXISTS` replays over them. No slot is kept
+    // on a rewind: the slots are positional, a later lander renumbers them, and a rewind undoes every one it replays.
+    // Newest first: 187 (run notice provenance: admission_wake_mail.notice, dropped first), 186 (programme console C7:
+    // products' three tracker columns and plan_tickets.trackerKey), 185 (Kit wave 18:
+    // flow_hidden_templates), 184 (Projects P1: products,
+    // product_repositories and programs.product), 183 (own lists W2: claude_build_own_lists),
+    // 182 (D-9771: continuity_degrade_stays and its
+    // index), 181 (D-9770: operator_items.subject and its
+    // index), 180 (Kit wave 17: flow_pin_moves; its index goes with it), 179 (U4-1: coordinator_calls.ticketKey; its column goes with the `DROP TABLE coordinator_calls` below), 178 (Task 6n: admission_wake_mail), 177 (the kickoff read's index, D-9772), 176 (the start scope record), 175 (Kit wave 16: flow_outcomes.gateItemId; its column goes with the `DROP TABLE flow_outcomes` below), 174 (the unattended lane's three tables; its stall-unattended row goes with lane_arm_settings), 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
+    fresh.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
+    fresh.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    fresh.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
+    fresh.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
+    fresh.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
+    fresh.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
+    fresh.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
+    fresh.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2 (190's two unread-bound columns go with it)
+    fresh.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
+    fresh.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
+    fresh.exec('DROP TABLE flow_pin_moves;');
+    fresh.exec('DROP TABLE admission_wake_mail;');
+    fresh.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
+    fresh.exec('DROP TABLE coord_start_scopes;');
+    fresh.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
+    fresh.exec('DROP TABLE coord_plan_acts;');
+    fresh.exec('DROP TABLE collect_new_class_stop;');
     fresh.exec('ALTER TABLE project_linking DROP COLUMN ticketDone;');
     fresh.exec('DROP TABLE linear_rollout_shares; DROP TABLE linear_rollout;');
     fresh.exec('DROP TABLE run_tip_seen;');

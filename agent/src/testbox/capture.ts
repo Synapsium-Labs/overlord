@@ -291,13 +291,17 @@ export interface CaptureTimings {
   readonly framesPersonDriveMs: number;
   /** The frames recipe's: how long the stand-in holds the held turn open at most (`queued`), released after the frame. */
   readonly framesHoldMs: number;
+  /** The own-lists recipe's (own lists W1c): how long the drive waits for the started build's process to become the composed one
+   *  (the start program's exec, `captureOwnListsChecks.ts#processEvidence`'s bound); past it the process checks are not clean and
+   *  nothing is typed. The recipe's other waits are the shared `stepMs` (the prompt's wait) and `exitMs`. */
+  readonly ownListsProcessMs: number;
 }
 
 /** The contract. A step of the drive against the stand-in takes seconds; 35 s each leaves room on a slow box. */
 export const CAPTURE_TIMINGS: CaptureTimings = Object.freeze({
   stepMs: 35_000, exitMs: 30_000, pollMs: 500, tmuxCallMs: 5_000, stopWaitMs: 5_000, standInCloseMs: 2_000, setupMs: 10_000, removeMs: 5_000,
   deliveryDriveMs: 25_000, deliveryKillGraceMs: 1_000, deliverySettleMs: 15_000, deliveryQuietMs: 2_000,
-  framesDriveMs: 25_000, framesPersonDriveMs: 90_000, framesHoldMs: 60_000,
+  framesDriveMs: 25_000, framesPersonDriveMs: 90_000, framesHoldMs: 60_000, ownListsProcessMs: 10_000,
 });
 
 /** The slack kept beside the worst case: the frames' travel and the clocks of two processes. */
@@ -318,6 +322,24 @@ export function captureWorstCaseMs(t: CaptureTimings, steps: readonly CaptureSte
   return start + drive + exit + teardown;
 }
 
+/** The worst case of ONE own-lists capture by the runner the entry point wires (own lists W1c, spec 2026-12-14 section 4.2), under
+ *  `t`, each tmux call counted at its bound plus the drain: the setup allowance and the start (one call, which also reads the
+ *  build's process); the process wait (`t.ownListsProcessMs`) and one poll; the wait for the build's `SessionStart` (`t.stepMs`)
+ *  and a poll; the prompt's two calls and its wait (`t.stepMs`) and a poll; `/exit`'s two calls and the exit wait (`t.exitMs`)
+ *  and a poll; and the teardown exactly as {@link captureWorstCaseMs} counts it (the stop, the stop wait and a poll, the stand-in's close bound, the removal allowance). The process wait's real
+ *  overrun is one of its own 20 ms steps, which one poll covers. The clean checks and the transcript read are reads of folders
+ *  and files with no wait of their own, inside the setup allowance's kind, as the build-trust replay is. */
+export function ownListsWorstCaseMs(t: CaptureTimings): number {
+  const call = t.tmuxCallMs + UPDATE_SPAWN_DRAIN_MS;
+  const start = t.setupMs + call;
+  const built = t.ownListsProcessMs + t.pollMs;
+  const began = t.stepMs + t.pollMs;
+  const prompt = 2 * call + t.stepMs + t.pollMs;
+  const exit = 2 * call + t.exitMs + t.pollMs;
+  const teardown = call + t.stopWaitMs + t.pollMs + t.standInCloseMs + t.removeMs;
+  return start + built + began + prompt + exit + teardown;
+}
+
 /** What a capture that started too late to answer in time is told: no verdict, and why. */
 export const CAPTURE_LATE_DETAIL = 'the capture waited in the queue too long to finish before the fleet agent stops waiting: not run, no verdict';
 
@@ -329,6 +351,12 @@ export const CAPTURE_CLOSED_DETAIL = 'the test box admits no work now (a tool sy
  *  {@link CAPTURE_LATE_DETAIL}. */
 export function captureStartsLate(waitedMs: number, t: CaptureTimings = CAPTURE_TIMINGS, deadlineMs: number = TESTBOX_CAPTURE_DEADLINE_MS): boolean {
   return waitedMs + captureWorstCaseMs(t) + CAPTURE_DEADLINE_MARGIN_MS > deadlineMs;
+}
+
+/** Whether an own-lists capture that has waited `waitedMs` must not start (the late check of {@link captureStartsLate}, on this
+ *  recipe's worst case): the desk ends it with {@link CAPTURE_LATE_DETAIL}. */
+export function ownListsStartsLate(waitedMs: number, t: CaptureTimings = CAPTURE_TIMINGS, deadlineMs: number = TESTBOX_CAPTURE_DEADLINE_MS): boolean {
+  return waitedMs + ownListsWorstCaseMs(t) + CAPTURE_DEADLINE_MARGIN_MS > deadlineMs;
 }
 
 // ── the tmux socket (review 3226 F8) ─────────────────────────────────────────────────────────────────────────────

@@ -276,22 +276,21 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
         }
       }, 120_000);
 
-      it(`${view}: New project rides the toggle's line at --row-h, ending at the column's inset, and the lag line sits --sp-2 under that row`, async () => {
+      it(`${view}: New project rides the toggle's line at --row-h, ending at the column's inset, and the lag line sits --sp-2 under the head band`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIRST);
         try {
           await page.setViewportSize({ width, height });
           const m = await at(page, '/waiting', '.shell-nav .fleet-new-project');
-          const { rowH, sp2, sp3 } = m.tokens;
+          const { rowH, headH, sp2, sp3 } = m.tokens;
           const door = need(m, 'door');
           const toggle = need(m, 'toggle');
-          const row = need(m, 'headRow');
           const lag = need(m, 'lag');
           const group = need(m, 'firstGroup');
           expect(door[3] - door[1], 'the door is --row-h tall under a mouse').toBeCloseTo(rowH, 0);
           expect(Math.abs(centreY(door) - centreY(toggle)), 'the door is on the toggle\'s line').toBeLessThan(NEAR);
           expect(Math.abs(door[2] - need(m, 'fleetPad')[2]), 'the door ends at the column\'s right inset').toBeLessThan(NEAR);
           expect(door[0] - toggle[2], 'the door follows the toggle, not over it').toBeGreaterThanOrEqual(0);
-          expect(lag[1] - row[3], 'head row to the lag line, its first line: --sp-2, the scaffold\'s value (ruling 4)').toBeCloseTo(sp2, 0);
+          expect(lag[1] - m.nav!.top, 'the pane\'s top to the lag line, its first line: --head-h then --sp-2, a detail screen\'s line (wave 263)').toBeCloseTo(headH + sp2, 0);
           expect(group[1] - lag[3], 'the lag line to the first group: --sp-3').toBeCloseTo(sp3, 0);
           expect(lag[0] - m.nav!.left, 'the lag line starts at the inset').toBeCloseTo(m.tokens.gutter, 0);
           expect(errors).toEqual([]);
@@ -300,7 +299,7 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
         }
       }, 120_000);
 
-      it(`${view}: the head blocks' gaps are tokens (head row then --sp-2, in the list column in both modes too; groups --sp-3)`, async () => {
+      it(`${view}: the head blocks' gaps are tokens (--sp-2 under the head band, in the list column in both modes too; groups --sp-3)`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, BUSY);
         try {
           await page.setViewportSize({ width, height });
@@ -311,14 +310,16 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
           expect(head[1] - w.detail!.top, 'its row starts at the pane\'s top').toBeCloseTo(0, 0);
           expect(need(w, 'waitingSummary')[1] - head[3], 'head row to the first line: --sp-2').toBeCloseTo(sp2, 0);
           expect(need(w, 'waitingGrid')[1] - need(w, 'waitingSummary')[3], 'between groups: --sp-3').toBeCloseTo(sp3, 0);
-          expect(need(w, 'firstGroup')[1] - need(w, 'headRow')[3], 'status mode: the list\'s head row to its first group: --sp-2 (ruling 4)').toBeCloseTo(sp2, 0);
+          const first = need(w, 'firstGroup')[1] - w.nav!.top;
+          expect(first, 'status mode: the list\'s first group is --sp-2 under the head band from the pane\'s top (wave 263)').toBeCloseTo(headH + sp2, 0);
+          expect(first, 'status mode: the list\'s first line is on Waiting\'s first line, the two panes agree').toBeCloseTo(need(w, 'waitingSummary')[1] - w.detail!.top, 0);
           // Pressing the switch moves nothing under the head row: Project mode's first line, which the chooser opens (the
-          // bucket counts' line since desktop polish wave 227), is --sp-2 down too.
+          // bucket counts' line since desktop polish wave 227), is --sp-2 under the head band too.
           await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
           await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
           await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
           const p = await measure(page, { ...ANCHORS, chooser: '.shell-nav .bucket-bar > .class-chooser' });
-          expect(need(p, 'chooser')[1] - need(p, 'headRow')[3], 'project mode: the list\'s head row to the chooser: --sp-2 (ruling 4)').toBeCloseTo(sp2, 0);
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'project mode: the chooser is --sp-2 under the head band from the pane\'s top (wave 263)').toBeCloseTo(headH + sp2, 0);
           const a = await at(page, '/mail', ANCHORS.scaffoldTitle!);
           expect(need(a, 'scaffoldBody')[1] - need(a, 'scaffoldRow')[3], 'a page\'s head row to its first line: --sp-2').toBeCloseTo(sp2, 0);
           expect(errors).toEqual([]);
@@ -326,8 +327,67 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
           await ctx.close();
         }
       }, 120_000);
+
+      // Under touch the head row is already --head-h tall, so the list's first line was on the detail screens' line before
+      // wave 263 and stays there (the half-difference of --head-h and --row-h is 0).
+      it(`${view}, touch: the list's first line is --sp-2 under the head band in both modes, on Waiting's first line`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width, touch: true }, BUSY);
+        try {
+          await page.setViewportSize({ width, height });
+          const w = await at(page, '/waiting', '.shell-detail .wl-summary');
+          const { sp2, headH } = w.tokens;
+          const waitingFirst = need(w, 'waitingSummary')[1] - w.detail!.top;
+          expect(waitingFirst, 'Waiting\'s first line is --sp-2 under its head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(w, 'firstGroup')[1] - w.nav!.top, 'touch, status mode: the list\'s first group is --sp-2 under the head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(w, 'firstGroup')[1] - w.nav!.top, 'touch, status mode: on Waiting\'s first line').toBeCloseTo(waitingFirst, 0);
+          await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
+          await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
+          await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
+          const p = await measure(page, { ...ANCHORS, chooser: '.shell-nav .bucket-bar > .class-chooser' });
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'touch, project mode: the chooser is --sp-2 under the head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'touch, project mode: on Waiting\'s first line').toBeCloseTo(waitingFirst, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
     }
   }
+
+  // Under a banner the head row cannot sit on the title band, so the first line is --sp-2 under the row, as it was.
+  it('instrument, 1280x800: under a banner on top of the column the first line is --sp-2 under the head row, in both modes', async () => {
+    const GIB = 2 ** 30;
+    const health = {
+      mode: 'remote', connected: true, downSince: null,
+      disk: {
+        at: NOW, level: 'critical', pressure: true, holders: [], expectedMounts: [],
+        filesystems: [{ dev: 'dev-a', mount: 'mount-a', fsType: 'ext4', roots: ['projects'], sizeBytes: Math.round((41 * GIB * 100) / 7),
+          availBytes: 41 * GIB, freeBytes: 41 * GIB, files: 1000, filesFree: 900, readOnly: false, level: 'critical' }],
+      },
+    };
+    const fixture: AppFixture = { ...BUSY, api: { ...BUSY.api, '/api/fleet/health': health } };
+    const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, fixture);
+    try {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const banner = '.shell-nav [data-banner="disk"] [role="status"]';
+      const anchors = { ...ANCHORS, banner };
+      const m = await at(page, '/waiting', banner, anchors);
+      const b = need(m, 'banner');
+      expect(b[2] - b[0] > 0 && b[3] - b[1] > 0, 'the disk banner is drawn with a box in the list column').toBe(true);
+      expect(b[0] >= m.nav!.left && b[2] <= m.nav!.right, 'the banner is inside the list column').toBe(true);
+      expect(b[3], 'the banner is above the head row').toBeLessThanOrEqual(need(m, 'headRow')[1]);
+      const { sp2 } = m.tokens;
+      expect(need(m, 'firstGroup')[1] - need(m, 'headRow')[3], 'banner, status mode: the head row to the first group: --sp-2').toBeCloseTo(sp2, 0);
+      await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
+      await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
+      await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
+      const p = await measure(page, { ...anchors, chooser: '.shell-nav .bucket-bar > .class-chooser' });
+      expect(need(p, 'chooser')[1] - need(p, 'headRow')[3], 'banner, project mode: the head row to the chooser: --sp-2').toBeCloseTo(sp2, 0);
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }, 120_000);
 });
 
 describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on you and a session agree with each other; its list column and centred page column stay', () => {
@@ -368,6 +428,86 @@ describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on
             const c = centreY(need(m, p.title)) - m.detail!.top;
             expect(Math.abs(c - m.tokens.headH / 2), `${p.name}: centred ${c}, against --head-h / 2`).toBeLessThan(NEAR);
           }
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+  }
+});
+
+const WIDE_DESKS = [[1600, 900], [1920, 1080]] as const;
+
+describe('Refined above 1440: the two wide screens (Runs, Waiting on you) share one column; Instrument keeps the ledgers\' 72rem (desktop polish wave 263)', () => {
+  for (const [width, height] of WIDE_DESKS) {
+    for (const theme of THEMES) {
+      const view = `${theme}, ${width}x${height}`;
+      it(`refined, ${view}: Runs' and Waiting on you's text boxes have the same left and the same right`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme, width }, FIRST);
+        try {
+          await page.setViewportSize({ width, height });
+          const boxes: Record<string, readonly [number, number, number, number]> = {};
+          for (const p of PAGES.filter((q) => q.kind === 'wide')) {
+            const m = await at(page, p.path, ANCHORS[p.title]!);
+            boxes[p.name] = need(m, p.pad);
+          }
+          const runs = boxes['Runs']!;
+          const waiting = boxes['Waiting on you']!;
+          expect(Math.abs(runs[0] - waiting[0]), `left: Runs ${runs[0]}, Waiting on you ${waiting[0]}`).toBeLessThan(NEAR);
+          expect(Math.abs(runs[2] - waiting[2]), `right: Runs ${runs[2]}, Waiting on you ${waiting[2]}`).toBeLessThan(NEAR);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+
+      it(`instrument, ${view}: Waiting on you's list keeps the ledgers' 72rem and starts --gutter from its pane`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIRST);
+        try {
+          await page.setViewportSize({ width, height });
+          const m = await at(page, '/waiting', ANCHORS['waitingTitle']!);
+          // The expected 72rem is what the document itself computes for it, never a literal pixel count.
+          const { maxWidth, rem72 } = await page.evaluate(() => {
+            const wl = [...document.querySelectorAll('.shell-detail .wl')].find((e) => e.getBoundingClientRect().width > 0)!;
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:72rem';
+            document.body.appendChild(probe);
+            const out = { maxWidth: getComputedStyle(wl).maxWidth, rem72: getComputedStyle(probe).width };
+            probe.remove();
+            return out;
+          });
+          expect(maxWidth, 'Waiting on you\'s max-width against 72rem').toBe(rem72);
+          expect(need(m, 'waitingPad')[0] - m.detail!.left, 'Waiting on you at --gutter from the pane').toBeCloseTo(m.tokens.gutter, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+
+      // Review 6235 F2: the Refined hook takes the unscoped list alone. A programme's held list (its Waiting tab, drawn with a
+      // `scope`, so with no `.wl-head`) is a `.wl` inside the programme's own `.wl.pv`; it keeps the ledgers' 72rem.
+      it(`refined, ${view}: a programme's held Waiting list, which draws no head row, keeps the ledgers' 72rem`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme, width }, SCREENS);
+        try {
+          await page.setViewportSize({ width, height });
+          const held = '.shell-detail .pv .wl';
+          await at(page, '/programmes/prog-b/waiting', held, { held });
+          const { maxWidth, rem72, drawn, heads } = await page.evaluate((sel) => {
+            const wl = document.querySelector(sel) as HTMLElement;
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:72rem';
+            document.body.appendChild(probe);
+            const out = {
+              maxWidth: getComputedStyle(wl).maxWidth, rem72: getComputedStyle(probe).width,
+              drawn: wl.getBoundingClientRect().width, heads: wl.querySelectorAll(':scope > .wl-head').length,
+            };
+            probe.remove();
+            return out;
+          }, held);
+          expect(drawn, 'the held list is drawn').toBeGreaterThan(0);
+          expect(heads, 'the held list draws no head row of its own').toBe(0);
+          expect(maxWidth, "the held list's max-width against 72rem").toBe(rem72);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
@@ -775,7 +915,7 @@ const SCREENS: AppFixture = {
 const LEDGER_ANCHORS: Readonly<Record<string, string>> = {
   ledgerPad: '.shell-detail .wl', ledgerBox: '.shell-detail .wl',
   itemPad: '.shell-detail .wi', itemBox: '.shell-detail .wi',
-  stripPad: '.shell-detail .wi-nav:not(.rd-strip)', stripBox: '.shell-detail .wi-nav:not(.rd-strip)',
+  stripPad: '.shell-detail .wi-nav', stripBox: '.shell-detail .wi-nav',
   digestPad: '.shell-detail .digest-screen', digestBox: '.shell-detail .digest-screen',
   wrapperPad: '.shell-detail .wl-route > .wl', wrapperBox: '.shell-detail .wl-route > .wl',
 };
@@ -791,11 +931,12 @@ describe('the phone: every ledger root and the item route sit at the scaffold\'s
     // A missing item is the cheapest state that draws the route's own `.wl` wrapper (fix round 2's R4): a rule scoped to the
     // wrapper alone would otherwise regress unseen.
     { name: "the item route's wrapper (a missing item)", path: '/waiting/999', parts: ['wrapper'] },
+    { name: 'the coordinator digest', path: '/digest', parts: ['digest'] },
   ] as const;
-  const READY = { ledger: '.wl', item: '.wi', strip: '.wi', wrapper: '.wl-route > .wl' } as const;
+  const READY = { ledger: '.wl', item: '.wi', strip: '.wi', wrapper: '.wl-route > .wl', digest: '.digest-screen' } as const;
   for (const skin of [INSTRUMENT, REFINED]) {
     for (const width of [360, 390]) {
-      it(`${skin}, ${width}x844: Programme, Epic and Upkeep's roots, the item route's body and step strip, and its wrapper drawn for a missing item, start --gutter from the screen's edge; nothing scrolls sideways`, async () => {
+      it(`${skin}, ${width}x844: Programme, Epic and Upkeep's roots, the item route's body and step strip, its wrapper drawn for a missing item, and the coordinator digest, start --gutter from the screen's edge; nothing scrolls sideways`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
           for (const l of LEDGERS) {
@@ -859,7 +1000,7 @@ describe("the phone: the item route's step strip is one line at 390 and two at 3
       it(`${skin}, ${width}x844: the strip's Back and its steps on ${lines === 1 ? 'one line' : 'two lines'}, its height that many tap-floor lines, every control the tap floor tall, nothing past the strip's inset`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
-          const strip = '.shell-detail .wi-nav:not(.rd-strip)';
+          const strip = '.shell-detail .wi-nav';
           const m = await at(page, '/waiting/1', strip, {
             stripPad: strip, stripBox: strip, back: `${strip} .wi-back`, steps: `${strip} .wi-steps-nav`,
             prev: `${strip} .wi-step`, next: `${strip} .wi-step:last-of-type`,
@@ -892,21 +1033,65 @@ describe("the phone: the item route's step strip is one line at 390 and two at 3
   }
 });
 
-/** The inline padding of each control a selector matches, beside the button's own (`px-3`, read from the built sheet on a
- *  probe, never written here). */
-const controlPads = (page: Page, sel: string): Promise<{ own: number; pads: number[][] }> =>
+/** The inline padding of each control a selector matches (`pads[i]`), beside the button's own (`own[i]`). `own[i]` is the side
+ *  padding of a copy of that very control (`cloneNode(true)`) with the two classes its call sites add (`wi-back`, `wi-step`)
+ *  taken off, set in the strip's parent, hidden, so it carries the Button component's own classes alone and no strip rule or
+ *  rule on those two classes reaches it. The figure is read off a copy of the control, never off a stand-in element carrying
+ *  a padding class written here. Two throws guard the probe: a control outside any strip names its selector, and a strip
+ *  parent that is itself inside a strip would put the copy under a strip rule. */
+const controlPads = (page: Page, sel: string): Promise<{ own: number[]; pads: number[][] }> =>
   page.evaluate((s) => {
-    const probe = document.createElement('span');
-    probe.className = 'px-3';
-    document.body.appendChild(probe);
-    const own = parseFloat(getComputedStyle(probe).paddingLeft);
-    probe.remove();
-    const pads = [...document.querySelectorAll(s)].map((e) => {
+    const controls = [...document.querySelectorAll(s)];
+    const own: number[] = [];
+    const pads: number[][] = [];
+    for (const e of controls) {
       const cs = getComputedStyle(e);
-      return [parseFloat(cs.paddingLeft), parseFloat(cs.paddingRight)];
-    });
+      pads.push([parseFloat(cs.paddingLeft), parseFloat(cs.paddingRight)]);
+      const strip = e.closest('.wi-nav, .rd-strip');
+      const parent = strip?.parentElement;
+      if (strip === null || parent === null || parent === undefined) throw new Error(`a control outside any strip: ${s}`);
+      if (parent.closest('.wi-nav, .rd-strip')) throw new Error('the clone would sit inside a strip');
+      const clone = e.cloneNode(true) as HTMLElement;
+      clone.classList.remove('wi-back', 'wi-step');
+      clone.style.position = 'absolute';
+      clone.style.visibility = 'hidden';
+      parent.appendChild(clone);
+      own.push(parseFloat(getComputedStyle(clone).paddingLeft));
+      clone.remove();
+    }
     return { own, pads };
   }, sel);
+
+/** One strip's computed figures: its display, ground (beside `--bg-page` resolved on a probe in the same document), Back's gap,
+ *  and the box it draws (sticky position, pad, margin, height, Back's left and height). `sharedClass` counts the run strips
+ *  still wearing the item strip's class. */
+interface StripFacts {
+  sharedClass: number; display: string; background: string; ground: string; backGap: number; position: string; top: number;
+  padTop: number; padBottom: number; padLeft: number; padRight: number; marginLeft: number; marginRight: number;
+  height: number; backLeft: number; backHeight: number; stripTop: number; backTop: number;
+}
+const stripFacts = (page: Page, strip: string, groundToken: string): Promise<StripFacts> =>
+  page.evaluate(([s, token]) => {
+    const el = document.querySelector(s!) as HTMLElement;
+    const cs = getComputedStyle(el);
+    const back = el.querySelector('.wi-back') as HTMLElement;
+    const probe = document.createElement('span');
+    probe.style.background = `var(${token})`;
+    document.body.appendChild(probe);
+    const ground = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const r = el.getBoundingClientRect();
+    const br = back.getBoundingClientRect();
+    return {
+      sharedClass: document.querySelectorAll('.shell-detail .rd-strip.wi-nav').length,
+      display: cs.display, background: cs.backgroundColor, ground, backGap: parseFloat(getComputedStyle(back).columnGap),
+      position: cs.position, top: parseFloat(cs.top),
+      padTop: parseFloat(cs.paddingTop), padBottom: parseFloat(cs.paddingBottom),
+      padLeft: parseFloat(cs.paddingLeft), padRight: parseFloat(cs.paddingRight),
+      marginLeft: parseFloat(cs.marginLeft), marginRight: parseFloat(cs.marginRight),
+      height: r.height, backLeft: br.left, backHeight: br.height, stripTop: r.top, backTop: br.top,
+    };
+  }, [strip, groundToken] as const);
 
 describe("the strip's controls take --sp-2 on the phone's item strip alone: the run pages' Back and the desk keep the button's own padding (fix round 3)", () => {
   for (const skin of [INSTRUMENT, REFINED]) {
@@ -918,7 +1103,7 @@ describe("the strip's controls take --sp-2 on the phone's item strip alone: the 
             await at(page, path, '.shell-detail .rd-strip .wi-back', { back: '.shell-detail .rd-strip .wi-back' });
             const { own, pads } = await controlPads(page, '.shell-detail .rd-strip .wi-back');
             expect(pads.length, `${path}: the Back button is drawn`).toBeGreaterThan(0);
-            for (const [l, r] of pads) expect([l, r], `${path}: the Back button's side padding, against the button's own ${own}`).toEqual([own, own]);
+            pads.forEach(([l, r], i) => expect([l, r], `${path}: the Back button's side padding, against its clone's own ${own[i]}`).toEqual([own[i], own[i]]));
           }
           expect(errors).toEqual([]);
         } finally {
@@ -931,11 +1116,101 @@ describe("the strip's controls take --sp-2 on the phone's item strip alone: the 
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
           await page.setViewportSize({ width, height });
-          const strip = '.shell-detail .wi-nav:not(.rd-strip)';
-          await at(page, '/waiting/1', `${strip} .wi-step`, { step: `${strip} .wi-step` });
+          const strip = '.shell-detail .wi-nav';
+          const m = await at(page, '/waiting/1', `${strip} .wi-step`, { step: `${strip} .wi-step` });
           const { own, pads } = await controlPads(page, `${strip} .wi-back, ${strip} .wi-step`);
           expect(pads.length, 'Back, Previous and Next are drawn').toBe(3);
-          for (const [l, r] of pads) expect([l, r], `a strip control's side padding, against the button's own ${own}`).toEqual([own, own]);
+          pads.forEach(([l, r], i) => expect([l, r], `a strip control's side padding, against its clone's own ${own[i]}`).toEqual([own[i], own[i]]));
+          // Review 4057's (b): the item strip's pad above at a desk is --sp-2, and Back sits on it (the strip's own role value
+          // `--strip-desk-top`; the run strip's is 0, pinned in the run pages' desk case).
+          const f = await stripFacts(page, strip, '--bg-page');
+          const { sp2 } = m.tokens;
+          expect(f.padTop, `the item strip's pad above at a desk is --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
+          expect(f.backTop - f.stripTop, `Back's top is ${f.backTop - f.stripTop} under the strip's top, against --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+  }
+
+  // Task 4 (call 6043): the run pages' Back strip has its own class, `.rd-strip`, and no longer borrows the item strip's
+  // `.wi-nav`. Both strips draw from one shell selector list, so every figure below holds as it did on main; the class
+  // assertion is the one that moved.
+  const GROUND = '--bg-page';
+  const RUN_PATHS = ['/runs/100', '/runs/advanced'] as const;
+  const RUN_BACK = '.shell-detail .rd-strip .wi-back';
+  for (const skin of [INSTRUMENT, REFINED]) {
+    for (const width of [360, 390]) {
+      it(`${skin}, ${width}x844: the run pages' Back strip is its own class, a sticky flex row on the page's ground with Back on the body's text edge`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          for (const path of RUN_PATHS) {
+            const m = await at(page, path, RUN_BACK, { ...ANCHORS, back: RUN_BACK });
+            const { sp1, sp2 } = m.tokens;
+            const f = await stripFacts(page, '.shell-detail .rd-strip', GROUND);
+            expect(f.sharedClass, `${path}: the strip no longer carries the item strip's class`).toBe(0);
+            expect(f.display, `${path}: the strip is a flex row`).toBe('flex');
+            expect(f.background, `${path}: the strip's ground is the page's`).toBe(f.ground);
+            expect(f.backGap, `${path}: Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+            expect(f.position, `${path}: the strip is sticky on the phone`).toBe('sticky');
+            expect(f.top, `${path}: it sticks to the viewport's top`).toBeCloseTo(0, 0);
+            expect(f.padTop, `${path}: its pad above is --sp-2 ${sp2} (no safe inset here)`).toBeCloseTo(sp2, 0);
+            expect(f.padBottom, `${path}: its pad below is --sp-2 ${sp2}`).toBeCloseTo(sp2, 0);
+            expect([f.padLeft, f.padRight], `${path}: no side padding, the page body's own is the inset`).toEqual([0, 0]);
+            expect(f.height, `${path}: its height is Back's with --sp-2 above and below`).toBeCloseTo(2 * sp2 + f.backHeight, 0);
+            const edge = f.backLeft - need(m, 'scaffoldRowPad')[0];
+            expect(Math.abs(edge), `${path}: Back starts ${edge} from the body's text edge`).toBeLessThan(NEAR);
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+
+      it(`${skin}, ${width}x844: the phone item strip's Back, Previous and Next take --sp-2 of side padding and Back's gap is --sp-1 (review 4057's (c))`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          const strip = '.shell-detail .wi-nav';
+          const m = await at(page, '/waiting/1', `${strip} .wi-step`, { back: `${strip} .wi-back` });
+          const { sp1, sp2 } = m.tokens;
+          const { pads } = await controlPads(page, `${strip} .wi-back, ${strip} .wi-step`);
+          expect(pads.length, 'Back, Previous and Next are drawn').toBe(3);
+          for (const [l, r] of pads) expect([l, r], `a strip control's side padding, against --sp-2 ${sp2}`).toEqual([sp2, sp2]);
+          const f = await stripFacts(page, strip, GROUND);
+          expect(f.display, 'the item strip is a flex row').toBe('flex');
+          expect(f.background, "the item strip's ground is the page's").toBe(f.ground);
+          expect(f.backGap, `Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+    for (const [width, height] of DESKS) {
+      it(`${skin}, ${width}x${height}: at a desk the run pages' Back strip is its own class, with no top or side pad and no margin, Back on the head row's text edge`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
+        try {
+          await page.setViewportSize({ width, height });
+          for (const path of RUN_PATHS) {
+            const m = await at(page, path, RUN_BACK, { ...ANCHORS, back: RUN_BACK });
+            const { sp1 } = m.tokens;
+            const f = await stripFacts(page, '.shell-detail .rd-strip', GROUND);
+            expect(f.sharedClass, `${path}: the strip no longer carries the item strip's class`).toBe(0);
+            expect(f.display, `${path}: the strip is a flex row`).toBe('flex');
+            expect(f.background, `${path}: the strip's ground is the page's`).toBe(f.ground);
+            expect(f.backGap, `${path}: Back's gap is --sp-1 ${sp1}`).toBeCloseTo(sp1, 0);
+            expect(f.padTop, `${path}: nothing above Back but the scaffold's gap`).toBeCloseTo(0, 0);
+            expect([f.padLeft, f.padRight], `${path}: no side padding`).toEqual([0, 0]);
+            expect([f.marginLeft, f.marginRight], `${path}: no side margin (its width is the column's)`).toEqual([0, 0]);
+            const edge = f.backLeft - need(m, 'scaffoldRowPad')[0];
+            expect(Math.abs(edge), `${path}: Back starts ${edge} from the head row's text edge`).toBeLessThan(NEAR);
+          }
+          const strip = '.shell-detail .wi-nav';
+          const im = await at(page, '/waiting/1', `${strip} .wi-step`, { back: `${strip} .wi-back` });
+          const item = await stripFacts(page, strip, GROUND);
+          expect(item.backGap, `the item strip's Back gap is --sp-1 ${im.tokens.sp1}`).toBeCloseTo(im.tokens.sp1, 0);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
@@ -991,5 +1266,368 @@ describe('under the head row, the first line is --sp-2 down on every screen outs
         }
       }, 120_000);
     }
+  }
+});
+
+it('groups coordinators on Fleet, filters by programme and opens the chosen session', async () => {
+  const fixture = {
+    ...BUSY,
+    fleetFrames: [
+      ...BUSY.fleetFrames,
+      { type: 'fleet', sessions: withRunBinding([
+        ...BUSY_SESSIONS,
+        session('second-project', 'project-b', 'working', 'busy', { role: 'coordinator', tasks: { total: 4, done: 1, running: 1, active: 'Checking failover' } }),
+        session('retired', 'project-b', 'archived', 'dead', { role: 'coordinator', archivedAt: nowSec }),
+      ] as never[], RUNS as never[]) },
+    ],
+  };
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1024 }, fixture);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const directory = page.getByRole('region', { name: 'Coordinator directory' });
+    await directory.getByText('second-project').waitFor();
+    expect(await directory.getByRole('heading', { level: 2 }).allTextContents()).toEqual(['project-a 2', 'project-b 1']);
+    const entries = directory.getByRole('button', { name: /^Open / });
+    expect(await entries.count()).toBe(3);
+    const project = directory.getByRole('combobox', { name: 'Project filter' });
+    await project.selectOption('project-b');
+    expect(await entries.count()).toBe(1);
+    expect(await directory.getByText(/Blocking ·/).count()).toBe(0);
+    const fold = directory.getByRole('button', { name: /project-b 1/ });
+    await fold.click();
+    expect(await entries.count()).toBe(0);
+    await fold.click();
+    await project.selectOption('');
+    expect(await entries.count()).toBe(3);
+    const focus = directory.getByRole('button', { name: 'Needs you (2)' });
+    await focus.click();
+    expect(await entries.count()).toBe(2);
+    await focus.click();
+    const filter = directory.getByRole('searchbox');
+    await filter.fill('failover');
+    expect(await entries.count()).toBe(1);
+    await filter.fill('absent');
+    await directory.getByText(/No matches/).waitFor();
+    await filter.fill('programme b');
+    expect(await entries.count()).toBe(1);
+    await directory.getByText('Blocking · Choose the order').click();
+    await page.waitForURL('**/waiting/1');
+    await page.goto(server!.origin + '/fleet');
+    await filter.fill('programme b');
+    await entries.press('Enter');
+    await page.waitForURL('**/s/prog-b-coord');
+    await page.getByRole('navigation', { name: 'Primary' }).getByLabel('Coordinators').click();
+    await directory.waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+for (const skin of [REFINED, INSTRUMENT]) {
+  it(`opens the project coordinator directly at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, {
+      ...BUSY, api: { ...BUSY.api, '/api/products': {
+        ok: true, unassigned: [], products: [{
+          id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+          counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+          programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+        }],
+      } },
+    });
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const lead = page.getByRole('button', { name: /Open Programme B coordinator/ });
+      await lead.waitFor();
+      expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+      const group = page.locator('.pt-project').filter({ has: lead });
+      await group.locator('.pt-programme .pt-chevron').click();
+      const starts = await group.evaluate(root => [
+        '.pt-project-name .truncate', '.pt-coordinator .truncate', '.pt-session .truncate',
+      ].map(selector => root.querySelector(selector)!.getBoundingClientRect().left));
+      expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(16);
+      expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(16);
+      await page.getByRole('button', { name: 'New project', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
+      await page.getByRole('button', {name:'Cancel',exact:true}).click();
+      await lead.click();
+      await page.waitForURL('**/s/prog-b-coord');
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+it('opens a working session from the desktop character', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    await page.getByRole('button', { name: 'Ongoing tasks' }).click();
+    const panel = page.getByRole('dialog', { name: 'Ongoing tasks' });
+    await panel.getByText('prog-b-coord').click();
+    await page.waitForURL('**/s/prog-b-coord');
+    expect(await panel.count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+it('floats only on request and opens a task in the owning console', async () => {
+  const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: PHOSPHOR, width: 1280 }, BUSY);
+  try {
+    await page.goto(server!.origin + '/fleet');
+    const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
+    await trigger.click();
+    expect(ctx.pages()).toHaveLength(1);
+    await page.getByRole('button', { name: 'Copy server address' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Ongoing tasks' }).getByText(server!.origin, { exact: true }).count()).toBe(1);
+    if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
+      await page.getByText(/unavailable in this browser/).waitFor();
+      return;
+    }
+    const popup = ctx.waitForEvent('page');
+    await page.getByRole('button', { name: 'Picture-in-picture' }).click();
+    const pip = await popup;
+    await pip.setViewportSize({ width: 360, height: 420 });
+    const avatar = pip.getByRole('button', { name: /Hide activity/ });
+    await avatar.waitFor();
+    expect(await pip.locator('.companion-window').evaluate(el => getComputedStyle(el).display)).toBe('flex');
+    await avatar.click();
+    expect(await pip.locator('.companion-task').count()).toBe(0);
+    await pip.getByRole('button', { name: /Show activity/ }).click();
+    await pip.getByText('prog-b-coord', { exact: true }).click();
+    await page.waitForURL('**/s/prog-b-coord');
+    await pip.close();
+    await trigger.click();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// @promise OVD-S14
+it('dashboard counts member work only, even with shared repositories', async () => {
+  const project = (id: number, slug: string) => ({
+    id, name: 'Project ' + id, createdAt: 1, repositories: ['shared'], poolOf: null, trackerOf: null,
+    programmes: [{ slug, title: slug, state: 'active', homeProject: 'shared' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 0 },
+  });
+  const api = { ...BUSY.api, '/api/products': {
+    ok: true, products: [project(1, 'prog-b'), project(2, 'prog-a')], unassigned: [],
+  } };
+  const { ctx, page, events } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, { ...BUSY, api });
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const activity = page.getByRole('region', { name: 'Project activity' });
+    await expect.poll(() => activity.allTextContents()).toEqual([expect.stringMatching(/1 programme\b.*1 open run\b.*1 waiting on you/)]);
+    expect(await page.locator('.pp-card-title').allTextContents()).toEqual(['prog-b']);
+    expect(events.filter(e => e.kind === 'intercept' && e.path === '/api/products')).toHaveLength(1);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S15
+it('dashboard opens the original blocking item once and does not answer it on read', async () => {
+  const product = { id: 1, name: 'Project A', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+    programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'active', homeProject: 'project-a' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 } };
+  const waiting = { ...WAITING, items: [
+    item(12, 'prog-a', { neededBy: 'blocking', title: 'Unrelated' }), WAITING.items[0], WAITING.items[0],
+  ] };
+  const api = { ...BUSY.api, '/api/products': { ok: true, products: [product], unassigned: [] }, '/api/waiting': { ok: true, waiting } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 390 }, {
+    api, fleetFrames: [...BUSY.fleetFrames.slice(0, 3), { type: 'waiting', waiting }],
+  });
+  try {
+    const writes: string[] = [];
+    page.on('request', r => { if (r.method() !== 'GET' && r.url().includes('/api/items')) writes.push(r.url()); });
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const decision = page.getByRole('link', { name: /Choose the order/ });
+    await expect.poll(() => decision.count()).toBe(1);
+    expect(await decision.getAttribute('href')).toBe('/waiting/1');
+    expect(await page.locator('[data-page-scaffold][data-project="1"]').innerText()).not.toContain('Unrelated');
+    expect(await page.getByRole('region', { name: 'Project activity' }).innerText()).toContain('1 waiting on you');
+    expect(writes).toEqual([]);
+    await decision.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/waiting/1');
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S50
+it('workspace aligns compact project controls across both skins', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  for (const skin of [INSTRUMENT, REFINED]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      await row.locator('.pt-actions').waitFor({ state: 'attached' });
+      await row.hover();
+      const bounds = await row.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const left = el.querySelector('.pt-chevron')!.getBoundingClientRect();
+        const right = el.querySelector('.pt-actions')!.getBoundingClientRect();
+        return [box.height, left.left + left.width / 2 - box.left, box.right - right.left - right.width / 2];
+      });
+      expect(bounds).toEqual([36, 18, 18]);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S51
+it('workspace swaps time for the menu without shifting the count', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+    const badge = row.locator('.pt-flag');
+    await badge.waitFor();
+    const time = row.locator('time');
+    expect(await time.count()).toBe(1);
+    const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+    const x = await time.evaluate(centre);
+    const count = await badge.evaluate(centre);
+    await row.hover();
+    expect(await time.isVisible()).toBe(false);
+    expect(Math.abs(await row.locator('.pt-actions').evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+    expect(await badge.evaluate(centre)).toBe(count);
+    await page.mouse.move(0, 0);
+    await time.waitFor();
+    await row.locator('.pt-coordinator').focus();
+    await page.keyboard.press('Tab');
+    expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await time.isVisible()).toBe(false);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S83, OVD-S84
+it('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
+  const activeTree: AppFixture = { ...WITH_TRANSCRIPTS, api: {
+    ...WITH_TRANSCRIPTS.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord', boundSession: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const app = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1920 }, activeTree);
+    const { page, ctx } = app;
+    try {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto(server!.origin + '/s/prog-b-w1');
+      await page.locator('.chat-item').first().waitFor();
+      await page.locator('.pt-programme[data-programme="prog-b"]').waitFor({ timeout: 5000 });
+      const sidebar = page.locator('.pt-programme[data-programme="prog-b"] .work-pulse:visible').first();
+      const chat = page.locator('.chat .work-pulse:visible').first();
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      app.cut();
+      await expect.poll(() => page.locator('.work-pulse:visible').count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S98, OVD-S99, OVD-S100
+it.fails('compact sidebar preserves phone width and aligned controls while freeing desktop space', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const nav = page.locator('.shell-nav');
+      await nav.waitFor();
+      expect(await nav.evaluate(el => el.getBoundingClientRect().width)).toBe(390);
+      expect(await page.locator('.shell-detail').isVisible()).toBe(false);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 900 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      const name = row.locator('.pt-coordinator');
+      await name.waitFor();
+      expect(await name.getAttribute('aria-label')).toContain('Service reliability and platform operations');
+      const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect());
+      const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+      const x = await row.locator('time').evaluate(centre);
+      await row.hover();
+      const actions = row.locator('.pt-actions');
+      expect(Math.abs(await actions.evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+      expect(await actions.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(nav.right);
+      await page.mouse.move(0, 0);
+      await name.focus();
+      await page.keyboard.press('Tab');
+      expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await name.locator('.truncate').evaluate(el => el.clientWidth)).toBeGreaterThan(30);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(900);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      await page.locator('.pt-programme .pt-coordinator').first().waitFor();
+      for (const [width, target] of [[900, 210], [1280, 224], [1440, 252], [1920, 266]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect().width);
+        const detail = await page.locator('.shell-detail').evaluate(el => el.getBoundingClientRect());
+        expect(nav).toBe(target);
+        expect(detail.x).toBe(target);
+        expect(detail.width).toBe(width - target);
+      }
+    } finally { await ctx.close(); }
   }
 });

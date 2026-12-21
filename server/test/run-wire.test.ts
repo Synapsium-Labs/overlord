@@ -145,7 +145,7 @@ describe('withChildIds: RunSummary.childIds is childrenOf the run\'s coordinator
     s.setSession(b, 'demo-b');
     const rows = summaries(s);
     const warn = vi.fn();
-    const failing = { bindingRunsOf: (id: string) => id === 'coord-1' ? { ok: false as const, kind: 'run-unreadable' as const, detail: 'boom' } : s.bindingRunsOf(id) };
+    const failing = { bindingRunsFor: (ids: readonly string[]) => new Map(ids.map((id) => [id, id === 'coord-1' ? { ok: false as const, kind: 'run-unreadable' as const, detail: 'boom' } : s.bindingRunsOf(id)])) };
     const out = withChildIds(failing, rows, incarnationsOfSessions(s, []), warn);
     expect('childIds' in out.find((r) => r.id === a)!).toBe(false);
     expect(out.find((r) => r.id === b)?.childIds).toEqual([b]);

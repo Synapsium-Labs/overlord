@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { CAPTURE_STEPS, CAPTURE_TOKEN, capturePaths, captureBuildsDir, captureEnv, captureWrites, staleCaptureDirs } from '../src/testbox/capture.js';
 import { recorderPath, STATUSLINE_REPLY } from '../src/testbox/captureRecord.js';
 import { CAPTURE_EVENTS } from '../../shared/claudeBuildCapture.js';
+import { ownListsArgvRefusal } from '../../shared/ownListsLaunch.js';
 import { FRAMES_STATUS_TEXT } from '../../shared/framesReduce.js';
 import { CAPTURE_SHELL, CAPTURE_START, CaptureRunner, capturePaneCommand, executableFile, groupLife, tmuxLauncher, type BuildLife, type CaptureLauncher, type CaptureRunnerDeps } from '../src/testbox/captureRunner.js';
 import { startStandIn } from '../src/testbox/captureStub.js';
@@ -40,6 +41,7 @@ const pipeLauncher: CaptureLauncher = {
     child.on('error', () => { exited = true; });
     return {
       type: async (text) => { child.stdin!.write(`${text}\n`); },
+      pid: null,
       life: async () => (exited ? 'gone' as const : 'alive' as const),
       stop: async () => { child.kill('SIGKILL'); },
     };
@@ -450,6 +452,7 @@ describe('the tmux launcher', () => {
 const inert = (o: { typeThrows?: boolean; life: BuildLife }): CaptureLauncher => ({
   start: async () => ({
     type: async () => { if (o.typeThrows === true) throw new Error('tmux send-keys exited 1'); },
+    pid: null,
     life: async () => o.life,
     stop: async () => undefined,
   }),
@@ -593,7 +596,7 @@ describe('the cleanup never replaces the answer and never races the build (revie
     const log = path.join(dir, 'argv.log');
     const bin = path.join(dir, 'tmux');
     writeFileSync(bin, `#!/bin/sh\necho "$*" >> '${log}'\ncase "$*" in *new-session*) echo boom >&2; exit 1;; esac\nexit 0\n`, { mode: 0o755 });
-    return tmuxLauncher(bin).start({ binary: '/b', cwd: dir, env: [['PATH', '/usr/bin:/bin']], socket: 'ccrc-capture', session: 'capture' }).then(
+    return tmuxLauncher(bin).start({ binary: '/b', argv: [], cwd: dir, env: [['PATH', '/usr/bin:/bin']], socket: 'ccrc-capture', session: 'capture' }).then(
       () => { throw new Error('start should have failed'); },
       (e: unknown) => {
         expect(String(e)).toContain('new-session exited 1');
@@ -635,7 +638,7 @@ describe('the tmux launcher reads the build, not its terminal server (review 362
     });
     return { launcher, seen, asked };
   };
-  const SPEC = { binary: '/var/lib/ccrc_test-box/captures/builds/2.1.100', cwd: '/w', env: [['PATH', '/usr/bin']] as const, socket: 'ccrc-capture', session: 'capture' };
+  const SPEC = { binary: '/var/lib/ccrc_test-box/captures/builds/2.1.100', argv: [] as readonly string[], cwd: '/w', env: [['PATH', '/usr/bin']] as const, socket: 'ccrc-capture', session: 'capture' };
 
   it('starts the build with no shell: the fixed start program, then the build\'s path as a word of its own (review 3687 F1), and asks tmux to print the pane\'s process', async () => {
     const { launcher, seen } = fake();
@@ -644,8 +647,93 @@ describe('the tmux launcher reads the build, not its terminal server (review 362
     expect(made.slice(made.indexOf('new-session'), made.indexOf('-s'))).toEqual(['new-session', '-d', '-P', '-F', '#{pane_pid}']);
     expect(made.slice(made.indexOf('-c'))).toEqual(['-c', '/w', CAPTURE_START, SPEC.binary]);
     expect(CAPTURE_START).toBe('/usr/bin/env');
-    expect(capturePaneCommand(SPEC.binary)).toEqual([CAPTURE_START, SPEC.binary]);
+    expect(capturePaneCommand(SPEC.binary, [])).toEqual([CAPTURE_START, SPEC.binary]);
   });
+
+  // Own lists W1c: the pane's command is the start program, the build, then the recipe's argv words, each a word of its own
+  // and no shell; build trust, delivery and frames pass none, so theirs stays the two words above.
+  const WORDS = ['--settings', '{"a":1,"b":"x y"}', '--tools', 'Read,Grep'];
+  it('starts the build with the argv words after its path, each a word of its own, and prints the pane\'s process', async () => {
+    const { launcher, seen } = fake();
+    const b = await launcher.start({ ...SPEC, argv: WORDS });
+    const made = seen.calls[0]!;
+    expect(made.slice(made.indexOf('-c'))).toEqual(['-c', '/w', CAPTURE_START, SPEC.binary, ...WORDS]);
+    expect(capturePaneCommand(SPEC.binary, WORDS)).toEqual([CAPTURE_START, SPEC.binary, ...WORDS]);
+    expect(b.pid, 'the build\'s process as the creating call printed it').toBe(4242);
+  });
+
+  it('answers the printed process as the pid, and reads life from its group', async () => {
+    const { launcher, seen } = fake({ pidOut: '31337\n' });
+    const b = await launcher.start(SPEC);
+    expect(b.pid).toBe(31337);
+    await b.life();
+    expect(seen.signals).toEqual([[-31337, 0]]);
+  });
+
+  // The grammar is the shared function's (`shared/ownListsLaunch.ts#ownListsArgvRefusal`), called here and never copied: every
+  // refusal below throws naming it, before any tmux call, and the capture is a fault of the box, never a verdict.
+  it.each([
+    ['a word ending in a semicolon', ['a;']],
+    ['a --settings value holding a quote', ['--settings', "{'a':1}"]],
+    ['a --settings value holding a control character', ['--settings', '{"a":"\u0007"}']],
+    ['a flag word outside the set', ['--x y']],
+    ['a word that is not a string', [1]],
+  ])('refuses %s before any tmux call', async (_n, words) => {
+    const { launcher, seen } = fake();
+    const why = ownListsArgvRefusal(words);
+    expect(why).not.toBeNull();
+    await expect(launcher.start({ ...SPEC, argv: words as readonly string[] })).rejects.toThrow(why!);
+    expect(seen.calls).toEqual([]);
+    expect(() => capturePaneCommand(SPEC.binary, words)).toThrow(why!);
+  });
+
+  it('refuses a good path with a bad word, and a bad path with good words, each before any tmux call', async () => {
+    const { launcher, seen } = fake();
+    await expect(launcher.start({ ...SPEC, binary: 'relative', argv: WORDS })).rejects.toThrow(/cannot be started without a shell/);
+    await expect(launcher.start({ ...SPEC, argv: ['--a;'] })).rejects.toThrow(/word 0 of the build's arguments/);
+    expect(seen.calls).toEqual([]);
+  });
+
+  // The real tmux: the pane's process, once `env` has exec'd the build, shows the build's path then the argv words, as its
+  // `/proc` cmdline, whatever tmux does with a word's quotes or braces. Fake builds, never a real Claude Code build: a copy
+  // of `sleep` (an executable image, so the cmdline is exactly the path then the words), and a shell script that loops (its
+  // cmdline names the interpreter first, so the case reads its last words), which carries the JSON word through tmux.
+  const cmdlineOf = async (pid: number, tmuxExe: string): Promise<string[] | null> => {
+    for (let n = 0; n < 100; n++) {
+      try {
+        const exe = readlinkSync(`/proc/${pid}/exe`);
+        if (exe !== tmuxExe && !exe.endsWith('/env')) return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1);
+      } catch { /* not yet */ }
+      await new Promise((res) => { setTimeout(res, 100); });
+    }
+    return null;
+  };
+  it.skipIf(!hasTmux || !existsSync('/proc/self/cmdline'))('on a real tmux the pane\'s process cmdline is the build\'s path then the argv words', async (ctx) => {
+    const sockDir = mkTmp('tx-');
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+    if (path.join(sockDir, `tmux-${uid}`, 'ccrc-capture').length > 100) ctx.skip();
+    const dir = realpathSync(mkTmp('ccrc-capargv-'));
+    if (!CAPTURE_PATH_SET.test(dir)) ctx.skip();
+    const image = path.join(dir, 'build');
+    copyFileSync('/usr/bin/sleep', image);
+    chmodSync(image, 0o755);
+    const script = path.join(dir, 'script');
+    writeFileSync(script, '#!/bin/sh\nwhile :; do sleep 1; done\n', { mode: 0o755 });
+    const vars = { PATH: '/usr/bin:/bin', TMUX_TMPDIR: sockDir };
+    const launcher = tmuxLauncher(REAL_TMUX!);
+    try {
+      for (const [binary, words, whole] of [[image, ['60', '1e3'], true], [script, WORDS, false]] as const) {
+        const b = await launcher.start({ binary, argv: words, cwd: dir, env: Object.entries(vars), socket: 'ccrc-capture', session: 'capture' });
+        expect(b.pid).not.toBeNull();
+        const seen = await cmdlineOf(b.pid!, realpathSync(REAL_TMUX!));
+        expect(seen, 'the pane never became the build').not.toBeNull();
+        expect(whole ? seen : seen!.slice(-(words.length + 1)), binary).toEqual([binary, ...words]);
+        await b.stop();
+      }
+    } finally {
+      spawnSync(REAL_TMUX!, ['-L', 'ccrc-capture', 'kill-server'], { timeout: 10_000, env: vars });
+    }
+  }, 60_000);
 
   // Programme call 1047: the build sees one fixed, absolute system shell as `SHELL`, the capture's own tmux server's default
   // shell, set in the creating call before the session; never the service user's, never one from the caller's environment.
@@ -695,12 +783,12 @@ describe('the tmux launcher reads the build, not its terminal server (review 362
     const { launcher, seen } = fake();
     await expect(launcher.start({ ...SPEC, binary: binary as string })).rejects.toThrow(/cannot be started without a shell/);
     expect(seen.calls).toEqual([]);
-    expect(() => capturePaneCommand(binary)).toThrow(/cannot be started without a shell/);
+    expect(() => capturePaneCommand(binary, [])).toThrow(/cannot be started without a shell/);
   });
 
   it('accepts every path in the plain set, so every root the fleet\'s copy accepts still reaches its builds', () => {
     for (const b of ['/var/lib/ccrc-testbox/captures/builds/2.1.100', '/srv/T_b.x-1/captures/builds/0.0.0']) {
-      expect(capturePaneCommand(b)).toEqual([CAPTURE_START, b]);
+      expect(capturePaneCommand(b, [])).toEqual([CAPTURE_START, b]);
     }
   });
 
@@ -791,7 +879,7 @@ describe('the capture\'s tmux directory and its stand-in (review 3226 F8, gate G
     const root = freshRoot();
     place(root, GOOD);
     let asked = 0;
-    const l: CaptureLauncher = { start: async () => ({ type: async () => undefined, life: async () => { asked++; return 'unknown' as const; }, stop: async () => undefined }) };
+    const l: CaptureLauncher = { start: async () => ({ type: async () => undefined, pid: null, life: async () => { asked++; return 'unknown' as const; }, stop: async () => undefined }) };
     const t0 = Date.now();
     await runner(root, { launcher: l, stepTimeoutMs: 100, stopWaitMs: 600, pollMs: 50 }).run('stopunknown', GOOD);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(600);

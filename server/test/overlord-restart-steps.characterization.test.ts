@@ -309,15 +309,18 @@ describe('Restart: the acts, in today\'s order', () => {
 });
 
 describe('Rebind, not forced: the steps after its pending write', () => {
+  // Overlord wave 392 changed this case's output on purpose, in its own commit: the create's steps type no first prompt (the
+  // generations lane's mint types it), so the order ends at keep-awake and the answer has no `prompted`. Restart's are unchanged.
   it('poolAnswer, rebindPending, then the create steps; nothing is stopped', async () => {
     const r = await rig();
     r.state.value = { kind: 'gone', cause: 'absent' };
     const res = await r.app.inject({ method: 'POST', url: '/api/overlord/rebind', payload: { force: false } });
     expect(res.statusCode).toBe(200);
     expect(r.events).toEqual([
-      'poolAnswer', 'rebindPending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on', `deliver:${PROMPT}`,
+      'poolAnswer', 'rebindPending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on',
     ]);
     expect(r.body.idsOf('stop')).toEqual([]);
-    expect(res.json()).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: false, prompted: true });
+    expect(res.json()).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: false });
+    expect(res.json()).not.toHaveProperty('prompted');
   });
 });

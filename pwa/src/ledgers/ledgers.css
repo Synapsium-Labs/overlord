@@ -44,7 +44,7 @@
   .wl > .wl-head { min-height: var(--head-h); margin-block-end: calc(var(--sp-2) - var(--sp-3)); }
   .wi { width: 100%; margin-inline: var(--page-margin-inline); }
 }
-.wl .wl-title { font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono); color: var(--ink-primary); }
+.wl .wl-title { font: var(--weight-semibold) var(--fs-page) / var(--lh-tight) var(--family-ui); letter-spacing: var(--ls-tight); color: var(--ink-primary); }
 .wl .wl-note { font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
 
 /* The summary line. */
@@ -65,6 +65,8 @@
 /* Rail and list. */
 .wl-grid { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
 @media (max-width: 760px) { .wl-grid { grid-template-columns: minmax(0, 1fr); } }
+/* A list held to one programme (its Waiting tab, programme console C2) draws no rail, so its groups take the whole width. */
+.wl-grid[data-held] { grid-template-columns: minmax(0, 1fr); }
 .wl-rail { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .wl-rail-btn {
   display: flex; align-items: center; gap: var(--sp-2); min-height: var(--row-h); padding: var(--sp-1) var(--sp-2);
@@ -72,6 +74,16 @@
   font: inherit; text-align: left; cursor: pointer; min-width: 0;
 }
 .wl-rail-btn[aria-pressed='true'] { background: var(--bg-surface); color: var(--ink-primary); border-color: var(--edge-subtle); }
+@media (max-width: 760px) {
+  .wl-rail { flex-direction: row; overflow-x: auto; scroll-padding-inline: var(--sp-2); }
+  .wl-rail-btn {
+    flex: none;
+    width: auto;
+    max-width: 90%;
+    font-size: var(--fs-sm);
+    outline-offset: -2px;
+  }
+}
 .wl-rail-btn .wl-rail-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .wl-rail-btn .wl-rail-n { margin-left: auto; font-family: var(--family-mono); font-size: var(--fs-xs); }
 .wl-rail-btn[data-hue='cyan'] { --pg: var(--prog-cyan); }
@@ -80,8 +92,8 @@
 .wl-rail-btn[data-hue='blue'] { --pg: var(--prog-blue); }
 .wl-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--pg, var(--ink-tertiary)); }
 
-.wl-groups { display: grid; gap: var(--sp-3); min-width: 0; }
-.wl-group { display: grid; gap: var(--sp-1); min-width: 0; --pg: var(--edge-strong); }
+.wl-groups { display: grid; gap: var(--sp-5); min-width: 0; }
+.wl-group { display: grid; gap: var(--sp-2); min-width: 0; --pg: var(--edge-strong); }
 .wl-group[data-hue='cyan'] { --pg: var(--prog-cyan); }
 .wl-group[data-hue='violet'] { --pg: var(--prog-violet); }
 .wl-group[data-hue='magenta'] { --pg: var(--prog-magenta); }
@@ -93,9 +105,9 @@
 @media (pointer: coarse) {
   .wl-gspec, .pv-spec, .wi-spec { display: inline-flex; align-items: center; min-height: var(--tap-min); }
 }
-.wl .wl-gtitle { font-weight: var(--weight-medium); font-size: var(--fs-base); color: var(--ink-primary); overflow-wrap: anywhere; }
+.wl .wl-gtitle { font-weight: var(--weight-semibold); font-size: var(--fs-base); color: var(--ink-primary); overflow-wrap: anywhere; }
 .wl .wl-gwave { font-family: var(--family-mono); font-size: var(--fs-xs); color: var(--ink-secondary); }
-.wl-items { display: grid; gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
+.wl-items { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 
 /* D-8123: `.wl-limit` is the row of a session on a usage limit with no account to take it (`LimitWaitRow`). It wears the item row's
    shape and tokens through the same rules, under a class of its own (a class worn by a design-system component, `BareRow`'s
@@ -105,16 +117,17 @@
 .wl-limit,
 .wl-capitem {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; width: 100%;
-  min-height: var(--row-h); padding: var(--sp-2); text-align: left; font: inherit; cursor: pointer;
+  min-height: var(--row-h); padding: var(--sp-3) var(--sp-4); text-align: left; font: inherit; cursor: pointer;
   background: var(--bg-surface); color: var(--ink-primary);
-  border: 1px solid var(--edge-subtle); border-left: 4px solid var(--pg, var(--edge-strong)); border-radius: var(--r-md);
+  border: 1px solid var(--edge-subtle); border-left: 2px solid var(--pg, var(--edge-strong)); border-radius: var(--r-lg);
 }
-.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { box-shadow: inset 0 0 0 1px var(--status-attention); }
+.wl-item[data-needed='blocking'][data-state='open'], .wl-capitem[data-needed='blocking'][data-state='open'] { border-top-color: var(--status-attention); }
 .wl-item[data-state='checking'], .wl-capitem[data-state='checking'] { background: var(--bg-surface); }
 .wl-item .wl-kind,
 .wl-capitem .wl-kind,
 .wl-limit .wl-kind {
-  font: var(--weight-medium) var(--fs-2xs) / 1.6 var(--family-mono); padding: 0 var(--sp-1); border-radius: var(--r-sm);
+  justify-self: start;
+  font: var(--weight-medium) var(--fs-xs) / 1.6 var(--family-ui); padding: 0 var(--sp-2); border-radius: var(--r-md);
   background: var(--bg-raised); color: var(--ink-secondary); white-space: nowrap;
 }
 /* D-8194: an item's number, quiet under its kind chip from 521 up (the chip's column stays narrow), beside it on a narrow row,
@@ -127,10 +140,10 @@
 .wl-limit .wl-main { display: grid; gap: 2px; min-width: 0; }
 .wl-item .wl-what,
 .wl-capitem .wl-what,
-.wl-limit .wl-what { font-weight: var(--weight-medium); overflow-wrap: anywhere; color: var(--ink-primary); }
+.wl-limit .wl-what { font-weight: var(--weight-semibold); overflow-wrap: anywhere; color: var(--ink-primary); }
 .wl-item .wl-why,
 .wl-capitem .wl-why,
-.wl-limit .wl-why { font-size: var(--fs-meta); color: var(--ink-secondary); overflow-wrap: anywhere; }
+.wl-limit .wl-why { font-size: var(--fs-sm); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .wl-item .wl-bounce, .wl-capitem .wl-bounce { font-size: var(--fs-meta); color: var(--ink-primary); border-left: 2px solid var(--status-dead); padding-left: var(--sp-2); overflow-wrap: anywhere; }
 /* The class a row reached you with (the ask list), in the row's quiet type; an O7 or O8 row's proof under it. Each coloured rule
    names the box it sits in, so the contrast audit measures it on that box's ground; a cleared row's label keeps the row's colour. */
@@ -147,7 +160,7 @@
   .wl-limit { grid-template-columns: minmax(0, 1fr); }
   .wl-item .wl-meta,
   .wl-capitem .wl-meta,
-  .wl-limit .wl-meta { justify-items: start; }
+  .wl-limit .wl-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
   .wl-item .wl-tag { flex-direction: row; align-items: center; gap: var(--sp-2); }
 }
 /* The controls take a row of their own under the row's three columns and wrap at every width, so nothing scrolls sideways. The
@@ -242,8 +255,9 @@
 /* ONE READING COLUMN at every width (desktop-polish wave 186): the item, then "Your move" under it, read top to bottom, never a
    column of acts beside the text. The item and the strip above it are capped at the transcript's own prose measure
    (`--measure-chat-prose`, 90ch Refined, 100ch Instrument), the value chat reads, so an item reads at the line length a session
-   does; the list keeps `--wl-measure`'s 72rem. The route's list wrappers beside the item take the same measure, so a saved
-   copy's line starts where the strip and the item do (fix round 1, F8). */
+   does. The list is not in this rule: it keeps `--wl-measure`'s 72rem, except the unscoped Waiting on you list in Refined at a
+   desk, which takes the skin's `--page-max-wide` (refined.css's hook). The route's list wrappers beside the item take the same
+   measure, so a saved copy's line starts where the strip and the item do (fix round 1, F8). */
 .wi,
 .wi-nav,
 .wl-route > .wl { --wl-measure: var(--measure-chat-prose); }
@@ -251,14 +265,14 @@
 /* The card's one column is `minmax(0, 1fr)`, never the implicit `auto` track: an `auto` track is as wide as its widest child's
    min-content, so one run that cannot break (a How step of ids joined by slashes and commas) set it wider than the card, and
    every child, the Why text with it, was laid out past the card's edge, under the side panel (Task C32, D-8585). */
-.wi-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-3); min-width: 0; background: var(--bg-surface); color: var(--ink-primary); border: 1px solid var(--edge-subtle); border-radius: var(--r-md); }
+.wi-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-4); min-width: 0; background: var(--bg-surface); color: var(--ink-primary); border: 1px solid var(--edge-subtle); border-radius: var(--r-md); }
 .wi-card .wi-tag { justify-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .wi-card .wi-kind {
   justify-self: start; font: var(--weight-medium) var(--fs-2xs) / 1.6 var(--family-mono); padding: 0 var(--sp-1); border-radius: var(--r-sm);
   background: var(--bg-raised); color: var(--ink-secondary); white-space: nowrap;
 }
-.wi-card .wi-what { margin: 0; font: var(--weight-medium) var(--fs-md) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
-.wi-card .wi-h { margin: 0; font-size: var(--fs-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-secondary); font-weight: var(--weight-medium); }
+.wi-card .wi-what { margin: 0; font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
+.wi-card .wi-h { margin: 0; font-size: var(--fs-sm); color: var(--ink-secondary); font-weight: var(--weight-semibold); }
 .wi-card .wi-text { margin: 0; color: var(--ink-primary); overflow-wrap: anywhere; }
 /* The How steps are numbered (the preflight's `list-style: none` had taken the numbers off in both skins). A step is a block of
    Markdown, so the gap between steps is the prose's own. */
@@ -329,41 +343,53 @@
 /* Moving between items (desktop-polish PL9; spec §2, D23). The strip above an item: its way back to the list it was opened
    from, and the position with Previous and Next. Every control is a design-system button (`min-h-tap`, the 44 px floor under a
    coarse pointer), visible at every width: the shell hides only the back chevron, and this is not one. */
-/* Capped at the item body's own measure (`--wl-measure`, `.wi`'s), so on a wide screen the position and the steps end where the
-   item does. */
-.wi-nav {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; max-width: var(--wl-measure);
-  padding: var(--sp-2) var(--gutter) 0; background: var(--bg-page); color: var(--ink-primary);
+/* ONE SHELL for the two strips that hold a Back control: the item strip (`.wi-nav`) and the run pages' Back strip (`.rd-strip`,
+   `run-detail.css`), each its own class. The shell is written once, here, and names both; the three places the strips differ are
+   role values each sets on itself, never a rule that contends with the shell's, so neither sheet's load order matters:
+   `--strip-inline` (the side pad), `--strip-max` (the cap) and `--strip-desk-top` (the pad above, at a desk). The item strip
+   is capped at the item body's own measure (`--wl-measure`, `.wi`'s), so on a wide screen the position and the steps end where
+   the item does, and takes the item's `--gutter` at its sides; the run strip sits in the page body, whose own pad is the inset. */
+.wi-nav { --strip-inline: var(--gutter); --strip-max: var(--wl-measure); --strip-desk-top: var(--sp-2); }
+.wi-nav,
+.rd-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; max-width: var(--strip-max);
+  padding: var(--sp-2) var(--strip-inline) 0; background: var(--bg-page); color: var(--ink-primary);
 }
 /* On a phone the strip stays in view while the operator reads a long item, so stepping through the decisions never needs a
    scroll back up (desktop-polish PL10, D-7952; D25). The page scrolls the document there, so the strip sticks to the viewport's
    top on its own ground; at a desk the item scrolls in its pane beside the list, where the strip has always been in reach. In
    reach is below the status bar: an installed app draws under it, so the strip's own opaque ground covers the top inset and its
    controls sit under it, at rest and stuck (review 1466 F2). */
-/* The strip's sides are the item's `--gutter` at every width (wave 182, rulings 6 and 1, in its pad above); at a desk it takes
-   the item's column rule too. */
+/* The item strip's sides are the item's `--gutter` at every width (wave 182, rulings 6 and 1, in its pad above); at a desk both
+   strips take the page column's rule (`--page-margin-inline`: on the run strip, whose cap is `none` and whose width is the
+   column's, it computes to 0 in both skins), and the pad above is each strip's own `--strip-desk-top`: the item strip's
+   `--sp-2`, the run strip's 0, since under a page's head row the first line is the scaffold's `--sp-2` down (wave 182,
+   ruling 4) and the Back control sits on that gap alone. */
 @media (min-width: 900px) {
-  .wi-nav { width: 100%; margin-inline: var(--page-margin-inline); }
+  .wi-nav,
+  .rd-strip { width: 100%; margin-inline: var(--page-margin-inline); padding-block-start: var(--strip-desk-top); }
 }
 @media (max-width: 899.98px) {
-  .wi-nav {
+  .wi-nav,
+  .rd-strip {
     position: sticky; top: 0; z-index: var(--z-header);
     padding-top: calc(var(--sp-2) + var(--safe-top)); padding-bottom: var(--sp-2);
   }
-  /* The strip's edges sit on the inset, so at 390, the commonest phone width, its controls win the room back inside it: their
-     side padding is `--sp-2` in place of the button's own 12 (`px-3`), and the strip stays one line in both skins (fix round 2's
-     ruling on review 4029 F1; at the inset with the button's own padding it wrapped to two lines, 60 to 108 tall). Their
-     height keeps the 44 tap floor, and no word moves. At 360 the strip is two lines, as it was on main before this wave.
-     The item strip's alone: the run pages' Back strip shares the class (`.wi-nav.rd-strip`) and keeps the button's own
-     padding, as on main (fix round 3, review 4044 F1). From position 10 of a list Refined's strip wraps at 390 again, as
-     main's does there (the coordinator's ruling on F2: carried). */
-  .wi-nav:not(.rd-strip) .wi-back,
-  .wi-nav:not(.rd-strip) .wi-step { padding-inline: var(--sp-2); }
+  /* The item strip's edges sit on the inset, so at 390, the commonest phone width, its controls win the room back inside it:
+     their side padding is `--sp-2` in place of the button's own 12 (`px-3`), and the strip stays one line in both skins (fix
+     round 2's ruling on review 4029 F1; at the inset with the button's own padding it wrapped to two lines, 60 to 108 tall).
+     Their height keeps the 44 tap floor, and no word moves. At 360 the strip is two lines, as it was on main before this wave.
+     The item strip's alone, by its own class: the run pages' Back strip (`.rd-strip`) keeps the button's own padding, as on
+     main (fix round 3, review 4044 F1). From position 10 of a list Refined's strip wraps at 390 again, as main's does there
+     (the coordinator's ruling on F2: carried). */
+  .wi-nav .wi-back,
+  .wi-nav .wi-step { padding-inline: var(--sp-2); }
 }
-/* The buttons are flex boxes, which drop a space beside the glyph: the gap is that space. */
-.wi-nav .wi-back,
+/* The buttons are flex boxes, which drop a space beside the glyph: the gap is that space. Back's own rules are its own
+   classes, written once, so both strips' Back control draws the same; the steps are the item strip's alone. */
+.wi-back { gap: var(--sp-1); }
+.wi-back-name { overflow-wrap: anywhere; text-align: left; }
 .wi-nav .wi-step { gap: var(--sp-1); }
-.wi-nav .wi-back-name { overflow-wrap: anywhere; text-align: left; }
 .wi-nav .wi-steps-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin-left: auto; min-width: 0; }
 .wi-nav .wi-pos { font-family: var(--family-mono); font-size: var(--fs-xs); background: var(--bg-page); color: var(--ink-secondary); white-space: nowrap; }
 /* The open item has left the list while shown: said in words, on a line of its own under the strip, never by colour alone. */
@@ -398,8 +424,8 @@
 .wl-beside .wl-acts { justify-content: flex-start; }
 .wl-beside .wl-capitem { grid-template-columns: minmax(0, 1fr); }
 .wl-beside .wl-capitem .wl-meta { justify-items: start; }
-/* The open item, and (`?call=`, D-8808) the call a link names, in its group or on the trail, carry the same ring. */
-.wl-beside .wl-item[aria-current='page'], .wl-call[data-target='true'], .wl-cleared-row[data-target='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The open item, and (`?call=`, D-8808) the call a link names on the Decisions tab, carry the same ring. */
+.wl-beside .wl-item[aria-current='page'], .wl-call[data-target='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* The programme view (desktop-polish PL5b, D-7713; the prototype's view 2): the programme's head, Goals on one side and its
    share of the list on the other. GROUNDS, as above: the head and each card state their own ground and ink, so the audit
@@ -425,7 +451,7 @@
 .pv-head .pv-name { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .pv-head .pv-ico { font-size: var(--fs-base); color: var(--pg-ink); }
 .pv-head .pv-ico svg { width: 1em; height: 1em; }
-.pv-head .pv-title { margin: 0; font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono); color: var(--ink-primary); overflow-wrap: anywhere; }
+.pv-head .pv-title { margin: 0; font: var(--weight-semibold) var(--fs-lg) / var(--lh-tight) var(--family-ui); color: var(--ink-primary); overflow-wrap: anywhere; }
 .pv-head .pv-sub { font-family: var(--family-mono); font-size: var(--fs-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
 .pv-two { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: var(--sp-3); align-items: start; min-width: 0; }
 @media (max-width: 900px) { .pv-two { grid-template-columns: minmax(0, 1fr); } }
@@ -457,7 +483,7 @@
   display: grid; gap: var(--sp-2); padding: var(--sp-3); min-width: 0; background: var(--bg-surface); color: var(--ink-primary);
   border: 1px solid var(--edge-subtle); border-radius: var(--r-md);
 }
-.pv-card .pv-h { margin: 0; font-size: var(--fs-xs); letter-spacing: 0.06em; text-transform: uppercase; font-weight: var(--weight-medium); color: var(--ink-secondary); }
+.pv-card .pv-h { margin: 0; font-size: var(--fs-md); font-weight: var(--weight-semibold); color: var(--ink-secondary); }
 .pv-card .pv-none { margin: 0; color: var(--ink-primary); overflow-wrap: anywhere; }
 /* The Goals page's link to the one Waiting on you list, filtered to the programme (PL11, D-7986): a ghost control at its own
    width, never stretched across the card. */
@@ -574,8 +600,8 @@
   .wi-act[data-sticky='foot'] { position: sticky; bottom: var(--safe-bottom, 0px); z-index: var(--z-header); }
 }
 
-/* Calls made for you (D-8126): a collapsed group below a programme's rows. Seen is a plain button on each call, a refusal is said
-   on the row, and a line wraps whole at every width. */
+/* A coordinator's calls (D-8126), on the programme's Decisions tab since programme console C3: a group per class, the routine
+   one collapsed. Seen is a plain button on each call, a refusal is said on the row, and a line wraps whole at every width. */
 .wl-calls { border-top: 1px dashed var(--edge-strong); padding-top: var(--sp-1); min-width: 0; }
 .wl .wl-calls-sum { font-size: var(--fs-xs); color: var(--ink-secondary); cursor: pointer; min-height: var(--tap-min); display: flex; align-items: center; }
 .wl-calls-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
@@ -701,3 +727,204 @@
 .wk-card .wk-donewhen-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); font-size: var(--fs-meta); color: var(--ink-primary); }
 .wk-card .wk-proved { font: var(--fs-xs) var(--family-mono); color: var(--ink-secondary); }
 .wk-card .wk-initiatives { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); font-size: var(--fs-meta); color: var(--ink-secondary); }
+/* Programme console C1 (design 2026-12-15 §5.1, §5.2): the side panel's project tree (`ProjectTreePanel.tsx`), its view switch
+   (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
+   (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
+   gives its ground, so the contrast gate measures it. */
+/* Navigation geometry stays local to the console. Reader exports share the base palette. */
+.pt-tree, .ph-workspace { --nav-target: var(--tap-min); }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .pt-tree, .ph-workspace { --nav-target: 36px; }
+}
+.pt-tree { background: var(--bg-surface); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
+/* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
+.pt-tree .tree-row { display: flex; align-items: center; gap: 0; min-height: var(--nav-target); padding-right: var(--sp-2); }
+.pt-tree .pt-chevron {
+  min-width: var(--nav-target); min-height: var(--nav-target); display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-secondary);
+}
+.pt-tree :is(.pt-name, .pt-coordinator) { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
+.pt-tree .pt-project-name { font-weight: var(--weight-medium); font-size: var(--fs-base); color: var(--ink-secondary); }
+.pt-tree :is(.pt-name, .pt-coordinator) { flex: 1; min-width: 0; }
+.pt-tree .pt-project-head .pt-flag { margin-inline-start: auto; }
+.pt-tree .pt-programme > .tree-row :is(.pt-name, .pt-coordinator) { font-weight: var(--weight-regular); font-size: var(--fs-base); }
+.pt-tree .pt-sessions {
+  border-inline-start: 1px solid var(--edge-subtle);
+  margin: 0 0 0 calc(var(--nav-target) / 2 + var(--sp-1));
+}
+.pt-tree .pt-fold-toggle { display: flex; align-items: center; gap: var(--sp-2); }
+.pt-tree .pt-chevron, .pt-tree .pt-fold-toggle { border-radius: var(--r-md); }
+@media (hover: hover) {
+  .pt-tree .pt-project-head:hover :is(.pt-name, .pt-coordinator) { text-decoration: underline; text-underline-offset: .2em; }
+}
+
+.pt-tree .pt-flag[data-tone='danger'] { color: var(--status-dead-text); }
+.pt-tree .pt-none {
+  margin: 0; padding-left: calc(var(--nav-target) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
+}
+.pt-tree .pt-programmes, .pt-tree .pt-sessions { list-style: none; padding: 0; }
+.pt-tree .pt-programmes, .pt-tree .pt-fold {
+  margin: 0 0 0 calc(var(--nav-target) / 2);
+  border-inline-start: 1px solid var(--edge-subtle);
+}
+.pt-tree .pt-programme > .tree-row, .pt-tree .pt-fold-toggle { margin-inline-start: var(--sp-1); }
+.pt-tree .pt-fold-toggle > svg { width: var(--nav-target); }
+.pt-tree .pt-fold .pt-fold-toggle { gap: var(--sp-1); padding-inline-start: 0; }
+.pt-tree .pt-sessions { padding-inline-start: var(--sp-1); }
+.pt-tree .pt-fold-toggle { min-height: var(--nav-target); padding-left: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pt-tree .pt-assign { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-left: calc(var(--nav-target) + var(--sp-2)); }
+.pt-tree .pt-said { font-size: var(--fs-meta); color: var(--ink-secondary); }
+.pt-toolbar { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.pt-toolbar strong { margin-inline-end: auto; font-size: var(--fs-base); }
+.pt-toolbar > a, .pt-tree .pt-overview, .pt-tree .pt-actions {
+  flex: none; min-width: var(--nav-target); width: var(--nav-target); min-height: var(--nav-target); padding: 0; border-color: transparent;
+}
+.pt-tree .pt-spacer { flex: none; width: var(--nav-target); }
+.pt-tree .pt-programme > .tree-row { gap: 0; padding-inline-end: 0; }
+.pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+  padding-block: 0; min-height: var(--nav-target); line-height: 1.35;
+}
+
+.pt-tree .pt-session, .pt-tree .pt-open { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); }
+.pt-tree .pt-open {
+  display: grid; grid-template-columns: var(--nav-target) minmax(0, 1fr);
+  padding: 0; font-size: var(--fs-sm); min-height: var(--nav-target); text-align: start;
+}
+.pt-tree .pt-open > :first-child { justify-self: center; }
+
+
+.pt-tree .pt-flag {
+  font-size: var(--fs-meta); color: var(--status-attention-text);
+  display: inline-grid; place-items: center; min-width: 1.6em; padding-inline: var(--sp-1);
+  border-radius: var(--r-lg); background: var(--bg-surface); border: 1px solid var(--edge-subtle); font-family: inherit; font-weight: var(--weight-semibold);
+}
+.pt-tree :is(.pt-lead, .pt-coordinator) > .truncate { text-align: start; }
+.pt-tree .pt-overview { display: inline-flex; align-items: center; justify-content: center; }
+.pv-card .pp-repos { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pp-repos > span { display: inline-flex; align-items: center; gap: var(--sp-1); overflow-wrap: anywhere; min-width: 0; }
+.pp-repos svg { flex: none; }
+.pt-tree .pt-open { flex: 1; }
+.pt-tree .pt-project-head .pt-chevron[aria-expanded="true"] { color: var(--ink-primary); }
+.pt-tree .pt-project-head .pt-chevron svg { width: 1.25em; height: 1.25em; }
+.pt-tree .pt-programme .pt-chevron svg { width: 1em; height: 1em; }
+.pt-tree .pt-project-head, .pt-tree .tree-row, .pt-tree .pt-session { border-radius: var(--r-md); }
+.pt-tree .tree-row:focus-within, .pt-tree .pt-session:focus-within { background: var(--bg-raised); }
+.pt-tree [data-selected] > .tree-row, .pt-tree .pt-session[data-selected] {
+  background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--edge-subtle);
+}
+.pt-toolbar > button { border-color: transparent; }
+
+.pt-tree .pt-fold-toggle { width: calc(100% - var(--sp-1)); }
+.pt-tree .pt-programmes {
+  display: grid;
+  grid-template-columns: var(--nav-target) minmax(0, 1fr) minmax(var(--nav-target), max-content) minmax(var(--nav-target), max-content);
+  padding-inline-start: var(--sp-1);
+}
+.pt-tree .pt-programme, .pt-tree .pt-programme > .tree-row {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; min-width: 0; margin-inline-start: 0;
+}
+.pt-tree .pt-programme > :is(.pt-assign, .pt-sessions) { grid-column: 1 / -1; }
+.pt-tree .pt-programme .pt-overview, .pt-tree .pt-status, .pt-tree .pt-tail {
+  display: grid; place-items: center; width: auto; min-width: var(--nav-target); min-height: var(--nav-target);
+}
+.pt-tree .pt-tail > *, .pt-tree .pt-overview > * { grid-area: 1 / 1; }
+.pt-tree .pt-tail time { font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.pt-tree .pt-tail:has(button) time, .pt-tree .pt-overview > svg { visibility: hidden; }
+.pt-tree .pt-flag { line-height: 1.4; font-variant-numeric: tabular-nums; }
+.pt-tree .pt-chevron, .pt-tree .pt-project-name, .pt-tree .pt-fold-toggle, .pt-tree .pt-actions {
+  min-height: var(--nav-target); height: auto; padding-block: 0;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) :is(.pt-lead, .pt-coordinator) > .truncate {
+    text-overflow: clip;
+    mask-image: linear-gradient(to right, currentColor calc(100% - var(--sp-2)), transparent);
+    padding-inline-end: var(--sp-2);
+  }
+  .pt-tree .pt-actions { opacity: 0; pointer-events: none; }
+  .pt-tree .pt-tail:has(button) time { visibility: visible; }
+  .pt-tree :is(.tree-row, .pt-session):is(:hover, :focus-within, [data-menu]) .pt-actions { opacity: 1; pointer-events: auto; }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-tail:has(button) time { visibility: hidden; }
+  .pt-tree :is(.tree-row, .pt-session):hover { background: var(--bg-raised); }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview > :not(.pt-flag) { visibility: hidden; }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview:not(:has(.pt-flag)) > svg { visibility: visible; }
+}
+.pt-create { display: grid; gap: var(--sp-3); }
+.pt-create label { display: grid; gap: var(--sp-2); }
+.pp-cards, .pp-sessions, .pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+/* Project overview. Let the available column, including a docked sidebar, determine when rows fold. */
+.pv-card.pp-overview { gap: var(--sp-3); }
+.pv-card .pp-metrics, .pv-card .pp-metrics span, .pv-card .pp-progress {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+}
+.pv-card .pp-metrics { column-gap: var(--sp-4); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pv-card .pp-metrics span { flex-wrap: nowrap; }
+.pv-card .pp-metrics svg { color: var(--ink-secondary); }
+.pv-card .pp-metrics [data-pending] svg { color: var(--status-attention-text); }
+.pv-card .pp-decision, .pv-card .pp-card-title, .pv-card .pp-session-name, .pv-card .pp-lead, .pp-details summary {
+  height: auto; min-height: max(44px, var(--tap-min)); gap: var(--sp-2);
+  min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.pv-card .pp-decision {
+  display: flex; justify-content: space-between; text-align: start; padding: var(--sp-3);
+  background: var(--status-attention-tint); color: var(--status-attention-text); border-radius: var(--r-md);
+}
+.pv-card .pp-priority { display: block; font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.pv-card .pp-decision strong { font-size: var(--fs-md); font-weight: var(--weight-semibold); }
+.pv-card .pp-cards { gap: 0; container-type: inline-size; }
+.pv-card .pp-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--sp-1); min-width: 0; }
+@container (min-width: 42rem) {
+  .pv-card .pp-card { grid-template-columns: minmax(0, 1fr) 17rem 10rem; gap: var(--sp-4); }
+  .pv-card .pp-lead { width: fit-content; justify-self: end; }
+}
+.pv-card .pp-card + .pp-card { border-top: 1px solid var(--edge-subtle); margin-top: var(--sp-3); padding-top: var(--sp-2); }
+.pv-card .pp-work, .pv-card .pp-status { min-width: 0; overflow-wrap: anywhere; }
+.pv-card .pp-card-title { font-weight: var(--weight-semibold); font-size: var(--fs-md); }
+.pv-card .pp-card-title svg { color: var(--ink-secondary); }
+.pv-card .pp-card-goal { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
+.pv-card .pp-progress { color: var(--ink-secondary); font-size: var(--fs-sm); margin-block: var(--sp-1); }
+.pv-card .pp-progress progress { width: min(8rem, 100%); height: 6px; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--edge-subtle); appearance: none; }
+.pv-card .pp-progress progress::-webkit-progress-bar { background: var(--edge-subtle); }
+.pv-card .pp-progress progress::-webkit-progress-value { background: var(--status-busy); border-radius: var(--r-md); }
+.pv-card .pp-progress progress::-moz-progress-bar { background: var(--status-busy); }
+.pv-card .pp-lead { background: var(--bg-raised); border-color: var(--edge-subtle); }
+.pv-card .pp-lead svg { color: var(--status-busy-text); }
+.pv-card.pp-details { display: block; padding-block: var(--sp-1); }
+.pp-details summary { display: flex; align-items: center; cursor: pointer; font-weight: var(--weight-semibold); }
+.pp-details summary::-webkit-details-marker { display: none; }
+.pp-details summary svg:last-child { margin-inline-start: auto; }
+.pp-details[open] summary svg:last-child { transform: rotate(180deg); }
+@media (hover: hover) {
+  .pv-card .pp-decision:hover { border-color: var(--status-attention); }
+  .pv-card .pp-lead:hover, .pp-details summary:hover { background: var(--bg-hover); }
+}
+
+/* D-9902: a name in the tree or on the project page is a link that stands alone, so it wears GHOST_ANCHOR for its tap floor and
+   its lift, but it reads as a row's name, not a button: no hairline, its text at the start, and on the page only as wide as its
+   words (a centred title in a full-width box sat off-screen in a narrow column). The chevron is a tap square: BareRow's
+   `w-full` made it share the row with the name. */
+.pt-tree .pt-chevron { width: var(--nav-target); flex: none; }
+.pt-tree .pt-name, .pt-tree .pt-coordinator, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
+.pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
+.pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+.pv-card .pp-sources { display: grid; grid-template-columns: minmax(0, 35%) minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); overflow-wrap: anywhere; }
+.pv-card .pp-sources dt { color: var(--ink-secondary); }
+.pv-card .pp-sources dd { margin: 0; overflow-wrap: anywhere; }
+.pb-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: var(--sp-1) 0; font-size: var(--fs-sm);
+  background: var(--bg-page); color: var(--ink-secondary);
+}
+.pb-bar .pb-label { font-weight: var(--weight-medium); }
+.pb-bar .pb-figure[data-tone='danger'] .pb-link { color: var(--status-dead-text); }
+.pb-bar .pb-figure[data-tone='warning'] .pb-link { color: var(--status-attention-text); }
+.ph-picker-group, .ph-picker-ended { background: var(--bg-sheet); color: var(--ink-primary); }
+.ph-picker-group .ph-picker-group-head { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-secondary); }
+.ph-picker-rows .ph-picker-waiting { font-family: var(--family-mono); color: var(--status-attention-text); }
+.ph-picker-rows .ph-picker-stalled { color: var(--status-dead-text); }
+.ph-picker-ended summary { cursor: pointer; min-height: var(--tap-min); padding: var(--sp-1) 0; color: var(--ink-secondary); }
+
+/* The Keryx drawer (programme console C7): a Keryx ticket drawn inside Overlord. Keryx's text is plain text, its line breaks
+   kept and a long word wrapped, never clipped. */
+.keryx-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
+.keryx-drawer .keryx-title { margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.keryx-drawer .keryx-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

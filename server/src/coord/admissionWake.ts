@@ -9,6 +9,7 @@
 // refused again, so it never blocks the next one in its programme) and `room`.
 import { wakeAdmitMany } from './wakeBudget.js';
 import type { AdvanceRefusal } from './advance.js';
+import { blockNamesTicket } from './unattended.js';
 
 /** One refused run waiting for the cap, as `CoordStore.admissionWaiters` lists it. `sendBack`: a refused send-back of a
  *  parked run, not a refused dispatch. */
@@ -82,17 +83,19 @@ export function admissionWakeDetail(w: Pick<AdmissionWaiter, 'claimedBy' | 'last
 /** Capacity follow-ups (T4 review 2907 F3): whether a live block is woken with this waiter's wake. Only a `capacity` block,
  *  and only the woken run's: a block naming another run of the same coordinator waits for that run's own wake, so a
  *  coordinator refused in two runs and given one slot is not told twice. A block that names no run waited for room for
- *  any of its programme's runs, so the first wake in its programme wakes it. Pure. */
-export function blockWokenWith(b: { readonly wakeOn: string | null; readonly runId: number | null; readonly program: string },
+ *  any of its programme's runs, so the first wake in its programme wakes it. A block that names a ticket waits for that
+ *  ticket alone (spec 2026-12-12 §3.7; unattended work U5 step 0, F-A): no run's wake wakes it, so it is woken on its own
+ *  (`capacityBlockWakes`), with its own mail naming the ticket. Pure. */
+export function blockWokenWith(b: { readonly wakeOn: string | null; readonly runId: number | null; readonly program: string; readonly ticketKey?: string | null },
   w: Pick<AdmissionWaiter, 'runId' | 'program'>): boolean {
-  if (!isCapacityBlock(b)) return false;
+  if (!isCapacityBlock(b) || blockNamesTicket(b)) return false;
   return b.runId === null ? b.program === w.program : b.runId === w.runId;
 }
 
 /** One live block as `admissionWakeLane.ts` reads it (`CoordStore.liveBlocksOf`). */
 export interface LiveBlock {
   readonly id: number; readonly madeBy: string; readonly runId: number | null; readonly program: string;
-  readonly wakeOn: string | null; readonly at: number;
+  readonly wakeOn: string | null; readonly at: number; readonly ticketKey?: string | null;
 }
 
 /** A block parked on the cap (`wakeOn: 'capacity'`), the kind this lane wakes and the block lane leaves to it. */

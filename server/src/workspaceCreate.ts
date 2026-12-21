@@ -10,7 +10,7 @@
  * exists — the project segment included, because `cmd_ws_add`'s strip loop eats a flag-shaped token from any position
  * (a request for project `--no-rc` once built an argv that ccd bound to the wrong project and exited 0).
  */
-import { WS_TITLE_CAP, WS_WRAPPER_CAP } from './ccdargv.js';
+import { PRODUCT_ARGV_CAP, WS_TITLE_CAP, WS_WRAPPER_CAP } from './ccdargv.js';
 import { ACCOUNT_ID_RE } from '../../shared/roster.js';
 import type { WsCreateRefusal } from '../../shared/refusal.js';
 import { trackerIdsIn } from './linking/policy.js';
@@ -92,6 +92,35 @@ export function planCreate(project: string, body: { name?: unknown; wrapper?: un
   if (!caps.title) return refuse('unsupported', { needs: WS_TITLE_CAP });
 
   return { kind: 'named', name, ask, wrapper: wrapper ?? null };
+}
+
+/** A create's project (Projects P2, call P-d; D-9815): the body's `product`, the operator's project the session runs under.
+ *  Absent is no project (today's create, argv for argv). A value that is not a positive safe integer is `400 bad-request`; a
+ *  box without `product-argv-v1` is `501 unsupported` naming the token, never a silent drop. Whether the project exists is
+ *  the store's (the route refuses `unknown-product`). Decided before any argv, like everything above. */
+export type CreateProduct = { kind: 'none' } | { kind: 'product'; product: number } | { kind: 'refuse'; refusal: CreateRefusal };
+export function planCreateProduct(body: { product?: unknown }, capOk: boolean): CreateProduct {
+  const p = body.product;
+  if (p === undefined) return { kind: 'none' };
+  if (typeof p !== 'number' || !Number.isSafeInteger(p) || p < 1) return { kind: 'refuse', refusal: { error: 'bad-request', extra: { detail: 'product: a project id' } } };
+  if (!capOk) return { kind: 'refuse', refusal: { error: 'unsupported', extra: { needs: PRODUCT_ARGV_CAP } } };
+  return { kind: 'product', product: p };
+}
+
+/** Why a session's project is not passed to ccd (D-9887): the project does not hold the repository, or the box lacks the token. */
+export type ProductOmitted = 'repository-not-in-product' | 'no-product-argv-cap';
+
+/** The one decision of whether a session's project rides `--product` (D-9887), shared by the dispatch and the console create:
+ *  a project is passed only for one of its own repositories (exact match), and then only to a box that advertises the token.
+ *  `read` is null for a session with no project (nothing sent, nothing journalled). Membership is judged before the cap, so
+ *  a repository outside the project is never sent whatever the box says. */
+export function productArgvOf(
+  read: { product: number; repositories: readonly string[] } | null, repository: string, capOk: boolean,
+): { product: number | null; omitted: ProductOmitted | null } {
+  if (read === null) return { product: null, omitted: null };
+  if (!read.repositories.includes(repository)) return { product: null, omitted: 'repository-not-in-product' };
+  if (!capOk) return { product: null, omitted: 'no-product-argv-cap' };
+  return { product: read.product, omitted: null };
 }
 
 /** What ccd's refusal of a named create means, in the words the route answers with. */

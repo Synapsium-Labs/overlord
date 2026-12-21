@@ -111,9 +111,31 @@
 }
 .phone-bar {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(76px, 1fr);
+  grid-auto-columns: minmax(var(--tap-min), 1fr);
   grid-auto-flow: column;
   padding: var(--sp-1) 0;
+}
+/* Fleet has one extra command. Give it a real slot beside the navigation,
+   leaving an uninterrupted scroll surface even above the last row. */
+.app-shell[data-view='fleet']:has(.fleet [data-command='new-session']) .phone-bar {
+  /* Include the reserved slot in the bar's measured width so Waiting stays
+     reachable alongside the Throne Room. Programmes needs the widest label. */
+  padding-inline-end: calc(var(--tap-min) + var(--sp-1));
+  grid-template-columns: minmax(76px, 1fr);
+  grid-auto-columns: minmax(var(--tap-min), 1fr);
+}
+@media (max-width: 899.98px) {
+  .app-shell[data-view='fleet']:has(> .shell-phone-nav) .fleet [data-command='new-session']:is(.fab, .ref-fab) {
+    z-index: calc(var(--z-header) + 1);
+    right: calc(var(--sp-1) / 2);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-1));
+    width: var(--tap-min);
+    height: var(--tap-min);
+    padding: 0;
+    justify-content: center;
+    border-radius: var(--r-lg);
+  }
 }
 .phone-bar-door {
   position: relative;
@@ -152,6 +174,33 @@
   left: calc(50% + var(--sp-1));
   translate: min(0px, calc(50cqw - var(--sp-1) - 100%)) 0;
   pointer-events: none;
+}
+
+/* ---- The Machinery places (programme console C6) ----------------------- */
+/* The desk bars' Machinery ▾ menu and the phone's More sheet list the same rows (`skins/Machinery.tsx`): each a door the
+   panel's width, its icon, its title in the UI face (the row's `font-ui text-ui`) and its count after it, a finger's height, on the sheet's ground that both
+   the menu's panel and the sheet are drawn on (so the contrast audit measures its ink). The row of the page the operator is on
+   wears the accent's edge, as a bar's current door does. */
+.machinery-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.machinery-row {
+  justify-content: flex-start;
+  width: 100%;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-2);
+  background: var(--bg-sheet);
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.machinery-row[aria-current='page'] {
+  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: var(--weight-medium);
+}
+.machinery-row:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ---- Desktop: accounts top-bar + two-pane master–detail ------------- */
@@ -593,3 +642,184 @@
 .shell-tab-console {
   gap: var(--sp-1);
 }
+
+/* Fleet landing. The narrowest desk leaves about 560px for this column. */
+.coord-directory {
+  max-width: 840px;
+  margin-inline: auto;
+  padding: var(--sp-10) var(--sp-6);
+  font: var(--weight-regular) var(--fs-base) / var(--lh-normal) var(--family-ui);
+}
+.coord-heading,
+.coord-search,
+.coord-project-toggle,
+.coord-tools,
+.coord-decision,
+.coord-entry,
+.coord-state,
+.coord-wave,
+.coord-programme,
+.coord-programme-link,
+.coord-request {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.coord-heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: var(--sp-4);
+}
+.coord-heading h1 {
+  font-size: var(--fs-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--ls-tight);
+}
+.coord-focus { gap: var(--sp-2); }
+.coord-focus[aria-pressed='true'] { border-color: var(--accent); }
+.coord-description { margin-top: var(--sp-1); font-size: var(--fs-md); }
+.coord-tools { margin-bottom: var(--sp-4); }
+.coord-search { position: relative; flex: 1; min-width: 0; }
+.coord-scope {
+  min-height: var(--tap-min);
+  max-width: 36%;
+  font: var(--weight-medium) var(--fs-md) / var(--lh-normal) var(--family-ui);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--edge-subtle);
+  padding-inline: var(--sp-3);
+}
+.coord-decisions {
+  max-height: 28dvh;
+  overflow-y: auto;
+  margin-bottom: var(--sp-4);
+  border-radius: var(--r-lg);
+}
+.coord-decision {
+  padding: var(--sp-3) var(--sp-4);
+  gap: var(--sp-3);
+  outline-offset: -2px;
+}
+.coord-decision + .coord-decision { border-top: 1px solid var(--edge-subtle); }
+.coord-decision > span { flex: 1; overflow-wrap: anywhere; }
+.coord-decision strong { font-weight: var(--weight-semibold); }
+.coord-detail { display: block; margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.coord-identity .coord-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.coord-search > svg { position: absolute; left: var(--sp-4); pointer-events: none; }
+.coord-search .coord-filter {
+  padding-inline-start: var(--sp-12);
+  font-size: var(--fs-md);
+  border-radius: var(--r-lg);
+}
+.coord-project + .coord-project { margin-top: var(--sp-6); }
+.coord-project-toggle {
+  border-radius: var(--r-md);
+  padding-inline: var(--sp-2);
+  font-size: var(--fs-lg);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.coord-total,
+.coord-state,
+.coord-programme {
+  font-size: var(--fs-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+.coord-list { margin-inline-start: var(--sp-4); }
+.coord-row {
+  padding: var(--sp-2) 0 var(--sp-2) var(--sp-3);
+  border-inline-start: 1px solid var(--edge-subtle);
+}
+.coord-row + .coord-row { border-top: 1px solid var(--edge-subtle); }
+.coord-entry {
+  gap: var(--sp-3);
+  padding: var(--sp-2);
+  border-radius: var(--r-lg);
+}
+.coord-identity {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.coord-identity strong { font-weight: var(--weight-semibold); }
+.coord-symbol {
+  display: grid;
+  place-items: center;
+  width: var(--sp-8);
+  height: var(--sp-8);
+  border-radius: var(--r-lg);
+}
+.coord-programme {
+  flex-wrap: wrap;
+  margin-inline: calc(var(--sp-12) - var(--sp-1)) var(--sp-2);
+  margin-bottom: var(--sp-1);
+  gap: var(--sp-1) var(--sp-3);
+}
+.coord-programme-link,
+.coord-request {
+  width: auto;
+  max-width: 100%;
+  min-height: var(--row-h);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+}
+.coord-programme-link { font-weight: var(--weight-medium); }
+.coord-request { margin-inline-start: auto; font-weight: var(--weight-medium); }
+.coord-request span { min-width: 0; }
+.coord-track {
+  width: 4rem;
+  height: var(--sp-1);
+  border-radius: var(--r-full);
+  overflow: hidden;
+}
+.coord-track span { display: block; height: 100%; border-radius: inherit; }
+@media (max-width: 899.98px) {
+  .coord-directory { margin: 0; padding: 0; min-width: 0; }
+  .coord-heading { margin-block: var(--sp-2); }
+  .coord-heading h1 { font-size: var(--fs-lg); }
+  .coord-heading .coord-description { font-size: var(--fs-xs); }
+  .coord-heading .coord-focus { padding-inline: var(--sp-2); font-size: var(--fs-sm); }
+  .coord-tools { flex-wrap: wrap; margin-bottom: var(--sp-3); }
+  .coord-search { flex: 1 1 12rem; }
+  .coord-search .coord-filter { font-size: var(--fs-input); padding-inline-start: var(--sp-8); }
+  .coord-search > svg { left: var(--sp-2); }
+  .coord-scope { font-size: var(--fs-input); max-width: 100%; flex: 1 1 8rem; }
+  .coord-list { margin-inline-start: var(--sp-1); }
+  .coord-project + .coord-project { margin-top: var(--sp-3); }
+  .coord-row { padding: var(--sp-1) 0 var(--sp-1) var(--sp-2); }
+  .coord-entry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
+  .coord-symbol { grid-row: 1 / 3; }
+  .coord-entry > svg { grid-column: 3; grid-row: 1 / 3; }
+  .coord-state { grid-column: 2; }
+  .coord-identity .coord-detail { white-space: normal; }
+  .coord-programme { margin-inline: 0; gap: 0 var(--sp-2); }
+  .coord-request { margin-inline-start: 0; min-height: var(--tap-min); }
+  .coord-decision { padding: var(--sp-3); }
+  .coord-track { width: var(--sp-8); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coord-track span { transition: width var(--dur-base) var(--curve-swift); }
+  .coord-entry > svg { transition: transform var(--dur-fast) var(--curve-swift); }
+  .coord-entry:focus-visible > svg { transform: translateX(var(--sp-1)); }
+  @media (hover: hover) {
+    .coord-entry:hover > svg { transform: translateX(var(--sp-1)); }
+  }
+}
+
+/* A fixed-size open ring follows live work in the navigator and transcript. */
+.work-pulse {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  flex: none;
+  border: 2px solid var(--status-busy);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-pulse { animation: work-orbit 1.1s linear infinite; }
+}
+@keyframes work-orbit { to { transform: rotate(1turn); } }

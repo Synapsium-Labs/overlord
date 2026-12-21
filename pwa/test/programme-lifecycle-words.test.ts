@@ -6,9 +6,10 @@ import { PROGRAMME_DOOR_REFUSALS, PROGRAMME_LIFECYCLES, type ProgrammeDoorRefusa
 import { LEDGER_REFUSAL_TEXT } from '../src/lib/refusalWords';
 import { RECLAIM_REFUSE_CODES } from '../../shared/api';
 import {
-  HAND_OVER_REFUSAL_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, boundCoordinatorOf, handOverChoices, handOverOffered, handOverRefusalText,
-  lifecycleOf, lifecycleOffer, lifecycleWord,
+  END_CHOICES, END_TEXT, HAND_OVER_REFUSAL_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, boundCoordinatorOf, edgeStepsUp, endBody, endOffered,
+  handOverChoices, handOverOffered, handOverRefusalText, lifecycleOf, lifecycleOffer, lifecycleWord,
 } from '../src/screens/programmeLifecycleWords';
+import { PROGRAMME_STATE_EDGES } from '../../shared/programmeLifecycle';
 
 describe('the lifecycle reader', () => {
   it('reads each lifecycle the shared list holds, and nothing else', () => {
@@ -20,9 +21,9 @@ describe('the lifecycle reader', () => {
     expect(lifecycleOf(null)).toBeNull();
   });
 
-  it('offers Pause on an open, active or idle programme and Resume on a paused one, and nothing on an ended or unknown one', () => {
+  it('offers Pause on an open, active or idle programme, Resume on a paused one, Reopen on an ended one, and nothing on an unknown one', () => {
     const offers = Object.fromEntries(PROGRAMME_LIFECYCLES.map((l) => [l, lifecycleOffer(l)]));
-    expect(offers).toEqual({ open: 'pause', active: 'pause', idle: 'pause', paused: 'resume', done: null, abandoned: null, unknown: null });
+    expect(offers).toEqual({ open: 'pause', active: 'pause', idle: 'pause', paused: 'resume', done: 'reopen', abandoned: 'reopen', unknown: null });
     expect(lifecycleOffer(null)).toBeNull();
   });
 
@@ -44,10 +45,11 @@ describe('the state door\'s refusals', () => {
   // `not-configured` and `bad-request` are the route's own (no coordination store; an edge the decider does not decide): wave
   // 234's second review, F7.
   const ROUTE_WORDS = ['programme-ended', 'auth-off', 'not-configured', 'bad-request'];
-  const WORDS = ['programme-ended', 'not-paused', 'why-required', 'programme-provisional', 'programme-unknown', 'unknown-programme', 'auth-off',
-    'not-configured', 'bad-request'];
+  // `not-ended` is Reopen's (`edgeDecision`), `programme-runs-open` End's (`endOver`).
+  const WORDS = ['programme-ended', 'not-paused', 'not-ended', 'programme-runs-open', 'why-required', 'programme-provisional', 'programme-unknown',
+    'unknown-programme', 'auth-off', 'not-configured', 'bad-request'];
 
-  it('holds one sentence for each refusal word the door answers to Pause and Resume, and no other', () => {
+  it('holds one sentence for each refusal word the door answers to Pause, Resume, Reopen and End, and no other', () => {
     expect(Object.keys(PROGRAMME_STATE_REFUSAL_TEXT).sort()).toEqual([...WORDS].sort());
     // Each word is the door's own: its table's, the ledger's `programme-ended`, the account gate's `auth-off`, or the route's own.
     for (const w of WORDS) expect(Object.hasOwn(PROGRAMME_DOOR_REFUSALS, w) || ROUTE_WORDS.includes(w), w).toBe(true);
@@ -63,16 +65,53 @@ describe('the state door\'s refusals', () => {
 
   it('words each refusal as written', () => {
     expect(PROGRAMME_STATE_REFUSAL_TEXT).toEqual({
-      'programme-ended': 'This programme has already ended, so there is nothing to pause. Refresh to see its state.',
+      'programme-ended': 'This programme has already ended. Refresh to see its state.',
       'not-paused': 'This programme is not paused, so there is nothing to resume. Refresh to see its state.',
+      'not-ended': 'This programme has not ended, so there is nothing to reopen. Refresh to see its state.',
+      'programme-runs-open': 'This programme still has open runs, so it was not ended. Close them first, or end it as Abandoned '
+        + 'and abandon its open runs.',
       'why-required': 'Say in one line why, then try again.',
-      'programme-provisional': 'This programme is still a placeholder: it is filed or withdrawn, never paused or resumed.',
-      'programme-unknown': 'This programme\'s stored state cannot be read, so it cannot be paused until it is repaired.',
+      'programme-provisional': 'This programme is still a placeholder: it is filed or withdrawn, never paused, resumed or ended.',
+      'programme-unknown': 'This programme\'s stored state cannot be read, so it cannot be paused or ended until it is repaired.',
       'unknown-programme': 'There is no programme by this name any more. Go back to Fleet and open it again.',
-      'auth-off': 'Resuming a programme needs sign-in, which is off on this console.',
+      'auth-off': 'Resuming, reopening or ending a programme needs sign-in, which is off on this console.',
       'not-configured': 'This console cannot change a programme\'s state: its coordination store is not running.',
       'bad-request': 'This console asked for a change the server does not make here. Refresh and try again.',
     });
+  });
+});
+
+// End (spec §5's end row): offered while the programme has not ended and its stored state reads, as the decider allows; its
+// three choices map onto the door's body exactly as the route's parser reads it, and only the third names `abandonRuns`.
+describe('End', () => {
+  it('is offered on an open, active, idle or paused programme, never on an ended or unknown one or a row with none', () => {
+    const offers = Object.fromEntries(PROGRAMME_LIFECYCLES.map((l) => [l, endOffered(l)]));
+    expect(offers).toEqual({ open: true, active: true, idle: true, paused: true, done: false, abandoned: false, unknown: false });
+    expect(endOffered(null)).toBe(false);
+    expect(endOffered('constructor' as ProgrammeLifecycle)).toBe(false);
+  });
+
+  it('builds the door\'s body for each choice: Done and Abandoned with no abandonRuns, the third Abandoned with it', () => {
+    expect(END_CHOICES).toEqual(['done', 'abandoned', 'abandon-runs']);
+    expect(endBody('done', 'shipped')).toEqual({ edge: 'end', outcome: 'done', why: 'shipped' });
+    expect(endBody('abandoned', 'dropped')).toEqual({ edge: 'end', outcome: 'abandoned', why: 'dropped' });
+    expect(endBody('abandon-runs', 'dropped')).toEqual({ edge: 'end', outcome: 'abandoned', abandonRuns: true, why: 'dropped' });
+  });
+
+  it('words each choice, and says plainly that open runs refuse a plain end and are abandoned first by the third', () => {
+    expect(Object.keys(END_TEXT.choices)).toEqual([...END_CHOICES]);
+    expect(END_TEXT.choices.done).toMatch(/^Done/);
+    expect(END_TEXT.choices.abandoned).toMatch(/^Abandoned/);
+    expect(END_TEXT.consequence).toContain('the server refuses it otherwise');
+    expect(END_TEXT.consequence).toContain('the server abandons each open run first');
+  });
+});
+
+// The step-up (spec §14): a pause works while sign-in is dark; every other edge of the state door asks the step.
+describe('the step-up per edge', () => {
+  it('asks it of resume, end, reopen and repair, never of pause', () => {
+    expect(Object.fromEntries(PROGRAMME_STATE_EDGES.map((e) => [e, edgeStepsUp(e)])))
+      .toEqual({ pause: false, resume: true, end: true, reopen: true, repair: true });
   });
 });
 

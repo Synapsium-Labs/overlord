@@ -35,7 +35,7 @@ import { spliceCcd } from './ccdWsHelpers.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BASELINE = 'server/test/shellcheck-baseline.json';
-const ROOTS = ['ccd', 'deploy', 'install.sh', '.github/ci'];
+const ROOTS = ['ccd', 'deploy', 'install.sh', '.github/ci', '.github/e2e'];
 /** The pin `ccd/ccd` and its libraries share, linted as one spliced text. It rose once, on the new measure (D-8048, the
  *  operator's ruling Q3 on the file split): 57 summed per file over ccd/ccd and its three libraries (63 then with
  *  `ccrc-settings.sh`, which takes its own pin, 6 then and 5 since effortless install wave 6), 82 over the one text. No line changed. shellcheck does not scope
@@ -63,7 +63,7 @@ const PARSE_STOPPED = new Set(['SC1070', 'SC1072', 'SC1073', 'SC1088', 'SC1089']
 type Finding = { file: string; line: number; code: string; text: string };
 type Pin = { count: number; codes: Record<string, number> };
 type Pins = Record<string, Pin>;
-type Baseline = { shellcheckVersion: string; shellcheckSha256: string; files: Pins };
+type Baseline = { shellcheckVersion: string; shellcheckSha256: string; shellcheckSha256Aarch64: string; files: Pins };
 
 const baseline = JSON.parse(readFileSync(path.join(REPO, BASELINE), 'utf8')) as Baseline;
 
@@ -227,10 +227,15 @@ function bashFiles(): string[] {
     .split('\0').filter((f) => f !== '' && isBash(f));
 }
 
+/** Below the live case's 600 s budget: when vitest gives up, it does not end the child, and an orphaned whole-program
+ *  lint was measured on a fleet box at 9.5 GB and four hours, pinned at its session scope's memory limit. A child past
+ *  this bound is killed, and the case fails as unmeasured. */
+const SHELLCHECK_TIMEOUT_MS = 570_000;
+
 /** One file. Exit 1 only means it has findings; anything else means it was not measured. */
 function shellcheck(file: string, cwd: string): Promise<Finding[]> {
   return new Promise((resolve, reject) => {
-    execFile('shellcheck', [...SHELLCHECK_ARGS, file], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, SHELLCHECK_OPTS: '' } }, (err, stdout, stderr) => {
+    execFile('shellcheck', [...SHELLCHECK_ARGS, file], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: SHELLCHECK_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, SHELLCHECK_OPTS: '' } }, (err, stdout, stderr) => {
       if (err && err.code !== 1) { reject(new Error(`shellcheck could not measure ${file}: ${stderr || err.message}`)); return; }
       try { resolve(parseGcc(stdout)); } catch (e) { reject(e instanceof Error ? e : new Error(String(e))); }
     });
@@ -441,6 +446,9 @@ describe('the baseline and its install', () => {
   it('pins one version and one tarball, and each entry\'s codes add up to its count', () => {
     expect(baseline.shellcheckVersion).toMatch(/^\d+\.\d+\.\d+$/);
     expect(baseline.shellcheckSha256).toMatch(/^[0-9a-f]{64}$/);
+    // The arm64 tarball (`linux.aarch64`) the spot runners install (D-9686), from the same release: its own digest, never the x86_64 one.
+    expect(baseline.shellcheckSha256Aarch64).toMatch(/^[0-9a-f]{64}$/);
+    expect(baseline.shellcheckSha256Aarch64).not.toBe(baseline.shellcheckSha256);
     for (const [key, pin] of Object.entries(baseline.files)) {
       expect(Object.values(pin.codes).reduce((a, b) => a + b, 0), key).toBe(pin.count);
     }

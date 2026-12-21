@@ -13,7 +13,10 @@ import {
   ccrcPackageLineOf, launchLineOf, gatewayLineOf, gatewayOAuthLineOf, gatewayCatalogFailedLines,
   SIGN_IN_REFUSAL_WORDS, authorizeUrlOf, checkWords, pasteFinishWords, readKitServices, serviceHomesLine, serviceStateLine, servicesAnswerOf, signInNoticeOf,
   signInRefusalOf, signInRefusalText, signOutWords, takeSignInParam, oauthLaneOf,
+  driftFlowLinesOf, flowLayerRowsOf, flowLayerNote, flowLayersUnreadableLine,
 } from '../src/kit/kitWords';
+import { flowNeedWords } from '../src/flows/flowWords';
+import type { FlowNeed, KitFlowLayerRow } from '../../shared/kit';
 import { CCRC_PACKAGE_STATES, KIT_LAUNCH_WORDS, type KitPin, type KitPinView } from '../../shared/kit';
 
 const row = (over: Partial<DriftRow> = {}): DriftRow => ({
@@ -69,6 +72,34 @@ describe('every wire word has a sentence', () => {
     expectTypeOf<KitDoorRefusal>().toExtend<keyof typeof DOOR_REFUSAL_WORDS>();
     expectTypeOf<string>().not.toExtend<keyof typeof DOOR_REFUSAL_WORDS>();
     for (const word of Object.keys(KIT_DOOR_REFUSALS)) expect(Object.hasOwn(DOOR_REFUSAL_WORDS, word), word).toBe(true);
+  });
+
+  // Kit W24: the two words a layer write adds read in plain sentences, with no wire word in them.
+  it('the layer write\'s two store words read in sentences, and doorWordText draws them', () => {
+    expect(DOOR_REFUSAL_WORDS['version-not-concrete']).toContain('not concrete');
+    expect(DOOR_REFUSAL_WORDS['kit-store']).toContain('package store');
+    for (const word of ['version-not-concrete', 'kit-store']) {
+      expect(doorWordText(word), word).toBe(DOOR_REFUSAL_WORDS[word as 'kit-store']);
+      expect(doorWordText(word), word).not.toContain(word);
+    }
+  });
+
+  // Final review I1: an update cannot fix a package recorded at a version that is not concrete (the seed runs once), so the
+  // sentence says what works, and the refusal names the packages the body carries.
+  it('a version-not-concrete refusal tells the operator to remove the package, never to update, and names the packages', () => {
+    const sentence = DOOR_REFUSAL_WORDS['version-not-concrete'];
+    expect(sentence).toContain('Remove it from this layer');
+    expect(sentence).not.toMatch(/updat/i);
+    const one = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a'] }));
+    expect(one).toBe(`${sentence} Package: pkg-a@src-a.`);
+    const two = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['pkg-a@src-a', 'pkg-b@src-a'] }));
+    expect(two).toBe(`${sentence} Packages: pkg-a@src-a, pkg-b@src-a.`);
+    const many = kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] }));
+    expect(many).toBe(`${sentence} Packages: p1, p2, p3, p4, p5, and 2 more.`);
+    // No packages, or a non-string in the list, adds nothing; another word never draws a package line.
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete' }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'version-not-concrete', packages: [7, null] }))).toBe(sentence);
+    expect(kitRefusalText(new ApiError(409, { ok: false, error: 'unknown-package', packages: ['pkg-a@src-a'] }))).toBe(DOOR_REFUSAL_WORDS['unknown-package']);
   });
 
   // M5: no raw wire word: a source's kind and a drift row's unmeasured role go through words.
@@ -278,6 +309,16 @@ describe('packages', () => {
     expect(hooked).toContain('Stop');
     expect(hookWarningOf(pkg({ parts: 'unmeasured' }))).toBe(W.hookMayBeHidden);
   });
+
+  // D-9970 (F6): "unmeasured" has two causes, unreadable parts and parts that run code, and the words say both
+  it('the unmeasured words name both causes, unreadable parts and code that runs on its own', () => {
+    for (const w of [W.partsUnmeasured, W.hookMayBeHidden]) {
+      expect(w).toMatch(/could not be read/);
+      expect(w).toMatch(/code that runs on its own/);
+    }
+    expect(W.hookMayBeHidden).toMatch(/script/);
+    expect(partsLine(pkg({ parts: 'unmeasured' }))).toMatch(/could not be read, or it carries code that runs on its own/);
+  });
 });
 
 describe('the answers are read whole or not at all', () => {
@@ -361,6 +402,30 @@ describe('the answers are read whole or not at all', () => {
     expect(doorWordText('role-layers-exist')).not.toMatch(/clear/i);
     expect(doorWordText('role-layers-exist')).toContain('cannot remove a stored layer');
   });
+  // Kit W24: the two reasons the package store adds to the left-out list.
+  it('the two package-store reasons read in words, never as the wire word', () => {
+    const lines = seedLeftOutLines([{ name: 'pkg-a@market-a', reason: 'version-not-concrete' }, { name: 'pkg-b@market-a', reason: 'not-staged' }],
+      [pkg({ name: 'pkg-b@market-a', source: 'market-a' })]);
+    expect(lines).toEqual([
+      'pkg-a@market-a: its version is not a concrete version.',
+      "pkg-b@market-a: it is not in the fleet box's package store yet: run overlord update on the fleet box.",
+    ]);
+    for (const l of lines) expect(l).not.toMatch(/version-not-concrete|not-staged/);
+  });
+  it('a preview that lists the two new reasons reads, and an unknown reason still does not', () => {
+    const plan = { homesRead: 3, homesUnread: [], packages: [], sources: [], roleLayers: [], majority: [] };
+    const leftOut = [{ name: 'pkg-a', reason: 'version-not-concrete' }, { name: 'pkg-b', reason: 'not-staged' }, { name: 'pkg-c', reason: 'untrusted-source' }];
+    const preview = { ok: true, seeded: false, plan: { ...plan, leftOut }, expect: { homesRead: 3, homesUnread: 0, digest: 'a'.repeat(64) }, roleLayersHeld: [] };
+    const got = seedAnswerOf(preview);
+    expect(got?.seeded === false && got.plan.leftOut).toEqual(leftOut);
+    expect(seedAnswerOf({ ...preview, plan: { ...plan, leftOut: [{ name: 'pkg-a', reason: 'who-knows' }] } })).toBeNull();
+  });
+  it('the unmeasured package store refuses the seed in words that name the fleet box', () => {
+    expect(readKitSeed(409, { ok: false, error: 'store-unmeasured' })).toEqual({ kind: 'refused', word: 'store-unmeasured' });
+    expect(doorWordText('store-unmeasured')).toContain('package store');
+    expect(doorWordText('store-unmeasured')).not.toContain('store-unmeasured');
+  });
+
   // M8: the preview's own `packages[].source === ''` decides, not a copy of the seed's key rule.
   it('a package whose preview source is empty says it names no marketplace; one with a source never does, whatever its key looks like', () => {
     const q = pkg({ name: 'pkg-q', source: '' });
@@ -725,5 +790,81 @@ describe('oauthLaneOf (landing fix of #4090: the Kit page threw on a lane answer
   it('a row whose live is not a boolean is unread, never taken for Live', () => {
     expect(oauthLaneOf({ lanes: [row('true')] })).toBe('unread');
     expect(oauthLaneOf({ lanes: [row(undefined)] })).toBe('unread');
+  });
+});
+
+// ─── The flow layer (Kit wave 19, task 8) ──────────────────────────────────────────────────────────────────────────────
+
+const need = (over: Partial<FlowNeed> = {}): FlowNeed => ({ package: 'package-z', source: null, why: 'absent', from: 'requires', ...over });
+const flowRow = (over: Partial<KitFlowLayerRow> = {}): KitFlowLayerRow => ({
+  flowId: 7, title: 'flow-a', version: 3, programmes: ['programme-a'], packages: ['package-a', 'package-b'], needs: [], ...over,
+});
+
+describe('the drift row\'s flow lines', () => {
+  it('say nothing for no reading and for no flow pinned', () => {
+    expect(driftFlowLinesOf(undefined)).toEqual([]);
+    expect(driftFlowLinesOf({ state: 'none' })).toEqual([]);
+  });
+  it('one "Flow: <title> v<N> adds a, b." line per pinned layer, and no package names none', () => {
+    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow()] })).toEqual([{ text: 'Flow: flow-a v3 adds package-a, package-b.', tone: 'note' }]);
+    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ packages: [] })] })).toEqual([{ text: 'Flow: flow-a v3 adds no package.', tone: 'note' }]);
+  });
+  it('each need reads in the Flows screen\'s sentence, one warning line each, after its flow\'s note line (the tone is L1\'s)', () => {
+    const needs = [need(), need({ package: 'package-y', why: 'untrusted-source', source: 'source-a' })];
+    const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs }), flowRow({ flowId: 8, title: 'flow-b', version: 1, packages: ['package-a'] })] });
+    expect(lines).toEqual([
+      { text: 'Flow: flow-a v3 adds package-a, package-b.', tone: 'note' },
+      { text: flowNeedWords(needs[0]!, 'kit'), tone: 'warning' }, { text: flowNeedWords(needs[1]!, 'kit'), tone: 'warning' },
+      { text: 'Flow: flow-b v1 adds package-a.', tone: 'note' },
+    ]);
+  });
+  it('the need sentences point where the reader is: an untrusted source names itself, and an ambiguous one names Flows', () => {
+    const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs: [
+      need({ why: 'untrusted-source', source: 'source-a' }), need({ package: 'package-y', why: 'ambiguous', candidates: ['source-a', 'source-b'] }),
+    ] })] });
+    expect(lines.slice(1).map((l) => l.text)).toEqual([
+      "package-z's source, source-a, is not trusted.", 'package-y is offered by two sources (source-a, source-b): name one in Flows, under Plugins.',
+    ]);
+    expect(lines.map((l) => l.text).join(' ')).not.toContain('on the Kit page');
+  });
+  it('an unreadable flow says its detail, as a warning', () => {
+    expect(driftFlowLinesOf({ state: 'unreadable', detail: 'the flow store is locked' }))
+      .toEqual([{ text: 'The flow could not be read: the flow store is locked', tone: 'warning' }]);
+  });
+});
+
+describe('the flow layer rows', () => {
+  it('are keyed flow:<id>@<version>, read only, each naming its programmes, packages and needs, sorted by title then version', () => {
+    const rows = flowLayerRowsOf([flowRow({ flowId: 9, title: 'flow-b', version: 1 }), flowRow({ flowId: 7, version: 3, needs: [need()] }), flowRow({ flowId: 7, version: 2 })]);
+    expect(rows.map((r) => r.key)).toEqual(['flow:7@2', 'flow:7@3', 'flow:9@1']);
+    expect(rows[1]).toEqual({
+      scope: 'flow', key: 'flow:7@3', title: 'flow-a v3', programmes: ['programme-a'], packages: ['package-a', 'package-b'],
+      needs: [{ text: flowNeedWords(need(), 'kit'), tone: 'warning' }], note: flowLayerNote,
+    });
+    expect(flowLayerNote).toBe('Set by the flow; edit it in Flows.');
+  });
+  it('an unreadable flow store is one sentence with its reason', () => {
+    expect(flowLayersUnreadableLine('the flow store is locked')).toBe('The flow layers could not be read: the flow store is locked');
+  });
+});
+
+describe('the store and drift answers\' flow readings', () => {
+  const store = (extra: Record<string, unknown>) => ({ ok: true, seeded: true, seededAt: 1, packages: [], sources: [], layers: [], ...extra });
+  it('the store answer keeps flow layers it can read, the unreadable word, and drops what it cannot (an older server sends none)', () => {
+    expect(kitAnswerOf(store({ flowLayers: [flowRow()] }))!.flowLayers).toEqual([flowRow()]);
+    expect(kitAnswerOf(store({ flowLayers: { unreadable: 'locked' } }))!.flowLayers).toEqual({ unreadable: 'locked' });
+    expect(kitAnswerOf(store({ flowLayers: [{ ...flowRow(), version: 'x' }] }))).not.toHaveProperty('flowLayers');
+    expect(kitAnswerOf(store({ flowLayers: 5 }))).not.toHaveProperty('flowLayers');
+    expect(kitAnswerOf(store({}))).not.toHaveProperty('flowLayers');
+  });
+  it('the drift answer keeps a flow it can read and drops one that does not revive, the row rendering as before', () => {
+    const answer = (flow: unknown) => ({ ok: true, census: { homesRead: 1, homesUnread: 0 }, rolesAt: null, rows: [{ ...row(), ...(flow === undefined ? {} : { flow }) }] });
+    const pinned = { state: 'pinned', layers: [flowRow()] };
+    expect(driftAnswerOf(answer(pinned))!.rows[0]!.flow).toEqual(pinned);
+    expect(driftAnswerOf(answer({ state: 'none' }))!.rows[0]!.flow).toEqual({ state: 'none' });
+    expect(driftAnswerOf(answer({ state: 'unreadable', detail: 'locked' }))!.rows[0]!.flow).toEqual({ state: 'unreadable', detail: 'locked' });
+    expect(driftAnswerOf(answer({ state: 'pinned', layers: [{ flowId: 'x' }] }))!.rows[0]).not.toHaveProperty('flow');
+    expect(driftAnswerOf(answer({ state: 'maybe' }))!.rows[0]).not.toHaveProperty('flow');
+    expect(driftAnswerOf(answer(undefined))!.rows[0]).not.toHaveProperty('flow');
   });
 });

@@ -20,7 +20,7 @@ export type RosterFactsModule = typeof import('../../../shared/rosterFacts.js');
 const NOW = 1_800_000_000;
 const lane = (o: Partial<LaneFacts> = {}): LaneFacts => ({
   anthropic: true, seven: 20, share: { estimatePct: 10, finishedAtS: NOW - 60 },
-  fableBilling: 'included', continuity: 'recorded', ...o,
+  fableBilling: 'included', continuity: 'recorded', fableModel: 'none', ...o,
 });
 const SHARE_STALE_S = 28_801;
 const unservable = (why: string) => ({ kind: 'unservable', why });
@@ -90,8 +90,9 @@ const SERVICEABILITY_SET: MutantSet<ServiceabilityModule> = {
   mutants: [
     {
       id: 'S1 billing before backend',
-      old: "    if (!lane.anthropic) return { kind: 'unservable', why: 'backend' };\n    // Billing is Fable's alone, after the backend word. Unset and unread refuse as credits would (H16: fail closed).\n    if (asking === 'set-side' && lane.fableBilling !== 'included') {\n      return { kind: 'unservable', why: lane.fableBilling === 'credits' ? 'credits' : lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset' };\n    }\n",
-      new: "    if (asking === 'set-side' && lane.fableBilling !== 'included') {\n      return { kind: 'unservable', why: lane.fableBilling === 'credits' ? 'credits' : lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset' };\n    }\n    if (!lane.anthropic) return { kind: 'unservable', why: 'backend' };\n",
+      // Re-anchored on D-9705's split (the non-Anthropic Fable branch first): billing is asked before the backend word.
+      old: "  if (cls === 'fable' && !lane.anthropic) {\n",
+      new: "  if (cls === 'fable' && asking === 'set-side' && lane.fableBilling !== 'included') {\n    return { kind: 'unservable', why: lane.fableBilling === 'credits' ? 'credits' : lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset' };\n  }\n  if (cls === 'fable' && !lane.anthropic) {\n",
     },
     {
       id: 'S2 the continuity arm skips the default class',
@@ -107,7 +108,7 @@ const SERVICEABILITY_SET: MutantSet<ServiceabilityModule> = {
     { id: 'S5 credits read as billing-unset', old: "lane.fableBilling === 'credits' ? 'credits' :", new: "lane.fableBilling === 'credits' ? 'billing-unset' :" },
     { id: 'S6 billing-unread read as billing-unset', old: "lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset'", new: "lane.fableBilling === 'unread' ? 'billing-unset' : 'billing-unread'" },
     { id: 'S7 an unset billing fact reads as credits', old: "lane.fableBilling === 'credits' ? 'credits' : lane.fableBilling === 'unread' ? 'billing-unread' : 'billing-unset'", new: "lane.fableBilling === 'unread' ? 'billing-unread' : 'credits'" },
-    { id: 'S8 the billing arm also gates the lower classes', old: "  if (cls === 'default') return { kind: 'skipped' };\n  if (cls === 'fable') {", new: "  if (cls === 'default') return { kind: 'skipped' };\n  if (asking === 'set-side' && lane.fableBilling === 'credits') return { kind: 'unservable', why: 'credits' };\n  if (cls === 'fable') {" },
+    { id: 'S8 the billing arm also gates the lower classes', old: "  if (cls === 'default') return { kind: 'skipped' };\n  if (cls === 'fable' && !lane.anthropic) {", new: "  if (cls === 'default') return { kind: 'skipped' };\n  if (asking === 'set-side' && lane.fableBilling === 'credits') return { kind: 'unservable', why: 'credits' };\n  if (cls === 'fable' && !lane.anthropic) {" },
     { id: 'S9 the billing arm asks every asker', old: "if (asking === 'set-side' && lane.fableBilling !== 'included') {", new: "if (lane.fableBilling !== 'included') {" },
     { id: 'S10 the continuity arm asks every asker', old: "asking !== 'set-side' || lane.continuity === 'recorded'", new: "lane.continuity === 'recorded'" },
     { id: 'S11 the continuity word outranks an unservable base (F1)', old: "|| base.kind === 'unservable') return base;", new: ") return base;" },

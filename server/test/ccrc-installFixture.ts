@@ -78,7 +78,7 @@ import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { mkTmp } from './tmpHelpers.js';
-import { scaled, platformDeadline } from './timeScale.js';
+import { scaled, platformDeadline, SUITE_CASE_MS } from './timeScale.js';
 import { FIXTURE_DF_INODES_LINES } from './fixtureDfInodes.js';
 import { DEFAULT_TEST_ROSTER } from './helpers.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
@@ -183,7 +183,7 @@ export const versionDir = (home: string, ...rel: string[]): string =>
   join(readlinkSync(join(home, 'ccrc')), ...rel);
 
 /** ── THE DOCTOR HALF OF THE FIXTURE (Task 8) ────────────────────────────
- *  `cmd_install` now ENDS with `cmd_doctor`, and its exit code is doctor's, so
+ *  `cmd_install` now ENDS with `cmd_doctor`, and its exit code is 0 or, when doctor fails, 3, so
  *  every `expect(r.code).toBe(0)` in this file is now also an assertion about
  *  16 checks measuring this fixture. That is the intended coupling — a box
  *  whose doctor fails is not a finished install — but it means the fixture has
@@ -619,6 +619,13 @@ export function ccrcEnv(home: string, omit: string[] = []): NodeJS.ProcessEnv {
     // that stayed up); `fixture-mainpid-drift` makes the SECOND sample differ,
     // which is exactly how a crash loop shows itself.
     '  show)',
+    // sizing-4 F1: before a lower sized MemoryMax moves, `_slice_use` asks the session slice's state and use. A fixture
+    // box runs no sessions, so its slice is inactive (idle, counted as 0), and the value moves as it did before the guard.
+    // `<home>/fixture-slice-show` is printed instead when a case plants an active slice.
+    '    if [ "$2" = \'app-claude\\x2dsession.slice\' ]; then',
+    '      if [ -f "$HOME/fixture-slice-show" ]; then cat "$HOME/fixture-slice-show"; else printf \'ActiveState=inactive\\nControlGroup=\\n\'; fi',
+    '      exit 0',
+    '    fi',
     // D-7298: the closing doctor's `test-slice` check asks `show ccrctests.slice -p …` through
     // `ccrc test --status`. The slice is loaded once `_inst_units` has placed its file (the causal chain a real
     // `daemon-reload` gives), at the shipped defaults; before that the manager does not know it.
@@ -903,7 +910,10 @@ export function runInstall(home: string, args: string[] = ['install'],
 // So a case that runs the installer states how many installs it makes and takes its bound from that count, in this
 // one place: `INSTALL_RUN_MS` for each install plus `INSTALL_CASE_BASE_MS` for the case's own work and margin. Both are
 // written from the slowest measured figure, so each case's bound is at least twice its slowest measured duration on a
-// hosted runner (1 install 30 s against 14.7 s; 2 installs 45 s against 21.5 s; 3 installs 60 s against 20.1 s).
+// hosted runner (1 install 50 s against 23.7 s; 2 installs 80 s against 37.5 s; 3 installs 110 s against 20.1 s). The
+// figures were #3408's (14.7, 21.5 and 20.1 s, which gave 30, 45 and 60 s) until a loaded shard ran the whole graphify file
+// three times slower and timed single-install cases out at 20 s, where nearly every single-install case still sat:
+// follow-up budget-1 (D-9623) re-measured the constants from that shard and opened every such case through the wrapper.
 // It is a bound on a slow case, not a watchdog: a synchronous body that blocks cannot be interrupted by the per-case
 // timer, so the timer fails a slow case once its body returns, and a hung installer run ends with the job's own limit
 // (no timeout is put on the spawn here). `itInstalls` also measures the count (the installs `runInstall` made while the
@@ -914,22 +924,28 @@ export function runInstall(home: string, args: string[] = ['install'],
 // `ccrc-install-tree.test.ts` ("the whole-spine cases … carry an explicit bound") requires for five titles. The wrapper
 // sits beside it because a bound written as a literal says nothing of the count it came from and goes stale when a
 // case gains an install; the wrapper derives it, and measures it.
-/** A whole single-install case's slowest hosted duration (14.66 s), rounded up, in ms: the per-install term. */
-export const INSTALL_RUN_MS = 15_000;
-/** A case's own work beside its installs, and the margin that keeps its bound at twice the slowest measurement, in ms. */
-export const INSTALL_CASE_BASE_MS = 15_000;
-/** The slowest hosted duration measured for a case with this many installs, in ms, from the runs #3408 names: 14,660 ms
- *  (a single-install case, the fast run's first attempt), 21,521 ms (two installs, the same attempt) and 20,146 ms
- *  (three installs, a queue run). The pin in `ccrc-install-tree.test.ts` holds each bound at twice its figure. */
-export const SLOWEST_HOSTED_MS = { 1: 14_660, 2: 21_521, 3: 20_146 } as const;
-/** The suite's default per-case bound, as `vitest.config.ts` sets `testTimeout`: the pin in `ccrc-install-tree.test.ts`
- *  reads both and fails when the two spell different values (the worker offers no read of the configured one). */
-export const SUITE_CASE_MS = scaled(process.platform === 'darwin' ? 90_000 : 20_000);
+/** The per-install term, in ms (D-9623): at least twice what one more install cost on the slowest shard measured. There
+ *  a two-install case took 37,457 ms and the slowest single-install case 23,731 ms, so one more install cost 13.7 s;
+ *  twice that is 27.5 s, rounded up. */
+export const INSTALL_RUN_MS = 30_000;
+/** A case's own work beside its installs, and the margin, in ms (D-9623): with it the single-install bound, 50 s, is at
+ *  least twice the slowest single-install case measured (2 × 23,731 = 47,462 ms). */
+export const INSTALL_CASE_BASE_MS = 20_000;
+/** The slowest hosted duration measured for a case with this many installs, in ms. One and two installs: full-ci run
+ *  49076747266, job 150963588347 (server 2/12, 2026-12-13), where `ccrc-install-graphify.test.ts` took 830 s, about three
+ *  times its green merge-queue figure: 23,731 ms ("treats markers QUOTED in the operator's prose as prose", one install,
+ *  timed out at 20 s) and 37,457 ms ("is idempotent: a second run finds nothing left to remove", two installs, under its
+ *  block's 60 s bound). Three installs: 20,146 ms, a queue run #3408 names. The pin in `ccrc-install-tree.test.ts` holds
+ *  each bound at twice its figure. */
+export const SLOWEST_HOSTED_MS = { 1: 23_731, 2: 37_457, 3: 20_146 } as const;
+/** The suite's default per-case bound, defined once in `timeScale.ts` (follow-up budget-1, so the doctor fixture's
+ *  wrapper takes the same floor without importing this module) and re-exported here for this family's readers. */
+export { SUITE_CASE_MS };
 /** The bound of a case that runs `ccrc install` `runs` times: this suite's one formula, scaled and Darwin-adjusted as
  *  every deadline a test sets for itself is (`platformDeadline`, D-8398), and never below the suite's own default for
- *  the platform (`SUITE_CASE_MS`). Today the floor raises nothing: with both terms at 15 s the single-install formula
- *  on macOS is 90 s, the default exactly. It guards a later lowering of a constant, which would otherwise leave macOS
- *  under its own default. The collector suite's budget uses `scaled` alone, which has no such floor. */
+ *  the platform (`SUITE_CASE_MS`). Today the floor raises nothing: the single-install formula on macOS is 150 s, above
+ *  its 90 s default. It guards a later lowering of a constant, which would otherwise leave macOS under its own default.
+ *  The collector suite's budget uses `scaled` alone, which has no such floor. */
 export const installBudgetMs = (runs: number): number =>
   Math.max(platformDeadline(INSTALL_CASE_BASE_MS + runs * INSTALL_RUN_MS), SUITE_CASE_MS);
 /** Every `ccrc install` `runInstall` has spawned in this process; `itInstalls` reads it before and after a case. */
@@ -945,17 +961,31 @@ export const countInstallerRun = (args: readonly string[]): void => {
 /** The two landing cases' bound (review 5250 F3, coordinator call 3904), passed to `itInstalls` as `atLeastMs`: at least
  *  1.7 times their hosted figure. No hosted run measured them; their slowest fleet-box median is 21.3 s and hosted runners
  *  take about 1.6 times as long, so 1.7 × 1.6 × 21.3 s ≈ 58 s, rounded up. The pin in `ccrc-install-tree.test.ts` holds
- *  it there. */
+ *  it there. Since follow-up budget-1 (D-9623) the two-install formula gives 80 s, above it, so today the formula sets
+ *  these cases' bound and this figure is the floor it may not fall under. */
 export const LANDING_TWO_INSTALL_MS = 60_000;
+/** The personal-tmux.conf case's bound (follow-up bundles-3, T1), passed to `itInstalls(1)` as `atLeastMs`. One install,
+ *  but a loaded merge-queue shard killed it at the 20 s default (20,192 ms, ci run 48407731518, server 4/12, 2026-12-09),
+ *  while that shard's other single-install cases of the file ran 10 to 13 s; the count's formula gives 30 s, 1.5 times that
+ *  reading. The 20,192 ms is the case's whole run time in that shard, not a lower bound (the body is synchronous, so the
+ *  timer could not cut it short; review 5659, F10). 45 s is at least twice that reading, the family's convention. The pin
+ *  in `ccrc-install-tree.test.ts` holds it there. (The 30 s was the formula's before follow-up budget-1, D-9623; it gives
+ *  50 s now, above this figure, which stays the floor the case's bound may not fall under.) */
+export const PERSONAL_TMUX_CONF_MS = 45_000;
 /** `it` for a case that runs `ccrc install` exactly `runs` times: the bound is `installBudgetMs(runs)`, and the case
- *  ends by measuring the count, so a budget never goes stale silently. The body is synchronous, as these cases are.
- *  `runner` is `it`, or `itLinux` for a case the macOS leg skips. `atLeastMs` (unscaled) raises one case's bound when its
- *  own measured figure needs more than the count's formula gives; it never lowers it. */
-export const itInstalls = (runs: number, runner: (title: string, body: () => void, timeout?: number) => void = it, atLeastMs = 0) => (title: string, body: () => void): void => {
+ *  ends by measuring the count, so a budget never goes stale silently. The body may be synchronous or async (follow-up
+ *  budget-1: the codex lane's cases await their tiers); an async body's count is measured once its promise settles, and
+ *  the family's cases run one at a time in a file, so no other case's installs fall inside it. `runner` is `it`,
+ *  `itLinux` or `itDarwin` for a case one platform's leg skips, or an `it.skipIf(...)`. `atLeastMs` (unscaled) raises one
+ *  case's bound when its own measured figure needs more than the count's formula gives; it never lowers it. */
+export const itInstalls = (runs: number, runner: (title: string, body: () => void | Promise<void>, timeout?: number) => void = it, atLeastMs = 0) => (title: string, body: () => void | Promise<void>): void => {
   runner(title, () => {
     const before = installerRuns;
-    body();
-    expect(installerRuns - before, 'the `ccrc install` runs the bound of this case is written from').toBe(runs);
+    const counted = (): void => {
+      expect(installerRuns - before, 'the `ccrc install` runs the bound of this case is written from').toBe(runs);
+    };
+    const ran = body();
+    return ran instanceof Promise ? ran.then(counted) : counted();
   }, Math.max(installBudgetMs(runs), platformDeadline(atLeastMs)));
 };
 
@@ -1991,6 +2021,9 @@ export const FLEET_BOX_CLASSES: Readonly<Record<string, string>> = {
   "jq_regex": "PASS",
   // Kit W3 PR B: PASS at every stage: the installed ccd has the launch census, and a fresh box has no live kit launch.
   "kit-launch": "PASS",
+  // Kit W24: PASS at every stage, re-measured from both box-token cases' own failing diff: the install creates the kit
+  // package store, and a fresh box holds no package version, which the check reads as a store holding none.
+  "kit-store": "PASS",
   "land-probe": "SKIP",
   "linger": "PASS",
   "memory": "PASS",

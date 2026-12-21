@@ -538,6 +538,8 @@ const ITEM_FIELDS: Fields<ItemView> = {
   operatorClass: 'word', classProof: 'marked',
   // The effect (delegated rulings PR 2): an act kind from the catalogue, or `unknown`, a closed word the store reads back.
   effect: 'word',
+  // An approval gate's item says so (Kit wave 16, review 6019 A3): the literal `true`, never text.
+  approvalGate: 'word',
 };
 /** Every field of an item, each carrying a value, the free text planted; typed so a new field of `ItemView` does not compile here
  *  either (`answerMarks` is the one left out: the port never builds it, `'none'`). */
@@ -548,7 +550,7 @@ const fullItemOf = (id: number): Required<Omit<ItemView, 'answerMarks'>> => ({
   note: planted('note'), secretSlot: 'slot-a', secretSet: { at: NOW, tail: 'abcd', masked: true },
   action: { verb: 'end-run', runId: 4, stuckReason: null }, revision: 3,
   history: [{ at: NOW, act: 'raise', note: planted('history-note'), actor: 'coordinator' }],
-  operatorClass: 'O8', classProof: planted('class-proof'), effect: 'pick-option',
+  operatorClass: 'O8', classProof: planted('class-proof'), effect: 'pick-option', approvalGate: true,
 });
 
 type StoryProgramme = Extract<ProgrammeHistoryEntry, { source: 'programme' }>;

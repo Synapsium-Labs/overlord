@@ -101,13 +101,17 @@ export const CHILD_RUN_ID = /^[1-9][0-9]{0,9}$/;
  *  known, so every operator path — the PWA "+", the create sheets, the CLI — is
  *  covered with no new marker, and a recycled slug cannot inherit a stale role
  *  because `.child` is cleared with its row. Coordinator-ness is not parenthood:
- *  a run still binds a parent (spec §4). */
-export type SessionRole = 'coordinator' | 'child';
+ *  a run still binds a parent (spec §4). `overlord` (Overlord wave 392, D-9847): the body
+ *  the Overlord's designation binds or waits on, read off the designation by
+ *  `server/src/roleOf.ts#sessionRoleOf` through `shared/fleetRoles.ts`'s column, so
+ *  it never reads as a coordinator. A reader that knows only the first two words
+ *  reads it as neither: the PWA's one reader shows no coordinator badge for it. */
+export type SessionRole = 'coordinator' | 'child' | 'overlord';
 
 /** Derived-enumeration discipline (`SESSION_LIFECYCLE_MAP`'s): a member added
  *  to the union with no key here fails LOUDLY (TS2741), and a stray key fails
  *  the other way (TS2353). */
-const SESSION_ROLE_MAP: Record<SessionRole, true> = { coordinator: true, child: true };
+const SESSION_ROLE_MAP: Record<SessionRole, true> = { coordinator: true, child: true, overlord: true };
 export const SESSION_ROLES: readonly SessionRole[] = Object.keys(SESSION_ROLE_MAP) as SessionRole[];
 
 /** The only way to narrow an untrusted value to a `SessionRole` — the
@@ -648,9 +652,13 @@ export interface FleetSession {
 
   /**
    * What this session is to the routing (D-5301, coordinator-first spec §8):
-   * `sessionRoleOf(child)` (`server/src/roleOf.ts#sessionRoleOf`), the one derivation, computed by
-   * `server/src/fleet.ts` from the registry's `.child` reading. The PWA shows a
+   * `sessionRoleOf(child, designation)` (`server/src/roleOf.ts#sessionRoleOf`), the one derivation, computed by
+   * `server/src/fleet.ts` from the registry's `.child` reading and the designation's place for the row (Overlord
+   * wave 392: the Overlord's bound or pending body reads `overlord`). The PWA shows a
    * quiet "coordinator" badge from it before any run exists.
+   *
+   * A build that knows only `coordinator` and `child` rejects a persisted row carrying `overlord` (`reviveSessionRole`'s
+   * stance), and so reads such a snapshot as no data until its next frame or tick.
    *
    * ADDITIVE, absence-permits: `null` is "this record does not say" — an older
    * persisted `FleetSession[]` revives with `null` (`reviveFleetSession`), and
@@ -5750,10 +5758,10 @@ export type ProgramSlugShape =
 /** Shape every HTTP programme ingress once before it can reach {@link ledgerPath}. */
 export const shapeProgramSlug = (raw: string): ProgramSlugShape => {
   const slug = raw.trim();
-  if (!/^[A-Za-z0-9_-]+$/.test(slug)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(slug) || slug === 'all') {   // `all` is the console's every-programme scope (design 2026-12-15 §5.6)
     return {
       ok: false,
-      detail: 'program must contain only letters, numbers, underscores, and hyphens',
+      detail: slug === 'all' ? "program must not be 'all', the console's every-programme scope" : 'program must contain only letters, numbers, underscores, and hyphens',
     };
   }
   if (slug.length > PROGRAM_SLUG_MAX_CHARS) {
@@ -7331,7 +7339,7 @@ export interface RunRecordEvent {
 
 /** `GET /api/runs/:id/record`'s answer (D-8071, §11.5). `events` are newest first, at most 200; `olderEvents` counts the
  *  rest. `reviewedBy` is the runs that review this one. */
-export interface RunRecordAnswer {
+export interface RunRecordAnswer extends RunRecordMailFacts {   // programme console C5: `brief` and `lastReport` (shared/runWorker.ts)
   ok: true;
   run: RunSummary;
   events: RunRecordEvent[];
@@ -7341,7 +7349,7 @@ export interface RunRecordAnswer {
   calls?: CallView[];
 }
 
-export interface RunSummary {
+export interface RunSummary extends RunStallEscalationField {   // programme console C5: `stallEscalation` (shared/runWorker.ts)
   id: number;
   program: string;              // slug
   programTitle: string;
@@ -7596,13 +7604,7 @@ export interface RunSummary {
   workerLastTurn?: RunWorkerTurn;
 }
 
-/** D-8285: a run worker's last turn, from its turn marker: `working` (a turn open since `startedAt`), `done` (its last Stop
- *  at `endedAt`) or `failed` (a turn that ended on a StopFailure at `endedAt`). Either time is null when the marker has none. */
-export interface RunWorkerTurn {
-  readonly state: 'working' | 'done' | 'failed';
-  readonly startedAt: number | null;
-  readonly endedAt: number | null;
-}
+// `RunWorkerTurn` (D-8285) moved to `shared/runWorker.ts` with the other facts of a run's worker (programme console C5).
 
 /** `GET /api/runs`'s paged answer: `nextBefore` asks for the next page of older terminal runs and is absent when none remain. */
 export interface RunsPageAnswer { runs: RunSummary[]; nextBefore?: number }
@@ -9423,6 +9425,10 @@ export interface LifecycleMeas {
   /** A rescue's organization near miss (#2909): the lowest score of a `same` candidate that lost to a lower-scored
    *  `other` landing, as digits. Null: none, a move that was not a rescue, an older ccd, or another act. */
   readonly orgnear: string | null;
+  /** A `reclaim` or `expire` row's temp root (temp-root cleanup spec 2026-12-02 §5.1): the `<inc>` of the root
+   *  `~/.cc-tmp/<id>+<inc>` the tail acted on, as `$REG/<id>.tmpinc` named it; `-` when the field named no root. Null: the
+   *  flat `~/.cc-tmp/<id>` of a row made before incarnations, an older ccd, or another act. `childTmpRootName` reads it. */
+  readonly tmpInc: string | null;
 }
 
 /** Derived from the interface, never restated beside it — `LIFECYCLE_ACT_MAP`'s
@@ -9445,13 +9451,7 @@ const LIFECYCLE_MEAS_KEY_MAP: Record<keyof LifecycleMeas, true> = {
   from: true, dropped: true, registered: true, state: true, bytes: true,
   resumed: true, tombstone: true, home: true, pool: true, reason: true,
   unremoved: true, childOf: true, wip: true, residueBytes: true, tmpRootKept: true, clipsKept: true, leaf: true,
-  childRun: true,
-  startpoint: true,
-  witness: true,
-  heldBy: true,
-  staleLock: true,
-  org: true,
-  orgnear: true,
+  childRun: true, startpoint: true, witness: true, heldBy: true, staleLock: true, org: true, orgnear: true, tmpInc: true,
 };
 /** The one list `server/test/ccd-lifecycle-contain.test.ts` checks ccd's
  *  emitted keys against — imported, not re-typed, so the two sides cannot
@@ -9637,6 +9637,7 @@ export type LcRefusalToken =
   | 'containment-refuted'     // ws-reclaim or ws-expire (spec §5.6): the tail's removal-time re-ask PROVED the tree at the workdir is not only the child's own, so it stopped before deleting anything further — journaled `failed`, never `refused`
   | 'witness-mismatch'        // ws-audit --collect and ws-collect (spec §5.10): the temp root at the id is not the real directory its witness names by dev, ino and birth time, or the witness cannot be read or has no birth time — TERMINAL, journaled `refused`: offered to the operator, never taken
   | 'quarantine-kept'         // ws-audit --collect and ws-collect (spec §5.10): a quarantine record, its slot or its slot's leaf the collector cannot read, prove or clear, or the directory's original path taken again — TERMINAL, journaled `refused`, kept as it stands for the operator; or ws-collect kept a record a later pass can finish from — journaled `failed`
+  | 'rescue-kept'             // ws-collect (temp-root cleanup, operator 2026-12-14): a repository in the root its rescue could not fetch and its raw archive could not keep (over 50 MiB, unmeasured, or the archive failed), so the root was moved back — TERMINAL, journaled `refused`, never counted by the stop as a containment failure
   | 'not-witnessed'           // ws-audit --collect and ws-collect (spec §5.2): no witness and no quarantine record names the id — RETRYABLE: there is nothing to collect
   | 'registered'              // ws-audit --collect and ws-collect (spec §5.10): a registry row of the id, or what one left behind, still stands (`.child`, `.uuid`, or what the slug still holds) — RETRYABLE: the temp root is treated as that workspace's
   | 'changed-recently';       // ws-audit --collect and ws-collect (spec §5.10): the newest change under the temp root is younger than the idle floor — RETRYABLE
@@ -9772,6 +9773,8 @@ export const LC_REFUSAL_WORD: Record<LcRefusalToken, string> = {
     'The temporary directory under this id is not the one ccrc recorded handing out — it was replaced or moved, or its record cannot be read or vouches for too little — so ccrc’s collector will not remove it. Nothing was removed; it is listed for you to look at.',
   'quarantine-kept':
     'ccrc’s collector found something it cannot finish safely — a quarantine record or slot it cannot read, prove or clear, or the directory’s original path taken again — and keeps what still stands of it and any record of it. Nothing further was removed. It is listed for you to look at, and ccrc finishes it on a later look only if it can prove it again.',
+  'rescue-kept':
+    'This temporary directory holds a git repository ccrc could not save before removing it: it could not be copied into the project’s attic, and it was too large to archive whole, or the archive failed. The directory was put back and nothing was removed. It is listed for you to look at.',
   // The temp-root collector's RETRYABLE words (spec §5.2, §5.10): printed by `ws-audit --collect`, journaled `refused`
   // by `ws-collect` at its one refusal point. Each is true wherever it is printed: neither the audit nor the verb has
   // removed anything when it answers one. The verb answers `registered` after a PROVEN restore of a leaf it had
@@ -10860,7 +10863,7 @@ export const BOX_SETTING_TABLE = {
   // Effortless install wave 2: the per-session pane scope's limits, which `ccd/ccd-cap-scopes` applies on its timer.
   CCRC_PANE_SCOPE_MEMORY_HIGH: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_PANE_SCOPE_MEMORY_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
-  CCRC_PANE_SCOPE_SWAP_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
+  CCRC_PANE_SCOPE_SWAP_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' }, CCRC_PANE_SCOPE_TASKS_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' }, // D-9701, joined: shared/api.ts is capped
   CCRC_TEST_SLICE_MEMORY_MAX: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_TEST_SLICE_SWAP_MAX: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_TEST_SLICE_CPU_WEIGHT: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
@@ -11007,7 +11010,8 @@ export const BOX_SETTING_REFUSAL_WORDS = [
   'on or off',
   'space-separated repository keys (<name>-<8 hex digits>)',
   'warn, critical or off',
-  'auto or off',
+  // D-9701: the pane scope's task cap (`_pane_tasks_says`, ccd/ccrc), joined to the line above it because shared/api.ts is capped.
+  'auto or off', 'a whole number of tasks from 64 to 65536',
 ] as const;
 export type BoxSettingRefusalWord = typeof BOX_SETTING_REFUSAL_WORDS[number];
 
@@ -11566,7 +11570,8 @@ export const ARCHIVE_REFUSALS = {
   worktreeGone: 'worktree-gone',
   statusUnknown: 'status-unknown',
   manifestUnbuildable: 'manifest-unbuildable',
-  claimsNotMoved: 'claims-not-moved',
+  // D-9773: the session is the bound coordinator of a programme that has not ended, and the body made no choice for it.
+  claimsNotMoved: 'claims-not-moved', coordinatorOfProgramme: 'coordinator-of-programme',
 } as const;
 export type ArchiveRefusal = (typeof ARCHIVE_REFUSALS)[keyof typeof ARCHIVE_REFUSALS];
 
@@ -11585,12 +11590,15 @@ export const ARCHIVE_STOP_ONLY: readonly ArchiveRefusal[] = [
 
 /** `POST /api/sessions/:id/archive`'s body (spec §5.2). Each consent is a SECOND tap, sent only after the operator read
  *  the refusal it answers: `force` answers `run-open`, `interrupt` answers `session-busy` and `programme: 'end'`
- *  answers `coordinator-has-open-runs`. Absent means not given. The PWA builds it (`api.archive`) and the server reads
- *  it by these keys (`archiveFlags`), so a renamed consent is a compile error on both sides. */
+ *  answers `coordinator-has-open-runs`. D-9773: `coordinator-of-programme` is answered by `programme: 'end'`, a claims
+ *  hand-over or release (which moves the binding), or `programme: 'keep'` — archive it and leave the programme bound to
+ *  it, knowingly; the expiry lane then holds its workspace while the programme lasts. Absent means not given. The PWA
+ *  builds it (`api.archive`) and the server reads it by these keys (`archiveFlags`), so a renamed consent is a compile
+ *  error on both sides. */
 export interface ArchiveBody extends ClaimsChoiceBody {
   readonly force?: true;
   readonly interrupt?: true;
-  readonly programme?: 'end';
+  readonly programme?: 'end' | 'keep';
 }
 
 /**
@@ -12060,14 +12068,16 @@ export function isRegistryId(id: unknown): id is string {
 export const TMPROOT_ID_MAX_CHARS = REGISTRY_ID_MAX_CHARS;
 
 /** THE ONE PREDICATE of a temp-root id (spec 2026-09-22 §5.10) is the registry id predicate, so the dash, dot and length clauses
- *  are written once (spec 2026-10-12 §2.3) and the accepted set is unchanged.
+ *  are written once (spec 2026-10-12 §2.3).
+ *  - OR AN INCARNATION OF ONE (temp-root cleanup spec 2026-12-02 §5.1): `<id>+<inc>`, `<inc>` 4 base36 characters, ccd's
+ *    `_ws_tmproot_id_ok`. `+` is outside the id shape, so the name splits at its one `+`, and no id is another's incarnation.
  *  - The collector asks it of every listed name before any argv, and again of a job's id before its audit or its act.
  *  - The kept-leaf reader asks it before it names a leaf, so an id the collector never audits is not listed there
  *    either.
  *  - It stays a `function` declaration that calls `isRegistryId`, never a `const` alias of it, so the temp-root name
  *    keeps its one function definer. */
 export function isTmpRootId(id: unknown): id is string {
-  return isRegistryId(id);
+  return typeof id === 'string' && isRegistryId(id.replace(/\+[0-9a-z]{4}$/, ''));
 }
 
 declare const collectTokenBrand: unique symbol;
@@ -12214,6 +12224,9 @@ export interface CollectLaneView {
   readonly attention: { readonly wouldCollect: number; readonly held: number; readonly boxLines: number } | null;
   readonly remedy: string | null;
   readonly notice: string | null;
+  /** The temp-root cleanup stop (spec 2026-12-02 §7), its three reads never folded. Additive: an older server omits it. */
+  readonly collectStop?: { readonly state: 'clear' } | { readonly state: 'unreadable'; readonly detail: string }
+    | { readonly state: 'stopped'; readonly cause: string; readonly at: number };
 }
 
 /** The 409 confirm body (§5.6): the facts the confirm sheet names, and the key a re-POST sends back as `confirm`.
@@ -13407,7 +13420,7 @@ const childDenyHeads = (prog: string): readonly string[] =>
   CHILD_DENY_PATH_QUALIFIED ? [prog, `*/${prog}`, `~/.local/bin/${prog}`] : [prog];
 
 /** The deny list for a box whose roster's upstream id is `upstreamId` (D-5696, spec §7.6): the forbidden `ccd` verbs
- *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9) and `sizing apply` (wave 3), then Claude
+ *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9), `sizing apply` (wave 3), `settings set` and `settings apply` (settings S5: the operator's writes of the box's ccrc.env; bare `settings`, its flags and `settings export` only read and are no rule), then `testbox-admin kit-pull` under every name (Kit wave 25; after `settings apply`, before the claude rows), then Claude
  *  Code's own `install` and `update` under its name and, when the roster names the upstream account otherwise, under
  *  that id too. `upstreamId` is a roster id `parseRoster` has already admitted, or `null` for no roster. The bash twin
  *  reads the id from the generated roster (`CCRC_UPSTREAM`) and is held equal to this by iteration. */
@@ -13416,7 +13429,9 @@ export function childDenyRules(upstreamId: string | null): readonly string[] {
   return [
     ...CHILD_DENY_CCD_VERBS.flatMap((v) => commandNames('ccd').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
     ...CHILD_SCOPE_DENY_CCD_VERBS.flatMap((v) => commandNames('ccd').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
-    ...['update', 'rollback', 'rollout', 'setup', 'sizing apply'].flatMap((v) => commandNames('ccrc').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
+    ...['update', 'rollback', 'rollout', 'setup', 'sizing apply', 'settings set', 'settings apply'].flatMap((v) => commandNames('ccrc').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
+    // Kit wave 25: `kit-pull` is the operator's (an accident guard on every session; the hook's `CCD_KITPULL_RE` is the other layer).
+    ...[...commandNames('ccrc').map((n) => `${n} testbox-admin`), 'ccrc-testbox-admin'].flatMap(childDenyHeads).map((h) => `Bash(${h} kit-pull:*)`),
     ...claudes.flatMap((p) => ['install', 'update'].flatMap((v) => childDenyHeads(p).map((h) => `Bash(${h} ${v}:*)`))),
   ];
 }
@@ -14722,6 +14737,7 @@ export interface CallRecordAnswer { ok: true; id: number; class: CoordCallClass;
 // ── the test box connect routes (test box connect spec §2.1, §2.6, §2.10; plan TC12, D-8166) ───────────────────────────
 import type { TestboxAct, TestboxActOutcome, TestboxAdminCode, TestboxAdminStatus, TestboxSettingChange } from './testbox-admin.js';
 import type { TeamCandidateWire, TeamLinkWire } from './linking.js';
+import type { RunRecordMailFacts, RunStallEscalationField, RunWorkerTurn } from './runWorker.js';
 
 /** The cap word `ccd caps` prints when THIS copy of ccd carries the test box connect surface (the `testbox-admin` verb's
  *  host). The two routes ask the account gate for it; a fleet that does not print it answers `unsupported`. */

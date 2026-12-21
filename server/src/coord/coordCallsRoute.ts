@@ -5,8 +5,9 @@
 //
 // THE ORDER: not configured (501); the box token, before any await; the slug (`isProgramSlug`); `byId`/`byUuid`; the body
 // (`callBodyOf`); attribution (`requireAttribution`); ownership (`claimsProgramme(byId, slug)`: a throw is 503
-// `run-unreadable`, else 403 `not-your-programme`); a body naming a run must name one of this programme; the insert; for
-// a `big` call one `record-only` feed notice; the answer. A refusal at any step writes nothing and notifies nothing.
+// `run-unreadable`, else 403 `not-your-programme`); a body naming a run must name one of this programme; the record (ONE transaction:
+// a block's ticket must be in this programme's plan, else 403 `not-your-programme`, then the insert and its `block-ticket`
+// act); for a `big` call one `record-only` feed notice; the answer. A refusal at any step writes nothing and notifies nothing.
 //
 // A call is recorded by the coordinator that holds the programme and by nobody else (F2): a worker's own pair, and
 // another programme's coordinator, are both `not-your-programme`.
@@ -80,7 +81,11 @@ export function registerCoordCallsRoute(app: FastifyInstance, deps: CoordCallsRo
         return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.notYourProgramme, { detail: `run ${call.runId} is not a run of programme ${slug}` });
       }
     }
-    const id = coord.insertCall(slug, byId, call, deps.build, now);
+    const recorded = coord.recordCall(slug, byId, call, deps.build, now);
+    if (!recorded.ok) {
+      return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.notYourProgramme, { detail: `ticket ${call.ticketKey ?? ''} is not in the plan of programme ${slug}` });
+    }
+    const id = recorded.id;
     if (call.class === 'big') announceBigCall(deps, slug, id, call);
     const stored = coord.callById(id);
     const answer: CallRecordAnswer = { ok: true, id, class: call.class, expiresAt: stored?.expiresAt ?? null };

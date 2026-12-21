@@ -115,7 +115,7 @@ const CCD_FRONT = [
   '    re=\'^(https://github\\.com/|git@github\\.com:)[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._][A-Za-z0-9._-]*\\.git$\'',
   '    [[ "$5" =~ $re ]] || { echo "ccd: invalid url \'$5\' — only https://github.com/<owner>/<repo>.git or git@github.com:<owner>/<repo>.git" >&2; exit 1; }',
   '    [ -f "$HOME/fixture-clone-fail" ] && { echo "ccd: git clone failed for $3: fixture: repository not found" >&2; exit 1; }',
-  '    mkdir -p "$HOME/projects/$3"; echo "added $3"; exit 0 ;;',
+  '    mkdir -p "$HOME/projects/$3"; git init -q "$HOME/projects/$3"; echo "added $3"; exit 0 ;;',
   '  enable)',
   '    [ -f "$HOME/fixture-real-ccd" ] && exec "$real" "$@"',
   '    [ -t 0 ] || cat >/dev/null',   // a leaked pipe is drained here, so a case sees a verb that was handed one
@@ -429,6 +429,17 @@ describeLinux('ccrc setup: Claude', () => {
     expect(existsSync(join(home, '.claude.json'))).toBe(false);
     expect((record(home)['project'] as { name: string }).name).toBe('first-project');
   }, scaled(90_000));
+
+  // Fix round 2 (L2): the doctor at the end of setup measures that the first project ignores `graphify-out`, before the
+  // install's sweep has seen the repository. The project step converges the exclude lines through ccd/ccrc's one writer.
+  it('the first project ignores graphify-out as soon as the project step ends', async () => {
+    const home = box('ccrc-setup-excludes-', { claude: 'in' });
+    const r = await setupPty(home, [], [SKIP_GH, ...EMPTY_PROJECT]);
+    expect(r.unmatched, r.out).toEqual([]);
+    const project = join(home, 'projects', 'first-project');
+    const ignored = spawnSync('git', ['-C', project, 'check-ignore', '-q', 'graphify-out'], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+    expect(ignored.status, `git check-ignore -q graphify-out in ${project}: ${ignored.stderr}`).toBe(0);
+  }, scaled(90_000));
 });
 
 describeLinux('ccrc setup: GitHub', () => {
@@ -696,6 +707,17 @@ describeLinux('ccrc setup: the project', () => {
     expect(r.code, r.out).toBe(0);
     expect(stateOf(home, 'github')).toBe('skipped');
     expect(lines(home, 'gh-calls').some((c) => c.startsWith('auth login'))).toBe(false);
+  }, scaled(60_000));
+
+  // Fix round 2 (L2, m6): the clone path converges the exclude lines too, in the directory ccd made under `$HOME/projects`.
+  it('a cloned project ignores graphify-out as soon as the project step ends', async () => {
+    const home = box('ccrc-setup-excludes-clone-');
+    const r = await setupPty(home, ['--project'], [{ expect: ASK_URL, send: 'https://github.com/o/cloned' }]);
+    expect(r.unmatched, r.out).toEqual([]);
+    expect(r.out).not.toContain('exclude lines could not be set');
+    const project = join(home, 'projects', 'cloned');
+    const ignored = spawnSync('git', ['-C', project, 'check-ignore', '-q', 'graphify-out'], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+    expect(ignored.status, `git check-ignore -q graphify-out in ${project}: ${ignored.stderr}`).toBe(0);
   }, scaled(60_000));
 
   it('a repository named `.github` fails the name rule: it asks for a name (default github) instead of passing it to ccd', async () => {

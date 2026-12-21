@@ -5,15 +5,16 @@
    child breaks anywhere. Nothing is read out of colour: a line's kind is its first word. */
 
 .digest-screen {
-  display: grid; gap: var(--sp-2); padding: var(--sp-2); min-width: 0; max-width: 60rem;
+  display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--gutter); min-width: 0; max-width: 60rem;
   /* Self-grounded on the page's own ground (body's --bg-page, which .shell-detail does not repaint), so the audit
      measures every line below against it through the named-ancestor route instead of the uncovered census. */
   background: var(--bg-page); color: var(--ink-primary);
 }
-/* At a desk the digest starts at the skin's `--gutter`, the inset every detail screen shares, and its column centres or
-   stays at the gutter as the skin's `--page-margin-inline` says (desktop polish wave 182). The phone keeps its pad. */
+/* The digest's sides are the skin's `--gutter`, the inset every detail screen shares, at every width: the phone takes it
+   too (desktop polish wave 263; it was `--sp-2` below 900). At a desk its column centres or stays at the pane's edge as
+   the skin's `--page-margin-inline` says (desktop polish wave 182). */
 @media (min-width: 900px) {
-  .digest-screen { width: 100%; padding-inline: var(--gutter); margin-inline: var(--page-margin-inline); }
+  .digest-screen { width: 100%; margin-inline: var(--page-margin-inline); }
 }
 .digest-head { display: flex; align-items: center; gap: var(--sp-2); }
 .digest-screen .digest-title { font: var(--weight-medium) var(--fs-base) / var(--lh-tight) var(--family-mono); color: var(--ink-primary); }

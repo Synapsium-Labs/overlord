@@ -22,7 +22,7 @@ continued message's blocks run on (`continuation` starts the next response's num
 
 THE BUFFER. With `buffered=True` (a `stream:false` request) nothing is written by `commit`, `blocks`, `ping` or
 `finish`: the events are only kept (`events`), `fold` builds the one JSON message from them, and `http` writes it.
-Every event is kept in a streaming stream too, so a test can read what was sent.
+Streaming answers send frames immediately without retaining the events.
 """
 
 import http.client
@@ -56,6 +56,42 @@ def answer_bytes(status: int, headers: Dict[str, str], body: bytes) -> bytes:
     return head_bytes(status, pairs) + body
 
 
+class HandoffText:
+    """Detect empty handoffs across deltas without buffering the answer.
+
+    Claude Code strips the first analysis section before resuming. Recognize
+    a leading analysis section and optional empty summary wrapper. An unfinished
+    analysis section alone is also unusable. Plain summaries need no tags.
+    """
+
+    def __init__(self) -> None:
+        self.expected = ("<analysis>", "<summary>")  # type: Tuple[str, ...]
+        self.prefix = ""
+        self.usable = False
+
+    def feed(self, text: str) -> None:
+        if self.usable:
+            return
+        for char in text:
+            if self.expected == ("</analysis>",):
+                # No proper prefix of this closing tag contains a second '<'.
+                self.prefix = "<" if char == "<" else self.prefix + char
+                if not "</analysis>".startswith(self.prefix):
+                    self.prefix = ""
+            elif not self.prefix and char.isspace():
+                continue
+            else:
+                self.prefix += char
+                if not any(tag.startswith(self.prefix) for tag in self.expected):
+                    self.usable = True
+                    self.prefix = ""
+                    return
+            if self.prefix in self.expected:
+                self.expected = {"<analysis>": ("</analysis>",), "</analysis>": ("<summary>",),
+                                 "<summary>": ("</summary>",), "</summary>": ()}[self.prefix]
+                self.prefix = ""
+
+
 class AnthropicStream:
     """One client connection's answer. `write` takes raw bytes (the handler's socket writer)."""
 
@@ -71,6 +107,8 @@ class AnthropicStream:
         self.client_gone = False
         self.drain_cut = False  # the drain cut it (`cut`), which counts it `drain-cut` itself (D-6835)
         self.events = []  # type: List[Tuple[str, dict]]
+        self.text_chars = 0  # across all continuations, without retaining streamed text
+        self.handoff = None  # type: Optional[HandoffText]
         self.last_write_at = time.monotonic()
         self._lock = threading.Lock()
         self._base = 0  # this response's first message-level index
@@ -91,8 +129,9 @@ class AnthropicStream:
         self.last_write_at = time.monotonic()
 
     def _frame(self, name: str, data: dict) -> None:
-        self.events.append((name, data))
-        if not self.buffered:
+        if self.buffered:
+            self.events.append((name, data))
+        else:
             self._send(sse.frame(name, data))
 
     def left(self) -> None:
@@ -131,6 +170,11 @@ class AnthropicStream:
                 self._next = max(self._next, index + 1)
                 if name == "content_block_start":
                     self._open = index
+                elif name == "content_block_delta" and data["delta"]["type"] == "text_delta":
+                    text = data["delta"]["text"]
+                    self.text_chars += len(text)
+                    if self.handoff is not None:
+                        self.handoff.feed(text)
                 elif name == "content_block_stop" and self._open == index:
                     self._open = None
                 self._frame(name, data)
@@ -155,8 +199,9 @@ class AnthropicStream:
         if self._open is not None:
             self._frame("content_block_stop", {"type": "content_block_stop", "index": self._open})
             self._open = None
-        self.events.append(("error", {"type": "error", "error": {"type": e.etype, "message": e.message}}))
-        if not self.buffered:
+        if self.buffered:
+            self.events.append(("error", {"type": "error", "error": {"type": e.etype, "message": e.message}}))
+        else:
             self._send(errors.event(e))
         self.closed = True
 

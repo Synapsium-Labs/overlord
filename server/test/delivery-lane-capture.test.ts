@@ -449,7 +449,7 @@ describe('GET /api/testbox/builds carries the deliveries', () => {
     coord.recordDelivery(deliveryResultFor(RIG, 0), 7);
     const raw = (await app.inject({ method: 'GET', url: '/api/testbox/builds' })).json() as Record<string, unknown>;
     // `pwa/src/fleet/TestBoxBuilds.tsx`: `isRecord(raw) ? readClaudeBuildRecords(raw.claudeBuilds) : null`.
-    expect(Object.keys(raw).sort()).toEqual(['claudeBuilds', 'deliveries', 'ok']);
+    expect(Object.keys(raw).sort()).toEqual(['claudeBuilds', 'deliveries', 'ok', 'ownLists']);
     expect(readClaudeBuildRecords(raw['claudeBuilds'])?.map((b) => b.build)).toContain(RIG);
   });
 });

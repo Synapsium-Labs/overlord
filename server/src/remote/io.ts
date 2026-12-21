@@ -1,15 +1,16 @@
 import {
   BACKUP_OP, DISK_OP, MODELS_OP, MODELS_OP_REQUEST_TIMEOUT_MS, OVERLORD_HISTORY_OP, PRESSURE_OP, READDIR_MTIMES_OP, TESTBOX_ADMIN_OP, TESTBOX_CAPTURE_OP,
-  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
-  readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
+  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_KIT_OP, TESTBOX_KIT_REQUEST_MS, readTestboxKitReply, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
+  OWN_LISTS_UNREAD_DETAIL, ownListsReplyUnread, readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
   type TailReset,
 } from '../../../shared/agent-protocol.js';
 import { buildTestboxAdminArgv, testboxAdminIsLong } from '../../../shared/testbox-admin.js';
 import { readDiskMeasured } from '../../../shared/disk.js';
-import { readHeadroomBytes, readHostMachine, readHostPsi } from '../../../shared/pressure.js';
+import { readHeadroomBytes, readHostMachine, readHostPsi, readScopeStalls } from '../../../shared/pressure.js';
 import { readBackupRead } from '../../../shared/backup.js';
 import type { FleetIO, MeasuredDirectoryRead, ReadFailure } from '../io.js';
 import type { ModelClass } from '../../../shared/models.js';
+import type { FleetRole } from '../../../shared/fleetRoles.js';
 import { readOverlordHistoryAnswer } from '../../../shared/overlordHistory.js';
 import type { FleetClient } from './client.js';
 import { AgentOpError, LinkNotSentError } from './errors.js';
@@ -64,6 +65,9 @@ export const DELIVERY_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request
 
 /** The frames twin of {@link DELIVERY_BAD_REQUEST_DETAIL}: the detail of the `not-taken` a frames job's `bad-request` answers. */
 export const FRAMES_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request to a frames job (likely an agent older than the recipe\'s fields)';
+
+/** The own-lists twin of {@link FRAMES_BAD_REQUEST_DETAIL}: the detail of the `not-taken` an own-lists job's `bad-request` answers. */
+export const OWN_LISTS_BAD_REQUEST_DETAIL = 'the fleet agent answered bad-request to an own-lists job (likely an agent older than the recipe\'s fields)';
 
 /** The `readdir` answer's names, exactly as `readdirMeasured` has always read them (one reader; the times arm reuses it). */
 function readdirAnswer(res: unknown): { read: MeasuredDirectoryRead } {
@@ -145,8 +149,12 @@ export function createIo(client: FleetClient): FleetIO {
 
     /** The `readFrom` op's BYTE reader — the sibling of `readFileFromMeasured`
      *  above, and the only one that wants bytes. It asks with `maxBytes` and
-     *  trusts `dataB64` ALONE: an agent that predates the field ignores
-     *  `maxBytes` and answers decoded `data`, and text is not bytes — a split
+     *  `bytesOnly: true`, so an agent that knows the flag answers `dataB64`
+     *  with no decoded `data` and the bytes cross the link once. This reader
+     *  trusts `dataB64` ALONE, so an agent that knows `maxBytes` but predates
+     *  the flag ignores the flag, answers both fields, and is read the same.
+     *  An agent that predates `maxBytes` itself ignores both and answers decoded
+     *  `data` only, and text is not bytes — a split
      *  multibyte character has already been replaced by U+FFFD in it — so that
      *  answer is `unreadable`, never re-encoded. `dataB64` must be canonical
      *  base64, `size` a non-negative safe integer, and the decoded length
@@ -161,7 +169,7 @@ export function createIo(client: FleetClient): FleetIO {
     async readFileFromBytesMeasured(path, offset, maxBytes, timeoutMs, signal) {
       if (!isReadFromRange(offset, maxBytes)) return { ok: false, reason: 'unreadable' };
       try {
-        const res = await client.request({ t: 'req', op: 'readFrom', path, offset, maxBytes }, timeoutMs, signal);
+        const res = await client.request({ t: 'req', op: 'readFrom', path, offset, maxBytes, bytesOnly: true }, timeoutMs, signal);
         const r = res as { data?: unknown; dataB64?: unknown; size?: unknown; absent?: unknown; ident?: unknown } | null;
         if (r === null || typeof r !== 'object') return { ok: false, reason: 'unreadable' };
         if (typeof r.dataB64 === 'string') {
@@ -324,7 +332,7 @@ export function createIo(client: FleetClient): FleetIO {
         // `pressure.ts#testQueueAfter` (through `readTestQueue`), which reads a missing key as an older agent.
         const q = typeof reply === 'object' && reply !== null && 'testQueue' in reply
           ? { testQueue: (reply as { testQueue?: unknown }).testQueue } : {};
-        return psi === null ? { ok: false, reason: 'unanswered', machine, ...q } : { ok: true, psi, headroomBytes: readHeadroomBytes(reply), machine, ...q };
+        return psi === null ? { ok: false, reason: 'unanswered', machine, ...q } : { ok: true, psi, headroomBytes: readHeadroomBytes(reply), machine, ...q, scopes: readScopeStalls(reply) };
       } catch {
         return { ok: false, reason: 'unanswered', machine: { kind: 'unmeasured', why: 'no-reading' } };
       }
@@ -371,21 +379,36 @@ export function createIo(client: FleetClient): FleetIO {
      *  and models ops keep them: no job went out (fix round 1, F3). Any other fault after the send, the deadline or a reply
      *  `readTestboxCaptureReply` refuses for this build is `unanswered`: a job may have gone out. The one exception is a
      *  DELIVERY job the agent answers `bad-request` (most likely an agent older than the recipe fields): `not-taken`, with one
-     *  log line saying what was measured. */
-    async testboxCapture(build: string, recipe?: 'delivery' | 'frames', part?: number) {
+     *  log line saying what was measured. A frames job's and an own-lists job's `bad-request` answer the same, each with its
+     *  own detail; an own-lists job sends its `role` and no `part`, and its reply is read for that role. */
+    async testboxCapture(build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) {
       if (!(client.state.agentOps ?? []).includes(TESTBOX_CAPTURE_OP)) return { ok: false, reason: 'no-op' };
-      // `recipe` and `part` travel only for a delivery job, and together (Desktop polish wave 178); a delivery ask with no
-      // part, which the member's arguments leave only an untyped caller, is never sent: `not-started`, no job went out.
-      if (recipe !== undefined && part === undefined) return { ok: false, reason: 'not-started' };
+      // `recipe` and its third argument travel together: the part for a delivery or frames job (Desktop polish wave 178), the
+      // role for an own-lists job (Overlord own lists W2). An ask with none, which the member's arguments leave only an
+      // untyped caller, is never sent: `not-started`, no job went out.
+      if (recipe !== undefined && third === undefined) return { ok: false, reason: 'not-started' };
+      const part = typeof third === 'number' ? third : undefined;
+      const role = typeof third === 'string' ? third : undefined;
       try {
         const req = recipe === undefined
           ? { t: 'req', op: TESTBOX_CAPTURE_OP, build } as const
-          : { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, part } as const;
+          : recipe === 'own-lists'
+            ? { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, role } as const
+            : { t: 'req', op: TESTBOX_CAPTURE_OP, build, recipe, part } as const;
+        const raw: unknown = await client.request(req, TESTBOX_CAPTURE_REQUEST_MS);
         const reply = recipe === undefined
-          ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build)
+          ? readTestboxCaptureReply(raw, build)
           : recipe === 'delivery'
-            ? readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'delivery', part)
-            : readTestboxCaptureReply(await client.request(req, TESTBOX_CAPTURE_REQUEST_MS), build, 'frames', part);
+            ? readTestboxCaptureReply(raw, build, 'delivery', part)
+            : recipe === 'frames'
+              ? readTestboxCaptureReply(raw, build, 'frames', part)
+              : readTestboxCaptureReply(raw, build, 'own-lists', undefined, role);
+        // An own-lists reply the reader refuses because its result is in a shape it refuses (most likely another release's) is a box that ANSWERED: told
+        // from no answer (`unanswered`, a fault), so the lane counts no fault for it. An agent of this release sends the
+        // `unread` outcome itself, which the reader admits above; an older agent sends the result as it read it, which lands here.
+        if (reply === null && recipe === 'own-lists' && role !== undefined && ownListsReplyUnread(raw, build, role)) {
+          return { ok: true, reply: { outcome: 'unread', refusal: null, result: null, detail: OWN_LISTS_UNREAD_DETAIL, ownLists: null } };
+        }
         return reply === null ? { ok: false, reason: 'unanswered' } : { ok: true, reply };
       } catch (e) {
         if (e instanceof LinkNotSentError) return { ok: false, reason: 'not-started' };
@@ -394,6 +417,9 @@ export function createIo(client: FleetClient): FleetIO {
         // and part fields (review 3882 A1): that is the word an older test box's closed connection already gets,
         // `not-taken`, which the lane counts as no attempt, never an `unanswered` one every hour with no cause logged.
         // A frames job's `bad-request` answers the same, with its own detail. A build-trust job never carries the fields, so its `bad-request` stays `unanswered`.
+        if (recipe === 'own-lists' && e instanceof AgentOpError && e.code === 'bad-request') {
+          return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: OWN_LISTS_BAD_REQUEST_DETAIL, ownLists: null } };
+        }
         if (recipe === 'frames' && e instanceof AgentOpError && e.code === 'bad-request') {
           return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: FRAMES_BAD_REQUEST_DETAIL, frames: null } };
         }
@@ -404,6 +430,21 @@ export function createIo(client: FleetClient): FleetIO {
           return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: DELIVERY_BAD_REQUEST_DETAIL, delivery: null } };
         }
         return { ok: false, reason: 'unanswered' };
+      }
+    },
+
+    /** The agent's `testbox-kit` op (Kit W25, D-9954): an agent whose `ready.ops` does not name it is never sent it: `no-op`.
+     *  The answer is `readTestboxKitReply`'s, read for THIS request: a reply it refuses is no answer to trust, `transport`. A
+     *  frame that never left (`LinkNotSentError`) is `transport`, the request's own deadline `timeout` (the link keeps no
+     *  other word for it), and every other fault `transport`; `box-unsupported` is the agent's own word, passed on. */
+    async testboxKit(req) {
+      if (!(client.state.agentOps ?? []).includes(TESTBOX_KIT_OP)) return { ok: false, reason: 'no-op' };
+      try {
+        const raw: unknown = await client.request({ t: 'req', op: TESTBOX_KIT_OP, ...req }, TESTBOX_KIT_REQUEST_MS);
+        return readTestboxKitReply(raw, req) ?? { ok: false, reason: 'transport' };
+      } catch (e) {
+        if (e instanceof LinkNotSentError) return { ok: false, reason: 'transport' };
+        return { ok: false, reason: e instanceof Error && !(e instanceof AgentOpError) && e.message === 'timeout' ? 'timeout' : 'transport' };
       }
     },
 

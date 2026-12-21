@@ -16,6 +16,7 @@
 // screens and the toasts — is the same element in both skins, so a switch
 // remounts none of it (`skin-switch.test.tsx`).
 // ToastHost mounts here so stores/screens can fire toasts from anywhere.
+import { getSessionStore } from './stores/session';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BlockScreen } from './components/BlockScreen';
@@ -25,6 +26,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { RenderBoundary, ScreenFallback } from './components/RenderBoundary';
 import { ToastHost } from '@ccrc/ui';
 import { CommandLayer } from './command/CommandLayer';
+import { FleetLanding } from './fleet/FleetLanding';
 import { FleetChromeProvider } from './fleet/FleetChrome';
 import { SetupRoute } from './fleet/FirstRunPanel';
 import { FleetFlows, useFleetFlows } from './fleet/FleetFlows';
@@ -37,7 +39,7 @@ import { DocsTabContext } from './lib/useTabLink';
 import { startWitnessExchange } from './lib/witness';
 import { lazyScreen, preloadWhenIdle } from './lib/lazyScreen';
 import { navigate, useLocation } from './lib/router';
-import { matchRoute, sessionPath, shellViewOf } from './lib/routes';
+import { callParamOf, matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf } from './lib/routes';
 import { useSkin } from './lib/skin';
 import { AuthResumeInDetail } from './accounts/AuthResumeBanner';
 import { ArchiveScreen } from './screens/ArchiveScreen';
@@ -62,9 +64,11 @@ const RunsAdvancedScreen = lazyScreen(() => import('./screens/RunsAdvancedScreen
 const SessionScreen = lazyScreen(() => import('./screens/SessionScreen').then((m) => m.SessionScreen));
 const SettingsScreen = lazyScreen(() => import('./screens/settings/SettingsFrame').then((m) => m.SettingsScreen));
 import { ProgrammeScreen } from './ledgers/ProgrammeScreen';
+import { ProjectScreen } from './ledgers/ProjectScreen';
+import { ProjectsLanding, ReplaceRoute } from './ledgers/ProjectsLandingRoute';
 import { EpicScreen } from './ledgers/EpicScreen';
 import { UpkeepScreen } from './ledgers/UpkeepScreen';
-import { ItemListColumn, ItemRouteAt, WaitingRoute } from './ledgers/WaitingRoutes';
+import { ItemListColumn, ItemRouteAt, WaitingRedirect, WaitingRoute } from './ledgers/WaitingRoutes';
 import { ShellFrame } from './skins/frame';
 import { SKIN_SETS } from './skins';
 import { useFleetStore } from './stores/fleet';
@@ -74,6 +78,21 @@ import { OverlordRoute } from './overlord/OverlordRoute';
 import './styles/shell.css';
 
 export { navigate } from './lib/router';
+
+/** Open the selected socket while the lazy screen loads. The route owns cleanup
+ * even if the operator switches again before the chunk arrives. */
+function SessionRoute({ id }: { id: string }): ReactNode {
+  useEffect(() => {
+    const store = getSessionStore(id);
+    store.getState().connect();
+    return () => store.getState().disconnect();
+  }, [id]);
+  return (
+    <Suspense fallback={<p className="shell-placeholder-copy" role="status">Opening conversation…</p>}>
+      <SessionScreen id={id} routeConnected />
+    </Suspense>
+  );
+}
 
 /** The command layer under the fleet chrome, so "New session" runs the fleet
  *  flows' own door (D-5468). */
@@ -226,15 +245,21 @@ export function App(): ReactNode {
   const loading = (screen: ReactNode): ReactNode => (
     <Suspense fallback={<p className="shell-placeholder-copy" role="status">Loading…</p>}>{screen}</Suspense>
   );
+  const placeholder = (
+    <div className="shell-placeholder">
+      <p className="shell-placeholder-mark" aria-hidden="true">❯</p>
+      <p className="shell-placeholder-copy">Select a session</p>
+    </div>
+  );
   const ladder = route === 'home' ? (
     // `/` decides the home and replaces itself with the place it answers (Overlord W1 home, plan question 1).
     <HomeRoute />
   ) : route === 'overlord' ? (
     <OverlordRoute />
-  ) : sessionId !== null ? loading(
+  ) : sessionId !== null ? (
     // key remounts per session so per-session UI state (terminal drawer,
     // pickers) never leaks across a sidebar switch.
-    <SessionScreen key={sessionId} id={sessionId} />
+    <SessionRoute key={sessionId} id={sessionId} />
   ) : route === 'setup' ? (
     <SetupRoute />
   ) : route === 'archive' ? (
@@ -273,26 +298,34 @@ export function App(): ReactNode {
     <DocsScreen path={path} search={search} />
   ) : route === 'waiting' ? (
     <WaitingRoute />
+  ) : route === 'waiting-legacy' ? (
+    // `/waiting` replaces itself with the All programmes scope, its query kept (programme console C2, spec §5.6).
+    <WaitingRedirect />
   ) : route === 'item' ? (
     <ItemRouteAt param={at!.param} />
-  ) : route === 'programme' ? (
+  ) : route === 'projects' || route === 'programmes' ? (
+    // Programme console C1 (design 2026-12-15 §5.6): the landing choice, which replaces itself with the place it answers.
+    <ProjectsLanding />
+  ) : route === 'project' ? (
+    // Keyed by the id: one project's page never shows under another's. `accepts` kept the id canonical, so `Number` is exact.
+    <ProjectScreen key={at!.param} id={Number(at!.param)} />
+  ) : route === 'programmes-all-runs' ? (
+    <ReplaceRoute to={placePath('runs')} />
+  ) : route === 'programme' || route === 'programme-tab' ? (
     // Keyed by the slug: one programme's Goals read never shows under another's name. A slug the server would refuse
     // (`shapeProgramSlug`) matches no route (the row's `accepts`), so it is an unknown path: the placeholder below on a
-    // desk, and the fleet on a phone, where `shellViewOf` answers `fleet` for it (carry C, D-7951; review 1388 F1).
-    <ProgrammeScreen key={at!.param} slug={at!.param!} />
+    // desk, and the fleet on a phone, where `shellViewOf` answers `fleet` for it (carry C, D-7951; review 1388 F1). The tab
+    // is the URL's (`programmeTabOf`), so the screen stays mounted across a tab change.
+    <ProgrammeScreen key={at!.param} slug={at!.param!} tab={programmeTabOf(at)}
+      call={programmeTabOf(at) === 'decisions' ? callParamOf(search) : null} />
   ) : route === 'epic' && epicKey !== undefined ? (
     // Keyed by slug and epic key: one epic's read never shows under another's name (Linear hierarchy §11.2, D-8184).
     <EpicScreen key={`${at!.param}/${epicKey}`} slug={at!.param!} epicKey={epicKey} />
   ) : route === 'upkeep' ? (
     <UpkeepScreen key={at!.param} project={at!.param!} />
-  ) : (
-    <div className="shell-placeholder">
-      <p className="shell-placeholder-mark" aria-hidden="true">
-        ❯
-      </p>
-      <p className="shell-placeholder-copy">Select a session</p>
-    </div>
-  );
+  ) : route === 'fleet' ? (
+    <FleetLanding fallback={placeholder} />
+  ) : placeholder;
   // A Docs tab: the reader alone, at a desk the frame's tab bar holding the link back (none below it, `ShellFrame`), and the
   // two covers that must still show.
   if (docsTab) {

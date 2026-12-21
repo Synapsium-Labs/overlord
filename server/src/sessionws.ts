@@ -10,12 +10,16 @@ import { measuredIdentity, readSessionRecord } from './registry.js';
 import { liveSessionStatus, readLiveStateMeasured } from './livestate.js';
 import { readSession } from './sessionReading.js';
 import {
-  continuesInto, resumedPastMarker, rungRank, TranscriptResolver, type TranscriptResolution,
+  continuesInto, resumedPastMarker, rungRank, TranscriptResolver, type ResolveOpts, type TranscriptResolution,
 } from './transcript/resolve.js';
 import { readBacklog, TranscriptTailer } from './transcript/tail.js';
-import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey } from './transcript/continuation.js';
+import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey, type OpenedPage } from './transcript/continuation.js';
 import { readOlderPage } from './transcript/olderPage.js';
-import { gateOlderPage, olderOf, pageAnswer, pageBinding, servingOf, type Serving } from './transcript/olderPageGate.js';
+import {
+  currentConversationOf, entryBeforeOf, gateOlderPage, olderOf, pageAnswer, pageBinding, servingOf, type Serving,
+} from './transcript/olderPageGate.js';
+import { earlierPage, entryPage, type EarlierDeps } from './transcript/earlierConversation.js';
+import type { OlderPageAnswer } from '../../shared/olderPage.js';
 import { feedFor, type FeedFacts, type FeedMail, type FeedReading, type FeedSubscriber, type FeedTasks, type SessionFeed } from './sessionFeed.js';
 import { HELPER_FACTS_PENDING_MAX, SessionWorkflows, sessionDirOf } from './workflows/read.js';
 import { helpersFrame, rosterInputOf, type Proc } from './workflows/model.js';
@@ -154,6 +158,10 @@ export class SessionStream implements FeedSubscriber {
   private servingGen = 0;
   /** One older page in flight per stream; another request while it runs is answered `busy` and does no I/O. */
   private pageInFlight = false;
+  /** Overlord wave 375: what `resolve()` last gave the ladder besides the uuid (account config dir, working directory,
+   *  registry workdir, the other accounts), so an older page resolves an EARLIER conversation's file the way this stream
+   *  resolves its own. `null` before the first measured resolve. */
+  private resolveBase: Omit<ResolveOpts, 'uuid'> | null = null;
   /** The hook's last fresh Stop listed a `workflow` among its background kinds
    *  (D-5231's pair, read by `applyHook`). The one witness that a workflow
    *  exists when its directory does not — see `checkWorkflows`. */
@@ -631,7 +639,7 @@ export class SessionStream implements FeedSubscriber {
    * caller filtering `mailForRecipient`'s general-purpose, history-bounded
    * read AFTER its `LIMIT` — the earlier shape let an old unacked delivery
    * fall outside the newest-100-deliveries window and read as gone here
-   * while `GET /api/runs`' `unreadMail` (store.ts's own `unreadMailCount`,
+   * while `GET /api/runs`' `unreadMail` (`runBatchStore.ts`'s `unreadMailCountsOf`,
    * no `LIMIT` at all) still counted it. "Outstanding = queued|delivered, or
    * a replay-ceiling park nobody ever acked" (fix, review finding 2 —
    * `OUTSTANDING_OR_ABANDONED_SQL`) is the store's rule now, in one place,
@@ -823,15 +831,20 @@ export class SessionStream implements FeedSubscriber {
     const reading = readSession({ row: 'present', pane: verdict, lifecycle: null, hibernatedAt: null, turn });
     const word = reading.turn.word;
     const status: SessionStatus = word === 'busy' || word === 'idle' ? word : 'dead';
-    const resolution = await this.transcripts.resolve({
+    const base: Omit<ResolveOpts, 'uuid'> = {
       configDir: cfgDir,
       dir: cwd,
       registryWorkdir: identity.workdir,
-      uuid: identity.uuid,
-      // Only this caller asks for rung 6: it is the one surface that can show
-      // the operator a banner naming whose history it is rendering (§5.2).
+      // Only this stream asks for rung 6: its backlog is the one surface that
+      // can show the operator a banner naming whose history it is rendering
+      // (§5.2). Its earlier pages (wave 375) resolve with the same base, so they
+      // reach rung 6 too: the same session's own earlier conversation, by its
+      // uuid from the chain alone, left in another account's dir by a swap. An
+      // earlier page carries no account mark (a known limit; review F8).
       foreign: foreignConfigDirs(this.deps.cfg, identity.wrapper),
-    });
+    };
+    this.resolveBase = base;
+    const resolution = await this.transcripts.resolve({ ...base, uuid: identity.uuid });
     return {
       ok: true,
       data: { uuid: identity.uuid, file: resolution.path, resolution, cfgDir, status, statusUpdatedAt, proc },
@@ -879,8 +892,8 @@ export class SessionStream implements FeedSubscriber {
     this.tailer?.stop();
     const t = new TranscriptTailer(this.deps.io, file, fromOffset);
     this.tailer = t;
-    t.on('events', (events, newOffset) => {
-      this.send({ type: 'events', uuid, events, offset: newOffset });
+    t.on('events', (events, wholeLinesEnd) => {
+      this.send({ type: 'events', uuid, events, offset: wholeLinesEnd });
     });
     t.on('helpers', (facts) => { this.helperFacts = [...this.helperFacts, ...facts].slice(-HELPER_FACTS_PENDING_MAX); });
     t.on('rotated', () => { void this.onFileShrunk(); }); // truncation/rewrite — refetch
@@ -901,26 +914,47 @@ export class SessionStream implements FeedSubscriber {
     if (!gate.go) { this.send({ ...gate.answer, ...echo }); return; }
     this.pageInFlight = true;
     const gen = this.servingGen;
-    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
-    const bind = pageBinding(this.continuations, gate.c, (v) => masker.maskDeep(v));
-    void readOlderPage(this.deps.io, gate.file, gate.c.cursor, bind).then((page) => {
+    const serve = gate.go === true ? this.currentPage(gate.file, gate.c)
+      : gate.go === 'earlier' ? earlierPage(this.earlierDeps(), gate.c) : entryPage(this.earlierDeps(), gate.c);
+    void serve.then((answer) => {
       this.pageInFlight = false;
       // A late page, after the stream moved on, is dropped.
-      if (!this.stopped && gen === this.servingGen) this.send({ ...pageAnswer(this.continuations, gate.c, page), ...echo });
+      if (!this.stopped && gen === this.servingGen) this.send({ ...answer, ...echo });
     }, () => { this.pageInFlight = false; });
   }
 
-  /** The tailed file shrank under us: treat as rotation — re-resolve, resend backlog.
+  /** Overlord wave 375: what an earlier conversation's page borrows from this stream (`earlierConversation.ts`). */
+  private earlierDeps(): EarlierDeps {
+    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
+    return { io: this.deps.io, cfg: this.deps.cfg, coord: this.deps.coord, key: this.continuations, mask: (v) => masker.maskDeep(v),
+      session: this.id, current: currentConversationOf(this.tailed, this.uuid), resolveBase: this.resolveBase, backlogN: BACKLOG_N };
+  }
+
+  /** One page of the file this stream serves; the page that reaches its start answers an entry, when chains can be read. */
+  private async currentPage(file: string, c: OpenedPage): Promise<OlderPageAnswer> {
+    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
+    const page = await readOlderPage(this.deps.io, file, c.cursor, pageBinding(this.continuations, c, (v) => masker.maskDeep(v)));
+    const before = entryBeforeOf(this.deps.coord !== undefined, currentConversationOf(this.tailed, this.uuid));
+    return pageAnswer(this.continuations, c, page, before);
+  }
+
+  /** The tailed file shrank under us: re-resolve, resend backlog.
    *  An unmeasurable or absent re-resolve here (rare — the file just rotated,
    *  so the registry read a moment ago plainly succeeded) leaves the OLD
    *  tailer alone rather than tearing it down on a guess; the next row event, fleet frame or backstop
-   *  retries. */
+   *  retries. Only a shrink that finds a new conversation is a `rotated` frame (a renewal: the client keeps the rows drawn
+   *  and marks where the new one begins). The same conversation's file shrinking in place (a truncation or a rewrite of the
+   *  same path) is not a renewal, so it sends the backlog alone, as the re-point does, and the client redraws that
+   *  conversation from it (D-9663). What D-9663 measured: the only trigger is the tailer finding the file shorter than the
+   *  offset it read to; nothing in `ccd`, this server or the agent writes a transcript path; a renewal, a clear and a fork
+   *  each start a new file. Not measured: whether any Claude Code version rewrites its own transcript in place. */
   private async onFileShrunk(): Promise<void> {
     if (this.stopped) return;
     const r = await this.resolve();
     if (this.stopped || !r.ok) return;
+    const renewed = r.data.uuid !== this.uuid;
     this.uuid = r.data.uuid;
-    this.send({ type: 'rotated', uuid: r.data.uuid });
+    if (renewed) this.send({ type: 'rotated', uuid: r.data.uuid });
     await this.sendBacklogAndTail(r.data);
   }
 
@@ -1021,10 +1055,11 @@ export class SessionStream implements FeedSubscriber {
         //
         // Without this test each of those moves sends `rotated`, and
         // `rotated`'s only PWA-side effect beyond uuid/offset bookkeeping is
-        // minting a "Session context reset" divider that the following
-        // backlog deliberately keeps on top (pwa/src/stores/session.ts) — so
-        // the operator's just-recovered conversation collects one to three
-        // false reset dividers, seconds after the follow correctly healed it.
+        // drawing a rotation row, "a fresh conversation continues here"
+        // (pwa/src/stores/session.ts; before wave 375 it was a "Session
+        // context reset" divider that replaced the list) — so the operator's
+        // just-recovered conversation collects one to three false rows saying
+        // so, seconds after the follow correctly healed it.
         // The spec calls that the most alarming false sentence this build
         // could print, and the re-point branch below already refuses it for
         // the same reason.
@@ -1078,8 +1113,10 @@ export class SessionStream implements FeedSubscriber {
         // §5.3: the uuid did not move but the ANSWER did — a swap landed, or
         // the file this stream was tailing is gone. Fix round 1, MY RULING
         // (Important #3): this is deliberately NOT `rotated`. That frame's
-        // only PWA-side effect beyond `uuid`/`offset` bookkeeping is minting a
-        // "Session context reset" divider (pwa/src/stores/session.ts) — true
+        // only PWA-side effect beyond `uuid`/`offset` bookkeeping is drawing a
+        // rotation row, "a fresh conversation continues here" (since wave 375;
+        // before it, a "Session context reset" divider;
+        // pwa/src/stores/session.ts) — true
         // for a real clear/compact/swap-onto-a-fresh-uuid, but false here: the
         // uuid did not change, nothing was reset, the stream simply followed
         // the SAME session's history to its new address. On the branch this

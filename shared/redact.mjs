@@ -9,7 +9,9 @@
 // A RULE is an id and a step: `make(shapes)` returns `(text, tally) => text`, and the step adds to `tally.masked` one
 // for each span it replaced with a different text (`redactCount`; a span a pattern matches and gives back unchanged,
 // such as an already masked value, is not counted). A rule that is one pattern and one replacement is built by `sub`;
-// the three that need a loop (`secret-assigns`, `program-flags`, `token-segments`) are written as steps of their own.
+// a rule whose match runs on through a span a scan reads (`json-pair`, the flag rules) is built by `subRunOn`; the rest
+// (`pem-block`, `secret-assigns`, `program-flags`, `token-segments`, `known-token`, and the shape-built rules) are steps
+// of their own.
 // Rule ids are unique. A PROFILE is a plain frozen list of rule ids, in the order they run, and it lists every id it
 // runs: no profile inherits another's rules, so reading one list tells what that profile does. `linear-egress` lists
 // rules `egress` also lists; that is two lists naming one rule, not one profile inheriting another.
@@ -18,7 +20,8 @@
 //     2026-10-17 section 6.7). Every mask is `[REDACTED]`. It is a security boundary: its output over the 196-row
 //     corpus (`server/test/fixtures/approvals/redact-corpus.json`) is byte for byte what it was before this table.
 //   - `docs`: the native Docs reader's redactor (docs W1, design 2026-10-01 section 2 (b)). Every mask is `***`. ccd's
-//     python `REDACT_RULES` is a parity copy of its rows (`docs-parity.test.ts`).
+//     docs helper runs this profile through `shared/redact-cli.mjs` and holds no copy of its rows (`docs-parity.test.ts`;
+//     `single-definition/docs-l0.test.ts` keeps ccd's python rule tables at zero).
 //   - `linear-egress`: the redactor for prose a session sends to Linear (#1444): a title, a description, a comment body,
 //     a search term. It lists only the credential-shape rules of `egress` (`pem-block`, `jwt`, `header`, `bearer`, the
 //     two URL-userinfo rules, `secret-assigns`, `known-token`), and leaves out `token-segments`, the flag rules,
@@ -124,12 +127,13 @@
 //     `-...pass` word read as a secret flag (`-bypass X` is masked: an over-mask);
 //   - input the command does not hold: a here-string or piped secret (`<<< X`, `echo X | sudo -S`, `--password-stdin`).
 //
-// THE DOCS SHAPES. `_docs_py` runs the docs profile over every string derived from stderr or a traceback; the L3
-// adapter runs it again over every such string field of a failure body. Each docs row is `[pattern, suffix]`, applied
-// in order, globally; a match becomes group 1 (when the pattern has one) followed by `suffix`. That form needs no
-// replacement-template syntax, which differs between python (`\1`) and JS (`$1`). Whitespace is the explicit ASCII
-// class `[\t\n\v\f\r ]`, never `\s`: python's str `\s` also matches U+001C..U+001F and JS's matches U+FEFF, so one `\s`
-// literal would redact differently on the two sides. The docs rows are pure ASCII.
+// THE DOCS SHAPES. `_docs_py` runs the docs profile, through `shared/redact-cli.mjs`, over every string derived from
+// stderr or a traceback; the L3 adapter runs it again over every such string field of a failure body. Each docs row is
+// `[pattern, suffix]`, applied in order, globally; a match becomes group 1 (when the pattern has one) followed by
+// `suffix`. The rows keep the form a python copy of them once needed, while ccd held one: no replacement-template
+// syntax, which differs between python (`\1`) and JS (`$1`), and whitespace as the explicit ASCII class
+// `[\t\n\v\f\r ]`, never `\s` (python's str `\s` also matches U+001C..U+001F and JS's matches U+FEFF). The docs rows are
+// pure ASCII.
 
 /** The egress mask. */
 export const EGRESS_MASK = '[REDACTED]';
@@ -137,8 +141,13 @@ const R = EGRESS_MASK;
 
 // ---- the egress patterns ----------------------------------------------------------------------------------------
 
-/** Round 9: the name starts at a word's left edge (`\b` restarted the scan at every inner `-`, quadratic). */
-const HEADER = /(?<![A-Za-z0-9-])((?:Proxy-)?Authorization|(?:Set-)?Cookie|[A-Za-z][A-Za-z0-9-]*-(?:Key|Token|Secret|Signature))(\s*:\s*)([^\r\n'"]*[^\s'"])/gi;
+/** Round 9: the name starts at a word's left edge (`\b` restarted the scan at every inner `-`, quadratic).
+ *  masker-header-1: the value starts on its first character that is not whitespace or a quote, then runs to the last
+ *  such character before a line break or a quote. Its first character is disjoint from the separator's `\s*`, so the
+ *  value never starts inside the whitespace after the colon: a long whitespace run with no value after it is read once,
+ *  not once per split between the separator and the value. Linear, and the same matches as the earlier
+ *  `[^\r\n'"]*[^\s'"]`, which ran quadratic over that run. */
+const HEADER = /(?<![A-Za-z0-9-])((?:Proxy-)?Authorization|(?:Set-)?Cookie|[A-Za-z][A-Za-z0-9-]*-(?:Key|Token|Secret|Signature))(\s*:\s*)([^\s'"](?:[^\r\n'"]*[^\s'"])?)/gi;
 const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi;
 /** A secret name (D-5360, review rounds 3 to 5): one that holds `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`,
  *  `PASSPHRASE`, `CREDENTIAL`, `AUTH` (not `AUTHOR`, so `GIT_AUTHOR_NAME=` is kept), `PWD` or `KEY` ANYWHERE
@@ -147,14 +156,38 @@ const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi;
 const SECRET_NAME_TEST = /SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|AUTH(?!OR)|PWD|KEY|PASS$|PAT$/i;
 /** `NAME=` at a name's left edge; the name is judged by `SECRET_NAME_TEST`, its value is `ASSIGN_VALUE`. */
 const ASSIGN_HEAD = /(?<![A-Za-z0-9_])[A-Za-z0-9_]+=/g;
-/** An assignment's value: a run of pieces, as bash joins them into one word (D-5360, review round 5): double-quoted
+/** An assignment's value is a run of pieces, as bash joins them into one word (D-5360, review round 5): double-quoted
  *  text, single-quoted or `$'...'` text, a backslash escape (`a\ b`), unquoted characters (`pre"fix"`, `"hun"ter2`).
- *  Linear: each branch starts with a different character. */
-const VALUE = String.raw`(?:"[^"]*"|\$?'[^']*'|\\.|[^\s;&|'"\\])+`;
-const ASSIGN_VALUE = new RegExp(VALUE, 'y');
+ *  This is one piece; each branch starts with a different character (a `$` with no `'` after it is an unquoted one).
+ *  masker-length-1: no pattern repeats it. A pattern whose match runs on through a value ends in `VALUE_STARTS`, a
+ *  lookahead for its first piece, so it matches where `(?:piece)+` there did, and `valueEnd` reads the value from that
+ *  point (`replaceRunOn`). */
+const VALUE_PIECE = String.raw`"[^"]*"|\$?'[^']*'|\\.|[^\s;&|'"\\]`;
+const VALUE_STARTS = `(?=${VALUE_PIECE})`;
+/** `valueEnd`'s reader: one piece, or a run of unquoted characters, which ends where a run of one-character pieces
+ *  does. Sticky, and each branch is one class run or a fixed piece. */
+const VALUE_READ = new RegExp(String.raw`"[^"]*"|\$?'[^']*'|\\.|[^\s;&|'"\\]+`, 'y');
+/** Where the value that starts at `at` ends (`at`: no piece starts there). The pieces are read one at a time; each is
+ *  the only piece that can start on its first character, so the scan takes the pieces the greedy `(?:piece)+` takes
+ *  and ends where it ended. The space a read takes does not grow with the value (masker-length-1). */
+function valueEnd(text, at) {
+  let end = at;
+  for (;;) {
+    VALUE_READ.lastIndex = end;
+    if (!VALUE_READ.test(text)) return end;
+    end = VALUE_READ.lastIndex;
+  }
+}
+/** `replaceRunOn`'s reach for a pattern that ends in `VALUE_STARTS`: through the value it found. */
+const throughValue = (text, m) => valueEnd(text, m.index + m[0].length);
+/** A name of parts: letters and digits joined by single underscores, starting on a letter or digit and ending on an
+ *  underscore, the parts `(?:[A-Za-z0-9]+_)+` reads (masker-length-1: one class run that refuses `__`, so no part is
+ *  read as a repetition of its own). The name it starts is followed by a character outside the class, so the
+ *  lookahead reads that name and no further. */
+const NAME_PARTS = String.raw`(?![A-Za-z0-9_]*__)[A-Za-z0-9][A-Za-z0-9_]*_`;
 /** A secret-named word with an underscore, then its value as the next word (`aws_secret_access_key VALUE`). The
  *  next word never starts with `-` (D-5360, review round 5: in `gh secret set DEPLOY_KEY --body x` it is a flag). */
-const SECRET_WORD = new RegExp(String.raw`(?<![A-Za-z0-9_])((?:[A-Za-z0-9]+_)+(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS|PAT|PWD))([ \t]+)(?:"[^"]*"|'[^']*'|[^\s;&|'"=\[-][^\s;&|'"=\[]*)`, 'gi');
+const SECRET_WORD = new RegExp(String.raw`(?<![A-Za-z0-9_])(${NAME_PARTS}(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS|PAT|PWD))([ \t]+)(?:"[^"]*"|'[^']*'|[^\s;&|'"=\[-][^\s;&|'"=\[]*)`, 'gi');
 /** A URL's userinfo, to the LAST `@` before the host (spec section 6.7: a password may hold an `@`). */
 const URL_USERINFO = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^/?#\s'"]*@/gi;
 /** `-u user:pass`, the user side possibly empty (`-u :token`, D-5360 review round 5). */
@@ -171,7 +204,7 @@ const USER_EMPTY_PASS = /(^|[\s'"])(-u|--user|-U|--proxy-user)(\s*|=)(['"]?)[^\s
 /** An attached `-p<password>`. D-5360 round 8: never a secret word itself, so `-pass`, `-password`, `-passwd`,
  *  `-passphrase` and any other all-letter `-pass...` flag (`-passin`, `-passout`) are never read as `-p` plus a value
  *  (`SINGLE_DASH_SECRET` masks the word after the secret ones). */
-const P_FLAG = /(^|[\s'"])-p(?![\s'"=-])(?!\[REDACTED\])(?!ass[A-Za-z]*(?=$|[\s'"=]))[^\s'"]{4,}/g;
+const P_FLAG = /(^|[\s'"])-p(?![\s'"=-])(?!\[REDACTED\])(?!ass[A-Za-z]*(?=$|[\s'"=]))[^\s'"]{4}[^\s'"]*/g;
 /** A quoted attached `-p'<password>'` / `-p"<password>"` (D-5360 review round 3). */
 const P_QUOTED = /(^|\s)-p(?:'[^']+'|"[^"]+")/g;
 /** The next word after a long flag that is, or ends after a `-` in, `pass`, `password`, `passwd`, `passphrase`,
@@ -180,15 +213,17 @@ const P_QUOTED = /(^|\s)-p(?:'[^']+'|"[^"]+")/g;
  *  D-5360 review rounds 5 and 7), or its `=` value. `--key-file` / `--keyring` stay readable: the tail must end the
  *  flag. A following word that starts with `<`, `>` or `-` is never the value (`--with-token <<< x` masks no
  *  operator). */
-const SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--(?!bypass(?![A-Za-z0-9-]))[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|secret|token|key|apikey|auth|pw|pwd|bearer|credentials?|creds))(\s+(?![<>-])|=)${VALUE}`, 'gi');
+const SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--(?!bypass(?![A-Za-z0-9-]))[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|secret|token|key|apikey|auth|pw|pwd|bearer|credentials?|creds))(\s+(?![<>-])|=)${VALUE_STARTS}`, 'gi');
 /** D-5360 round 8: a single-dash long flag that ends in `pass`, `password`, `passwd`, `passphrase`, `token` or
  *  `secret` (`keytool -storepass X`, `-keypass`, `-srcstorepass`, `-deststorepass`, `tool -password X`, `-token X`),
  *  its next word or its `=` value, on the same terms as `SECRET_FLAG`. */
-const SINGLE_DASH_SECRET = new RegExp(String.raw`(^|[\s'"])(-(?!-)[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|token|secret))(\s+(?![<>-])|=)${VALUE}`, 'gi');
+const SINGLE_DASH_SECRET = new RegExp(String.raw`(^|[\s'"])(-(?!-)[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|token|secret))(\s+(?![<>-])|=)${VALUE_STARTS}`, 'gi');
 /** D-5360 round 8: a camelCase long flag whose last part is `Token`, `Secret`, `Password`, `Passwd`, `Pass`, `Key` or
  *  `ApiKey` (`--accessToken X`, `--clientSecret X`, `--dbPassword=X`). Case-sensitive, so the tail is a capitalised
- *  part; `SECRET_FLAG` already takes the dashed and lower-case forms. */
-const CAMEL_SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--?[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*?(?:Token|Secret|Password|Passwd|Pass|ApiKey|Key))(\s+(?![<>-])|=)${VALUE}`, 'g');
+ *  part; `SECRET_FLAG` already takes the dashed and lower-case forms. masker-length-1: the flag before its tail is
+ *  `[a-z][A-Za-z0-9]*`, the strings `[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*?` took, read as one class run; the flag is the
+ *  whole word before its separator, so it is the same text. */
+const CAMEL_SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--?[a-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd|Pass|ApiKey|Key))(\s+(?![<>-])|=)${VALUE_STARTS}`, 'g');
 /** D-5360 round 8: xfreerdp's `/p:<password>`. */
 const RDP_PASS = /(^|[\s'"])\/p:[^\s;&|'"]+/g;
 /** Overlord wave 163: the rows after `AIza`, but `ya29.`, take their shapes from Gitleaks v8.30.0
@@ -220,11 +255,33 @@ const RDP_PASS = /(^|[\s'"])\/p:[^\s;&|'"]+/g;
  *  masked in `linear-egress` too, which has no segment rule behind it. Linear: the CSI's two classes are disjoint, so
  *  each lookbehind reads back over one run of each at most. */
 const TOKEN_LEFT_ESCAPE = String.raw`(?<=\\[nrt]|(?:\x1b|\\u001[bB])\[[0-?]*[ -/]*[@-~])`;
-const KNOWN_TOKEN_PREFIX = String.raw`(?:(?<![A-Za-z0-9_-])|` + TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:sk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|lin_api_|xox[abprs]-|xapp-|npm_|pypi-)[A-Za-z0-9_-]+|(?:(?<![A-Za-z0-9])|` + TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{20,}|`
+const KNOWN_TOKEN_PREFIX = String.raw`(?:(?<![A-Za-z0-9_-])|` + TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:sk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|lin_api_|xox[abprs]-|xapp-|npm_|pypi-)[A-Za-z0-9_-]+|(?:(?<![A-Za-z0-9])|` + TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30}[A-Za-z0-9]*|AIza[0-9A-Za-z_-]{20}[0-9A-Za-z_-]*|`
   + String.raw`SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_=-])|`
   + String.raw`(?:do[op]_v1_[a-f0-9]{64}|[dD][oO][rR]_[vV]1_[a-fA-F0-9]{64}|AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})(?![A-Za-z0-9_-])|`
-  + String.raw`hvs\.[A-Za-z0-9_-]{90,}|hvb\.[A-Za-z0-9_-]{138,}|(?<![_-])key-[a-f0-9]{32}(?![A-Za-z0-9_-])|`
-  + String.raw`ya29\.(?=(?:\.?[A-Za-z0-9_-]){20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*|`;
+  + String.raw`hvs\.[A-Za-z0-9_-]{90}[A-Za-z0-9_-]*|hvb\.[A-Za-z0-9_-]{138}[A-Za-z0-9_-]*|(?<![_-])key-[a-f0-9]{32}(?![A-Za-z0-9_-])|`
+  + String.raw`(?<dotted>ya29\.(?=(?:\.?[A-Za-z0-9_-]){20})[A-Za-z0-9_-]+)|`;
+/** masker-length-1: a counted lower bound on a class is written as a fixed count and a run (`X{n}X*`, not `X{n,}`):
+ *  both take the same strings, longest first, and a run of one class is read without state per character. `ya29.`'s
+ *  dotted tail, `(?:\.[A-Za-z0-9_-]+)*` after its first part, is read by `dottedEnd`: no other arm starts on `ya29.`,
+ *  so the match it runs on is the one that pattern took. */
+const DOTTED_PART = /\.[A-Za-z0-9_-]+/y;
+/** Where a run of `.part`s that starts at `at` ends, read one part at a time. */
+function dottedEnd(text, at) {
+  let end = at;
+  for (;;) {
+    DOTTED_PART.lastIndex = end;
+    if (!DOTTED_PART.test(text)) return end;
+    end = DOTTED_PART.lastIndex;
+  }
+}
+/** A counted lower bound on a class in a caller's shape (`[A-Za-z0-9_-]{8,}`), read over the shape's own source. It
+ *  does not tell an escaped `[` from a class's opening one, so a shape must not hold an escaped `[` before a counted
+ *  run (`redact-value-loop.test.ts` reads every `CREDENTIAL_MASKS` shape through `boundedRepeats`). */
+const COUNTED_CLASS = /(\[(?:\\.|[^\\\]])*\])\{(\d+),\}/g;
+/** The caller's shape with each counted lower bound on a class written as a fixed count and a run, as this file's own
+ *  patterns are (masker-length-1): the same strings, in the same order. The shape's one home, `CREDENTIAL_MASKS`, is
+ *  not changed. Exported for the tests, which read every caller shape through it. */
+export const boundedRepeats = (source) => source.replace(COUNTED_CLASS, (_m, cls, n) => `${cls}{${n}}${cls}*`);
 /** A PEM private-key block's BEGIN and END lines, the one spelling both rules below are built from. */
 const PEM_HEADER = String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----`;
 const PEM_END = String.raw`-----END [A-Z ]*PRIVATE KEY-----`;
@@ -376,10 +433,10 @@ function maskPemBlocks(text, tally) {
   return out + text.slice(from);
 }
 const SLACK_HOOK = /(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\s'"]+/gi;
-const TELEGRAM_BOT = /\bbot[0-9]{5,}:[A-Za-z0-9_-]{20,}/g;
+const TELEGRAM_BOT = /\bbot[0-9]{5}[0-9]*:[A-Za-z0-9_-]{20}[A-Za-z0-9_-]*/g;
 /** A base64 (standard or URL-safe) or hex run; hex is a subset of the class. Linear: one class, no nesting. */
-const TOKEN_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
-const TOKEN_SEGMENT = /^(?=[^/]*[0-9])(?=[^/]*[A-Za-z])[A-Za-z0-9+_-]{32,}={0,2}$/;
+const TOKEN_RUN = /[A-Za-z0-9+/_-]{32}[A-Za-z0-9+/_-]*={0,2}/g;
+const TOKEN_SEGMENT = /^(?=[^/]*[0-9])(?=[^/]*[A-Za-z])[A-Za-z0-9+_-]{32}[A-Za-z0-9+_-]*={0,2}$/;
 
 /** D-5360, review round 4: the word after a separate `-p` in a `docker`, `sshpass`, `mysql` or `mariadb` command,
  *  and after `-a` in a `redis-cli` one, judged per command segment (split on `;`, `&`, `|` and newlines). */
@@ -387,13 +444,13 @@ const P_WORD_PROGRAMS = /(?<![\w-])(?:docker|podman|buildah|nerdctl|twine|helm\s
 /** D-5360 round 8: `-w <password>` (spaced or attached) in an OpenLDAP client (`ldapsearch`, `ldapmodify`, `ldapadd`,
  *  `ldapdelete`, `ldapmodrdn`, `ldapcompare`, `ldappasswd`, `ldapwhoami`). */
 const W_WORD_PROGRAMS = /(?<![\w-])(?:ldap(?:search|modify|add|delete|modrdn|compare|passwd|whoami)|security\s+add-[a-z]+-password)(?![\w-])/;
-const W_WORD = new RegExp(String.raw`(^|\s)-w([ \t]+(?![<>-])|(?=[^\s'"-]))${VALUE}`, 'g');
+const W_WORD = new RegExp(String.raw`(^|\s)-w([ \t]+(?![<>-])|(?=[^\s'"-]))${VALUE_STARTS}`, 'g');
 const A_WORD_PROGRAMS = /(?<![\w-])redis-cli(?![\w-])/;
-const P_WORD = new RegExp(String.raw`(^|\s)-p([ \t]+(?![<>-]))${VALUE}`, 'g');
-const A_WORD = new RegExp(String.raw`(^|\s)-a([ \t]+(?![<>-]))${VALUE}`, 'g');
+const P_WORD = new RegExp(String.raw`(^|\s)-p([ \t]+(?![<>-]))${VALUE_STARTS}`, 'g');
+const A_WORD = new RegExp(String.raw`(^|\s)-a([ \t]+(?![<>-]))${VALUE_STARTS}`, 'g');
 /** D-5360, review round 5: `gh secret set NAME --body VALUE` / `-b VALUE` / `--body=VALUE`. */
 const GH_SECRET_SET = /(?<![\w-])gh\s+secret\s+set(?![\w-])/;
-const BODY_WORD = new RegExp(String.raw`(^|\s)(--body|-b)([ \t]+(?![<>-])|=)${VALUE}`, 'g');
+const BODY_WORD = new RegExp(String.raw`(^|\s)(--body|-b)([ \t]+(?![<>-])|=)${VALUE_STARTS}`, 'g');
 /** `pass:<word>` (`openssl ... -pass pass:...`). */
 const PASS_ARG = /(?<![\w-])pass:[^\s;&|'"]+/g;
 /** A quoted `-u` / `--user` value holding a space (`-u 'admin:S3cret Passw0rd'`): the password to the closing quote. */
@@ -401,13 +458,30 @@ const USER_QUOTED = /(^|\s)(-u|--user|-U|--proxy-user)(\s*|=)(?:'([^\s:']+):[^']
 /** A quoted URL whose userinfo holds a space (`"https://user:pa ss@host/"`): to the last `@` before the host, inside
  *  the quotes. */
 const URL_USERINFO_QUOTED = /(["'])([a-z][a-z0-9+.-]*:\/\/)[^/?#'"\n]*@/gi;
-/** A YAML-style `token: ...` / `password: ...` (and `passwd`, `secret`, `api_key`, `apikey`), to the end of the value. */
-const YAML_SECRET = /(?<![\w-])((?:[A-Za-z0-9]+_)*(?:token|password|passwd|secret|api_?key))(\s*:[ \t]+)[^\s'"](?:[^\r\n'"]*[^\s'"])?/gi;
+/** A YAML-style `token: ...` / `password: ...` (and `passwd`, `secret`, `api_key`, `apikey`), to the end of the value.
+ *  Its name is the secret word, after any parts (`NAME_PARTS`, the strings `(?:[A-Za-z0-9]+_)*` took). */
+const YAML_SECRET = new RegExp(String.raw`(?<![\w-])((?:${NAME_PARTS})?(?:token|password|passwd|secret|api_?key))(\s*:[ \t]+)[^\s'"](?:[^\r\n'"]*[^\s'"])?`, 'gi');
 /** A JSON `"password": "..."` (any key holding `password`, `passwd`, `passphrase`, `credential`, `auth` but not
  *  `author`, `secret`, `token` or `api_key` / `apikey`, and since round 7 `pwd`, `pass` and `private_key` /
- *  `privatekey`). */
-const JSON_PAIR = /"([A-Za-z0-9_-]+)"(\s*:\s*)"(?:[^"\\\n]|\\.)*"/g;
+ *  `privatekey`). masker-length-1: the pattern is the pair's head, through the string's opening quote, and
+ *  `jsonStringEnd` reads the string. */
+const JSON_PAIR_HEAD = /"([A-Za-z0-9_-]+)"(\s*:\s*)"/g;
 const JSON_SECRET_KEY = /password|passwd|passphrase|pass|pwd|credential|auth(?!or)|secret|token|api_?key|private_?key/i;
+/** One piece of a JSON string's body: a run of characters that are not a quote, a backslash or a line feed, or one
+ *  escape (a backslash and any character but a line break). */
+const JSON_STRING_READ = /[^"\\\n]+|\\./y;
+/** Where the JSON string whose body starts at `at` ends, past its closing quote; -1 when no quote closes it, so the
+ *  pair does not match there. It reads what `(?:[^"\\\n]|\\.)*"` read: a quote can end the body only where a piece
+ *  could not start, so the first such stop is the only place that pattern could end too. */
+function jsonStringEnd(text, at) {
+  let end = at;
+  for (;;) {
+    JSON_STRING_READ.lastIndex = end;
+    if (!JSON_STRING_READ.test(text)) break;
+    end = JSON_STRING_READ.lastIndex;
+  }
+  return text[end] === '"' ? end + 1 : -1;
+}
 
 /** `text.replace(re, fn)`, adding to `tally.masked` one for each match whose replacement differs from it. A string
  *  replacement is given as a function, so no `$` pattern in it is read. */
@@ -419,6 +493,26 @@ function replaceCounted(text, re, fn, tally) {
   });
 }
 
+/** `replaceCounted` for a global pattern that matches the head of a span whose rest a scan reads (masker-length-1):
+ *  `reach(text, m)` answers where the span that starts at match `m` ends, or -1 when no span starts there, and the
+ *  search then goes on from the character after the match's start, as the whole pattern's would. `fn` is given the
+ *  whole span and the match's groups, as a replace callback is. */
+function replaceRunOn(text, re, reach, fn, tally) {
+  let out = ''; let from = 0;
+  re.lastIndex = 0;
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const end = reach(text, m);
+    if (end < 0) { re.lastIndex = m.index + 1; continue; }
+    const span = text.slice(m.index, end);
+    const rep = fn(span, ...m.slice(1));
+    if (rep !== span) tally.masked += 1;
+    out += text.slice(from, m.index) + rep;
+    from = end;
+    re.lastIndex = end;
+  }
+  return out + text.slice(from);
+}
+
 /** Masks the value of every assignment to a secret name. One left-to-right pass: a name that is not secret is skipped
  *  past its `=` only, so a secret assignment inside its value (`x=a,TOKEN=b`) is still seen. Linear. */
 function maskSecretAssigns(text, tally) {
@@ -427,12 +521,11 @@ function maskSecretAssigns(text, tally) {
   for (let m = ASSIGN_HEAD.exec(text); m !== null; m = ASSIGN_HEAD.exec(text)) {
     if (!SECRET_NAME_TEST.test(m[0].slice(0, -1))) continue;
     const at = m.index + m[0].length;
-    ASSIGN_VALUE.lastIndex = at;
-    const v = ASSIGN_VALUE.exec(text);
-    if (v === null) continue;
+    const end = valueEnd(text, at);
+    if (end === at) continue;
     out += `${text.slice(from, at)}${R}`;
-    if (v[0] !== R) tally.masked += 1;
-    from = at + v[0].length;
+    if (text.slice(at, end) !== R) tally.masked += 1;
+    from = end;
     ASSIGN_HEAD.lastIndex = from;
   }
   return out + text.slice(from);
@@ -442,20 +535,22 @@ function maskSecretAssigns(text, tally) {
 function maskProgramFlags(text, tally) {
   return text.replace(/[^;&|\n]+/g, (seg) => {
     let out = seg;
-    if (P_WORD_PROGRAMS.test(out)) out = replaceCounted(out, P_WORD, (_m, lead, gap) => `${lead}-p${gap}${R}`, tally);
-    if (W_WORD_PROGRAMS.test(out)) out = replaceCounted(out, W_WORD, (_m, lead, gap) => `${lead}-w${gap}${R}`, tally);
+    if (P_WORD_PROGRAMS.test(out)) out = replaceRunOn(out, P_WORD, throughValue, (_m, lead, gap) => `${lead}-p${gap}${R}`, tally);
+    if (W_WORD_PROGRAMS.test(out)) out = replaceRunOn(out, W_WORD, throughValue, (_m, lead, gap) => `${lead}-w${gap}${R}`, tally);
     if (CURL_PROGRAMS.test(out)) {
       out = replaceCounted(out, CURL_E_PASS, (_m, lead, flag, gap, q, file) => `${lead}${flag}${gap}${q}${file}:${R}`, tally);
     }
-    if (A_WORD_PROGRAMS.test(out)) out = replaceCounted(out, A_WORD, (_m, lead, gap) => `${lead}-a${gap}${R}`, tally);
-    if (GH_SECRET_SET.test(out)) out = replaceCounted(out, BODY_WORD, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`, tally);
+    if (A_WORD_PROGRAMS.test(out)) out = replaceRunOn(out, A_WORD, throughValue, (_m, lead, gap) => `${lead}-a${gap}${R}`, tally);
+    if (GH_SECRET_SET.test(out)) {
+      out = replaceRunOn(out, BODY_WORD, throughValue, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`, tally);
+    }
     return out;
   });
 }
 
 // ---- the docs rows ----------------------------------------------------------------------------------------------
 
-/** The docs profile's rows, `[pattern, suffix]` each, the form ccd's python `REDACT_RULES` holds. */
+/** The docs profile's rows, `[pattern, suffix]` each (`DOCS_REDACT_RULES`, `shared/docs.ts`). */
 const DOCS_ROWS = {
   'docs-url-userinfo': [String.raw`(://)[^/@\t\n\v\f\r ]+@`, '***@'],
   'docs-query-token': [String.raw`([?&](?:access_token|token)=)[^&\t\n\v\f\r ]+`, '***'],
@@ -531,6 +626,9 @@ const sub = (id, re, replacement) => {
   const fn = typeof replacement === 'string' ? () => replacement : replacement;
   return { id, make: () => (text, tally) => replaceCounted(text, re, fn, tally) };
 };
+/** A rule of one head pattern, a scan that reads the rest of its span (`reach`, as `replaceRunOn` reads it), and one
+ *  replacement function of the whole span and the head's groups (masker-length-1). */
+const subRunOn = (id, re, reach, fn) => ({ id, make: () => (text, tally) => replaceRunOn(text, re, reach, fn, tally) });
 /** A docs row: group 1 (when the pattern has one) followed by the suffix. */
 const docsRule = (id) => {
   const [pattern, suffix] = DOCS_ROWS[id];
@@ -558,12 +656,13 @@ const needShape = (shapes, id) => {
 
 const RULES = Object.freeze([
   { id: 'pem-block', make: () => maskPemBlocks },
-  sub('json-pair', JSON_PAIR, (m, key, sep) => (JSON_SECRET_KEY.test(key) ? `"${key}"${sep}"${R}"` : m)),
+  subRunOn('json-pair', JSON_PAIR_HEAD, (text, m) => jsonStringEnd(text, m.index + m[0].length),
+    (m, key, sep) => (JSON_SECRET_KEY.test(key) ? `"${key}"${sep}"${R}"` : m)),
   sub('yaml-secret', YAML_SECRET, (_m, name, sep) => `${name}${sep}${R}`),
   {
     id: 'jwt',
     make: (shapes) => {
-      const re = new RegExp(String.raw`(?<![A-Za-z0-9_-])` + needShape(shapes, 'jwt'), 'g');
+      const re = new RegExp(String.raw`(?<![A-Za-z0-9_-])` + boundedRepeats(needShape(shapes, 'jwt')), 'g');
       return (text, tally) => replaceCounted(text, re, () => R, tally);
     },
   },
@@ -582,9 +681,9 @@ const RULES = Object.freeze([
   sub('user-empty-pass', USER_EMPTY_PASS, (_m, lead, flag, gap, q) => `${lead}${flag}${gap}${q}${R}:`),
   sub('p-flag', P_FLAG, (_m, lead) => `${lead}-p${R}`),
   sub('p-quoted', P_QUOTED, (_m, lead) => `${lead}-p${R}`),
-  sub('secret-flag', SECRET_FLAG, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
-  sub('single-dash-secret', SINGLE_DASH_SECRET, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
-  sub('camel-secret-flag', CAMEL_SECRET_FLAG, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
+  subRunOn('secret-flag', SECRET_FLAG, throughValue, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
+  subRunOn('single-dash-secret', SINGLE_DASH_SECRET, throughValue, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
+  subRunOn('camel-secret-flag', CAMEL_SECRET_FLAG, throughValue, (_m, lead, flag, gap) => `${lead}${flag}${gap}${R}`),
   sub('rdp-pass', RDP_PASS, (_m, lead) => `${lead}/p:${R}`),
   sub('pass-arg', PASS_ARG, `pass:${R}`),
   sub('slack-hook', SLACK_HOOK, (_m, head) => `${head}${R}`),
@@ -592,8 +691,10 @@ const RULES = Object.freeze([
   {
     id: 'known-token',
     make: (shapes) => {
-      const re = new RegExp(KNOWN_TOKEN_PREFIX + needShape(shapes, 'genericSk') + ')', 'g');
-      return (text, tally) => replaceCounted(text, re, () => R, tally);
+      const re = new RegExp(KNOWN_TOKEN_PREFIX + boundedRepeats(needShape(shapes, 'genericSk')) + ')', 'g');
+      // A `ya29.` match runs on through its dotted tail; every other match ends where it ends.
+      const reach = (text, m) => (m.groups?.dotted === undefined ? m.index + m[0].length : dottedEnd(text, m.index + m[0].length));
+      return (text, tally) => replaceRunOn(text, re, reach, () => R, tally);
     },
   },
   {
@@ -674,6 +775,21 @@ export function redactCount(profile, text, shapes) {
  *  profile. */
 export function redact(profile, text, shapes) {
   return redactCount(profile, text, shapes).text;
+}
+
+/** One text rule of the table alone, `(text) => { text, masked }`: the same step every profile that lists `id` runs, for
+ *  the tests that measure or compare one rule (masker-header-1). No profile is built from it. It takes `shapes` as the
+ *  egress profiles do, and throws for an unknown id, for a history rule, which is no text step, and for a rule built from
+ *  a shape that is not given. Only `server/test/` imports it (single-definition, `docs-l0.test.ts`). */
+export function ruleStep(id, shapes) {
+  const rule = BY_ID.get(id);
+  if (rule === undefined) throw new Error(`redact: unknown rule ${String(id)}`);
+  if (rule.make === undefined) throw new Error(`redact: ${id} is a history rule, not a text step`);
+  const step = rule.make(shapes);
+  return (text) => {
+    const tally = { masked: 0 };
+    return { text: step(text, tally), masked: tally.masked };
+  };
 }
 
 /** The rule set a history profile names, as `ccd/history/lib.mjs` reads it: `{ field, final }`, each form a frozen object

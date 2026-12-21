@@ -22,7 +22,10 @@ import {
   toMatrix,
   PROFILES,
   serverProfile,
+  shardLowerBound,
 } from '../../.github/ci/shards.mjs';
+import { activeQuarantine, quarantinedFiles } from '../../.github/ci/quarantine.mjs';
+import { activeQuarantine as retryActiveQuarantine } from '../../.github/ci/retry.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '..', '..');
@@ -93,6 +96,7 @@ describe('PROFILES', () => {
   it('matches the contract exactly', () => {
     expect(PROFILES).toEqual({
       linux: { targetMs: 240_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
+      linuxFull: { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 },
       linuxFast: { targetMs: 120_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
       macosSelected: { targetMs: 900_000, min: 1, max: 2, workers: 2, defaultMs: 5000, scale: 1.6 },
       macosFull: { targetMs: 900_000, min: 1, max: 20, workers: 2, defaultMs: 5000, scale: 1.6 },
@@ -208,6 +212,45 @@ describe('the macOS plan packs by macOS durations where they are known (D-9360)'
       expect(planMacosShards(files, linux, null, profile)).toEqual(planShards(files, linux, profile));
       expect(planMacosShards(files, null, null, profile)).toEqual(planShards(files, null, profile));
     }
+  });
+});
+
+describe('linuxFull: the full suite over 24 shards (fast-merge plan task 2.1)', () => {
+  // About 531 file-minutes, the suite's size on 2026-12-04: 1,062 files of 30 s.
+  const files = Array.from({ length: 1062 }, (_, i) => `server/test/f${String(i).padStart(4, '0')}.test.ts`);
+  const durations = Object.fromEntries(files.map((f) => [f, 30_000]));
+
+  it('a full plan of the suite takes 24 shards, where the old profile capped it at 12', () => {
+    expect(planShards(files, durations, PROFILES.linuxFull)).toHaveLength(24);
+    expect(planShards(files, durations, PROFILES.linux)).toHaveLength(12);
+  });
+
+  it('serverProfile answers linuxFull for every full plan, whatever the event, and linux for a selected one', () => {
+    for (const event of ['pull_request', 'merge_group', 'push', 'schedule', 'workflow_call', 'workflow_dispatch', '']) {
+      expect(serverProfile(event, undefined, 'full'), event).toBe(PROFILES.linuxFull);
+      expect(serverProfile(event, undefined, 'selected'), event).toBe(PROFILES.linux);
+      expect(serverProfile(event, undefined), event).toBe(PROFILES.linux);
+    }
+  });
+
+  it("a full dispatch at 4 workers keeps linuxFull's worker slots on half the runners", () => {
+    expect(serverProfile('workflow_dispatch', '4', 'full')).toEqual({ ...PROFILES.linuxFull, workers: 4, max: 12 });
+    expect(serverProfile('workflow_dispatch', '2', 'full')).toBe(PROFILES.linuxFull);
+  });
+});
+
+describe('shardLowerBound: the longest file, which no shard count can beat (fast-merge plan task 2.2)', () => {
+  it('names the longest known file and its time; a file with no time costs the median, as the plan packs it', () => {
+    const files = ['server/test/a.test.ts', 'server/test/b.test.ts', 'server/test/c.test.ts', 'server/test/new.test.ts'];
+    expect(shardLowerBound(files, { 'server/test/a.test.ts': 9_000, 'server/test/b.test.ts': 90_000, 'server/test/c.test.ts': 30_000 }, PROFILES.linuxFull))
+      .toEqual({ file: 'server/test/b.test.ts', ms: 90_000 });
+  });
+
+  it('ties go to the path that sorts first; no times at all, or no files, give no bound', () => {
+    expect(shardLowerBound(['server/test/z.test.ts', 'server/test/y.test.ts'], { 'server/test/z.test.ts': 5, 'server/test/y.test.ts': 5 }, PROFILES.linuxFull))
+      .toEqual({ file: 'server/test/y.test.ts', ms: 5 });
+    expect(shardLowerBound(['server/test/a.test.ts'], null, PROFILES.linuxFull)).toBeNull();
+    expect(shardLowerBound([], {}, PROFILES.linuxFull)).toBeNull();
   });
 });
 
@@ -534,4 +577,55 @@ describe('a nested vitest run checks only what it started (D-6112)', () => {
       }
     }
   }, 60_000);
+});
+
+// D-9878: a quarantined file runs alone after its shard's Test step, so a plan charges it `duration · workers` (its
+// wall time, in the load units of files that share the workers). Charged plainly, the 651 s file of #5108's runs held
+// its shard 325 s past its plan; at the median (its time was not kept) 648 s past, and two shards were cancelled.
+describe('planShards: a solo (quarantined) file costs its time on every worker (D-9878)', () => {
+  const profile = { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 };
+  const durations = { q: 600_000, a: 300_000, c: 200_000, d: 100_000 };
+  const files = ['a', 'c', 'd', 'q'];
+
+  it('a solo file holds a shard by itself where it would otherwise share one, and the shard count counts it twice', () => {
+    expect(planShards(files, durations, profile).map((s) => s.files)).toEqual([['q', 'a', 'c', 'd']]);
+    expect(planShards(files, durations, profile, { solo: new Set(['q']) }).map((s) => s.files)).toEqual([['q'], ['a', 'c', 'd']]);
+  });
+
+  it('every shard\'s planned wall time (load over workers, a solo file\'s whole time) stays within one file of the others', () => {
+    // The measured case: a selected plan capped at twelve shards of shared files, and the 651 s quarantined file.
+    const many = Array.from({ length: 600 }, (_, i) => `f${i}`);
+    const times: Record<string, number> = Object.fromEntries(many.map((f, i) => [f, 10_000 + (i % 4) * 10_000]));
+    times.q = 651_000;
+    const { workers } = PROFILES.linux;
+    const spread = (plan: ReturnType<typeof planShards>): number => {
+      const wall = plan.map((s) => s.files.reduce((t, f) => t + (f === 'q' ? times[f]! : times[f]! / workers), 0));
+      return Math.max(...wall) - Math.min(...wall);
+    };
+    const solo = planShards([...many, 'q'], times, PROFILES.linux, { solo: new Set(['q']) });
+    expect(solo).toHaveLength(PROFILES.linux.max);
+    expect(spread(solo), 'within the longest shared file over the workers').toBeLessThanOrEqual(40_000 / workers);
+    // Packed plainly, the shard that runs it alone runs about half its time past the others.
+    expect(spread(planShards([...many, 'q'], times, PROFILES.linux))).toBeGreaterThan(300_000);
+  });
+
+  it('a solo file with no recorded time costs the median at every worker; the hash-shard fallback is unchanged', () => {
+    const plan = planShards(['a', 'b', 'q'], { a: 100_000, b: 100_000 }, { ...profile, targetMs: 100_000 }, { solo: new Set(['q']) });
+    expect(plan.map((s) => s.files)).toEqual([['q'], ['a', 'b']]);
+    expect(planShards(files, null, profile, { solo: new Set(['q']) })).toEqual(planShards(files, null, profile));
+  });
+
+  it('quarantine.mjs is the one reader: retry.mjs decides with the same rule, and a tree with no list quarantines nothing', () => {
+    expect(retryActiveQuarantine).toBe(activeQuarantine);
+    const e = { file: 'server/test/x.test.ts', expires: '2026-12-17' };
+    expect(activeQuarantine([e], '2026-12-17')).toEqual([e]);
+    expect(activeQuarantine([e], '2026-12-18')).toEqual([]);
+    const dir = mkTmp('ccrc-ci-qread-');
+    expect(quarantinedFiles(dir)).toEqual(new Set());
+    mkdirSync(path.join(dir, '.github', 'ci'), { recursive: true });
+    writeFileSync(path.join(dir, '.github', 'ci', 'quarantine.json'), JSON.stringify([e, { ...e, file: 'server/test/y.test.ts', expires: '2026-12-01' }]));
+    expect(quarantinedFiles(dir, '2026-12-10')).toEqual(new Set(['server/test/x.test.ts']));
+    writeFileSync(path.join(dir, '.github', 'ci', 'quarantine.json'), '{}');
+    expect(() => quarantinedFiles(dir, '2026-12-10')).toThrow(/not a JSON array/);
+  });
 });

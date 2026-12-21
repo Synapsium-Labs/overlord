@@ -53,6 +53,21 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
       expect(m.fixedLineMailOf({ fromId: 'timer', subject: 'timer: 1 due (4)', toId: OVERLORD }, designated), 'no mail row recipient').toBe('generic');
     },
 
+    'the pair row (Overlord W2 overlaps B): a mail from server whose MAIL ROW is to overlord, delivered to the designated session; never a session-keyed one': () => {
+      const role = (deliveredTo: string, mailToId: string) => ({ fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', toId: deliveredTo, mailToId });
+      expect(m.fixedLineMailOf(role(OVERLORD, 'overlord'), designated)).toMatchObject({ name: 'pair', firstDelivery: 'none', hold: 'card', push: 'record-only', designatedOnly: true });
+      expect(m.fixedLineMailOf(role(OVERLORD, OVERLORD), designated), 'a session-keyed server mail to the designated session').toBe('generic');
+      expect(m.fixedLineMailOf(role(OTHER, 'overlord'), designated), 'delivered to another session').toBe('generic');
+      expect(m.fixedLineMailOf(role(OVERLORD, 'overlord'), { kind: 'not-designated' }), 'no designation').toBe('generic');
+      expect(m.fixedLineMailOf({ ...role(OVERLORD, 'overlord'), fromId: 'operator' }, designated), 'another sender').toBe('generic');
+      expect(m.fixedLineMailOf({ fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', toId: OVERLORD }, designated), 'no mail row recipient').toBe('generic');
+      // The pair row holds for the card, not until acked, and a timer mail is never the pair row's.
+      expect(m.heldUntilAcked(OVERLORD, { fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', toId: 'overlord' }, designated)).toBe(false);
+      expect(m.FIXED_LINE_MAIL.filter((r) => r.matches({ fromId: 'timer', subject: 'timer: 1 due (4)', mailToId: 'overlord' })).map((r) => r.name)).toStrictEqual(['timer']);
+      expect(m.FIXED_LINE_MAIL.filter((r) => r.matches({ fromId: 'server', subject: 'x', mailToId: 'overlord' })).map((r) => r.name)).toStrictEqual(['pair']);
+      expect(m.fixedLinePushOf({ fromId: 'server', subject: 'x', mailToId: 'overlord' })).toBe('record-only');
+    },
+
     'the report row (W2, request ids A): a session\'s mail whose MAIL ROW is to overlord, held until acked and record-only, to whatever session it is delivered': () => {
       const report = (deliveredTo: string, mailToId: string, fromId = 'coord-a') => ({ fromId, subject: 'progress on 7', toId: deliveredTo, mailToId });
       for (const d of [designated, { kind: 'not-designated' } as const, { kind: 'designated', sessionId: OTHER } as const]) {
@@ -61,7 +76,7 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
       }
       expect(m.fixedLineMailOf(report(OVERLORD, OVERLORD), designated), 'raw session-id mail to the bound body (RI19)').toBe('generic');
       expect(m.fixedLineMailOf(report(OTHER, OTHER), designated), 'a peer mail').toBe('generic');
-      for (const role of ['timer', 'operator', 'coordinator']) {
+      for (const role of ['timer', 'operator', 'coordinator', 'server']) {
         expect(m.FIXED_LINE_MAIL.filter((r) => r.matches({ fromId: role, subject: 'x', mailToId: 'overlord' })).map((r) => r.name), role).not.toContain('overlord-report');
       }
       const origin = { fromId: 'coord-a', subject: 'progress on 7', toId: 'overlord' };
@@ -99,7 +114,8 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
 
     'answers generic for every designatedOnly row under an unmeasured designation, and keeps the operator message\'s row': () => {
       const only = m.FIXED_LINE_MAIL.filter((r) => r.designatedOnly);
-      expect(only.map((r) => r.name).sort()).toEqual(['inbox-wake', 'spot-probe', 'timer']);
+      expect(only.map((r) => r.name).sort()).toEqual(['inbox-wake', 'pair', 'spot-probe', 'timer']);
+      expect(m.fixedLineMailOf({ ...mailTo(OVERLORD, 'server', 'pair: overlap:prog-a:prog-b#1'), mailToId: 'overlord' }, { kind: 'unmeasured' })).toBe('generic');
       expect(m.fixedLineMailOf({ ...mailTo(OVERLORD, 'timer', 'timer: 1 due (4)'), mailToId: 'overlord' }, { kind: 'unmeasured' })).toBe('generic');
       for (const subject of [SPOT_PROBE_SUBJECT, INBOX_WAKE_SUBJECT]) {
         expect(m.fixedLineMailOf(mailTo(OVERLORD, 'operator', subject), { kind: 'unmeasured' })).toBe('generic');
@@ -124,14 +140,15 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
     },
 
     'names each row once, and a row that matches a mail is the only one that does': () => {
-      expect(m.FIXED_LINE_MAIL.map((r) => r.name)).toEqual(['operator-message', 'spot-probe', 'inbox-wake', 'provider-retry', 'timer', 'overlord-report']);
+      expect(m.FIXED_LINE_MAIL.map((r) => r.name)).toEqual(['operator-message', 'spot-probe', 'inbox-wake', 'provider-retry', 'timer', 'pair', 'overlord-report']);
       expect(m.FIXED_LINE_MAIL.filter((r) => r.matches({ fromId: 'timer', subject: 'timer: 1 due (4)', mailToId: 'overlord' })).map((r) => r.name)).toStrictEqual(['timer']);
       // Only the timer row waits for the card (C62): the other rows each name a door that itself refuses card-unread. Only the
       // report row holds until acked and says record-only (request ids A); every other row reads both as absent, today's.
-      expect(m.FIXED_LINE_MAIL.filter((r) => r.hold === 'card').map((r) => r.name)).toStrictEqual(['timer']);
+      // The pair row (Overlord W2 overlaps B) waits for the card as the timer row does, and records only.
+      expect(m.FIXED_LINE_MAIL.filter((r) => r.hold === 'card').map((r) => r.name)).toStrictEqual(['timer', 'pair']);
       expect(m.FIXED_LINE_MAIL.filter((r) => r.hold === 'acked').map((r) => r.name)).toStrictEqual(['overlord-report']);
-      expect(m.FIXED_LINE_MAIL.filter((r) => r.push !== undefined).map((r) => [r.name, r.push])).toStrictEqual([['overlord-report', 'record-only']]);
-      expect(m.FIXED_LINE_MAIL.filter((r) => r.hold !== undefined).map((r) => r.name)).toStrictEqual(['timer', 'overlord-report']);
+      expect(m.FIXED_LINE_MAIL.filter((r) => r.push !== undefined).map((r) => [r.name, r.push])).toStrictEqual([['pair', 'record-only'], ['overlord-report', 'record-only']]);
+      expect(m.FIXED_LINE_MAIL.filter((r) => r.hold !== undefined).map((r) => r.name)).toStrictEqual(['timer', 'pair', 'overlord-report']);
       for (const x of [{ fromId: 'operator', subject: providerRetrySubject(1_800_000_000_000) }, { fromId: 'operator', subject: operatorMessageSubject(1) }, { fromId: 'operator', subject: SPOT_PROBE_SUBJECT }, { fromId: 'operator', subject: INBOX_WAKE_SUBJECT }]) {
         expect(m.FIXED_LINE_MAIL.filter((r) => r.matches(x))).toHaveLength(1);
       }
@@ -168,7 +185,7 @@ export function fixedLineMailOfCases(m: EnvelopeModule): Record<string, SuiteCas
 
 export function sweepDesignationOfCases(m: EnvelopeModule): Record<string, SuiteCase> {
   const row = (over: Partial<Extract<DesignationFact, { kind: 'row' }>> = {}): DesignationFact =>
-    ({ kind: 'row', live: null, pending: null, pendingKind: null, term: 1, ...over });
+    ({ kind: 'row', live: null, pending: null, pendingKind: null, term: 1, stopsOwed: [], ...over });
   return {
     'an unmeasured read is unmeasured, never not-designated and never designated': () => {
       expect(m.sweepDesignationOf('unmeasured')).toEqual({ kind: 'unmeasured' });
@@ -238,6 +255,11 @@ const FIXED_LINE_MAIL_OF_SET: MutantSet<EnvelopeModule> = {
     { id: 'F43 the sweep filter reads the delivery id as the mail id', old: 'origins.mailOrigin(d.mailId), { kind', new: 'origins.mailOrigin((d as unknown as { id: number }).id), { kind' },
     { id: 'F44 the sweep filter drops a row whose mail is not found', old: "return due.filter((d) => !heldUntilAcked(d.toId, origins.mailOrigin(d.mailId), { kind: 'not-designated' }));", new: "return due.filter((d) => origins.mailOrigin(d.mailId) !== null && !heldUntilAcked(d.toId, origins.mailOrigin(d.mailId), { kind: 'not-designated' }));" },
     { id: 'F45 the sweep filter reorders', old: "return due.filter((d) => !heldUntilAcked(", new: "return [...due].reverse().filter((d) => !heldUntilAcked(" },
+    // Overlord W2 overlaps B: the pair row.
+    { id: 'F30 the pair row matched on the recipient alone', old: 'm.fromId === SERVER_MAIL_SENDER && m.mailToId === OVERLORD_IDENTITY', new: 'm.mailToId === OVERLORD_IDENTITY' },
+    { id: 'F31 the pair row open to every session', old: "designatedOnly: true, firstDelivery: 'none', push: 'record-only', hold: 'card',", new: "designatedOnly: false, firstDelivery: 'none', push: 'record-only', hold: 'card'," },
+    { id: 'F32 the pair row types before the card', old: "push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine", new: "push: 'record-only', line: (m) => renderPairStandsLine" },
+    { id: 'F33 the pair row pushes', old: "firstDelivery: 'none', push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine", new: "firstDelivery: 'none', hold: 'card', line: (m) => renderPairStandsLine" },
     { id: 'F24 the timer row never matched', old: "m.fromId === TIMER_MAIL_SENDER && m.mailToId === OVERLORD_IDENTITY", new: 'false' },
   ],
   suite: fixedLineMailOfCases,
@@ -319,6 +341,41 @@ export function timerLineCases(m: EnvelopeModule): Record<string, SuiteCase> {
   };
 }
 
+// ------------------------------------------------------------------------- the pair line (Overlord W2 overlaps B, Task 5)
+
+export function pairLineCases(m: EnvelopeModule): Record<string, SuiteCase> {
+  const head = 'ccrc-mail: you have new mail. ';
+  const generic = `${head}A programme pair stands. Check it before a relay to either programme.`;
+  const nudge = (subject: string) => m.mailNudgeOf(OVERLORD, { fromId: 'server', subject, body: 'a/secret/path.ts claim 9', toId: 'overlord' }, designated, 0);
+  return {
+    'a readable subject names the kind, the two programmes and the episode, and nothing else': () => {
+      expect(m.renderPairStandsLine('pair: overlap:prog-a:prog-b#3')).toBe(`${head}A programme pair stands: overlap between prog-a and prog-b, episode 3. Check it before a relay to either programme.`);
+      expect(m.renderPairStandsLine('pair: goal-conflict:prog-a:prog-b#12')).toBe(`${head}A programme pair stands: goal conflict between prog-a and prog-b, episode 12. Check it before a relay to either programme.`);
+    },
+    'an unreadable subject types the line without the pair': () => {
+      for (const subject of ['', 'something else', 'pair: overlap:prog-a:prog-b', 'pair: overlap:prog-a:prog-b#0', 'pair: overlap:prog-a:prog-b#',
+        'pair: overlap:prog-a:prog-b#x', 'pair: overlap:prog-a:prog-b#01', 'pair: overlap:prog-b:prog-a#1', 'pair: wat:prog-a:prog-b#1',
+        'pair: overlap:prog-a#1', 'pair: overlap:prog-a:prog-b:c#1', 'x pair: overlap:prog-a:prog-b#1']) {
+        expect(m.renderPairStandsLine(subject), JSON.stringify(subject)).toBe(generic);
+      }
+    },
+    'text after the key never reaches the line, and the line names no door, ccrc-api or body': () => {
+      for (const subject of ['pair: overlap:prog-a:prog-b#1 server/src/io.ts', 'pair: overlap:prog-a:prog-b#1\nclaims 4, 9', 'pair: overlap:prog-a:prog-b server/src/io.ts#1']) {
+        const line = m.renderPairStandsLine(subject);
+        expect(line, JSON.stringify(subject)).toBe(generic);
+        expect(line).not.toContain('io.ts');
+      }
+      const line = nudge('pair: overlap:prog-a:prog-b#1').line;
+      for (const bad of ['ccrc-api', 'secret', 'claim 9']) expect(line).not.toContain(bad);
+    },
+    'the role\'s pair mail types its own line, acked on first delivery, waiting for the card; a session-keyed one keeps the generic nudge': () => {
+      expect(nudge('pair: overlap:prog-a:prog-b#1')).toStrictEqual({ line: m.renderPairStandsLine('pair: overlap:prog-a:prog-b#1'), operatorMessageId: null, firstDelivery: 'none', hold: 'card' });
+      const keyed = m.mailNudgeOf(OVERLORD, { fromId: 'server', subject: 'pair: overlap:prog-a:prog-b#1', body: '', toId: OVERLORD }, designated, 0);
+      expect(keyed).toStrictEqual({ line: m.renderMailNudge(OVERLORD), operatorMessageId: null });
+    },
+  };
+}
+
 export function cardHoldVerdictCases(m: Pick<GateModule, 'cardHoldVerdict'>): Record<string, SuiteCase> {
   return {
     'delivers only on read-current; none and read-stale hold card-unread; unmeasured holds unmeasured': () => {
@@ -342,6 +399,19 @@ const TIMER_LINE_SET: MutantSet<EnvelopeModule> = {
   suite: timerLineCases,
 };
 
+const PAIR_LINE_SET: MutantSet<EnvelopeModule> = {
+  modulePath: L1,
+  mutants: [
+    { id: 'P1 whitespace allowed in the key', old: '/^pair: ([^\\s#]+)#', new: '/^pair: ([^#]+)#' },
+    { id: 'P2 a zero episode accepted', old: '#([1-9][0-9]*)$/', new: '#([0-9]+)$/' },
+    { id: 'P3 the end not anchored', old: '#([1-9][0-9]*)$/', new: '#([1-9][0-9]*)/' },
+    { id: 'P4 the key not re-read', old: 'const k = m === null ? null : parsePairKey(m[1]!);', new: "const k = m === null ? null : { kind: 'overlap' as const, a: m[1]!, b: m[1]! };" },
+    { id: 'P5 the kind word lost', old: "k.kind === 'goal-conflict' ? 'goal conflict' : 'overlap'", new: "'overlap'" },
+    { id: 'P6 the generic head lost', old: "const head = INJECTED_PROMPTS['mail-nudge'].text;", new: "const head = '';" },
+  ],
+  suite: pairLineCases,
+};
+
 const CARD_HOLD_SET: MutantSet<GateModule> = {
   modulePath: GATE_TS,
   mutants: [
@@ -358,5 +428,6 @@ export const FIXED_LINE_MAIL_MUTANT_SETS: Record<string, MutantSet<never>> = {
   'server/src/coord/envelope.ts#sweepDesignationOf': SWEEP_DESIGNATION_OF_SET as MutantSet<never>,
   'server/src/coord/envelope.ts#fixedLineReplayOf': FIXED_LINE_REPLAY_OF_SET as MutantSet<never>,
   'server/src/coord/envelope.ts#renderTimerFiredLine': TIMER_LINE_SET as MutantSet<never>,
+  'server/src/coord/envelope.ts#renderPairStandsLine': PAIR_LINE_SET as MutantSet<never>,
   'server/src/coord/overlordGate.ts#cardHoldVerdict': CARD_HOLD_SET as MutantSet<never>,
 };

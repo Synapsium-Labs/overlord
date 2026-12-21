@@ -46,7 +46,9 @@ VERBS='waitReady type keys waitLabels probeLabels answerDialog sleep kill9 swapC
 RIG_LAUNCH_FLAGS='--setting-sources --settings --mcp-config --strict-mcp-config --agents --allowedTools --disallowedTools --permission-mode --dangerously-skip-permissions --model --tools --autocompact --append-system-prompt --disable-slash-commands --remote-control --plugin-dir --debug-file --append-system-prompt-file --add-dir'
 # Of those, the ones that take no value (CLI reference, W0 Task 1); every other one takes exactly one, the next argument.
 RIG_LAUNCH_BARE_FLAGS='--strict-mcp-config --dangerously-skip-permissions --disable-slash-commands'
-RIG_LAUNCH_ENV='RIG_EMIT_LOG RIG_STATUS_LOG DOOR_LOG DOOR_NONCE CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_FORK_SUBAGENT CLAUDE_CODE_DISABLE_AGENT_VIEW CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_AUTOCOMPACT_PCT_OVERRIDE DISABLE_AUTO_COMPACT CLAUDE_CODE_DISABLE_CRON CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK'
+# `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS` is Overlord wave 393's: a switch the build's own strings name for keeping a plugin's
+# tool servers off a start, measured by the `ov-start-tools-*` scenarios against a built-in plugin's server.
+RIG_LAUNCH_ENV='RIG_EMIT_LOG RIG_STATUS_LOG DOOR_LOG DOOR_NONCE CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_FORK_SUBAGENT CLAUDE_CODE_DISABLE_AGENT_VIEW CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_AUTOCOMPACT_PCT_OVERRIDE DISABLE_AUTO_COMPACT CLAUDE_CODE_DISABLE_CRON CLAUDE_CODE_DISABLE_BACKGROUND_TASKS CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS'
 RUN_CAP_S=1200
 # A scenario's `kitLiveSettings: true` (Kit W2 PR B, fix round 1, A6): the session row ccd's own composition is run for. The id
 # names the settings file (`@RIG_KIT_SETTINGS@`), and it is the id `kit-live-argv-scenario.test.ts` runs its own ccd spawn under.

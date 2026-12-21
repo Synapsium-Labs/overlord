@@ -1,0 +1,47 @@
+{
+  "base": "b2472baccd7190890b8e88efe685eadb1f5afa14",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "live-chat",
+      "id": "OLCH-1",
+      "tbd": "TBD-experience"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S77",
+      "tbd": "TBD-open"
+    },
+    {
+      "id": "OVD-S78",
+      "tbd": "TBD-resume"
+    },
+    {
+      "id": "OVD-S79",
+      "tbd": "TBD-isolation"
+    },
+    {
+      "id": "OVD-S80",
+      "tbd": "TBD-turn"
+    },
+    {
+      "id": "OVD-S81",
+      "tbd": "TBD-audit"
+    },
+    {
+      "id": "OVD-S82",
+      "tbd": "TBD-attention"
+    },
+    {
+      "id": "OVD-S83",
+      "tbd": "TBD-motion"
+    },
+    {
+      "id": "OVD-S84",
+      "tbd": "TBD-access"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-live-chat-design.md"
+}

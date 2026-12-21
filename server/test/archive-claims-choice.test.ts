@@ -424,13 +424,37 @@ describe('archive — the coordinator of an Idle programme', () => {
     expect((ev as { why: string }).why).toContain('archived or stopped');
   });
 
-  it('archived with no choice keeps its binding: a coordinator that exits keeps it (R7)', async () => {
+  // D-9773: with no choice it is no longer archived at all — the expiry lane would delete the workspace the programme
+  // still names. The door names the programme; nothing is stopped or archived, and the binding stands.
+  it('archived with no choice is refused coordinator-of-programme, naming it: nothing stopped, archived or moved', async () => {
     const b = await box();
     seed(b.home, COORDINATOR);
     idle(b.home);
     idleProgramme(b.coord);
-    expect((await archive(b.app, COORDINATOR)).statusCode).toBe(200);
+    const res = await archive(b.app, COORDINATOR);
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ ok: false, error: 'coordinator-of-programme', programme: 'quiet' });
+    expect(b.ccd()).toEqual([]);
     expect(b.coord.programmeLifecycleRow('quiet')?.coordinator).toBe(COORDINATOR);
+  });
+
+  it('`programme:"keep"` archives it and keeps its binding, knowingly: a coordinator that exits keeps it (R7)', async () => {
+    const b = await box();
+    seed(b.home, COORDINATOR);
+    idle(b.home);
+    idleProgramme(b.coord);
+    expect((await archive(b.app, COORDINATOR, { programme: 'keep' })).statusCode).toBe(200);
+    expect(b.ccd()).toEqual([['ws-archive', '--session', COORDINATOR]]);
+    expect(b.coord.programmeLifecycleRow('quiet')?.coordinator).toBe(COORDINATOR);
+  });
+
+  it('`programme:"end"` with no open run ends the Idle programme, then archives', async () => {
+    const b = await box();
+    seed(b.home, COORDINATOR);
+    idle(b.home);
+    idleProgramme(b.coord);
+    expect((await archive(b.app, COORDINATOR, { programme: 'end' })).statusCode).toBe(200);
+    expect(b.coord.programmeLifecycleRow('quiet')).toMatchObject({ state: 'abandoned', coordinator: null });
   });
 });
 

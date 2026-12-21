@@ -17,7 +17,13 @@
 // Every table is one shape (`TestboxTable`), so the four are one block written once.
 //
 // THE BUILDS (D-8289). Under everything else, `TestBoxBuilds` lists every Claude Code build with its capture verdict, read on
-// its own (`GET /api/testbox/builds`), so a box that is down still shows which builds are trusted.
+// its own (`GET /api/testbox/builds`), so a box that is down still shows which builds are trusted. The list reads the queue's
+// newest try among the builds the fleet's sessions run (the fleet store's rows, as the server's queue reads its tick's), so a
+// refusal at a build no session runs is never named (overlord wave 197, fix round 1 F2). When that try says the box refused
+// the admin lane's login (a `BuildLoginRefusal` word, overlord wave 197), the section hands that try (its word, build and stamp)
+// to the connected card, which shows the remedy the word names (its access line, or a fingerprint to confirm) as it does after
+// an act the box refused: the copy records no act of its own. The try tells a later refusal from one the operator has just
+// cleared (fix round 2 F1).
 //
 // THE CONNECT SURFACE (D-8166, TC15). A block that carries `admin` (a server with the connect routes) mounts `TestBoxConnect`
 // above the card while no box is connected or parity has not passed, and draws the switch's On disabled, with the sentence
@@ -27,7 +33,7 @@
 // LIVE PROBES (D-8290). A status answer that carries the probe block draws one line under the cells, at every width: the
 // day's count against the budget, the running probe and the waiting ones, or why the box takes no probe. A box without
 // the block (an older one, or one that names no probe config directory) draws no line.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, RadioFieldset, Section, Skeleton, elapsedWords, useDesk, useMediaQuery, useNow } from '@overlord/ui';
 import {
@@ -44,6 +50,8 @@ import { TESTBOX_CONNECT_TEXT } from './testboxAdminWords';
 import { TESTBOX_UNANSWERED, testboxFailure } from './testboxFailure';
 import type { TestboxBlock, TestboxPoll } from './useTestboxView';
 import type { BoxSettingRow } from '../../../shared/api';
+import type { BuildLoginRefusalTry } from '../../../shared/claudeBuildTrust';
+import { useFleetStore } from '../stores/fleet';
 
 /** The wide band's query: the width at which the shell's other wide layouts start (`tokens.css`'s 1600). */
 export const TESTBOX_WIDE_QUERY = '(min-width: 1600px)';
@@ -155,12 +163,16 @@ export function TestBoxSection({ poll, fleetRows = null, onFleetChanged }: TestB
   const { view, failure } = poll;
   const card = SETTINGS_CARDS.automation.testbox;
   const band = useBand();
+  const sessions = useFleetStore((s) => s.sessions);
+  const versions = useMemo(() => sessions.map((s) => s.version), [sessions]);
+  const [loginRefusal, setLoginRefusal] = useState<BuildLoginRefusalTry | null>(null);
   return (
     <Section level={3} scope={card.scope} title={card.title} purpose={card.purpose} data-band={band} className="testbox-card">
       {failure === 'not-configured' ? (
         <p className="settings-note">{COLLECT_SECTION_TEXT.notAvailable}</p>
       ) : view !== null && view.block !== null ? (
-        <TestboxBody block={view.block} stale={failure !== null} poll={poll} band={band} fleetRows={fleetRows} onFleetChanged={onFleetChanged} />
+        <TestboxBody block={view.block} stale={failure !== null} poll={poll} band={band} fleetRows={fleetRows} onFleetChanged={onFleetChanged}
+          loginRefusal={loginRefusal} />
       ) : view !== null ? (
         <p className="settings-note">{T.unpolled}</p>
       ) : failure !== null ? (
@@ -169,13 +181,14 @@ export function TestBoxSection({ poll, fleetRows = null, onFleetChanged }: TestB
         <Skeleton lines={3} />
       )}
       {/* D-8289: the trusted Claude Code builds and their capture verdicts, read on their own, whatever the box's state. */}
-      {failure !== 'not-configured' && <TestBoxBuilds band={band} />}
+      {failure !== 'not-configured' && <TestBoxBuilds band={band} versions={versions} onLoginRefusal={setLoginRefusal} />}
     </Section>
   );
 }
 
-function TestboxBody({ block, stale, poll, band, fleetRows, onFleetChanged }: {
+function TestboxBody({ block, stale, poll, band, fleetRows, onFleetChanged, loginRefusal }: {
   block: TestboxBlock; stale: boolean; poll: TestboxPoll; band: TestboxBand; fleetRows: readonly BoxSettingRow[] | null; onFleetChanged?: () => void;
+  loginRefusal: BuildLoginRefusalTry | null;
 }): ReactNode {
   const now = useNow(30_000);
   const [switching, setSwitching] = useState(false);
@@ -248,7 +261,7 @@ function TestboxBody({ block, stale, poll, band, fleetRows, onFleetChanged }: {
         sync={admin === undefined ? undefined : `${admin.connected}:${admin.hostKey}:${admin.parity}:${admin.act?.sub ?? ''}:${admin.act?.outcome ?? ''}`} />}
       {admin?.connected === true && (
         <TestBoxManage band={band} onChanged={poll.reload} onReplaced={() => setReplacing(true)} onKeyNotice={setKeyNotice} fleetRows={fleetRows} onFleetChanged={onFleetChanged}
-          boxRelease={box?.release ?? null} runsInProgress={box?.runs.inProgress ?? 0} />
+          boxRelease={box?.release ?? null} runsInProgress={box?.runs.inProgress ?? 0} loginRefusal={loginRefusal} />
       )}
       <div className="testbox-head" data-testbox="head">
         <div className="testbox-switch" data-testbox="switch">

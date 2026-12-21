@@ -155,7 +155,7 @@ const OUTSIDE_SET_SET: MutantSet<RenewalReadingsModule> = {
 // --------------------------------------------------------------------------------------------------- classUnservableOf
 
 const lane = (seven: number | null, continuity: LaneFacts['continuity'] = 'recorded'): LaneFacts =>
-  ({ anthropic: true, seven, share: null, fableBilling: 'included', continuity });
+  ({ anthropic: true, seven, share: null, fableBilling: 'included', continuity, fableModel: 'unread' });
 const ON = (over: Partial<{ account: string | null; model: string | null; own: LaneFacts | undefined }> = {}) =>
   ({ account: 'lane-a' as string | null, model: 'claude-opus-5-5' as string | null, own: lane(99) as LaneFacts | undefined, ...over });
 

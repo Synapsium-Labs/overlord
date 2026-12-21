@@ -2,6 +2,8 @@
 // which moved the rail's doors into the bar and renamed this file from `instrument-rail`). The jsdom suite
 // (test/instrument-shell.test.tsx) pins the rules and the markup that produce this geometry; this file holds the geometry.
 //
+// Programme console C6: the bar's doors are the wordmark, Projects (the Throne Room while drawn) and the Machinery menu's button;
+// the counted places are the menu's rows, so the badges below print inside the menu, never on the line.
 // The plan's Step 4: with Waiting on you, Inbox and Runs each printing "99+" and seventeen lanes under the line, the bar
 // stays one line at 900, 930, 1100, 1279, 1280 and 1920 (review 1638 A4), by mouse and by touch, nothing in it is cut, and neither it nor the page scrolls
 // sideways (each case prints a DESK-NAV-FIGURE line); the doors show their words from 1280 and their tips below that; a
@@ -33,8 +35,8 @@ const item = (id: number): object => ({
 /** Every badge at its widest print, "99+": a hundred open items, a hundred sessions asking, and a hundred runs whose
  *  coordinator is one of them (refined-bar.browser.test.ts's shape, at three digits). */
 const LANES = seventeenLanes(nowSec);
-/** The fixture with `items` open items: 100 makes Waiting on you print "99+" with the hundred asking sessions (200 in its
- *  name); 1100 makes its count 1200. The widest-tips case reads the widest word, "Waiting on you" (review 1638 A1). */
+/** The fixture with `items` open items: 100 makes Waiting on you count 200 with the hundred asking sessions, and the Inbox and
+ *  Runs rows of the Machinery menu print "99+". */
 function fixtureWith(items: number): AppFixture {
   const waiting = { items: Array.from({ length: items }, (_, i) => item(i + 1)), cleared: [], goals: [] };
   return {
@@ -95,14 +97,13 @@ afterAll(async () => {
   await server?.close();
 });
 
-/** Open Instrument at `view` on `route`, with every lane's card under the line, once the three badges print "99+". */
+/** Open Instrument at `view` on `route`, with every lane's card under the line and the Machinery menu's button drawn. */
 async function open(view: AppView, route: string, fixture: AppFixture = FIXTURE): Promise<Awaited<ReturnType<typeof openApp>>> {
   const opened = await openApp(browser!, view, fixture);
   await seedStripExpanded(opened.ctx);
   await opened.page.goto(server!.origin + route);
   await opened.page.waitForFunction(() => document.querySelectorAll('header.shell-accounts .account-gauge').length === 17
-    && ['Waiting on you, ', 'Inbox, ', 'Runs, '].every((w) => document
-      .querySelector(`nav.ins-doors .ins-door[aria-label^="${w}"] .ins-door-count`)?.textContent === '99+'), undefined, { timeout: 20_000 });
+    && document.querySelector('nav.ins-doors .ins-door[aria-label="Machinery"]') !== null, undefined, { timeout: 20_000 });
   await opened.page.waitForTimeout(300); // the first paint's transitions settle
   return opened;
 }
@@ -120,14 +121,14 @@ describe('the bar fits on one line with every badge at 99+', () => {
               const b = bar.getBoundingClientRect();
               // One line: every child but the face has the line's top. The face is a 32px cell centred in the 44px line, so its
               // top is lower: its centre is the line's, and its height is bounded by the line (below).
-              const kids = [...bar.children].map((c) => ({ face: c.classList.contains('face-mark'), r: c.getBoundingClientRect() }));
+              const kids = [...bar.children].map((c) => ({ face: c.classList.contains('companion-anchor'), r: c.getBoundingClientRect() }));
               const tops = kids.filter((k) => !k.face).map((k) => Math.round(k.r.top));
               const centres = kids.map((k) => Math.round((k.r.top + k.r.bottom) / 2));
               const faceHeights = kids.filter((k) => k.face).map((k) => k.r.height);
               const parts: [string, Element | null][] = [
                 ...[...bar.querySelectorAll('nav.ins-doors > .ins-door')].map((d): [string, Element] => [d.getAttribute('aria-label')!, d]),
                 ['⌘K', bar.querySelector('.ins-command > :last-child')],
-                ['bell', bar.querySelector('.ins-bar-doors > .bell')],
+                ['bell', bar.querySelector('.ins-bar-doors > .waiting-bell')],
                 ['Settings', bar.querySelector('.ins-bar-doors > .ins-door')],
                 ['+', bar.querySelector('.ins-new')],
               ];
@@ -146,7 +147,7 @@ describe('the bar fits on one line with every badge at 99+', () => {
               };
             });
             console.log(`DESK-NAV-FIGURE ${viewName(view)}: bar ${m.figure.bar} px, doors ${m.figure.doors} px, command field ${m.figure.field} px`);
-            expect(m.doorCount, 'the wordmark door and seven doors are measured (Flows the seventh)').toBe(8);
+            expect(m.doorCount, 'the wordmark door, Projects and the Machinery menu are measured (programme console C6)').toBe(3);
             for (const t of m.tops) expect(Math.abs(t - m.tops[0]!), `one line: tops ${m.tops.join(', ')}`).toBeLessThanOrEqual(1);
             expect(m.faceHeights, 'the face is in the bar').toHaveLength(1);
             for (const c of m.centres) expect(Math.abs(c - m.centres[0]!), `one line: centres ${m.centres.join(', ')}`).toBeLessThanOrEqual(1);
@@ -171,21 +172,23 @@ describe('the bar fits on one line with every badge at 99+', () => {
 // the Fleet's, still one line with nothing cut and no sideways scroll; `/fleet` marks the Fleet door alone, and the wordmark
 // nowhere.
 // The plan's matrix asks a light and a dark palette (review 3319 A6): Phosphor, the dark, at every width, and Daylight at 1280.
-describe("the bar with the Overlord's and the Fleet's doors", () => {
+// Programme console C1 retires the desk Fleet door (F5): Projects leads, the Throne Room follows it, and `/fleet` marks the
+// wordmark, the way home, as it does with no Overlord.
+describe("the bar with the Overlord's door", () => {
   for (const [theme, width] of [[PHOSPHOR, 900], [PHOSPHOR, 1100], [PHOSPHOR, 1280], [PHOSPHOR, 1920], ['light', 1280]] as const) {
-    it(`${theme}, ${width}px: one line, every control inside it, and /fleet marks the Fleet door alone`, async () => {
+    it(`${theme}, ${width}px: one line, every control inside it, and /fleet marks the wordmark alone`, async () => {
       const opened = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIXTURE_OVERLORD);
       await seedStripExpanded(opened.ctx);
       const { ctx, page, errors } = opened;
       try {
         await page.goto(server!.origin + '/fleet');
-        await page.waitForSelector('nav.ins-doors [data-command="go-fleet"]', { timeout: 20_000 });
+        await page.waitForSelector('nav.ins-doors [data-command="go-overlord"]', { timeout: 20_000 });
         await page.waitForTimeout(300);
         const m = await page.evaluate(() => {
           const bar = document.querySelector<HTMLElement>('.ins-topbar')!;
           const b = bar.getBoundingClientRect();
           const doors = [...document.querySelectorAll<HTMLElement>('nav.ins-doors > .ins-door')];
-          const parts = [...doors, bar.querySelector('.ins-command > :last-child'), bar.querySelector('.ins-bar-doors > .bell'),
+          const parts = [...doors, bar.querySelector('.ins-command > :last-child'), bar.querySelector('.ins-bar-doors > .waiting-bell'),
             bar.querySelector('.ins-bar-doors > .ins-door'), bar.querySelector('.ins-new')];
           const outside = parts.filter((el) => {
             if (el === null) return true;
@@ -193,15 +196,15 @@ describe("the bar with the Overlord's and the Fleet's doors", () => {
             return r.width === 0 || r.left < b.left - 0.5 || r.right > b.right + 0.5 || r.top < b.top - 0.5 || r.bottom > b.bottom + 0.5;
           }).length;
           return {
-            commands: doors.map((d) => d.getAttribute('data-command')),
+            commands: doors.map((d) => d.getAttribute('data-command') ?? d.getAttribute('aria-label')),
             current: [...document.querySelectorAll('header.shell-accounts [aria-current="page"]')].map((c) => c.getAttribute('data-command')),
             line: b.height, outside,
             barScroll: bar.scrollWidth - bar.clientWidth,
             pageScroll: document.documentElement.scrollWidth - window.innerWidth,
           };
         });
-        expect(m.commands).toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
-        expect(m.current, '/fleet marks exactly one door').toEqual(['go-fleet']);
+        expect(m.commands).toEqual(['go-home', 'go-projects', 'go-overlord', 'Machinery']);
+        expect(m.current, '/fleet marks exactly one door').toEqual(['go-home']);
         expect(m.line, 'the bar is one 44 px line').toBeLessThanOrEqual(44.5);
         expect(m.outside, 'every door, ⌘K, the bell, Settings and + inside the bar').toBe(0);
         expect(m.barScroll, 'the bar does not scroll sideways').toBeLessThanOrEqual(0);
@@ -229,9 +232,10 @@ describe('the doors show words from 1280', () => {
             tips: doors.filter((d) => d.querySelector('.ins-door-tip') !== null).length,
           };
         });
-        expect(m.doors).toBe(7);
-        expect(m.words, 'doors showing their word').toBe(width >= 1280 ? 7 : 0);
-        expect(m.tips, 'doors with a tip').toBe(width >= 1280 ? 0 : 7);
+        // Projects and the Machinery menu's button (programme console C6).
+        expect(m.doors).toBe(2);
+        expect(m.words, 'doors showing their word').toBe(width >= 1280 ? 2 : 0);
+        expect(m.tips, 'doors with a tip').toBe(width >= 1280 ? 0 : 2);
       } finally {
         await ctx.close();
       }
@@ -298,9 +302,9 @@ describe('the tip is drawn below the icon, by hover and by Tab', () => {
         it(`${theme}, ${width}px, ${route}`, async () => {
           const { ctx, page, errors } = await open({ skin: INSTRUMENT, theme, width }, route);
           try {
-            // Hover.
-            await page.hover('nav.ins-doors .ins-door[aria-label^="Runs"]');
-            const hovered = await measureTip(page, 'Runs');
+            // Hover, on the Machinery menu's button (programme console C6: Runs is a row of its menu).
+            await page.hover('nav.ins-doors .ins-door[aria-label="Machinery"]');
+            const hovered = await measureTip(page, 'Machinery');
             expect(hovered.opacity, 'hover: opacity').toBe(1);
             expect(hovered.clippedBy, 'hover: clipped by').toEqual([]);
             expect(hovered.onTop, 'hover: the tip is drawn on top').toBe('tip');
@@ -310,18 +314,18 @@ describe('the tip is drawn below the icon, by hover and by Tab', () => {
             expect(Math.abs(hovered.offCentre), 'hover: centred on the door').toBeLessThanOrEqual(2);
             await page.mouse.move(width - 10, 700);
 
-            // Tab, from the top of the page, until the Accounts door has the focus.
+            // Tab, from the top of the page, until the Projects door has the focus.
             // The click's place sets where Tab starts, so it is the top of the page (the bar's own corner), not a point on the
             // route's body: a point down the page lands on whatever row the route draws there.
             await page.locator('header.shell-accounts').click({ position: { x: 1, y: 1 } });
             let reached = false;
             for (let i = 0; i < 40 && !reached; i += 1) {
               await page.keyboard.press('Tab');
-              reached = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Accounts'
+              reached = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Programmes'
                 && document.activeElement.matches('.ins-door:focus-visible'));
             }
-            expect(reached, 'Tab reaches the Accounts door').toBe(true);
-            const tabbed = await measureTip(page, 'Accounts');
+            expect(reached, 'Tab reaches the Projects door').toBe(true);
+            const tabbed = await measureTip(page, 'Programmes');
             expect(tabbed.opacity, 'Tab: opacity').toBe(1);
             expect(tabbed.clippedBy, 'Tab: clipped by').toEqual([]);
             expect(tabbed.onTop, 'Tab: the tip is drawn on top').toBe('tip');
@@ -340,16 +344,14 @@ describe('the tip is drawn below the icon, by hover and by Tab', () => {
   }
 });
 
-describe('the widest tips, by hover: Waiting on you and Settings (review 1638 A1, A4)', () => {
+// Programme console C6: the widest word on the line is the Machinery menu's ("Machinery"); Waiting on you is the bell's (C2).
+describe('the widest tips, by hover: Machinery and Settings (review 1638 A1, A4)', () => {
   for (const theme of THEMES) {
     for (const width of [900, 1279]) {
-      for (const [door, items] of [['Waiting on you', 1100], ['Settings', 100]] as const) {
-        it(`${theme}, ${width}px, ${door}${door === 'Waiting on you' ? ', its count at 1200' : ''}`, async () => {
-          const { ctx, page, errors } = await open({ skin: INSTRUMENT, theme, width }, '/fleet', fixtureWith(items));
+      for (const door of ['Machinery', 'Settings'] as const) {
+        it(`${theme}, ${width}px, ${door}`, async () => {
+          const { ctx, page, errors } = await open({ skin: INSTRUMENT, theme, width }, '/fleet');
           try {
-            if (door === 'Waiting on you') {
-              await page.waitForSelector('nav.ins-doors .ins-door[aria-label="Waiting on you, 1200 waiting on you"]', { timeout: 20_000 });
-            }
             await page.hover(`header.shell-accounts .ins-door[aria-label^="${door}"]`);
             const fit = await measureTip(page, door);
             expect(fit.opacity, 'opacity').toBe(1);
@@ -370,7 +372,9 @@ describe('the widest tips, by hover: Waiting on you and Settings (review 1638 A1
 
 describe("the current door's underline", () => {
   for (const theme of THEMES) {
-    for (const [route, door] of [['/runs', 'Runs'], ['/fleet', 'Overlord, Home']] as const) {
+    // On `/runs` the Machinery menu's button holds the page (`data-here`, programme console C6) and draws the same underline,
+    // though it is no page (no door of the header is `aria-current` there).
+    for (const [route, door, current] of [['/runs', 'Machinery', 0], ['/fleet', 'Overlord, Home', 1]] as const) {
       it(`${theme}, 1280px, ${route}: 2px of the accent on ${door}'s bottom edge`, async () => {
         const { ctx, page } = await open({ skin: INSTRUMENT, theme, width: 1280 }, route);
         try {
@@ -388,8 +392,8 @@ describe("the current door's underline", () => {
               bottom: parseFloat(after.bottom), position: after.position,
             };
           }, door);
-          expect(m.current, 'the one current door').toHaveLength(1);
-          expect(m.current[0]!.startsWith(door), m.current[0]!).toBe(true);
+          expect(m.current, 'the current doors').toHaveLength(current);
+          if (current === 1) expect(m.current[0]!.startsWith(door), m.current[0]!).toBe(true);
           expect(m.content, 'the underline is drawn').not.toBe('none');
           expect(m.position).toBe('absolute');
           expect(m.height).toBe('2px');
@@ -414,7 +418,7 @@ describe('a touch screen keeps the floor', () => {
           const controls = [...document.querySelectorAll<HTMLElement>('.ins-topbar button, .ins-topbar a[href]')];
           return {
             coarse: matchMedia('(pointer: coarse)').matches,
-            bell: document.querySelector('.ins-topbar .bell') !== null,
+            bell: document.querySelector('.ins-topbar .waiting-bell') !== null,
             count: controls.length,
             small: controls.map((c) => [c.getAttribute('aria-label') ?? c.textContent, c.getBoundingClientRect()] as const)
               .filter(([, r]) => r.width < 44 - 0.5 || r.height < 44 - 0.5)
@@ -423,9 +427,18 @@ describe('a touch screen keeps the floor', () => {
         });
         expect(m.coarse, 'the coarse pointer is emulated').toBe(true);
         expect(m.bell, 'the bell is in the bar').toBe(true);
-        // The wordmark door, seven doors (Flows the seventh), the command field, the bell, Settings and +.
-        expect(m.count, 'controls measured').toBe(12);
+        // The wordmark door, Projects, the Machinery menu's button (programme console C6), the command field, the bell, Settings
+        // and +.
+        expect(m.count, 'including the ongoing tasks button').toBe(8);
         expect(m.small).toEqual([]);
+        // The menu's rows keep the floor too.
+        await page.click('nav.ins-doors .ins-door[aria-label="Machinery"]');
+        await page.waitForSelector('[role="menu"] [role="menuitem"]', { timeout: 20_000 });
+        const rows = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')]
+          .map((r) => [r.getAttribute('aria-label'), r.getBoundingClientRect()] as const)
+          .map(([n, r]) => ({ n, small: r.width < 44 - 0.5 || r.height < 44 - 0.5, out: r.right > window.innerWidth + 0.5 })));
+        expect(rows.length, 'the six rows').toBe(6);
+        expect(rows.filter((r) => r.small || r.out).map((r) => r.n)).toEqual([]);
       } finally {
         await ctx.close();
       }

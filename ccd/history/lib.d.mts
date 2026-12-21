@@ -1327,6 +1327,7 @@ export function decideCardWithdraw(p: CardPassFacts): { act: 'withdraw'; reason:
 // --- W1-B4 Task 1: the sole-copy export's names, numbers, cadence, room and dead-file key (spec §9.15, §9.3, §6.2)
 export const EXPORT_DIR: 'export';
 export const EXPORT_SEGMENT_MAX_BYTES: number;
+export const EXPORT_SEGMENT_MAX_MEMBERSHIPS: number;
 export const EXPORT_PASS_INTERVAL_MS: number;
 export const EXPORT_SEGMENT_FORMAT: number;
 export const SEGMENT_HEADER_BYTES: 100;
@@ -1370,12 +1371,12 @@ export function segmentMayMarkEntry(i: { blobs: readonly { exported: boolean; pr
 export function budgetHeldPass(i: { taken: number; selectionComplete: boolean; written: number; writeStopped: 'budget' | 'off' | null }): boolean;
 // --- W1-B4 Task 2: what one export segment carries (spec §9.15 "What is due", "Write")
 export interface SegmentBlob { key: string; zBytes: number; exported: boolean; pruned: boolean }
-export interface SegmentCandidate extends ExportCandidate { key: string; blobs: readonly SegmentBlob[] }
+export interface SegmentCandidate extends ExportCandidate { key: string; blobs: readonly SegmentBlob[]; memberships?: number }
 export interface SegmentPlan { take: string[]; carry: string[]; stubs: string[]; bytes: number; leftDue: number; oldestLeftDueSinceMs: number | null }
 export const EXPORT_ROW_META_BYTES: number;
 export function planSegment(i: {
-  nowMs: number; homeRetentionDays: Readonly<Record<string, number>>; rows: readonly SegmentCandidate[]; boundBytes: number; reducer?: ExportReducer;
-  takenBefore?: boolean;
+  nowMs: number; homeRetentionDays: Readonly<Record<string, number>>; rows: readonly SegmentCandidate[]; boundBytes: number; boundMemberships?: number;
+  reducer?: ExportReducer; takenBefore?: boolean;
 }): SegmentPlan;
 
 // --- W1-B4 Task 3: export replay's decisions (spec §9.14 "Export replay")

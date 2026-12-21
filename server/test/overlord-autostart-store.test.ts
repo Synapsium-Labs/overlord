@@ -74,7 +74,37 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 169. Undo 169's done-ticket word, then 168's rollout tables and starter column.
+    // Undo newest first, so the reopen replays 156 through 187. Undo 187's run notice word (run notice provenance), then
+    // 186's tracker links (programme console C7), then 185's flow_hidden_templates (Kit wave 18), then 184's
+    // project tables and column (Projects P1), then 183's own-lists capture (own lists W2), then 182's
+    // degrade stays (D-9771), then 181's
+    // server item subject (D-9770), then 180's
+    // flow_pin_moves (Kit wave 17; its index goes with the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
+    // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
+    first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
+    first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    first.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
+    first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
+    first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
+    first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
+    first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
+    first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2 (190's two unread-bound columns go with it)
+    first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
+    first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
+    first.exec('DROP TABLE flow_pin_moves;');
+    first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey');
+    first.exec('DROP TABLE admission_wake_mail;');
+    first.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
+    first.exec('DROP TABLE coord_start_scopes');
+    first.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');
+    // Then 174's three tables (coordinator unattended work U1-5; its
+    // `stall-unattended` row is an INSERT OR IGNORE and may stay), then 172's plan act record (M1-3), then 171's stop latch
+    // (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    first.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
+    first.exec('DROP TABLE coord_plan_acts');
+    first.exec('DROP TABLE collect_new_class_stop');
+    first.exec('ALTER TABLE continuity_generations DROP COLUMN checkpointedAt;');
+    // Undo 169's done-ticket word, then 168's rollout tables and starter column.
     first.exec('ALTER TABLE project_linking DROP COLUMN ticketDone;');
     first.exec('DROP TABLE linear_rollout_shares; DROP TABLE linear_rollout; ALTER TABLE linear_migrations DROP COLUMN startedBy;');
     // Undo 167 (the produced clock's tip table, collaboration 6.1 A); its `stall-produced` row is an INSERT OR IGNORE.

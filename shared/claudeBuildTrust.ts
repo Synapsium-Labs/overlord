@@ -9,6 +9,7 @@
 // with, never a guess. The same file holds the queue's two pure choices (`unrecordedBuilds`, `nextCaptureJob`) and the
 // capture answer's one reader (`readBuildCaptureResult`), so the lane decides nothing of its own.
 import { compareClaudeVersions, isClaudeVersion } from './claudeVersion.js';
+import type { FleetRole } from './fleetRoles.js';
 import type { DeliveryBuildView } from './deliveryResult.js';
 
 // ── the record ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -27,18 +28,31 @@ export const CLAUDE_BUILD_SOURCE_MAP: Record<ClaudeBuildSource, true> = { rig: t
  *  `no-test-box`: no box answers. `no-runner`: the box has no capture runner. `build-absent`: the box holds no checked copy of
  *  the build, and the copy that follows it (below) did not change that. `path-refused`: the box's write guard refused a path
  *  the capture would write. `not-started`: the frame never left the server (the agent link was down). `busy`: the fleet agent
- *  is waiting on another capture. The copy's own three: `copy-refused` (the fleet's copy is not one ccrc sends: absent, not a
- *  regular file, or over the size cap), `copy-failed` (it did not arrive intact, or the lane failed on the way) and
- *  `no-admin-lane` (no admin lane is connected to carry it). A job that went out and got no answer is not one of these: it
- *  was sent, and counts as an attempt. */
+ *  is waiting on another capture. The copy's own four: `copy-refused` (the fleet's copy is not one ccrc sends: absent, not a
+ *  regular file, or over the size cap), `copy-failed` (it did not arrive intact, or the lane failed on the way),
+ *  `no-admin-lane` (no admin lane is connected to carry it), and the three refusals of the lane's own login
+ *  ({@link BuildLoginRefusal}, overlord wave 197), which no retry changes until the operator acts on the Test box card. A
+ *  job that went out and got no answer is not one of these: it was sent, and counts as an attempt. */
 export type BuildCaptureNotSent =
   | 'no-test-box' | 'no-runner' | 'build-absent' | 'path-refused' | 'not-started' | 'busy'
   | BuildCopyFailure;
 
+/** Why the box refused the admin lane's own login, each its own word because each has its own remedy (overlord wave 197, fix
+ *  round 1 F4, the coordinator's call 5422): `admin-login-refused`, the box refused Overlord's access key (the card shows the
+ *  access line again); `admin-host-key-changed`, the box presented another host key than the pinned one (the card shows the
+ *  new fingerprint to confirm); `admin-host-key-unknown`, Overlord has no pinned host key for the box (the card shows the
+ *  box's fingerprint to check and confirm). The copy adapter keeps the lane's code in its word (`server/src/testboxBuildCopy.ts`). */
+export type BuildLoginRefusal = 'admin-login-refused' | 'admin-host-key-changed' | 'admin-host-key-unknown';
+const BUILD_LOGIN_REFUSAL_MAP: Record<BuildLoginRefusal, true> = {
+  'admin-login-refused': true, 'admin-host-key-changed': true, 'admin-host-key-unknown': true,
+};
+export const BUILD_LOGIN_REFUSALS = Object.keys(BUILD_LOGIN_REFUSAL_MAP) as BuildLoginRefusal[];
+export const isBuildLoginRefusal = (v: unknown): v is BuildLoginRefusal => has(BUILD_LOGIN_REFUSAL_MAP, v);
+
 /** Why the copy of a build to the test box did not place it (spec §2.2): the not-sent words a failed copy leaves. */
-export type BuildCopyFailure = 'copy-refused' | 'copy-failed' | 'no-admin-lane';
+export type BuildCopyFailure = 'copy-refused' | 'copy-failed' | 'no-admin-lane' | BuildLoginRefusal;
 const BUILD_COPY_FAILURE_MAP: Record<BuildCopyFailure, true> = {
-  'copy-refused': true, 'copy-failed': true, 'no-admin-lane': true,
+  'copy-refused': true, 'copy-failed': true, 'no-admin-lane': true, ...BUILD_LOGIN_REFUSAL_MAP,
 };
 
 export const BUILD_CAPTURE_NOT_SENT_MAP: Record<BuildCaptureNotSent, true> = {
@@ -260,18 +274,54 @@ export function captureTryOf(steps: readonly CapturePassStep[]): BuildCaptureTry
   return last === undefined || last === 'copied' ? 'not-started' : last;
 }
 
-/** Why the queue cannot capture anything right now, read from the record alone: the queue's newest try sent nothing, and
- *  why (its not-sent word). Null when nothing was tried, or the newest try sent a job, whatever its row says since: a try that
- *  went out and then got its verdict is still the queue's newest act (overlord wave 281; read as no try, the line fell back
- *  to an older queued build's refusal, one the fleet no longer held). The console says it, so the operator is never left
- *  waiting on a capture that cannot happen. */
-export function captureBlockedBy(records: readonly ClaudeBuildRecord[]): BuildCaptureNotSent | null {
+/** Why the queue cannot capture anything right now, read from the record and the builds sessions run (`versions`): the
+ *  queue's newest try at a build a session runs sent nothing, and why (its not-sent word). Null when no such build was tried,
+ *  or its newest try sent a job, whatever its row says since: a try that went out and then got its verdict is still the
+ *  queue's newest act (overlord wave 281; read as no try, the line fell back to an older queued build's refusal, one the
+ *  fleet no longer held). A build no session runs is never tried again (`nextCaptureJob`), so its last refusal is not why
+ *  anything waits now (overlord wave 197, fix round 1 F2: a requeue clears its own build's try, and the line fell back to
+ *  such a row). The console says it, so the operator is never left waiting on a capture that cannot happen. */
+export function captureBlockedBy(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): BuildCaptureNotSent | null {
+  return newestTry(records, versions)?.notSent ?? null;
+}
+
+/** The row the queue tried last, sent or not, among the builds a session runs; null when none of them was ever tried. */
+function newestTry(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): ClaudeBuildRecord | null {
   let last: ClaudeBuildRecord | null = null;
   for (const r of records) {
-    if (r.lastAttemptAt === null) continue;
+    if (r.lastAttemptAt === null || !versions.includes(r.build)) continue;
     if (last === null || r.lastAttemptAt > (last.lastAttemptAt ?? 0)) last = r;
   }
-  return last?.notSent ?? null;
+  return last;
+}
+
+/** THE REFUSED LOGIN, read from the record (overlord wave 197): the newest try's word at a build a session runs
+ *  ({@link captureBlockedBy}'s reading) when the box refused the admin lane's login there, else null. The Test box card shows
+ *  the remedy that word names, and the capture lane raises its Waiting on you item on it
+ *  (`server/src/coord/captureLoginItem.ts`). It never says the login works again: only a pass that copied a build says that
+ *  ({@link captureLoginProved}). */
+export function captureLoginRefusal(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): BuildLoginRefusal | null {
+  return captureLoginRefusalTry(records, versions)?.word ?? null;
+}
+
+/** A refused login and the try that met it: the word, the build and the try's stamp. */
+export interface BuildLoginRefusalTry { readonly word: BuildLoginRefusal; readonly build: string; readonly at: number }
+
+/** {@link captureLoginRefusal}'s reading with the try that met it (overlord wave 197, fix round 2 F1). The Test box card
+ *  clears a refusal once the operator carries out its remedy, and the word alone cannot tell a later refusal from the one
+ *  just cleared: the build and the stamp can. */
+export function captureLoginRefusalTry(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): BuildLoginRefusalTry | null {
+  const r = newestTry(records, versions);
+  return r === null || r.lastAttemptAt === null || !isBuildLoginRefusal(r.notSent) ? null : { word: r.notSent, build: r.build, at: r.lastAttemptAt };
+}
+
+/** Whether one pass's acts prove the box lets the admin lane in (overlord wave 197, fix round 1 F1): the copy placed the build
+ *  (`copied`, which only a login the box let through reaches) and the capture went out after it (`sent`). A pass that sent a
+ *  build the box already held never logged in, so it proves nothing, and nor does a copy whose capture then sent nothing. The
+ *  record keeps only a pass's last act (`captureTryOf`), so only the pass that made it can say this. */
+export function captureLoginProved(steps: readonly CapturePassStep[]): boolean {
+  const copied = steps.indexOf('copied');
+  return copied >= 0 && steps.slice(copied + 1).includes('sent');
 }
 
 // ── the job and its answer ───────────────────────────────────────────────────────────────────────────────────────
@@ -281,9 +331,12 @@ export interface BuildCaptureJob {
   readonly build: string;
   /** Absent: a build-trust capture. `delivery`: one part of the paste delivery recipe (Desktop polish wave 178), named by
    *  `part`; its result is never a verdict and never touches a trust row. `frames` (Desktop polish wave 187): one part of the
-   *  box frames recipe, named the same way, its result never a verdict either. Additive: a job without either is a trust job. */
-  readonly recipe?: 'delivery' | 'frames';
+   *  box frames recipe, named the same way, its result never a verdict either. `own-lists` (Overlord own lists W2): one
+   *  surfaced role's lists capture, named by `role`, its result never a verdict either. `role` travels exactly with
+   *  `own-lists` and `part` exactly with `delivery` or `frames`. Additive: a job without a recipe is a trust job. */
+  readonly recipe?: 'delivery' | 'frames' | 'own-lists';
   readonly part?: number;
+  readonly role?: FleetRole;
 }
 
 /** A capture's answer as the box-side runner states it: the build, whether the replay tests passed, whether they proved

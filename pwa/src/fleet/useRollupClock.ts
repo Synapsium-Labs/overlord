@@ -11,9 +11,13 @@
 // Task G1b (D-7380; review 1152 F1): the same timer also wakes at the next instant a programme box crosses the stall
 // watch's quiet time (`nextStallBoundary`, over the open runs, the frame's `stallQuietMs` and the operator's pause), so
 // a box reads stalled at its boundary with no frame, and `next` is the earlier of the two boundaries.
+// Fix round 1, F1: and at each open programme's own boundary (`nextProgrammeStallBoundary`, the runs grouped by programme,
+// those with no claimant included), so a coordinator's second programme older than its lead, and an orphan with no
+// claimant, read stalled at their thresholds too (the left panel states them by their own last move, with no box). `next`
+// is the earliest of the roll's, the boxes' and the programmes' boundaries.
 import { useEffect, useReducer } from 'react';
 import type { FleetSession, RunSummary } from '../../../shared/api';
-import { nextStallBoundary } from './programmeBoxes';
+import { nextProgrammeStallBoundary, nextStallBoundary } from './programmeBoxes';
 import { nextRollupBoundary } from './rollup';
 import { runLastMove } from './runWords';
 
@@ -24,7 +28,9 @@ export function useRollupClock(
 ): { readonly now: number; readonly next: number | null } {
   const [, wake] = useReducer((n: number) => n + 1, 0);
   const now = Date.now();
-  const next = earliest(nextRollupBoundary(sessions, now), nextStallBoundary(runs, runLastMove, now, stallQuietMs, paused));
+  const next = earliest(
+    earliest(nextRollupBoundary(sessions, now), nextStallBoundary(runs, runLastMove, now, stallQuietMs, paused)),
+    nextProgrammeStallBoundary(runs, runLastMove, now, stallQuietMs, paused));
   useEffect(() => {
     if (next === null) return undefined;
     // A millisecond past the boundary, so the re-render reads the window as closed.

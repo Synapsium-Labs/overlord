@@ -171,7 +171,8 @@ function grid(): Case[] {
 
 describe('the whole domain', () => {
   const cases = grid();
-  it('is 1,680 inputs', () => expect(cases).toHaveLength(1680));
+  // 120 inputs per stall arm: 15 arms since the asleep arm (D-9723) made it 1,800 (14 arms gave 1,680).
+  it('is 1,800 inputs', () => expect(cases).toHaveLength(1800));
   it('matches the oracle on every input', () => {
     for (const { input } of cases) expect(casesDue(input)).toEqual(oracle(input));
   });

@@ -93,6 +93,8 @@ const IMPORTS = [
   "import type { BackupHealth } from './backup.js';",
   "import type { TestboxAct, TestboxActOutcome, TestboxAdminCode, TestboxAdminStatus, TestboxSettingChange } from './testbox-admin.js';",
   "import type { TeamCandidateWire, TeamLinkWire } from './linking.js';",
+  // Programme console C5: the run's worker facts, type-only from `runWorker.ts` (`peers-claims-l0.test.ts` says why).
+  "import type { RunRecordMailFacts, RunStallEscalationField, RunWorkerTurn } from './runWorker.js';",
 ];
 
 describe("the collector switch's L0 vocabulary (path-identity spec §5.7)", () => {

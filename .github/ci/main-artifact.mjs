@@ -20,7 +20,8 @@
 // false `found=true` promotes unproven code, and a false `found=false` makes the gate run the whole suite — so any
 // failure prints no answer at all and exits 1: the gate fails (and promotes nothing), and the daily run reads a
 // failure as "not green" and runs.
-import { appendFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const TRUSTED_EVENTS = ['push', 'schedule', 'workflow_dispatch'];
@@ -112,7 +113,53 @@ export function greenFullSuiteOn({ runs, jobsByRun, repoId, sha }) {
     && (jobsByRun[String(run.id)] ?? []).some((job) => isGreenFullSuiteJob(job)));
 }
 
-async function api(route) {
+// ── the verified head (fast-merge plan 3.5) ───────────────────────────────────────────────────────────────────────────
+// A post-merge verify run (ci.yml on a push to `main`, fast-merge PR 3) ends in one job, VERIFY_JOB. Its evidence is
+// judged as the full suite's is: a workflow RUN on its own fields and one of its JOBS. Only this repository's own
+// `ci.yml` run on a push to `main` counts: a `pull_request` or `merge_group` run with a job of the same name tested
+// another tree, and a push to another branch is no merge. Nothing reads the answer yet (shadow, plan 3.6); PR 4's culprit
+// finder and PR 6's release gate will.
+
+/** The verify job's one spelling; ci-pipeline.test.ts holds ci.yml's `name:` equal to it. */
+export const VERIFY_JOB = 'post-merge verify';
+
+/** Whether `run` is a post-merge verify run that may be evidence: this repository's own `ci.yml` run (base and head) on a
+ *  push to `main`.
+ *  @param {WorkflowRun | null | undefined} run @param {number} repoId @returns {boolean} */
+export function isTrustedVerifyRun(run, repoId) {
+  return !!run
+    && run.path === CI_WORKFLOW_PATH
+    && run.event === 'push'
+    && run.head_branch === 'main'
+    && run.repository?.id === repoId
+    && run.head_repository?.id === repoId;
+}
+
+/** Whether `job` is a successful VERIFY_JOB, by exactly that name.
+ *  @param {Job | null | undefined} job @returns {boolean} */
+export function isVerifyJobGreen(job) {
+  return !!job && job.conclusion === 'success' && job.name === VERIFY_JOB;
+}
+
+/** The newest verified head at or behind `head`: the sha of the first run of `runs` (newest first) that is trusted,
+ *  carries a green VERIFY_JOB, and whose sha `isAncestor` says is an ancestor of `head` (a run of another line is
+ *  skipped); null when none is.
+ *  @param {{ runs: WorkflowRun[], jobsByRun: Record<string, Job[]>, isAncestor: (sha: string) => boolean, head: string,
+ *    repoId: number }} args
+ *  @returns {string | null} */
+export function lastVerified({ runs, jobsByRun, isAncestor, head, repoId }) {
+  for (const run of runs) {
+    if (!isTrustedVerifyRun(run, repoId)) continue;
+    if (!(jobsByRun[String(run.id)] ?? []).some((j) => isVerifyJobGreen(j))) continue;
+    if (run.head_sha === head || isAncestor(run.head_sha)) return run.head_sha;
+  }
+  return null;
+}
+
+/** One REST read with the job's own token (`GITHUB_TOKEN`); a non-2xx answer throws. Exported for culprit.mjs, which reads
+ *  the same API the same way.
+ *  @param {string} route @returns {Promise<any>} */
+export async function api(route) {
   const base = process.env.GITHUB_API_URL || 'https://api.github.com';
   const res = await fetch(`${base}${route}`, {
     headers: {
@@ -133,13 +180,13 @@ function parseArgs(argv) {
   return out;
 }
 
-const PER_PAGE = 100;
+export const PER_PAGE = 100;
 const MAX_PAGES = 100;
 
 /** Every item of a paginated listing (`route` already carries `per_page=100`), page after page until a short
  *  one. A response without the `key` array is malformed, and throws.
  *  @param {string} route @param {string} key @returns {Promise<unknown[]>} */
-async function apiList(route, key) {
+export async function apiList(route, key) {
   const out = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const body = await api(`${route}&page=${page}`);
@@ -151,9 +198,11 @@ async function apiList(route, key) {
   throw new Error(`GET ${route}: more than ${MAX_PAGES} pages`);
 }
 
-/** `green-full-suite --repo OWNER/NAME --repo-id ID --sha SHA`: prints exactly `found=true` or `found=false` on a
- *  decided answer and exits 0; on anything else — a missing argument, an API failure, a malformed response — it
- *  prints no answer and exits 1 (see the header).
+/** `green-full-suite --repo OWNER/NAME --repo-id ID --sha SHA [--run-out FILE]`: prints exactly `found=true` or
+ *  `found=false` on a decided answer and exits 0; on anything else — a missing argument, an API failure, a malformed
+ *  response — it prints no answer and exits 1 (see the header). With `--run-out`, a `found=true` answer also writes the
+ *  deciding run's numeric id and a newline to FILE (the stable promotion reads that run's install times); any other
+ *  outcome creates no file.
  *  @param {string[]} argv */
 async function greenFullSuiteCli(argv) {
   const opt = parseArgs(argv);
@@ -162,7 +211,7 @@ async function greenFullSuiteCli(argv) {
   const sha = opt.sha;
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !opt['repo-id'] || !Number.isInteger(repoId)
     || !sha || !/^[0-9a-f]{40}$/.test(sha)) {
-    throw new Error('usage: node main-artifact.mjs green-full-suite --repo OWNER/NAME --repo-id ID --sha SHA (a full 40-hex sha)');
+    throw new Error('usage: node main-artifact.mjs green-full-suite --repo OWNER/NAME --repo-id ID --sha SHA (a full 40-hex sha) [--run-out FILE]');
   }
   const runs = await apiList(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=${PER_PAGE}`, 'workflow_runs');
   for (const run of runs) {
@@ -174,6 +223,8 @@ async function greenFullSuiteCli(argv) {
   /** @type {Record<string, Job[]>} */
   const jobsByRun = {};
   let found = false;
+  /** @type {number | null} */
+  let decidingRun = null;
   for (const run of trusted) {
     const jobs = await apiList(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=${PER_PAGE}`, 'jobs');
     for (const job of jobs) {
@@ -186,11 +237,86 @@ async function greenFullSuiteCli(argv) {
     if (greenFullSuiteOn({ runs: [run], jobsByRun, repoId, sha })) {
       process.stderr.write(`green-full-suite: run ${run.id} (${run.path}, ${run.event} on ${run.head_branch}) has a green full-suite on ${sha}\n`);
       found = true;
+      decidingRun = run.id;
       break;
     }
   }
   if (!found) process.stderr.write(`green-full-suite: ${trusted.length} trusted run(s) of ${sha}, none with a green full-suite\n`);
+  // The id is a record for the promotion's install-times upload, never part of the answer: a file that cannot be
+  // written is named on stderr and the answer stands (the promotion then finds no run and says so).
+  if (found && opt['run-out']) {
+    try {
+      writeFileSync(opt['run-out'], `${decidingRun}\n`);
+    } catch (e) {
+      process.stderr.write(`green-full-suite: could not write ${opt['run-out']} (${e instanceof Error ? e.message : e}); the answer stands\n`);
+    }
+  }
   process.stdout.write(`found=${found}\n`);
+}
+
+/** The arguments every verified-head subcommand takes, checked; a bad one throws (no answer, exit 1).
+ *  @param {Record<string, string>} opt @param {string} shaKey */
+function verifyArgs(opt, shaKey) {
+  const repo = opt.repo;
+  const repoId = Number(opt['repo-id']);
+  const sha = opt[shaKey];
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo) || !opt['repo-id'] || !Number.isInteger(repoId) || !sha || !/^[0-9a-f]{40}$/.test(sha)) {
+    throw new Error(`usage: --repo OWNER/NAME --repo-id ID --${shaKey} SHA (a full 40-hex sha)`);
+  }
+  return { repo, repoId, sha };
+}
+
+/** Each job of `run`, checked; a malformed one throws. @param {string} repo @param {number} id @returns {Promise<Job[]>} */
+async function jobsOf(repo, id) {
+  const jobs = await apiList(`/repos/${repo}/actions/runs/${id}/jobs?per_page=${PER_PAGE}`, 'jobs');
+  for (const job of jobs) {
+    const j = /** @type {{ name?: unknown, conclusion?: unknown }} */ (job);
+    if (!job || typeof job !== 'object' || typeof j.name !== 'string' || !(j.conclusion === null || typeof j.conclusion === 'string')) {
+      throw new Error(`a job of run ${id} has no name or conclusion`);
+    }
+  }
+  return /** @type {Job[]} */ (jobs);
+}
+
+/** `verified --repo OWNER/NAME --repo-id ID --sha SHA`: `found=true` when a trusted verify run of SHA has a green
+ *  VERIFY_JOB, `found=false` when none has; any failure prints no answer and exits 1, as `green-full-suite` does.
+ *  @param {string[]} argv */
+async function verifiedCli(argv) {
+  const { repo, repoId, sha } = verifyArgs(parseArgs(argv), 'sha');
+  const runs = /** @type {WorkflowRun[]} */ (await apiList(`/repos/${repo}/actions/runs?head_sha=${sha}&per_page=${PER_PAGE}`, 'workflow_runs'));
+  let found = false;
+  for (const run of runs) {
+    if (!run || typeof run !== 'object' || !Number.isInteger(run.id)) throw new Error('a workflow run in the listing has no numeric id');
+    if (!isTrustedVerifyRun(run, repoId) || run.head_sha !== sha) continue;
+    if ((await jobsOf(repo, run.id)).some((j) => isVerifyJobGreen(j))) { found = true; break; }
+  }
+  process.stdout.write(`found=${found}\n`);
+}
+
+/** `last-verified --repo OWNER/NAME --repo-id ID --head SHA`, run in a checkout that holds `head`'s history: `sha=<s>`
+ *  for the newest green verified ancestor of `head` among the newest page of push runs of ci.yml on `main`, `sha=none`
+ *  when there is none there; any failure prints no answer and exits 1.
+ *  @param {string[]} argv */
+async function lastVerifiedCli(argv) {
+  const { repo, repoId, sha: head } = verifyArgs(parseArgs(argv), 'head');
+  const body = await api(`/repos/${repo}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=${PER_PAGE}&page=1`);
+  const runs = body && typeof body === 'object' ? body.workflow_runs : undefined;
+  if (!Array.isArray(runs)) throw new Error('no workflow_runs array in the response');
+  /** @type {Record<string, Job[]>} */
+  const jobsByRun = {};
+  const isAncestor = (sha) => {
+    if (!/^[0-9a-f]{40}$/.test(sha)) return false;
+    try { execFileSync('git', ['merge-base', '--is-ancestor', sha, head], { stdio: 'ignore' }); return true; } catch { return false; }
+  };
+  // Jobs are fetched only for the runs lastVerified would read, newest first, and it stops at the first answer.
+  for (const run of /** @type {WorkflowRun[]} */ (runs)) {
+    if (!run || typeof run !== 'object' || !Number.isInteger(run.id)) throw new Error('a workflow run in the listing has no numeric id');
+    if (!isTrustedVerifyRun(run, repoId)) continue;
+    jobsByRun[String(run.id)] = await jobsOf(repo, run.id);
+    const answer = lastVerified({ runs: [run], jobsByRun, isAncestor, head, repoId });
+    if (answer) { process.stdout.write(`sha=${answer}\n`); return; }
+  }
+  process.stdout.write('sha=none\n');
 }
 
 async function main() {
@@ -230,7 +356,13 @@ async function main() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  if (process.argv[2] === 'green-full-suite') {
+  const verifySubs = { verified: verifiedCli, 'last-verified': lastVerifiedCli };
+  if (process.argv[2] in verifySubs) {
+    verifySubs[/** @type {'verified' | 'last-verified'} */ (process.argv[2])](process.argv.slice(3)).catch((e) => {
+      process.stderr.write(`main-artifact.mjs ${process.argv[2]}: ${e instanceof Error ? e.message : e}\n`);
+      process.exitCode = 1;
+    });
+  } else if (process.argv[2] === 'green-full-suite') {
     greenFullSuiteCli(process.argv.slice(3)).catch((e) => {
       process.stderr.write(`main-artifact.mjs green-full-suite: ${e instanceof Error ? e.message : e}\n`);
       process.exitCode = 1;
