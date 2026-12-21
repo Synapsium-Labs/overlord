@@ -1230,7 +1230,7 @@ describe('measurements (printed)', () => {
 });
 
 // @promise OVD-S77, OVD-S79
-it.fails('live chat gives immediate feedback before the backlog and replaces file identity cleanly', async () => {
+it('live chat gives immediate feedback before the backlog and replaces file identity cleanly', async () => {
   for (const skin of [REFINED, INSTRUMENT]) {
     const app = await openApp(browser!, { width: 390, skin, theme: PHOSPHOR }, FIXTURE);
     const path = '/ws/session/' + SESSION.id;
@@ -1260,7 +1260,7 @@ it.fails('live chat gives immediate feedback before the backlog and replaces fil
 });
 
 // @promise OVD-S80, OVD-S81, OVD-S82
-it.fails('live chat keeps one keyboard audit through commentary, parallel calls, failure and the next prompt', async () => {
+it('live chat keeps one keyboard audit through commentary, parallel calls, failure and the next prompt', async () => {
   for (const skin of [REFINED, INSTRUMENT]) for (const width of [390, 1280, 1920]) {
     const path = '/ws/session/' + SESSION.id;
     const ts = new Date().toISOString();
@@ -1308,7 +1308,7 @@ it.fails('live chat keeps one keyboard audit through commentary, parallel calls,
 }, 90_000);
 
 // @promise OVD-S78
-it.fails('live chat retains visible text through reconnect without duplicating the answer', async () => {
+it('live chat retains visible text through reconnect without duplicating the answer', async () => {
   const sockets: WebSocketRoute[] = [];
   const ts = new Date().toISOString();
   const { ctx, page } = await openApp(browser!, { width: 1280, skin: REFINED, theme: PHOSPHOR }, {

@@ -1573,6 +1573,7 @@ export const OPACITY_REGISTRY = {
 // retuning the "glow means life" motion language in DIRECTION.md, which is a
 // design decision and not a defect fix.
 export const KEYFRAME_TROUGHS = {
+  'shell.css work-orbit 1': 'The sidebar and session working ring rotates at full opacity. Reduced motion leaves the same open ring stationary beside its label.',
   'theme.css dot-breathe 0.55': 'status lamps (.dot--busy, .dot--attention). Reduced motion: animation none, opacity 0.85 — registered and measured above',
   'theme.css skel-shimmer 1': 'a background-position shimmer; the stops set no opacity below 1',
   'theme.css toast-in 0': 'a one-shot entrance from opacity 0; the resting state is opacity 1',

@@ -1529,7 +1529,7 @@ it('workspace swaps time for the menu without shifting the count', async () => {
 });
 
 // @promise OVD-S83, OVD-S84
-it.fails('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
+it('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
   const activeTree: AppFixture = { ...WITH_TRANSCRIPTS, api: {
     ...WITH_TRANSCRIPTS.api,
     '/api/products': { ok: true, unassigned: [], products: [{
