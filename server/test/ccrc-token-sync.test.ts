@@ -1359,3 +1359,330 @@ describe('ccrc token probe --file <path> [--url <base>] (spec §10.3)', () => {
     expect(r.stdout).toContain('ccrc token probe --file <path> [--url <base>]');
   });
 });
+
+// @promise OVD-S102
+it.fails('pair-status: the preflight, before install, answers reachable or unreachable over the server box\'s own SSH route, writes nothing on either box, and a desktop SSH agent does not count', () => {
+  // Two fixture homes, the server box's and the fleet box's, and a recorded SSH transport: an `ssh` stand-in first on the
+  // server box's PATH that records each call and runs its remote command with the fleet box's home. It reaches `fleet-a` with
+  // the server box's own identity, `fleet-desktop` only through a forwarded SSH agent, and nothing else.
+  const serverHome = mkTmp('pair-preflight-server-');
+  const fleetHome = mkTmp('pair-preflight-fleet-');
+  const rec = mkTmp('pair-preflight-rec-');
+  writeFileSync(join(harnessBin(serverHome), 'ssh'), [
+    '#!/usr/bin/env bash',
+    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$@" > "$REC/$n.argv"',
+    'env > "$REC/$n.env"',
+    'cat > "$REC/$n.stdin"',
+    'dest=""; viaagent=yes; [ -n "${SSH_AUTH_SOCK:-}" ] || viaagent=no',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) case "$2" in IdentityAgent=none|IdentityAgent=None) viaagent=no ;; esac; shift 2 ;;',
+    '    -oIdentityAgent=none|-oIdentityAgent=None) viaagent=no; shift ;;',
+    '    -[BbcDEeFIiJLlmOpQRSWw]) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) dest="$1"; shift; break ;;',
+    '  esac',
+    'done',
+    'case "${dest##*@}" in',
+    '  fleet-a) ;;',
+    '  fleet-desktop) [ "$viaagent" = yes ] || { echo "Permission denied (publickey)." >&2; exit 255; } ;;',
+    '  *) echo "ssh: Could not resolve hostname ${dest##*@}: Name or service not known" >&2; exit 255 ;;',
+    'esac',
+    'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  // The operator's shell on the server box carries a desktop's forwarded SSH agent: the preflight must not lean on it.
+  const env = ccrcContainedEnv(serverHome, {
+    PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'),
+  }, { managers: true, curl: 'poison' });
+  assertNoRealTool(env, serverHome);
+  const snapshot = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        out.push(p.slice(root.length) + ' ' + String(st.mode) + ' ' + String(st.size) + ' ' + String(st.mtimeMs));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pair = (args: string[]): Run => {
+    const r = spawnSync('bash', [CCRC, 'pair', 'preflight', ...args], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const before = [snapshot(serverHome), snapshot(fleetHome)];
+  let r = pair(['fleet-a', '--json']);
+  expect([r.code, r.stderr]).toEqual([0, '']);
+  expect(JSON.parse(r.stdout.trim())).toEqual({ preflight: 'reachable' });
+  expect(Number(read(join(rec, 'count')).trim() || '0'), 'the preflight asked the SSH route').toBeGreaterThan(0);
+  r = pair(['fleet-a']);
+  expect(r.code).toBe(0);
+  expect(r.stdout).toMatch(/\breachable\b/);
+  r = pair(['fleet-gone', '--json']);
+  expect(r.code).toBe(12);
+  expect(JSON.parse(r.stdout.trim())).toEqual({ preflight: 'unreachable' });
+  // Reachable only through the desktop's forwarded agent: that is not the server box's own route.
+  r = pair(['fleet-desktop', '--json']);
+  expect(r.code).toBe(12);
+  expect(JSON.parse(r.stdout.trim())).toEqual({ preflight: 'unreachable' });
+  // Bad arguments: no destination, or one that ssh would read as an option. Neither reaches ssh.
+  const asked = read(join(rec, 'count')).trim();
+  expect(pair(['--json']).code).toBe(2);
+  expect(pair(['-oProxyCommand=true', '--json']).code).toBe(2);
+  expect(read(join(rec, 'count')).trim()).toBe(asked);
+  // Nothing was written on either box, and no call asked to forward an agent.
+  expect([snapshot(serverHome), snapshot(fleetHome)]).toEqual(before);
+  for (const f of readdirSync(rec).filter((n) => n.endsWith('.argv'))) {
+    const argv = read(join(rec, f)).split('\n');
+    expect(argv, f).not.toContain('-A');
+    expect(argv.join(' '), f).not.toMatch(/ForwardAgent[= ]yes/i);
+  }
+}, 180_000);
+
+// @promise OVD-S103
+it.fails('pair-status: the status check answers exactly one of paired, not-paired, mismatch, unreachable or unmeasured with its exit code and JSON form, and writes nothing on either box', async () => {
+  // Fixture homes for both boxes, the recorded SSH transport (an `ssh` stand-in that reaches `fleet-a` with the fleet box's
+  // home and nothing else), and a stand-in agent on loopback that accepts a hello carrying the pairing's token.
+  const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
+  const OTHER = ['0dd', 'ba11'].join('').repeat(10).slice(0, 64);
+  const aside = mkTmp('pair-status-agent-');
+  writeFileSync(join(aside, 'token'), TOKEN + '\n', { mode: 0o600 });
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const agent = spawn(nodeBin, ['-e', [
+    'const { WebSocketServer } = require("ws"); const fs = require("fs");',
+    'const [mode, tokenFile, seenFile] = process.argv.slice(1); const want = fs.readFileSync(tokenFile, "utf8").trim();',
+    'const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });',
+    'wss.on("listening", () => console.log(String(wss.address().port)));',
+    'wss.on("connection", (ws) => ws.once("message", (data) => {',
+    '  let hello = null; try { hello = JSON.parse(String(data)); } catch (e) { hello = null; }',
+    '  const right = hello !== null && hello.t === "hello" && hello.token === want;',
+    '  fs.appendFileSync(seenFile, (right ? "right" : "wrong") + "\\n");',
+    '  if (mode === "garbage") { ws.send("not a frame this side knows"); ws.close(1011); return; }',
+    '  if (mode === "accept" && right) { ws.send(JSON.stringify({ t: "ready" })); return; }',
+    '  ws.close(4401, "unauthorized");',
+    '}));',
+  ].join('\n'), 'accept', join(aside, 'token'), join(aside, 'seen')], { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      agent.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      agent.once('exit', (c) => reject(new Error('the stand-in agent exited ' + String(c))));
+    });
+    const snapshot = (root: string): string[] => {
+      const out: string[] = [];
+      const walk = (dir: string): void => {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const p = join(dir, e.name);
+          const st = lstatSync(p);
+          out.push(p.slice(root.length) + ' ' + String(st.mode) + ' ' + String(st.size) + ' ' + String(st.mtimeMs));
+          if (e.isDirectory()) walk(p);
+        }
+      };
+      walk(root);
+      return out.sort();
+    };
+    /** One case: both boxes as `o` describes them, the check run once with `--json` against `dest`. */
+    const status = (o: { server: string | null; fleet: string | null; fleetMode?: number; dest?: string; args?: string[] }) => {
+      const serverHome = mkTmp('pair-status-server-');
+      const fleetHome = mkTmp('pair-status-fleet-');
+      const rec = mkTmp('pair-status-rec-');
+      mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+      mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+      writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
+        + (o.server === null ? '' : 'CCRC_AGENT_URL=ws://127.0.0.1:' + String(port) + '\nCCRC_AGENT_TOKEN=' + o.server + '\n'), { mode: 0o600 });
+      if (o.fleet !== null) {
+        writeFileSync(join(fleetHome, '.ccrc', 'agent.env'),
+          'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + o.fleet + '\n', { mode: 0o600 });
+        if (o.fleetMode !== undefined) chmodSync(join(fleetHome, '.ccrc', 'agent.env'), o.fleetMode);
+      }
+      writeFileSync(join(harnessBin(serverHome), 'ssh'), [
+        '#!/usr/bin/env bash',
+        'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+        'n=$((n + 1)); echo "$n" > "$REC/count"',
+        'printf "%s\\n" "$@" > "$REC/$n.argv"',
+        'env > "$REC/$n.env"',
+        'cat > "$REC/$n.stdin"',
+        'dest=""',
+        'while [ $# -gt 0 ]; do',
+        '  case "$1" in',
+        '    -[BbcDEeFIiJLlmoOpQRSWw]) shift 2 ;;',
+        '    -*) shift ;;',
+        '    *) dest="$1"; shift; break ;;',
+        '  esac',
+        'done',
+        'case "${dest##*@}" in',
+        '  fleet-a) ;;',
+        '  *) echo "ssh: Could not resolve hostname ${dest##*@}: Name or service not known" >&2; exit 255 ;;',
+        'esac',
+        'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+        'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+      const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' },
+        { managers: true, curl: 'poison' });
+      assertNoRealTool(env, serverHome);
+      const before = [snapshot(serverHome), snapshot(fleetHome)];
+      const r = spawnSync('bash', [CCRC, 'pair', 'status', ...(o.args ?? [o.dest ?? 'fleet-a', '--json'])],
+        { encoding: 'utf8', env, input: '', timeout: 60_000 });
+      const after = [snapshot(serverHome), snapshot(fleetHome)];
+      if (o.fleetMode !== undefined) chmodSync(join(fleetHome, '.ccrc', 'agent.env'), 0o600);
+      const recorded = readdirSync(rec).filter((n) => /\.(argv|env|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
+      return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '', wrote: JSON.stringify(after) !== JSON.stringify(before), recorded };
+    };
+    const json = (s: string): unknown => JSON.parse(s.trim());
+    // paired: both boxes hold the same token and the agent accepts it at the server's agent address.
+    let r = status({ server: TOKEN, fleet: TOKEN });
+    expect([r.code, json(r.stdout), r.wrote]).toEqual([0, { status: 'paired' }, false]);
+    expect(read(join(aside, 'seen')), 'the agent was asked, with the pairing\'s token').toContain('right');
+    // not-paired: neither box holds a pairing.
+    r = status({ server: null, fleet: null });
+    expect([r.code, json(r.stdout), r.wrote]).toEqual([10, { status: 'not-paired' }, false]);
+    // mismatch: the boxes hold different tokens; it names the key, never either value.
+    r = status({ server: TOKEN, fleet: OTHER });
+    expect([r.code, r.wrote]).toEqual([11, false]);
+    expect(json(r.stdout)).toEqual({ status: 'mismatch', keys: ['CCRC_AGENT_TOKEN'] });
+    expect(r.stdout + r.stderr).not.toContain(TOKEN);
+    expect(r.stdout + r.stderr).not.toContain(OTHER);
+    // unreachable: the server box cannot reach the fleet box over SSH.
+    r = status({ server: TOKEN, fleet: TOKEN, dest: 'fleet-gone' });
+    expect([r.code, json(r.stdout), r.wrote]).toEqual([12, { status: 'unreachable', route: 'ssh' }, false]);
+    // unmeasured: the fleet box's side cannot be read.
+    r = status({ server: TOKEN, fleet: TOKEN, fleetMode: 0o000 });
+    expect([r.code, json(r.stdout), r.wrote]).toEqual([13, { status: 'unmeasured' }, false]);
+    // The plain form prints the word; bad arguments exit 2 and ask nothing of ssh.
+    r = status({ server: TOKEN, fleet: TOKEN, args: ['fleet-a'] });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/\bpaired\b/);
+    r = status({ server: TOKEN, fleet: TOKEN, args: ['--json'] });
+    expect([r.code, r.recorded]).toEqual([2, '']);
+    r = status({ server: TOKEN, fleet: TOKEN, args: ['-oProxyCommand=true', '--json'] });
+    expect([r.code, r.recorded]).toEqual([2, '']);
+    // The token never rode an ssh argument, environment or standard input, nor the check's own output.
+    r = status({ server: TOKEN, fleet: TOKEN });
+    expect(r.code).toBe(0);
+    expect(r.recorded).not.toContain(TOKEN);
+    expect(r.stdout + r.stderr).not.toContain(TOKEN);
+  } finally {
+    agent.kill('SIGKILL');
+  }
+}, 180_000);
+
+// @promise OVD-S104
+it.fails('pair-status: SSH works and both boxes agree, but the agent does not answer, refuses the token or answers unclassifiably: unreachable (12) naming the agent route, mismatch (11) or unmeasured (13), and nothing written', async () => {
+  // Both boxes hold the same token, read over the recorded SSH transport; the agent address names a loopback port with nobody
+  // listening, or a stand-in agent that refuses every hello, or one that answers a frame no agent sends.
+  const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
+  const aside = mkTmp('pair-agent-down-');
+  writeFileSync(join(aside, 'token'), TOKEN + '\n', { mode: 0o600 });
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const standIn = (mode: string) => spawn(nodeBin, ['-e', [
+    'const { WebSocketServer } = require("ws"); const fs = require("fs");',
+    'const [mode, tokenFile, seenFile] = process.argv.slice(1); const want = fs.readFileSync(tokenFile, "utf8").trim();',
+    'const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });',
+    'wss.on("listening", () => console.log(String(wss.address().port)));',
+    'wss.on("connection", (ws) => ws.once("message", (data) => {',
+    '  let hello = null; try { hello = JSON.parse(String(data)); } catch (e) { hello = null; }',
+    '  const right = hello !== null && hello.t === "hello" && hello.token === want;',
+    '  fs.appendFileSync(seenFile, (right ? "right" : "wrong") + "\\n");',
+    '  if (mode === "garbage") { ws.send("not a frame this side knows"); ws.close(1011); return; }',
+    '  if (mode === "accept" && right) { ws.send(JSON.stringify({ t: "ready" })); return; }',
+    '  ws.close(4401, "unauthorized");',
+    '}));',
+  ].join('\n'), mode, join(aside, 'token'), join(aside, 'seen-' + mode)], { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+  const refusing = standIn('refuse');
+  const garbled = standIn('garbage');
+  const portOf = (c: ReturnType<typeof standIn>) => new Promise<number>((resolve, reject) => {
+    c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+    c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+  });
+  try {
+    const refusePort = await portOf(refusing);
+    const garbagePort = await portOf(garbled);
+    // A port nobody listens on: one this process held a moment ago.
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', () => resolve()));
+    const deadPort = (closed.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const snapshot = (root: string): string[] => {
+      const out: string[] = [];
+      const walk = (dir: string): void => {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const p = join(dir, e.name);
+          const st = lstatSync(p);
+          out.push(p.slice(root.length) + ' ' + String(st.mode) + ' ' + String(st.size) + ' ' + String(st.mtimeMs));
+          if (e.isDirectory()) walk(p);
+        }
+      };
+      walk(root);
+      return out.sort();
+    };
+    const status = (agentPort: number) => {
+      const serverHome = mkTmp('pair-agent-down-server-');
+      const fleetHome = mkTmp('pair-agent-down-fleet-');
+      const rec = mkTmp('pair-agent-down-rec-');
+      mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+      mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+      writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
+        + 'CCRC_AGENT_URL=ws://127.0.0.1:' + String(agentPort) + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
+      writeFileSync(join(fleetHome, '.ccrc', 'agent.env'),
+        'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
+      writeFileSync(join(harnessBin(serverHome), 'ssh'), [
+        '#!/usr/bin/env bash',
+        'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+        'n=$((n + 1)); echo "$n" > "$REC/count"',
+        'printf "%s\\n" "$@" > "$REC/$n.argv"',
+        'env > "$REC/$n.env"',
+        'cat > "$REC/$n.stdin"',
+        'dest=""',
+        'while [ $# -gt 0 ]; do',
+        '  case "$1" in',
+        '    -[BbcDEeFIiJLlmoOpQRSWw]) shift 2 ;;',
+        '    -*) shift ;;',
+        '    *) dest="$1"; shift; break ;;',
+        '  esac',
+        'done',
+        'case "${dest##*@}" in',
+        '  fleet-a) ;;',
+        '  *) echo "ssh: Could not resolve hostname ${dest##*@}: Name or service not known" >&2; exit 255 ;;',
+        'esac',
+        'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+        'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
+        '',
+      ].join('\n'), { mode: 0o755 });
+      const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' },
+        { managers: true, curl: 'poison' });
+      assertNoRealTool(env, serverHome);
+      const before = [snapshot(serverHome), snapshot(fleetHome)];
+      const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+      const after = [snapshot(serverHome), snapshot(fleetHome)];
+      const recorded = readdirSync(rec).filter((n) => /\.(argv|env|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
+      return { code: r.status ?? -1, out: (r.stdout ?? '') + (r.stderr ?? ''), json: JSON.parse((r.stdout ?? '').trim() || 'null') as unknown,
+        wrote: JSON.stringify(after) !== JSON.stringify(before), recorded };
+    };
+    // The agent cannot be reached: unreachable, naming the agent route.
+    let r = status(deadPort);
+    expect([r.code, r.json, r.wrote]).toEqual([12, { status: 'unreachable', route: 'agent' }, false]);
+    // The agent answers and refuses the token it was shown: mismatch.
+    r = status(refusePort);
+    expect([r.code, r.wrote]).toEqual([11, false]);
+    expect(r.json).toMatchObject({ status: 'mismatch' });
+    expect(read(join(aside, 'seen-refuse')), 'the agent was shown the pairing\'s token').toContain('right');
+    // The agent's answer cannot be classified: unmeasured.
+    r = status(garbagePort);
+    expect([r.code, r.json, r.wrote]).toEqual([13, { status: 'unmeasured' }, false]);
+    expect(r.out).not.toContain(TOKEN);
+    expect(r.recorded).not.toContain(TOKEN);
+  } finally {
+    refusing.kill('SIGKILL');
+    garbled.kill('SIGKILL');
+  }
+}, 180_000);
