@@ -460,19 +460,28 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 
-  it('apply without --box-only, which this build does not ship, is refused and writes nothing', () => {
-    // Settings S6 (#5571) ships `export` and `apply <file> --box-only` only; the whole file is applied in the console.
-    // So this holds before and after S6 lands: `apply` with no file, and `apply <file>` without --box-only, are refused,
-    // whatever the wording, and the box's ccrc.env is left as it was.
-    const before = 'CCRC_BACKUP_KEEP=3\n';
+  it('apply of a valid file without --box-only, which this build does not ship, is refused at the terminal and writes nothing', async () => {
+    // settings-3b (#5571) ships `export` and `apply <file> --box-only` only; the whole file is applied in the console. So this
+    // holds before and after settings-3b lands: the operator's own terminal form without --box-only is refused, whatever the
+    // wording, the box's ccrc.env is left byte for byte as it was, and no line waits for the console.
+    const before = 'CCRC_SESSION_SLICE_MEMORY_MAX=4G\nCCRC_BACKUP_KEEP=3\n';
     const home = box('ccrc-settings-set-later-', before);
+    writeFileSync(join(home, '.ccrc', 'node-id'), 'node-1\n');
+    // Valid: an export's shape (a version, a revision, and this box's entry by its node id holding one kept box key and one
+    // retiring key, both in range), the shape the shipped `apply <file> --box-only` writes from. So the refusal below comes
+    // from the missing --box-only and nothing else.
     const doc = join(home, 'settings.json');
-    writeFileSync(doc, JSON.stringify({ format: 'ccrc-settings@1', boxes: { this: { backupKeep: '5' } } }) + '\n');
-    for (const args of [['apply'], ['apply', doc]]) {
-      const r = piped(home, args);
-      expect(r.code, `${args.join(' ')}: ${r.out}`).not.toBe(0);
-    }
+    writeFileSync(doc, `${JSON.stringify({
+      version: 1, revision: 'abcdef01',
+      boxes: { 'node-1': { role: 'server', sessionSliceMemoryMax: '6G' } },
+      retiring: { 'node-1': { CCRC_BACKUP_KEEP: '5' } },
+    }, null, 2)}\n`);
+    const r = await tty(home, ['apply', doc]);
+    expect(r.code, r.out).not.toBe(0);
     expect(readEnv(home)).toBe(before);
+    expect(leftovers(home)).toEqual([]);
+    // The record of lines waiting for the console, which the box-only apply writes.
+    expect(existsSync(join(home, '.ccrc', 'settings-console.json'))).toBe(false);
   }, TIMEOUT);
 
   it('a malformed set is a usage refusal: no key, neither value nor --unset, both, an empty value', () => {
