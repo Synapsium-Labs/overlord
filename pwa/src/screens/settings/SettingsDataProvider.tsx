@@ -143,8 +143,8 @@ function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => 
     [st.view, st.failure, st.reload, st.settle]);
   const c = useCollectLaneView();
   const collect = useMemo<CollectLanePoll>(
-    () => ({ view: c.view, failure: c.failure, reload: c.reload, settle: c.settle }),
-    [c.view, c.failure, c.reload, c.settle]);
+    () => ({ view: c.view, failure: c.failure, reload: c.reload, settle: c.settle, beginSave: c.beginSave }),
+    [c.view, c.failure, c.reload, c.settle, c.beginSave]);
   const d = useDispatchAbandonView();
   const dispatchAbandon = useMemo<DispatchAbandonPoll>(
     () => ({ view: d.view, failure: d.failure, reload: d.reload, settle: d.settle, beginSave: d.beginSave }),

@@ -109,7 +109,7 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
   }, [view]);
 
   // `confirm` only as the key the server sent. Every answer is the server's:
-  // - A reply that reads is settled.
+  // - A readable reply settles unless a newer save or safety reading superseded it.
   // - A 2xx the guard cannot read was answered and may have landed: UNCONFIRMED_TEXT, then a re-read.
   // - A 409 the reader takes as a confirm opens the sheet.
   // - Off refused before the latch is shown inline under the choice, until a newer view lands.
@@ -123,12 +123,13 @@ function CollectLaneBody({ view, stale, poll }: { view: CollectLaneView; stale: 
     const line = from === 'reconfirm' ? reconfirmLine : choiceLine;
     choiceLine.clear();
     reconfirmLine.clear();
+    const current = poll.beginSave?.();
     void api.setCollectLane(request)
       .then(
         (answer) => {
           const reply = answer === 'unreadable' ? null : asCollectLaneView(answer);
           if (reply !== null) {
-            settle(reply);
+            if (!current || current()) settle(reply);
             return;
           }
           line.say(UNCONFIRMED_TEXT);
