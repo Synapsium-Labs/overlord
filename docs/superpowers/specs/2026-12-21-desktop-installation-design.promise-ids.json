@@ -1,0 +1,31 @@
+{
+  "base": "e4332c0a4747e85554863552de9471e4bd426be2",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "desktop-installation",
+      "id": "OINS-1",
+      "tbd": "TBD-desktop"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S73",
+      "tbd": "TBD-install"
+    },
+    {
+      "id": "OVD-S74",
+      "tbd": "TBD-upgrade"
+    },
+    {
+      "id": "OVD-S75",
+      "tbd": "TBD-remove"
+    },
+    {
+      "id": "OVD-S76",
+      "tbd": "TBD-package"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-desktop-installation-design.md"
+}
