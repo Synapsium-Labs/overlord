@@ -123,6 +123,12 @@ input up to and including that item, and whether this is compaction. A new
 question after the item does not change that prefix. The original messages
 and local store stay intact. A different prefix can replay the item again.
 
+When several items were rejected together, the bridge checks both the
+original incoming history and the history remaining after earlier omissions.
+This lets it skip the whole confirmed batch in one request. New provider
+reports apply only to the history actually sent. An edit before an item
+changes its fingerprint. Missing probe data alone never triggers omission.
+
 `prefix-replay:omitted` counts prepared requests that omitted one or more
 such items. It does not count restored reasoning. Compare this with provider
 removals and resumed answer quality. The rejection cache holds at most 4,096
