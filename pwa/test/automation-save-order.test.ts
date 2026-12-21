@@ -364,7 +364,7 @@ it('reconciles the collector mismatch while the Off response is withheld', async
 });
 
 // @promise OVD-S56
-it.fails('retains the collector warning and cached mismatch after the delayed Off reply', async () => {
+it('retains the collector warning and cached mismatch after the delayed Off reply', async () => {
   const card = await collectorVisit();
   await card.finish();
   expect(card.radio('Off')).not.toBeChecked();
@@ -377,7 +377,7 @@ it.fails('retains the collector warning and cached mismatch after the delayed Of
 });
 
 // @promise OVD-S57
-it.fails('lets a pending collector read resolve the warning after a delayed Off reply', async () => {
+it('lets a pending collector read resolve the warning after a delayed Off reply', async () => {
   const card = await collectorVisit();
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(card.reads).toHaveLength(3);
