@@ -1568,21 +1568,20 @@ it('live chat matches sidebar motion to the session, respects reduced motion and
   }
 });
 
-const slimTree: AppFixture = { ...BUSY, api: {
-    ...BUSY.api,
-    '/api/products': { ok: true, unassigned: [], products: [{
-      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
-      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
-      programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
-    }] },
-    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
-      slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
-      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
-    }] },
-  } };
-
 // @promise OVD-S98
 it.fails('compact sidebar gives the detail pane the remaining desktop width', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
   for (const skin of [REFINED, INSTRUMENT]) {
     const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
     try {
@@ -1602,6 +1601,18 @@ it.fails('compact sidebar gives the detail pane the remaining desktop width', as
 
 // @promise OVD-S99
 it('compact sidebar keeps long names accessible and actions aligned at the desktop threshold', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
   for (const skin of [REFINED, INSTRUMENT]) {
     const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 900 }, slimTree);
     try {
@@ -1629,6 +1640,18 @@ it('compact sidebar keeps long names accessible and actions aligned at the deskt
 
 // @promise OVD-S100
 it('compact sidebar leaves the phone fleet full width', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
   for (const skin of [REFINED, INSTRUMENT]) {
     const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, slimTree);
     try {
