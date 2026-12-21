@@ -1,0 +1,77 @@
+import { createElement } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import type { PasskeyListResponse } from '../../shared/api';
+import { api } from '../src/lib/api';
+import { navigate } from '../src/lib/router';
+import { clearScreenCache, peek, settingsKey } from '../src/lib/screenCache';
+import { SettingsDataProvider, useSettingsView, type SettingsPageView } from '../src/screens/settings/SettingsDataProvider';
+
+const AUTH = { authed: true, passkeysEnrolled: 1, mode: 'passphrase' };
+const PASSKEYS: PasskeyListResponse = {
+  credentials: [{ credentialIdB64url: 'AQID', label: 'phone', enrolledAt: 1, lastUsedAt: 2, uvAtEnrollment: true }],
+  storeUnreadable: false,
+};
+let previousPath: string;
+let seen: SettingsPageView | null;
+beforeEach(() => {
+  previousPath = location.pathname + location.search;
+  navigate('/settings/debug');
+  clearScreenCache();
+  seen = null;
+  vi.stubGlobal('fetch', (url: string) => url === '/api/auth/status'
+    ? Promise.resolve(Response.json(AUTH)) : new Promise<never>(() => {}));
+  vi.spyOn(api, 'passkeys').mockResolvedValue(PASSKEYS);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  clearScreenCache();
+  navigate(previousPath);
+});
+
+function Probe() {
+  seen = useSettingsView();
+  return null;
+}
+
+function visit() {
+  render(createElement(SettingsDataProvider, { active: true }, createElement(Probe)));
+}
+
+function view() {
+  if (!seen) throw new Error('No Settings view');
+  return seen;
+}
+
+// Exercise late replies even when the underlying transport ignores cancellation.
+function holdFirstList() {
+  let signal: AbortSignal | undefined;
+  let finish!: (list: PasskeyListResponse) => void;
+  const pending = new Promise<PasskeyListResponse>(resolve => { finish = resolve; });
+  vi.mocked(api.passkeys).mockImplementationOnce(opts => {
+    signal = opts?.signal;
+    return pending;
+  });
+  return {
+    signal: () => signal,
+    async answer(list: PasskeyListResponse) {
+      await act(async () => { finish(list); });
+    },
+  };
+}
+
+it('rejects an earlier list after a Security action refreshes sign-in', async () => {
+  const first = holdFirstList();
+  navigate('/settings/security');
+  visit();
+  await waitFor(() => expect(first.signal()?.aborted).toBe(false));
+  await act(async () => { view().refreshAuth(); });
+  expect(first.signal()?.aborted).toBe(true);
+  expect(api.passkeys).toHaveBeenCalledTimes(2);
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+  await first.answer({ credentials: [], storeUnreadable: false });
+  expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+  expect(peek(settingsKey('passkeys'))?.raw).toEqual(PASSKEYS);
+});
