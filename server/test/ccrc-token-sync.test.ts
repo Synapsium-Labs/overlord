@@ -1545,7 +1545,7 @@ it.fails('pair-status: the status check answers exactly one of paired, not-paire
     // not-paired: neither box holds a pairing.
     r = status({ server: null, fleet: null });
     expect([r.code, json(r.stdout), r.wrote]).toEqual([10, { status: 'not-paired' }, false]);
-    // mismatch: the boxes hold different tokens; it names the key, never either value.
+    // mismatch: the boxes hold different tokens. It names the pairing keys that disagree (here only the token's), never a value.
     r = status({ server: TOKEN, fleet: OTHER });
     expect([r.code, r.wrote]).toEqual([11, false]);
     expect(json(r.stdout)).toEqual({ status: 'mismatch', keys: ['CCRC_AGENT_TOKEN'] });
