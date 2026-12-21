@@ -460,13 +460,17 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 
-  it('the sub-words export and apply are not in this build: refused, nothing written', () => {
+  it('apply without --box-only, which this build does not ship, is refused and writes nothing', () => {
+    // Settings S6 (#5571) ships `export` and `apply <file> --box-only` only; the whole file is applied in the console.
+    // So this holds before and after S6 lands: `apply` with no file, and `apply <file>` without --box-only, are refused,
+    // whatever the wording, and the box's ccrc.env is left as it was.
     const before = 'CCRC_BACKUP_KEEP=3\n';
     const home = box('ccrc-settings-set-later-', before);
-    for (const w of ['export', 'apply']) {
-      const r = piped(home, [w]);
-      expect(r.code, r.out).not.toBe(0);
-      expect(r.out).toMatch(new RegExp(`settings ${w}' is not in this build`));
+    const doc = join(home, 'settings.json');
+    writeFileSync(doc, JSON.stringify({ format: 'ccrc-settings@1', boxes: { this: { backupKeep: '5' } } }) + '\n');
+    for (const args of [['apply'], ['apply', doc]]) {
+      const r = piped(home, args);
+      expect(r.code, `${args.join(' ')}: ${r.out}`).not.toBe(0);
     }
     expect(readEnv(home)).toBe(before);
   }, TIMEOUT);
