@@ -234,7 +234,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
 
       // A degraded renewal reported instead, on the old number or the new one: Not restored, naming the step it stopped at.
       // One word per edge into `degraded` in the generation machine, the number it stops on, and its fixed words.
-      const steps: readonly (readonly [string, number, string])[] = [
+      const steps = [
         ['drain-timed-out', 5, 'its work did not settle in time'],               // draining, deadline (unproven)
         ['switched-off', 5, 'renewal was switched off'],                         // any walk, disarmed
         ['end-failed', 5, 'ending the old conversation failed'],                 // clearing, host-failed before the first half
@@ -245,7 +245,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         ['card-not-read', 6, 'the new conversation did not read its card'],      // carded, deadline
         ['checks-failed', 6, 'the start checks failed'],                         // probing, a second failed round
         ['checks-timed-out', 6, 'the start checks did not finish in time'],      // probing, deadline
-      ];
+      ] as const;
       const d = 'lane-a-project-a-c9';
       expect(sessionGenerationOf(row(d, 'coordinator', { n: 6, phase: 'degraded', stoppedAt: 'checks-failed' })))
         .toMatchObject({ kind: 'live', n: 6, phase: 'degraded', stoppedAt: 'checks-failed' });
