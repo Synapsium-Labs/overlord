@@ -138,7 +138,9 @@ const view = (): SettingsPageView => {
 // Exercise each page-specific reader on its own route while keeping the same provider.
 async function visitBothPages() {
   navigate('/settings/automation');
-  const result = visit();
+  // Let the mocked Automation response settle before navigation cancels that page's reads.
+  let result!: ReturnType<typeof visit>;
+  await act(async () => { result = visit(); });
   await act(async () => { navigate('/settings/debug'); });
   return result;
 }
