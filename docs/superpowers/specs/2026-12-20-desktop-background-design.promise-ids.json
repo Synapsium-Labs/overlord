@@ -1,0 +1,31 @@
+{
+  "base": "7d4df47f8511e06baf67c73bfcb150eead50895a",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "desktop-background",
+      "id": "ODBG-1",
+      "tbd": "TBD-experience"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S52",
+      "tbd": "TBD-hide"
+    },
+    {
+      "id": "OVD-S53",
+      "tbd": "TBD-restore"
+    },
+    {
+      "id": "OVD-S54",
+      "tbd": "TBD-quit"
+    },
+    {
+      "id": "OVD-S55",
+      "tbd": "TBD-trayless"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-desktop-background-design.md"
+}
