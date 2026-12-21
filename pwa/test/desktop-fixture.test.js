@@ -194,7 +194,7 @@ it('rejects unsafe SSH inputs and keeps credentials and connection details out o
 });
 
 // @promise OVD-S90
-it.fails('keeps private console checks independent of public DNS and Fleet placement', async () => {
+it('keeps private console checks independent of public DNS and Fleet placement', async () => {
   const { planAddress, checkAddress } = desktopModule('guided-setup');
   const calls = [];
   const ports = {
@@ -215,7 +215,7 @@ it.fails('keeps private console checks independent of public DNS and Fleet place
 });
 
 // @promise OVD-S91
-it.fails('requires separate approval for DuckDNS and distinguishes printed instructions from completed setup', async () => {
+it('requires separate approval for DuckDNS and distinguishes printed instructions from completed setup', async () => {
   const { planAddress, checkAddress } = desktopModule('guided-setup');
   const plan = planAddress({ mode: 'duckdns', label: 'my-console' });
   assert.equal(plan.exposure, 'duckdns');
@@ -231,7 +231,7 @@ it.fails('requires separate approval for DuckDNS and distinguishes printed instr
 });
 
 // @promise OVD-S92
-it.fails('offers confirmed DNS records and reports conflicting aliases or stale IPv6 without guessing the zone', async () => {
+it('offers confirmed DNS records and reports conflicting aliases or stale IPv6 without guessing the zone', async () => {
   const { planAddress, checkAddress } = desktopModule('guided-setup');
   const name = 'console.team.example.org';
   const target = '192.0.2.8';
@@ -252,7 +252,7 @@ it.fails('offers confirmed DNS records and reports conflicting aliases or stale 
 });
 
 // @promise OVD-S93
-it.fails('retries only verification and preserves the prior console until all checks succeed', async () => {
+it('retries only verification and preserves the prior console until all checks succeed', async () => {
   const { planAddress, checkAddress } = desktopModule('guided-setup');
   const target = '192.0.2.9';
   const plan = planAddress({ mode: 'byo', name: 'new.example.org', ipv4: target });
