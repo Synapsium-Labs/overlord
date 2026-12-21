@@ -16,6 +16,7 @@
 // screens and the toasts — is the same element in both skins, so a switch
 // remounts none of it (`skin-switch.test.tsx`).
 // ToastHost mounts here so stores/screens can fire toasts from anywhere.
+import { getSessionStore } from './stores/session';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BlockScreen } from './components/BlockScreen';
@@ -77,6 +78,21 @@ import { OverlordRoute } from './overlord/OverlordRoute';
 import './styles/shell.css';
 
 export { navigate } from './lib/router';
+
+/** Open the selected socket while the lazy screen loads. The route owns cleanup
+ * even if the operator switches again before the chunk arrives. */
+function SessionRoute({ id }: { id: string }): ReactNode {
+  useEffect(() => {
+    const store = getSessionStore(id);
+    store.getState().connect();
+    return () => store.getState().disconnect();
+  }, [id]);
+  return (
+    <Suspense fallback={<p className="shell-placeholder-copy" role="status">Opening conversation…</p>}>
+      <SessionScreen id={id} routeConnected />
+    </Suspense>
+  );
+}
 
 /** The command layer under the fleet chrome, so "New session" runs the fleet
  *  flows' own door (D-5468). */
@@ -240,10 +256,10 @@ export function App(): ReactNode {
     <HomeRoute />
   ) : route === 'overlord' ? (
     <OverlordRoute />
-  ) : sessionId !== null ? loading(
+  ) : sessionId !== null ? (
     // key remounts per session so per-session UI state (terminal drawer,
     // pickers) never leaks across a sidebar switch.
-    <SessionScreen key={sessionId} id={sessionId} />
+    <SessionRoute key={sessionId} id={sessionId} />
   ) : route === 'setup' ? (
     <SetupRoute />
   ) : route === 'archive' ? (

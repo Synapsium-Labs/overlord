@@ -180,11 +180,13 @@ const paneWidthOf = (width: number): number => width;
 
 // @promise OCCT-1
 export function SessionScreen({
+  routeConnected = false,
   id,
   store,
   fleet,
 }: {
   id: string;
+  routeConnected?: boolean;
   store?: SessionStore; // injectable for tests
   fleet?: FleetStore; // injectable for tests
 }): ReactNode {
@@ -196,6 +198,7 @@ export function SessionScreen({
   const statusUpdatedAt = useStore((s) => s.statusUpdatedAt);
   const uuid = useStore((s) => s.uuid);
   const conn = useStore((s) => s.conn);
+  const streamLive = useStore(s => s.conn === 'open' && s.streamConfirmed);
   const missingFile = useStore((s) => s.missingFile);
   const strandedAccount = useStore((s) => s.strandedAccount);
   const searchComplete = useStore((s) => s.searchComplete);
@@ -323,9 +326,10 @@ export function SessionScreen({
 
   useEffect(() => {
     // Session sockets live with the screen: resume rides `?since=` on return.
+    if (routeConnected) return;
     useStore.getState().connect();
     return () => useStore.getState().disconnect();
-  }, [useStore]);
+  }, [useStore, routeConnected]);
 
   // Opening a session IS the ack — the honest signal that a human looked.
   // Keyed on `id`, not fired only once: navigating from one session straight
@@ -724,11 +728,6 @@ export function SessionScreen({
         {SkinChrome !== null ? <SkinChrome /> : <SessionHeader {...chromeInputs} />}
       </SessionChromeInputs>
 
-      {conn === 'down' && (
-        <div className={`chat-banner chat-banner--offline ${ATTENTION_DOT}`} role="status">
-          Reconnecting…
-        </div>
-      )}
 
       {/* Rung 6 landed (§5.1, §5.2): the transcript being tailed lives under
           ANOTHER account's config dir — history a pre-fix swap left frozen
@@ -801,8 +800,16 @@ export function SessionScreen({
 
       {notice && <p key="handover" className="conversation-handover" role="status">{notice}</p>}
       <div key="body" className="chat-body">
+        {!loading && !streamLive && (
+          <div className={`chat-banner chat-banner--offline ${ATTENTION_DOT}`} role="status">
+            Reconnecting… Showing the last received messages.
+          </div>
+        )}
         {loading ? (
           <div className="chat-skel">
+            <p className="chat-load-status" role="status">
+              {conn === 'down' ? 'Reconnecting…' : conn === 'open' ? 'Loading messages…' : 'Connecting…'}
+            </p>
             <Skeleton lines={1} className="skel--user" />
             <Skeleton lines={3} className="skel--assist" />
             <Skeleton lines={1} className="skel--user" />
@@ -825,7 +832,7 @@ export function SessionScreen({
               id={id}
               events={events}
               pending={pending}
-              busy={pulsing}
+              busy={pulsing && streamLive}
               onRetry={onRetry}
               onDiscard={onDiscard}
               askPending={askPending}

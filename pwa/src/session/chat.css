@@ -2468,6 +2468,32 @@ button.metachip:active {
   text-overflow: ellipsis;
   color: var(--ink-tertiary);
 }
+
+.chat-load-status {
+  margin: 0;
+  font-size: var(--fs-meta);
+  padding-inline: var(--sp-2);
+}
+/* Only routine activity stays on one line. Decision and mail labels need the
+   wrapping layout above so the action stays visible on narrow phones. */
+.chat .tool-activity-row[data-compact] {
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-sm);
+}
+.chat .tool-activity-title { font-family: var(--family-ui); }
+.chat .work-pulse + .tool-activity-state { font-family: var(--family-ui); text-transform: capitalize; }
+.chat .tool-activity-chev { display: inline-flex; }
+@media (hover: hover) {
+  .chat .tool-activity-row:hover { background: var(--bg-surface); }
+}
+.chat .tool-activity-row .work-pulse { margin-inline-end: var(--sp-1); }
+.chat .tool-activity-row[data-compact] .tool-activity-calls,
+.chat .tool-activity-row[data-compact] .tool-activity-state { flex: none; }
+
 /* The first entry that wants the reader, drawn under the collapsed line, and the opened stretch: one column held to the
    reading column, as Refined's opened group is (a long command never widens the scroller). */
 .tool-activity-first,

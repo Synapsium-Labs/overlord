@@ -66,6 +66,9 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
   const { path } = useLocation();
   const store = chrome.store;
   const { sessions, runs } = useHeard(store);
+  const connected = store(s => s.conn === 'open');
+  const working = (s: FleetSession): boolean => connected && s.status === 'busy' && s.bucket === 'working' &&
+    !s.dialogPending && !s.withCoordinator && !s.askSummary && hibernatedSince(s) === null;
   const view = store((s) => s.waiting);
   const flows = useFleetFlows();
   const now = useNow(60_000);
@@ -108,7 +111,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
   const line = (s: FleetSession): ReactNode => (
     <li key={s.id} className="pt-session" data-session={s.id} data-selected={s.id === selectedId || undefined}>
       <BareRow className="pt-open" onClick={() => onOpen(s.id)} title={sessionLabel(s) + " · " + rowStateWord(s)} aria-label={sessionLabel(s) + ", " + rowStateWord(s)}>
-        <StatusDot status={s.bucket} asleep={hibernatedSince(s) !== null} />
+        {working(s) ? <span className="work-pulse" aria-hidden="true" /> : <StatusDot status={s.bucket} asleep={hibernatedSince(s) !== null} />}
         <span className="truncate">{sessionLabel(s)}</span>
 
       </BareRow>
@@ -122,6 +125,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     const href = programmePath(p.slug);
     const current = path === href || path.startsWith(href + '/');
     const lead = p.coordinator;
+    const active = (lead && working(lead)) || p.workers.some(working);
     const moved = p.lastMoveAt === null ? null : new Date(p.lastMoveAt);
     const age = moved && Number.isFinite(moved.getTime()) ? ageWords(moved.getTime(), now) : null;
     const menuOpen = lead && chrome.actions.open && chrome.actions.session?.id === lead.id;
@@ -140,6 +144,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
             <BareRow className="pt-coordinator" title={`${p.title} · ${sessionLabel(lead)} · ${summary}`}
               aria-label={`Open ${p.title} coordinator, ${sessionLabel(lead)}, ${summary}`} onClick={() => onOpen(lead.id)}>
               <span className="truncate">{p.title}</span>
+              {active && !!p.waiting && <span className="work-pulse" aria-hidden="true" />}
             </BareRow>
           ) : (
             <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} aria-current={current ? 'page' : undefined} href={href} title={p.title + " · " + summary} onClick={inAppClick(href)}>
@@ -150,7 +155,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
           {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-current={current ? 'page' : undefined} aria-label={`${p.title} overview`} title={['Programme overview', summary, p.waiting ? W.waiting(p.waiting) : ''].filter(Boolean).join(' · ')}
             href={href} onClick={inAppClick(href)}>
               <Icon name="panel-right-open" />
-              {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
+              {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : active ? <span className="work-pulse" aria-hidden="true" /> : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
             </a>}
           <span className="pt-tail">
             {age && moved && <time title={age} dateTime={moved.toISOString()}>{age.replace('just now', 'now').replace(' ago', '')}</time>}
