@@ -135,10 +135,18 @@ const view = (): SettingsPageView => {
   return seen;
 };
 
+// Exercise each page-specific reader on its own route while keeping the same provider.
+async function visitBothPages() {
+  navigate('/settings/automation');
+  const result = visit();
+  await act(async () => { navigate('/settings/debug'); });
+  return result;
+}
+
 /** A first visit whose reads all land, then leave. */
 async function firstVisit(): Promise<void> {
   answerAll();
-  const r = visit();
+  const r = await visitBothPages();
   await waitFor(() => {
     const v = view();
     expect(v.updates.view).not.toBeNull();
@@ -285,7 +293,7 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
       vi.spyOn(api, m).mockImplementation(down as never);
     }
     vi.stubGlobal('fetch', vi.fn(never));
-    visit();
+    await visitBothPages();
     await waitFor(() => {
       const v = view();
       expect(v.updates.failure).toBe('failed');
@@ -314,7 +322,7 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
     holdAll();
     for (const m of ['collectLane', 'dispatchAbandon', 'testbox'] as const) vi.spyOn(api, m).mockImplementation(notHere as never);
     for (const name of ['collect-lane', 'dispatch-abandon', 'testbox'] as const) expect(peek(settingsKey(name)), name).toBeDefined();
-    visit();
+    await visitBothPages();
     await waitFor(() => {
       const v = view();
       expect([v.collect.view, v.dispatchAbandon.view, v.testbox.view]).toEqual([null, null, null]);
@@ -329,6 +337,7 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
     holdAll();
     const newer = { ...ABANDON, boundMs: 600_000 };
     vi.spyOn(api, 'dispatchAbandon').mockResolvedValue(newer);
+    navigate('/settings/automation');
     visit();
     expect(view().dispatchAbandon.view).toEqual(ABANDON);
     await waitFor(() => expect(view().dispatchAbandon.view).toEqual(newer));
@@ -337,7 +346,8 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
 });
 
 describe('leaving Settings stops its reads (console speed C2, step 5)', () => {
-  it('leaving Settings aborts its six reads', () => {
+  it.each(['automation', 'debug'])('leaving Settings from %s aborts every active read', (section) => {
+    navigate('/settings/' + section);
     const signals = new Map<string, AbortSignal | undefined>();
     for (const m of ['updates', 'stallWatch', 'collectLane', 'dispatchAbandon', 'testbox', 'linearWorkspaces'] as const) {
       vi.spyOn(api, m).mockImplementation(((opts?: { signal?: AbortSignal }) => {
@@ -347,8 +357,9 @@ describe('leaving Settings stops its reads (console speed C2, step 5)', () => {
     }
     vi.stubGlobal('fetch', vi.fn(never));
     const r = visit();
-    expect([...signals.keys()].sort()).toEqual(
-      ['collectLane', 'dispatchAbandon', 'linearWorkspaces', 'stallWatch', 'testbox', 'updates']);
+    expect([...signals.keys()]).toEqual(expect.arrayContaining([
+      'collectLane', 'linearWorkspaces', 'stallWatch', 'updates', section === 'debug' ? 'testbox' : 'dispatchAbandon',
+    ]));
     for (const [m, s] of signals) {
       expect(s, m).toBeInstanceOf(AbortSignal);
       expect(s!.aborted, `${m} before leaving`).toBe(false);
@@ -443,7 +454,7 @@ describe('fix round 1: writes, drops, refused answers and the sign-in failure', 
       vi.spyOn(api, m).mockResolvedValue({ junk: true } as never);
     }
     vi.spyOn(api, 'linearWorkspaces').mockResolvedValue('unreadable');
-    visit();
+    await visitBothPages();
     await waitFor(() => {
       const v = view();
       expect([v.updates.failure, v.stall.failure, v.dispatchAbandon.failure, v.testbox.failure, v.linear.failure])
