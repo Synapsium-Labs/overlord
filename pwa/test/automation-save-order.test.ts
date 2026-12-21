@@ -422,3 +422,49 @@ it('lets a pending collector read resolve the warning after a delayed Off reply'
   expect(card.reads).toHaveLength(3);
   expect(card.writes).toHaveLength(1);
 });
+
+// @promise OVD-S61
+it.fails('keeps shared status active without routine Automation reads on the index', async () => {
+  const advance = startPollClock();
+  const requests: string[] = [];
+  await openAutomation(false, null, requests);
+  await advance(120_000);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(requests).toContain('/api/coord/stall-watch');
+  expect(requests).toContain('/api/coord/collect-lane');
+  for (const name of Object.keys(controls)) expect(requests).not.toContain('/api/coord/' + name);
+});
+
+// @promise OVD-S62
+it.fails('aborts pending Automation reads and stops routine refreshes on departure', async () => {
+  const advance = startPollClock();
+  const cards = Object.values(await openAutomation(false));
+  for (const card of cards) card.holdNextRead();
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(cards.map(card => card.reads[1]?.aborted)).toEqual([false, false, false]);
+  act(() => navigate('/settings'));
+  expect(cards.map(card => card.reads[1]?.aborted)).toEqual([true, true, true]);
+  await advance(120_000);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  for (const card of cards) {
+    expect(card.reads).toHaveLength(2);
+    expect(card.writes).toEqual([]);
+  }
+});
+
+// @promise OVD-S63
+it.fails('refreshes each control once on return and rejects replies from the previous visit', async () => {
+  const cards = await openAutomation(false);
+  const late = Object.values(cards).map(card => card.holdNextRead());
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  for (const card of Object.values(cards)) expect(card.reads).toHaveLength(2);
+  act(() => navigate('/settings'));
+  await act(async () => { navigate('/settings/automation'); });
+  for (const card of Object.values(cards)) expect(card.reads).toHaveLength(3);
+  for (const finish of late) await finish(true);
+  for (const card of Object.values(cards)) {
+    expect(card.radio(false)).toBeChecked();
+    expect(card.writes).toEqual([]);
+  }
+  expect(peek(settingsKey('dispatch-abandon'))?.raw).toEqual(cards['dispatch-abandon'].view());
+});
