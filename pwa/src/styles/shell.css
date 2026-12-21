@@ -425,6 +425,12 @@
 
   /* Fleet as a sidebar: drop the centered 640 cap + 100dvh min so it fills and
      scrolls within the nav pane. (Accounts now live in the top bar, not here.) */
+  /* Keep the session count beside Runs as the desktop column narrows. */
+  .shell-nav .fleet-runs-line > .fleet-count {
+    flex: 1 1 min-content;
+    line-height: var(--lh-normal);
+    text-wrap: balance;
+  }
   .shell-nav .fleet {
     max-width: none;
     min-height: 0;
