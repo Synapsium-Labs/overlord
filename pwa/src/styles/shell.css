@@ -111,7 +111,8 @@
 }
 .phone-bar {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(76px, 1fr);
+  grid-auto-columns: minmax(var(--tap-min), 1fr);
   grid-auto-flow: column;
   padding: var(--sp-1) 0;
 }
@@ -119,9 +120,9 @@
    leaving an uninterrupted scroll surface even above the last row. */
 .app-shell[data-view='fleet']:has(.fleet [data-command='new-session']) .phone-bar {
   /* Include the reserved slot in the bar's measured width so Waiting stays
-     reachable alongside the Throne Room. Projects needs the widest label. */
+     reachable alongside the Throne Room. Programmes needs the widest label. */
   padding-inline-end: calc(var(--tap-min) + var(--sp-1));
-  grid-template-columns: minmax(50px, 1fr);
+  grid-template-columns: minmax(76px, 1fr);
   grid-auto-columns: minmax(var(--tap-min), 1fr);
 }
 @media (max-width: 899.98px) {

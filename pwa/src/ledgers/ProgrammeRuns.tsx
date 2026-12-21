@@ -246,6 +246,9 @@ export function ProgrammeHeadFacts({ view, sessions, fleetFrameSeen, runsHeard, 
   const line = card === null ? '' : cardLine(card, nowMs);
   const coordinatorWord = row.claimedBy === null ? null : coordinatorFactWord(row.coordinatorGone, presence);
   const pending = (row.pendingClose ?? []).map((p) => ({ reason: p.reason, text: pendingCloseLine(p, nowMs) }));
+  // Only omit the aggregate deadline when the reason rows account for every stalled run.
+  const detailed = row.pendingClose?.reduce((n, p) => n + p.count, 0) ?? 0;
+  const stuck = card?.open.filter((r) => r.stuck != null).length ?? 0;
   const target = newestRun(view);
   const resume = target !== null && row.claimedBy !== null
     && resumeShown({ state: open.length > 0 ? 'working' : 'done', ...(row.coordinatorGone === undefined ? {} : { coordinatorGone: row.coordinatorGone }) },
@@ -260,7 +263,7 @@ export function ProgrammeHeadFacts({ view, sessions, fleetFrameSeen, runsHeard, 
       {needs > 0 && (
         <a className="pv-marker" href={waitingPath(row.slug)} onClick={inAppClick(waitingPath(row.slug))}>needs you · {needs}</a>
       )}
-      {line !== '' && <p className="pv-line">{line}</p>}
+      {line !== '' && (stuck === 0 || detailed !== stuck) && <p className="pv-line">{line}</p>}
       <p className="pv-counts">{counts.join(' · ')}</p>
       {row.claimedBy !== null && (
         <p className="pv-coordinator">

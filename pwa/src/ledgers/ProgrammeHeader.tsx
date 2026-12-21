@@ -19,7 +19,7 @@
 // HAND OVER goes through the lifecycle's hand-over door (`api.programmeHandOver`), always behind the step-up, on a sheet that
 // lists the live sessions and starts on the bound coordinator (`handOverChoices`); its refusals are `HAND_OVER_REFUSAL_TEXT`'s.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Popover, PopoverContent, PopoverTrigger, RadioFieldset, RoleBadge, Select, Sheet, TextInput, cn } from '@overlord/ui';
+import { Button, Icon, Popover, PopoverContent, PopoverTrigger, RadioFieldset, RoleBadge, Select, Sheet, TextInput, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
 import type { ProgrammeLifecycle } from '../../../shared/programmeLifecycle';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
@@ -28,7 +28,7 @@ import { inAppClick } from '../fleet/settingsText';
 import { ApiError, api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { apiErrorText, refusalText } from '../lib/refusalWords';
-import { ALL_PROGRAMMES_PATH, programmePath } from '../lib/routes';
+import { ALL_PROGRAMMES_PATH, programmePath, projectPath } from '../lib/routes';
 import {
   END_CHOICES, END_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, edgeStepsUp, endBody, endOffered, handOverChoices, handOverOffered,
   handOverRefusalText, lifecycleOffer, lifecycleWord, type EndChoice, type LifecycleOfferEdge, type ProgrammeStateBody,
@@ -332,8 +332,9 @@ function HandOverDoor({ slug, title, lifecycle, coordinator, sessions, project, 
   );
 }
 
-export function ProgrammeHeader({ slug, title, hue, counters, picker, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
+export function ProgrammeHeader({ parent, slug, title, hue, counters, picker, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
   coordinator = null, sessions = NO_SESSIONS, project = null, call = callState, handOver = callHandOver, stepUpDeps = NO_STEP_UP_DEPS }: {
+  parent?: { id: number; name: string } | null | undefined;
   slug: string; title: string; hue: string;
   counters: readonly Counter[];
   picker: PickerModel;
@@ -359,13 +360,17 @@ export function ProgrammeHeader({ slug, title, hue, counters, picker, lifecycle,
 }): ReactNode {
   return (
     <header className="pv-head ph-head" data-hue={hue}>
-      {back}
+      <div className="ph-context">
+        {back}
+        {parent && <a className={GHOST_ANCHOR} href={projectPath(parent.id)} onClick={inAppClick(projectPath(parent.id))}>{parent.name}</a>}
+        {parent === null && <span>{HEADER_TEXT.unassigned}</span>}
+        <span className="ph-slug">{slug}</span>
+        {lifecycle !== null && <span className="ph-state" data-lifecycle={lifecycle}>{lifecycleWord(lifecycle)}</span>}
+      </div>
       <div className="pv-name ph-name">
         <RoleBadge icon="workflow" label="Programme" title="Programme" className="pv-ico" />
         <h1 className="pv-title">{title}</h1>
         <Picker model={picker} />
-        <span className="ph-slug">{slug}</span>
-        {lifecycle !== null && <span className="ph-state" data-lifecycle={lifecycle}>{lifecycleWord(lifecycle)}</span>}
       </div>
       <div className="ph-bar">
         <ul className="ph-counters" aria-label="Counts">
@@ -380,7 +385,9 @@ export function ProgrammeHeader({ slug, title, hue, counters, picker, lifecycle,
           ))}
         </ul>
         <div className="ph-acts">
-          <Button variant="ghost" size="fit" className="ph-refresh" onClick={onRefresh}>{HEADER_TEXT.refresh}</Button>
+          <Button variant="ghost" size="fit" className="ph-refresh" onClick={onRefresh} aria-label={HEADER_TEXT.refresh} title={HEADER_TEXT.refresh}>
+            <Icon name="refresh-cw" />
+          </Button>
           <LifecycleDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
           <EndDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
           <HandOverDoor slug={slug} title={title} lifecycle={lifecycle} coordinator={coordinator} sessions={sessions} project={project}

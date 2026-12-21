@@ -83,3 +83,14 @@
 .prc-claims .prc-expiry,
 .prc-claims .prc-intent { color: var(--ink-secondary); overflow-wrap: anywhere; }
 .prc-claims .prc-break { margin-inline-start: auto; }
+
+@container prc-runs (min-width: 36rem) and (max-width: 63.999rem) {
+  .prc-cells { gap: var(--sp-3); grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+  .prc-cell { flex-direction: column; align-items: flex-start; }
+  .prc-runs .prc-label { flex: none; }
+}
+.prc-row { padding: var(--sp-3); gap: var(--sp-2); }
+.prc-row .prc-cell { font-size: var(--fs-sm); }
+.prc-row .prc-label { font-size: var(--fs-xs); }
+.prc-row .prc-branch { font-size: var(--fs-xs); }
+.prc-row[data-nested='true'] { border-inline-start: 2px solid var(--edge-strong); }

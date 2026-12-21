@@ -1459,7 +1459,7 @@ it('dashboard opens the original blocking item once and does not answer it on re
 });
 
 // @promise OVD-S50
-it.fails('workspace aligns compact project controls across both skins', async () => {
+it('workspace aligns compact project controls across both skins', async () => {
   const workspaceTree: AppFixture = { ...BUSY, api: {
     ...BUSY.api,
     '/api/products': { ok: true, unassigned: [], products: [{
@@ -1491,7 +1491,7 @@ it.fails('workspace aligns compact project controls across both skins', async ()
 });
 
 // @promise OVD-S51
-it.fails('workspace swaps time for the menu without shifting the count', async () => {
+it('workspace swaps time for the menu without shifting the count', async () => {
   const workspaceTree: AppFixture = { ...BUSY, api: {
     ...BUSY.api,
     '/api/products': { ok: true, unassigned: [], products: [{

@@ -445,7 +445,7 @@ describe('the desk doors, characterized', () => {
         // Programme console C6: Projects, the Machinery menu and Settings in the bar (Waiting on you is the bell's, C2); the
         // menu's rows after them, each with its count. The Docs door is a link at a desk (desktop polish wave 174) that moves
         // this tab, so its name is its word alone.
-        'Projects', 'Machinery', 'Settings',
+        'Programmes', 'Machinery', 'Settings',
         'Runs, 2 needs you', 'Inbox, 3 waiting for you', 'Flows', 'Archive', 'Accounts', 'Docs',
       ]);
       cleanup();
