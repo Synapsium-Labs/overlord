@@ -13,7 +13,7 @@ out of scope:
 manual: none - The control and its words are the console's own.
 ### Requirements to add
 - TBD-renew - Renew a long-lived session from the console and verify the outcome
-  Body: The console SHALL offer Renew now for a session whose generation reads live, with the same substrate-fault gate as Move, send one request while one waits, say when renewal waits and why, and read Renewed only when the generation has advanced with phase live and, for the Overlord, left chat-only.
+  Body: The console SHALL offer Renew now for a session whose generation reads live, with the same substrate-fault gate as Move, send one request while one waits, say when renewal waits and why, and read Renewed only once the generation number has advanced with phase live and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause; otherwise Not restored.
   code: `pwa/src/session/sessionMenu.ts#sessionMenu`
   Scenario: TBD-offer - Renew now is offered where the renew door accepts it
     - GIVEN The Overlord's session has a live generation
@@ -30,7 +30,7 @@ manual: none - The control and its words are the console's own.
     - THEN It says that renewal waits and why, and never claims a renewal is under way
   Scenario: TBD-outcome - Renewed only when the renewal is verified
     - GIVEN A request was recorded
-    - WHEN The generation number advances with phase live and, for the Overlord, it leaves chat-only, or a degraded renewal is reported instead
+    - WHEN The generation number advances with phase live and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause, or a degraded renewal is reported instead
     - THEN The row reads Renewed only in the first case, and otherwise Not restored with the failed step
 ### Requirements to modify
 - none
