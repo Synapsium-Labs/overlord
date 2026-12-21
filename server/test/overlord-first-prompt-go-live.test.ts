@@ -429,7 +429,7 @@ describe('the deciders (wave 405)', () => {
 
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): a start that never goes live, what its hold keeps and what the
 // stop item says of it. It uses this file's rig: the lane's pass creates the body, the hook's reports are stored rows, and the real
-// settle fails the attempt and places the hold. `checks` is each failed launch check, `{ check, reason, names }`, in the check's order.
+// settle fails the attempt and places the hold. `checks` is each failed launch check, `{ check, reason }` and no more, in the check's order.
 // @promise OVD-S98
 it.fails('a first start that fails its check holds its account with the checks it failed', async () => {
   const r = await created();
@@ -439,9 +439,7 @@ it.fails('a first start that fails its check holds its account with the checks i
     tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] } });
   expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
   expect(r.g.r.coord.standingHolds()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId, heldAt: T0 + 300, checks: [
-    { check: 'tools', reason: 'not-in-profile', names: ['mcp__notes__search'] },
-    { check: 'tool-servers', reason: 'not-in-profile', names: ['notes'] },
-    { check: 'skills', reason: 'not-in-profile', names: ['stray-skill'] },
+    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-in-profile' }, { check: 'skills', reason: 'not-in-profile' },
   ] }] });
 });
 
@@ -500,51 +498,60 @@ it.fails('a stop on a build with no measured built-in lists names the build, the
 });
 
 // @promise OVD-S101
-it.fails('a hold keeps, and the stop item shows, only check names, fixed reason words and permitted names, whatever the start reported', async () => {
-  // Names the loads door admits (printable, no space) that must never be kept or shown. Credential shapes are assembled here, so
-  // this file holds none.
+it.fails('a hold keeps, and the stop item and the server log say, only check names and fixed reason words, whatever the start reported', async () => {
+  // Names the loads door admits (printable, no space) that must never be kept, shown or logged. Credential shapes are assembled
+  // here, so this file holds none.
   const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');
   const token = ['ghp', 'Qw7'.repeat(12)].join('_');
   const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', '~/.config/private', 'a1b2c3d4'.repeat(8), 'd4c3b2a1'.repeat(5),
     key, token, '#Private-notes:"never-tell-anyone-what-this-file-says"'];
+  // Nor the plain names of what the start loaded beyond the profile: a skill, an agent, a tool or a tool server.
+  const extras = ['plugin-a:review', 'stray-skill', 'stray-agent', 'mcp__stray-server__search', 'stray-server'];
   const held = heldReport(e).loaded;
   const loaded: StartLoadsReport['loaded'] = { ...held,
     instructions: [{ type: 'User', name: 'PRIVATE-PLAN.md', inWorkspace: false, sha256: 'c9d0e1f2'.repeat(8) }],
-    hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)], skills: ['ccrc-overlord', 'plugin-a:review', 'stray-skill', ...bad],
-    agents: ['Explore', 'overlord-reader', 'stray-agent', ...bad], toolServers: ['door', 'notes', ...bad],
-    tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__notes__search', `mcp__notes__${token}`, ...bad] };
-  const stop = async (profileDigest: string): Promise<{ why: string; holds: string; checks: { check: string; reason: string; names: string[] }[] }> => {
+    hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)], skills: [...held.skills, 'plugin-a:review', 'stray-skill', ...bad],
+    agents: ['Explore', 'overlord-reader', 'stray-agent', ...bad], toolServers: ['door', 'stray-server', ...bad],
+    tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__stray-server__search', `mcp__stray-server__${token}`, ...bad] };
+  const stop = async (profileDigest: string): Promise<{ why: string; log: string; holds: string; checks: { check: string; reason: string }[] }> => {
     const r = await created();
     r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
     const startId = reportStart(r.g, T0 + 100);
     reportLoads(r.g, T0 + 100, T0 + 200, { profileDigest, loaded });
-    expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
-    r.g.clock.t = T0 + 1000;
-    await startPassOf(r.g.deps)();
+    // Every line the settle and the lane's pass log, on any of the console's channels.
+    const real = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+    const lines: string[] = [];
+    const keep = (...said: unknown[]): void => { lines.push(said.map(String).join(' ')); };
+    Object.assign(console, { log: keep, info: keep, warn: keep, error: keep });
+    try {
+      expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+      r.g.clock.t = T0 + 1000;
+      await startPassOf(r.g.deps)();
+    } finally { Object.assign(console, real); }
     const items = r.g.r.db.prepare("SELECT why FROM operator_items WHERE program = 'overlord'").all() as { why: string }[];
     expect(items).toHaveLength(1);
     const read = r.g.r.coord.standingHolds();
-    const holds = (read.ok ? read.holds : []) as readonly { checks?: { check: string; reason: string; names: string[] }[] }[];
-    return { why: items[0]!.why, checks: holds[0]?.checks ?? [],
+    const holds = (read.ok ? read.holds : []) as readonly { checks?: { check: string; reason: string }[] }[];
+    return { why: items[0]!.why, log: lines.join('\n'), checks: holds[0]?.checks ?? [],
       holds: JSON.stringify([read, r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all()]) };
   };
   const same = await stop(e.digest);
-  // An instruction file, a hook and the workspace have no permitted name: the check and its reason are all that is said.
-  expect(same.checks.map((c) => [c.check, c.names])).toEqual([
-    ['tools', ['mcp__notes__search']], ['tool-servers', ['notes']], ['instructions', []], ['skills', ['plugin-a:review', 'stray-skill']],
-    ['agents', ['stray-agent']], ['hooks', []], ['workspace', []],
-  ]);
+  expect(same.checks.map((c) => c.check)).toEqual(['tools', 'tool-servers', 'instructions', 'skills', 'agents', 'hooks', 'workspace']);
   for (const c of same.checks) {
-    expect(Object.keys(c).sort()).toEqual(['check', 'names', 'reason']);
+    expect(Object.keys(c).sort()).toEqual(['check', 'reason']);
     expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
+    // The log still says which check failed and why, in the record's own two words.
+    expect(same.log).toContain(c.check);
+    expect(same.log).toContain(c.reason);
   }
-  expect(same.why).toContain('mcp__notes__search');
+  expect(same.why).toMatch(/tools failed/i);
   // This start ran another launch profile, which holds no account: the check is named, and no part of either digest is.
   const other = await stop('f1e2d3c4'.repeat(8));
   expect(other.why).toMatch(/profile failed/i);
-  for (const digest of ['f1e2d3c4', e.digest.slice(0, 8)]) expect(other.why).not.toContain(digest);
-  for (const text of [same.holds, same.why, other.why]) {
-    for (const b of [...bad, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(text).not.toContain(b);
+  expect(other.log).toContain('profile');
+  for (const text of [other.why, other.log]) for (const digest of ['f1e2d3c4', e.digest.slice(0, 8)]) expect(text).not.toContain(digest);
+  for (const text of [same.holds, same.why, same.log, other.why, other.log]) {
+    for (const b of [...bad, ...extras, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(text).not.toContain(b);
     // Nor any part of a digest: a run of twelve hex digits with a letter in it, which a time never is.
     expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/);
   }

@@ -269,7 +269,7 @@ describe('the ladder\'s load line reads the holds (F4: the composed server\'s bu
 });
 
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): a standing hold carries `checks`, each failed launch check as
-// `{ check, reason, names }` in the sandbox check's own order, or null when none was recorded.
+// `{ check, reason }` and no more, in the sandbox check's own order, or null when none was recorded.
 // @promise OVD-S98
 it.fails('a hold records the checks its start failed, and a later failing start\'s hold carries its own', () => {
   const r = rig();
@@ -277,9 +277,8 @@ it.fails('a hold records the checks its start failed, and a later failing start\
   r.s.insertStartLoads(BODY, report({ tools: [...expected.tools, `mcp__${expected.toolServer}__act`, 'mcp__notes__search'], toolServers: servers }), NOW);
   holdOverlordStart(r.deps, [r.gen], NOW);
   const hold = { lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: NOW };
-  const toolServers = { check: 'tool-servers', reason: 'not-in-profile', names: ['notes'] };
-  expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId: r.startId,
-    checks: [{ check: 'tools', reason: 'not-in-profile', names: ['mcp__notes__search'] }, toolServers] }] });
+  const toolServers = { check: 'tool-servers', reason: 'not-in-profile' };
+  expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId: r.startId, checks: [{ check: 'tools', reason: 'not-in-profile' }, toolServers] }] });
   // A hold names the newest failing start, so its checks are that start's; the date stays the first hold's.
   const later = r.s.insertStart({ sessionId: BODY, reportId: 'r-0002', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
     model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
@@ -303,24 +302,27 @@ it.fails('a hold written before the record reads as not recorded, even when its 
 });
 
 // @promise OVD-S101
-it.fails('a hold placed by the generations pass keeps and serves only safe words, whatever the start reported', async () => {
-  // Names the loads door admits that must never be kept or served. Credential shapes are assembled here, so this file holds none.
+it.fails('a hold placed by the generations pass keeps, serves and logs only check names and fixed reason words, whatever the start reported', async () => {
+  // Names the loads door admits that must never be kept, served or logged, the plain name of an unexpected tool or tool server
+  // among them. Credential shapes are assembled here, so this file holds none.
   const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', 'a1b2c3d4'.repeat(8),
-    ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-'), ['ghp', 'Qw7'.repeat(12)].join('_')];
+    ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-'), ['ghp', 'Qw7'.repeat(12)].join('_'), 'mcp__stray-server__search', 'stray-server'];
   const r = rig();
   expect(r.s.insertStartLoads(BODY, report({
     instructions: [{ type: 'User', name: 'PRIVATE-PLAN.md', inWorkspace: false, sha256: 'c9d0e1f2'.repeat(8) }], hooks: [expected.hookSha256, 'e5f6a7b8'.repeat(8)],
-    tools: [...expected.tools, `mcp__${expected.toolServer}__act`, 'mcp__notes__search', ...bad], toolServers: [expected.toolServer, 'notes', ...bad],
+    tools: [...expected.tools, `mcp__${expected.toolServer}__act`, ...bad], toolServers: [expected.toolServer, ...bad],
   }), NOW)).toMatchObject({ ok: true });
   holdOverlordStart(r.deps, [r.gen], NOW);
   const app = await buildServer({ ...testDeps(), coord: r.s }, new Bus());
   try {
     const res = await app.inject('/api/continuity/account-holds');
-    const checks = (res.json() as { holds: { checks: { check: string; reason: string; names: string[] }[] }[] }).holds[0]!.checks;
-    expect(checks?.map((c) => [c.check, c.names])).toEqual([['tools', ['mcp__notes__search']], ['tool-servers', ['notes']], ['instructions', []], ['hooks', []],
-      ['workspace', []]]);
-    for (const c of checks) expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
-    for (const text of [res.body, JSON.stringify(r.s.db.prepare('SELECT * FROM overlord_account_holds').all())]) {
+    const checks = (res.json() as { holds: { checks: { check: string; reason: string }[] }[] }).holds[0]!.checks;
+    expect(checks?.map((c) => c.check)).toEqual(['tools', 'tool-servers', 'instructions', 'hooks', 'workspace']);
+    for (const c of checks) {
+      expect(Object.keys(c).sort()).toEqual(['check', 'reason']);
+      expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
+    }
+    for (const text of [res.body, r.logs.join('\n'), JSON.stringify(r.s.db.prepare('SELECT * FROM overlord_account_holds').all())]) {
       for (const b of [...bad, 'PRIVATE-PLAN.md']) expect(text).not.toContain(b);
       expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/);
     }
