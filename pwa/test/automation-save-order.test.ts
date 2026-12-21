@@ -113,19 +113,42 @@ async function openAutomation(initial: boolean) {
   return cards;
 }
 
-async function revisit() {
+async function revisit(reads: readonly unknown[]) {
   act(() => navigate('/settings'));
   expect(screen.getByRole('navigation', { name: 'Settings sections' })).toBeInTheDocument();
-  act(() => navigate('/settings/automation'));
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const before = reads.length;
+  await act(async () => { navigate('/settings/automation'); });
+  // Save-order cases need one fresh observation. Foreground a continuously mounted reader
+  // only when entering the page did not already refresh it.
+  if (reads.length === before) {
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  }
 }
+
+it('reads each Automation control once on entry, on the minute and when foregrounded', async () => {
+  vi.useFakeTimers();
+  try {
+    const cards = Object.values(await openAutomation(false));
+    const counts = () => cards.map(card => card.reads.length);
+    expect(counts()).toEqual([1, 1, 1]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_999); });
+    expect(counts()).toEqual([1, 1, 1]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(counts()).toEqual([2, 2, 2]);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(counts()).toEqual([3, 3, 3]);
+    for (const card of cards) expect(card.writes).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it.each(cases)('reads a saved $control choice on return before the reply arrives (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   expect(card.radio(initial)).toBeChecked();
   await card.choose(!initial);
   expect(card.radio(initial)).toBeChecked();
-  await revisit();
+  await revisit(card.reads);
   expect(card.radio(!initial)).toBeChecked();
   expect(card.reads).toHaveLength(2);
   if (control === 'dispatch-abandon') expect(peek(settingsKey('dispatch-abandon'))?.raw).toEqual(card.view());
@@ -194,7 +217,7 @@ it.each(cases)('reconciles a lost $control reply without writing twice (initial 
 it.each(cases)('a late $control reply leaves the newer choice intact (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
-  await revisit();
+  await revisit(card.reads);
   await card.choose(initial);
   await card.finish(1);
   expect(card.radio(initial)).toBeChecked();
@@ -225,7 +248,7 @@ it.each([false, true])('a departed provider cannot evict the new dispatch readin
 it.each(cases)('an older $control save leaves a newer read live (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
-  await revisit();
+  await revisit(card.reads);
   await card.choose(initial);
   await card.finish(1);
   const finish = card.holdNextRead();
@@ -245,7 +268,7 @@ it.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status }))))(
   'a stale $control failure ($status) cannot start a refresh (initial $initial)', async ({ control, initial, status }) => {
     const card = (await openAutomation(initial))[control];
     await card.choose(!initial);
-    await revisit();
+    await revisit(card.reads);
     await card.choose(initial);
     await card.finish(1);
     await card.finish(0, status);
@@ -258,7 +281,7 @@ it.each(cases.flatMap(item => [502, 503].map(status => ({ ...item, status }))))(
 it.each(cases)('an old $control success leaves reconciliation live (initial $initial)', async ({ control, initial }) => {
   const card = (await openAutomation(initial))[control];
   await card.choose(!initial);
-  await revisit();
+  await revisit(card.reads);
   await card.choose(initial);
   const finish = card.holdNextRead();
   await card.finish(1, 502);
@@ -317,7 +340,7 @@ async function collectorVisit() {
   await act(async () => { renderSettings('automation'); });
   expect(radio('Live')).toBeChecked();
   fireEvent.click(radio('Off'));
-  await revisit();
+  await revisit(reads);
   expect(writes).toEqual([{ choice: 'off' }]);
   expect(reads).toHaveLength(2);
   expect(screen.getByText(/database and monotonic journal disagree/)).toBeInTheDocument();
