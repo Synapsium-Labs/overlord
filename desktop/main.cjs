@@ -79,7 +79,6 @@ function installControls(owner, icon) {
   return show;
 }
 
-// @promise ODBG-1
 async function start() {
   const file = path.join(app.getPath('userData'), 'server.txt');
   const saved = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
