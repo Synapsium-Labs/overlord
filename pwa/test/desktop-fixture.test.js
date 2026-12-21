@@ -13,7 +13,7 @@ it('reports an absent desktop helper without guessing another path', () => {
 });
 
 // @promise OVD-S73
-it.fails('offers native launcher integration from the same desktop bundle on each supported system', () => {
+it('offers native launcher integration from the same desktop bundle on each supported system', () => {
   const installer = desktopModule('installation');
   const plan = (platform, arch = 'x64', version = '1.2.3') => installer.installationPlan({ platform, arch, version });
   const windows = plan('win32');
@@ -34,7 +34,7 @@ it.fails('offers native launcher integration from the same desktop bundle on eac
 });
 
 // @promise OVD-S74
-it.fails('uses the release version in native metadata while keeping a stable app identity across upgrades', () => {
+it('uses the release version in native metadata while keeping a stable app identity across upgrades', () => {
   const installer = desktopModule('installation');
   const plan = (platform, arch = 'x64', version = '1.2.3') => installer.installationPlan({ platform, arch, version });
   for (const platform of ['win32', 'darwin', 'linux']) {
@@ -57,7 +57,7 @@ it.fails('uses the release version in native metadata while keeping a stable app
 });
 
 // @promise OVD-S75
-it.fails('limits removal to client payload and its registration, leaving the profile and server alone', () => {
+it('limits removal to client payload and its registration, leaving the profile and server alone', () => {
   const installer = desktopModule('installation');
   const plan = (platform, arch = 'x64', version = '1.2.3') => installer.installationPlan({ platform, arch, version });
   const windows = plan('win32');
@@ -72,7 +72,7 @@ it.fails('limits removal to client payload and its registration, leaving the pro
 });
 
 // @promise OVD-S76
-it.fails('rejects unsupported builds, unsafe versions and missing, empty or mislabeled packages', () => {
+it('rejects unsupported builds, unsafe versions and missing, empty or mislabeled packages', () => {
   const installer = desktopModule('installation');
   const plan = (platform, arch = 'x64', version = '1.2.3') => installer.installationPlan({ platform, arch, version });
   assert.equal(typeof installer.validateInstaller, 'function', 'native output validation is missing');
