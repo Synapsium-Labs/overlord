@@ -754,12 +754,15 @@ it.fails('coordinator context follows the binding, preserves drafts and scopes w
       const link = head.locator('a[href="/programmes/current"]');
       expect(await link.isVisible()).toBe(true);
       expect(await link.textContent()).toContain(LONG_NAME);
+      expect((await link.boundingBox())!.width).toBeGreaterThan(90);
       await link.focus();
       expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
       expect(await head.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       if (width >= 1280) expect(await head.locator('a[href="/projects/4"]').textContent()).toContain('Operations');
       expect((await head.locator('a[href="/programmes/current/waiting"]').textContent())?.trim()).toBe('1');
-      await page.locator('.overview-handle').click();
+      const overview = page.locator('.overview-handle:visible, .keycap--overview:visible').first();
+      if (await overview.getAttribute('aria-expanded') !== 'true') await overview.click();
+      await page.locator('[data-section="programme"] a[href="/programmes/current"]').waitFor({ timeout: 3000 });
       expect(await page.locator('a[href="/programmes/current"]:visible').count()).toBeGreaterThan(1);
       await page.keyboard.press('Escape');
       const draft = page.locator('.chat textarea:visible').first();
