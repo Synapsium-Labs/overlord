@@ -1,8 +1,8 @@
-const { app, BrowserWindow, ipcMain, screen, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, dialog, Menu, Tray, nativeImage, Notification } = require('electron');
 const path = require('node:path');
 
 const fs = require('node:fs');
-const { size, positionFor, inputShape, serverAddress } = require('./platform.cjs');
+const { size, positionFor, inputShape, serverAddress, consoleLifecycle } = require('./platform.cjs');
 
 // Electron cannot position windows on native Wayland. Use XWayland when
 // running under a Wayland compositor, and ordinary X11 on an X desktop.
@@ -18,6 +18,13 @@ function chooseServer(file, current) {
       icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : undefined,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: path.join(__dirname, 'setup.cjs') },
     });
+    const restoreSetup = () => {
+      if (setup.isMinimized()) setup.restore();
+      setup.show();
+      setup.focus();
+    };
+    app.on('second-instance', restoreSetup);
+    setup.once('closed', () => app.off('second-instance', restoreSetup));
     const web = setup.webContents;
     web.setWindowOpenHandler(() => ({ action: 'deny' }));
     web.on('will-navigate', event => event.preventDefault());
@@ -35,6 +42,44 @@ function chooseServer(file, current) {
   });
 }
 
+function installControls(owner, icon) {
+  let tray;
+  let explained = false;
+  const mac = process.platform === 'darwin';
+  const { show, quit } = consoleLifecycle(app, owner, () => {
+    if (explained) return;
+    explained = true;
+    const title = 'Overlord is running in the background';
+    const body = 'Open Overlord again to return. Choose Quit Overlord or press ' +
+      (mac ? 'Command+Q' : 'Ctrl+Q') + ' in the console to exit.';
+    if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+    else void dialog.showMessageBox({ message: title, detail: body });
+  });
+  const reopen = { label: 'Show Overlord', click: show };
+  const exit = { label: 'Quit Overlord', accelerator: 'CommandOrControl+Q', click: quit };
+  const controls = [reopen, { type: 'separator' }, exit];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: mac ? 'Overlord' : 'File', submenu: [
+      ...(mac ? [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }] : []),
+      { role: 'close' }, ...controls,
+    ] },
+    { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+  ]));
+  // Desktop environments without a notification area still have repeat launch
+  // and the native console menu. Never require a tray to reach the console.
+  try {
+    tray = new Tray(nativeImage.createFromPath(icon).resize({ width: mac ? 18 : 24 }));
+    tray.setToolTip('Overlord');
+    tray.setContextMenu(Menu.buildFromTemplate(controls));
+    if (!mac) tray.on('click', show);
+  } catch (error) {
+    console.warn('Overlord tray unavailable:', error.message);
+  }
+  owner.once('closed', () => tray?.destroy());
+  return show;
+}
+
+// @promise ODBG-1
 async function start() {
   const file = path.join(app.getPath('userData'), 'server.txt');
   const saved = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
@@ -43,8 +88,9 @@ async function start() {
     ? { target: serverAddress(configured) }
     : await chooseServer(file, configured ? serverAddress(configured).origin : '');
   const trusted = url => URL.canParse(url) && new URL(url).origin === target.origin;
+  const icon = app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : path.join(__dirname, 'icons/caret-512.png');
   const owner = new BrowserWindow({
-    icon: app.isPackaged ? path.join(process.resourcesPath, 'caret-512.png') : path.join(__dirname, 'icons/caret-512.png'),
+    icon,
     width: 1320, height: 900, minWidth: 920, minHeight: 560, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -52,6 +98,7 @@ async function start() {
     },
   });
   setup?.close();
+  let showConsole;
   owner.setTitle('Overlord — ' + target.host);
   owner.on('page-title-updated', event => event.preventDefault());
   const web = owner.webContents;
@@ -106,7 +153,7 @@ async function start() {
   ipcMain.on('activity', (event, action, x, y) => {
     if (!pet || pet.isDestroyed() || owner.isDestroyed() || event.sender !== web ||
         event.senderFrame !== web.mainFrame || !trusted(web.getURL())) return;
-    if (action === 'focus') { if (owner.isMinimized()) owner.restore(); owner.focus(); return; }
+    if (action === 'focus') { showConsole?.(); return; }
     if (action === 'end') { drag = undefined; return; }
     if (process.platform === 'linux' && action === 'shape') {
       const rects = inputShape(x);
@@ -131,6 +178,7 @@ async function start() {
   });
   try {
     await owner.loadURL(target.href);
+    if (!owner.isDestroyed()) showConsole = installControls(owner, icon);
   } catch {
     if (owner.isDestroyed()) return;
     const { response } = await dialog.showMessageBox(owner, {
@@ -142,8 +190,13 @@ async function start() {
   }
 }
 
-app.whenReady().then(start).catch(error => {
-  dialog.showErrorBox('Cannot open Overlord', error.message);
+if (!app.requestSingleInstanceLock()) {
   app.quit();
-});
-app.on('window-all-closed', () => app.quit());
+} else {
+  app.on('will-quit', () => app.releaseSingleInstanceLock());
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(start).catch(error => {
+    dialog.showErrorBox('Cannot open Overlord', error.message);
+    app.quit();
+  });
+}

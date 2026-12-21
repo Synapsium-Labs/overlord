@@ -4,7 +4,7 @@ import platform from '../../desktop/platform.cjs';
 import assert from 'node:assert/strict';
 
 // @promise OVD-S52
-it.fails('closing the console twice hides it without closing its companion', () => {
+it('closing the console twice hides it without closing its companion', () => {
   const app = new EventEmitter(), owner = new EventEmitter();
   const calls = [];
   Object.assign(owner, {
@@ -20,7 +20,7 @@ it.fails('closing the console twice hides it without closing its companion', () 
 });
 
 // @promise OVD-S53
-it.fails('task selection and a second launch show the same console before focusing it', () => {
+it('task selection and a second launch show the same console before focusing it', () => {
   const app = new EventEmitter(), owner = new EventEmitter();
   const calls = [];
   Object.assign(owner, {
@@ -34,7 +34,7 @@ it.fails('task selection and a second launch show the same console before focusi
 });
 
 // @promise OVD-S54
-it.fails('explicit quit and system session end allow real window destruction', () => {
+it('explicit quit and system session end allow real window destruction', () => {
   for (const stop of ['quit', 'before-quit', 'session-end']) {
     const app = new EventEmitter(), owner = new EventEmitter();
     const calls = [];
@@ -49,7 +49,7 @@ it.fails('explicit quit and system session end allow real window destruction', (
 });
 
 // @promise OVD-S55
-it.fails('a trayless profile with no companion restores on activation and can quit', () => {
+it('a trayless profile with no companion restores on activation and can quit', () => {
   const app = new EventEmitter(), owner = new EventEmitter();
   let visible = true, exited = false;
   Object.assign(owner, {
