@@ -38,4 +38,37 @@ function serverAddress(value) {
   return url;
 }
 
-module.exports = { size, positionFor, inputShape, serverAddress };
+// Keep the connected renderer (and its authorized companion) alive across
+// ordinary closes. Setup and startup errors retain their normal exit path.
+function consoleLifecycle(app, owner, onHide = () => {}) {
+  let exiting = false;
+  function show() {
+    if (exiting || owner.isDestroyed()) return;
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  }
+  function beginExit() { exiting = true; }
+  function quit() {
+    beginExit();
+    app.quit();
+  }
+  app.on('before-quit', beginExit);
+  app.on('activate', show);
+  app.on('second-instance', show);
+  owner.on('session-end', beginExit);
+  owner.on('close', event => {
+    if (exiting) return;
+    event.preventDefault();
+    owner.hide();
+    onHide();
+  });
+  owner.once('closed', () => {
+    app.off('before-quit', beginExit);
+    app.off('activate', show);
+    app.off('second-instance', show);
+  });
+  return { show, quit };
+}
+
+module.exports = { consoleLifecycle, size, positionFor, inputShape, serverAddress };

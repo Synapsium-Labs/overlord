@@ -24,7 +24,7 @@ To override the saved server for a launch, set `OVERLORD_URL` to its HTTPS addre
 2. Drag the character to move it. Click it to hide or show ongoing tasks.
 3. Select a task to return to its session. Hover beside the character to reveal the close button, or press Escape while the companion has focus.
 
-Minimize the console to keep the character above other apps. Closing the console closes the companion too. Floating is opt-in each run. The launcher remembers the position during that run. Task summaries may be visible during screen sharing. Supported browsers offer a standard picture-in-picture window instead.
+Closing a connected console hides it. The floating character stays available if enabled. Select a task, open the launcher again or choose **Show Overlord** from the tray to return. To exit, choose **Quit Overlord** in the tray or application menu, or press Ctrl+Q (Command+Q on macOS) in the console. Floating is opt-in each run. The launcher remembers the position during that run. Task summaries may be visible during screen sharing. Supported browsers offer a standard picture-in-picture window instead.
 
 ## App icon
 
