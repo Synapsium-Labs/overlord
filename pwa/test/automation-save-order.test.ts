@@ -362,3 +362,31 @@ it('reconciles the collector mismatch while the Off response is withheld', async
   expect(screen.queryByText(/database and monotonic journal disagree/)).toBeNull();
   expect(card.writes).toHaveLength(1);
 });
+
+// @promise OVD-S52
+it.fails('retains the collector warning and cached mismatch after the delayed Off reply', async () => {
+  const card = await collectorVisit();
+  await card.finish();
+  expect(card.radio('Off')).not.toBeChecked();
+  expect(card.radio('Live')).not.toBeChecked();
+  expect(screen.getByText(/database and monotonic journal disagree/)).toBeInTheDocument();
+  expect(peek(settingsKey('collect-lane'))?.raw).toEqual(card.mismatch);
+  expectCollectorWarningOnIndex();
+  expect(card.reads).toHaveLength(2);
+  expect(card.writes).toHaveLength(1);
+});
+
+// @promise OVD-S53
+it.fails('lets a pending collector read resolve the warning after a delayed Off reply', async () => {
+  const card = await collectorVisit();
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(card.reads).toHaveLength(3);
+  expect(card.reads[2]?.aborted).toBe(false);
+  await card.finish();
+  expect(card.reads[2]?.aborted).toBe(false);
+  await card.recover();
+  expect(card.radio('Live')).toBeChecked();
+  expect(screen.queryByText(/database and monotonic journal disagree/)).toBeNull();
+  expect(card.reads).toHaveLength(3);
+  expect(card.writes).toHaveLength(1);
+});

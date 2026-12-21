@@ -1,0 +1,23 @@
+{
+  "base": "7d4df47f8511e06baf67c73bfcb150eead50895a",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "automation-settings",
+      "id": "ASET-2",
+      "tbd": "TBD-collector"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S52",
+      "tbd": "TBD-warning"
+    },
+    {
+      "id": "OVD-S53",
+      "tbd": "TBD-recovery"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-collector-safety-reading-design.md"
+}
