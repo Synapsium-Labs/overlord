@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installationPlan } from './installation.cjs';
 
@@ -21,7 +20,8 @@ export function lifecycle() {
   assert.equal(env.RUNNER_ENVIRONMENT, 'github-hosted');
   assert.equal(env.GITHUB_ACTIONS, 'true');
   assert.ok(!existsSync(installed) && !existsSync(entry), 'requires a fresh hosted runner');
-  const work = mkdtempSync(join(tmpdir(), 'overlord-install-check-'));
+  // Windows hosted runners put TEMP and the workspace on different drives.
+  const work = mkdtempSync(join(output, 'install-check-'));
   const sentinel = join(work, 'unrelated.txt');
   writeFileSync(sentinel, 'preserve');
   function install(version) {
