@@ -1,8 +1,7 @@
 // Only used by the desktop workflow on fresh, single-use hosted runners.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installationPlan } from './installation.cjs';
 
@@ -21,7 +20,8 @@ export function lifecycle() {
   assert.equal(env.RUNNER_ENVIRONMENT, 'github-hosted');
   assert.equal(env.GITHUB_ACTIONS, 'true');
   assert.ok(!existsSync(installed) && !existsSync(entry), 'requires a fresh hosted runner');
-  const work = mkdtempSync(join(tmpdir(), 'overlord-install-check-'));
+  // Windows hosted runners put TEMP and the workspace on different drives.
+  const work = mkdtempSync(join(output, 'install-check-'));
   const sentinel = join(work, 'unrelated.txt');
   writeFileSync(sentinel, 'preserve');
   function install(version) {
@@ -50,7 +50,8 @@ export function lifecycle() {
       executable = readFileSync(entry, 'utf8').match(/^Exec=(.+)$/m)?.[1];
       assert.equal(executable, join(installed, 'Overlord'));
     }
-    assert.ok(existsSync(entry) && existsSync(executable));
+    assert.ok(existsSync(entry), 'Missing launcher: ' + entry);
+    accessSync(executable, constants.X_OK);
     renameSync(media, join(work, plan.outputs[0]));
     return executable;
   }
