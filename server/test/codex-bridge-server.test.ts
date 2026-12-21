@@ -3615,7 +3615,7 @@ it('tool handoff counts one bounded identity miss without recording the prompt',
 });
 
 // @promise OVD-S42
-it.fails('batch replay omits all 44 rejected items together and preserves visible history', () => {
+it('batch replay omits all 44 rejected items together and preserves visible history', () => {
   const code = `
 import json,sys
 sys.path.insert(0,sys.argv[1])
@@ -3642,7 +3642,7 @@ print(json.dumps([[len(ids(row)) for row in rows],all(row==[start,end] for row i
 });
 
 // @promise OVD-S43
-it.fails('batch replay attributes later evidence to the actual sent prefix and keeps accepted items', () => {
+it('batch replay attributes later evidence to the actual sent prefix and keeps accepted items', () => {
   const code = `
 import json,sys
 sys.path.insert(0,sys.argv[1])
@@ -3670,7 +3670,7 @@ print(json.dumps(rows))
 });
 
 // @promise OVD-S44
-it.fails('batch replay isolates edited history and settings from the original rejection evidence', () => {
+it('batch replay isolates edited history and settings from the original rejection evidence', () => {
   const code = `
 import json,sys
 sys.path.insert(0,sys.argv[1])
