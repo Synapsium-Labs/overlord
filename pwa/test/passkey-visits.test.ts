@@ -77,7 +77,7 @@ it('rejects an earlier list after a Security action refreshes sign-in', async ()
 });
 
 // @promise OVD-S64
-it.fails('keeps the enrolled count on the index and other sections without reading entries', async () => {
+it('keeps the enrolled count on the index and other sections without reading entries', async () => {
   navigate('/settings');
   await act(async () => { visit(); });
   for (const path of ['/settings', '/settings/debug', '/settings/automation']) {
@@ -89,7 +89,7 @@ it.fails('keeps the enrolled count on the index and other sections without readi
 });
 
 // @promise OVD-S65
-it.fails('reads entries once per eligible Security visit after a successful answer', async () => {
+it('reads entries once per eligible Security visit after a successful answer', async () => {
   await act(async () => { visit(); });
   expect(view().auth).toEqual({ kind: 'read', status: AUTH });
   await act(async () => { navigate('/settings/security'); });
@@ -103,7 +103,7 @@ it.fails('reads entries once per eligible Security visit after a successful answ
 });
 
 // @promise OVD-S66
-it.fails('cancels a departing list and keeps the new answer when the earlier one arrives last', async () => {
+it('cancels a departing list and keeps the new answer when the earlier one arrives last', async () => {
   const first = holdFirstList();
   navigate('/settings/security');
   await act(async () => { visit(); });

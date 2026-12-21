@@ -16,7 +16,7 @@
 //
 // The cadences are today's (§4.4's table): the updates and stall watch polls, the collector read, the dispatch switch's
 // read (D-7319, the stall watch's 60 s), the sweep's switches (D-7994, the same 60 s), the test box block's read (TB10, D-7412: the server poll's 30 s), the coord frame's
-// cleanup pause (a WebSocket frame, not a request), the auth status once per mount (then the passkey list, only while
+// cleanup pause (a WebSocket frame, not a request), the auth status once per mount (then on Security the passkey list, only while
 // that status says the gate is armed; settings Task R2d, D-5508), and the push state when Settings
 // opens and again whenever the index mounts (`rereadPush`), so a toggle on the Notifications page shows on the index
 // after Back.
@@ -85,8 +85,7 @@ export interface SettingsView {
 export interface SettingsPageView extends SettingsView {
   /** The passkey list, behind the status read's armed guard. */
   readonly passkeys: PasskeysRead;
-  /** Read the status again, then the passkey list under the same guard: the one way the list is re-read (Your
-   *  sign-in calls it after a successful Add or Revoke). */
+  /** Refresh shared status after Add or Revoke, then refresh the list if still on Security and eligible. */
   readonly refreshAuth: () => void;
 }
 
@@ -139,7 +138,7 @@ function StandaloneReads({ onView }: ReadsProps): ReactNode {
   return <SettingsReads updates={updates} onView={onView} />;
 }
 
-// @promise ASET-3
+// @promise ASET-3, SSIGN-1
 function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll }): null {
   const st = useStallWatchView();
   const stall = useMemo<StallWatchPoll>(
@@ -178,32 +177,50 @@ function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll 
   const pause = useMemo<PauseRead>(
     () => (coordFrameSeen ? { kind: 'read', marker } : { kind: 'pending' }), [coordFrameSeen, marker]);
 
-  // The status, then the passkey list only while that status says the gate is armed (D-5508). `AuthSection` asked
-  // for the list unconditionally and let the 401 or 501 leave it empty; a box whose gate is off is not asked at all
-  // now. `refreshAuth` re-runs both under the same guard, and the newest run wins (an older one stops writing).
+  // Cached status can supply the count, but only a fresh armed answer enables a list read (D-5508).
   const [auth, setAuth] = useState<AuthRead>(seedAuth);
   const [passkeys, setPasskeys] = useState<PasskeysRead>(() => seedPasskeys(seedAuth()));
   const [authAsk, setAuthAsk] = useState(0);
+  const [eligibleAsk, setEligibleAsk] = useState<number | null>(null);
   useEffect(() => {
-    let live = true;
-    // Leaving Settings (or a newer refresh) aborts both reads in flight, as `usePoll` does for the six polls.
     const ctl = new AbortController();
     const signalled: typeof fetch = (input, init) => fetch(input, { ...init, signal: ctl.signal });
     void readAuthStatus(signalled).then(
       (status) => {
-        if (!live) return;
+        if (ctl.signal.aborted) return;
         put(AUTH_KEY, status, Date.now());
         setAuth({ kind: 'read', status });
-        if (!armedMode(status.mode)) { forget(PASSKEYS_KEY); setPasskeys({ kind: 'unasked' }); return; }
-        void api.passkeys({ signal: ctl.signal }).then(
-          (list) => { if (!live) return; put(PASSKEYS_KEY, list, Date.now()); setPasskeys({ kind: 'read', list }); },
-          () => { if (live) setPasskeys({ kind: 'failed' }); },
-        );
+        if (armedMode(status.mode)) {
+          setEligibleAsk(authAsk);
+        } else {
+          forget(PASSKEYS_KEY);
+          setPasskeys({ kind: 'unasked' });
+        }
       },
-      () => { if (live) { setAuth({ kind: 'failed' }); setPasskeys({ kind: 'unasked' }); } },
+      () => {
+        if (ctl.signal.aborted) return;
+        setAuth({ kind: 'failed' });
+        setPasskeys({ kind: 'unasked' });
+      },
     );
-    return () => { live = false; ctl.abort(); };
+    return () => ctl.abort();
   }, [authAsk]);
+
+  // Changing sections cancels only the list. A refresh invalidates eligibility until its own status lands.
+  const readList = routeId === 'settings-security' && eligibleAsk === authAsk;
+  useEffect(() => {
+    if (!readList) return;
+    const ctl = new AbortController();
+    void api.passkeys({ signal: ctl.signal }).then(
+      (list) => {
+        if (ctl.signal.aborted) return;
+        put(PASSKEYS_KEY, list, Date.now());
+        setPasskeys({ kind: 'read', list });
+      },
+      () => { if (!ctl.signal.aborted) setPasskeys({ kind: 'failed' }); },
+    );
+    return () => ctl.abort();
+  }, [readList]);
   // A re-read after the operator's own write (an Add or a Revoke): the kept answers are from before it, so they go.
   const refreshAuth = useCallback(() => { forget(AUTH_KEY); forget(PASSKEYS_KEY); setAuthAsk((n) => n + 1); }, []);
 
