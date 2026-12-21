@@ -251,6 +251,11 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         .toMatchObject({ kind: 'live', n: 6, phase: 'degraded', stoppedAt: 'checks-failed' });
       const two = render(page(row(d, 'coordinator', { n: 5 })));
       await press();
+      // A server that named no step reads that the step is not recorded, never the phase word alone.
+      two.rerender(page(row(d, 'coordinator', { n: 5, phase: 'degraded' })));
+      expect(rowWords()).toMatch(/Not restored/);
+      expect(rowWords()).toMatch(/step not recorded/i);
+      expect(rowWords()).not.toMatch(/Renewed/);
       for (const [stoppedAt, n, words] of steps) {
         two.rerender(page(row(d, 'coordinator', { n, phase: 'degraded', stoppedAt })));
         expect(rowWords(), stoppedAt).toMatch(/Not restored/);
@@ -258,8 +263,8 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         expect(rowWords(), stoppedAt).not.toMatch(/step not recorded/i);
         expect(rowWords(), stoppedAt).not.toMatch(/Renewed/);
       }
-      // A server that named no step, or a word this build does not know: the step is not recorded, never the phase word alone.
-      for (const g of [{ n: 6, phase: 'degraded' }, { n: 5, phase: 'degraded' }, { n: 6, phase: 'degraded', stoppedAt: 'a-later-step' }]) {
+      // So does one on the new number, and a word this build does not know.
+      for (const g of [{ n: 6, phase: 'degraded' }, { n: 6, phase: 'degraded', stoppedAt: 'a-later-step' }]) {
         two.rerender(page(row(d, 'coordinator', g)));
         expect(rowWords(), JSON.stringify(g)).toMatch(/Not restored/);
         expect(rowWords(), JSON.stringify(g)).toMatch(/step not recorded/i);
