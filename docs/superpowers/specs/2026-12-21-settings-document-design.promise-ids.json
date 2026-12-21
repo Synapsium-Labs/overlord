@@ -1,5 +1,5 @@
 {
-  "base": "a7ec059144a5ee0562c3d4e6498a2da27809cf53",
+  "base": "057e3d7b425bde86643e0d23a3b2743c5d94f5e5",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -16,19 +16,19 @@
   "item": null,
   "scenarios": [
     {
-      "id": "OVD-S98",
+      "id": "OVD-S101",
       "tbd": "TBD-box-fresh"
     },
     {
-      "id": "OVD-S99",
+      "id": "OVD-S102",
       "tbd": "TBD-box-write"
     },
     {
-      "id": "OVD-S100",
+      "id": "OVD-S103",
       "tbd": "TBD-box-only"
     },
     {
-      "id": "OVD-S101",
+      "id": "OVD-S104",
       "tbd": "TBD-box-guard"
     }
   ],

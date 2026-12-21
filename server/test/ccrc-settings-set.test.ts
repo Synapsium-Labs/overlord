@@ -483,7 +483,7 @@ describe('the bare form is unchanged, and --from console is accepted after set o
   }, TIMEOUT);
 });
 
-// @promise OVD-S100
+// @promise OVD-S103
 it.fails('settings-3b: apply --box-only writes only this box\'s keys and saves the rest for the console; no revision, two entries of one role or an outside secret refuse before any change', () => {
   // The box-only apply runs the placed tree's helper on its built shared modules, so each box gets a fixture tree: ccd linked,
   // the helper copied when the tree has one, the built modules shimmed to the sources, and a node first on PATH that loads tsx.
@@ -574,7 +574,7 @@ it.fails('settings-3b: apply --box-only writes only this box\'s keys and saves t
   expect(existsSync(consoleFile(sec))).toBe(false);
 }, 180_000);
 
-// @promise OVD-S101
+// @promise OVD-S104
 it.fails('settings-3b: inside a Claude Code session set and apply refuse, and export and the bare read stay open', () => {
   // Export runs the placed tree's helper on its built shared modules, so the box gets a fixture tree as in the box-only case, and
   // a ccrc-api on its PATH that answers `settings show` with a document.
