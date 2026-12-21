@@ -1,18 +1,17 @@
 // Renew now for the Overlord (spec `docs/superpowers/specs/2026-12-21-overlord-renew-control-design.md`, plan
-// `docs/superpowers/plans/2026-12-21-overlord-renew-control.md`, slice `renew-control`). The slice's tests PR:
-//
-//   * PASSING CONTROLS (Delivery step 2): today's coordinator offer and its substrate-fault gate, which the slice keeps.
-//   * STRICT EXPECTED FAILURES (Delivery step 3), one per scenario of the acceptance table, each under its issued id:
-//     the offer follows the session's own generation (a live one, the Overlord's included, and nothing else); a waiting
-//     request is sent once and reads Requested; the row says when renewal waits and why; and it reads Renewed only when the
-//     generation has advanced with phase live and, for the Overlord, the rung has left chat-only, else Not restored.
+// `docs/superpowers/plans/2026-12-21-overlord-renew-control.md`, slice `renew-control`, Delivery step 3): strict expected
+// failures, one per scenario of the acceptance table, each under its issued id. The offer follows the session's own
+// generation (a live one, the Overlord's included, and nothing else); a waiting request is sent once and reads Requested;
+// the row says when renewal waits and why; and it reads Renewed only when the generation has advanced with phase live and,
+// for the Overlord, the rung has left chat-only, else Not restored. Today's coordinator offer and its fault gate stay pinned
+// by `session-renew-now.test.tsx`; the slice's further controls land with the implementation PR.
 //
 // The implementation PR removes only the `.fails` markers. The hold-off rides the generation as an additive, optional field
 // beside `due` (`holdOff`, its end in wall-clock ms): the frame does not carry it today (measured for this PR). Fixture ids
 // only; `api.renewNow` is a spy, so nothing renews.
 import { createElement, Fragment, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ToastHost } from '@overlord/ui';
 import type { FleetSession } from '../../shared/api';
 import type { SessionGeneration } from '../../shared/sessionGeneration';
@@ -88,42 +87,6 @@ const holdLadder = (effectiveRung: Rung): void => {
   vi.spyOn(api, 'overlordLadder').mockResolvedValue(ladder(effectiveRung));
   act(() => { useOverlordStore.setState({ ladder: { state: 'answered', value: ladder(effectiveRung), at: NOW } }); });
 };
-
-// ── Passing controls (Delivery step 2): what the slice keeps ────────────────────────────────────────────────────────────
-
-describe('today\'s coordinator offer and its fault gate (passing controls)', () => {
-  it('a coordinator with a live generation is offered Renew now, enabled, between Move and Archive', () => {
-    const entries = sessionMenu(session('lane-a-project-a-c1', 'coordinator', live()));
-    const list = entries.map((e) => e.id);
-    expect(list.indexOf('session-renew')).toBe(list.indexOf('session-swap') + 1);
-    expect(list.indexOf('session-renew')).toBeLessThan(list.indexOf('session-archive'));
-    expect(entries.find((e) => e.id === 'session-renew')).toEqual({ id: 'session-renew', label: 'Renew now', enabled: true, title: undefined });
-  });
-
-  it('under a substrate fault it is disabled with the fault\'s words, as Move is', () => {
-    const entries = sessionMenu(session('lane-a-project-a-c2', 'coordinator', live(), { substrate: FAULT }));
-    const renew = entries.find((e) => e.id === 'session-renew');
-    const move = entries.find((e) => e.id === 'session-swap');
-    expect(renew).toMatchObject({ enabled: false, title: FAULT_TITLE });
-    expect(move).toMatchObject({ enabled: false, title: FAULT_TITLE });
-  });
-
-  it('a worker with no generation, and no row at all, are not offered it', () => {
-    expect(sessionMenu(session('lane-a-project-a-w1', null, { kind: 'none' })).map((e) => e.id)).not.toContain('session-renew');
-    expect(sessionMenu(null).map((e) => e.id)).not.toContain('session-renew');
-  });
-
-  it('the coordinator\'s card row and palette command run the one request', async () => {
-    const spy = vi.spyOn(api, 'renewNow').mockResolvedValue({ ok: true, id: 1, shadow: false });
-    render(page(session('lane-a-project-a-c3', 'coordinator', live())));
-    expect(paletteOffers()).toBe(true);
-    fireEvent.click(within(overview()).getByRole('button', { name: /Renew now/ }));
-    await settle();
-    expect(spy).toHaveBeenCalledWith('lane-a-project-a-c3');
-  });
-});
-
-// ── Strict expected failures (Delivery step 3): one per scenario ───────────────────────────────────────────────────────
 
 describe('Renew now for the Overlord (strict expected failures until the implementation PR)', () => {
   // @promise OVD-S98
