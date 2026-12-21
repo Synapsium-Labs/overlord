@@ -270,7 +270,7 @@ describe('the ladder\'s load line reads the holds (F4: the composed server\'s bu
 
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): a standing hold carries `checks`, each failed launch check as
 // `{ check, reason }` and no more, in the sandbox check's own order, or null when none was recorded.
-// @promise OVD-S98
+// @promise OVD-S105
 it.fails('a hold records the checks its start failed, and a later failing start\'s hold carries its own', () => {
   const r = rig();
   const servers = [expected.toolServer, 'notes'];
@@ -278,7 +278,11 @@ it.fails('a hold records the checks its start failed, and a later failing start\
   holdOverlordStart(r.deps, [r.gen], NOW);
   const hold = { lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: NOW };
   const toolServers = { check: 'tool-servers', reason: 'not-in-profile' };
-  expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId: r.startId, checks: [{ check: 'tools', reason: 'not-in-profile' }, toolServers] }] });
+  const first = { ok: true, holds: [{ ...hold, startId: r.startId, checks: [{ check: 'tools', reason: 'not-in-profile' }, toolServers] }] };
+  expect(r.s.standingHolds()).toEqual(first);
+  // The hold itself keeps them: with that start's report gone, they still read the same.
+  expect(r.s.db.prepare('DELETE FROM continuity_start_loads WHERE startId = ?').run(r.startId).changes).toBe(1);
+  expect(r.s.standingHolds()).toEqual(first);
   // A hold names the newest failing start, so its checks are that start's; the date stays the first hold's.
   const later = r.s.insertStart({ sessionId: BODY, reportId: 'r-0002', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
     model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
@@ -286,9 +290,20 @@ it.fails('a hold records the checks its start failed, and a later failing start\
   r.s.insertStartLoads(BODY, { ...report({ toolServers: servers }), reportId: 'r-0002' }, NOW + 1);
   holdOverlordStart(r.deps, [{ ...r.gen, startId } as GenRow], NOW + 2);
   expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId, checks: [toolServers] }] });
+  // An account held again after the operator's clear carries the new start's checks and date, and nothing of the cleared hold's.
+  expect(r.s.clearAccountHold({ lane: 'lane-a', by: 'device-1', at: NOW + 3 })).toEqual({ ok: true, changed: true });
+  const again = r.s.insertStart({ sessionId: BODY, reportId: 'r-0003', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
+    model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
+  const heldAgain = again.ok ? again.id : -1;
+  r.s.insertStartLoads(BODY, { ...report({ tools: [...expected.tools, 'mcp__notes__search'], toolServers: [], instructions: [], hooks: [] }), reportId: 'r-0003' }, NOW + 4);
+  holdOverlordStart(r.deps, [{ ...r.gen, startId: heldAgain } as GenRow], NOW + 5);
+  expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId: heldAgain, heldAt: NOW + 5, checks: [
+    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-loaded' }, { check: 'instructions', reason: 'not-loaded' },
+    { check: 'hooks', reason: 'not-loaded' },
+  ] }] });
 });
 
-// @promise OVD-S100
+// @promise OVD-S107
 it.fails('a hold written before the record reads as not recorded, even when its own start\'s report could be checked again', () => {
   const r = rig();
   r.s.insertStartLoads(BODY, report({ toolServers: [expected.toolServer, 'notes'] }), NOW);
@@ -301,7 +316,7 @@ it.fails('a hold written before the record reads as not recorded, even when its 
   expect(r.s.standingHolds()).toEqual(older);
 });
 
-// @promise OVD-S101
+// @promise OVD-S108
 it.fails('a hold placed by the generations pass keeps, serves and logs only check names and fixed reason words, whatever the start reported', async () => {
   // Names the loads door admits that must never be kept, served or logged, the plain name of an unexpected tool or tool server
   // among them. Credential shapes are assembled here, so this file holds none.
@@ -316,15 +331,19 @@ it.fails('a hold placed by the generations pass keeps, serves and logs only chec
   const app = await buildServer({ ...testDeps(), coord: r.s }, new Bus());
   try {
     const res = await app.inject('/api/continuity/account-holds');
-    const checks = (res.json() as { holds: { checks: { check: string; reason: string }[] }[] }).holds[0]!.checks;
-    expect(checks?.map((c) => c.check)).toEqual(['tools', 'tool-servers', 'instructions', 'hooks', 'workspace']);
-    for (const c of checks) {
-      expect(Object.keys(c).sort()).toEqual(['check', 'reason']);
-      expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
-    }
-    for (const text of [res.body, r.logs.join('\n'), JSON.stringify(r.s.db.prepare('SELECT * FROM overlord_account_holds').all())]) {
-      for (const b of [...bad, 'PRIVATE-PLAN.md']) expect(text).not.toContain(b);
-      expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/);
-    }
+    // Each reason is one fixed word for what went wrong, so it can carry nothing of what was found.
+    const extra = 'not-in-profile';
+    expect((res.json() as { holds: { checks: unknown }[] }).holds[0]!.checks).toEqual([
+      { check: 'tools', reason: extra }, { check: 'tool-servers', reason: extra }, { check: 'instructions', reason: extra }, { check: 'hooks', reason: extra },
+      { check: 'workspace', reason: 'outside-workspace' },
+    ]);
+    // The start's own report keeps what it loaded, as it does today; no other table of the store may.
+    const tables = r.s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'continuity_start_loads'").all() as { name: string }[];
+    const kept = JSON.stringify(tables.map((t) => r.s.db.prepare(`SELECT * FROM "${t.name}"`).all()));
+    const texts = [res.body, r.logs.join('\n'), JSON.stringify(r.s.db.prepare('SELECT * FROM overlord_account_holds').all())];
+    // Read by their letters and digits alone, so a name lower-cased or joined with other marks is still found.
+    const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (const text of [...texts, kept]) for (const b of [...bad, 'PRIVATE-PLAN.md']) expect(flat(text)).not.toContain(flat(b));
+    for (const text of texts) expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/i);
   } finally { await app.close(); }
 });

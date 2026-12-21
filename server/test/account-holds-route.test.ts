@@ -210,10 +210,23 @@ describe('the doors on the real server: the operator\'s alone, session-gated, ne
 });
 
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): `checks` is null for a hold with no recorded check.
-// @promise OVD-S100
+// @promise OVD-S107
 it.fails('GET answers a hold written before the record with its date and no recorded check', async () => {
   const { app: a, coord } = await rig();
   coord.db.prepare("INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES ('lane-a', 'launch-profile-unmet', 4, ?)").run(NOW);
   const res = await a.inject({ method: 'GET', url: URL });
-  expect(res.json()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: NOW, checks: null }] });
+  const older = { ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: NOW, checks: null }] };
+  expect(res.json()).toEqual(older);
+  // A store written before the record and opened by the server that has it: the upgrade fills nothing in. The schema's first 190
+  // steps are older than this change, so the later ones are put aside while the older file is written.
+  const file = path.join(mkTmp('ccrc-holds-older-'), 'coord.db');
+  const steps = MIGRATIONS as string[];
+  const later = steps.splice(190);
+  try {
+    const db = openCoordDb(file);
+    db.prepare("INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES ('lane-a', 'launch-profile-unmet', 4, ?)").run(NOW);
+    db.close();
+  } finally { steps.push(...later); }
+  const upgraded = new CoordStore(openCoordDb(file));
+  try { expect(upgraded.standingHolds()).toEqual(older); } finally { upgraded.db.close(); }
 });

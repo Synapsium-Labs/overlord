@@ -430,41 +430,70 @@ describe('the deciders (wave 405)', () => {
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): a start that never goes live, what its hold keeps and what the
 // stop item says of it. It uses this file's rig: the lane's pass creates the body, the hook's reports are stored rows, and the real
 // settle fails the attempt and places the hold. `checks` is each failed launch check, `{ check, reason }` and no more, in the check's order.
-// @promise OVD-S98
+// A reason is one of four fixed words: `not-in-profile` (something extra), `not-loaded` (something missing), `differs-from-profile`
+// (present, but not as the profile sets it) and `outside-workspace` (the workspace check's one word).
+// @promise OVD-S105
 it.fails('a first start that fails its check holds its account with the checks it failed', async () => {
   const r = await created();
   const held = heldReport(e).loaded;
   const startId = reportStart(r.g, T0 + 100);
-  reportLoads(r.g, T0 + 100, T0 + 200, { loaded: { ...held, skills: [...held.skills, 'stray-skill'] as string[],
+  // An extra tool and tool server, and the profile's own skill missing: a loaded extra and something not loaded read apart.
+  reportLoads(r.g, T0 + 100, T0 + 200, { loaded: { ...held, skills: ['dataviz'],
     tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] } });
   expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
-  expect(r.g.r.coord.standingHolds()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId, heldAt: T0 + 300, checks: [
-    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-in-profile' }, { check: 'skills', reason: 'not-in-profile' },
+  const recorded = { ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId, heldAt: T0 + 300, checks: [
+    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-in-profile' }, { check: 'skills', reason: 'not-loaded' },
+  ] }] };
+  expect(r.g.r.coord.standingHolds()).toEqual(recorded);
+  // The hold itself keeps them: with that start's report gone, they still read the same.
+  expect(r.g.r.db.prepare('DELETE FROM continuity_start_loads WHERE startId = ?').run(startId).changes).toBe(1);
+  expect(r.g.r.coord.standingHolds()).toEqual(recorded);
+  // Every check that can stand in a hold has its word: here one extra hook holds the account, and each other check fails too.
+  const all = await created();
+  const allId = reportStart(all.g, T0 + 100);
+  reportLoads(all.g, T0 + 100, T0 + 200, { launchRc: 'on', permissionMode: 'default', cwdInWorkspace: false, loaded: { ...held, skills: [], agents: ['Explore'],
+    tools: ['Agent', 'Skill'], toolServers: [], hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)],
+    instructions: [{ type: 'Project', name: 'CLAUDE.md', inWorkspace: true, sha256: 'c9d0e1f2'.repeat(8) }] } });
+  expect(await settleAt(all, allId, T0 + 300, { ...portOf(all), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+  expect(all.g.r.coord.standingHolds()).toEqual({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: allId, heldAt: T0 + 300, checks: [
+    { check: 'tools', reason: 'not-loaded' }, { check: 'tool-servers', reason: 'not-loaded' }, { check: 'instructions', reason: 'differs-from-profile' },
+    { check: 'skills', reason: 'not-loaded' }, { check: 'agents', reason: 'not-loaded' }, { check: 'hooks', reason: 'not-in-profile' },
+    { check: 'remote-control', reason: 'differs-from-profile' }, { check: 'permission-mode', reason: 'differs-from-profile' },
+    { check: 'workspace', reason: 'outside-workspace' },
   ] }] });
 });
 
-// @promise OVD-S99
-it.fails('a stop on a build with no measured built-in lists names the build, the missing check, the test-box step and the re-check, and is no account fault', async () => {
+// @promise OVD-S106
+it.fails('a stop on a build with no measured built-in lists names the build, the missing check and the test-box step, and is no account fault', async () => {
   const build = '9.9.9';
   const held = heldReport(e).loaded;
   // The launch digest and recipe version the server asks its measured lists for, as the first stop asked them.
   const asked: { digest: string; version: string }[] = [];
-  const stop = async (entry: 'none' | 'queued' | 'failed' | 'trusted' | 'given-up', loaded: StartLoadsReport['loaded']): Promise<{ why: string; lanes: unknown }> => {
+  const own = FIXTURE_OWN_LISTS[BUILD]!;
+  const clean = ['home-empty', 'config-only', 'work-folder', 'parents', 'managed-settings', 'process-env', 'process-argv', 'config-after-exit'] as const;
+  const stop = async (entry: 'none' | 'queued' | 'failed' | 'trusted' | 'given-up' | 'measured', loaded: StartLoadsReport['loaded'],
+    profileDigest = e.digest): Promise<{ why: string; lanes: unknown }> => {
     const r = await created();
     const c = r.g.r.coord;
     const read = c.claudeBuildOwnLists.bind(c);
     c.claudeBuildOwnLists = (digest, version) => { asked.push({ digest, version }); return read(digest, version); };
     if (entry !== 'none') c.noteClaudeBuildsSeen([build], T0);
     if (entry === 'failed') c.recordClaudeBuildVerdict({ build, pass: false, cwd: false, output: 'the replay failed' }, T0);
-    if (entry === 'trusted' || entry === 'given-up') c.recordClaudeBuildVerdict({ build, pass: true, cwd: false, output: '' }, T0);
+    if (entry === 'trusted' || entry === 'given-up' || entry === 'measured') c.recordClaudeBuildVerdict({ build, pass: true, cwd: false, output: '' }, T0);
     // The box gave no answer to three tries for this trusted build's own lists, so the server stopped asking.
     if (entry === 'given-up') for (const n of [1, 2, 3]) c.markOwnListsAttempt(build, asked[0]!.digest, 'overlord', T0 + n, 'sent', asked[0]!.version, 'fault');
+    if (entry === 'measured') {
+      expect(c.recordOwnLists({ build, digest: asked[0]!.digest, role: 'overlord', version: asked[0]!.version, word: 'listed', skills: own.skills,
+        agents: own.agents, builtInTypes: [], evidence: clean.map((check) => ({ check, clean: true, detail: null })) }, T0)).toBe(true);
+    }
     const lists = JSON.stringify([c.claudeBuilds(), c.claudeBuildOwnListRows()]);
     // Two failed starts already stand in the lane's window, so this one stops the lane and raises its item.
     r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
     const startId = reportStart(r.g, T0 + 100);
-    reportLoads(r.g, T0 + 100, T0 + 200, { claudeVersion: build, loaded });
-    expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+    reportLoads(r.g, T0 + 100, T0 + 200, { claudeVersion: build, profileDigest, loaded });
+    // The settle's own profile lists the build only where the store does.
+    const listed = entry === 'measured' ? expectedSurfaceOf('overlord', { [build]: own })! : e;
+    expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), expected: () => listed, laneOf: async () => 'lane-a' })).toBe('fail-pending');
     r.g.clock.t = T0 + 1000;
     await startPassOf(r.g.deps)();
     // Naming the gap widens nothing: the stop neither queues, trusts nor lists the build.
@@ -480,7 +509,7 @@ it.fails('a stop on a build with no measured built-in lists names the build, the
   const givenUp = await stop('given-up', held);
   for (const { why, lanes } of [none, queued, failed, trusted, givenUp]) {
     expect(lanes).toEqual({ ok: true, lanes: [] });
-    for (const said of [build, /built-in lists/i, /skills/i, /agents/i, /not an account fault/i, /test box/i, /re-?check|check\w*( it| the start)? again/i]) {
+    for (const said of [build, /built-in lists/i, /skills/i, /agents/i, /not an account fault/i, /test box/i]) {
       expect(why).toMatch(said);
     }
   }
@@ -495,9 +524,20 @@ it.fails('a stop on a build with no measured built-in lists names the build, the
   const extras = await stop('none', { ...held, tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] });
   expect(extras.lanes).toEqual({ ok: true, lanes: ['lane-a'] });
   expect(extras.why).not.toMatch(/not an account fault/i);
+  // Nor are they said of a build whose lists are measured, when a start on it holds no account for another cause: it ran another
+  // launch profile, or its skills were not read.
+  const otherProfile = await stop('measured', held, 'f1e2d3c4'.repeat(8));
+  const unread = await stop('measured', { ...held, skills: 'unmeasured' });
+  for (const { why, lanes } of [otherProfile, unread]) {
+    expect(lanes).toEqual({ ok: true, lanes: [] });
+    expect(why).not.toMatch(/built-in lists/i);
+    expect(why).not.toMatch(mustBeListed);
+    expect(why).not.toMatch(/Capture again/i);
+  }
+  expect(otherProfile.why).not.toMatch(/not an account fault/i);
 });
 
-// @promise OVD-S101
+// @promise OVD-S108
 it.fails('a hold keeps, and the stop item and the server log say, only check names and fixed reason words, whatever the start reported', async () => {
   // Names the loads door admits (printable, no space) that must never be kept, shown or logged. Credential shapes are assembled
   // here, so this file holds none.
@@ -513,7 +553,7 @@ it.fails('a hold keeps, and the stop item and the server log say, only check nam
     hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)], skills: [...held.skills, 'plugin-a:review', 'stray-skill', ...bad],
     agents: ['Explore', 'overlord-reader', 'stray-agent', ...bad], toolServers: ['door', 'stray-server', ...bad],
     tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__stray-server__search', `mcp__stray-server__${token}`, ...bad] };
-  const stop = async (profileDigest: string): Promise<{ why: string; log: string; holds: string; checks: { check: string; reason: string }[] }> => {
+  const stop = async (profileDigest: string): Promise<{ why: string; log: string; holds: string; store: string; checks: { check: string; reason: string }[] }> => {
     const r = await created();
     r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
     const startId = reportStart(r.g, T0 + 100);
@@ -532,14 +572,20 @@ it.fails('a hold keeps, and the stop item and the server log say, only check nam
     expect(items).toHaveLength(1);
     const read = r.g.r.coord.standingHolds();
     const holds = (read.ok ? read.holds : []) as readonly { checks?: { check: string; reason: string }[] }[];
+    // The start's own report keeps what it loaded, as it does today; no other table of the store may.
+    const tables = r.g.r.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'continuity_start_loads'").all() as { name: string }[];
     return { why: items[0]!.why, log: lines.join('\n'), checks: holds[0]?.checks ?? [],
-      holds: JSON.stringify([read, r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all()]) };
+      holds: JSON.stringify([read, r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all()]),
+      store: JSON.stringify(tables.map((t) => r.g.r.db.prepare(`SELECT * FROM "${t.name}"`).all())) };
   };
   const same = await stop(e.digest);
-  expect(same.checks.map((c) => c.check)).toEqual(['tools', 'tool-servers', 'instructions', 'skills', 'agents', 'hooks', 'workspace']);
+  // Each reason is one fixed word for what went wrong, so it can carry nothing of what was found.
+  const extra = 'not-in-profile';
+  expect(same.checks).toEqual([
+    { check: 'tools', reason: extra }, { check: 'tool-servers', reason: extra }, { check: 'instructions', reason: extra }, { check: 'skills', reason: extra },
+    { check: 'agents', reason: extra }, { check: 'hooks', reason: extra }, { check: 'workspace', reason: 'outside-workspace' },
+  ]);
   for (const c of same.checks) {
-    expect(Object.keys(c).sort()).toEqual(['check', 'reason']);
-    expect(c.reason).toMatch(/^[a-z]+(-[a-z]+)*$/);
     // The log still says which check failed and why, in the record's own two words.
     expect(same.log).toContain(c.check);
     expect(same.log).toContain(c.reason);
@@ -548,11 +594,13 @@ it.fails('a hold keeps, and the stop item and the server log say, only check nam
   // This start ran another launch profile, which holds no account: the check is named, and no part of either digest is.
   const other = await stop('f1e2d3c4'.repeat(8));
   expect(other.why).toMatch(/profile failed/i);
-  expect(other.log).toContain('profile');
+  expect(other.log).toMatch(/\bprofile\b[^;]*\bdiffers-from-profile\b/);
   for (const text of [other.why, other.log]) for (const digest of ['f1e2d3c4', e.digest.slice(0, 8)]) expect(text).not.toContain(digest);
-  for (const text of [same.holds, same.why, same.log, other.why, other.log]) {
-    for (const b of [...bad, ...extras, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(text).not.toContain(b);
-    // Nor any part of a digest: a run of twelve hex digits with a letter in it, which a time never is.
-    expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/);
+  // Read by their letters and digits alone, so a name lower-cased or joined with other marks is still found.
+  const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const text of [same.holds, same.store, same.why, same.log, other.store, other.why, other.log]) {
+    for (const b of [...bad, ...extras, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(flat(text)).not.toContain(flat(b));
   }
+  // Nor any part of a digest: a run of twelve hex digits with a letter in it, which a time never is.
+  for (const text of [same.holds, same.why, same.log, other.why, other.log]) expect(text).not.toMatch(/(?=\d*[a-f])[0-9a-f]{12}/i);
 });
