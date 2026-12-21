@@ -727,3 +727,72 @@ describe('the header, pictured at 390, 900 and 1440', () => {
     });
   }
 });
+
+// @promise OVD-S67, OVD-S68, OVD-S69, OVD-S70, OVD-S72
+it.fails('coordinator context follows the binding, preserves drafts and scopes waiting across widths', async () => {
+  for (const skin of SKINS) for (const width of [390, 1280, 1920]) {
+    const session = { ...MAIN, role: 'coordinator' };
+    const row = { slug: 'current', title: LONG_NAME, boundSession: MAIN.id, claimedBy: MAIN.id, currentWave: null, waveOf: null,
+      waves: { working: 0, waiting: 0, queued: 0, done: 0, failed: 0 }, lastMoveAt: NOW, ending: null };
+    const index = { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [row] };
+    const member = { slug: row.slug, title: row.title, state: 'active', homeProject: null };
+    const project = { id: 4, name: 'Operations', createdAt: 0, repositories: [], poolOf: null, trackerOf: null, programmes: [member],
+      counts: { repositories: 0, programmes: 1, liveProgrammes: 1, openRuns: 0 } };
+    const item = { id: 1, program: 'current', runId: null, kind: 'do', title: 'Approve', why: 'Pending', how: ['Review'],
+      options: null, recommended: null, recommendedWhy: null, neededBy: 'blocking', soonLabel: null, state: 'open', stale: false,
+      raisedAt: NOW, tickedAt: null, closedAt: null, answer: null, note: null, secretSlot: null, secretSet: null, history: [] };
+    const waiting = { items: [item, { ...item, id: 2, program: 'other' }], cleared: [], goals: [] };
+    const older = { id: 1, program: 'other', programTitle: row.title, state: 'working', sessionId: null, claimedBy: MAIN.id,
+      kind: 'work', openedAt: NOW, closedAt: null, items: { done: 0, total: 1 }, project: MAIN.project };
+    const { page, ctx } = await openSession({ width, theme: PHOSPHOR, skin }, MAIN.id, {
+      api: { ...FIXTURE.api, '/api/programmes': index, '/api/products': { ok: true, products: [project], unassigned: [] } },
+      fleetFrames: [{ type: 'fleet', sessions: [session] }, { type: 'runs', runs: [older] }, { type: 'waiting', waiting }],
+      onSessionSocket: (ws) => ws.send(JSON.stringify({ type: 'backlog', uuid: 'u', file: '/w/t.jsonl', offset: 1, events: [], missing: false })),
+    });
+    try {
+      const head = page.locator('.chat-head');
+      const link = head.locator('a[href="/programmes/current"]');
+      expect(await link.isVisible()).toBe(true);
+      expect(await link.textContent()).toContain(LONG_NAME);
+      await link.focus();
+      expect(await link.evaluate((node) => node === document.activeElement)).toBe(true);
+      expect(await head.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      if (width >= 1280) expect(await head.locator('a[href="/projects/4"]').textContent()).toContain('Operations');
+      expect((await head.locator('a[href="/programmes/current/waiting"]').textContent())?.trim()).toBe('1');
+      await page.locator('.overview-handle').click();
+      expect(await page.locator('a[href="/programmes/current"]:visible').count()).toBeGreaterThan(1);
+      await page.keyboard.press('Escape');
+      const draft = page.locator('.chat textarea:visible').first();
+      await draft.fill('keep my draft');
+      const refresh = async () => {
+        const reply = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/programmes', { timeout: 5000 });
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await reply;
+        await page.waitForTimeout(150);
+      };
+      index.programmes.push({ ...row, slug: 'other' });
+      await refresh();
+      expect(await head.locator('a[href^="/programmes/"]').count()).toBe(0);
+      index.programmes = [{ ...row, boundSession: 'replacement', claimedBy: 'replacement' }];
+      await refresh();
+      expect(await page.locator('.chat').innerText()).toMatch(/handed over|now coordinates|now coordinated/i);
+      expect(await draft.inputValue()).toBe('keep my draft');
+      expect(await draft.evaluate((node) => node === document.activeElement)).toBe(true);
+      expect(new URL(page.url()).pathname).toBe('/s/' + MAIN.id);
+    } finally { await ctx.close(); }
+  }
+}, 90_000);
+
+// @promise OVD-S71
+it.fails('coordinator context retains a worker’s own bound programme in the overview', async () => {
+  const worker = { ...WS_DESK, role: 'child', openRun: { id: 7, state: 'working', claimedBy: MAIN.id } };
+  const run = { id: 7, program: 'worker-plan', programTitle: 'Worker plan', state: 'working', sessionId: worker.id,
+    claimedBy: MAIN.id, kind: 'work', openedAt: NOW, closedAt: null, items: { done: 0, total: 1 }, project: worker.project };
+  const { page, ctx } = await openSession({ skin: REFINED, theme: PHOSPHOR, width: 390 }, worker.id, {
+    api: FIXTURE.api, fleetFrames: [{ type: 'fleet', sessions: [worker, MAIN] }, { type: 'runs', runs: [run] }],
+  });
+  try {
+    await page.locator('.overview-handle').click();
+    expect(await page.locator('a[href="/programmes/worker-plan"]:visible').count()).toBeGreaterThan(0);
+  } finally { await ctx.close(); }
+});
