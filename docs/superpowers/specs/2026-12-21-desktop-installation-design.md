@@ -37,7 +37,6 @@ workspaces: desktop
 purpose: Install, launch, upgrade and remove the companion using the tools of the host operating system.
 out of scope:
  - Server installation, automatic updates, new sign-in policies and operating system service registration.
-manual: usage
 ```
 
 ## Acceptance examples
