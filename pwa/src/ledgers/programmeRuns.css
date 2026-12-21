@@ -24,7 +24,7 @@
 .prc-value { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
 /* The small label a stacked cell carries; the header row names the columns instead once the panel is wide. */
 .prc-runs .prc-label { flex: 0 0 7rem; font-size: var(--fs-2xs); color: var(--ink-secondary); }
-.prc-runs .prc-header { display: none; font-size: var(--fs-2xs); color: var(--ink-secondary); padding-inline: var(--sp-2); }
+.prc-runs .prc-header { display: none; font-size: var(--fs-2xs); color: var(--ink-secondary); padding-inline: calc(var(--sp-3) + 1px); }
 .prc-runs .prc-sha,
 .prc-runs .prc-branch,
 .prc-claims .prc-path { font-family: var(--family-mono); overflow-wrap: anywhere; }

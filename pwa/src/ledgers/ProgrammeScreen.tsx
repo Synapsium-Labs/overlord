@@ -253,23 +253,36 @@ function Tabs({ tab, onTab, counts, ids }: {
     if (!selected || !list) return;
     selected.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     let left = list.scrollLeft;
+    let width = list.scrollWidth;
     const reveal = () => {
-      if (Math.abs(list.scrollLeft - left) > 1) return;
       const item = selected.getBoundingClientRect();
       const strip = list.getBoundingClientRect();
       list.scrollLeft += Math.min(0, item.left - strip.left) + Math.max(0, item.right - strip.right);
       left = list.scrollLeft;
+      width = list.scrollWidth;
     };
     reveal();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(reveal);
     observer.observe(list);
-    for (const button of list.children) observer.observe(button);
-    const manual = () => { if (Math.abs(list.scrollLeft - left) > 1) observer.disconnect(); };
+    for (const button of list.children) observer.observe(button, { box: 'border-box' });
+    // A layout change can dispatch scroll *before* ResizeObserver. Do not mistake
+    // that adjustment (or native focus scrolling) for the operator leaving the tab.
+    const stop = () => observer.disconnect();
+    const manual = () => {
+      if (width !== list.scrollWidth || Math.abs(list.scrollLeft - left) <= 1) return;
+      const item = selected.getBoundingClientRect();
+      const strip = list.getBoundingClientRect();
+      if (item.left < strip.left - 1 || item.right > strip.right + 1) stop();
+    };
     list.addEventListener('scroll', manual);
+    list.addEventListener('touchmove', stop, { passive: true });
+    list.addEventListener('wheel', stop, { passive: true });
     return () => {
-      observer.disconnect();
+      stop();
       list.removeEventListener('scroll', manual);
+      list.removeEventListener('touchmove', stop);
+      list.removeEventListener('wheel', stop);
     };
   }, [tab]);
   const move = (ev: KeyboardEvent<HTMLDivElement>): void => {
