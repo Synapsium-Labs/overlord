@@ -66,6 +66,9 @@ async function visibleFocus(target: Locator) {
   await target.waitFor();
   return target.evaluate(async el => {
     await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    // The browser hit-tests the view-transition overlay until the route crossfade ends.
+    const transition = (document as Document & { activeViewTransition?: { finished: Promise<void> } }).activeViewTransition;
+    if (transition) await transition.finished;
     const label = el.querySelector('.settings-index-name') ?? el;
     const box = label.getBoundingClientRect();
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
