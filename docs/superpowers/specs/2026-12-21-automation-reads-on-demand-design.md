@@ -32,15 +32,6 @@ item: none
 cause: delivery
 per-slice
 capabilities: automation-settings
-
-capability: automation-settings
-title: Automation settings
-id prefix: ASET
-workspaces: pwa
-purpose: Keep confirmed Automation choices accurate across Settings visits.
-out of scope:
- - Server write serialization, authorization and polling cadence.
-manual: none - Existing controls and confirmation prompts stay unchanged.
 ```
 
 ## Acceptance examples
