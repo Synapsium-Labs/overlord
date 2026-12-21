@@ -2509,7 +2509,7 @@ button.metachip:active {
   min-width: 0;
   max-width: 100%;
   gap: var(--sp-1);
-  color: var(--ink-tertiary);
+  color: var(--ink-secondary);
   font-size: 0.8125rem;
   line-height: 1.35;
 }
@@ -2552,8 +2552,8 @@ button.metachip:active {
   padding: 2px 6px;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
-  color: var(--warning, var(--ink-primary));
-  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: var(--status-attention-text);
+  background: var(--status-attention-tint);
 }
 .conversation-handover { margin: 0; padding: var(--sp-2) var(--chat-inset); color: var(--ink-secondary); font-size: .875rem; }
 @media (max-width: 700px) {
