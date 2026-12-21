@@ -8,7 +8,7 @@ Recognise the client's automatic summary after an interrupted text turn, includi
 
 ## 1. Context
 
-At 07:10 UTC GPT2 completed compaction after a quota interruption. Two requests missed guidance on layout. The summary had 64,834 characters. We know the counters, not the live message sequence.
+At 07:10 UTC a monitored lane completed compaction after a quota interruption. Two requests missed guidance on layout. The summary had 64,834 characters. We observed aggregate counters only. The live message sequence is unknown.
 
 In isolated loopback runs Claude Code 2.1.348 and 2.1.353 received a synthetic quota error and resumed with a smaller window. Both placed the pending request and a separate 5,519-character summary template in one user message. Both missed guidance. Adding Glob and Grep also put a system notice after that message, reproducing the layout rejection. The same template appeared in all four runs.
 
