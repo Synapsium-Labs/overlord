@@ -400,7 +400,6 @@
   --r-xl:   20px;   /* sheet & drawer top corners (22 until the page scaffold, D-5102) */
   --r-full: 999px;  /* dots, pills, grabber */
 
-  --nav-target: var(--tap-min);
   --tap-min:   44px;   /* minimum touch target (spec acceptance criterion) */
   /* The Docs desk head's truth line and its two controls (desk-nav Part B,
      D-8101): the tap floor, and dense only under a fine pointer (the ROLES BY
@@ -1446,9 +1445,4 @@
        glow/caret opacity at mid-intensity — see the reduced-motion block in
        design/mockup.html (and later base.css) for the canonical pattern. */
   }
-}
-
-/* Shared by navigation rows and their reserved icon slots. Hybrid devices retain touch sizing. */
-@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  :root { --nav-target: 36px; }
 }
