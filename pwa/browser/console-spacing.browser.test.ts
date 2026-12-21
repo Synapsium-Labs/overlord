@@ -1530,13 +1530,26 @@ it('workspace swaps time for the menu without shifting the count', async () => {
 
 // @promise OVD-S83, OVD-S84
 it.fails('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
+  const activeTree: AppFixture = { ...WITH_TRANSCRIPTS, api: {
+    ...WITH_TRANSCRIPTS.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord', boundSession: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
   for (const skin of [REFINED, INSTRUMENT]) {
-    const app = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1920 }, WITH_TRANSCRIPTS);
+    const app = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1920 }, activeTree);
     const { page, ctx } = app;
     try {
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.goto(server!.origin + '/s/prog-b-w1');
       await page.locator('.chat-item').first().waitFor();
+      await page.locator('.pt-programme[data-programme="prog-b"]').waitFor({ timeout: 5000 });
       const sidebar = page.locator('.pt-programme[data-programme="prog-b"] .work-pulse:visible').first();
       const chat = page.locator('.chat .work-pulse:visible').first();
       for (const mark of [sidebar, chat]) {
