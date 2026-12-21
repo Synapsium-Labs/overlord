@@ -20,7 +20,7 @@
 // that status says the gate is armed; settings Task R2d, D-5508), and the push state when Settings
 // opens and again whenever the index mounts (`rereadPush`), so a toggle on the Notifications page shows on the index
 // after Back.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AuthStatus, MarkerState, PasskeyListResponse } from '../../../../shared/api';
 import { childReclaimMarker } from '../../fleet/childReclaimWords';
@@ -33,6 +33,7 @@ import { useStallWatchView, type StallWatchPoll } from '../../fleet/useStallWatc
 import { useTestboxView, type TestboxPoll } from '../../fleet/useTestboxView';
 import { useLocation } from '../../lib/router';
 import { matchRoute } from '../../lib/routes';
+import { useChromeUpdatesIfMounted } from '../../fleet/FleetChrome';
 import { useUpdatesView, type UpdatesPoll } from '../../fleet/useUpdatesView';
 import { api } from '../../lib/api';
 import { armedMode, readAuthStatus } from '../../lib/auth';
@@ -131,12 +132,14 @@ function seedPasskeys(auth: AuthRead): PasskeysRead {
   return list === null ? { kind: 'pending' } : { kind: 'read', list };
 }
 
-function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => void }): null {
-  // Each hook answers a fresh object per render, so each is held by its fields: the view changes only when a read
-  // does, and handing it up never loops.
-  const u = useUpdatesView();
-  const updates = useMemo<UpdatesPoll>(
-    () => ({ view: u.view, failure: u.failure, seq: u.seq, reload: u.reload }), [u.view, u.failure, u.seq, u.reload]);
+type ReadsProps = { onView: (view: SettingsPageView | null) => void };
+
+function StandaloneReads({ onView }: ReadsProps): ReactNode {
+  const updates = useUpdatesView();
+  return <SettingsReads updates={updates} onView={onView} />;
+}
+
+function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll }): null {
   const st = useStallWatchView();
   const stall = useMemo<StallWatchPoll>(
     () => ({ view: st.view, failure: st.failure, reload: st.reload, settle: st.settle }),
@@ -224,12 +227,23 @@ function SettingsReads({ onView }: { onView: (view: SettingsPageView | null) => 
   return null;
 }
 
-// @promise SDIAG-1
+// @promise SDIAG-1, USTAT-1
 export function SettingsDataProvider({ active, children }: { active: boolean; children?: ReactNode }): ReactNode {
+  const shell = useChromeUpdatesIfMounted();
+  const refresh = shell?.refresh;
+  // A direct load already starts the shell poll. Only refresh on later entries from another screen.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) refresh?.();
+    wasActive.current = active;
+  }, [active, refresh]);
+
   const [view, setView] = useState<SettingsPageView | null>(null);
   return (
     <SettingsViewContext.Provider value={active ? view : null}>
-      {active ? <SettingsReads onView={setView} /> : null}
+      {active && (shell
+        ? <SettingsReads updates={shell} onView={setView} />
+        : <StandaloneReads onView={setView} />)}
       {children}
     </SettingsViewContext.Provider>
   );

@@ -110,7 +110,7 @@ it('keeps the shell timer running outside Settings', async () => {
 });
 
 // @promise OVD-S58
-it.fails('reads once for both views on direct entry, timer and visibility', async () => {
+it('reads once for both views on direct entry, timer and visibility', async () => {
   const advance = startPollClock();
   const app = host('/settings/updates');
   for (let index = 0; index < 3; index++) {
@@ -127,7 +127,7 @@ it.fails('reads once for both views on direct entry, timer and visibility', asyn
 });
 
 // @promise OVD-S59
-it.fails('keeps the verified reading and refreshes once per Settings visit', async () => {
+it('keeps the verified reading and refreshes once per Settings visit', async () => {
   const app = host('/');
   const first = updatesView();
   await app.answer(0, first);
@@ -152,7 +152,7 @@ it.fails('keeps the verified reading and refreshes once per Settings visit', asy
 });
 
 // @promise OVD-S60
-it.fails('finishes verification in the shell and rejects a late answer after leaving Settings', async () => {
+it('finishes verification in the shell and rejects a late answer after leaving Settings', async () => {
   const app = host('/');
   const old = updatesView();
   await app.answer(0, old);
