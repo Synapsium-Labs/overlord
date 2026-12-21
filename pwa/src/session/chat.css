@@ -2474,6 +2474,8 @@ button.metachip:active {
   font-size: var(--fs-meta);
   padding-inline: var(--sp-2);
 }
+/* Only routine activity stays on one line. Decision and mail labels need the
+   wrapping layout above so the action stays visible on narrow phones. */
 .chat .tool-activity-row[data-compact] {
   flex-wrap: nowrap;
   gap: var(--sp-1);
