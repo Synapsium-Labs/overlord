@@ -1,0 +1,27 @@
+{
+  "base": "78921fee4de0676f2b95dd94f13e179e1559a1c8",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "slim-sidebar",
+      "id": "OSSB-1",
+      "tbd": "TBD-sidebar"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S98",
+      "tbd": "TBD-width"
+    },
+    {
+      "id": "OVD-S99",
+      "tbd": "TBD-controls"
+    },
+    {
+      "id": "OVD-S100",
+      "tbd": "TBD-phone"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-slim-sidebar-design.md"
+}
