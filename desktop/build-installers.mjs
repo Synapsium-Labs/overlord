@@ -19,6 +19,10 @@ async function buildLinux(plan, bundle, icon, work, run) {
   await writeFile(launcher, plan.desktopEntry);
   await copyFile(icon, artwork);
   await cp(bundle, join(root, 'opt/overlord'), { recursive: true });
+  // Electron Packager stages under a private temporary directory. After
+  // ownership transfers to root, desktop users must still traverse the bundle.
+  await chmod(join(root, 'opt/overlord'), 0o755);
+  await chmod(join(root, 'opt/overlord/Overlord'), 0o755);
   await chmod(join(root, 'opt/overlord/chrome-sandbox'), 0o4755);
 
   // Build RPM before adding Debian-specific metadata to the staging tree.
