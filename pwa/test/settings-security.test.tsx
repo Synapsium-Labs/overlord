@@ -238,7 +238,7 @@ describe('the gate banner (spec §5.5, §11.1)', () => {
 
 // ── Your sign-in and This session (settings Task R2d; spec §5.5; D-5508) ──────────────────────────────────────────
 // The two cards Security received from Accounts. They make no read of their own: the provider reads the passkey list
-// once per mount, only while the status says the gate is armed, and `refreshAuth()` is the one way it is read again.
+// only while the status says the gate is armed. `refreshAuth()` requests verification after a change.
 
 describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
   afterEach(() => { clearAuthLost(); });
@@ -320,12 +320,23 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     expect(within(signInCard()).getByRole('heading', { level: 4, name: 'Passkeys' })).toBeInTheDocument();
   });
 
-  it('the passkey list is read once per mount, and not at all while the gate is off', async () => {
+  it('keeps shared status across visits and never writes when navigating away and back', async () => {
+    const b = await armed();
+    act(() => navigate('/settings/updates'));
+    await settle();
+    expect(b.calls('/api/auth/passkeys')).toBe(1);
+    act(() => navigate('/settings/security'));
+    await settle();
+    expect(within(signInCard()).getByText(KEY_A.label)).toBeInTheDocument();
+    expect(b.calls('/api/auth/status')).toBe(1);
+    expect(b.f.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
+  });
+
+  it('Security reads the list once across rerenders and never while the gate is off', async () => {
     const b = await armed();
     expect(b.calls('/api/auth/passkeys')).toBe(1);
-    // Moving between the sections keeps the one read.
-    act(() => navigate('/settings/updates'));
-    act(() => navigate('/settings/security'));
+    // A location change within Security keeps the same list request. Re-entry is a separate visit (#5490).
+    act(() => navigate('/settings/security?from=index'));
     await settle();
     expect(b.calls('/api/auth/passkeys')).toBe(1);
     // The re-read after a revoke keeps the guard: a box whose gate went off meanwhile is not asked for its list.
@@ -553,6 +564,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     quietReads();
     let seen: SettingsPageView | null = null;
     const Probe = (): null => { seen = useSettingsView(); return null; };
+    navigate('/settings/security');
     render(<SettingsDataProvider active><Probe /></SettingsDataProvider>);
     await waitFor(() => expect(lists).toHaveLength(1));
     act(() => { seen!.refreshAuth(); });

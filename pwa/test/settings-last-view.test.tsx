@@ -147,6 +147,8 @@ async function visitBothPages() {
 async function firstVisit(): Promise<void> {
   answerAll();
   const r = await visitBothPages();
+  await waitFor(() => expect(view().testbox.view).not.toBeNull());
+  await act(async () => { navigate('/settings/security'); });
   await waitFor(() => {
     const v = view();
     expect(v.updates.view).not.toBeNull();
@@ -159,6 +161,7 @@ async function firstVisit(): Promise<void> {
     expect(v.passkeys.kind).toBe('read');
   });
   r.unmount();
+  navigate('/settings/debug');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 }
@@ -208,15 +211,18 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
   it('a second visit draws the last auth status and passkey list before any read returns', async () => {
     await firstVisit();
     holdAll();
+    navigate('/settings/security');
     visit();
     expect(view().auth).toEqual({ kind: 'read', status: AUTH });
     expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });
+    expect(api.passkeys).not.toHaveBeenCalled();
   });
 
   it('a kept status that says the gate is off draws no passkey list', () => {
     put(settingsKey('auth'), { authed: true, passkeysEnrolled: 0, mode: 'off' }, 1);
     put(settingsKey('passkeys'), PASSKEYS, 1);
     holdAll();
+    navigate('/settings/security');
     visit();
     expect(view().auth.kind).toBe('read');
     expect(view().passkeys).toEqual({ kind: 'unasked' });
@@ -278,6 +284,7 @@ describe('Settings keeps its last view across visits (console speed C2)', () => 
   it('a refresh of the auth pair after a write forgets both keys', async () => {
     await firstVisit();
     holdAll();
+    navigate('/settings/security');
     visit();
     expect(peek(settingsKey('auth'))).toBeDefined();
     expect(peek(settingsKey('passkeys'))).toBeDefined();
@@ -380,6 +387,7 @@ describe('leaving Settings stops its reads (console speed C2, step 5)', () => {
       statusSignal = init?.signal;
       return reply(200, AUTH);
     }));
+    navigate('/settings/security');
     const r = visit();
     await waitFor(() => expect(passkeysSignal).toBeInstanceOf(AbortSignal));
     expect(statusSignal).toBeInstanceOf(AbortSignal);
@@ -475,6 +483,7 @@ describe('fix round 1: writes, drops, refused answers and the sign-in failure', 
     holdAll();
     vi.stubGlobal('fetch', vi.fn(async (path: string) =>
       (path === '/api/auth/status' ? reply(200, { authed: true, passkeysEnrolled: 0, mode: 'off' }) : reply(404, {}))));
+    navigate('/settings/security');
     visit();
     expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });   // the seed, before the status lands
     await waitFor(() => expect(view().passkeys).toEqual({ kind: 'unasked' }));
@@ -485,6 +494,7 @@ describe('fix round 1: writes, drops, refused answers and the sign-in failure', 
     await firstVisit();
     holdAll();
     vi.stubGlobal('fetch', vi.fn(async () => reply(503, {})));
+    navigate('/settings/security');
     visit();
     expect(view().auth).toEqual({ kind: 'read', status: AUTH });   // drawn at once from the kept answer
     await waitFor(() => expect(view().auth).toEqual({ kind: 'failed' }));
