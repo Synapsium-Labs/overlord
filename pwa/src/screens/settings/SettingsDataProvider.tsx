@@ -139,6 +139,7 @@ function StandaloneReads({ onView }: ReadsProps): ReactNode {
   return <SettingsReads updates={updates} onView={onView} />;
 }
 
+// @promise ASET-3
 function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll }): null {
   const st = useStallWatchView();
   const stall = useMemo<StallWatchPoll>(
@@ -148,21 +149,24 @@ function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll 
   const collect = useMemo<CollectLanePoll>(
     () => ({ view: c.view, failure: c.failure, reload: c.reload, settle: c.settle, beginSave: c.beginSave }),
     [c.view, c.failure, c.reload, c.settle, c.beginSave]);
-  const d = useDispatchAbandonView();
+  // Keep save ownership across visits. Zero stops the poll, including in-flight reads and visibility refreshes.
+  const { path } = useLocation();
+  const routeId = matchRoute(path)?.route.id;
+  const automationPollMs = routeId === 'settings-automation' ? undefined : 0;
+  const d = useDispatchAbandonView(automationPollMs);
   const dispatchAbandon = useMemo<DispatchAbandonPoll>(
     () => ({ view: d.view, failure: d.failure, reload: d.reload, settle: d.settle, beginSave: d.beginSave }),
     [d.view, d.failure, d.reload, d.settle, d.beginSave]);
-  const ss = useScopeSweepView();
+  const ss = useScopeSweepView(automationPollMs);
   const scopeSweep = useMemo<ScopeSweepPoll>(
     () => ({ view: ss.view, failure: ss.failure, reload: ss.reload, settle: ss.settle, beginSave: ss.beginSave }),
     [ss.view, ss.failure, ss.reload, ss.settle, ss.beginSave]);
-  const da = useDelegationAdoptView();
+  const da = useDelegationAdoptView(automationPollMs);
   const delegationAdopt = useMemo<DelegationAdoptPoll>(
     () => ({ view: da.view, failure: da.failure, reload: da.reload, landed: da.landed, settle: da.settle, beginSave: da.beginSave }),
     [da.view, da.failure, da.reload, da.landed, da.settle, da.beginSave]);
   // Keep the hook mounted across Settings pages. Only Debug consumes this diagnostic.
-  const { path } = useLocation();
-  const tb = useTestboxView(matchRoute(path)?.route.id === 'settings-debug' ? undefined : 0);
+  const tb = useTestboxView(routeId === 'settings-debug' ? undefined : 0);
   const testbox = useMemo<TestboxPoll>(
     () => ({ view: tb.view, failure: tb.failure, reload: tb.reload }), [tb.view, tb.failure, tb.reload]);
   const l = useLinearWorkspaces();

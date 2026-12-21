@@ -424,7 +424,7 @@ it('lets a pending collector read resolve the warning after a delayed Off reply'
 });
 
 // @promise OVD-S61
-it.fails('keeps shared status active without routine Automation reads on the index', async () => {
+it('keeps shared status active without routine Automation reads on the index', async () => {
   const advance = startPollClock();
   const requests: string[] = [];
   await openAutomation(false, null, requests);
@@ -436,7 +436,7 @@ it.fails('keeps shared status active without routine Automation reads on the ind
 });
 
 // @promise OVD-S62
-it.fails('aborts pending Automation reads and stops routine refreshes on departure', async () => {
+it('aborts pending Automation reads and stops routine refreshes on departure', async () => {
   const advance = startPollClock();
   const cards = Object.values(await openAutomation(false));
   for (const card of cards) card.holdNextRead();
@@ -453,7 +453,7 @@ it.fails('aborts pending Automation reads and stops routine refreshes on departu
 });
 
 // @promise OVD-S63
-it.fails('refreshes each control once on return and rejects replies from the previous visit', async () => {
+it('refreshes each control once on return and rejects replies from the previous visit', async () => {
   const cards = await openAutomation(false);
   const late = Object.values(cards).map(card => card.holdNextRead());
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
