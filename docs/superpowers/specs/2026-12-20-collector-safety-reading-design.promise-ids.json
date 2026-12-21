@@ -1,5 +1,5 @@
 {
-  "base": "7d4df47f8511e06baf67c73bfcb150eead50895a",
+  "base": "314f7df55e75fb321536b79fe640232b7171a3e5",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -11,11 +11,11 @@
   "item": null,
   "scenarios": [
     {
-      "id": "OVD-S52",
+      "id": "OVD-S56",
       "tbd": "TBD-warning"
     },
     {
-      "id": "OVD-S53",
+      "id": "OVD-S57",
       "tbd": "TBD-recovery"
     }
   ],
