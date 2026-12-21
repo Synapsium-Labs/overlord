@@ -2499,3 +2499,64 @@ button.metachip:active {
   font: inherit;
   cursor: pointer;
 }
+
+/* Programme navigation shares the conversation title's leading edge. */
+.conversation-trail {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--sp-1);
+  color: var(--ink-tertiary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.chat-title-wrap > .conversation-trail { flex-basis: 100%; }
+.chat-title-wrap:has(> .conversation-trail) { flex-wrap: wrap; }
+.conversation-trail > a:is(.conversation-project, .conversation-programme) > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.conversation-trail > a {
+  display: flex;
+  justify-content: flex-start;
+  width: auto;
+  flex: 0 1 auto;
+  text-align: start;
+  padding: 0 3px;
+  min-height: 28px;
+  line-height: 28px;
+  font-size: inherit;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 4px;
+}
+.conversation-trail .conversation-project { max-width: 36%; color: var(--ink-secondary); }
+.conversation-trail .conversation-programme { color: var(--ink-primary); font-weight: 550; }
+.conversation-trail a:is(:hover,:focus-visible) { text-decoration: underline; }
+.conversation-trail .conversation-waiting { padding: 0; line-height: 1.25; flex: 0 0 28px; justify-content: center; width: 28px; display: grid; place-items: center; min-width: 28px; height: 28px; }
+.conversation-waiting span {
+  border-radius: 1em;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--warning, var(--ink-primary));
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.conversation-handover { margin: 0; padding: var(--sp-2) var(--chat-inset); color: var(--ink-secondary); font-size: .875rem; }
+@media (max-width: 700px) {
+  .chat-head .conversation-trail .conversation-project, .chat-head .conversation-project + span { display: none; }
+}
+@media (pointer: coarse) {
+  .conversation-trail > a { line-height: 44px; }
+  .conversation-trail .conversation-waiting { min-width: 44px; height: 44px; line-height: 1.3; }
+}

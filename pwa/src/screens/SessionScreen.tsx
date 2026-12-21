@@ -64,7 +64,8 @@ import { sessionFacts } from '../fleet/sessionFacts';
 import { coordinatorPresence } from '../fleet/presence';
 import { orphanGuidance } from '../fleet/orphanWords';
 import { placementOfRow, poolOfPlacement } from '../fleet/placementWords';
-import { isRunClosed, programmeTitle, sessionProgramme } from '../fleet/runWords';
+import { useConversationProgramme } from '../session/ConversationProgramme';
+import { isRunClosed, sessionProgramme } from '../fleet/runWords';
 import { HistoryTab } from '../session/HistoryTab';
 import { SessionTimersProvider } from '../session/sessionTimers';
 import { TerminalDrawer } from '../session/TerminalDrawer';
@@ -177,6 +178,7 @@ const idSet = (key: string): ReadonlySet<number> => new Set(key === '' ? [] : ke
 /** The session pane's width as measured: `overviewPlacement` reads the number itself. */
 const paneWidthOf = (width: number): number => width;
 
+// @promise OCCT-1
 export function SessionScreen({
   id,
   store,
@@ -670,6 +672,7 @@ export function SessionScreen({
     ro.observe(head);
     return () => ro.disconnect();
   }, [frameSet]);
+  const { programme, notice } = useConversationProgramme(useFleet, live, fleetRuns);
   const programmeSlug = live === null ? null : sessionProgramme(live, fleetRuns);
   // The card's Docs section asks its programme's documents in the programme's home project, else this session's own row's
   // project (wave 242, `sessionDocsProject`): both measured, from the row and the runs this screen holds.
@@ -685,9 +688,7 @@ export function SessionScreen({
     onInterrupt: (source) => void interrupt(source),
     onBack: () => navigate(FLEET_PATH),
     queuedField,
-    // PL11 (D-7986; spec §2, D30): the card's Programme section uses the session's programme, read off its row and the runs
-    // it already holds, and named by the programme's title (review 1537 A10).
-    programme: programmeSlug === null ? null : { slug: programmeSlug, title: programmeTitle(programmeSlug, fleetRuns) },
+    programme,
     fallback: deepLinkFallback(id, roster, projects, { title: project, wrapper }),
     ...(marks === undefined ? {} : { marks }),
   };
@@ -798,6 +799,7 @@ export function SessionScreen({
         </div>
       )}
 
+      {notice && <p key="handover" className="conversation-handover" role="status">{notice}</p>}
       <div key="body" className="chat-body">
         {loading ? (
           <div className="chat-skel">
