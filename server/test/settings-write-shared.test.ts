@@ -149,9 +149,14 @@ describe('handRepairSentence', () => {
 
 describe('SETTINGS_SET_WORDS is the verb\'s own', () => {
   it('the words `_settings_set` answers are exactly the list, both directions', () => {
-    const start = CCRC.indexOf('\n_settings_set() {');
-    expect(start).toBeGreaterThan(0);
-    const body = CCRC.slice(start, CCRC.indexOf('\n}\n', start));
+    // The verb is its guards (`_settings_set`) and its core (`_settings_set_core`, which the box-only apply calls too, D-9992):
+    // the answers are read from both bodies.
+    const bodyOf = (name: string): string => {
+      const start = CCRC.indexOf(`\n${name}() {`);
+      expect(start, name).toBeGreaterThan(0);
+      return CCRC.slice(start, CCRC.indexOf('\n}\n', start));
+    };
+    const body = bodyOf('_settings_set') + bodyOf('_settings_set_core');
     const used = new Set<string>();
     for (const m of body.matchAll(/_settings_answer ([a-z][a-z-]*) /g)) used.add(m[1]!);
     for (const m of body.matchAll(/\bword=([a-z][a-z-]*)\b/g)) used.add(m[1]!);
