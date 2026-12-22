@@ -44,7 +44,7 @@ import { sessionMenu } from '../src/session/sessionMenu';
 import { generationLineOf } from '../src/session/generationWords';
 
 describe('Renew now for the Overlord (strict expected failures until the implementation PR)', () => {
-  // @promise OVD-S109
+  // @promise OVD-S112
   it.fails('offers Renew now where the generation reads live, the Overlord included, with the fault gate of Move; never elsewhere', () => {
     const row = (id: string, role: string | null, generation: unknown, over: Record<string, unknown> = {}): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
@@ -80,7 +80,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     expect(screen.queryByRole('option', { name: /Renew now/ })).not.toBeNull();
   });
 
-  // @promise OVD-S110
+  // @promise OVD-S113
   it.fails('sends one request per session while one waits, and a renew-pending answer reads Requested, never an error', async () => {
     const real = api.renewNow;
     try {
@@ -189,7 +189,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     }
   });
 
-  // @promise OVD-S111
+  // @promise OVD-S114
   it.fails('says that renewal waits and why, for a hold-off after a degraded renewal or a due not started, never that one is under way', () => {
     const row = (id: string, role: string, generation: Record<string, unknown>): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
@@ -216,7 +216,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     expect(stopped?.spoken).not.toMatch(underWay);
   });
 
-  // @promise OVD-S112
+  // @promise OVD-S115
   it.fails('reads Renewed only when the generation advanced with phase live and the Overlord rung is restored, else Not restored with the step', async () => {
     const real = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
       overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };
@@ -244,6 +244,23 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         if (r !== null) fireEvent.click(r);
         await act(async () => { await new Promise((x) => setTimeout(x, 0)); });
       };
+      const pressFromPalette = async () => {
+        fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
+        const option = screen.queryByRole('option', { name: /Renew now/ });
+        if (option !== null) fireEvent.click(option);
+        await act(async () => { await new Promise((x) => setTimeout(x, 0)); });
+      };
+      // A press after an outcome is really sent, and its request is tracked: it reads Requested and cannot be sent again.
+      const pressAgain = async () => {
+        const before = door.mock.calls.length;
+        await press();
+        expect(door).toHaveBeenCalledTimes(before + 1);
+        expect(rowWords()).toMatch(/Requested/);
+        expect(renewRow()).toBeDisabled();
+      };
+      // The request the server still holds, carried on the old number as an operator due
+      // (`server/src/continuity/renewNow.ts#renewNowStands`).
+      const standing = { kind: 'due', why: 'operator', cls: 'soft' };
       // One standing cause and its cap, as the decider binds it; a latch rides the wire's latches too, a condition its conditions.
       const cause = (name: string, kind: 'latch' | 'condition', cap: Rung, known = true): Binding =>
         ({ cause: name, kind, cap, reading: 'standing', known });
@@ -259,7 +276,12 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)));
         await act(async () => { await useOverlordStore.getState().readAll(); });
       };
-      api.renewNow = vi.fn<typeof api.renewNow>(() => Promise.resolve({ ok: true, id: 1, shadow: false }));
+      // The ladder door down from here on: a page that reads the ladder itself on seeing the advance reads no answer.
+      const ladderDown = () => {
+        api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => Promise.reject(new Error('ladder unreachable')));
+      };
+      const door = vi.fn<typeof api.renewNow>(() => Promise.resolve({ ok: true, id: 1, shadow: false }));
+      api.renewNow = door;
       api.serverCaps = vi.fn<typeof api.serverCaps>(() => Promise.resolve({ caps: ['overlord-v1'] }));
       api.overlordDesignation = vi.fn<typeof api.overlordDesignation>(() => Promise.reject(new Error('not read in this case')));
       api.overlordReadiness = vi.fn<typeof api.overlordReadiness>(() => Promise.reject(new Error('not read in this case')));
@@ -271,22 +293,27 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       await press();
       // A walk that went back to live on the old number did not renew it.
       one.rerender(page(row(c, 'coordinator', { n: 5, phase: 'renewing' })));
-      one.rerender(page(row(c, 'coordinator', { n: 5 })));
+      one.rerender(page(row(c, 'coordinator', { n: 5, due: standing })));
       expect(rowWords()).not.toMatch(/Renewed/);
-      for (const g of [{ n: 5 }, { n: 5, phase: 'renewing' }, { n: 6, phase: 'renewing' }]) {
+      for (const g of [{ n: 5, due: standing }, { n: 5, phase: 'renewing', due: standing }, { n: 6, phase: 'renewing' }]) {
         one.rerender(page(row(c, 'coordinator', g)));
         expect(rowWords(), JSON.stringify(g)).not.toMatch(/Renewed/);
         expect(rowWords(), JSON.stringify(g)).not.toMatch(/Not restored/);
         // The request still waits on every frame of the walk: no second one can be sent.
         expect(renewRow(), JSON.stringify(g)).toBeDisabled();
       }
+      // Nor from the palette.
+      await pressFromPalette();
+      expect(api.renewNow).toHaveBeenCalledTimes(1);
       one.rerender(page(row(c, 'coordinator', { n: 6 })));
       expect(rowWords()).toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
-      // Renewed ends the request: Renew now is offered again, and a press sends a new request.
+      // Renewed ends the request: Renew now is offered again, and a press sends a new request, which waits.
       expect(renewRow()).not.toBeDisabled();
       await press();
       expect(api.renewNow).toHaveBeenCalledTimes(2);
+      expect(rowWords()).toMatch(/Requested/);
+      expect(renewRow()).toBeDisabled();
       one.unmount();
 
       // A degraded renewal reported instead, on the old number or the new one: Not restored, naming the step it stopped at.
@@ -334,9 +361,11 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).toMatch(/the start checks failed/i);
       expect(rowWords()).toMatch(/hold-off|held off/i);
-      // And the try is really sent.
+      // And the try is really sent, and waits.
       await press();
       expect(api.renewNow).toHaveBeenCalledTimes(4);
+      expect(rowWords()).toMatch(/Requested/);
+      expect(renewRow()).toBeDisabled();
       two.unmount();
 
       // A press on a generation that already reads degraded: that failure is not this request's outcome. It reads Requested,
@@ -379,24 +408,38 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       const o = 'overlord-a1b2c3d4';
       const three = render(page(row(o, 'overlord', { n: 5 })));
       await press();
+      // A walk that went back to live on the old number did not renew it either, even with the ladder read back at its rung.
+      three.rerender(page(row(o, 'overlord', { n: 5, phase: 'renewing' })));
+      expect(renewRow()).toBeDisabled();
+      three.rerender(page(row(o, 'overlord', { n: 5, due: standing })));
+      await readLadder(ladder('full', 'full'));
+      expect(rowWords()).not.toMatch(/Renewed/);
+      expect(renewRow()).toBeDisabled();
       // While the new generation still reads renewing, even a ladder read back at the chosen rung verifies nothing.
       three.rerender(page(row(o, 'overlord', { n: 6, phase: 'renewing' })));
       await readLadder(ladder('full', 'full'));
       expect(rowWords()).not.toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
+      expect(renewRow()).toBeDisabled();
       // Seen live, it waits for a read after that: the read during the walk is not one, nor is a failed read's kept value.
+      // The page may read the ladder itself on seeing the advance; here that read finds the door down.
+      ladderDown();
       three.rerender(page(row(o, 'overlord', { n: 6 })));
       expect(rowWords()).not.toMatch(/Renewed/);
-      // Waiting for the verifying read is not a failure either.
+      // Waiting for the verifying read is not a failure either, and the request still waits: no second one can be sent.
       expect(rowWords()).not.toMatch(/Not restored/);
+      expect(renewRow()).toBeDisabled();
       await readLadder(new Error('ladder unreachable'));
       expect(rowWords()).not.toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
+      expect(renewRow()).toBeDisabled();
       // A rung held below the chosen one is not restored, nor is the chosen rung while a cause binds it: each fixture carries
       // the binding the server sends with it (a latch this build does not know keeps the cap it was raised with).
       await readLadder(ladder('full', 'off', [cause('a-later-latch', 'latch', 'off', false)]));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).not.toMatch(/Renewed/);
+      // Not restored ends the request: Renew now is offered again.
+      expect(renewRow()).not.toBeDisabled();
       await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).toMatch(/chat-only/i);
@@ -410,6 +453,10 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       await readLadder(ladder('chat', 'chat', [cause('load-past-95', 'condition', 'chat')]));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).not.toMatch(/Renewed/);
+      // A latch this build does not know binds the rung too, even where it caps no lower than the chosen one.
+      await readLadder(ladder('chat', 'chat', [cause('a-later-latch', 'latch', 'chat', false)]));
+      expect(rowWords()).toMatch(/Not restored/);
+      expect(rowWords()).not.toMatch(/Renewed/);
       // A chat rung the operator chose, with nothing binding it, is the rung restored.
       await readLadder(ladder('chat', 'chat'));
       expect(rowWords()).toMatch(/Renewed/);
@@ -418,18 +465,23 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(rowWords()).toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
       expect(renewRow()).not.toBeDisabled();
+      await pressAgain();
       three.unmount();
 
-      // A ladder answered before the generation was seen advanced does not count, whether before the press or after it, nor
-      // does the value a failed read keeps after the advance: only an answer to a read after the advance verifies it.
+      // A ladder answered before the generation was seen advanced does not count, whether before the press or after it, and
+      // whether it shows the rung restored or held, nor does the value a failed read keeps after the advance: only an answer to
+      // a read after the advance verifies it.
       await readLadder(ladder('full', 'full'));
       const o2 = 'overlord-e5f6a7b8';
       const four = render(page(row(o2, 'overlord', { n: 5 })));
       await press();
       await readLadder(ladder('full', 'full'));
+      await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
+      ladderDown();
       four.rerender(page(row(o2, 'overlord', { n: 6 })));
       expect(rowWords()).not.toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
+      expect(renewRow()).toBeDisabled();
       await readLadder(new Error('ladder unreachable'));
       expect(rowWords()).not.toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
@@ -440,13 +492,14 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       const o4 = 'overlord-a3b4c5d6';
       const six = render(page(row(o4, 'overlord', { n: 5 })));
       await press();
-      let release: (w: LadderWire) => void = () => undefined;
-      api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => new Promise<LadderWire>((x) => { release = x; }));
+      // Every call is held, so a read the page makes itself on the advance waits too; the one issued before it is answered.
+      const releases: Array<(w: LadderWire) => void> = [];
+      api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => new Promise<LadderWire>((x) => { releases.push(x); }));
       const held = useOverlordStore.getState().readAll();
       await act(async () => { await new Promise((x) => setTimeout(x, 0)); });
       expect(api.overlordLadder).toHaveBeenCalledTimes(1);
       six.rerender(page(row(o4, 'overlord', { n: 6 })));
-      await act(async () => { release(ladder('full', 'full')); await held; });
+      await act(async () => { releases[0]?.(ladder('full', 'full')); await held; });
       expect(rowWords()).not.toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
       await readLadder(ladder('full', 'full'));
@@ -464,6 +517,11 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).toMatch(/the start checks failed/i);
       expect(rowWords()).not.toMatch(/Renewed/);
+      // Not restored ends the Overlord's request too: Renew now is offered again, a press is sent and waits, and the failure
+      // it was pressed on is not the new request's outcome.
+      expect(renewRow()).not.toBeDisabled();
+      await pressAgain();
+      expect(rowWords()).not.toMatch(/Not restored/);
       five.unmount();
     } finally {
       Object.assign(api, real);
