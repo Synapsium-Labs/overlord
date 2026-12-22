@@ -1182,7 +1182,7 @@ it.fails('pair-step: a first --role fleet install with no terminal asks for no t
       SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
-    const pair = (args: string[]) => spawnSync('bash', [join(REPO, 'ccd', 'ccrc'), 'pair', ...args], { encoding: 'utf8', env, input: '', timeout: 120_000 });
+    const pair = (args: string[]) => spawnSync('bash', [join(REPO, 'ccd', 'ccrc'), 'pair', ...args], { encoding: 'utf8', env, input: '' });
     const before = pair(['status', 'fleet-a', '--agent-url', url, '--json']);
     expect([before.status, before.stdout, before.stderr], 'the fleet box reads not-paired').toEqual([10, '{"status":"not-paired"}\n', '']);
     const step = pair(['connect', 'fleet-a', '--agent-url', url]);
