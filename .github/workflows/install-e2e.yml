@@ -108,6 +108,12 @@ jobs:
       - name: Drive the install
         timeout-minutes: 35
         run: node .github/e2e/drive.mjs --platform "$E2E_DISTRO" --case "$E2E_CASE" --serve-env "$RUNNER_TEMP/e2e-serve.env" --boot-env "$RUNNER_TEMP/e2e-boot.env" --out "$RUNNER_TEMP/install-times" --logs "$RUNNER_TEMP/e2e-logs"
+      - name: Verify Desktop retries over SSH without reinstalling
+        if: matrix.distro == 'ubuntu-24.04' && matrix.case == 'pipe'
+        timeout-minutes: 6
+        env:
+          E2E_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node .github/e2e/desktop-retry.mjs
       - name: Keep the container's journal
         if: failure()
         run: |

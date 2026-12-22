@@ -4,7 +4,7 @@ exposure: external
 ---
 # Install Overlord Desktop
 
-Desktop connects to an existing Overlord console. It does not install or remove Server, Fleet or a coordinator.
+Installing or removing the desktop app leaves Server, Fleet and coordinators unchanged. On first launch you can connect to a console or start a separate guided installation.
 
 ## Choose a download
 
@@ -19,8 +19,16 @@ Use an installer for your operating system and processor. The desktop workflow p
 
 Replace FILE with the actual downloaded filename. Linux needs a graphical session with X11 or XWayland. A portable zip or tar archive remains available if you prefer an extracted copy.
 
-## Connect and upgrade
+## First launch
 
-Enter your console address on first launch and sign in normally. A local server typically uses `http://127.0.0.1:7788/`. For a remote server use its HTTPS address.
+If you already have a console, enter its address and sign in. A local server typically uses `http://127.0.0.1:7788/`. For a remote server use its HTTPS address.
+
+To install Server and Fleet together, choose **Set up a new installation**. Follow the [guided setup instructions](../guided-setup/setup.md) to check the destination before you approve any changes.
+
+- **Together on this computer** uses no SSH. It requires a supported Linux system with user services or an Apple silicon Mac.
+- **Together on a remote host** works from all desktop platforms, including Windows and Intel Macs. You need trusted SSH access and a private HTTPS route to the console.
+- **On separate hosts** provides guidance only. Use the existing console option once the two hosts are paired.
+
+## Upgrade or remove Desktop
 
 Before upgrading or removing, choose Quit from the tray or app menu. Closing the window can leave the app running. Install the newer package for the same system and processor. On macOS replace the existing app. The saved server and local profile remain in place across upgrades and removal. Sign out first if you are leaving a shared computer.

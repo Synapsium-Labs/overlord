@@ -11874,7 +11874,7 @@ sys.stdout.write(out)
   # its tree is gone and git has forgotten it. `workdir` is the row's spelling
   # as read; `workdirReal` is where that spelling lands now, while the tree
   # stands (`complete`, and not opening with `//`), else null, so the arm can
-  # prove the spelling was physical; `uuid` is this incarnation's. A uuid that
+  # prove the spelling still lands there; `uuid` is this incarnation's. A uuid that
   # does not read refuses, as any field above that does not read. And
   # `worktreeAdmin`, the name of git's admin directory for the tree under the
   # common directory's `worktrees/` (git's own reading of the tree's `.git`
@@ -36612,8 +36612,9 @@ _ws_reclaim_recorded() {   # id workdir -> rc 0 when the OTHER row id, whose wor
   # A third arm (D-7999), asked last: an archived row's own archive record
   # (`_ws_reclaim_recorded_archive`), which a repository-wide pruning of git's
   # records cannot take away.
+  # It alone sets where the row is placed: the physical path its record proves.
   if _ws_reclaim_recorded_git "$o" "$w" || _ws_reclaim_recorded_crumb "$o" "$w" || _ws_reclaim_recorded_archive "$o" "$w"; then
-    _WS_RECORDED_AT="$w"
+    [[ -n "$_WS_RECORDED_AT" ]] || _WS_RECORDED_AT="$w"
     return 0
   fi
   return 1
@@ -36627,7 +36628,9 @@ _ws_reclaim_recorded_git() {   # id workdir -> rc 0 with _WS_RECORDED_G when git
   #   - the parent resolves `complete` to its own literal spelling, so the
   #     leaf is the only absent component and the row's spelling IS the
   #     physical path git recorded — a parent through a link, or itself gone,
-  #     places nothing;
+  #     places nothing. The archive arm accepts a link because its record says
+  #     where the spelling landed then; git's says only where a tree was, so a
+  #     link re-pointed since could land on another tree's prunable record;
   #   - the repository is the row's own project's (no project: not placed);
   #   - exactly one `<common>/worktrees/*/gitdir` names `<w>/.git`, found by
   #     `_ws_reclaim_log_of`'s own matcher, never a copy of it — which fails on
@@ -36726,9 +36729,9 @@ _ws_reclaim_recorded_crumb() {   # id workdir -> rc 0 when the row's own breadcr
   return 0
 }
 
-_ws_reclaim_recorded_archive() {   # id workdir -> rc 0 with _WS_RECORDED_ARCH=1 when the row's own archive record
-  #                                     places the gone row (D-7999, cleanup spec 2026-11-04 §3.2, A1 to A6); rc 1
-  #                                     otherwise
+_ws_reclaim_recorded_archive() {   # id workdir -> rc 0 with _WS_RECORDED_ARCH=1, and _WS_RECORDED_AT the physical
+  #                                     path, when the row's own archive record places the gone row (D-7999,
+  #                                     cleanup spec 2026-11-04 §3.2, A1 to A6); rc 1 otherwise
   # CCD'S RECORD OF GIT'S RECORD, TAKEN WHILE THE TREE STOOD. `ws-archive`
   # refuses unless the tree stands and git records it as a worktree of the
   # row's project, and since D-7999 its manifest names the row's spelling
@@ -36744,15 +36747,16 @@ _ws_reclaim_recorded_archive() {   # id workdir -> rc 0 with _WS_RECORDED_ARCH=1
   #      one reader; none is a no) parses as a JSON object;
   #   A3 its `id`, `uuid` and `branch` are the row's: this row's record, this
   #      incarnation's;
-  #   A4 its `workdir` is the spelling asked about, literally, and so is its
-  #      `workdirReal`: the spelling was the physical path git recorded then. A
-  #      record written before D-7999 names neither, and places nothing (D3,
-  #      the operator's ruling: the row's current `.workdir` is never read in
-  #      place of a missing field);
-  #   A5 the parent resolves `complete` to its own literal spelling now: no
-  #      link on the standing part of the path (the git arm's rule, verbatim);
+  #   A4 its `workdir` is the spelling asked about, literally, and its
+  #      `workdirReal` (call it R, the physical path git recorded then) is one
+  #      plain path with no control character. A record written before D-7999
+  #      names neither, and places nothing (D3, the operator's ruling: the
+  #      row's current `.workdir` is never read in place of a missing field);
+  #   A5 the parent resolves `complete` now, and the leaf under it is R: the
+  #      spelling, a link on it or none, lands where the archive recorded it.
+  #      A link re-pointed since lands elsewhere, and holds;
   #   A6 git keeps no record of the tree now, no admin entry names
-  #      `<w>/.git`, asked of the git arm's own reader: a standing record is
+  #      `<R>/.git`, asked of the git arm's own reader: a standing record is
   #      the git arm's to judge, and an unreadable one is never none (the
   #      breadcrumb arm's rule, verbatim); and the admin directory the record
   #      names (`worktreeAdmin`) is proven absent under the common directory's
@@ -36763,8 +36767,9 @@ _ws_reclaim_recorded_archive() {   # id workdir -> rc 0 with _WS_RECORDED_ARCH=1
   #      that lives on elsewhere; while that directory stands the row is held.
   #      A null or absent key places nothing, as D3 rules for older records.
   # A7, a plain spelling whose leaf is proven absent, `_ws_reclaim_recorded`
-  # asked before any arm. Placing is not releasing: the row is compared with
-  # the child as text, as the breadcrumb arm's is. A tree that went with its
+  # asked before any arm. Placing is not releasing: the row is placed at R and
+  # compared with the child's physical path, so a row inside the child through a
+  # link is still found there; its spelling, compared as text, would miss it. A tree that went with its
   # record is held by A6 (the archive records `worktreeAdmin` only when that
   # directory names the tree back, so the name is the tree's own, or null). The
   # arm sets _WS_RECORDED_ARCH on every placement; what it catches is a tree
@@ -36776,7 +36781,7 @@ _ws_reclaim_recorded_archive() {   # id workdir -> rc 0 with _WS_RECORDED_ARCH=1
   # repository fails on it first. Nothing here reads a process, a pane, a unit or the journal,
   # and nothing is made or taken away. The record readers' globals, and the
   # resolver's, are shadowed here, as in the other two arms.
-  local o="$1" w="$2" a f ruuid rbranch parent project rc e adm common RECLAIM_REC_BRANCH='' RECLAIM_REC_HEAD='' RECLAIM_REC_MAIN=0 RECLAIM_REC_PRUNABLE=0 _WS_REC_WHY=''
+  local o="$1" w="$2" a f ruuid rbranch parent project rc e adm real common RECLAIM_REC_BRANCH='' RECLAIM_REC_HEAD='' RECLAIM_REC_MAIN=0 RECLAIM_REC_PRUNABLE=0 _WS_REC_WHY=''
   local -a _WS_LOGS=()
   local _WS_KEEP_WHY='' _WS_RESOLVED='' _WS_RESOLVE_BASIS=''
   f="$REG/$o.archived"; [[ -f "$f" && ! -L "$f" ]] || return 1
@@ -36792,18 +36797,21 @@ with open(f, "r", encoding="utf-8") as fh:
 ok = isinstance(doc, dict) and doc.get("id") == rid
 ok = ok and doc.get("uuid") == ruuid
 ok = ok and doc.get("branch") == rbranch
-ok = ok and doc.get("workdir") == w and doc.get("workdirReal") == w
+r = doc.get("workdirReal") if ok else None
+ok = ok and doc.get("workdir") == w and isinstance(r, str)
 a = doc.get("worktreeAdmin") if ok else None
 ok = isinstance(a, str) and a not in ("", ".", "..") and "/" not in a and a.isprintable()
-sys.stdout.write(a if ok else ""); sys.exit(0 if ok else 1)
-' "$f" "$o" "$ruuid" "$rbranch" "$w" 2>/dev/null) && [[ -n "$adm" ]] || return 1
+sys.stdout.write(a + "\n" + r + "x" if ok else ""); sys.exit(0 if ok else 1)
+' "$f" "$o" "$ruuid" "$rbranch" "$w" 2>/dev/null) && [[ "$adm" == *$'\n'*x ]] || return 1
+  real="${adm#*$'\n'}"; real="${real%x}"; adm="${adm%%$'\n'*}"
+  [[ -n "$adm" && "$real" != *[[:cntrl:]]* ]] && _ws_reclaim_plain_path "$real" || return 1
   parent="${w%/*}"; [[ -n "$parent" ]] || return 1
   _ws_reclaim_resolve "$parent" || return 1
-  [[ "$_WS_RESOLVE_BASIS" == complete && "$_WS_RESOLVED" == "$parent" ]] || return 1
+  [[ "$_WS_RESOLVE_BASIS" == complete && "${_WS_RESOLVED%/}/${w##*/}" == "$real" ]] || return 1
   project=$(_reg_read "$o" project) || return 1
   [[ -n "$project" && "$project" != */* && "$project" != . && "$project" != .. && "$project" != *[[:cntrl:]]* ]] || return 1
-  _ws_reclaim_record "$PROJECTS_ROOT/$project" "$w"; rc=$?; (( rc == 1 )) || return 1
-  _ws_reclaim_log_of "$PROJECTS_ROOT/$project" tree "$w" 0 || return 1
+  _ws_reclaim_record "$PROJECTS_ROOT/$project" "$real"; rc=$?; (( rc == 1 )) || return 1
+  _ws_reclaim_log_of "$PROJECTS_ROOT/$project" tree "$real" 0 || return 1
   for e in ${_WS_LOGS[@]+"${_WS_LOGS[@]}"}; do [[ "$e" != gitdir:* ]] || return 1; done
   # The project's repository is asked as it is NOW, as the git and breadcrumb
   # arms ask it: the record names the admin directory's basename, not the
@@ -36812,7 +36820,7 @@ sys.stdout.write(a if ok else ""); sys.exit(0 if ok else 1)
   # repository since the archive is answered for that repository (review 1521,
   # F4, carried to the follow-up with recording the common directory).
   common=$(_ws_common_dir "$PROJECTS_ROOT/$project") && _ws_reclaim_absent "$common/worktrees/$adm" || return 1
-  _WS_RECORDED_ARCH=1
+  _WS_RECORDED_ARCH=1; _WS_RECORDED_AT="$real"
   return 0
 }
 
@@ -37220,9 +37228,12 @@ _ws_reclaim_idwalk() {   # mi [btpath...] ; NUL-separated requests on THIS funct
   #       major:minor, `D i absent` when none is, and
   #       `D i un empty|malformed|unreadable|error` otherwise, `mi` '' included.
   # Then one `B j <raw>` per btpath (absolute paths). `_plat_btime` is asked
-  # once of every path, and its answer is taken only whole (rc 0, one line per
-  # path); otherwise each path is asked alone. `B j un` for a path whose own
-  # answer failed or is no integer, never `-`. Then `end <n>`, n being the
+  # once of every path that stands (a link counts, dangling or not), and its
+  # answer is taken only whole (rc 0, one line per path); otherwise each of them
+  # is asked alone. A path that does not stand is `B j un` unasked: one of them
+  # fails the whole batch, and a registry with one gone row then paid a process
+  # per path, past the bound. `B j un` too for a path whose own answer failed
+  # or is no integer, never `-`. Then `end <n>`, n being the
   # lines before it.
   # NEVER "NO ROW". Each of these is rc 2: a walk that did not finish (rc 124
   # or 137); a walk that could not be measured; a reply that is not one line
@@ -37453,9 +37464,14 @@ if (( $# )); then
   [[ -z "$r" ]] || mapfile -t L <<< "$r"
 fi
 if (( nb )); then
-  b=$(_plat_btime "${bt[@]}" 2>/dev/null) && mapfile -t B <<< "$b" && (( ${#B[@]} == nb )) || B=()
-  for (( j = 0; j < nb; j++ )); do
-    if (( ${#B[@]} )); then v=${B[j]}; else v=$(_plat_btime "${bt[j]}" 2>/dev/null) || v=x; fi
+  S=(); for v in "${bt[@]}"; do [[ ! -e "$v" && ! -L "$v" ]] || S+=("$v"); done
+  (( ${#S[@]} )) && b=$(_plat_btime "${S[@]}" 2>/dev/null) && mapfile -t B <<< "$b" && (( ${#B[@]} == ${#S[@]} )) || B=()
+  for (( j = 0, k = 0; j < nb; j++ )); do
+    if (( k == ${#S[@]} )) || [[ "${bt[j]}" != "${S[k]}" ]]; then v=un
+    else
+      if (( ${#B[@]} )); then v=${B[k]}; else v=$(_plat_btime "${S[k]}" 2>/dev/null) || v=x; fi
+      k=$(( k + 1 ))
+    fi
     [[ "$v" =~ ^-?[0-9]+$ ]] || v=un
     L+=("B $j $v")
   done
