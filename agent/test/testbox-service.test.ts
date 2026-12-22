@@ -1267,7 +1267,7 @@ describe.skipIf(!LINUX)('Linux: the clean stays on its filesystem', () => {
 // its agent with no token. The agent stays up and answers no fleet frame to any hello until a pairing is committed; started
 // with the committed token, it answers the right one. The agent runs in a fixture home, with stand-ins for tmux and ccd.
 // @promise OVD-S139
-it.fails('pair-step: an agent started with no token stays up and answers no fleet frame to a hello with no token, a wrong one or an empty one; started with the committed token it answers that token ready', async () => {
+it.fails('pair-step: an agent started with no token stays up and answers no fleet frame to a hello with no token, a wrong one or an empty one; started with the committed pairing behind a TLS terminator, a verified wss upgrade and a hello with that token are answered ready', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const home = mkTmp('pair-step-agent-home-');
   const stubs = path.join(home, 'stub-bin');
@@ -1296,12 +1296,15 @@ it.fails('pair-step: an agent started with no token stays up and answers no flee
     });
     return { c, exited, listening, said: (): string => said };
   };
-  // One hello on a fresh connection: every frame the agent sent before the connection ended, or the error that ended it.
-  const hello = (port: string, frame: Record<string, unknown>, untilFirst = false) => new Promise<{ frames: string[]; ended: string }>((resolve) => {
+  // One hello on a fresh connection: the upgrade's status, every frame the agent sent before the connection ended, and
+  // what ended it. A wss connection verifies the fixture CA and the host name on its own handshake.
+  const hello = (port: string, frame: Record<string, unknown>, untilFirst = false, ca?: Buffer) => new Promise<{ frames: string[]; ended: string; upgrade: number }>((resolve) => {
     const frames: string[] = [];
-    const ws = new WebSocket('ws://127.0.0.1:' + port + '/');
-    const done = (ended: string): void => { clearTimeout(cap); ws.removeAllListeners(); ws.terminate(); resolve({ frames, ended }); };
+    let upgrade = 0;
+    const ws = ca === undefined ? new WebSocket('ws://127.0.0.1:' + port + '/') : new WebSocket('wss://localhost:' + port + '/agent', { ca });
+    const done = (ended: string): void => { clearTimeout(cap); ws.removeAllListeners(); ws.terminate(); resolve({ frames, ended, upgrade }); };
     const cap = setTimeout(() => done('timeout'), 10_000);
+    ws.on('upgrade', (res) => { upgrade = res.statusCode ?? 0; });
     ws.on('open', () => ws.send(JSON.stringify(frame)));
     ws.on('message', (data) => { frames.push(String(data)); if (untilFirst) done('frame'); });
     ws.on('close', (code) => done('close ' + String(code)));
@@ -1337,9 +1340,39 @@ it.fails('pair-step: an agent started with no token stays up and answers no flee
     expect(await paired.listening, 'the paired agent listens: ' + paired.said()).toBe(true);
     const wrong = await hello(port2, { t: 'hello', v: 1, token: randomBytes(32).toString('hex') });
     expect(wrong.frames, 'a wrong token is still answered no frame').toEqual([]);
-    const right = await hello(port2, { t: 'hello', v: 1, token }, true);
+    // The server reaches the paired agent over wss, through a TLS terminator in front of it as spec section 3.5 has it,
+    // with a certificate for localhost from a fixture CA that only this client trusts.
+    const pki = mkTmp('pair-step-agent-pki-');
+    const minted = spawnSync('bash', ['-c', [
+      'set -e',
+      'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+      'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/tls.key" -out "$1/tls.csr" -subj /CN=localhost',
+      'printf "subjectAltName=DNS:localhost\\n" > "$1/tls.ext"',
+      'openssl x509 -req -in "$1/tls.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/tls.pem" -days 2 -extfile "$1/tls.ext"',
+      'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/other.key" -out "$1/other.pem" -days 2 -subj /CN=pair-fixture-other-ca',
+    ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+    expect(minted.status, 'the fixture CA and certificate: ' + minted.stderr).toBe(0);
+    const terminator = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const tls = require("tls"); const net = require("net");',
+      'const [key, cert, port] = process.argv.slice(1);',
+      'const srv = tls.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (s) => {',
+      '  const up = net.connect(Number(port), "127.0.0.1"); s.pipe(up); up.pipe(s); s.on("error", () => up.destroy()); up.on("error", () => s.destroy()); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), path.join(pki, 'tls.key'), path.join(pki, 'tls.pem'), port2], { stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(terminator);
+    const tlsPort = await new Promise<string>((resolve, reject) => {
+      terminator.stdout!.once('data', (b) => resolve(String(b).trim()));
+      terminator.once('exit', (code) => reject(new Error('the TLS terminator exited ' + String(code))));
+    });
+    const ca = readFileSync(path.join(pki, 'ca.pem'));
+    const untrusted = await hello(tlsPort, { t: 'hello', v: 1, token }, true, readFileSync(path.join(pki, 'other.pem')));
+    expect([untrusted.upgrade, untrusted.frames], 'a client that does not trust the CA gets no upgrade and sends nothing').toEqual([0, []]);
+    expect(untrusted.ended, 'its handshake fails').toMatch(/^error /);
+    const right = await hello(tlsPort, { t: 'hello', v: 1, token }, true, ca);
+    expect(right.upgrade, 'the verified wss upgrade (' + right.ended + ')').toBe(101);
     expect(right.frames.length, 'the committed token is answered (' + right.ended + ')').toBe(1);
     expect(JSON.parse(right.frames[0]).t, 'with ready').toBe('ready');
+    expect(paired.c.exitCode, 'the paired agent is still up: ' + paired.said()).toBeNull();
   } finally {
     for (const c of kids) c.kill('SIGKILL');
   }
