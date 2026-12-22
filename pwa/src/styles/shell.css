@@ -447,33 +447,34 @@
     view-transition-name: none !important;
   }
 
-  .app-shell .shell-nav .fleet:has(.bucket-bar) { padding-inline: var(--sp-2); }
-  .shell-nav .bucket-bar { gap: var(--sp-1); }
+  /* Let the card surfaces extend equally into the list gutters. */
+  .shell-nav .proj-card { margin-inline: calc(-1 * var(--sp-2)); }
+  .shell-nav .bucket-bar { gap: 2px; }
   .shell-nav .bucket-bar :is(.class-chooser, .bucket-head) {
-    padding-inline: var(--sp-1);
-    gap: var(--sp-1);
+    padding-inline: 2px;
+    gap: 2px;
   }
   .shell-nav .proj-card { padding-inline: var(--sp-1); }
 
-  /* Let attention text use the full row below the lamp and action.
+  /* Let long context and stall warnings use the full row below the lamp and action.
      Reserve their hit areas on the title line in both skins. */
-  .shell-nav .sess-line:has(.sess-marker) > * { grid-row: 1; }
-  .shell-nav .sess-line:has(.sess-marker) > :first-child { grid-column: 1; }
-  .shell-nav .sess-line:has(.sess-marker) .sess-body {
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) > * { grid-row: 1; }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) > :first-child { grid-column: 1; }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body {
     grid-column: 1 / -1;
     display: block;
   }
-  .shell-nav .sess-line:has(.sess-marker) .sess-body > .sess-open {
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body > .sess-open {
     display: flex;
     min-height: var(--tap-min);
     align-items: center;
     margin-inline: var(--sp-4) calc(var(--tap-min) + var(--sp-2));
   }
-  .shell-nav .sess-line:has(.sess-marker) .sess-actions {
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-actions {
     align-self: start;
     margin-top: calc((var(--tap-min) - var(--sp-8)) / 2);
   }
-  .shell-nav .ins-row .sess-line:has(.sess-marker) .sess-body > .sess-meta:not(.sess-meta--context) {
+  .shell-nav .ins-row .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body > .sess-meta:not(.sess-meta--context) {
     float: none;
     margin-inline: 0;
     justify-content: flex-start;
