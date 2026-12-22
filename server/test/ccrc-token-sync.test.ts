@@ -29,6 +29,7 @@ import { mkTmp } from './tmpHelpers.js';
 import { harnessBin } from './ccdWsHelpers.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import {
   CLAIM_CODE_RE, NODE_FILES, TOKEN_SYNC_EXIT, TOKEN_SYNC_FROM, TOKEN_SYNC_STDERR_PREFIX, TOKEN_SYNC_SYNCED_RE,
   TOKEN_TRANSPORTS, tokenSyncSpawnArgv,
@@ -115,7 +116,7 @@ const proofAnswers = (home: string, status: number): void => {
 function runToken(home: string, args: string[], input: string, extra: NodeJS.ProcessEnv = {}, o: { timeout?: number } = {}): Run {
   const env = { ...ccrcContainedEnv(home, process.env, { managers: true, curl: 'poison' }), ...extra };
   assertNoRealTool(env, home);
-  const r = spawnSync('bash', ['-c', 'umask 022; exec bash "$0" "$@"', CCRC, 'token', ...args],
+  const r = spawnSyncGroup('bash', ['-c', 'umask 022; exec bash "$0" "$@"', CCRC, 'token', ...args],
     { encoding: 'utf8', env, input, ...(o.timeout === undefined ? {} : { timeout: o.timeout }) });
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
@@ -497,8 +498,9 @@ describe('ccrc token sync: refusals — each word, its exit code, and what it le
     expect(made.status, made.stderr).toBe(0);
     const before = lstatSync(fifo);
     // `runToken` is synchronous and returns only when every holder of its stderr has exited, and a writer body that opens
-    // the FIFO for reading (the mutant) is blocked until a writer shows up, so a `finally` after the call would never run:
-    // the `timeout` kills the verb's shell, not the python it forked. So the unblock is a helper started BEFORE the call.
+    // the FIFO for reading (the mutant) is blocked until a writer shows up, so a `finally` after the call would not run
+    // until the verb ends or the `timeout` fires; the timeout kills the verb's whole process group, the forked python
+    // included. So the unblock is a helper started BEFORE the call.
     // It sleeps, then opens the FIFO with O_WRONLY|O_NONBLOCK and closes it, which frees a reader blocked on it and, with
     // no reader, throws ENXIO (ignored). It ends on its own, and the `finally` kills it by its recorded PID if it has not.
     const helper = spawn('python3', ['-I', '-c', [
