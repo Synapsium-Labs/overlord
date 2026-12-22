@@ -76,7 +76,7 @@ A step can stop at any point in that order. A re-run tells the cases apart by pr
 The status check reads both sides over SSH, then asks the fleet box's agent at the server box's agent address, presenting the token.
 
 - **The agent cannot be reached** (no answer, connection refused, or a timeout), while SSH works and both sides agree: the answer is `unreachable` (12). The pairing cannot carry the link, and the remedy is the network or the agent's service, not a new pairing. The JSON form names the route that failed, `agent` or `ssh`, as a detail of that one word.
-- **The agent answers and refuses the token:** the answer is `mismatch` (11).
+- **The agent answers and refuses the token:** the answer is `mismatch` (11). Its JSON form carries `by: "agent"`, never `keys`: the two boxes' files may agree, and the remedy is the agent, not the files (section 3.1).
 - **The agent's answer cannot be classified:** the answer is `unmeasured` (13).
 
 `unreachable` therefore means that a route the pairing needs, SSH or the agent link, could not be reached from the server box. The five words stay five.
@@ -93,7 +93,45 @@ The status check is read-only: it writes nothing on either box. It answers exact
 | `unreachable` | SSH or the agent link cannot be reached from the server box (section 2.3) | 12 | 12, nothing written |
 | `unmeasured` | A side or the pending record could not be read, or an answer could not be classified | 13 | 13, nothing written |
 
-The step also exits 2 for bad arguments and 14 when it handed the operator a terminal step. The status check reads the pairing from the committed sides alone. When a proven interrupted transaction stands, its JSON form says so as a detail of `not-paired`.
+The step also exits 2 for bad arguments and 14 when it handed the operator a terminal step. The status check reads the pairing from the committed sides alone. When a proven interrupted transaction stands, its JSON form says so as a detail of `not-paired` (section 3.1). The exit codes above, 2 and 14 are the whole set; this section adds none.
+
+### 3.1 What the check and the preflight print
+
+Every classified outcome prints one thing on stdout and nothing on stderr. That covers the preflight's two words (`reachable`, `unreachable`) and the status check's five.
+
+- **The plain form** prints exactly the word and a newline. It prints no sentence around the word.
+- **`--json`** prints exactly one JSON object, with exactly the fields below and no others.
+- **Bad arguments** stay exit 2.
+
+| Answer | Its JSON object | When the detail appears |
+|---|---|---|
+| `reachable` | `{"preflight":"reachable"}` | No detail |
+| `unreachable` (preflight) | `{"preflight":"unreachable"}` | No detail |
+| `paired` | `{"status":"paired"}` | Never a detail, even while a proven leftover record stands after both commits: only the pairing step removes it |
+| `not-paired` | `{"status":"not-paired"}`, or `{"status":"not-paired","interrupted":"record-only"}` or `{"status":"not-paired","interrupted":"one-side"}` | `interrupted` appears only when a proven interrupted transaction stands (section 2.2): `record-only` when the record is proven and neither side is committed, `one-side` when one side is committed |
+| `mismatch` | `{"status":"mismatch","keys":[…]}` or `{"status":"mismatch","by":"agent"}` | `keys` only when the two boxes' committed files disagree, naming only the affected keys and never a value. A key that is present on one side with nothing to account for it counts as disagreeing. `by: "agent"` only when the agent refuses the token. A `mismatch` carries exactly one of the two |
+| `unreachable` (status) | `{"status":"unreachable","route":"ssh"}` or `{"status":"unreachable","route":"agent"}` | `route` always, naming the route that failed (section 2.3) |
+| `unmeasured` | `{"status":"unmeasured"}` | No detail |
+
+### 3.2 How addresses are compared
+
+Only like endpoints are compared. The check never compares the two boxes' opposite endpoint URLs with each other. It never infers an endpoint from an SSH destination or alias.
+
+- **The fleet box's `CCRC_SERVER_URL`** is compared with the server box's authoritative server origin.
+- **The server box's `CCRC_AGENT_URL`** is compared with the expected fleet agent endpoint, which must be known independently.
+
+Each comparison reads the two addresses as origins (scheme, host and port, with the scheme's default port filled in). A difference is `mismatch`, naming that key under `keys`. A valid pairing is preserved: comparing rewrites nothing.
+
+**Proposed, for review: where each expected value comes from, and what missing evidence answers.**
+
+| Expected value | Its source |
+|---|---|
+| The server box's authoritative server origin | The server box's configured origin, `CCRC_ORIGIN`, read from its exposure file or `ccrc.env`. This is the origin section 2.1 has the step write into the fleet box's `agent.env` |
+| The expected fleet agent endpoint | The endpoint the pairing step committed. The step records it on the server box in its committed pairing record, beside the pairing id, the destination, the verified host key and the token's digest. The operator gives it to the step explicitly, or it comes from an exported settings document's address. It is never read from the fleet box's own bind address (`CCRC_AGENT_HOST` and `CCRC_AGENT_PORT`, loopback by default) and never derived from the SSH destination |
+
+When an expected value is missing or cannot be read, that comparison answers `unmeasured` (13), never `mismatch` and never `paired`, and the check writes nothing.
+
+One consequence for review: a pairing made by hand before this step existed has no committed record, so its agent endpoint would answer `unmeasured` until the operator records it. How such a pairing is adopted is left open.
 
 ## 4. Decisions
 
@@ -106,6 +144,10 @@ The step also exits 2 for bad arguments and 14 when it handed the operator a ter
 | D7 | The first fleet install | Asks for no token; the pairing step writes it, and the unpaired agent refuses work until then | Agreed |
 | D4 | Rotation | A separate act, outside this spec | Agreed |
 | D5 | Who may run the step | The operator only, refused inside a session, as for the other credential verbs | Agreed |
+| D8 | What the check and the preflight print | The bare word and a newline, or exactly one JSON object, on stdout, with stderr empty, for every classified outcome; bad arguments stay exit 2 (section 3.1) | Agreed |
+| D9 | The details a status answer carries | `keys` only when the files disagree, `by: "agent"` only when the agent refuses the token, `route` only on `unreachable`, and `interrupted` (`record-only` or `one-side`) only on a proven `not-paired`; `paired` and `unmeasured` carry none (section 3.1) | Agreed |
+| D10 | How addresses are compared | Like endpoints only, never the two boxes' opposite URLs with each other and never an endpoint inferred from an SSH alias (section 3.2) | Agreed |
+| D11 | Where the expected addresses come from, and missing evidence | The server box's configured origin, and the agent endpoint the step committed; missing or unreadable evidence answers `unmeasured` (13) and writes nothing (section 3.2) | Proposed |
 
 ## 5. Promise delta
 
@@ -130,14 +172,16 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 | Scenario | Given | When | Then |
 | --- | --- | --- | --- |
 | TBD-pair-preflight | A server box with and without its own SSH route to the fleet box | Run the preflight before install | It answers reachable or unreachable and writes nothing, and Desktop's access does not count |
-| TBD-pair-status | Boxes that are paired, not paired, mismatched, unreachable or unreadable | Run the status check | It answers exactly one of the five words with its exit code, and writes nothing |
-| TBD-pair-agent-down | SSH works and both sides agree, but the agent does not answer, refuses the token, or answers unclassifiably | Run the status check | It answers `unreachable` (12) naming the agent route, `mismatch` (11), or `unmeasured` (13), and writes nothing |
+| TBD-pair-status | Boxes that are paired, not paired, mismatched, unreachable or unreadable | Run the status check, plain and with `--json` | It answers exactly one of the five words with its exit code, printing exactly the word or exactly the JSON object of section 3.1 with stderr empty, and writes nothing |
+| TBD-pair-agent-down | SSH works and both sides agree, but the agent does not answer, refuses the token, or answers unclassifiably | Run the status check | It answers `unreachable` (12) with `route: "agent"`, `mismatch` (11) with `by: "agent"` and no `keys`, or `unmeasured` (13), and writes nothing |
+| TBD-pair-status-half | One side committed and the other absent, with no proof of an interrupted transaction, the server side only or the fleet side only | Run the status check | It answers `mismatch` (11) with `keys` naming only the affected keys, never a value, and writes nothing |
+| TBD-pair-status-unreadable | The server side, the fleet side or the pending record cannot be read | Run the status check | It answers exactly `{"status":"unmeasured"}` (13) and writes nothing |
 | TBD-pair-first | Two installed boxes that are not paired | Run the pairing step | Each side is written once at 0600 and the status reads paired |
 | TBD-pair-keep | A valid pairing, or a mismatch | Run the pairing step again | A valid pairing is unchanged; a mismatch is reported, names the keys and writes nothing |
 | TBD-pair-secret | Any run of the step or the check | Inspect output, logs, arguments, child environments, standard input and a settings export | The token appears in none of them |
-| TBD-pair-resume | A step interrupted after one commit, for the same verified pair of hosts | Run it again | The proof in section 2.2 holds, only the missing side is committed with the same token, nothing is overwritten or rotated, and the status reads paired |
-| TBD-pair-resume-none | A step interrupted after the pending record, before either commit | Run it again | The proof holds, and both sides are committed with the recorded token: no regeneration and no rotation |
-| TBD-pair-cleanup | A step interrupted after both commits, before the record is removed | Run the status check, then the step | The status reads paired from the committed sides, and the step verifies both against the record and only removes it, rewriting neither side |
+| TBD-pair-resume | A step interrupted after one commit, for the same verified pair of hosts | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"one-side"}`. The proof in section 2.2 holds, only the missing side is committed with the same token, nothing is overwritten or rotated, and the status reads paired |
+| TBD-pair-resume-none | A step interrupted after the pending record, before either commit | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"record-only"}`. The proof holds, and both sides are committed with the recorded token: no regeneration and no rotation |
+| TBD-pair-cleanup | A step interrupted after both commits, before the record is removed | Run the status check, then the step | The status reads exactly `{"status":"paired"}` from the committed sides, and the step verifies both against the record and only removes it, rewriting neither side |
 | TBD-pair-unknown-side | One readable side with no pending record, or with a pairing id, host key, destination or digest that does not match | Run the pairing step | It answers `mismatch` (11) and writes nothing on either box |
 | TBD-pair-unreadable-side | A side or the pending record that cannot be read | Run the status check, then the step | The status answers `unmeasured` (13), and the step exits 13 and writes nothing |
 | TBD-pair-fleet-install | A first `--role fleet` install with no terminal | Install, then run the pairing step on the server box | No token is asked for, typed or pasted; the fleet box reads `not-paired` until the step writes it, then `paired` |
@@ -150,9 +194,11 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 
 The contract in #5568: one installer-owned step on the server box, one read-only status with five words, the read-only SSH preflight, no plain-text token handover, a valid pairing kept and a mismatch reported, files written once at 0600, rotation separate, the terminal hand-off, documented machine-readable words and codes, and no second settings writer. The reviewer's decisions on resuming only a proven interrupted transaction (D3), the agent route (D6) and the first fleet install with an agent that refuses work until paired (D7).
 
+The reviewer's clarification of the status contract: the bare word or one JSON object with stderr empty (D8), the details each answer carries (D9), and like-for-like address comparison (D10).
+
 ### Waiting on you
 
-Nothing.
+The reviewer: where the expected addresses come from and what missing evidence answers (D11, section 3.2), including how a pairing made by hand before the step is adopted.
 
 ### Later
 
