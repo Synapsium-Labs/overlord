@@ -19,10 +19,11 @@
    the panel. */
 
 .ov-place {
-  /* The place's two measures (`useChatFill`, OverlordPlace.tsx, sets them inline): the visible height of the box that scrolls
+  /* The place's measures (`useChatFill`, OverlordPlace.tsx, sets them inline): the visible height of the box that scrolls
      the place, and where the chat starts in it. Declared here with their values before the first measure. */
   --ov-port-h: 100dvh;
   --ov-chat-top: 0px;
+  --ov-reports-top: 0px;
   container: ov-place / inline-size;
   display: grid; gap: var(--sp-3); padding: var(--sp-2); min-width: 0;
   background: var(--bg-page); color: var(--ink-primary);
@@ -102,7 +103,7 @@
    below the first screen; the rail beside the chat has none. */
 .ov-reports-body {
   display: grid; gap: var(--sp-3); min-width: 0;
-  max-height: min(40dvh, max(7rem, calc(var(--ov-port-h) - var(--ov-reports-top, 0px) - var(--safe-bottom, 0px) - 15rem)));
+  max-height: min(40dvh, max(7rem, calc(var(--ov-port-h) - var(--ov-reports-top) - var(--safe-bottom, 0px) - 15rem)));
   overflow-y: auto; overscroll-behavior: contain;
 }
 .ov-reports[data-open='false'] .ov-reports-body { display: none; }
