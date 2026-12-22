@@ -213,6 +213,24 @@ describe('guards-fix-1: the $VAR-program sizing twin (xmatch)', () => {
   });
 });
 
+// Host pairing, pair-step: `xmatch`'s pair twin, a `$VAR` program naming the operator program on the same line, as the
+// sizing and settings twins. A `verb` row in deny mode for each sub-word, nothing in account mode; the controls (bare `pair`,
+// another sub-word, an unrelated variable program) answer nothing. No corpus row can carry it: the classifier calls such a
+// line escalate.
+describe('pair-step: the $VAR-program pair twin (xmatch)', () => {
+  const cmds = ['P=ccrc; $P pair connect fleet-a', 'P=overlord; ${P} pair --json status fleet-a', 'P=ccrc; $P pair preflight fleet-a',
+    'P=ccrc; $P pair', 'P=ccrc; $P pair notes', 'P=ls; $P pair connect'];
+  const payloads = cmds.map((command) => ({ tool_name: 'Bash', tool_input: { command } }));
+  it('deny mode answers a verb line for the three sub-words and nothing for the controls', () => {
+    const out = runForbiddenJq('deny', payloads);
+    expect(out.slice(0, 3)).toEqual(['verb\tccrc pair', 'verb\tccrc pair', 'verb\tccrc pair']);
+    expect(out.slice(3)).toEqual(['', '', '']);
+  });
+  it('account mode answers nothing for any of them', () => {
+    expect(runForbiddenJq('account', payloads)).toEqual(['', '', '', '', '', '']);
+  });
+});
+
 // Settings S5: `xmatch`'s settings twin, a `$VAR` program naming the operator program on the same line, as the sizing twin
 // above. A `verb` row in deny mode, nothing in account mode; the controls answer nothing. The twin's tail reads a flag run
 // then `set`, `apply` or an expansion, so a bare read through a variable program (`$P settings --json`) stays open.
