@@ -1,15 +1,15 @@
 // The overview card placed at a desk (session overview card, plan wave B, tasks B2 to B4; spec 2026-11-29 §2.2 and §2.5;
-// the coordinator's ruling 1: the column starts at a session PANE of 1040 px). The whole App in both skins, as
+// the coordinator's ruling 1: the column starts at a session PANE of 1088 px). The whole App in both skins, as
 // `skin-switch.test.tsx` renders it, so the frame, the session screen, both headers and the command layer are the real
 // ones; the pane's width is the stand-in `clientWidth` and `ResizeObserver` below, never the window's.
 //
 // RED FIRST, and what each case catches:
-//   the card not open on arrival at a column's pane, `i` not folding it ......... "a pane of 1040: the column is open…"
+//   the card not open on arrival at a column's pane, `i` not folding it ......... "a pane of 1088: the column is open…"
 //   the fold stored, or kept across sessions ...................................... "…the next session opens it again…"
 //   the fold kept per session id (A, B, A) ......................................... "a column folded on A, then B…"
 //   a column decided by the window, or not re-placed when the pane changes ....... "the pane's own width places it…"
 //   LIVE CROSSINGS (the coordinator's ruling 1, fix round 1): the column's fold lasts the visit across crossings, and
-//   entering the float, by a session's arrival or by the pane crossing 1040 live, starts closed:
+//   entering the float, by a session's arrival or by the pane crossing 1088 live, starts closed:
 //     the column's fold lost after a float was opened ............................. "a folded column comes back folded…"
 //     a float re-entered open ...................................................... "an opened float comes back closed…"
 //   focus left on the body when the card folds or closes with focus inside it ..... "folding with focus inside the card…",
@@ -212,7 +212,7 @@ const SKINS = [['Refined', REFINED], ['Instrument', INSTRUMENT]] as const;
 
 describe('the column (B3)', () => {
   for (const [name, skin] of SKINS) {
-    it(`${name}: a pane of 1040: the column is open on arrival, i folds it to its rail and opens it again, and the next session opens it again`, () => {
+    it(`${name}: a pane of 1088: the column is open on arrival, i folds it to its rail and opens it again, and the next session opens it again`, () => {
       act(() => { setSkin(skin); });
       open(1440, OVERVIEW_COLUMN_MIN);
       // Opening a session marks it seen (`ccrc:seen:<id>`, the screen's own ack), so those keys are set aside.
@@ -298,7 +298,7 @@ describe('the column (B3)', () => {
   });
 
   it("the pane's own width places it, re-measured live: the window's width alone never makes a column", () => {
-    // A wide window whose pane is narrow (a wide left panel) floats; the same window's pane grown past 1040 is a column.
+    // A wide window whose pane is narrow (a wide left panel) floats; the same window's pane grown past 1088 is a column.
     open(1920, OVERVIEW_COLUMN_MIN - 1);
     expect(placed()).toBe('float');
     resizePane(OVERVIEW_COLUMN_MIN);
@@ -589,7 +589,7 @@ describe('Refined places no inspector (B3, F2)', () => {
 });
 
 describe('the float (B4)', () => {
-  it('a pane of 900 to 1039 floats: closed on arrival, the button opens it, the button closes it', () => {
+  it('a pane of 900 to 1087 floats: closed on arrival, the button opens it, the button closes it', () => {
     for (const pane of [900, OVERVIEW_COLUMN_MIN - 1]) {
       open(1280, pane);
       expect(placed()).toBe('float');

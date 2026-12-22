@@ -103,8 +103,8 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     } finally { setSaving(false); }
   };
 
-  const actions = (s: FleetSession): ReactNode => (
-    <Button variant="ghost" size="fit" className="pt-actions" aria-label={`Actions for ${sessionLabel(s)}`}
+  const actions = (s: FleetSession, lastActive?: string): ReactNode => (
+    <Button variant="ghost" size="fit" className="pt-actions" title={lastActive} aria-label={`Actions for ${sessionLabel(s)}`}
       onClick={() => flows.openActions(s.id)}><Icon name="ellipsis" /></Button>
   );
 
@@ -128,6 +128,7 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
     const active = (lead && working(lead)) || p.workers.some(working);
     const moved = p.lastMoveAt === null ? null : new Date(p.lastMoveAt);
     const age = moved && Number.isFinite(moved.getTime()) ? ageWords(moved.getTime(), now) : null;
+    const pulse = active ? <span className="work-pulse" aria-hidden="true" /> : null;
     const menuOpen = lead && chrome.actions.open && chrome.actions.session?.id === lead.id;
     const workers = workersLine(p.workers, runs ?? []);
     const summary = [lead ? rowStateWord(lead) : W.noCoordinator, workers || (p.openRuns ? W.openRuns(p.openRuns) : '')].filter(Boolean).join(' · ');
@@ -144,7 +145,6 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
             <BareRow className="pt-coordinator" title={`${p.title} · ${sessionLabel(lead)} · ${summary}`}
               aria-label={`Open ${p.title} coordinator, ${sessionLabel(lead)}, ${summary}`} onClick={() => onOpen(lead.id)}>
               <span className="truncate">{p.title}</span>
-              {active && !!p.waiting && <span className="work-pulse" aria-hidden="true" />}
             </BareRow>
           ) : (
             <a className={cn(GHOST_ANCHOR, 'pt-name pt-lead')} aria-current={current ? 'page' : undefined} href={href} title={p.title + " · " + summary} onClick={inAppClick(href)}>
@@ -155,11 +155,15 @@ export function ProjectTreePanel({ selectedId, onOpen }: { selectedId: string | 
           {lead && <a className={cn(GHOST_ANCHOR, 'pt-overview')} aria-current={current ? 'page' : undefined} aria-label={`${p.title} overview`} title={['Programme overview', summary, p.waiting ? W.waiting(p.waiting) : ''].filter(Boolean).join(' · ')}
             href={href} onClick={inAppClick(href)}>
               <Icon name="panel-right-open" />
-              {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : active ? <span className="work-pulse" aria-hidden="true" /> : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
+              {p.waiting ? <Flag count={p.waiting} blocking={p.blocking} /> : active ? null : <StatusDot status={lead.bucket} asleep={hibernatedSince(lead) !== null} />}
             </a>}
           <span className="pt-tail">
-            {age && moved && <time title={age} dateTime={moved.toISOString()}>{age.replace('just now', 'now').replace(' ago', '')}</time>}
-            {lead && actions(lead)}
+            {age && moved ? (
+              <time title={age} dateTime={moved.toISOString()} aria-label={active ? 'Working · ' + age : undefined}>
+                {pulse ?? age.replace('just now', 'now').replace(' ago', '')}
+              </time>
+            ) : pulse}
+            {lead && actions(lead, age ? `Last activity · ${age}` : undefined)}
           </span>
         </div>
         {g.product === null && products !== null && <AssignControl slug={p.slug} products={products.products} />}

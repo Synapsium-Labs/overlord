@@ -21,7 +21,9 @@ window.addEventListener('DOMContentLoaded', () => {
   const action = (name, data) => ipcRenderer.invoke('setup-action', name, data);
   let generation = 0;
 
-  ipcRenderer.once('setup-available', (_, local) => {
+  let guidance;
+  ipcRenderer.once('setup-available', (_, local, options) => {
+    guidance = options;
     byId('here').disabled = !local;
     transport.value = local ? 'local' : 'ssh';
     start.hidden = false;
@@ -32,6 +34,78 @@ window.addEventListener('DOMContentLoaded', () => {
   const consent = byId('approve-access');
   const value = id => byId(id).value.trim();
   const isPublic = () => ['duckdns', 'byo'].includes(method.value);
+  const help = byId('help-access');
+  const who = byId('who');
+  const route = byId('route');
+  const server = () => transport.value === 'ssh' ? 'remote' : 'local';
+  let audience;
+  const resumeKey = 'overlord.access';
+  function forgetSelection() {
+    try { localStorage.removeItem(resumeKey); } catch { /* Storage is optional. */ }
+  }
+  function showChoices(answer, preferred) {
+    const remote = server() === 'remote';
+    audience = answer;
+    const advice = answer && guidance.options[server()][answer];
+    for (const option of method.options) {
+      option.disabled = option.hidden = advice ? !advice.choices.includes(option.value) : remote && option.value === 'local';
+    }
+    const saved = Array.from(method.options).find(option => option.value === preferred && !option.disabled);
+    method.value = saved?.value || advice?.choices[0] || (remote ? 'private' : 'local');
+    who.disabled = who.hidden = true;
+    route.hidden = route.disabled = false;
+    byId('reason').textContent = advice?.reason || '';
+    byId('reason').hidden = !advice;
+    help.textContent = advice ? 'Change who needs access' : 'Help me choose';
+    help.hidden = false;
+    methodFields();
+    method.focus();
+  }
+  help.onclick = () => {
+    forgetSelection();
+    resetAccess();
+    route.disabled = route.hidden = help.hidden = true;
+    who.disabled = who.hidden = false;
+    who.querySelector('button').focus();
+  };
+  for (const button of who.querySelectorAll('button')) {
+    button.onclick = () => showChoices(button.dataset.audience);
+  }
+  byId('later').onclick = async () => {
+    try {
+      localStorage.setItem(resumeKey, JSON.stringify({ server: server(), audience, choice: method.value }));
+    } catch {
+      status.textContent = 'Cannot remember the selection. You can still return to the destination.';
+      return;
+    }
+    await byId('leave-access').onclick();
+    status.textContent = 'Selection saved. Reopen access for this Server location to review it and check again.';
+  };
+  function renderSteps() {
+    const panel = byId('manual');
+    const guide = guidance.instructions[method.value];
+    panel.replaceChildren();
+    panel.hidden = !guide;
+    if (!guide) return;
+    const list = document.createElement('ol');
+    for (const step of guide.steps) {
+      const line = document.createElement('li');
+      line.textContent = step;
+      list.append(line);
+    }
+    panel.append(list);
+    const names = method.value === 'tailscale' ? ['Set up Tailscale devices', 'Read the Serve guide'] : ['Open DuckDNS'];
+    guide.links.forEach((link, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = names[index] + ' ↗';
+      button.onclick = async () => {
+        if (!await action('access-link', link)) status.textContent = 'Open this page in your browser: ' + link;
+      };
+      panel.append(button);
+    });
+  }
   function resetAccess() {
     consent.checked = false;
     byId('instructions').hidden = byId('handoff').hidden = true;
@@ -41,22 +115,24 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   function methodFields() {
     resetAccess();
-    byId('private-fields').hidden = byId('private-fields').disabled = method.value !== 'private';
+    renderSteps();
+    byId('private-fields').hidden = byId('private-fields').disabled = !['private', 'tailscale'].includes(method.value);
     byId('public-fields').hidden = byId('public-fields').disabled = !isPublic();
     byId('zone-field').hidden = method.value !== 'byo';
     byId('name-label').textContent = method.value === 'duckdns' ? 'Registered DuckDNS name (without .duckdns.org)' : 'Full hostname';
   }
-  method.onchange = methodFields;
+  method.onchange = () => { forgetSelection(); methodFields(); };
   byId('open-access').onclick = () => {
     const remote = transport.value === 'ssh';
     if (remote && !['host', 'user', 'port'].every(id => byId(id).reportValidity())) return;
     byId('fields').hidden = byId('fields').disabled = true;
     access.hidden = access.disabled = false;
-    method.options[0].disabled = remote;
-    method.value = remote ? 'private' : 'local';
-    byId('private-url').value = value('address');
-    methodFields();
-    method.focus();
+    for (const field of byId('public-fields').querySelectorAll('input')) field.value = '';
+    byId('private-url').value = remote ? value('address') : '';
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(resumeKey)); } catch { /* Use direct choices. */ }
+    if (saved?.server !== server() || (saved.audience && !Object.hasOwn(guidance.options[server()], saved.audience))) saved = null;
+    showChoices(saved?.audience, saved?.choice);
   };
   byId('leave-access').onclick = async () => {
     generation++;
@@ -106,7 +182,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!wizard.reportValidity()) return;
     const mode = method.value;
     const inputPlan = { mode };
-    if (mode === 'private') inputPlan.address = value('private-url');
+    if (mode === 'private' || mode === 'tailscale') inputPlan.address = value('private-url');
     if (isPublic()) {
       if (!value('ipv4') && !value('ipv6')) {
         status.textContent = 'Confirm at least one public address.';
@@ -122,12 +198,13 @@ window.addEventListener('DOMContentLoaded', () => {
     status.textContent = 'Checking access…';
     try {
       const result = await action(isPublic() && !consent.checked ? 'address-review' : 'address-check',
-        { host, input: inputPlan, confirmed: consent.checked });
+        { host, audience, input: inputPlan, confirmed: consent.checked });
       if (request !== generation) return;
       access.disabled = false;
       status.textContent = '';
       if (result?.plan) showExposure(result);
       else if (result?.status === 'ready') {
+        forgetSelection();
         input.value = result.address;
         wizard.hidden = true;
         connect.hidden = false;

@@ -1,16 +1,19 @@
 # Overlord desktop companion
 
-The optional launcher opens the Overlord console in a separate desktop profile. Start an Overlord server serving the PWA from this revision first. On first launch, paste your usual console address. For a local installation this is typically http://127.0.0.1:7788/. The launcher does not bundle the server.
+Overlord Desktop opens the console in a separate profile. Installing the app alone leaves Server and Fleet unchanged.
 
 ## Guided setup
 
-Connect directly to an existing console or choose **Set up a new installation** on builds that include the installer. For installed hosts, [check console access](../docs/promise/usage/console-address/access.md) before switching addresses. See [local and SSH setup](../docs/promise/usage/guided-setup/setup.md) for supported hosts, trust checks and recovery. Guided setup runs the existing installer on the chosen machine. The console renderer has no access to its controls. Automatic split-host pairing is not available yet.
+- **Already have a console?** Enter its HTTPS address or use `http://127.0.0.1:7788/` for a local server on the default port. This also works with an existing split installation.
+- **Starting fresh?** Choose **Set up a new installation** to install Server and Fleet together. Use this computer on supported Linux systems or Apple silicon Macs, or use SSH from any desktop platform. Remote setup requires an existing private HTTPS route. Review the [host requirements and recovery steps](../docs/promise/usage/guided-setup/setup.md) before approving changes. Automatic pairing of separate hosts is unavailable.
+
+For an installed host, [choose how to connect](../docs/promise/usage/access-choice/guide.md) and [check console access](../docs/promise/usage/console-address/access.md) before switching addresses.
 
 ## Native installer test builds
 
-Use the [installation guide](../docs/promise/usage/desktop-installation/install.md) to choose a per-user Windows Setup executable, macOS disk image, Debian package or Fedora RPM. Once enabled, the [desktop workflow](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) builds unsigned test artifacts. Windows and Linux run on desktop PRs. Request macOS explicitly. Versions 0.0.1 and 0.0.2 exercise upgrades on fresh runners. These versions are test fixtures and may repeat across builds.
+Use the [installation guide](../docs/promise/usage/desktop-installation/install.md) to choose a per-user Windows Setup executable, macOS disk image, Debian package or Fedora RPM. The [desktop workflow](https://github.com/Synapsium-Labs/overlord/actions/workflows/desktop.yml) builds unsigned test artifacts. Windows and Linux run on desktop PRs. Request macOS explicitly. Versions 0.0.1 and 0.0.2 exercise upgrades on fresh runners. These versions are test fixtures and may repeat across builds.
 
-On revisions with the installer workflow enabled, set `OVERLORD_DESKTOP_VERSION` to the intended numeric release version (for example `1.2.3`) and run `npm run package -- --installers` in this directory after `npm ci`. Build on the target OS and architecture. Use NSIS on Windows, hdiutil on macOS or dpkg-deb and rpmbuild on Linux. Package validation checks file format. It does not verify publisher identity. This workflow publishes no release assets.
+To build locally, set `OVERLORD_DESKTOP_VERSION` to the intended numeric release version (for example `1.2.3`) and run `npm run package -- --installers` in this directory after `npm ci`. Build on the target OS and architecture. Use NSIS on Windows, hdiutil on macOS or dpkg-deb and rpmbuild on Linux. Package validation checks file format. It does not verify publisher identity. This workflow publishes no release assets.
 
 ## Portable launch
 
@@ -24,7 +27,7 @@ Download the archive for your platform and processor from a successful [Desktop 
 
 These development builds have no publisher signature or macOS notarization. If your system blocks a downloaded build, build locally from reviewed source. Linux needs a compositing window manager and X11 or XWayland for positioning. Transparency and always-on-top behavior depend on the window manager.
 
-Paste your trusted HTTPS console address and choose **Continue to sign in**. The launcher saves only the server origin in its own profile. Check the server name in the title bar before signing in. Press **Ctrl+Shift+O** (on macOS, **Cmd+Shift+O**) to change servers. The launcher has a separate sign-in session. Use an existing passkey offered by your system or the phone option if your passkey is only available through a browser or mobile provider.
+To connect to an existing remote console, paste its trusted HTTPS address and choose **Continue to sign in**. The launcher saves only the server origin in its own profile. Check the server name in the title bar before signing in. Press **Ctrl+Shift+O** (on macOS, **Cmd+Shift+O**) to change servers. The launcher has a separate sign-in session. Use an existing passkey offered by your system or the phone option if your passkey is only available through a browser or mobile provider.
 
 To override the saved server for a launch, set `OVERLORD_URL` to its HTTPS address in the launching shell. For example, use `$env:OVERLORD_URL = 'https://overlord.example.org'` in PowerShell or `export OVERLORD_URL=https://overlord.example.org` on Linux and macOS. On macOS launch `./Overlord.app/Contents/MacOS/Overlord` from that shell. Sign in inside the launcher. Its window stays on that origin and other popups and browser permission requests are disabled.
 

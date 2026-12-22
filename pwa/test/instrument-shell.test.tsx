@@ -754,8 +754,8 @@ describe('the desk top bar (desk-nav Task A)', () => {
   });
 
   it('the grid has two tracks below 1600 and from 1600, and never a third (the inspector slot retired, wave F)', () => {
-    expect(declsOf('.ins-frame', '(min-width: 900px)')).toMatch(/grid-template-columns:\s*340px minmax\(0, 1fr\)\s*(;|$)/);
-    expect(declsOf('.ins-frame', '(min-width: 1600px)')).toMatch(/grid-template-columns:\s*420px minmax\(0, 1fr\)\s*(;|$)/);
+    expect(declsOf('.ins-frame', '(min-width: 900px)')).not.toMatch(/grid-template-columns:/);
+    expect(declsOf('.ins-frame', '(min-width: 1600px)')).not.toMatch(/grid-template-columns:/);
     expect(CSS).not.toMatch(/data-inspector/);
     expect(CSS).not.toMatch(/\b52px\b/);
     expect(declsOf('.ins-frame .shell-accounts', '(min-width: 900px)')).toMatch(/grid-column:\s*1\s*\/\s*-1/);
@@ -1135,7 +1135,7 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     for (const [name, css] of [['instrument.css', CSS], ['refined.css', REFINED_CSS]] as const) {
       expect(css, name).not.toMatch(/data-inspector|shell-inspector/);
     }
-    expect(declsOf('.ins-frame', '(min-width: 1600px)')).toMatch(/grid-template-columns:\s*420px minmax\(0, 1fr\)\s*(;|$)/);
+    expect(declsOf('.ins-frame', '(min-width: 1600px)')).not.toMatch(/grid-template-columns:/);
     for (const media of [null, '(min-width: 900px)', '(min-width: 1600px)'] as const) {
       expect(declsOf('.ins-frame', media), String(media)).not.toMatch(/\b320px/);
     }

@@ -20,8 +20,19 @@
   button:disabled { opacity:.65; cursor:wait }
   :focus-visible { outline:2px solid #61db99; outline-offset:2px }
   .pair { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:16px }
+  #manual ol { padding-left:22px }
+  #manual li { margin-bottom:10px }
+  #manual button { margin:0 0 12px }
   #summary { white-space:pre-line; overflow-wrap:anywhere; line-height:1.8 }
   #status { color:#f5d999; margin:12px 0 }
+  @media (prefers-color-scheme:light) {
+    body { background:#f6faf7; color:#11251b }
+    input, select { background:white }
+    p, .secondary { color:#294537 }
+    #status { color:#754511 }
+    [role=alert] { color:#922d17 }
+    :focus-visible, input:focus { outline-color:#136c46 }
+  }
 </style>
 <section id="connect">
 <h1>Connect to Overlord</h1>
@@ -66,13 +77,25 @@
   <fieldset id="access" hidden disabled>
     <h2>How will you connect?</h2>
     <p>Check access to an installed Server from this device. Your current connection stays in place.</p>
+    <button type="button" id="help-access" class="secondary">Help me choose</button>
+    <fieldset id="who" hidden disabled>
+      <legend>Who needs to reach the console?</legend>
+      <button type="button" class="secondary" data-audience="this-device">Just this computer</button>
+      <button type="button" class="secondary" data-audience="devices">My devices on a private network</button>
+      <button type="button" class="secondary" data-audience="public">Anyone can reach the sign-in page</button>
+      <button type="button" id="direct">Show all options</button>
+    </fieldset>
+    <fieldset id="route">
+    <p id="reason" role="status" hidden></p>
     <label for="method">Connection</label>
     <select id="method">
       <option value="local">This computer only</option>
       <option value="private">Existing private HTTPS address</option>
+      <option value="tailscale">Private access with Tailscale Serve</option>
       <option value="duckdns">Public address with DuckDNS</option>
       <option value="byo">Public address with my domain</option>
     </select>
+    <div id="manual"></div>
     <fieldset id="private-fields">
       <label for="private-url">Trusted HTTPS console address</label>
       <input id="private-url" type="url" required placeholder="https://console.example.org">
@@ -97,6 +120,8 @@
       <p id="handoff" hidden></p>
     </div>
     <button type="button" id="verify">Check connection</button>
+    <button type="button" id="later" class="secondary">Finish later</button>
+    </fieldset>
     <button type="button" id="leave-access" class="secondary">Back to destination</button>
   </fieldset>
   <fieldset id="review" hidden>

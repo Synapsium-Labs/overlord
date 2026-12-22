@@ -38,6 +38,12 @@ const client = (): string => fs.readFileSync(CCRC_API, 'utf8');
 
 const routeKeys = (): Set<string> => new Set(clientRoutes().map((r) => r.key));
 
+// The settings document's first requirement, the file Promise sync writes when the slice that adds the client's
+// `settings.show` row lands (settings-3b). The census reads its presence as that slice's signal, so the row count moves with
+// the implementation and this file needs no edit in its PR. Absent answers `false`; any other failure to read it throws.
+const SETTINGS_SHOW_SIGNAL = path.resolve(path.dirname(CCRC_API), '../docs/promise/requirements/settings-document/SDOC-1.md');
+const settingsShowLanded = (): boolean => fs.statSync(SETTINGS_SHOW_SIGNAL, { throwIfNoEntry: false }) !== undefined;
+
 // D-8076 (spec 2026-11-04 §10): the operator's act and decline of an end-request item are absent from the client, like the
 // abandon door: a session asks with `end-request` and has no verb that ends a run or keeps one.
 describe("the operator's act and decline are not in ccrc-api's table", () => {
@@ -507,7 +513,15 @@ describe('the client stays closed', () => {
     // The Overlord's four request doors (request record PR B) to one hundred and thirty-one: `request.open`, `request.drop`,
     // `request.close` and `request.escalate` take the coordinator's request rows' rule (a body naming either key refused, the
     // pane's pair appended last).
-    expect(routeKeys().size).toBe(131);
+    // The settings document's read (settings-3b) to one hundred and thirty-two: `settings.show`, the read `ccrc settings export`
+    // prints, a GET with no id, no query, no body and no family. It counts only once that slice's requirement file stands
+    // (`SETTINGS_SHOW_SIGNAL`): before, the client holds exactly one hundred and thirty-one rows and no `settings.show`.
+    const landed = settingsShowLanded();
+    expect(routeKeys().size, landed ? 'the settings document slice has landed' : 'the settings document slice has not landed').toBe(landed ? 132 : 131);
+    expect(clientRoutes().find((r) => r.key === 'settings.show'), 'the settings show row, read-only, exactly when its slice has landed')
+      .toEqual(landed
+        ? expect.objectContaining({ method: 'GET', path: '/api/settings', needsId: false, query: [], family: null })
+        : undefined);
     // The call record's fill is the one that REFUSES a caller's identity (D-8126): it tests the stripped copy for both keys and
     // refuses, then derives the pair from the pane and appends it LAST, byId then byUuid (review 2039 F7, review 3245 A2). Each
     // slice below ends at its own block's closing `fi`, so a later block's splice (`runs.review-rounds`) cannot satisfy it

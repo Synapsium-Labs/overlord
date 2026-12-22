@@ -10,19 +10,31 @@ Each slice is delivered by its own tests PR, then its implementation PR, from `m
 
 ```horkos-slices
 slice: pair-status
-  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down
+  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address, TBD-pair-transport-plain, TBD-pair-transport-redirect, TBD-pair-transport-unproven, TBD-pair-transport-loopback, TBD-pair-transport-kept
 slice: pair-step
-  scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
+  scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-resume-elsewhere, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
 ```
 
 ## Delivery
 
 1. After Vision revision 21, merge this spec and plan. Keep the branch.
 2. **pair-status.** Land strict expected-failure tests for the preflight and the five status words, with fixture homes for both boxes and a recorded SSH transport, then the read-only check and preflight in `ccd/ccrc`. Prove that neither writes anything.
-3. **pair-step.** Land the tests, then the step, in the spec's order:
+
+   The tests run `ccrc pair preflight` and `ccrc pair status` in the exact forms of the spec's section 3.3, and pin their exits and every exit-2 refusal listed there. They pin the output of section 3.1 by equality (the whole stdout, an empty stderr, the exact JSON object), and each detail of section 3.1 where it occurs and nowhere else. Each case below asserts what the spec's section 6 says of it, as a case of its own beside TBD-pair-status; the plan adds its fixture:
+   - **TBD-pair-status-half:** the server side only, then the fleet side only, also with no `--agent-url` (section 3.4, step 4).
+   - **TBD-pair-status-unreadable:** the server side, the fleet side and the pending record, each unreadable in turn.
+   - **TBD-pair-status-evidence** and **TBD-pair-status-address:** a complete, agreeing pair and a recording agent that sees no connection.
+   - **TBD-pair-transport-plain:** a recording endpoint on a non-loopback fixture address, for the status check and `ccrc pair connect`; no token file appears.
+   - **TBD-pair-transport-redirect:** the fixture `wss` agent redirecting to a second recording endpoint, with a recording proxy in the environment's proxy variables.
+   - **TBD-pair-transport-unproven:** a certificate from a CA the fixture trust store does not hold, and a fixture-CA certificate naming another host.
+   - **TBD-pair-transport-loopback:** a recording endpoint on `127.0.0.1` standing for a hand-made forward. No real forward is needed, since no `ws` endpoint is ever connected to.
+   - **TBD-pair-transport-kept,** and every other case that reaches the agent: the fixture `wss` agent, whose CA only the fixture trust store holds, never the box's own.
+
+   No fixture records a socket table, a process list or an SSH configuration. Only the unreadable-record case plants a pending record: mode 000, beside two agreeing complete sides, answering 13 without `interrupted`. Readable records are pair-step's (step 4). The slice's manual text replaces the plaintext example with the `wss` shape and writes the remedy for `unmeasured` (section 3.5).
+3. **pair-step.** Land the tests, then the step, as `ccrc pair connect <ssh-destination> --agent-url <url> [--server-url <url>]`. The tests pin its exits: 0, 11, 12, 13, 2 (with `--agent-url` missing among the refusals) and 14. The step runs in the spec's order:
    - verify the destination and host key;
    - generate the token privately into a 0600 file;
-   - write the pending record with that token's digest, before either commit;
+   - write the pending record, with that token's digest and the intended agent endpoint and server origin, before either commit;
    - move the token over the server box's SSH connection as a file and commit the fleet side, then the server side, each with a no-clobber rename;
    - re-check the status and remove the record.
 
@@ -33,7 +45,9 @@ slice: pair-step
    - after one commit: it commits only the missing side;
    - after both commits: it only removes the record.
 
-   Break each part of the proof in turn: a readable unknown side gives `mismatch` with no write, and an unreadable side or record gives `unmeasured` with no write.
+   Break each part of the proof in turn: a readable unknown side gives `mismatch` with no write, and an unreadable side or record gives `unmeasured` with no write. TBD-pair-resume-elsewhere breaks the endpoint part: a different `--agent-url` or server origin than the record names gives `mismatch` (11), with no write on either box. A pairing made before the step is only verified, never adopted or rotated (TBD-pair-keep).
+
+   Before each re-run the tests pin the status check's `interrupted` detail by equality: `{"status":"not-paired","interrupted":"record-only"}` with neither side committed, `{"status":"not-paired","interrupted":"one-side"}` with one, and exactly `{"status":"paired"}` with both committed while the record stands.
 5. **The first fleet install.** In the same slice, the `--role fleet` install stops asking for a token. The unpaired agent answers no fleet frame and refuses every connection until a pairing is committed.
 6. Add the verbs to the operator-only guards and their census, and document the status words and exit codes in the manual.
 7. Use fixture homes and a recorded transport only, never a live box or a real credential. Run preflight on every head before pushing, and let the hosted check, CI and the merge queue decide.

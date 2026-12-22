@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'desktop/**'
+      - 'install.sh'
       - 'pwa/src/face/**'
       - 'pwa/public/icons/**'
       - '.github/workflows/desktop.yml'
@@ -67,6 +68,7 @@ jobs:
         shell: bash
         env:
           OVERLORD_TEST_PACKAGED: '1'
+          OVERLORD_TEST_SETUP: '1'
           OVERLORD_DESKTOP_VERSION: '0.0.2'
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -78,6 +80,7 @@ jobs:
         working-directory: desktop
         env:
           OVERLORD_TEST_PACKAGED: '1'
+          OVERLORD_TEST_SETUP: '1'
           OVERLORD_TEST_INSTALL: '1'
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
