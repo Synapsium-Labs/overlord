@@ -248,7 +248,7 @@ describe('a kept ladder with a latch', () => {
 });
 
 describe('the newest ladder answer decides', () => {
-  it('a held read then a restored one reads Renewed; a later condition reads Not restored again (D-10036)', async () => {
+  it('a held read then a restored one reads Renewed; a later condition reads Not restored again', async () => {
     overlordReads();
     api.renewNow = recorded();
     await readLadder(new Error('ladder unreachable'));

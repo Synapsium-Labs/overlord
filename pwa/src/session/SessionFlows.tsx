@@ -191,7 +191,7 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
           break;
         }
         case 'session-swap': act.moveAccount(); break;
-        // No confirm: the act only queues one request (wave 410: one per session while it waits, `renewRequests.ts`). The
+        // No confirm: the act only queues one request (wave 410: one per session while it waits, `renewRequestStore.ts`). The
         // server refuses a second while one waits (`renew-pending`): that answer is the request it already holds, so the row
         // reads Requested and nothing is toasted as an error.
         case 'session-renew': {

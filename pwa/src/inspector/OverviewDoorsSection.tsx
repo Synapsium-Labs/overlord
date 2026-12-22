@@ -17,7 +17,7 @@
 //   - THE DOCS ROW IS A LINK, as the menu's Docs item was (`DocsRow`): with the menu gone it is the session's one Docs door
 //     outside the palette, so the browser's own new tab, copy link and context menu stay on it.
 //   - THE ⋯ MENU'S LAST ACTS ARE THE SECTION'S CLOSING ROWS (`overviewActs`): Move to another account, Renew now (a
-//     coordinator's) and Archive or Restore, each with the gate, the refusal words (`title`) and the confirmation the menu
+//     session whose generation reads live, the Overlord's included, wave 410) and Archive or Restore, each with the gate, the refusal words (`title`) and the confirmation the menu
 //     had (the swap and archive sheets; Renew and Restore asked none). Archive is drawn in the danger tone.
 //
 // Overlord wave 355 (the operator's request): THE SESSION'S GENERATION, after Renew now's label in the switch's muted state-word

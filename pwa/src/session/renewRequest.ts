@@ -12,7 +12,7 @@
 // needs a ladder answer to a read ISSUED after that advance was seen (`mark`, the store's `ladderIssued()` then) whose effective
 // rung equals the operator's chosen rung with no binding cause: the newest such answer decides, so a later read can turn
 // Renewed into Not restored and back (the slice's requirement, "Renewed only once ... its effective rung equals the operator's
-// chosen rung with no binding cause; otherwise Not restored", read as a standing condition of the row, D-10036). A degraded
+// chosen rung with no binding cause; otherwise Not restored", read as a standing condition of the row: `docs/superpowers/programs/overlord/w410-renew-control.md`). A degraded
 // renewal reported instead reads Not restored with the step it stopped at, from the frame.
 //
 // A PRESS ON A DEGRADED GENERATION. That failure is not this request's outcome: the request waits until a walk of it is seen

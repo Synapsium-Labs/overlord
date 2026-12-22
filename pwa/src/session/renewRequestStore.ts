@@ -4,7 +4,8 @@
 //
 //   * `beginRenew` and `settleRenew` are the press and the door's answer (`SessionFlows`' run sends it and says the toast).
 //   * `useRenewWatch` feeds each frame the session screen draws to `observeRenew`, and reads the ladder at once when the
-//     Overlord's advance is seen. A frame the screen never draws is not seen (D-10038).
+//     Overlord's advance is seen. A frame the screen never draws is not seen
+//     (`docs/superpowers/programs/overlord/w410-renew-control.md`).
 //   * `useRenewRow` is what the row says, for the card; `renewRowNow` is the same answer read at the moment a command runs,
 //     for the gate (`sessionMenu`), so two presses in one frame never send two requests.
 import { useEffect, useMemo } from 'react';
