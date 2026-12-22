@@ -396,7 +396,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
               aria-label={markAllSeenLabel(g.id)}
               onClick={() => markSeen(g.id, g.seen, g.unseen)}
             >
-              {phoneTab === null ? <Icon name="list-checks" size={16} /> : 'Mark all seen'}
+              {phoneTab === null ? <Icon name="list-checks" size={16} /> : <>Mark all seen</>}
             </Button>
           )}
         </div>
