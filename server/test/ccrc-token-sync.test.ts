@@ -5067,7 +5067,8 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     '',
   ].join('\n');
   const rig = async (o: { origin?: boolean } = {}) => {
-    const serverHome = mkTmp('pair-step-server-');
+    // A short name: the pairing master's socket, ~/.ssh/ccrc-pair-<40 hex>, must fit a socket path (at most 107 bytes).
+    const serverHome = mkTmp('ps-');
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
@@ -5315,8 +5316,8 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     expect(spawnSync(join(m.bin, 'ssh'), argv.slice(1), { encoding: 'utf8', env: l.env, input: 'pass-a\n' }).status, 'the master again').toBe(0);
     writeFileSync(join(l.fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + randomBytes(32).toString('hex') + '\n', { mode: 0o600 });
     const kept = snapshot(l.fleetHome);
-    const r3 = run(l, ['connect', dest, '--agent-url', l.url]);
-    expect(r3.code, 'a mismatch through the master: ' + r3.stderr).toBe(11);
+    const r4 = run(l, ['connect', dest, '--agent-url', l.url]);
+    expect(r4.code, 'a mismatch through the master: ' + r4.stderr).toBe(11);
     expect(snapshot(l.fleetHome), 'nothing written').toBe(kept);
     expect(m.log().filter((x) => x.startsWith('O-')), 'closed again, that master alone').toEqual(['O-exit ' + m.socket(user), 'O-exit ' + m.socket(user)]);
     expect(existsSync(m.socket(user)), 'the master is gone again').toBe(false);
