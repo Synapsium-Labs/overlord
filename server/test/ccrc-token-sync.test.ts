@@ -1734,7 +1734,7 @@ it.fails('pair-status: SSH works and both boxes agree, but the wss agent does no
 }, 300_000);
 
 // Scenario: TBD-pair-status-half
-it.fails('pair-status: one side committed with no proof of an interrupted transaction, the server side only or the fleet side only, answers mismatch (11) naming only the token key, with or without --agent-url, reaches no agent and writes nothing', async () => {
+it.fails('pair-status: one side committed with no proof of an interrupted transaction, the server side only or the fleet side only, answers mismatch (11) naming only the token key, with no --agent-url, a matching one or a differing one, reaches no agent and writes nothing', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -1800,6 +1800,11 @@ it.fails('pair-status: one side committed with no proof of an interrupted transa
     // No expected address is given: the files alone decide (section 3.4, step 4), so a missing address hides nothing.
     expect(status('server', [])).toEqual(half);
     expect(status('fleet', [])).toEqual(half);
+    // An agent URL that differs from the committed one is not compared either: no expected address is read until the
+    // pairing is complete, so the server side's own CCRC_AGENT_URL is never named.
+    const other = 'wss://127.0.0.1:' + String(port) + '/other';
+    expect(status('server', ['--agent-url', other]), 'a differing agent URL').toEqual(half);
+    expect(status('fleet', ['--agent-url', other]), 'a differing agent URL').toEqual(half);
     expect(read(seen), 'no agent was reached').toBe('');
   } finally {
     recorder.kill('SIGKILL');
@@ -1878,6 +1883,103 @@ it.fails('pair-status: a server side, a fleet side or a pending record that cann
     expect(read(seen), 'no agent was reached').toBe('');
   } finally {
     recorder.kill('SIGKILL');
+  }
+}, 300_000);
+
+// Scenario: TBD-pair-pending-record
+it.fails('pair-status: a pairing step whose fleet commit fails after its pending record is written leaves the record at the server box\'s ~/.ccrc/pair.pending, 0600 and placed by a rename, never written in place, with every new server file private and the server side uncommitted, and the status check then reads not-paired (10) with interrupted record-only', async () => {
+  const { watch } = await import('node:fs');
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const pki = mkTmp('pair-record-pki-');
+  const r0 = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/host"',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(r0.status, 'the fixture PKI and host key: ' + r0.stderr).toBe(0);
+  const hostLine = 'fleet-a ' + read(join(pki, 'host.pub')).trim().split(' ').slice(0, 2).join(' ') + '\n';
+  // A wss agent the fixture CA vouches for. It notes each connection and each hello; this step must send none.
+  const seen = join(pki, 'seen');
+  writeFileSync(seen, '');
+  const agent = spawn(nodeBin, ['-e', [
+    'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+    'const [key, cert, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+    'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+    'const wss = new WebSocketServer({ server: srv });',
+    'wss.on("connection", (ws) => { note("connection"); ws.once("message", () => note("hello")); });',
+    'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+  ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), seen], { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+  const serverHome = mkTmp('pair-record-server-');
+  const fleetHome = mkTmp('pair-record-fleet-');
+  const rec = mkTmp('pair-record-rec-');
+  const serverDir = join(serverHome, '.ccrc');
+  const fleetDir = join(fleetHome, '.ccrc');
+  mkdirSync(serverDir, { recursive: true });
+  mkdirSync(fleetDir, { recursive: true });
+  let watcher: ReturnType<typeof watch> | null = null;
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      agent.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      agent.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    const url = 'wss://127.0.0.1:' + String(port) + '/agent';
+    // An empty install on both boxes. The fleet box's ~/.ccrc cannot be written, so the step's first commit (the fleet
+    // side, spec section 2.2 step 4) fails after the pending record (step 3) is written.
+    writeFileSync(join(serverDir, 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n', { mode: 0o600 });
+    chmodSync(fleetDir, 0o555);
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), hostLine, { mode: 0o600 });
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'ssh'), [
+      '#!/usr/bin/env bash',
+      'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+      'n=$((n + 1)); echo "$n" > "$REC/count"',
+      'cat > "$REC/$n.stdin"',
+      'while [ $# -gt 0 ]; do case "$1" in -[BbcDEeFIiJLlmoOpQRSWw]) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done',
+      'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+      'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    writeFileSync(join(bin, 'ssh-keyscan'), '#!/bin/sh\nprintf "%s" ' + JSON.stringify(hostLine) + '\n', { mode: 0o755 });
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C',
+      SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    const serverEnvBefore = readFileSync(join(serverDir, 'ccrc.env'));
+    const namesBefore = new Set(readdirSync(serverDir));
+    // Every change in the server box's ~/.ccrc, as the kernel reports it: a file placed by a rename shows as `rename`, and
+    // a write into a file already at that name (or a mode change on it) as `change`.
+    const events: string[] = [];
+    watcher = watch(serverDir, (event, name) => { events.push(event + ' ' + String(name)); });
+    const step = spawnSync('bash', [CCRC, 'pair', 'connect', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(step.status, 'the step could not commit the fleet side, so it does not report paired').not.toBe(0);
+    const record = join(serverDir, 'pair.pending');
+    expect(existsSync(record), 'the pending record stands at ~/.ccrc/pair.pending').toBe(true);
+    const st = lstatSync(record);
+    expect([st.isFile(), st.mode & 0o777], 'a private regular file').toEqual([true, 0o600]);
+    for (const n of readdirSync(serverDir).filter((n) => !namesBefore.has(n))) {
+      expect(lstatSync(join(serverDir, n)).mode & 0o077, n + ': every new file on the server box is private').toBe(0);
+    }
+    expect(events, 'the record was placed by a rename').toContain('rename pair.pending');
+    expect(events.filter((e) => e === 'change pair.pending'), 'the record was never written in place').toEqual([]);
+    expect(readFileSync(join(serverDir, 'ccrc.env')).equals(serverEnvBefore), 'the server side is committed only after the fleet side').toBe(true);
+    expect(readdirSync(fleetDir), 'nothing reached the fleet box').toEqual([]);
+    // The status check reads a proven record with neither side committed (spec section 3.1).
+    const machine = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    expect([machine.status, machine.stdout, machine.stderr]).toEqual([10, '{"status":"not-paired","interrupted":"record-only"}\n', '']);
+    const plain = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    expect([plain.status, plain.stdout, plain.stderr]).toEqual([10, 'not-paired\n', '']);
+    expect(read(seen), 'no hello: the token was never presented to the agent').not.toContain('hello');
+  } finally {
+    watcher?.close();
+    chmodSync(fleetDir, 0o755);
+    agent.kill('SIGKILL');
   }
 }, 300_000);
 
@@ -2059,12 +2161,57 @@ it.fails('pair-status: a committed address that differs from its expected value 
 }, 300_000);
 
 // Scenario: TBD-pair-transport-plain
-it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, which opens no connection, generates no token and writes nothing', () => {
+it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, which look up no name, attempt no connection, generate no token and write nothing', () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
-  // A name that resolves nowhere: a check that tried to connect would find the agent unreachable (12), so 13 is the check
-  // refusing the plaintext link before any connection, not a failed attempt.
   const url = 'ws://agent-a.example.invalid:7789/agent';
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const realOf = (tool: string): string => spawnSync('bash', ['-c', 'command -v ' + tool], { encoding: 'utf8' }).stdout.trim();
+  // A deny-all transport that records. Every node process the check starts loads `deny.cjs`, by a `node` first on PATH
+  // and by NODE_OPTIONS: it notes and refuses every name lookup, socket connect and TLS connect. Every network tool the
+  // check could run instead (curl, wget, a WebSocket client, nc, socat, telnet, a resolver, `openssl s_client`, `getent
+  // hosts`) is a stand-in first on PATH that notes its call and fails. So an attempt is a line in `attempts`, whether it
+  // would have failed or not, and the zero this test asks for is measured, not inferred from an unresolvable name.
+  // Not seen by it: bash's own /dev/tcp, and a node started by absolute path with NODE_OPTIONS removed. A network
+  // namespace would close both, and unprivileged namespaces are not available on every box that runs this suite.
+  const deny = mkTmp('pair-plain-deny-');
+  const attempts = join(deny, 'attempts');
+  writeFileSync(attempts, '');
+  writeFileSync(join(deny, 'deny.cjs'), [
+    "'use strict';",
+    'const fs = require("fs"); const LOG = ' + JSON.stringify(attempts) + ';',
+    'const note = (w) => fs.appendFileSync(LOG, w + "\\n");',
+    'const refuse = (what) => Object.assign(new Error("deny-all: " + what), { code: "EACCES" });',
+    'const dns = require("dns");',
+    'for (const k of ["lookup", "lookupService", "resolve", "resolve4", "resolve6", "resolveAny", "resolveCname", "resolveSrv", "resolveTxt"]) {',
+    '  if (typeof dns[k] !== "function") continue;',
+    '  dns[k] = function (host, ...rest) { note("dns." + k + " " + String(host)); const cb = rest.find((a) => typeof a === "function"); if (cb) process.nextTick(cb, refuse("dns")); };',
+    '}',
+    'for (const k of ["lookup", "lookupService", "resolve", "resolve4", "resolve6", "resolveAny"]) {',
+    '  if (typeof dns.promises[k] === "function") dns.promises[k] = async (host) => { note("dns.promises." + k + " " + String(host)); throw refuse("dns"); };',
+    '}',
+    'const net = require("net");',
+    'net.Socket.prototype.connect = function (...args) { note("net.connect " + JSON.stringify(args[0])); process.nextTick(() => this.destroy(refuse("connect"))); return this; };',
+    'const tls = require("tls");',
+    'tls.connect = function () { note("tls.connect"); throw refuse("tls"); };',
+    '',
+  ].join('\n'));
+  const realOpenssl = realOf('openssl');
+  const realGetent = realOf('getent');
+  const stand = (bin: string, tool: string, body: string): void => {
+    writeFileSync(join(bin, tool), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  };
+  const noteAndFail = 'printf "%s %s\\n" "${0##*/}" "$*" >> ' + JSON.stringify(attempts) + '; exit 1';
+  const arm = (bin: string): void => {
+    stand(bin, 'node', 'exec ' + JSON.stringify(nodeBin) + ' --require ' + JSON.stringify(join(deny, 'deny.cjs')) + ' "$@"');
+    for (const tool of ['curl', 'wget', 'websocat', 'wscat', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'host', 'dig', 'nslookup']) stand(bin, tool, noteAndFail);
+    stand(bin, 'openssl', 'case "$1" in s_client) ' + noteAndFail + ' ;; esac; exec ' + JSON.stringify(realOpenssl) + ' "$@"');
+    stand(bin, 'getent', 'case "$1" in hosts|ahosts|ahostsv4|ahostsv6) ' + noteAndFail + ' ;; esac; exec ' + JSON.stringify(realGetent) + ' "$@"');
+  };
+  // The pairing step verifies the fleet box's host key before it does anything else (spec section 2.2, step 1): the
+  // server box already knows it, and a scan answers the same key, so the step never stops at a terminal hand-off here.
+  const keys = mkTmp('pair-plain-hostkey-');
+  expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'fleet-a', '-f', join(keys, 'host')]).status, 'the fixture host key').toBe(0);
+  const hostLine = 'fleet-a ' + read(join(keys, 'host.pub')).trim().split(' ').slice(0, 2).join(' ') + '\n';
   const snapshot = (root: string): string => {
     const out: string[] = [];
     const walk = (dir: string): void => {
@@ -2088,7 +2235,10 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
       + (complete ? 'CCRC_AGENT_URL=' + url + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n' : ''), { mode: 0o600 });
     if (complete) writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
-    writeFileSync(join(harnessBin(serverHome), 'ssh'), [
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), hostLine, { mode: 0o600 });
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
@@ -2100,7 +2250,11 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
       'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
       '',
     ].join('\n'), { mode: 0o755 });
-    const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' }, { managers: true, curl: 'poison' });
+    writeFileSync(join(bin, 'ssh-keyscan'), '#!/bin/sh\nprintf "%s" ' + JSON.stringify(hostLine) + '\n', { mode: 0o755 });
+    arm(bin);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', NODE_OPTIONS: '--require ' + join(deny, 'deny.cjs'),
+    }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
     const r = spawnSync('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
@@ -2108,6 +2262,7 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
     expect(snapshot(serverHome) + snapshot(fleetHome), verb + ': nothing written, no token file made').toBe(before);
     const recorded = readdirSync(rec).filter((n) => /\.(argv|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
     expect(recorded + (r.stdout ?? '') + (r.stderr ?? ''), verb + ': the token rode nothing').not.toContain(TOKEN);
+    expect(read(attempts), verb + ': no name looked up and no connection attempted').toBe('');
     return r;
   };
   const status = run(true, 'status');
@@ -2219,7 +2374,7 @@ it.fails('pair-status: an agent endpoint that answers the upgrade request with a
 }, 300_000);
 
 // Scenario: TBD-pair-transport-unproven
-it.fails('pair-status: a wss agent whose certificate the trust store does not hold, or whose certificate names another host, answers unmeasured (13); the TLS handshake fails before any hello, so no token is sent, and nothing is written', async () => {
+it.fails('pair-status: a wss agent whose certificate the trust store does not hold, or whose certificate names another host, answers unmeasured (13) from the status check and from the pairing step on an empty install; the TLS handshake fails before any hello, so no token is made or sent, and nothing is written', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2274,15 +2429,24 @@ it.fails('pair-status: a wss agent whose certificate the trust store does not ho
     });
     return { port, seen: (): string => read(seen) };
   };
-  const status = (url: string) => {
+  // The pairing step verifies the fleet box's host key first (spec section 2.2, step 1): the server box already knows it,
+  // and a scan answers the same key, so the step never stops at a terminal hand-off here.
+  expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'fleet-a', '-f', join(pki, 'host')]).status, 'the fixture host key').toBe(0);
+  const hostLine = 'fleet-a ' + read(join(pki, 'host.pub')).trim().split(' ').slice(0, 2).join(' ') + '\n';
+  /** `status` on a complete, agreeing pair; `connect` on an empty install, where the step proves the transport for its
+   *  --agent-url before it makes a token (spec section 3.4, last paragraph). */
+  const run = (url: string, verb: 'status' | 'connect') => {
     const serverHome = mkTmp('pair-unproven-server-');
     const fleetHome = mkTmp('pair-unproven-fleet-');
     const rec = mkTmp('pair-unproven-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
-      + 'CCRC_AGENT_URL=' + url + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
-    writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
+      + (verb === 'status' ? 'CCRC_AGENT_URL=' + url + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n' : ''), { mode: 0o600 });
+    if (verb === 'status') writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), hostLine, { mode: 0o600 });
+    writeFileSync(join(harnessBin(serverHome), 'ssh-keyscan'), '#!/bin/sh\nprintf "%s" ' + JSON.stringify(hostLine) + '\n', { mode: 0o755 });
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
@@ -2300,14 +2464,17 @@ it.fails('pair-status: a wss agent whose certificate the trust store does not ho
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
-    expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
+    const r = spawnSync('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
+      { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    expect(snapshot(serverHome) + snapshot(fleetHome), verb + ': nothing written, no token made').toBe(before);
     return [r.status, r.stdout, r.stderr];
   };
   try {
     for (const tls of [untrusted, wrongName]) {
       const agent = await serve(tls);
-      expect(status('wss://127.0.0.1:' + String(agent.port) + '/agent'), tls.cert).toEqual([13, '{"status":"unmeasured"}\n', '']);
+      const url = 'wss://127.0.0.1:' + String(agent.port) + '/agent';
+      expect(run(url, 'status'), tls.cert).toEqual([13, '{"status":"unmeasured"}\n', '']);
+      expect(run(url, 'connect')[0], tls.cert + ': the pairing step on an empty install').toBe(13);
       expect(agent.seen(), tls.cert + ': no connection opened, so no hello carried the token').toBe('');
     }
   } finally {
