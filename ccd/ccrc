@@ -6633,14 +6633,16 @@ _pair_ssh() {
 
 # _pair_server_side — this box's committed side: CCRC_AGENT_TOKEN and CCRC_AGENT_URL in ccrc.env alone (the exposure
 # file is the origin's, not the pairing's). PSS_STATE ok | absent | unreadable (a shape the reader does not decide too).
+# The exposure file is set aside by the tree's one spelling, a path that is no regular file: emptied, the reader would
+# skip its refusal of an undecidable ccrc.env and read the token as unset.
 _pair_server_side() {
   local rc
   PSS_STATE=ok; PSS_TOKEN=""; PSS_URL=""
-  CCRC_EXPOSURE_FILE="" _box_unit_env CCRC_AGENT_TOKEN; rc=$?
+  CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_TOKEN; rc=$?
   case "$BUE_ENV" in absent) PSS_STATE=absent; return 0 ;; unreadable) PSS_STATE=unreadable; return 0 ;; esac
   [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
   PSS_TOKEN="$BUE_VAL"
-  CCRC_EXPOSURE_FILE="" _box_unit_env CCRC_AGENT_URL; rc=$?
+  CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_URL; rc=$?
   [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
   PSS_URL="$BUE_VAL"
 }

@@ -89,15 +89,15 @@ interface Box { serverHome: string; fleetHome: string; rec: string; env: NodeJS.
 
 /** Two fixture homes; `reach` false makes the recorded SSH transport answer as an unreachable host does (exit 255). */
 function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?: boolean; known?: boolean; reach?: boolean;
-  ca?: string; extra?: NodeJS.ProcessEnv }): Box {
+  ca?: string; extra?: NodeJS.ProcessEnv; serverTokenLine?: string; fleetTokenLine?: string }): Box {
   const serverHome = mkTmp('pair-connect-server-');
   const fleetHome = mkTmp('pair-connect-fleet-');
   const rec = mkTmp('pair-connect-rec-');
   mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
   mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
   writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=' + ORIGIN + '\n'
-    + (o.server === true ? 'CCRC_AGENT_URL=' + String(o.agentUrl) + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n' : ''), { mode: 0o600 });
-  if (o.fleet === true) writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=' + ORIGIN + '\nCCRC_AGENT_TOKEN=' + TOKEN + '\n', { mode: 0o600 });
+    + (o.server === true ? 'CCRC_AGENT_URL=' + String(o.agentUrl) + '\n' + (o.serverTokenLine ?? 'CCRC_AGENT_TOKEN=' + TOKEN) + '\n' : ''), { mode: 0o600 });
+  if (o.fleet === true) writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=' + ORIGIN + '\n' + (o.fleetTokenLine ?? 'CCRC_AGENT_TOKEN=' + TOKEN) + '\n', { mode: 0o600 });
   if (o.pending === true) writeFileSync(join(serverHome, '.ccrc', 'pair.pending'), 'a record from an earlier step\n', { mode: 0o600 });
   mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
   if (o.known !== false) {
@@ -199,6 +199,22 @@ describe('ccrc pair connect: read-only in the pair-status slice, failing closed 
       for (const c of kids) c.kill('SIGKILL');
     }
   }, 120_000);
+});
+
+// A side whose token line systemd's reader cannot decide (a space before `=`) is unreadable, 13, on either box: never a side
+// with no token, which would answer 11. The server side sets the exposure file aside by the tree's one spelling; emptied,
+// `_box_unit_env` skips its refusal of an undecidable ccrc.env and this case reads 11.
+describe('ccrc pair status: a token line the reader cannot decide is unmeasured, never unset', () => {
+  for (const side of ['server', 'fleet'] as const) {
+    it(side, () => {
+      const odd = 'CCRC_AGENT_TOKEN =' + TOKEN;
+      const b = box({ server: true, fleet: true, agentUrl: 'wss://agent-a.example.invalid/agent',
+        ...(side === 'server' ? { serverTokenLine: odd } : { fleetTokenLine: odd }) });
+      const r = pair(b, ['status', 'fleet-a', '--agent-url', 'wss://agent-a.example.invalid/agent', '--json']);
+      expect([r.code, r.stdout, r.stderr]).toEqual([13, '{"status":"unmeasured"}\n', '']);
+      expect(r.node, 'no transport was asked').toBe('');
+    });
+  }
 });
 
 describe('ccrc pair: every sub-word refuses inside a Claude Code session, with exit 2, before anything is read or run', () => {

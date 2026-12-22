@@ -54,7 +54,7 @@ slice: pair-step
 
 ## Deviations found
 
-- **D-10028** (pair-status, the growth waiver). `ccd/ccrc` grows +230 net code lines, measured armed against the
+- **D-10028** (pair-status, the growth waiver). `ccd/ccrc` grows +231 net code lines, measured armed against the
   merge-base with the growth counter. The slice's delta names its code anchors in that file (`_pair_preflight` and
   `_pair_status`), so the verb, its argument reading, its answer writer, the SSH route, both side readers, the decision
   order and the interim write point live there. The TLS, WebSocket and frame handling is in `deploy/pair-op.mjs`. The
