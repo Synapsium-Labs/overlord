@@ -1084,7 +1084,7 @@ describe('version 2: the largest document, the view and the lane', () => {
 });
 
 // @promise OVD-S101
-it.fails('settings-3b: a box that answers and one that does not: Export reads each fresh over the agent link, the first box\'s values are current and its export pasted back plans no line, and the second shows as unreadable', async () => {
+it('settings-3b: a box that answers and one that does not: Export reads each fresh over the agent link, the first box\'s values are current and its export pasted back plans no line, and the second shows as unreadable', async () => {
   // A remote fleet with two live node rows. The fleet box answers the agent link's settings-write op, the one fleet-io method
   // faked here; the server box's own read finds no ccrc launcher in this fixture home, so it does not answer.
   const home = mkTmp('bsr-3b-fresh-');
@@ -1146,7 +1146,7 @@ it.fails('settings-3b: a box that answers and one that does not: Export reads ea
 }, 60_000);
 
 // @promise OVD-S102
-it.fails('settings-3b: a pasted change to a box key: Apply has the box verb write it guarded by the exported value, and a value changed since is reported moved and not written', async () => {
+it('settings-3b: a pasted change to a box key: Apply has the box verb write it guarded by the exported value, and a value changed since is reported moved and not written', async () => {
   // Sign-in armed (Apply refuses while it is dark), a remote fleet whose one live node is the fleet box, reached through the
   // agent link's settings-write op: the one fleet-io method, faked here as the box verb answers it.
   const home = mkTmp('bsr-3b-write-');
