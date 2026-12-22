@@ -460,15 +460,31 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 
-  it('the sub-words export and apply are not in this build: refused, nothing written', () => {
-    const before = 'CCRC_BACKUP_KEEP=3\n';
+  it('apply of a valid file without --box-only, which this build does not ship, is refused at the terminal and writes nothing', async () => {
+    // settings-3b (#5571) ships `export` and `apply <file> --box-only` only; the whole file is applied in the console. So this
+    // holds before and after settings-3b lands: the operator's own terminal form without --box-only is refused, whatever the
+    // wording, the box's ccrc.env is left byte for byte as it was, and no line waits for the console.
+    const before = 'CCRC_SESSION_SLICE_MEMORY_MAX=4G\nCCRC_BACKUP_KEEP=3\n';
     const home = box('ccrc-settings-set-later-', before);
-    for (const w of ['export', 'apply']) {
-      const r = piped(home, [w]);
-      expect(r.code, r.out).not.toBe(0);
-      expect(r.out).toMatch(new RegExp(`settings ${w}' is not in this build`));
-    }
+    writeFileSync(join(home, '.ccrc', 'node-id'), 'node-1\n');
+    // Valid: an export's shape (a version, a revision, this box's entry by its node id and a second box's, each holding one
+    // kept box key and one retiring key, all in range), the shape the shipped `apply <file> --box-only` writes from: it writes
+    // this box's two keys and leaves the second box's for the console. So the refusal below comes from the missing --box-only
+    // and nothing else.
+    const doc = join(home, 'settings.json');
+    writeFileSync(doc, `${JSON.stringify({
+      version: 1, revision: 'abcdef01',
+      boxes: { 'node-1': { role: 'server', sessionSliceMemoryMax: '6G' }, 'node-2': { role: 'fleet', sessionSliceMemoryMax: '8G' } },
+      retiring: { 'node-1': { CCRC_BACKUP_KEEP: '5' }, 'node-2': { CCRC_BACKUP_KEEP: '7' } },
+    }, null, 2)}\n`);
+    const r = await tty(home, ['apply', doc]);
+    // The refusal's own exit, measured: 1 on a build without the sub-word, 2 (its usage refusal) once settings-3b ships it.
+    // Never 0, and never the fixture's -1 for a run that did not end.
+    expect([1, 2], r.out).toContain(r.code);
     expect(readEnv(home)).toBe(before);
+    expect(leftovers(home)).toEqual([]);
+    // The record of lines waiting for the console, which the box-only apply writes.
+    expect(existsSync(join(home, '.ccrc', 'settings-console.json'))).toBe(false);
   }, TIMEOUT);
 
   it('a malformed set is a usage refusal: no key, neither value nor --unset, both, an empty value', () => {
