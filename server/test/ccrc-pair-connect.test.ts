@@ -59,24 +59,27 @@ function mintPki(): { ca: string; key: string; cert: string } {
   return { ca: join(pki, 'ca.pem'), key: join(pki, 'agent.key'), cert: join(pki, 'agent.pem') };
 }
 
-/** A `wss` agent on 127.0.0.1 that notes each TLS session, each WebSocket connection and each hello, and accepts the token. */
-async function serveAgent(pki: { key: string; cert: string }, kids: ReturnType<typeof spawn>[]) {
+/** A `wss` agent on 127.0.0.1 that notes each TLS session, each WebSocket connection and each hello, and accepts the token.
+ *  Given `envFile`, it accepts instead the token that file holds at each hello, as an unpaired agent adopts the committed one. */
+async function serveAgent(pki: { key: string; cert: string }, kids: ReturnType<typeof spawn>[], envFile = '') {
   const aside = mkTmp('pair-connect-agent-');
   const seen = join(aside, 'seen');
   writeFileSync(seen, '');
   writeFileSync(join(aside, 'token'), TOKEN + '\n', { mode: 0o600 });
   const c = spawn(NODE_BIN, ['-e', [
     'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
-    'const [key, cert, tokenFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
-    'const want = fs.readFileSync(tokenFile, "utf8").trim();',
+    'const [key, cert, tokenFile, seen, envFile] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+    'const fixed = fs.readFileSync(tokenFile, "utf8").trim();',
+    'const held = () => { try { return ((/^CCRC_AGENT_TOKEN=([0-9a-f]{64})$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || null; } catch (e) { return null; } };',
     'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
     'srv.on("secureConnection", () => note("tls"));',
     'const wss = new WebSocketServer({ server: srv });',
     'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => { note("hello");',
     '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
-    '  if (h !== null && h.t === "hello" && h.token === want) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+    '  const want = envFile === "" ? fixed : held();',
+    '  if (h !== null && h.t === "hello" && want !== null && h.token === want) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
     'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
-  ].join('\n'), pki.key, pki.cert, join(aside, 'token'), seen], { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+  ].join('\n'), pki.key, pki.cert, join(aside, 'token'), seen, envFile], { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
   kids.push(c);
   const port = await new Promise<number>((resolve, reject) => {
     c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
@@ -208,6 +211,20 @@ function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?
       + 'bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"',
     '',
   ].join('\n'), { mode: 0o755 });
+  // The fleet commit copies the token file with scp before its remote step: this copies it into the fleet home, after the
+  // same host key test the ssh stand-in makes, and notes its argv (the token file's path, never its value).
+  writeFileSync(join(bin, 'scp'), [
+    '#!/usr/bin/env bash',
+    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KH=' + JSON.stringify(join(serverHome, '.ssh', 'known_hosts')),
+    'PRESENTED=' + JSON.stringify(pub('host')),
+    'printf "%s\\n" "$@" >> "$REC/scp.argv"',
+    'while [ $# -gt 0 ]; do case "$1" in -[cFiJloPS]) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done',
+    'src=$1; dst=$2; host=${dst%%:*}; host=${host##*@}',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$KH" 2>/dev/null)',
+    '[ "$known" = "$PRESENTED" ] || { echo "Host key verification failed." >&2; exit 255; }',
+    'cp -- "$src" "$FLEET/${dst#*:}"',
+    '',
+  ].join('\n'), { mode: 0o755 });
   // A node that notes each start and the environment it was given, then runs the real one: a refusal before any IO starts
   // none, and no token reaches it by its environment (F1).
   writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
@@ -235,23 +252,70 @@ function pair(b: Box, args: string[]) {
 }
 
 // The pair-status slice shipped `connect` read-only (D-10029), failing closed with 13 where the pairing step would write.
-// The pairing step replaced that interim 13: its writing cases, and the record beside a pair that already agrees, are the
-// pinned pair-step scenarios in ccrc-token-sync.test.ts (OVD-S131, OVD-S138). The cases here are the ones it keeps, run
-// through this file's helper, which proves that nothing is written on either box.
-describe('ccrc pair connect: what it answers without writing anything', () => {
-  // An SSH failure is never a write point (call 7190): an unknown, a changed or a locked key answers 12 with route ssh from
-  // status and preflight. Nothing accepts or records a key, and nothing prompts. This file's ssh stand-in prints only the
-  // bare verification failure for an unknown and a changed key alike, which proves no new key, so connect hands nothing to
-  // the terminal and answers 12 too. Its hand-offs (a key ssh names unknown, and a locked key, which opens a pairing master)
-  // are OVD-S133's, whose stand-in prints what the real client prints and models that master.
+// The pairing step replaced that interim 13 with the spec's outcome for each state below; only the connect assertions
+// changed. The pinned pair-step scenarios in ccrc-token-sync.test.ts (OVD-S131 to OVD-S140) cover the step in depth.
+describe('ccrc pair connect: the states the pair-status slice failed closed on, and the SSH failures', () => {
+  it('a box neither side has paired, over a proven wss link: the step pairs it (0), one token on both sides, the record gone', async () => {
+    const kids: ReturnType<typeof spawn>[] = [];
+    try {
+      const pki = mintPki();
+      const b = box({ ca: pki.ca });
+      const fleetEnv = join(b.fleetHome, '.ccrc', 'agent.env');
+      const agent = await serveAgent(pki, kids, fleetEnv);
+      const r = spawnSyncGroup('bash', [CCRC, 'pair', 'connect', 'fleet-a', '--agent-url', agent.url],
+        { encoding: 'utf8', env: b.env, input: '', timeout: 60_000 });
+      // Spec section 3: not-paired, so the step commits what is missing and then answers paired (0); section 2.1's success
+      // line on stderr (call 7215) says the console picks it up at the server's next restart.
+      expect([r.status, r.stdout, r.stderr]).toEqual([0, 'paired\n',
+        'connect: the pairing is committed on both boxes; the console picks it up at the server\'s next restart (ccrc.service)\n']);
+      const token = (/^CCRC_AGENT_TOKEN=([0-9a-f]{64})$/m.exec(read(fleetEnv)) ?? [])[1] ?? '';
+      expect(token, 'the fleet side holds a token').toMatch(/^[0-9a-f]{64}$/);
+      const serverEnv = read(join(b.serverHome, '.ccrc', 'ccrc.env'));
+      expect(serverEnv).toContain('\nCCRC_AGENT_TOKEN=' + token + '\n');
+      expect(serverEnv).toContain('\nCCRC_AGENT_URL=' + agent.url + '\n');
+      const fleetUrl = /^CCRC_SERVER_URL=(.*)$/m.exec(read(fleetEnv))?.[1] ?? 'none:';
+      expect(new URL(fleetUrl).origin, 'the fleet side names the server origin').toBe(ORIGIN);
+      expect(lstatSync(fleetEnv).mode & 0o777).toBe(0o600);
+      expect(readdirSync(join(b.serverHome, '.ccrc')).filter((n) => n.startsWith('pair.')), 'the record and token file are gone').toEqual([]);
+      const carriers = readdirSync(b.rec).filter((n) => /\.(argv|env)$/.test(n) && read(join(b.rec, n)).includes(token));
+      expect([...carriers, ...r.stdout.includes(token) ? ['stdout'] : [], ...r.stderr.includes(token) ? ['stderr'] : []],
+        'the token rode no argv, environment or output').toEqual([]);
+      expect(agent.seen().filter((w) => w === 'hello'), 'one hello, after both commits').toHaveLength(1);
+    } finally {
+      for (const c of kids) c.kill('SIGKILL');
+    }
+  }, 120_000);
+
+  it('a malformed pending record beside a pair the agent accepts: status and the step each answer unmeasured (13), and nothing is written or removed', async () => {
+    const kids: ReturnType<typeof spawn>[] = [];
+    try {
+      const pki = mintPki();
+      const agent = await serveAgent(pki, kids);
+      const b = box({ server: true, fleet: true, agentUrl: agent.url, pending: true, ca: pki.ca });
+      const record = read(join(b.serverHome, '.ccrc', 'pair.pending'));
+      // Spec section 2.2: a record that cannot be read as a record is unmeasured; the status check answers 13 and the
+      // pairing step exits 13 and writes nothing (section 3's unmeasured row; a torn or empty record, OVD-S140). It is not
+      // a proven leftover, so the step does not remove it. `pair` proves both boxes are byte for byte as they were.
+      const s = pair(b, ['status', 'fleet-a', '--agent-url', agent.url, '--json']);
+      expect([s.code, s.stdout, s.stderr]).toEqual([13, '{"status":"unmeasured"}\n', '']);
+      const r = pair(b, ['connect', 'fleet-a', '--agent-url', agent.url]);
+      expect([r.code, r.stdout, r.stderr]).toEqual([13, 'unmeasured\n', '']);
+      expect(read(join(b.serverHome, '.ccrc', 'pair.pending')), 'the unproven record is left as it was').toBe(record);
+      expect(agent.seen(), 'neither went to the agent').toEqual([]);
+    } finally {
+      for (const c of kids) c.kill('SIGKILL');
+    }
+  }, 120_000);
+
+  // An SSH failure is never a write point (call 7190): an unknown, a changed or a locked key answers 12 with route ssh on
+  // all three sub-words, connect included, until the pairing step brings its terminal hand-off (exit 14). Nothing
+  // accepts or records a key, and nothing prompts.
   for (const hostKey of ['unknown', 'changed', 'locked'] as const) {
-    it('a ' + hostKey + ' key fails the SSH route: unreachable (12) with route ssh from status and preflight alike, and connect writes nothing', () => {
+    it('a ' + hostKey + ' key fails the SSH route: unreachable (12) with route ssh from connect, status and preflight alike', () => {
       const b = box({ server: true, fleet: true, agentUrl: 'wss://agent-a.example.invalid/agent', hostKey });
       const url = ['--agent-url', 'wss://agent-a.example.invalid/agent'];
-      if (hostKey !== 'locked') {
-        const connect = pair(b, ['connect', 'fleet-a', ...url]);
-        expect([connect.code, connect.stdout, connect.stderr]).toEqual([12, 'unreachable\n', '']);
-      }
+      const connect = pair(b, ['connect', 'fleet-a', ...url]);
+      expect([connect.code, connect.stdout, connect.stderr]).toEqual([12, 'unreachable\n', '']);
       const status = pair(b, ['status', 'fleet-a', ...url, '--json']);
       expect([status.code, status.stdout, status.stderr]).toEqual([12, '{"status":"unreachable","route":"ssh"}\n', '']);
       const preflight = pair(b, ['preflight', 'fleet-a', '--json']);

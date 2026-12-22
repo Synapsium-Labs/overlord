@@ -45,18 +45,20 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
     expect(r.code, r.stdout).toBe(0);
   });
 
-  it('on a terminal too, asks for no address or token and writes no agent.env: the pairing step is its one writer (host pairing D7)', async () => {
+  it('on a terminal, installs with no prompt, reads no token and writes no agent.env: the pairing step is its one writer (spec 2.1, D7)', async () => {
     const { home, r } = await fleet();
-    expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
-    // The pty transcript is everything a shoulder-surfer (or a pasted terminal log) sees: no prompt appeared, so
-    // neither entry was typed, and nothing a prompt would have read reached it.
+    expect(r.code, r.stdout).toBe(0);
+    // The pty types an entry only when its prompt appears, so no prompt means nothing was typed and no token was read.
     expect(r.stdout).not.toMatch(/Server WS URL|Agent token/);
-    expect(r.stdout).not.toContain(FLEET_TOKEN);
-    expect(r.stdout).not.toContain(FLEET_URL);
+    expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
   });
 
-  it('says the box is unpaired and names the pairing step, which runs on the server box', async () => {
+  it('never echoes the token, and says the box is unpaired until the pairing step writes agent.env', async () => {
+    // The pty transcript is everything a shoulder-surfer (or a pasted terminal
+    // log) sees: the token must not appear — not as an echo, not in the step's
+    // result line, not in doctor's tail.
     const { r } = await fleet();
+    expect(r.stdout).not.toContain(FLEET_TOKEN);
     expect(r.stdout).toMatch(/^install: agent\.env: none yet: this fleet box is unpaired until 'ccrc pair connect' runs on the server box\r?$/m);
   });
 
@@ -269,13 +271,13 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 });
 
 describe('ccrc install --role: the refusals and the default', () => {
-  itInstalls(1)('with no terminal on a fresh box, --role fleet reads nothing from stdin and installs unpaired: no agent.env, the units placed', () => {
+  itInstalls(1)('with no terminal on a fresh box, --role fleet installs with no prompt, reads no token and writes no agent.env (spec 2.1, D7)', () => {
     // Under `curl … | bash` stdin is the INSTALLER SCRIPT. Before host pairing this lane refused here rather than read
     // a line of shell as the bearer token; since D7 it reads no token at all, so the same pipe installs the box.
     const home = freshBox('ccrc-install-role-piped-');
     const r = runInstall(home, ['install', '--role', 'fleet']);
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stderr).not.toMatch(/stdin is not a terminal/);
+    expect(r.stdout + r.stderr).not.toMatch(/Server WS URL|Agent token|stdin is not a terminal/);
     expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
     expect(r.stdout).toMatch(/^install: units:/m);
   });
