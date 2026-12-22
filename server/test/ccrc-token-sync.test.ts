@@ -1369,7 +1369,7 @@ describe('ccrc token probe --file <path> [--url <base>] (spec §10.3)', () => {
 // stand-in agent on 127.0.0.1. A `wss` agent presents a certificate signed by a fixture CA that only the fixture's trust store
 // holds (named the two standard ways, OpenSSL's `SSL_CERT_FILE` and Node's `NODE_EXTRA_CA_CERTS`), never the box's own store.
 // @promise OVD-S116
-it.fails('pair-status: the preflight answers exactly reachable or unreachable over the server box\'s own SSH route, with strict host-key checking, batch mode and agent forwarding off on its own command line whatever the SSH configuration says; an unknown or a changed host key answers unreachable (12) with no prompt and known_hosts unchanged; bad arguments exit 2 before asking SSH; nothing is written, and a desktop SSH agent does not count', () => {
+it('pair-status: the preflight answers exactly reachable or unreachable over the server box\'s own SSH route, with strict host-key checking, batch mode and agent forwarding off on its own command line whatever the SSH configuration says; an unknown or a changed host key answers unreachable (12) with no prompt and known_hosts unchanged; bad arguments exit 2 before asking SSH; nothing is written, and a desktop SSH agent does not count', () => {
   const serverHome = mkTmp('pair-preflight-server-');
   const fleetHome = mkTmp('pair-preflight-fleet-');
   const rec = mkTmp('pair-preflight-rec-');
@@ -1563,7 +1563,7 @@ it.fails('pair-status: the preflight answers exactly reachable or unreachable ov
 }, 180_000);
 
 // @promise OVD-S117
-it.fails('pair-status: the status check answers each of the five words with its exit code, exactly the word or exactly the JSON object with stderr empty, refuses every bad form of section 3.3 with exit 2 before asking SSH, and writes nothing', async () => {
+it('pair-status: the status check answers each of the five words with its exit code, exactly the word or exactly the JSON object with stderr empty, refuses every bad form of section 3.3 with exit 2 before asking SSH, and writes nothing', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const OTHER = ['0dd', 'ba11'].join('').repeat(10).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
@@ -1729,7 +1729,7 @@ it.fails('pair-status: the status check answers each of the five words with its 
 }, 300_000);
 
 // @promise OVD-S118
-it.fails('pair-status: SSH works and both boxes agree, but the wss agent does not answer, refuses the token or answers unclassifiably: unreachable (12) naming the agent route, mismatch (11) by the agent with no keys, or unmeasured (13), and nothing written', async () => {
+it('pair-status: SSH works and both boxes agree, but the wss agent does not answer, refuses the token or answers unclassifiably: unreachable (12) naming the agent route, mismatch (11) by the agent with no keys, or unmeasured (13), and nothing written', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -1846,7 +1846,7 @@ it.fails('pair-status: SSH works and both boxes agree, but the wss agent does no
 }, 300_000);
 
 // @promise OVD-S119
-it.fails('pair-status: one side committed with no proof of an interrupted transaction, the server side only or the fleet side only, answers mismatch (11) naming only the token key, with no --agent-url, a matching one or a differing one, reaches no agent and writes nothing', async () => {
+it('pair-status: one side committed with no proof of an interrupted transaction, the server side only or the fleet side only, answers mismatch (11) naming only the token key, with no --agent-url, a matching one or a differing one, reaches no agent and writes nothing', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -1924,7 +1924,7 @@ it.fails('pair-status: one side committed with no proof of an interrupted transa
 }, 300_000);
 
 // @promise OVD-S120
-it.fails('pair-status: a server side, a fleet side or a pending record that cannot be read answers exactly unmeasured (13), reaches no agent and writes nothing', async () => {
+it('pair-status: a server side, a fleet side or a pending record that cannot be read answers exactly unmeasured (13), reaches no agent and writes nothing', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -1999,7 +1999,7 @@ it.fails('pair-status: a server side, a fleet side or a pending record that cann
 }, 300_000);
 
 // @promise OVD-S121
-it.fails('pair-status: a complete, agreeing pair with no --agent-url, with no configured origin and no --server-url, or with an exposure file that cannot be read answers unmeasured (13) before the token is sent anywhere, and writes nothing', async () => {
+it('pair-status: a complete, agreeing pair with no --agent-url, with no configured origin and no --server-url, or with an exposure file that cannot be read answers unmeasured (13) before the token is sent anywhere, and writes nothing', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2067,7 +2067,7 @@ it.fails('pair-status: a complete, agreeing pair with no --agent-url, with no co
 }, 300_000);
 
 // @promise OVD-S122
-it.fails('pair-status: a committed address that differs from its expected value answers mismatch (11) naming that key before any agent is reached; the exposure file\'s origin wins over ccrc.env\'s, --server-url stands in where no origin is configured, and like addresses are compared normalised', async () => {
+it('pair-status: a committed address that differs from its expected value answers mismatch (11) naming that key before any agent is reached; the exposure file\'s origin wins over ccrc.env\'s, --server-url stands in where no origin is configured, and like addresses are compared normalised', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2176,7 +2176,7 @@ it.fails('pair-status: a committed address that differs from its expected value 
 }, 300_000);
 
 // @promise OVD-S123
-it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, with no name lookup, connect or network tool call observed by the fixture, no token generated and nothing written', () => {
+it('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, with no name lookup, connect or network tool call observed by the fixture, no token generated and nothing written', () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const url = 'ws://agent-a.example.invalid:7789/agent';
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
@@ -2295,7 +2295,7 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
 }, 300_000);
 
 // @promise OVD-S124
-it.fails('pair-status: an agent endpoint that answers the upgrade request with a redirect answers unmeasured (13); the redirect\'s target and a proxy set in the environment see no connection, and no token is sent', async () => {
+it('pair-status: an agent endpoint that answers the upgrade request with a redirect answers unmeasured (13); the redirect\'s target and a proxy set in the environment see no connection, and no token is sent', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2396,7 +2396,7 @@ it.fails('pair-status: an agent endpoint that answers the upgrade request with a
 }, 300_000);
 
 // @promise OVD-S125
-it.fails('pair-status: a wss agent whose certificate the trust store does not hold, or whose certificate names another host, answers unmeasured (13) from the status check and from the pairing step on an empty install; the TLS handshake fails before any hello, so no token is made or sent, and nothing is written', async () => {
+it('pair-status: a wss agent whose certificate the trust store does not hold, or whose certificate names another host, answers unmeasured (13) from the status check and from the pairing step on an empty install; the TLS handshake fails before any hello, so no token is made or sent, and nothing is written', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2505,7 +2505,7 @@ it.fails('pair-status: a wss agent whose certificate the trust store does not ho
 }, 300_000);
 
 // @promise OVD-S126
-it.fails('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for an SSH local forward made by hand, answers unmeasured (13) with no connection and no hello frame, and leaves both boxes\' files byte-identical', async () => {
+it('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for an SSH local forward made by hand, answers unmeasured (13) with no connection and no hello frame, and leaves both boxes\' files byte-identical', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {
@@ -2569,7 +2569,7 @@ it.fails('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for a
 }, 300_000);
 
 // @promise OVD-S127
-it.fails('pair-status: a pairing over wss with a certificate the trust store holds reads exactly paired (0), plain and as JSON, and leaves both boxes\' files byte-identical', async () => {
+it('pair-status: a pairing over wss with a certificate the trust store holds reads exactly paired (0), plain and as JSON, and leaves both boxes\' files byte-identical', async () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const snapshot = (root: string): string => {

@@ -913,9 +913,41 @@ armed) — and a fresh agent token (`openssl rand -hex 32`). Then set `CCRC_AGEN
 `ccrc-api` needs no hand step, because the install placed it on the fleet box, and the box token needs
 none, because the server hands the fleet box its copy over the agent link once the link is up.
 Finally set `CCRC_FLEET=remote`,
-`CCRC_AGENT_URL=ws://<fleet address>:7789/agent` and the same `CCRC_AGENT_TOKEN` in the server box's
-`~/.ccrc/ccrc.env`, restart `ccrc.service`, and check the link as "Verifying a remote-mode deploy" (below)
-shows.
+`CCRC_AGENT_URL=wss://<fleet agent address>/agent` (the fleet box's agent behind a TLS-terminating proxy whose
+certificate the server box's system trust store accepts, as the exposure's Caddy serves the console) and the same
+`CCRC_AGENT_TOKEN` in the server box's `~/.ccrc/ccrc.env`, restart `ccrc.service`, and check the link as "Verifying
+a remote-mode deploy" (below) shows, and with the pairing check below.
+
+**Checking the pairing.** Two read-only verbs, run on the server box from the operator's own terminal (each refuses
+inside a Claude Code session or a fleet session's pane, with exit 2). Neither writes anything on either box, whatever it
+answers.
+- `overlord pair preflight <ssh-destination> [--json]` proves the server box's own SSH route to the fleet box: strict
+  host-key checking against the server box's own `~/.ssh/known_hosts`, batch mode, and agent forwarding off, set on the
+  command line so no SSH configuration relaxes them. It answers `reachable` (exit 0) or `unreachable` (12). An unknown or
+  changed host key is `unreachable`, with no prompt and `known_hosts` left as it was.
+- `overlord pair status <ssh-destination> [--agent-url <url>] [--server-url <url>] [--json]` reads both boxes' committed
+  sides over that route and answers one word: `paired` (0: both sides hold the same token, the addresses match, and the
+  agent accepts it), `not-paired` (10: neither side holds a token), `mismatch` (11: one side only, two different tokens,
+  an address that differs from `--agent-url` or the server's origin, or a token the agent refuses), `unreachable` (12:
+  the SSH route, or an agent that does not answer) or `unmeasured` (13: something it could not read or prove). A bad
+  form is exit 2 and repeats no value. `--agent-url` is the agent's `wss://` address; `--server-url` is needed only when
+  the box configures no `CCRC_ORIGIN`, and must equal it when it does. A host in either is written as a DNS name whose
+  last label is not a number, a dotted IPv4 address with no leading zero, or a bracketed IPv6 address with no zone, such
+  as `wss://[2001:db8::1]:8443/agent`; a short, hex or integer IPv4 form such as `127.1` is refused, since a URL parser
+  reads it as another address.
+- With `--json` the answer is exactly one object: `{"preflight":"reachable"}`, `{"status":"paired"}`,
+  `{"status":"mismatch","keys":["CCRC_AGENT_TOKEN"]}` (or `CCRC_AGENT_URL` and `CCRC_SERVER_URL`),
+  `{"status":"mismatch","by":"agent"}`, `{"status":"unreachable","route":"ssh"}` (or `"agent"`) and
+  `{"status":"unmeasured"}`. Without it, the word and a newline. Standard error stays empty.
+- The token is shown to the agent only over a `wss` connection whose own TLS handshake verified the certificate and its
+  name, connecting directly: no proxy setting is read and no redirect followed. It goes in the first frame after one exact
+  WebSocket upgrade (one `Upgrade: websocket`, a `Connection` naming `upgrade`, one right accept key), and an agent that
+  answered anything else, or sent a frame before it could have read that one, is `unmeasured` with nothing sent.
+  **`unmeasured` for a `ws://` address,
+  loopback included, or for a `wss` one whose certificate does not verify**, means the token was not sent. The remedy is
+  to move the agent link to `wss` behind TLS, as above, and point `CCRC_AGENT_URL` at that address.
+- `overlord pair connect`, the pairing step, is not finished in this build: it checks as the status check does, writes
+  nothing, and answers `unmeasured` where it would pair.
 
 **Update and rollout.** `ccrc update [--to vX.Y.Z] [--check] [--force] [--allow-unsigned] [--downgrade]` (with `--channel`, `--no-gate`, `--detach`
 and `--from`, below) — per box, explicit; unattended only under `auto` (below). `--check` prints where this box stands against its target (`--to`, the control plane's projection on a managed box, or stable) (a fixed-shape
@@ -4454,7 +4486,7 @@ see "Fleet coordination" below.
 | `CCRC_RESCUE_SOLO_JITTER_S` | fleet | Whole seconds from 0 to 120, default 15: the most a rescue waits (a random 0 to this) before it runs when no other session's swap was dispatched in the last `SWAP_JITTER` + 60 seconds. With another dispatch in flight the full 0 to 120 second spread stays, so a fleet-wide event is still not a herd. 0 sends a lone rescue at once; `swap.log`'s dispatch line ends ` max=<n>` with the spread that applied (D-8123). |
 | `CCRC_LIMIT_WATCHDOG_MIN` | fleet | Whole minutes from 0 to 1440, default 5, 0 off: how long a live session may show a limit sign with no swap before the fleet limit watchdog forces the rescue past the cooldown, draft and stale-press holds. It never sends a key to Claude Code's rate-limit menu (D-8123). |
 | `CCRC_ADMIN_MERGE` | fleet box, read by `ccd pr-admin-merge` at each call | `auto` (default) or `off`: whether a coordinator may land an approval-missing PR through the admin-merge door in a repository the fleet's GitHub identity administers and that has no merge queue (D-8124; "The admin-merge door", below). A refused or unreadable value reads as `off`. |
-| `CCRC_AGENT_URL` | server | `ws://`/`wss://` URL of `ccrc-agent` on the fleet host, including its path, e.g. `ws://<fleet address>:7789/agent`. |
+| `CCRC_AGENT_URL` | server | `ws://`/`wss://` URL of `ccrc-agent` on the fleet host, including its path, e.g. `wss://<fleet agent address>/agent`. `overlord pair status` answers `unmeasured` for any `ws://` address ("Checking the pairing"). |
 | `CCRC_AGENT_TOKEN` | server + agent | Bearer token; must match on both sides. Generate with `openssl rand -hex 32`. |
 | `CCRC_HETZNER_TOKEN` | server | Hetzner Cloud API token — only used by the degraded-mode reboot action. Unset leaves that route disabled (`501`), and the unreachable banner says so before the tap, with **Reboot** disabled (D-8382). |
 | `CCRC_FLEET_SERVER_ID` | server | Hetzner Cloud server ID of the fleet host — only used by the reboot action. |

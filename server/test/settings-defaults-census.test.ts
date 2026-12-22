@@ -172,6 +172,11 @@ const CCRC: Record<string, Row> = {
   'notify-log.json': st('the server', 'the server'),
   'operator-model.db': st('the server', 'the server'),
   'operator-secrets': secret('the server, doctor', 'the server (secret slots)', 'no slot stored'),
+  // Host pairing (spec 2026-12-21, 2.2): the pairing step's private, transient record of a step in progress, never a setting
+  // or a default. This build only asks whether it stands and is a readable file; it reads none of its contents.
+  'pair.pending': st('ccd/ccrc `_pair_status` (`ccrc pair status` and `connect`), which asks only whether it stands and is a readable file',
+    'nobody in this build; the pairing step (host pairing plan steps 3 and 4, `ccrc pair connect`) is to write it and remove it', [],
+    'no pairing step is in progress: the committed sides decide'),
   'passkeys.json': secret('the server', 'the server (sign-in)', 'no passkey enrolled'),
   'pool-edges.log': st('the server', 'the server'),
   'previous': st('ccrc', 'install, update'),
