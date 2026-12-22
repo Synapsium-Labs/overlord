@@ -6695,10 +6695,10 @@ _pair_fleet_side() {
   return 0
 }
 
-# _pair_write_point <why> — where the pairing step would write: generate the token and commit the sides, remove a
-# leftover pending record, or hand the operator a terminal step for a host key this box does not know. This build cannot
-# complete or verify a new pairing, so it fails closed: unmeasured (13), with one line on stderr, and nothing written or
-# sent. The pairing step (plan step 3) replaces this interim answer.
+# _pair_write_point <why> — where the pairing step would write, once SSH and the reads have succeeded: generate the token
+# and commit the sides, or remove a leftover pending record. This build cannot complete or verify a new pairing, so it
+# fails closed: unmeasured (13), with one line on stderr, and nothing written or sent. The pairing step (plan step 3)
+# replaces this interim answer.
 _pair_write_point() {
   echo "$PROG: pair connect: $1; this build checks a pairing but does not write one yet, so nothing was written." >&2
   _pair_say 13 unmeasured
@@ -6720,14 +6720,10 @@ _pair_link() {
 _pair_status() {
   local keys="" word
   # 2 and 3: the SSH route, which is also the fleet side's read, then the server side and the pending record.
+  # An unknown, a changed or a locked key is a failure of the SSH route, never a write point: 12 on all three sub-words
+  # (call 7190), until the pairing step brings its terminal hand-off (exit 14, spec 3.3).
   _pair_fleet_side
-  if [ "$PFS_STATE" = unreached ]; then
-    # The step would hand the operator a terminal step for a host key this box does not know (spec 2, D12's exit 14).
-    if [ "$PAIR_VERB" = connect ] && ! ssh-keygen -F "${PAIR_DEST##*@}" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
-      _pair_write_point "this box does not know the fleet box's host key"
-    fi
-    _pair_say 12 unreachable '"route":"ssh"'
-  fi
+  [ "$PFS_STATE" != unreached ] || _pair_say 12 unreachable '"route":"ssh"'
   _pair_server_side
   if [ -e "$PAIR_PENDING_FILE" ] || [ -L "$PAIR_PENDING_FILE" ]; then
     { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } || _pair_say 13 unmeasured

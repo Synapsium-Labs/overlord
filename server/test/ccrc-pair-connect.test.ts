@@ -2,10 +2,10 @@
 // the pairing step will write, and the session refusal of all three sub-words. The status check's and the preflight's own
 // scenarios are OVD-S116 to OVD-S127, in ccrc-token-sync.test.ts.
 //
-// `connect` is read-only in this slice (calls 7187 and 7189). It decides as the status check does, and where the pairing
-// step would write (generate a token and commit the sides, remove a leftover pending record, or hand the operator a
-// terminal step for an unknown host key) it fails closed: exit 13, `unmeasured` on stdout, one line on stderr, and nothing
-// made, written or sent. The pairing step (plan step 3) replaces that interim answer.
+// `connect` is read-only in this slice (calls 7187, 7189 and 7190). It decides as the status check does, and where the
+// pairing step would write after SSH and the reads succeeded (generate a token and commit the sides, or remove a leftover
+// pending record) it fails closed: exit 13, `unmeasured` on stdout, one line on stderr, and nothing made, written or
+// sent. The pairing step (plan step 3) replaces that interim answer. An SSH failure, a host key's included, is 12.
 //
 // Each sub-word refuses inside a Claude Code session (spec 3.3, D5; call 7188) with exit 2, before anything is read or run:
 // no SSH, no node, and no read of the pairing's files (a refusal moved after the argument check, which reads the box's
@@ -87,9 +87,12 @@ async function serveAgent(pki: { key: string; cert: string }, kids: ReturnType<t
 
 interface Box { serverHome: string; fleetHome: string; rec: string; env: NodeJS.ProcessEnv }
 
-/** Two fixture homes; `reach` false makes the recorded SSH transport answer as an unreachable host does (exit 255). */
-function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?: boolean; known?: boolean; reach?: boolean;
-  ca?: string; extra?: NodeJS.ProcessEnv; serverTokenLine?: string; fleetTokenLine?: string }): Box {
+/** Two fixture homes and a recorded SSH transport that checks the fleet box's host key against the server box's own
+ *  known hosts as ssh does. `hostKey` makes that key unknown to it, changed from the one it holds, or presentable only
+ *  through a locked identity; each fails the route with ssh's exit 255 unless the command line relaxes the check. */
+function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?: boolean;
+  hostKey?: 'unknown' | 'changed' | 'locked'; ca?: string; extra?: NodeJS.ProcessEnv; serverTokenLine?: string;
+  fleetTokenLine?: string }): Box {
   const serverHome = mkTmp('pair-connect-server-');
   const fleetHome = mkTmp('pair-connect-fleet-');
   const rec = mkTmp('pair-connect-rec-');
@@ -100,21 +103,48 @@ function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?
   if (o.fleet === true) writeFileSync(join(fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=' + ORIGIN + '\n' + (o.fleetTokenLine ?? 'CCRC_AGENT_TOKEN=' + TOKEN) + '\n', { mode: 0o600 });
   if (o.pending === true) writeFileSync(join(serverHome, '.ccrc', 'pair.pending'), 'a record from an earlier step\n', { mode: 0o600 });
   mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
-  if (o.known !== false) {
-    const keys = mkTmp('pair-connect-hostkey-');
-    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'fleet-a', '-f', join(keys, 'host')]).status).toBe(0);
-    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + read(join(keys, 'host.pub')).trim().split(' ').slice(0, 2).join(' ') + '\n', { mode: 0o600 });
+  const keys = mkTmp('pair-connect-hostkey-');
+  for (const k of ['host', 'other']) {
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'fleet-a', '-f', join(keys, k)]).status).toBe(0);
   }
+  const pub = (k: string): string => read(join(keys, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  writeFileSync(join(serverHome, '.ssh', 'known_hosts'), o.hostKey === 'unknown' ? ''
+    : 'fleet-a ' + pub(o.hostKey === 'changed' ? 'other' : 'host') + '\n', { mode: 0o600 });
   const bin = harnessBin(serverHome);
   writeFileSync(join(bin, 'ssh'), [
     '#!/usr/bin/env bash',
-    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KH=' + JSON.stringify(join(serverHome, '.ssh', 'known_hosts')),
+    'PRESENTED=' + JSON.stringify(pub('host')) + '; LOCKED=' + (o.hostKey === 'locked' ? '1' : '0'),
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$@" > "$REC/$n.argv"',
     'env > "$REC/$n.env"',
-    o.reach === false ? 'echo "ssh: connect to host fleet-a port 22: Connection timed out" >&2; exit 255' : 'cat > "$REC/$n.stdin"',
-    'while [ $# -gt 0 ]; do case "$1" in -[BbcDEeFIiJLlmoOpQRSWw]) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done',
+    'shk=""; batch=""',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) kv=$2; case "${kv%%=*}" in',
+    '          StrictHostKeyChecking) [ -n "$shk" ] || shk=${kv#*=} ;;',
+    '          BatchMode) [ -n "$batch" ] || batch=${kv#*=} ;;',
+    '        esac; shift 2 ;;',
+    '    -[BbcDEeFIiJLlmOpQRSWw]) shift 2 ;;',
+    '    --) shift; break ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'host=${1##*@}; shift',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$KH" 2>/dev/null)',
+    'if [ "$known" != "$PRESENTED" ]; then',
+    '  case "$shk:$known" in',
+    '    no:*|off:*|accept-new:) ;;',
+    '    *) echo "Host key verification failed." >&2; exit 255 ;;',
+    '  esac',
+    'fi',
+    'if [ "$LOCKED" = 1 ]; then',
+    '  [ "$batch" = yes ] || { : > "$REC/$n.prompted"; echo "Enter passphrase for key:" >&2; }',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'cat > "$REC/$n.stdin"',
     'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
     'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
     '',
@@ -177,14 +207,29 @@ describe('ccrc pair connect: read-only in the pair-status slice, failing closed 
     }
   }, 120_000);
 
-  it('an SSH route that fails to a host this box does not know: 13 (the step would hand over a terminal); a known one: 12', () => {
-    const unknown = pair(box({ known: false, reach: false }), ['connect', 'fleet-a', '--agent-url', 'wss://agent-a.example.invalid/agent']);
-    expect([unknown.code, unknown.stdout]).toEqual([13, 'unmeasured\n']);
-    expect(unknown.stderr).toMatch(INTERIM);
-    expect(unknown.stderr).toContain('host key');
-    const known = pair(box({ reach: false }), ['connect', 'fleet-a', '--agent-url', 'wss://agent-a.example.invalid/agent']);
-    expect([known.code, known.stdout, known.stderr]).toEqual([12, 'unreachable\n', '']);
-    expect(unknown.node + known.node, 'no transport was asked').toBe('');
+  // An SSH failure is never a write point (call 7190): an unknown, a changed or a locked key answers 12 with route ssh on
+  // all three sub-words, connect included, until the pairing step brings its terminal hand-off (exit 14). Nothing
+  // accepts or records a key, and nothing prompts.
+  for (const hostKey of ['unknown', 'changed', 'locked'] as const) {
+    it('a ' + hostKey + ' key fails the SSH route: unreachable (12) with route ssh from connect, status and preflight alike', () => {
+      const b = box({ server: true, fleet: true, agentUrl: 'wss://agent-a.example.invalid/agent', hostKey });
+      const url = ['--agent-url', 'wss://agent-a.example.invalid/agent'];
+      const connect = pair(b, ['connect', 'fleet-a', ...url]);
+      expect([connect.code, connect.stdout, connect.stderr]).toEqual([12, 'unreachable\n', '']);
+      const status = pair(b, ['status', 'fleet-a', ...url, '--json']);
+      expect([status.code, status.stdout, status.stderr]).toEqual([12, '{"status":"unreachable","route":"ssh"}\n', '']);
+      const preflight = pair(b, ['preflight', 'fleet-a', '--json']);
+      expect([preflight.code, preflight.stdout, preflight.stderr]).toEqual([12, '{"preflight":"unreachable"}\n', '']);
+      expect(preflight.node, 'no transport was asked').toBe('');
+      expect(readdirSync(b.rec).filter((f) => f.endsWith('.prompted')), 'nothing prompted').toEqual([]);
+    });
+  }
+
+  it('CONTROL: the same box with the key it knows reaches the fleet side', () => {
+    const b = box({ server: true, fleet: true, agentUrl: 'ws://agent-a.example.invalid/agent' });
+    const r = pair(b, ['status', 'fleet-a', '--agent-url', 'ws://agent-a.example.invalid/agent', '--json']);
+    expect([r.code, r.stdout, r.stderr], 'a complete agreeing pair whose ws link is never proven').toEqual([13, '{"status":"unmeasured"}\n', '']);
+    expect(r.node, 'no transport was asked for a ws link').toBe('');
   });
 
   it('a verified pairing answers 0 with nothing written, and a refused token 11, as the status check does', async () => {

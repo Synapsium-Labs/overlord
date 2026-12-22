@@ -60,9 +60,11 @@ slice: pair-step
   order and the interim write point live there. The TLS, WebSocket and frame handling is in `deploy/pair-op.mjs`. The
   waiver is `server/test/growth-waivers/D-10028-ccd-ccrc.json`.
 - **D-10029** (pair-status, an interim `connect`). Step 3 gives `ccrc pair connect` to pair-step, but the tests this slice
-  pins (OVD-S123 and OVD-S125) run `connect` and need its answer. So this slice ships `connect` read-only (calls 7187 and
-  7189): it parses its section 3.3 form, decides as the status check does, and proves the transport for its
+  pins (OVD-S123 and OVD-S125) run `connect` and need its answer. So this slice ships `connect` read-only (calls 7187,
+  7189 and 7190): it parses its section 3.3 form, decides as the status check does, and proves the transport for its
   `--agent-url`. It answers 2 only for a refusal before anything is read, 11, 12 and 13 as the status check does, and 0
-  for a pairing the agent accepts. Where pair-step would write (a box neither side paired, over a proven `wss` link; a
-  pending record that stands; a host key the server box does not know), it fails closed: 13, one line on stderr, and no
-  token made, written or sent. Pair-step replaces that interim 13. `ccrc-pair-connect.test.ts` pins it.
+  for a pairing the agent accepts. Where pair-step would write once SSH and the reads have succeeded (a box neither side
+  paired, over a proven `wss` link; a pending record that stands), it fails closed: 13, one line on stderr, and no token
+  made, written or sent. Pair-step replaces that interim 13. An unknown, changed or locked key is an SSH failure, not a
+  write point: `connect` answers 12 with route `ssh` for it, as the status check does, until pair-step's terminal
+  hand-off (exit 14). `ccrc-pair-connect.test.ts` pins it.
