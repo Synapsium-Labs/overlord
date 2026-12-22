@@ -68,3 +68,8 @@ slice: pair-step
   made, written or sent. Pair-step replaces that interim 13. An unknown, changed or locked key is an SSH failure, not a
   write point: `connect` answers 12 with route `ssh` for it, as the status check does, until pair-step's terminal
   hand-off (exit 14). `ccrc-pair-connect.test.ts` pins it.
+- **D-10030** (pair-step, the growth waiver). `ccd/ccrc` grows +185 net code lines, measured armed against the
+  merge-base with the growth counter. The pairing step is the verb's own half and lives beside it: the fresh pairing
+  and its resume, the two no-clobber commits, the re-check, the terminal hand-off and the pairing master it offers, and
+  the host key looked up under the name ssh resolves. D-10029's interim write point is removed, and the fleet install's
+  token prompt with it. The waiver is `server/test/growth-waivers/D-10030-ccd-ccrc.json`.
