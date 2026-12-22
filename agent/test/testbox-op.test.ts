@@ -155,12 +155,12 @@ describe('the testbox ops on the wire (D-7411, D-7555)', () => {
   const res = (c: TestClient, id: number) =>
     c.waitFor((m) => (m as { t?: string; id?: number }).t === 'res' && (m as { id?: number }).id === id) as Promise<Record<string, unknown>>;
 
-  it('both ops are in ready.ops, which has 15 words (the ninth is the backup op, D-7858; the tenth the readdir-mtimes word; the eleventh the models op, D-8688; the twelfth testbox-capture, the capture runner spec of 2026-11-22; the thirteenth testbox-kit, Kit W25, D-9954; the fourteenth witness and the fifteenth overlord-history, Overlord W1), every one on CAP_WORD', async () => {
+  it('both ops are in ready.ops, which has 16 words (the ninth is the backup op, D-7858; the tenth the readdir-mtimes word; the eleventh the models op, D-8688; the twelfth testbox-capture, the capture runner spec of 2026-11-22; the thirteenth testbox-kit, Kit W25, D-9954; the fourteenth witness, the fifteenth settings-write, settings-3b, and the sixteenth overlord-history, Overlord W1), every one on CAP_WORD', async () => {
     const c = await connect(world());
     const ops = (await c.hello() as AgentReady).ops!;
     expect(ops).toContain(TESTBOX_OP);
     expect(ops).toContain(TESTBOX_TOOLS_SYNC_OP);
-    expect(ops).toHaveLength(15);
+    expect(ops).toHaveLength(16);
     expect(ops.filter((w) => !CAP_WORD.test(w))).toEqual([]);
     expect(TESTBOX_TOOLS_SYNC_OP).toBe('testbox-tools-sync');
   });

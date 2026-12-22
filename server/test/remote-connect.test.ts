@@ -61,7 +61,7 @@ describe('connectFleet — connection lifecycle', () => {
         authorityWitness: { kind: 'nothing' },
         // Overlord W2r PR 4: the fixture's box names, through their one reader.
         boxNames: { kind: 'names', names: AGENT_BOX_NAMES },
-        agentOps: ['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'testbox-kit', 'witness', 'overlord-history'],
+        agentOps: ['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'testbox-kit', 'witness', 'settings-write', 'overlord-history'],
         // Overlord W1, the isolation word: the report of the booted agent's synthetic ids under the bearer, and the peer
         // measured over the test seams (loopback is local; the tables are unreadable there, so the uid is unmeasured).
         hostReport: { uid: process.getuid?.() ?? 'unmeasured', machine: hostDigest(TOKEN, 'machine', AGENT_MACHINE_ID), boot: hostDigest(TOKEN, 'boot', AGENT_BOOT_ID) },

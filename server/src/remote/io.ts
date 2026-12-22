@@ -4,6 +4,13 @@ import {
   OWN_LISTS_UNREAD_DETAIL, ownListsReplyUnread, readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
   type TailReset,
 } from '../../../shared/agent-protocol.js';
+import {
+  SETTINGS_WRITE_OP, SETTINGS_WRITE_OP_REQUEST_TIMEOUT_MS, buildSettingsWriteArgv, readSettingsWriteAnswer, settingsWriteFieldsOf,
+  type SettingsWriteReq,
+} from '../../../shared/settings-write.js';
+
+/** A `settings-write` frame before the link stamps its id. */
+type SettingsWriteFrame = SettingsWriteReq extends infer R ? (R extends SettingsWriteReq ? Omit<R, 'id'> : never) : never;
 import { buildTestboxAdminArgv, testboxAdminIsLong } from '../../../shared/testbox-admin.js';
 import { readDiskMeasured } from '../../../shared/disk.js';
 import { readHeadroomBytes, readHostMachine, readHostPsi, readScopeStalls } from '../../../shared/pressure.js';
@@ -492,6 +499,32 @@ export function createIo(client: FleetClient): FleetIO {
         const answer = readModelsOpAnswer(await client.request(frame, MODELS_OP_REQUEST_TIMEOUT_MS));
         if (answer === null) return { kind: 'lost' };
         // The node's identity rides the answer for the account ops' sake; this seam's callers do not read it.
+        const { fleetIdentity: _identity, ...outcome } = answer;
+        return outcome;
+      } catch (e) {
+        if (e instanceof AgentOpError && e.code === 'bad-request') return { kind: 'unsupported' };
+        if (e instanceof LinkNotSentError) return { kind: 'not-started' };
+        return { kind: 'lost' };
+      }
+    },
+
+    /** The agent's `settings-write` op (settings-3b), `models`' shape: the builder runs here first (so a refusal never
+     *  reaches the wire), and the frame is sent only to an agent whose ready frame names the op. An older agent that
+     *  answers `bad-request` is `unsupported` too; a frame that never left is `not-started`; anything after the send, or
+     *  an answer off `readSettingsWriteAnswer`'s grammar, is `lost`. Before the link's first ready frame (`agentOps`
+     *  unset) nothing is sent and the answer is `not-started`, never `unsupported`. */
+    async settingsWrite(call) {
+      const fields = settingsWriteFieldsOf(call);
+      const built = buildSettingsWriteArgv(call.sub, fields);
+      if (!built.ok) return { kind: 'refused', why: built.why };
+      const ops = client.state.agentOps;
+      if (ops === undefined) return { kind: 'not-started' };
+      if (!ops.includes(SETTINGS_WRITE_OP)) return { kind: 'unsupported' };
+      try {
+        const answer = readSettingsWriteAnswer(
+          await client.request({ t: 'req', op: SETTINGS_WRITE_OP, sub: call.sub, ...fields } as SettingsWriteFrame, SETTINGS_WRITE_OP_REQUEST_TIMEOUT_MS),
+        );
+        if (answer === null) return { kind: 'lost' };
         const { fleetIdentity: _identity, ...outcome } = answer;
         return outcome;
       } catch (e) {

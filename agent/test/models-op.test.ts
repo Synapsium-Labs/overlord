@@ -227,7 +227,7 @@ describe('the models op over a real agent, with a recording port', () => {
     expect(ops.slice(0, 13)).toEqual(['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync',
       'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'testbox-kit']);
     expect(ops[10]).toBe(MODELS_OP);
-    expect(ops.slice(13)).toEqual(['witness', 'overlord-history']);
+    expect(ops.slice(13)).toEqual(['witness', 'settings-write', 'overlord-history']);
     // an older server's one reader (`readReadyOps`) takes the fifteen words whole: each on CAP_WORD, within MAX_CAP_WORDS
     expect(ops.length).toBeLessThanOrEqual(MAX_CAP_WORDS);
     expect(ops.filter((w) => !CAP_WORD.test(w))).toEqual([]);
