@@ -67,8 +67,8 @@ import type { SessionRecord } from './registry.js';
 import { readHookState } from './hookstate.js';
 import { FLEET_ROWS_MAX_AGE_MS, fleetRowsUsable, listProjects, listProjectsWalked, ProjectWalkCache, type CcdResult } from './lifecycle.js';
 import { localIO, localSettingsWrite } from './io.js';
-import { FLEET_LABEL } from './update/inventory.js';
-import { FreshBoxSettings, type BoxSettingsNodes } from './update/boxSettingsFresh.js';
+import { FLEET_LABEL, SERVER_LABEL } from './update/inventory.js';
+import { FreshBoxSettings, askByLabel, type BoxSettingsNodes } from './update/boxSettingsFresh.js';
 import { boxSettingWriters } from './update/boxSettingWriter.js';
 import { registerSetupRoutes } from './setup/routes.js';
 import { firstRunServedIn } from './setup/firstRun.js';
@@ -3382,7 +3382,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // reach this box).
   const boxNodes: BoxSettingsNodes = {
     list: () => deps.coord === undefined ? { ok: false, why: 'no coordination store' } : { ok: true, nodes: deps.coord.nodes() },
-    ask: (label, call) => label === FLEET_LABEL ? deps.io.settingsWrite(call) : localSettingsWrite(deps.cfg.home, call),
+    ask: askByLabel({ [FLEET_LABEL]: (call) => deps.io.settingsWrite(call), [SERVER_LABEL]: (call) => localSettingsWrite(deps.cfg.home, call) }),
   };
   const freshBoxSettings = new FreshBoxSettings(boxNodes);
   const freshBox = async () => freshBoxSettings.sourceOf(await freshBoxSettings.read());

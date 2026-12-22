@@ -34,6 +34,13 @@ export interface BoxSettingsNodes {
   ask(label: string, call: SettingsWriteCall): Promise<SettingsWriteAsked>;
 }
 
+/** `BoxSettingsNodes.ask` from a table of arms by label (settings-3b): the composition root names which arm reaches which
+ *  box. A label the table does not name is no box this server can reach: nothing is run, and it answers `not-started`, so its
+ *  read is unreadable and a write to it is not sent, never another box's settings under its name. */
+export function askByLabel(arms: Readonly<Record<string, (call: SettingsWriteCall) => Promise<SettingsWriteAsked>>>): BoxSettingsNodes['ask'] {
+  return async (label, call) => (Object.hasOwn(arms, label) ? arms[label]!(call) : { kind: 'not-started' });
+}
+
 /** One node's read: its document, or why there is none. `asked` is what the op answered, in a word of its own. */
 export type FreshNodeRead =
   | { readonly kind: 'doc'; readonly doc: BoxSettingsDoc }

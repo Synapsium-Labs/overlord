@@ -3,7 +3,7 @@
 // Neutral names only: this repository is public.
 import { describe, expect, it } from 'vitest';
 import { parseBoxSettings } from '../src/update/boxSettings.js';
-import { FreshBoxSettings } from '../src/update/boxSettingsFresh.js';
+import { FreshBoxSettings, askByLabel } from '../src/update/boxSettingsFresh.js';
 import { boxKeyOfDoc, boxSourceOf } from '../src/settings/readings.js';
 import type { SettingsWriteAsked } from '../../shared/settings-write.js';
 import { FakeBox, NODE_1, NODE_2, exited } from './settingsFakeBox.js';
@@ -112,6 +112,28 @@ describe('the caps gate comes before the op', () => {
     const read = await fresh.read();
     expect(box.calls).toEqual([]);
     expect(read.listing.ok && read.listing.nodes[0]!.read).toMatchObject({ kind: 'failed', state, asked: 'not-asked' });
+  });
+});
+
+describe('askByLabel: each label reaches its own arm, and no other box answers for a label the table does not name', () => {
+  const show = { sub: 'show' } as const;
+  function arms() {
+    const calls: string[] = [];
+    const arm = (name: string) => async (): Promise<SettingsWriteAsked> => { calls.push(name); return exited(0, name); };
+    return { calls, ask: askByLabel({ fleet: arm('fleet'), server: arm('server') }) };
+  }
+
+  it('fleet and server each reach their own arm', async () => {
+    const a = arms();
+    expect(await a.ask('fleet', show)).toEqual(exited(0, 'fleet'));
+    expect(await a.ask('server', show)).toEqual(exited(0, 'server'));
+    expect(a.calls).toEqual(['fleet', 'server']);
+  });
+
+  it.each(['node-3', 'constructor', ''])('a label the table does not name (%j) answers not-started and runs no arm', async (label) => {
+    const a = arms();
+    expect(await a.ask(label, show)).toEqual({ kind: 'not-started' });
+    expect(a.calls).toEqual([]);
   });
 });
 

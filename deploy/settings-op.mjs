@@ -49,7 +49,9 @@ const readStdin = () => readFileSync(0, 'utf8');
 const WORD = /^[a-z][a-z0-9-]{0,63}$/;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** One line, no tab: what the line protocol may carry. */
-const oneLine = (s) => String(s).replace(/[\t\r\n]+/g, ' ');
+// The terminal is shown nothing a pasted file chose raw (settings-3b): every control character (C0, DEL and C1, the escape
+// sequences among them) and the bidirectional overrides become one space.
+const oneLine = (s) => String(s).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]+/g, ' ');
 const out = (...cells) => process.stdout.write(`${cells.map(oneLine).join('\t')}\n`);
 
 function sub() {
@@ -81,15 +83,20 @@ function documentSub() {
 const SECRET_WORDS = new Set(['secret-shape', 'secret-value']);
 const nodeOnly = (e) => e.write === 'writable' && e.box !== undefined && (e.path.startsWith('boxes.<node>.') || e.path.startsWith('retiring.<node>.'));
 
+/** An entry's name or role from the pasted file, as a sentence names it: only a node id's or a role's shape is shown
+ *  (settings-3b), anything else stands as a placeholder, so no text the file chose reaches the terminal. */
+const NAME_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const named = (k) => (NAME_SHAPE.test(k) ? k : '(an entry whose name cannot be shown)');
+
 /** G18's pick: the entry under `boxes` whose key is this box's node id; else the single entry whose role is this box's role;
  *  `box`, when given, overrides both and must name an entry. Returns `{key}` or `{refuse}`. */
 function pickEntry(boxes, nodeId, role, box) {
   const keys = isObj(boxes) ? Object.keys(boxes) : [];
   const roleOf = (k) => (isObj(boxes[k]) && typeof boxes[k].role === 'string' ? boxes[k].role : '');
-  const list = (ks) => ks.map((k) => (roleOf(k) === '' ? k : `${k} (${roleOf(k)})`)).join(', ');
+  const list = (ks) => ks.map((k) => (roleOf(k) === '' ? named(k) : `${named(k)} (${named(roleOf(k))})`)).join(', ');
   if (box !== '') {
     if (keys.includes(box)) return { key: box };
-    return { refuse: keys.length === 0 ? `--box ${box} names no entry: the file has no boxes section.` : `--box ${box} names no entry of the file; its entries are ${list(keys)}.` };
+    return { refuse: keys.length === 0 ? `--box ${named(box)} names no entry: the file has no boxes section.` : `--box ${named(box)} names no entry of the file; its entries are ${list(keys)}.` };
   }
   if (keys.length === 0) return { refuse: 'The file names no box under boxes, so there is none to apply here.' };
   if (nodeId !== '' && keys.includes(nodeId)) return { key: nodeId };
@@ -99,8 +106,12 @@ function pickEntry(boxes, nodeId, role, box) {
   return { refuse: `No entry of the file is this box: it matches no node id${role === '' ? ' and records no role' : ` and no entry has the role ${role}`}; the entries are ${list(keys)}. Name this box's entry with --box <key>.` };
 }
 
+/** A secret's problem is named by its setting (section, entry and key) alone: a path below that runs through the secret's
+ *  own name (settings-3b). */
+const problemPath = (p) => (SECRET_WORDS.has(p.word) ? p.path.split('.').slice(0, 3).join('.') : p.path);
+
 function problemsSentence(problems, more) {
-  const each = problems.map((p) => `${p.path === '' ? '(the whole file)' : p.path}: ${p.word}`).join('; ');
+  const each = problems.map((p) => `${p.path === '' ? '(the whole file)' : problemPath(p)}: ${p.word}`).join('; ');
   return `The file is not a settings document the checker accepts (${each}${more ? `; and ${more} more` : ''}); nothing was written. Check it in the console's Edit as JSON.`;
 }
 
@@ -128,13 +139,15 @@ function boxPlan(file, nodeId, role, box) {
       return refuse('The file has no revision, so it is not an export. Take it from ccrc settings export, or Check it in the console\'s Edit as JSON, first; nothing was written.');
     }
     const picked = isObj(parsed) ? pickEntry(parsed.boxes, nodeId, role, box) : { refuse: 'The file is not a settings document; nothing was written.' };
-    if (picked.refuse !== undefined) return refuse(picked.refuse);
-    const own = (p) => p.path.startsWith(`boxes.${picked.key}.`) || p.path.startsWith(`retiring.${picked.key}.`);
+    const own = (p) => picked.key !== undefined && (p.path.startsWith(`boxes.${picked.key}.`) || p.path.startsWith(`retiring.${picked.key}.`));
     // F8 (review 5989, D-9690): this box holds no console document, so it cannot tell a name or value that looks like a secret
     // from a secret. A file holding one outside this box's own box keys is checked in the console, never partly applied.
-    if (checked.problems.some((p) => SECRET_WORDS.has(p.word) && !own(p))) {
+    // settings-3b: this comes before the pick's own refusal, which names the file's entries, one of which may be the secret.
+    const secrets = checked.problems.filter((p) => SECRET_WORDS.has(p.word));
+    if (secrets.length > 0 && (picked.refuse !== undefined || secrets.some((p) => !own(p)))) {
       return refuse("This file holds a name or value that looks like a secret outside this box's own settings, and this box cannot tell such a name from a secret (it holds no console document to compare). Nothing was written; check the file in the console's Edit as JSON (Check), which can tell.");
     }
+    if (picked.refuse !== undefined) return refuse(picked.refuse);
     return refuse(problemsSentence(checked.problems, checked.more ?? 0));
   }
   const paste = checked.paste;

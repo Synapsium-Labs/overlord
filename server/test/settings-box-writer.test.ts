@@ -11,6 +11,7 @@ import type { AccountActor } from '../src/accounts/audit.js';
 import type { AccountGate } from '../src/accounts/gate.js';
 import type { RecordedActor } from '../src/auth/callerIdentity.js';
 import { authorityFold } from '../src/coord/overlordAuthority.js';
+import { refuseRoute } from '../src/refuse.js';
 import { registerSettingsApplyRoutes } from '../src/settings/applyRoutes.js';
 import { registerSettingWriters, type SettingWriter } from '../src/settings/ports.js';
 import { gatherReadings, type BoxSettingsSource } from '../src/settings/readings.js';
@@ -37,10 +38,12 @@ interface World {
   /** Whether the coordination serialiser is held right now. */
   held(): boolean;
   readonly app: FastifyInstance;
+  /** Each account-gate ask, in order: whether it asked the step-up. */
+  readonly asks: boolean[];
 }
 
 /** The two doors over the real writers, the real fresh read, and canned readings for everything but the box arm. */
-function open(box: FakeBox = new FakeBox()): World {
+function open(box: FakeBox = new FakeBox(), o: { steppedUp?: boolean } = {}): World {
   const a = Fastify({ logger: false });
   app = a;
   const fresh = new FreshBoxSettings(box);
@@ -55,7 +58,12 @@ function open(box: FakeBox = new FakeBox()): World {
     coord: undefined, decisions: undefined, box: b, capNow: undefined,
   });
   const snapshots = new SettingsSnapshots();
-  const gate: AccountGate = () => ({ pass: true, actor: { kind: 'device' } as unknown as AccountActor, sessionIdHash: 'h' });
+  const asks: boolean[] = [];
+  const gate: AccountGate = (_req, reply, ask) => {
+    asks.push(ask.stepUp === true);
+    if (ask.stepUp === true && o.steppedUp === false) { void refuseRoute(reply, 'step-up-required'); return { pass: false }; }
+    return { pass: true, actor: { kind: 'device' } as unknown as AccountActor, sessionIdHash: 'h' };
+  };
   registerSettingsRoutes(a, {
     authEnabled: false, sessionAuth: () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }) as never,
     mailToken: () => null, snapshots, freshBox, read,
@@ -65,7 +73,7 @@ function open(box: FakeBox = new FakeBox()): World {
     serial: (fn) => mutex.run(async () => { held = true; try { return await fn(); } finally { held = false; } }),
     authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },
   });
-  return { box, fresh, writers, mutex, held: () => held, app: a };
+  return { box, fresh, writers, mutex, held: () => held, app: a, asks };
 }
 
 type Doc = Record<string, unknown> & { revision: string };
@@ -246,6 +254,46 @@ describe('Apply of a box key through the real doors', () => {
   });
 });
 
+describe('a box key that opens a protection asks the step-up (settings-3b)', () => {
+  const MERGE_KEY = 'CCRC_ADMIN_MERGE';
+  const MERGE = `retiring.node-1.${MERGE_KEY}`;
+  /** A box whose file has the admin-merge door off. */
+  const mergeOff = (): FakeBox => { const b = new FakeBox(); b.env.set(MERGE_KEY, 'off'); return b; };
+
+  it('turning the admin-merge door on (off to auto) is a widening line that asks the step-up', async () => {
+    const w = open(mergeOff());
+    const doc = await exportOf(w);
+    const res = await post(w, 'plan', paste(doc.revision, {}, { [MERGE_KEY]: 'auto' }));
+    expect(lineOf(res, MERGE)).toMatchObject({ verdict: 'confirm', cls: 'widening', stepUp: true });
+  });
+
+  it('clearing the door back to its default (auto) asks the step-up too', async () => {
+    const w = open(mergeOff());
+    const doc = await exportOf(w);
+    const res = await post(w, 'plan', paste(doc.revision, {}, { [MERGE_KEY]: null }));
+    expect(lineOf(res, MERGE)).toMatchObject({ cls: 'widening', stepUp: true });
+  });
+
+  it('turning it off narrows and asks none', async () => {
+    const b = new FakeBox();
+    b.env.set(MERGE_KEY, 'auto');
+    const w = open(b);
+    const doc = await exportOf(w);
+    const res = await post(w, 'plan', paste(doc.revision, {}, { [MERGE_KEY]: 'off' }));
+    expect(lineOf(res, MERGE)).toMatchObject({ cls: 'narrowing', stepUp: false });
+  });
+
+  it('Apply without a fresh step-up is refused before the box is asked to write, and the file keeps off', async () => {
+    const w = open(mergeOff(), { steppedUp: false });
+    const doc = await exportOf(w);
+    const res = await post(w, 'apply', paste(doc.revision, {}, { [MERGE_KEY]: 'auto' }));
+    expect(res.json()).toMatchObject({ error: 'step-up-required' });
+    expect(w.asks).toContain(true);
+    expect(w.box.sets()).toEqual([]);
+    expect(w.box.env.get(MERGE_KEY)).toBe('off');
+  });
+});
+
 describe('check', () => {
   const change: ResolvedChange = { path: SLICE, from: 'auto', to: { value: '8G' } };
   const writerOf = async (w: World) => w.writers.get('boxes.<node>.sessionSliceMemoryMax')!;
@@ -367,6 +415,19 @@ describe('write: each outcome', () => {
     const result = await w.writers.get('boxes.<node>.sessionSliceMemoryMax')!.write(change, ACTOR);
     expect(result.kind).toBe('unmeasured');
     expect(w.box.sets()).toEqual([]);
+  });
+
+  it('a derived "auto" from, when a newer read shows the key set in the file since the plan, is moved and sends nothing (compare-and-set)', async () => {
+    const w = open();
+    await w.fresh.read();
+    // Between the plan's read and the write, the box's file sets the key, and another fresh read (a second Apply's or an
+    // Export's) becomes the newest. The plan's `auto` no longer holds, so its value must never become the write's expect.
+    w.box.env.set(SLICE_KEY, '9G');
+    await w.fresh.read();
+    const result = await w.writers.get('boxes.<node>.sessionSliceMemoryMax')!.write(change, ACTOR);
+    expect(result.kind).toBe('moved');
+    expect(w.box.sets()).toEqual([]);
+    expect(w.box.env.get(SLICE_KEY)).toBe('9G');
   });
 
   it('with no fresh read taken, or a node the read does not list, it is unmeasured and sends nothing', async () => {

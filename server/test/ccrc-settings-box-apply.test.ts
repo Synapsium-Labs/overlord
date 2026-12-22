@@ -137,6 +137,61 @@ describeLinux('ccrc settings apply --box-only: what it writes', () => {
     expect(consoleChanges(home).map((c) => c.path)).toContain('projects.project-a.pool');
   }, TIMEOUT);
 
+  it('settings-3b: a secret-looking entry name is refused as a secret before the pick names the entries, and is never printed', async () => {
+    const home = boxHome('ccrc-sba-secret-name-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
+    const ccrc = plantTree(home);
+    // No entry is this box (no node id, and no entry of the role both), so the pick refuses, listing the file's entries.
+    const doc = exportDoc({ boxes: { [NPM]: { role: 'fleet', sessionSliceMemoryMax: '6G' } }, retiring: {} });
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/looks like a secret/);
+    expect(r.out).not.toContain(NPM);
+    expect(readEnv(home)).toBe(`CCRC_ROLE=both\n${SLICE}=4G\n`);
+    expect(existsSync(consoleFile(home))).toBe(false);
+  }, TIMEOUT);
+
+  it('settings-3b: a secret below one of this box\'s own keys is named by that key alone, never by its own name', async () => {
+    const { home, ccrc } = node1('ccrc-sba-secret-own-');
+    const doc = exportDoc({ boxes: { 'node-1': { role: 'server', sessionSliceMemoryMax: { [NPM]: '1' } } }, retiring: {} });
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/boxes\.node-1\.sessionSliceMemoryMax: secret-shape/);
+    expect(r.out).not.toContain(NPM);
+    expect(readEnv(home)).toBe(BASE_ENV);
+  }, TIMEOUT);
+
+  it('settings-3b: entry names and roles the file chose reach the terminal only in a node id\'s or role\'s shape', async () => {
+    const home = boxHome('ccrc-sba-names-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
+    const ccrc = plantTree(home);
+    const doc = exportDoc({
+      boxes: {
+        'node-2': { role: 'fleet', sessionSliceMemoryMax: '8G' },
+        'evil\u001b]0;PWNED\u0007': { role: 'server', sessionSliceMemoryMax: '6G' },
+        'odd-role': { role: 'fleet\u009b2J', sessionSliceMemoryMax: '6G' },
+      },
+      retiring: {},
+    });
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/node-2 \(fleet\)/);
+    expect(r.out).toMatch(/an entry whose name cannot be shown/);
+    expect(r.out).not.toContain('PWNED');
+    expect(r.out).not.toContain('\u001b]0;');
+    expect(r.out).not.toContain('\u009b');
+    expect(readEnv(home)).toBe(`CCRC_ROLE=both\n${SLICE}=4G\n`);
+  }, TIMEOUT);
+
+  it('settings-3b: a control character in a path the file chose is never printed raw', async () => {
+    const { home, ccrc } = node1('ccrc-sba-ctl-path-');
+    const r = await tty(ccrc, home, ['apply', planted(home, exportDoc({ fleet: { 'bad\u001b]0;X\u0007key': 1, 'c1\u009b2J': 1 } })), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/unknown-key/);
+    expect(r.out).not.toContain('\u001b]0;');
+    expect(r.out).not.toContain('\u0007');
+    expect(r.out).not.toContain('\u009b');
+    expect(readEnv(home)).toBe(BASE_ENV);
+  }, TIMEOUT);
+
   it('any other problem refuses, naming its path and word and never a value', async () => {
     const { home, ccrc } = node1('ccrc-sba-bad-');
     const r = await tty(ccrc, home, ['apply', planted(home, exportDoc({ fleet: { notAKey: 'zz-value-9' } })), '--box-only']);

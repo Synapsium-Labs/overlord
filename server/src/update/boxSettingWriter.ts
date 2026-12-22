@@ -134,5 +134,10 @@ function expectOf(node: FreshNode, key: string, change: ResolvedChange): string 
   if (row === undefined || row.state !== 'ok' || row.value === undefined) {
     return unmeasured(`this box's own view does not give ${key} a value now, so the write cannot be compared with it; nothing was written`);
   }
+  // `auto` was planned from a derived value. The newest read may be newer than the plan's: a value that now comes from the
+  // file or the environment was set since, so the change's `from` no longer holds and nothing is written (compare-and-set).
+  if (row.from === 'file' || row.from === 'environment') {
+    return { kind: 'moved', detail: `${key} is set on this box now (${row.from}), not automatic as the plan read it; nothing was written` };
+  }
   return row.value;
 }
