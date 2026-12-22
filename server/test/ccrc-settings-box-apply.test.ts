@@ -4,7 +4,7 @@
 // (`settingsBoxApplyRig.ts`): nothing reaches the live HOME. The operator's form runs on a pty (node-pty); the sourced function
 // runs on a pipe. Neutral names only: this repository is public.
 import { describe, it, expect } from 'vitest';
-import { chmodSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { describeLinux } from './platformFixtures.js';
@@ -160,7 +160,7 @@ describeLinux('ccrc settings apply --box-only: what it writes', () => {
     expect(readEnv(home)).toBe(BASE_ENV);
   }, TIMEOUT);
 
-  it('settings-3b: entry names and roles the file chose reach the terminal only in a node id\'s or role\'s shape', async () => {
+  it('settings-3b: a refused file whose entry names and roles carry control text names none of them, and prints no control text', async () => {
     const home = boxHome('ccrc-sba-names-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
     const ccrc = plantTree(home);
     const doc = exportDoc({
@@ -173,8 +173,9 @@ describeLinux('ccrc settings apply --box-only: what it writes', () => {
     });
     const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
     expect(r.code, r.out).toBe(1);
-    expect(r.out).toMatch(/node-2 \(fleet\)/);
-    expect(r.out).toMatch(/an entry whose name cannot be shown/);
+    expect(r.out).toMatch(/not a settings document the checker accepts/);
+    expect(r.out).not.toContain('node-2');
+    expect(r.out).not.toMatch(/entries are|entries of that role/);
     expect(r.out).not.toContain('PWNED');
     expect(r.out).not.toContain('\u001b]0;');
     expect(r.out).not.toContain('\u009b');
@@ -190,6 +191,58 @@ describeLinux('ccrc settings apply --box-only: what it writes', () => {
     expect(r.out).not.toContain('\u0007');
     expect(r.out).not.toContain('\u009b');
     expect(readEnv(home)).toBe(BASE_ENV);
+  }, TIMEOUT);
+
+  // settings-3b fix round: a file the checker refuses lists no entry of the file, whatever it was refused for, because a
+  // refusal may stop before the secret scan (too large) or after the first SETTINGS_DOC_MAX_PROBLEMS problems (cut off), and a
+  // secret-looking name in a node id's shape would otherwise be printed by the pick's list.
+  const ccrcDir = (home: string): string[] => readdirSync(join(home, '.ccrc')).sort();
+
+  it('settings-3b: a file too large to scan is refused before any pick, and names no entry, role or secret', async () => {
+    const home = boxHome('ccrc-sba-too-large-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
+    const ccrc = plantTree(home);
+    const before = ccrcDir(home);
+    // No entry is this box, so a pick would refuse, listing the file's entries; the extra string is one over the cap.
+    const doc = exportDoc({ boxes: { [NPM]: { role: 'fleet', sessionSliceMemoryMax: '6G' } }, retiring: {}, projects: { 'project-a': { pool: 'x'.repeat(1025) } } });
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/too large/);
+    expect(r.out).not.toContain(NPM);
+    expect(r.out).not.toMatch(/\(fleet\)/);
+    expect(r.out).not.toMatch(/entries are|entries of that role/);
+    expect(readEnv(home)).toBe(`CCRC_ROLE=both\n${SLICE}=4G\n`);
+    expect(ccrcDir(home)).toEqual(before);
+    expect(existsSync(consoleFile(home))).toBe(false);
+  }, TIMEOUT);
+
+  it('settings-3b: a file whose problems are cut off after the first hundred names no entry, role or secret', async () => {
+    const home = boxHome('ccrc-sba-cut-off-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
+    const ccrc = plantTree(home);
+    const before = ccrcDir(home);
+    // A hundred and twenty unknown keys come first, so the secret-looking entry name's own problem is past the cut.
+    const unknown = Object.fromEntries(Array.from({ length: 120 }, (_, n) => [`notAKey${n}`, 1]));
+    const doc = { version: 1, revision: REV, fleet: unknown, boxes: { [NPM]: { role: 'fleet', sessionSliceMemoryMax: '6G' } }, retiring: {} };
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/more\)/);
+    expect(r.out).not.toContain(NPM);
+    expect(r.out).not.toMatch(/\(fleet\)/);
+    expect(r.out).not.toMatch(/entries are|entries of that role/);
+    expect(readEnv(home)).toBe(`CCRC_ROLE=both\n${SLICE}=4G\n`);
+    expect(ccrcDir(home)).toEqual(before);
+    expect(existsSync(consoleFile(home))).toBe(false);
+  }, TIMEOUT);
+
+  it('settings-3b: any refused file names no entry or role, even when no entry is this box', async () => {
+    const home = boxHome('ccrc-sba-refused-names-', `CCRC_ROLE=both\n${SLICE}=4G\n`);
+    const ccrc = plantTree(home);
+    const doc = exportDoc({ boxes: { 'node-x': { role: 'fleet', sessionSliceMemoryMax: '6G' } }, retiring: {}, fleet: { notAKey: 1 } });
+    const r = await tty(ccrc, home, ['apply', planted(home, doc), '--box-only']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/fleet\.notAKey: unknown-key/);
+    expect(r.out).not.toContain('node-x');
+    expect(r.out).not.toMatch(/entries are|entries of that role/);
+    expect(readEnv(home)).toBe(`CCRC_ROLE=both\n${SLICE}=4G\n`);
   }, TIMEOUT);
 
   it('any other problem refuses, naming its path and word and never a value', async () => {

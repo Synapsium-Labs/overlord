@@ -132,22 +132,28 @@ function boxPlan(file, nodeId, role, box) {
   if (rows === null) return refuse("This box's own settings view could not be read, so no value can be compared; nothing was written.");
   const checked = doc.checkDocumentText(text);   // no `live`: the box holds no console document
   if ('changes' in checked) return refuse('That file is a list of changes, and --box-only takes an export (a document with a revision); take the file from ccrc settings export, or apply the changes in the console\'s Edit as JSON.');
-  let parsed;
-  try { parsed = JSON.parse(text); } catch { parsed = null; }
   if (!checked.ok) {
+    // settings-3b: a file too large to walk was never scanned for a secret, so nothing below may read it again or choose an
+    // entry from it: the refusal comes first and names no part of the file.
+    if (checked.problems.some((p) => p.word === 'too-large')) {
+      return refuse('The file is too large for the settings checker (one of its values, keys or sections is over its bound), so it was not read further; nothing was written. Check it in the console\'s Edit as JSON.');
+    }
     if (checked.problems.some((p) => p.word === 'revision-missing')) {
       return refuse('The file has no revision, so it is not an export. Take it from ccrc settings export, or Check it in the console\'s Edit as JSON, first; nothing was written.');
     }
-    const picked = isObj(parsed) ? pickEntry(parsed.boxes, nodeId, role, box) : { refuse: 'The file is not a settings document; nothing was written.' };
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { parsed = null; }
+    // The pick runs only to tell this box's own keys from the rest. Its refusal is never printed here: it lists the file's
+    // entries and roles, and a refused file may hold a secret the checker never reached (past its first problems). So a refused
+    // file names no entry or role, whatever it was refused for (settings-3b).
+    const picked = isObj(parsed) ? pickEntry(parsed.boxes, nodeId, role, box) : { refuse: '' };
     const own = (p) => picked.key !== undefined && (p.path.startsWith(`boxes.${picked.key}.`) || p.path.startsWith(`retiring.${picked.key}.`));
     // F8 (review 5989, D-9690): this box holds no console document, so it cannot tell a name or value that looks like a secret
     // from a secret. A file holding one outside this box's own box keys is checked in the console, never partly applied.
-    // settings-3b: this comes before the pick's own refusal, which names the file's entries, one of which may be the secret.
     const secrets = checked.problems.filter((p) => SECRET_WORDS.has(p.word));
     if (secrets.length > 0 && (picked.refuse !== undefined || secrets.some((p) => !own(p)))) {
       return refuse("This file holds a name or value that looks like a secret outside this box's own settings, and this box cannot tell such a name from a secret (it holds no console document to compare). Nothing was written; check the file in the console's Edit as JSON (Check), which can tell.");
     }
-    if (picked.refuse !== undefined) return refuse(picked.refuse);
     return refuse(problemsSentence(checked.problems, checked.more ?? 0));
   }
   const paste = checked.paste;
