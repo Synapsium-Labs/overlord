@@ -6512,11 +6512,13 @@ cmd_pair() {
   esac
   ( _ccrc_session_refuse "pair $sub" ) || exit 2
   _pair_args "$sub" "$@"
-  if [ "$sub" = preflight ]; then
-    if _pair_ssh "$PAIR_DEST" true </dev/null >/dev/null 2>&1; then _pair_say 0 reachable; fi
-    _pair_say 12 unreachable
-  fi
+  if [ "$sub" = preflight ]; then _pair_preflight; fi
   _pair_status
+}
+
+_pair_preflight() {   # the server box's own SSH route (spec 2.1): one command that runs nothing on the fleet box
+  if _pair_ssh "$PAIR_DEST" true </dev/null >/dev/null 2>&1; then _pair_say 0 reachable; fi
+  _pair_say 12 unreachable
 }
 
 _pair_usage() {   # never names the argument that was refused
