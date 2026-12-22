@@ -4910,7 +4910,7 @@ it.fails('pair-step: with a side or the pending record that cannot be read, the 
 }, 300_000);
 
 // @promise OVD-S130
-it.fails('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written: it prints the command to run on the operator\'s own terminal, which never turns host key checking off, asks nothing itself and exits 14, and once that is done a re-run pairs; a changed host key is unreachable (12)', async () => {
+it.fails('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written and exits 14 with one safely quoted command for the operator\'s own terminal; for a locked key that command opens one pairing master (no agent, strict host keys, no forwarding, 5 minutes idle, with a warning) that the re-run rides and then closes alone, on every outcome; a master the step cannot trust answers 13, and a changed host key 12', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const snapshot = (root: string): string => {
@@ -5105,17 +5105,136 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
       marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
     }));
   // One hand-off: 14 with the command printed, nothing asked, nothing written, no agent reached, no token made.
-  const handedOff = (b: Awaited<ReturnType<typeof rig>>, why: string): string => {
+  const handedOff = (b: Awaited<ReturnType<typeof rig>>, why: string, dest = 'fleet-a'): string => {
     const before = snapshot(b.serverHome) + snapshot(b.fleetHome);
-    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    const r = run(b, ['connect', dest, '--agent-url', b.url]);
     expect(r.code, why + ': ' + r.stderr).toBe(14);
     const said = r.stdout + r.stderr;
     expect(said, why + ': the command is printed').toMatch(/\S/);
     expect(said, why + ': and never turns host key checking off').not.toMatch(/StrictHostKeyChecking\s*=?\s*(no|off|accept-new)|UserKnownHostsFile\s*=?\s*\/dev\/null/i);
     expect(calls(b).flatMap((c) => c.marks), why + ': the step asked nothing itself and used no other agent').toEqual([]);
-    expect(snapshot(b.serverHome) + snapshot(b.fleetHome), why + ': nothing written, known hosts untouched').toBe(before);
+    expect(snapshot(b.serverHome) + snapshot(b.fleetHome), why + ': nothing written, no file or directory made, known hosts untouched').toBe(before);
     expect(b.seen(), why + ': no agent reached').toEqual([]);
     return said;
+  };
+  // The person's ssh, as a control master: a wrapper in front of the recorded stand-in. `-G` answers the effective host,
+  // user, port and control path (~ as this home, %C as ssh's own hash of this host name, the host, the port and the
+  // user); ControlMaster=yes checks the host key, reads the passphrase from its terminal (standard input here), proves it
+  // with the real ssh-keygen against the fixture key and leaves a real socket at the control path; a call naming a
+  // control path where a socket stands rides it (the stand-in then needs no key); `-O exit` closes the socket it names.
+  // Every act is a line of master.log.
+  const hostName = spawnSync('hostname', [], { encoding: 'utf8' }).stdout.trim();
+  const masterOf = (b: Awaited<ReturnType<typeof rig>>) => {
+    const bin = join(b.serverHome, '.local', 'bin');
+    const inner = mkTmp('pair-step-inner-');
+    const shadow = mkTmp('pair-step-shadow-');
+    for (const t of ['ssh', 'scp']) symlinkSync(join(bin, 'pair-transport'), join(inner, t));
+    writeFileSync(join(bin, 'pair-master'), [
+      '#!/usr/bin/env bash',
+      '{ set +x +a; } 2>/dev/null',
+      'REC=' + JSON.stringify(b.rec) + '; INNER=' + JSON.stringify(inner) + '; SHADOW=' + JSON.stringify(shadow) + '; KEYS=' + JSON.stringify(pki) + '; NODE=' + JSON.stringify(nodeBin),
+      'me=${0##*/}; args=("$@")',
+      'G=0; O=""; cm=""; cp=""; shk=""; fwd=""; agent=""',
+      'opt() {',
+      '  local k v',
+      '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *) return 0 ;; esac',
+      '  case "${k,,}" in',
+      '    controlmaster) [ -n "$cm" ] || cm=${v,,} ;;',
+      '    controlpath) [ -n "$cp" ] || cp=$v ;;',
+      '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+      '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+      '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+      '  esac',
+      '}',
+      'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+      'while [ $# -gt 0 ]; do',
+      '  case "$1" in',
+      '    -o) opt "$2"; shift 2 ;;',
+      '    -o?*) opt "${1#-o}"; shift ;;',
+      '    -O) O=$2; shift 2 ;;',
+      '    -G) G=1; shift ;;',
+      '    -A) fwd=yes; shift ;;',
+      '    --) shift; break ;;',
+      '    -$takes) shift 2 ;;',
+      '    -*) shift ;;',
+      '    *) break ;;',
+      '  esac',
+      'done',
+      'if [ "$me" = ssh ]; then dest=${1:-}; else t=${!#}; dest=${t%%:*}; fi',
+      'host=${dest##*@}; if [[ "$dest" == *@* ]]; then user=${dest%@*}; else user=$(id -un); fi',
+      'expand() { local v=$1 h; h=$(printf "%s%s%s%s" "$(hostname)" "$host" 22 "$user" | sha1sum); h=${h%% *}; v=${v/#\\~/$HOME}; printf "%s" "${v//%C/$h}"; }',
+      'if [ "$G" = 1 ]; then',
+      '  echo "G" >> "$REC/master.log"',
+      '  printf "hostname %s\\nuser %s\\nport 22\\n" "$host" "$user"',
+      '  [ -z "$cp" ] || [ "$cp" = none ] || printf "controlpath %s\\n" "$(expand "$cp")"',
+      '  exit 0',
+      'fi',
+      'if [ -n "$O" ]; then',
+      '  p=$(expand "$cp"); printf "O-%s %s\\n" "$O" "$p" >> "$REC/master.log"',
+      '  { [ "$O" = exit ] && [ -S "$p" ]; } || { echo "Control socket connect($p): No such file or directory" >&2; exit 255; }',
+      '  rm -f -- "$p"; exit 0',
+      'fi',
+      'if [ "$cm" = yes ]; then',
+      '  p=$(expand "$cp"); marks=""',
+      '  [ "$shk" = yes ] || marks="$marks relaxed"; [ "$fwd" != yes ] || marks="$marks forwarded"',
+      '  [ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || marks="$marks desktop"',
+      '  printf "open %s%s\\n" "$p" "$marks" >> "$REC/master.log"',
+      '  known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$HOME/.ssh/known_hosts" 2>/dev/null)',
+      '  { [ -n "$known" ] && [ "$known" = "$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")" ]; } || { echo "Host key verification failed." >&2; exit 255; }',
+      '  IFS= read -r pass || pass=""',
+      '  ssh-keygen -y -P "$pass" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1 || { echo "$host: Permission denied (publickey)." >&2; exit 255; }',
+      '  [ -d "${p%/*}" ] || { echo "unix_listener: cannot bind to path $p" >&2; exit 255; }',
+      '  "$NODE" -e \'require("net").createServer().listen(process.argv[1], () => process.exit(0))\' "$p" || exit 255',
+      '  exit 0',
+      'fi',
+      'if [ -n "$cp" ] && [ "$cp" != none ] && [ -S "$(expand "$cp")" ]; then',
+      '  printf "mux %s %s\\n" "$me" "$(expand "$cp")" >> "$REC/master.log"',
+      '  HOME=$SHADOW exec "$INNER/$me" "${args[@]}"',
+      'fi',
+      'exec "$INNER/$me" "${args[@]}"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    for (const t of ['ssh', 'scp']) {
+      rmSync(join(bin, t));
+      symlinkSync(join(bin, 'pair-master'), join(bin, t));
+    }
+    return {
+      bin,
+      log: (): string[] => peek(join(b.rec, 'master.log')).split('\n').filter((l) => l !== ''),
+      socket: (user: string) => join(b.serverHome, '.ssh', 'ccrc-pair-' + createHash('sha1').update(hostName + 'fleet-a' + '22' + user).digest('hex')),
+    };
+  };
+  const realSsh = spawnSync('bash', ['-c', 'command -v ssh'], { encoding: 'utf8' }).stdout.trim();
+  // The printed command, read as a shell reads it: its argument list, with every quote and expansion applied.
+  const argvOf = (b: Awaited<ReturnType<typeof rig>>, line: string): string[] => {
+    const p = spawnSync('bash', ['-c', 'eval "set -- $1" && printf "%s\\0" "$@"', 'parse', line], { encoding: 'utf8', env: b.env });
+    expect(p.status, 'the printed command parses as shell words: ' + p.stderr).toBe(0);
+    return p.stdout.split('\0').slice(0, -1);
+  };
+  // The one command a locked key hands off: ssh, safe flags only, each option once, the master's options exactly as
+  // ruled, and the destination exactly as given, once and last.
+  const masterCommand = (argv: string[], dest: string): void => {
+    expect(argv[0], 'it runs ssh').toBe('ssh');
+    expect(argv[argv.length - 1], 'the destination is the one given, as given').toBe(dest);
+    expect(argv.filter((a) => a === dest).length, 'named once').toBe(1);
+    const options = new Map<string, string>();
+    const flags: string[] = [];
+    for (let i = 1; i < argv.length - 1; i++) {
+      if (argv[i] === '-o') {
+        const kv = argv[++i] ?? '';
+        const k = kv.slice(0, kv.indexOf('=')).toLowerCase();
+        expect(options.has(k), 'option ' + k + ' given once').toBe(false);
+        options.set(k, kv.slice(kv.indexOf('=') + 1));
+      } else flags.push(argv[i]);
+    }
+    expect(flags.filter((f) => !['-N', '-f', '-T', '-q'].includes(f)), 'no other flag: no forwarding, identity, user, port, jump or config').toEqual([]);
+    expect(flags, 'no remote command, in the background').toEqual(expect.arrayContaining(['-N', '-f']));
+    expect(Object.fromEntries([...options].filter(([k]) => !['clearallforwardings', 'permitlocalcommand', 'forwardx11trusted', 'updatehostkeys'].includes(k))), 'the master options exactly').toEqual({
+      controlmaster: 'yes', controlpath: expect.stringMatching(/^~\/\.ssh\/ccrc-pair-[^/]*%C[^/]*$/), controlpersist: '5m',
+      identityagent: 'none', stricthostkeychecking: 'yes', forwardagent: 'no', forwardx11: 'no',
+    });
+    for (const [k, v] of [['clearallforwardings', 'yes'], ['permitlocalcommand', 'no'], ['forwardx11trusted', 'no'], ['updatehostkeys', 'no']])
+      if (options.has(k)) expect(options.get(k), k).toBe(v);
   };
   try {
     // A fleet box whose host key this box does not know.
@@ -5127,14 +5246,117 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     writeFileSync(knownHosts, 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
     const r1 = run(u, ['connect', 'fleet-a', '--agent-url', u.url]);
     expect(r1.code, 'the re-run once the key is known: ' + r1.stderr).toBe(0);
-    // This box's SSH key locked behind a passphrase, with a desktop agent offered in the environment.
+
+    // This box's SSH key locked behind a passphrase, a desktop agent offered in the environment, and a destination whose
+    // user begins with # and holds a * (a user name ssh accepts), so only a safely quoted command names it: unquoted, the
+    // shell reads the word as a comment.
     const l = await rig();
+    const m = masterOf(l);
+    const user = '#o*k';
+    const dest = user + '@fleet-a';
     const key = join(l.serverHome, '.ssh', 'id_ed25519');
     expect(spawnSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'pass-a', '-f', key]).status, 'the key was locked').toBe(0);
-    handedOff(l, 'a locked key');
-    expect(spawnSync('ssh-keygen', ['-q', '-p', '-P', 'pass-a', '-N', '', '-f', key]).status, 'the key was unlocked').toBe(0);
-    const r2 = run(l, ['connect', 'fleet-a', '--agent-url', l.url]);
-    expect(r2.code, 'the re-run once the key is unlocked: ' + r2.stderr).toBe(0);
+    const keyBytes = readFileSync(key);
+    // A master another tool left for another destination, and an unrelated socket: neither is the pairing's to touch.
+    const otherMaster = join(l.serverHome, '.ssh', 'ccrc-pair-' + 'f'.repeat(40));
+    const unrelated = join(l.serverHome, '.ssh', 'cm-other');
+    for (const s of [otherMaster, unrelated])
+      expect(spawnSync(nodeBin, ['-e', 'require("net").createServer().listen(process.argv[1], () => process.exit(0))', s]).status, 'socket ' + s).toBe(0);
+    const told = handedOff(l, 'a locked key', dest);
+    expect(m.log().filter((x) => x.startsWith('open ') || x.startsWith('O-')), 'the step opened and closed no master itself').toEqual([]);
+    expect(told, 'it warns that other processes running as this user can use the connection').toMatch(/other processes running as (this|the same) user can use/i);
+    expect(told, 'it says the connection closes after 5 minutes idle').toMatch(/5 minutes idle|idle for 5 minutes/i);
+    expect(told, 'and claims no hard limit on how long it lives').not.toMatch(/\b(at most|up to|no longer than|lifetime|hard limit|expires)\b/i);
+    const lines = told.split('\n').filter((x) => /^\s*ssh\s/.test(x));
+    expect(lines.length, 'exactly one command is printed').toBe(1);
+    const argv = argvOf(l, lines[0].trim());
+    masterCommand(argv, dest);
+    // The real ssh reads that line as meant: -G resolves the options and prints them, connecting nowhere and reading no
+    // configuration file (-F none).
+    expect(realSsh, 'a real ssh client').toMatch(/\/ssh$/);
+    const g = spawnSync(realSsh, ['-G', '-F', 'none', ...argv.slice(1)], { encoding: 'utf8', env: l.env });
+    expect(g.status, 'ssh -G: ' + g.stderr).toBe(0);
+    const eff = new Map<string, string[]>();
+    for (const x of g.stdout.split('\n').filter((y) => y !== '')) {
+      const k = x.slice(0, x.indexOf(' '));
+      eff.set(k, [...eff.get(k) ?? [], x.slice(x.indexOf(' ') + 1)]);
+    }
+    expect(Object.fromEntries(['hostname', 'user', 'port', 'identityagent', 'stricthostkeychecking', 'forwardagent', 'forwardx11', 'controlmaster', 'controlpersist']
+      .map((k) => [k, eff.get(k)])), 'the effective options').toEqual({
+      hostname: ['fleet-a'], user: [user], port: ['22'], identityagent: ['none'], stricthostkeychecking: ['true'], forwardagent: ['no'],
+      forwardx11: ['no'], controlmaster: ['true'], controlpersist: ['300'],
+    });
+    expect(eff.get('controlpath'), 'the control path: ~/.ssh, named for this host, destination, port and user').toEqual(
+      [expect.stringMatching(new RegExp('/\\.ssh/ccrc-pair-' + createHash('sha1').update(hostName + 'fleet-a' + '22' + user).digest('hex') + '$'))]);
+    expect((eff.get('identityfile') ?? []).every((f) => /^~\/\.ssh\/id_[a-z0-9_]+$/.test(f)), 'only the default key files').toBe(true);
+    expect((eff.get('userknownhostsfile') ?? []).every((f) => /\/\.ssh\/known_hosts2?$/.test(f)), 'the box\'s own known hosts').toBe(true);
+    // The person runs that very command on their terminal and types the passphrase once.
+    const opened = spawnSync(join(m.bin, 'ssh'), argv.slice(1), { encoding: 'utf8', env: l.env, input: 'pass-a\n' });
+    expect(opened.status, 'the printed command opens the master: ' + opened.stderr).toBe(0);
+    expect(m.log().filter((x) => x.startsWith('open ')), 'one master, at the pairing socket, asking no agent, checking the host key, forwarding nothing')
+      .toEqual(['open ' + m.socket(user)]);
+    expect(lstatSync(m.socket(user)).isSocket(), 'its socket stands').toBe(true);
+    // The re-run rides it, pairs, and closes that master alone.
+    const ran = calls(l).length;
+    const r2 = run(l, ['connect', dest, '--agent-url', l.url]);
+    expect(r2.code, 'the re-run pairs through the master: ' + r2.stderr).toBe(0);
+    expect([/^CCRC_AGENT_TOKEN=/m.test(peek(join(l.serverHome, '.ccrc', 'ccrc.env'))), existsSync(join(l.fleetHome, '.ccrc', 'agent.env'))],
+      'both sides written').toEqual([true, true]);
+    expect(l.seen(), 'the agent accepted the token').toContain('right');
+    const after = calls(l).slice(ran);
+    expect(after.length, 'the re-run reached the fleet box').toBeGreaterThan(0);
+    expect(m.log().filter((x) => x.startsWith('mux ')).length, 'every call of the re-run rode the master').toBe(after.length);
+    expect(after.flatMap((c) => c.marks), 'with nothing relaxed, forwarded or borrowed').toEqual([]);
+    expect(m.log().filter((x) => x.startsWith('O-')), 'it closed that master, and only that one').toEqual(['O-exit ' + m.socket(user)]);
+    expect(existsSync(m.socket(user)), 'the master is gone').toBe(false);
+    expect([lstatSync(otherMaster).isSocket(), lstatSync(unrelated).isSocket()], 'the other sockets stand').toEqual([true, true]);
+    expect(readFileSync(key).equals(keyBytes), 'the key file is byte-identical').toBe(true);
+    // Any other outcome closes it too: a master opened again, then a fleet side the step cannot account for (11).
+    expect(spawnSync(join(m.bin, 'ssh'), argv.slice(1), { encoding: 'utf8', env: l.env, input: 'pass-a\n' }).status, 'the master again').toBe(0);
+    writeFileSync(join(l.fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + randomBytes(32).toString('hex') + '\n', { mode: 0o600 });
+    const kept = snapshot(l.fleetHome);
+    const r3 = run(l, ['connect', dest, '--agent-url', l.url]);
+    expect(r3.code, 'a mismatch through the master: ' + r3.stderr).toBe(11);
+    expect(snapshot(l.fleetHome), 'nothing written').toBe(kept);
+    expect(m.log().filter((x) => x.startsWith('O-')), 'closed again, that master alone').toEqual(['O-exit ' + m.socket(user), 'O-exit ' + m.socket(user)]);
+    expect(existsSync(m.socket(user)), 'the master is gone again').toBe(false);
+
+    // A master the step cannot trust is never used or closed: 13, nothing written. ~/.ssh open to others, ~/.ssh behind a
+    // link, and something that is not a socket at the control path; and a locked key with ~/.ssh open to others is no
+    // hand-off either (its command would put the socket there).
+    const t = await rig();
+    const tm = masterOf(t);
+    const tkey = join(t.serverHome, '.ssh', 'id_ed25519');
+    expect(spawnSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'pass-a', '-f', tkey]).status, 'the key was locked').toBe(0);
+    const told2 = run(t, ['connect', dest, '--agent-url', t.url]);
+    expect(told2.code, 'the hand-off: ' + told2.stderr).toBe(14);
+    const argv2 = argvOf(t, told2.stderr.split('\n').filter((x) => /^\s*ssh\s/.test(x))[0].trim());
+    const sshDir = join(t.serverHome, '.ssh');
+    const refused = (why: string): void => {
+      const before = snapshot(t.serverHome) + snapshot(t.fleetHome);
+      const closes = tm.log().filter((x) => x.startsWith('O-')).length;
+      const r = run(t, ['connect', dest, '--agent-url', t.url]);
+      expect(r.code, why + ': ' + r.stderr).toBe(13);
+      expect(snapshot(t.serverHome) + snapshot(t.fleetHome), why + ': nothing written').toBe(before);
+      expect(tm.log().filter((x) => x.startsWith('O-')).length, why + ': nothing closed').toBe(closes);
+      expect(t.seen(), why + ': no agent reached').toEqual([]);
+    };
+    expect(spawnSync(join(tm.bin, 'ssh'), argv2.slice(1), { encoding: 'utf8', env: t.env, input: 'pass-a\n' }).status, 'a master').toBe(0);
+    chmodSync(sshDir, 0o755);
+    refused('~/.ssh open to others');
+    chmodSync(sshDir, 0o700);
+    expect(spawnSync('mv', [sshDir, sshDir + '-real']).status).toBe(0);
+    symlinkSync(sshDir + '-real', sshDir);
+    refused('~/.ssh behind a link');
+    rmSync(sshDir);
+    expect(spawnSync('mv', [sshDir + '-real', sshDir]).status).toBe(0);
+    rmSync(tm.socket(user));
+    writeFileSync(tm.socket(user), '');
+    refused('a regular file at the control path');
+    rmSync(tm.socket(user));
+    chmodSync(sshDir, 0o750);
+    refused('a locked key, and ~/.ssh open to its group');
+    chmodSync(sshDir, 0o700);
     // A changed host key is no hand-off: the route fails, 12, and nothing is written.
     const c = await rig();
     writeFileSync(join(c.rec, 'presents'), 'other');
