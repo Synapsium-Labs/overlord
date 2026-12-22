@@ -1266,7 +1266,7 @@ describe.skipIf(!LINUX)('Linux: the clean stays on its filesystem', () => {
 // The pair-step slice of the host-pairing spec (2026-12-21, section 2.1): a fleet box installed before its pairing runs
 // its agent with no token. The agent stays up and answers no fleet frame to any hello until a pairing is committed; started
 // with the committed token, it answers the right one. The agent runs in a fixture home, with stand-ins for tmux and ccd.
-// @promise OVD-S139
+// @promise OVD-S142
 it.fails('pair-step: an agent started with no token stays up and answers no fleet frame to a hello with no token, a wrong one or an empty one; started with the committed pairing behind a TLS terminator, a verified wss upgrade and a hello with that token are answered ready', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const home = mkTmp('pair-step-agent-home-');
