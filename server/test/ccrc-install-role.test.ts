@@ -6,6 +6,7 @@ import * as pty from 'node-pty';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, readdirSync, symlinkSync, lstatSync, readlinkSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { scaled, platformDeadline } from './timeScale.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
@@ -538,7 +539,8 @@ describe('install.sh: the bootstrap that hands off to ccrc install', () => {
     // cheap and this is still a runner that spawns install.sh with a planted spine.
     assertSpineFrontContained(env, home);
     assertNoRealTool(env, home);
-    const r = spawnSync(BASH, [join(root, 'install.sh')], { env, encoding: 'utf8' });
+    // Bounded inside the case's own budget, in a process group of its own, so a hang ends install.sh's whole tree.
+    const r = spawnSyncGroup(BASH, [join(root, 'install.sh')], { env, encoding: 'utf8', timeout: platformDeadline(15_000) });
     expect(r.status ?? -1, r.stderr ?? '').toBe(0);
 
     // The build order install.sh's pinned code spells: ci in server, then ci

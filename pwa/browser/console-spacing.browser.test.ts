@@ -1633,3 +1633,46 @@ it('compact sidebar preserves phone width and aligned controls while freeing des
     } finally { await ctx.close(); }
   }
 });
+
+// @promise OVD-S128, OVD-S129, OVD-S130
+it.fails('sidebar legibility gives long names room beside a thin native scrollbar', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390, touch: true }, slimTree);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const folder = page.locator('.shell-nav .pt-project-head').first();
+      await folder.waitFor({ timeout: 5000 });
+      expect(await folder.locator('.pt-project-name').evaluate(el => getComputedStyle(el).fontSize)).toBe('15px');
+      expect(await folder.locator('.pt-chevron').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const nav = page.locator('.shell-nav');
+      const label = nav.locator('.pt-programme[data-programme="prog-b"] .pt-coordinator .truncate').first();
+      await label.waitFor({ timeout: 5000 });
+      await nav.locator('.pt-tree').evaluate(el => { el.style.minHeight = '1800px'; });
+      const pane = await nav.evaluate(el => ({
+        left: el.getBoundingClientRect().left, overflow: el.scrollHeight > el.clientHeight,
+        width: getComputedStyle(el).scrollbarWidth, gutter: getComputedStyle(el).scrollbarGutter,
+      }));
+      expect(pane).toMatchObject({ overflow: true, width: 'thin', gutter: 'auto' });
+      expect(await label.evaluate(el => el.getBoundingClientRect().left) - pane.left).toBeLessThanOrEqual(44);
+      expect(await label.evaluate(el => getComputedStyle(el).fontSize)).toBe('14px');
+    } finally { await ctx.close(); }
+  }
+});
