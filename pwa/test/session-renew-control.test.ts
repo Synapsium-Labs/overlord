@@ -335,13 +335,15 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
         .toMatchObject({ kind: 'live', n: 6, phase: 'degraded', stoppedAt: 'checks-failed' });
       const two = render(page(row(d, 'coordinator', { n: 5 })));
       await press();
-      // A server that named no step reads that the step is not recorded, never the phase word alone.
-      two.rerender(page(row(d, 'coordinator', { n: 5, phase: 'degraded' })));
+      // A server that named no step reads that the step is not recorded, never the phase word alone. A failure on the pressed
+      // number still carries the standing operator due, as the server sends it: the phase decides, and the request has ended.
+      two.rerender(page(row(d, 'coordinator', { n: 5, phase: 'degraded', due: standing })));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).toMatch(/step not recorded/i);
       expect(rowWords()).not.toMatch(/Renewed/);
+      expect(renewRow()).not.toBeDisabled();
       for (const [stoppedAt, n, words] of steps) {
-        two.rerender(page(row(d, 'coordinator', { n, phase: 'degraded', stoppedAt })));
+        two.rerender(page(row(d, 'coordinator', { n, phase: 'degraded', stoppedAt, ...(n === 5 ? { due: standing } : {}) })));
         expect(rowWords(), stoppedAt).toMatch(/Not restored/);
         expect(rowWords(), stoppedAt).toMatch(new RegExp(words, 'i'));
         expect(rowWords(), stoppedAt).not.toMatch(/step not recorded/i);
@@ -467,6 +469,15 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(renewRow()).not.toBeDisabled();
       await pressAgain();
       three.unmount();
+      // After the Overlord is left held below its chosen rung, a press is sent again, and that request waits too.
+      const o5 = 'overlord-f1e2d3c4';
+      const seven = render(page(row(o5, 'overlord', { n: 5 })));
+      await press();
+      seven.rerender(page(row(o5, 'overlord', { n: 6 })));
+      await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
+      expect(rowWords()).toMatch(/Not restored/);
+      await pressAgain();
+      seven.unmount();
 
       // A ladder answered before the generation was seen advanced does not count, whether before the press or after it, and
       // whether it shows the rung restored or held, nor does the value a failed read keeps after the advance: only an answer to
