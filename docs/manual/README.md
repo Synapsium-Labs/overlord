@@ -931,13 +931,19 @@ answers.
   an address that differs from `--agent-url` or the server's origin, or a token the agent refuses), `unreachable` (12:
   the SSH route, or an agent that does not answer) or `unmeasured` (13: something it could not read or prove). A bad
   form is exit 2 and repeats no value. `--agent-url` is the agent's `wss://` address; `--server-url` is needed only when
-  the box configures no `CCRC_ORIGIN`, and must equal it when it does.
+  the box configures no `CCRC_ORIGIN`, and must equal it when it does. A host in either is written as a DNS name whose
+  last label is not a number, a dotted IPv4 address with no leading zero, or a bracketed IPv6 address with no zone, such
+  as `wss://[2001:db8::1]:8443/agent`; a short, hex or integer IPv4 form such as `127.1` is refused, since a URL parser
+  reads it as another address.
 - With `--json` the answer is exactly one object: `{"preflight":"reachable"}`, `{"status":"paired"}`,
   `{"status":"mismatch","keys":["CCRC_AGENT_TOKEN"]}` (or `CCRC_AGENT_URL` and `CCRC_SERVER_URL`),
   `{"status":"mismatch","by":"agent"}`, `{"status":"unreachable","route":"ssh"}` (or `"agent"`) and
   `{"status":"unmeasured"}`. Without it, the word and a newline. Standard error stays empty.
 - The token is shown to the agent only over a `wss` connection whose own TLS handshake verified the certificate and its
-  name, connecting directly: no proxy setting is read and no redirect followed. **`unmeasured` for a `ws://` address,
+  name, connecting directly: no proxy setting is read and no redirect followed. It goes in the first frame after one exact
+  WebSocket upgrade (one `Upgrade: websocket`, a `Connection` naming `upgrade`, one right accept key), and an agent that
+  answered anything else, or sent a frame before it could have read that one, is `unmeasured` with nothing sent.
+  **`unmeasured` for a `ws://` address,
   loopback included, or for a `wss` one whose certificate does not verify**, means the token was not sent. The remedy is
   to move the agent link to `wss` behind TLS, as above, and point `CCRC_AGENT_URL` at that address.
 - `overlord pair connect`, the pairing step, is not finished in this build: it checks as the status check does, writes

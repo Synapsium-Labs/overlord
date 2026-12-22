@@ -6504,13 +6504,17 @@ PSS_STATE=""; PSS_TOKEN=""; PSS_URL=""                                    # _pai
 PFS_STATE=""; PFS_TOKEN=""; PFS_URL=""                                    # _pair_fleet_side
 
 cmd_pair() {
-  local sub="${1:-}"
-  [ $# -eq 0 ] || shift
-  case "$sub" in
-    preflight|status|connect) ;;
-    *) _pair_usage ;;
-  esac
+  local sub="${1:-}"; [ $# -eq 0 ] || shift
+  case "$sub" in preflight|status|connect) ;; *) _pair_usage ;; esac
   ( _ccrc_session_refuse "pair $sub" ) || exit 2
+  # No token reaches a child's environment or a trace (fix round 1, F1). A name that arrived exported keeps that attribute
+  # through an assignment, and a later `local` of the name inherits it; allexport exports every assignment, and xtrace
+  # prints it. So, before the first read of either env file (the argument check's origin read already passes the token
+  # line, since the reader checks the whole file): the attribute comes off every name that holds a token here or in the
+  # readers (`BUE_VAL` and its buffer `v`, and `out`, `rest` and `line` for the fleet side's answer), and allexport and
+  # xtrace are off until this function returns (`local -`).
+  local -; set +x +a
+  export -n PSS_TOKEN PFS_TOKEN BUE_VAL v out rest line
   _pair_args "$sub" "$@"
   if [ "$sub" = preflight ]; then _pair_preflight; fi
   _pair_status
@@ -6536,26 +6540,19 @@ _pair_say() {
 
 _pair_args() {   # <preflight|status|connect> [args...] -> PAIR_* ; exit 2 on any bad form (section 3.3)
   local a dests=0 agents=0 servers=0 LC_ALL=C
-  PAIR_VERB="$1"; shift
-  PAIR_DEST=""; PAIR_JSON=0; PAIR_AGENT=""; PAIR_SERVER=""
+  PAIR_VERB="$1"; shift; PAIR_DEST=""; PAIR_JSON=0; PAIR_AGENT=""; PAIR_SERVER=""
   while [ $# -gt 0 ]; do
     a="$1"; shift
     case "$a" in
-      --json)
-        { [ "$PAIR_VERB" != connect ] && [ "$PAIR_JSON" -eq 0 ]; } || _pair_usage
-        PAIR_JSON=1 ;;
+      --json) { [ "$PAIR_VERB" != connect ] && [ "$PAIR_JSON" -eq 0 ]; } || _pair_usage; PAIR_JSON=1 ;;
       --agent-url)
         { [ "$PAIR_VERB" != preflight ] && [ $# -gt 0 ] && [ "$agents" -eq 0 ]; } || _pair_usage
-        _pair_url agent "$1" || _pair_usage
-        PAIR_AGENT="$PURL"; agents=1; shift ;;
+        _pair_url agent "$1" || _pair_usage; PAIR_AGENT="$PURL"; agents=1; shift ;;
       --server-url)
         { [ "$PAIR_VERB" != preflight ] && [ $# -gt 0 ] && [ "$servers" -eq 0 ]; } || _pair_usage
-        _pair_url server "$1" || _pair_usage
-        PAIR_SERVER="$PURL"; servers=1; shift ;;
+        _pair_url server "$1" || _pair_usage; PAIR_SERVER="$PURL"; servers=1; shift ;;
       -*) _pair_usage ;;
-      *)
-        [ "$dests" -eq 0 ] || _pair_usage
-        PAIR_DEST="$a"; dests=1 ;;
+      *) [ "$dests" -eq 0 ] || _pair_usage; PAIR_DEST="$a"; dests=1 ;;
     esac
   done
   { [ "$dests" -eq 1 ] && [ -n "$PAIR_DEST" ] && [ "${#PAIR_DEST}" -le 255 ]; } || _pair_usage
@@ -6565,7 +6562,6 @@ _pair_args() {   # <preflight|status|connect> [args...] -> PAIR_* ; exit 2 on an
   # `--server-url` must equal an origin the box configures, or the run stops here, before anything is read (section 3.2).
   _pair_origin
   if [ -n "$PAIR_SERVER" ] && [ "$PAIR_ORIGIN_STATE" = configured ] && [ "$PAIR_ORIGIN" != "$PAIR_SERVER" ]; then _pair_usage; fi
-  return 0
 }
 
 # _pair_url <agent|server|origin> <url> — rc 0 and PURL normalised, or rc 1 when <url> is not that form (section 3.3).
@@ -6574,35 +6570,56 @@ _pair_args() {   # <preflight|status|connect> [args...] -> PAIR_* ; exit 2 on an
 # PURL the origin alone. No user information, query or fragment; at most 255 bytes; the host a DNS name, an IPv4 address
 # or a bracketed IPv6 address.
 _pair_url() {
-  local kind="$1" u="$2" scheme auth path host port="" octet LC_ALL=C
+  local kind="$1" u="$2" scheme auth path host port="" LC_ALL=C
   PURL=""
   [ "${#u}" -le 255 ] || return 1
   case "$u" in *[[:space:][:cntrl:]]*|*[?#]*) return 1 ;; esac   # user information fails every host form below
   [[ "$u" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(/.*)?$ ]] || return 1
   scheme="${BASH_REMATCH[1],,}"; auth="${BASH_REMATCH[2]}"; path="${BASH_REMATCH[3]}"
   case "$kind:$scheme" in agent:ws|agent:wss|server:http|server:https|origin:http|origin:https) ;; *) return 1 ;; esac
-  if [[ "$auth" =~ ^(\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\])(:([0-9]{1,5}))?$ ]]; then
-    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[3]}"
+  # Each host form exactly as written (fix round 1, F2): a URL parser reads a name that ends in a number, and an IPv4
+  # octet with a leading zero, as another address (`127.1`, `2130706433`, `0x7f.1`, `10.0.0.010`), so those are refused.
+  if [[ "$auth" =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]{1,5}))?$ ]]; then
+    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[3]}"   # taken before the check, whose own matches reset these
+    _pair_ipv6 "$host" || return 1; host="[$host]"
   elif [[ "$auth" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3})(:([0-9]{1,5}))?$ ]]; then
-    host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[4]}"
-    for octet in ${host//./ }; do [ $((10#$octet)) -le 255 ] || return 1; done
+    host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[4]}"; _pair_ipv4 "$host" || return 1
   elif [[ "$auth" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)(:([0-9]{1,5}))?$ ]]; then
-    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[6]}"
+    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[6]}"; [[ ! "${host##*.}" =~ ^([0-9]+|0x[0-9a-f]*)$ ]] || return 1
   else
     return 1
   fi
-  if [ -z "$port" ]; then
-    case "$scheme" in ws|http) port=80 ;; *) port=443 ;; esac
-  else
-    port=$((10#$port))
-    { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || return 1
-  fi
-  case "$kind" in
+  case "$port:$scheme" in
+    :ws|:http) port=80 ;;
+    :*) port=443 ;;
+    *) port=$((10#$port)); { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || return 1 ;;
+  esac
+  case "$kind" in   # its status is the answer: 0, or 1 for a server URL with a path
     agent) PURL="$scheme://$host:$port${path:-/}" ;;
     server) case "$path" in ''|/) PURL="$scheme://$host:$port" ;; *) return 1 ;; esac ;;
     *) PURL="$scheme://$host:$port" ;;
   esac
-  return 0
+}
+
+# _pair_ipv4 <a.b.c.d> — rc 0 when every octet is 0 to 255 with no leading zero.
+_pair_ipv4() {
+  local o
+  for o in ${1//./ }; do [[ "$o" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$o" -le 255 ] || return 1; done
+}
+
+# _pair_ipv6 <text inside the brackets> — rc 0 for an address as RFC 4291 writes one: eight groups of one to four hex
+# digits, or fewer around one `::`, the last two of them optionally a dotted IPv4 address. No zone.
+_pair_ipv6() {
+  local a="$1" v4 h t c n=0 re='^([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?$'
+  if [[ "$a" == *.* ]]; then   # a trailing dotted IPv4 address stands for the last two groups
+    v4="${a##*:}"
+    [[ "$v4" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && _pair_ipv4 "$v4" || return 1
+    a="${a%:*}:0:0"
+  fi
+  h="${a%%::*}"; t=""; [[ "$a" != *::* ]] || t="${a#*::}"   # the groups before and after one `::`
+  [[ "$t" != *::* ]] && [[ "$h" =~ $re ]] && [[ "$t" =~ $re ]] || return 1   # so a third colon, or a group of five digits, fails here
+  for c in "$h" "$t"; do [ -z "$c" ] || { c="${c//[^:]/}"; n=$((n + ${#c} + 1)); }; done
+  if [[ "$a" == *::* ]]; then [ "$n" -le 7 ]; else [ "$n" -eq 8 ]; fi
 }
 
 # _pair_origin — the expected server origin (section 3.2, D11): the effective CCRC_ORIGIN as ccrc.service receives it,
@@ -6651,7 +6668,10 @@ _pair_server_side() {
 # functions its `unit` mode calls (declare -f), then this script, as standard input to `bash -s`. It prints a header, the
 # side's state, and each key's reader answer (rc 0 named, 1 not named, 2 not decided) with its value.
 _pair_fleet_script() {
+  # The fleet side's own guard (fix round 1, F1): xtrace and allexport off before the read, so the value reaches no trace
+  # on that box. Its reads are bash alone and it starts no program after them, so no child is there to inherit a name.
   cat <<'EOF'
+set +x +a
 LC_ALL=C
 f="$HOME/.ccrc/agent.env"
 printf 'ccrc-pair-read 1\n'
@@ -6673,10 +6693,7 @@ _pair_fleet_side() {
   PFS_STATE=unreadable; PFS_TOKEN=""; PFS_URL=""
   out="$( { declare -f _box_env_value _box_env_unit_whole _box_env_qopen _box_env_has_nul; _pair_fleet_script; } \
     | _pair_ssh "$PAIR_DEST" bash -s 2>/dev/null)"; rc=$?
-  case "$out" in
-    'ccrc-pair-read 1'$'\n'*) ;;
-    *) [ "$rc" -eq 255 ] && PFS_STATE=unreached; return 0 ;;
-  esac
+  case "$out" in 'ccrc-pair-read 1'$'\n'*) ;; *) [ "$rc" -eq 255 ] && PFS_STATE=unreached; return 0 ;; esac
   rest="${out#*$'\n'}"
   while [ -n "$rest" ]; do
     line="${rest%%$'\n'*}"
@@ -6718,21 +6735,18 @@ _pair_link() {
 }
 
 _pair_status() {
-  local keys="" word
+  local keys="" word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
   # 2 and 3: the SSH route, which is also the fleet side's read, then the server side and the pending record.
   # An unknown, a changed or a locked key is a failure of the SSH route, never a write point: 12 on all three sub-words
   # (call 7190), until the pairing step brings its terminal hand-off (exit 14, spec 3.3).
   _pair_fleet_side
   [ "$PFS_STATE" != unreached ] || _pair_say 12 unreachable '"route":"ssh"'
   _pair_server_side
-  if [ -e "$PAIR_PENDING_FILE" ] || [ -L "$PAIR_PENDING_FILE" ]; then
-    { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } || _pair_say 13 unmeasured
-  fi
+  { [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; } || { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } \
+    || _pair_say 13 unmeasured
   { [ "$PSS_STATE" != unreadable ] && [ "$PFS_STATE" != unreadable ]; } || _pair_say 13 unmeasured
   # A readable pending record is the pairing step's to prove, resume or remove (spec 2.2): the step stops at it.
-  if [ "$PAIR_VERB" = connect ] && [ -e "$PAIR_PENDING_FILE" ]; then
-    _pair_write_point "a pending record from an earlier pairing step stands"
-  fi
+  [ "$PAIR_VERB" != connect ] || [ ! -e "$PAIR_PENDING_FILE" ] || _pair_write_point "a pending record from an earlier pairing step stands"
   # 4: the files alone. A readable pending record proves nothing in this slice: the proof of an interrupted step is the
   # pairing step's (spec 2.2), so the committed sides decide, as for any unproven record.
   if [ -z "$PSS_TOKEN" ] && [ -z "$PFS_TOKEN" ]; then
@@ -6746,9 +6760,7 @@ _pair_status() {
       *) _pair_say 13 unmeasured ;;
     esac
   fi
-  if [ -z "$PSS_TOKEN" ] || [ -z "$PFS_TOKEN" ] || [ "$PSS_TOKEN" != "$PFS_TOKEN" ]; then
-    _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
-  fi
+  { [ -n "$PSS_TOKEN" ] && [ "$PSS_TOKEN" = "$PFS_TOKEN" ]; } || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
   # 5: the expected addresses, only now; missing or unreadable evidence answers before the token goes anywhere.
   { [ -n "$PAIR_AGENT" ] && { [ "$PAIR_ORIGIN_STATE" = configured ] || [ "$PAIR_ORIGIN_STATE" = given ]; }; } \
     || _pair_say 13 unmeasured

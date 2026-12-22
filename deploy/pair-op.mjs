@@ -16,7 +16,8 @@
 //    back to ws, which ccd/ccrc refuses before this file is started at all.
 //  - The upgrade request carries no token. The token rides the first frame after the upgrade, the `hello` frame
 //    `server/src/remote/client.ts#FleetClient` sends, and only once the handshake has verified.
-//  - It follows no redirect: any answer to the upgrade other than 101 with the right accept key is `unclassified`.
+//  - It follows no redirect: any answer to the upgrade other than one 101 with its Upgrade and Connection headers and one
+//    right accept key is `unclassified`, and so is a frame that came with the 101, before the hello was sent.
 //
 // Exit codes: 0 with the word on stdout, 2 a usage error. It writes no file.
 import { createHash, randomBytes } from 'node:crypto';
@@ -41,6 +42,12 @@ export function wssTarget(raw) {
   let u;
   try { u = new URL(raw); } catch { return null; }
   if (u.protocol !== 'wss:' || u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== '') return null;
+  // A host the parser rewrote (a short, hex or integer IPv4 form, which it reads as another address) is not the one
+  // written, so it is refused rather than reached (fix round 1, F2). A bracketed IPv6 address keeps its own check in
+  // ccd/ccrc; the parser only normalises its spelling.
+  const auth = /^wss:\/\/([^/?#]*)/i.exec(raw)?.[1] ?? '';
+  const written = auth.startsWith('[') ? auth.slice(0, auth.indexOf(']') + 1) : auth.replace(/:[0-9]*$/, '');
+  if (!written.startsWith('[') && written.toLowerCase() !== u.hostname) return null;
   const host = u.hostname.startsWith('[') ? u.hostname.slice(1, -1) : u.hostname;
   if (host === '') return null;
   return { host, port: u.port === '' ? 443 : Number(u.port), path: u.pathname === '' ? '/' : u.pathname, hostHeader: u.host };
@@ -102,6 +109,21 @@ export function classifyFrame(frame) {
   return msg !== null && typeof msg === 'object' && msg.t === 'ready' ? 'accepted' : 'unclassified';
 }
 
+/** Whether the answer's head, its lines without the blank one, is the upgrade RFC 6455 4.1 asks for: status 101, one
+ *  Upgrade header naming `websocket`, a Connection header listing `upgrade`, and exactly one Sec-WebSocket-Accept header
+ *  carrying the digest of `key`. Anything else is not a WebSocket this check can send a token over. */
+export function upgradeHeadOk(head, key) {
+  if (!/^HTTP\/1\.1 101( |$)/.test(head[0] ?? '')) return false;
+  const named = (name) => head.slice(1).map((l) => /^([^:]+):[ \t]*(.*?)[ \t]*$/.exec(l))
+    .filter((m) => m !== null && m[1].toLowerCase() === name).map((m) => m[2]);
+  const upgrade = named('upgrade');
+  const connection = named('connection').flatMap((v) => v.split(',').map((t) => t.trim().toLowerCase()));
+  const accept = named('sec-websocket-accept');
+  return upgrade.length === 1 && upgrade[0].toLowerCase() === 'websocket'
+    && connection.includes('upgrade')
+    && accept.length === 1 && accept[0] === createHash('sha1').update(key + WS_GUID).digest('base64');
+}
+
 /** Runs one probe and resolves to its word. `token` is null for `handshake`. */
 export function probe(target, token, deadlineMs = DEADLINE_MS) {
   return new Promise((resolve) => {
@@ -146,11 +168,10 @@ export function probe(target, token, deadlineMs = DEADLINE_MS) {
         if (end < 0) { if (buf.length > MAX_HEAD) finish('unclassified'); return; }
         const head = buf.subarray(0, end).toString('latin1').split('\r\n');
         buf = buf.subarray(end + 4);
-        const accept = createHash('sha1').update(key + WS_GUID).digest('base64');
-        const named = (name) => head.slice(1).map((l) => /^([^:]+):\s*(.*)$/.exec(l)).filter((m) => m !== null && m[1].toLowerCase() === name).map((m) => m[2].trim());
         // A redirect, an error page or any other status is an answer this check cannot classify (spec 3.5): no second
-        // request is made, so the place a redirect names sees nothing.
-        if (!/^HTTP\/1\.1 101 /.test(head[0] ?? '') || !named('sec-websocket-accept').includes(accept)) { finish('unclassified'); return; }
+        // request is made, so the place a redirect names sees nothing. So is an upgrade that is not exactly one
+        // (fix round 1, F3), or one with bytes behind it, which the agent sent before it could have read a hello.
+        if (!upgradeHeadOk(head, key) || buf.length > 0) { finish('unclassified'); return; }
         upgraded = true;
         sock.write(clientFrame(0x1, Buffer.from(JSON.stringify({ t: 'hello', token }), 'utf8')));
       }
