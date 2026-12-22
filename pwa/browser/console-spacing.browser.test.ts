@@ -1635,7 +1635,7 @@ it('compact sidebar preserves phone width and aligned controls while freeing des
 });
 
 // @promise OVD-S128, OVD-S129, OVD-S130
-it.fails('sidebar legibility gives long names room beside a thin native scrollbar', async () => {
+it('sidebar legibility gives long names room beside a thin native scrollbar', async () => {
   const slimTree: AppFixture = { ...BUSY, api: {
       ...BUSY.api,
       '/api/products': { ok: true, unassigned: [], products: [{
