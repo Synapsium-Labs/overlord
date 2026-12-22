@@ -1,7 +1,7 @@
 ```promise-delta
 item: none
 cause: delivery
-summary: Pair a server box and a fleet box in one installer step that writes each side once with no clobber, resumes an interrupted step only on proof, hands a new host key or a locked key to the operator's terminal, and lets a first fleet install run unpaired.
+summary: Pair two boxes in one installer step that writes each side once with no clobber, resumes only on proof and hands a new or locked key to the operator; a first fleet install runs unpaired.
 
 capability: host-pairing
 title: Pair a separate fleet box with its server box

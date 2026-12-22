@@ -1082,7 +1082,7 @@ describe('ccrc install: the harness contains the transient-unit launcher (Plan 2
 // writes none, and the pairing step on the server box pairs it afterwards. The server box is a fixture home whose recorded
 // SSH stand-ins run each remote command with the installed fleet home; its agent is a wss stand-in that accepts the token
 // the fleet home has committed.
-// scenario TBD-pair-fleet-install
+// @promise OVD-S138
 it.fails('pair-step: a first --role fleet install with no terminal asks for no token and writes none, and leaves no unit that needs one to start; the status check on the server box then reads not-paired until the pairing step writes the fleet side, and paired after', async () => {
   const fleetHome = freshBox('ccrc-install-role-pair-');
   const r = runInstall(fleetHome, ['install', '--role', 'fleet']);

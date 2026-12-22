@@ -2672,7 +2672,7 @@ it('pair-status: a pairing over wss with a certificate the trust store holds rea
 // once both sides stand; `drop` fails that first call after the record as a lost connection, and `plant` puts another
 // pairing at the fleet side right after the token's file is copied there. Nothing here knows the record's format, the
 // token file's place or the pairing id's spelling: each case reaches its state by running the step, and reads what it made.
-// scenario TBD-pair-first
+// @promise OVD-S128
 it.fails('pair-step: on two boxes neither has paired, the step checks the route and host key first, makes the token privately at 0600, writes the pending record by a rename before either commit, moves the token once by scp as a 0600 file, commits the fleet side and then the server side once each by a rename, checks the status again and removes the record; it answers 0, and 2 before SSH, 12 and 13 with nothing written and no token made', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -2967,7 +2967,7 @@ it.fails('pair-step: on two boxes neither has paired, the step checks the route 
   }
 }, 300_000);
 
-// scenario TBD-pair-keep
+// @promise OVD-S129
 it.fails('pair-step: a pairing that already stands, made by hand or by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -3246,7 +3246,7 @@ it.fails('pair-step: a pairing that already stands, made by hand or by the step,
   }
 }, 300_000);
 
-// scenario TBD-pair-secret
+// @promise OVD-S131
 it.fails('pair-step: under an inherited environment that exports the names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -3479,7 +3479,7 @@ it.fails('pair-step: under an inherited environment that exports the names the r
   }
 }, 300_000);
 
-// scenario TBD-pair-resume
+// @promise OVD-S132
 it.fails('pair-step: a step stopped right after the fleet side was committed reads {"status":"not-paired","interrupted":"one-side"}; the re-run commits only the server side, with the same token, rewrites nothing and moves no token again, and the status then reads paired; a retry stopped after its record and again after the fleet side ends the same way', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -3720,7 +3720,7 @@ it.fails('pair-step: a step stopped right after the fleet side was committed rea
   }
 }, 300_000);
 
-// scenario TBD-pair-resume-none
+// @promise OVD-S133
 it.fails('pair-step: a step stopped once its record stood, before either commit, reads {"status":"not-paired","interrupted":"record-only"}, and the re-run commits both sides with the recorded token, makes no other; a re-run whose connection drops answers 12 and writes nothing; a token file with no record is discarded and the re-run starts again with a new token', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -3972,7 +3972,7 @@ it.fails('pair-step: a step stopped once its record stood, before either commit,
   }
 }, 300_000);
 
-// scenario TBD-pair-resume-elsewhere
+// @promise OVD-S134
 it.fails('pair-step: a re-run of an interrupted step toward another agent endpoint or server origin than its record names answers 11 and writes nothing on either box, the status reading the committed sides alone; the re-run toward the recorded endpoints then completes', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -4208,7 +4208,7 @@ it.fails('pair-step: a re-run of an interrupted step toward another agent endpoi
   }
 }, 300_000);
 
-// scenario TBD-pair-cleanup
+// @promise OVD-S135
 it.fails('pair-step: a step stopped after both commits, before its record is removed, reads exactly {"status":"paired"}, and the re-run verifies both sides against the record and only removes it, rewriting neither side and moving no token', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -4426,7 +4426,7 @@ it.fails('pair-step: a step stopped after both commits, before its record is rem
   }
 }, 300_000);
 
-// scenario TBD-pair-unknown-side
+// @promise OVD-S136
 it.fails('pair-step: a readable side the step cannot account for, one with no pending record or one whose record names another pairing id, host key, destination or token digest, answers 11, writes nothing on either box and reaches no agent', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -4674,7 +4674,7 @@ it.fails('pair-step: a readable side the step cannot account for, one with no pe
   }
 }, 300_000);
 
-// scenario TBD-pair-unreadable-side
+// @promise OVD-S137
 it.fails('pair-step: with a side or the pending record that cannot be read, the fleet side or the server side at mode 000, the record at mode 000, torn or empty, the status check answers exactly unmeasured (13), the step exits 13, and neither writes anything', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
@@ -4909,7 +4909,7 @@ it.fails('pair-step: with a side or the pending record that cannot be read, the 
   }
 }, 300_000);
 
-// scenario TBD-pair-handoff
+// @promise OVD-S130
 it.fails('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written: it prints the command to run on the operator\'s own terminal, which never turns host key checking off, asks nothing itself and exits 14, and once that is done a re-run pairs; a changed host key is unreachable (12)', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
