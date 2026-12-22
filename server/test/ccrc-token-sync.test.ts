@@ -1505,7 +1505,7 @@ it.fails('pair-status: the preflight answers exactly reachable or unreachable ov
     return out.sort().join('\n');
   };
   const pair = (args: string[]): Run => {
-    const r = spawnSync('bash', [CCRC, 'pair', 'preflight', ...args], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', 'preflight', ...args], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
   const asked = (): string => read(join(rec, 'count')).trim();
@@ -1672,7 +1672,7 @@ it.fails('pair-status: the status check answers each of the five words with its 
     return { serverHome, fleetHome, rec, env };
   };
   const pair = (b: ReturnType<typeof box>, args: string[]): Run => {
-    const r = spawnSync('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: b.env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: b.env, input: '', timeout: 60_000 });
     return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };
   const recorded = (b: ReturnType<typeof box>): string =>
@@ -1822,7 +1822,7 @@ it.fails('pair-status: SSH works and both boxes agree, but the wss agent does no
       { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     const recorded = readdirSync(rec).filter((n) => /\.(argv|env|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
     expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
     expect(recorded + (r.stdout ?? '') + (r.stderr ?? '')).not.toContain(TOKEN);
@@ -1900,7 +1900,7 @@ it.fails('pair-status: one side committed with no proof of an interrupted transa
       const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' }, { managers: true, curl: 'poison' });
       assertNoRealTool(env, serverHome);
       const before = snapshot(serverHome) + snapshot(fleetHome);
-      const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+      const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
       expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
       expect((r.stdout ?? '') + (r.stderr ?? ''), 'never a value').not.toContain(TOKEN);
       expect([(r.stdout ?? '').split('\n').length, r.stderr], 'exit ' + String(r.status)).toEqual([2, '']);
@@ -1983,7 +1983,7 @@ it.fails('pair-status: a server side, a fleet side or a pending record that cann
       const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' }, { managers: true, curl: 'poison' });
       assertNoRealTool(env, serverHome);
       const before = snapshot(serverHome) + snapshot(fleetHome);
-      const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, ...(json ? ['--json'] : [])],
+      const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, ...(json ? ['--json'] : [])],
         { encoding: 'utf8', env, input: '', timeout: 60_000 });
       expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
       return [r.status, r.stdout, r.stderr];
@@ -2052,7 +2052,7 @@ it.fails('pair-status: a complete, agreeing pair with no --agent-url, with no co
       const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' }, { managers: true, curl: 'poison' });
       assertNoRealTool(env, serverHome);
       const before = snapshot(serverHome) + snapshot(fleetHome);
-      const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+      const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
       expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
       return [r.status, r.stdout, r.stderr];
     };
@@ -2147,7 +2147,7 @@ it.fails('pair-status: a committed address that differs from its expected value 
         { managers: true, curl: 'poison' });
       assertNoRealTool(env, serverHome);
       const before = snapshot(serverHome) + snapshot(fleetHome);
-      const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+      const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', ...args, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
       expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing written').toBe(before);
       expect((r.stdout ?? '') + (r.stderr ?? ''), 'never a value').not.toContain(TOKEN);
       expect([(r.stdout ?? '').split('\n').length, r.stderr], 'exit ' + String(r.status)).toEqual([2, '']);
@@ -2279,7 +2279,7 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const r = spawnSync('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
       { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect(snapshot(serverHome) + snapshot(fleetHome), verb + ': nothing written, no token file made').toBe(before);
     const recorded = readdirSync(rec).filter((n) => /\.(argv|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
@@ -2384,7 +2384,7 @@ it.fails('pair-status: an agent endpoint that answers the upgrade request with a
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect([r.status, r.stdout, r.stderr]).toEqual([13, '{"status":"unmeasured"}\n', '']);
     expect(first.seen(), 'the check reached the endpoint directly and got its redirect').toContain('upgrade');
     expect(target.seen(), 'the redirect was not followed').toBe('');
@@ -2486,7 +2486,7 @@ it.fails('pair-status: a wss agent whose certificate the trust store does not ho
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const r = spawnSync('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', verb, 'fleet-a', '--agent-url', url, ...(verb === 'status' ? ['--json'] : [])],
       { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect(snapshot(serverHome) + snapshot(fleetHome), verb + ': nothing written, no token made').toBe(before);
     return [r.status, r.stdout, r.stderr];
@@ -2557,9 +2557,9 @@ it.fails('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for a
     const env = ccrcContainedEnv(serverHome, { PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C' }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const plain = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const plain = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect([plain.status, plain.stdout, plain.stderr]).toEqual([13, 'unmeasured\n', '']);
-    const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect([r.status, r.stdout, r.stderr]).toEqual([13, '{"status":"unmeasured"}\n', '']);
     expect(read(seen), 'no connection, so no hello frame').toBe('');
     expect(snapshot(serverHome) + snapshot(fleetHome), 'both boxes\' files are byte-identical').toBe(before);
@@ -2648,9 +2648,9 @@ it.fails('pair-status: a pairing over wss with a certificate the trust store hol
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
     const before = snapshot(serverHome) + snapshot(fleetHome);
-    const plain = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const plain = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect([plain.status, plain.stdout, plain.stderr]).toEqual([0, 'paired\n', '']);
-    const r = spawnSync('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', 'status', 'fleet-a', '--agent-url', url, '--json'], { encoding: 'utf8', env, input: '', timeout: 60_000 });
     expect([r.status, r.stdout, r.stderr]).toEqual([0, '{"status":"paired"}\n', '']);
     expect(read(seen).split('\n').filter((l) => l === 'right').length, 'the agent was shown the pairing\'s token on each run').toBe(2);
     expect(snapshot(serverHome) + snapshot(fleetHome), 'both boxes\' files are byte-identical').toBe(before);
