@@ -9,7 +9,7 @@
 //
 // `check` reads the newest FRESH read (`FreshBoxSettings.latest()`), never the five-minute file and never a round trip of its own:
 // Apply runs it inside its re-plan, under the coordination serialiser, and no box round trip runs inside a hold (plan section 3;
-// settings S6, D-9993).
+// settings-3b, D-9993).
 // `write` runs outside the hold, so it takes its round trips freely: `set`, then `show` again for the answer.
 import { AUTO_WORD, type ResolvedChange } from '../../../shared/settingsDoc.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';

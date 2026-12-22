@@ -1723,7 +1723,7 @@ describe('8. the closed scope census', () => {
   it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with two optional fields', () => {
     expect([FLEET_PROTO, FLEET_PROTO_MIN]).toEqual([1, 1]);
     const proto = read('shared/agent-protocol.ts');
-    // the request ops are a small closed set: twenty-seven (the twenty-seventh, `SettingsWriteReq`, is the settings S6 op, declared in `shared/settings-write.ts` and only named in the union, so no scan below meets its word; the twenty-sixth, `TestboxKitOpReq`, is Kit wave 25's package fetch and check, D-9975:
+    // the request ops are a small closed set: twenty-seven (the twenty-seventh, `SettingsWriteReq`, is the settings-3b op, declared in `shared/settings-write.ts` and only named in the union, so no scan below meets its word; the twenty-sixth, `TestboxKitOpReq`, is Kit wave 25's package fetch and check, D-9975:
     // its `op` is `typeof TESTBOX_KIT_OP`, not a quoted word, so the op scan below does not meet it and only the union does; the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,
     // its Task 6; the twenty-fourth, `testbox-capture`, is the build capture
     // runner's op, spec 2026-11-22 §2.5; the twenty-third, `models`, is model classes R3's W4a op, D-8687,
@@ -1739,7 +1739,7 @@ describe('8. the closed scope census', () => {
     expect(/export type AgentReq = ([^;]+);/.exec(proto)![1]!.split('|').map((m) => m.trim()), 'the union of requests').toEqual(['ExecReq', 'ReadReq', 'ReadFromReq',
       'ReadB64Req', 'ReaddirReq', 'StatReq', 'LstatReq', 'WriteB64Req', 'TailOpenReq', 'TailCloseReq', 'PtyOpenReq', 'CapsReq', 'UpdateReq', 'TokenSyncReq', 'AccountOpReq', 'DiskReq', 'PressureReq',
       'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq',
-      'TestboxKitOpReq', 'SettingsWriteReq']);   // D-9975: Kit wave 25's fetch and check, no delegation word; settings S6's op, the same
+      'TestboxKitOpReq', 'SettingsWriteReq']);   // D-9975: Kit wave 25's fetch and check, no delegation word; settings-3b's op, the same
     expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number; bytesOnly\?: true \}/);
     expect(proto.match(/\bmaxBytes\b/g)!.length).toBeGreaterThan(0);
     // the ready frame, the advertised words and the agent's op switch carry nothing of the broker's

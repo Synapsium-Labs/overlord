@@ -508,7 +508,7 @@ export function createIo(client: FleetClient): FleetIO {
       }
     },
 
-    /** The agent's `settings-write` op (settings S6), `models`' shape: the builder runs here first (so a refusal never
+    /** The agent's `settings-write` op (settings-3b), `models`' shape: the builder runs here first (so a refusal never
      *  reaches the wire), and the frame is sent only to an agent whose ready frame names the op. An older agent that
      *  answers `bad-request` is `unsupported` too; a frame that never left is `not-started`; anything after the send, or
      *  an answer off `readSettingsWriteAnswer`'s grammar, is `lost`. Before the link's first ready frame (`agentOps`

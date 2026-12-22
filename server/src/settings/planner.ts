@@ -5,7 +5,7 @@
 //
 // A line is decided in this order: a read-only key is skipped (S1's F13: a changes body may name one); an `elsewhere` pointer
 // plans "Do it there"; a key set twice is refused (D-9691); a key whose live value the export could not read is refused
-// `unmeasured` (review 5989's F4), unless the key's writer answers first (settings S6, D-9990: its check's `place` plans
+// `unmeasured` (review 5989's F4), unless the key's writer answers first (settings-3b, D-9990: its check's `place` plans
 // "Do it there" and its refusal is the line in the writer's words, and an unread section above still wins); a changes
 // body's line whose `from` is not the live value is `moved`; a value holding the
 // console's mask word is `refused` unless it is the masked live value, which is no change (S1's F17); a change that resolves
@@ -148,7 +148,7 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
   const liveV = liveValueAt(input.live, change.path);
   // A live value the export could not read is not a value anything can be measured against: never `moved`, `applies` or
   // `confirm` (review 5989's F4; the port's failure contract keeps `unmeasured` apart from `refused` at the writer).
-  // The writer's own answer comes first (settings S6, D-9990): a box key's check reads the box afresh, and tells a value the
+  // The writer's own answer comes first (settings-3b, D-9990): a box key's check reads the box afresh, and tells a value the
   // box's own check refuses (a hand repair, call 6658) and an agent that predates the op (Do it there) from an unread one.
   if (isUnreadableMark(liveV)) {
     const check = input.checks.get(change.path);

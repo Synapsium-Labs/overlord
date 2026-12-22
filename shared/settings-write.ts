@@ -5,7 +5,7 @@
 // spawn port, `agent/src/settingsOp.ts`, and the server's local arm), the op's bounds, the ONE reader of the op's answer and
 // the ONE reader of the verb's one-line `set` answer. The plan puts these words in `shared/agent-protocol.ts`; they live in a
 // file of their own so the op could be built before another wave's change to that file landed, and `agent-protocol.ts` only
-// adds the request to its union and names the op among the ready ops (settings S6, D-9991).
+// adds the request to its union and names the op among the ready ops (settings-3b, D-9991).
 //
 // ADDITIVE: no FLEET_PROTO bump. An older agent never lists the word in `ready.ops`, so the server never sends it, and a
 // `bad-request` from one means it predates the op (the server's seam answers `unsupported`).

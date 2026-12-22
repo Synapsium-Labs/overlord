@@ -708,7 +708,7 @@ export async function localModels(home: string, lane: string, action: ModelsActi
   try { return await runModelsOp(makeModelsSpawn(modelsEnv(home)), home, lane, action, cls); } catch { return { kind: 'not-started' }; }
 }
 
-/** The `settings-write` op's local arm on `home` (settings S6): the agent's own body (`runSettingsWriteOp`, the builder
+/** The `settings-write` op's local arm on `home` (settings-3b): the agent's own body (`runSettingsWriteOp`, the builder
  *  again, the absolute `<home>/.local/bin/ccrc`, the bounded port with `{HOME, PATH, LANG}` and no stdin), as
  *  `localModels` runs the `models` op's. No gate here: the verb's own update lock is a try, never a wait (`busy`).
  *  Never rejects: a throw answers `not-started`. */

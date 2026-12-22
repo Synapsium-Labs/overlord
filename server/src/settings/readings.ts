@@ -6,7 +6,7 @@
 // `resolvedAccountPool`, the update intent's fleet row, the decision model's rows, the Overlord's designation and consent,
 // and the registry listing through `readSwitches` and `readCcrcFileSwitches` (the readers `GET /api/fleet/overrides`
 // shares). A box key's value comes through the `BoxSettingsSource` port. Export, Check and Apply fill it from a FRESH `show` per
-// box (`update/boxSettingsFresh.ts`, settings S6), so the document they read carries the box's file layer as it is now;
+// box (`update/boxSettingsFresh.ts`, settings-3b), so the document they read carries the box's file layer as it is now;
 // the inventory's held five-minute file stays for the Box settings card only, and `boxSourceOf` is its filling of the port. Both read a
 // row through `boxKeyOfDoc`; this file never imports the L4 lane. It has no test box reader (G17), so Export makes no
 // test-box round trip.

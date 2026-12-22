@@ -1,4 +1,4 @@
-// Settings S6, Task 4: `ccrc settings export` prints the settings document the console's `GET /api/settings` answers, read through
+// settings-3b, Task 4: `ccrc settings export` prints the settings document the console's `GET /api/settings` answers, read through
 // `ccrc-api settings show`, and only reads. Every case runs the REAL `ccd/ccrc` in a fixture HOME with a stub `ccrc-api` and a fixture
 // tree (`settingsBoxApplyRig.ts`); nothing reaches the live HOME or a console. Neutral names only: this repository is public.
 import { describe, it, expect } from 'vitest';

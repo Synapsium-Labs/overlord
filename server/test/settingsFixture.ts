@@ -59,7 +59,7 @@ export const example1 = (): SettingsReadings => ({
 });
 
 /** The doors' `freshBox` for a test whose `read` ignores its box source (the readings are canned): a source that lists no node.
- *  Settings S6: Export, Check and Apply take a fresh box read, and these fixtures stand in for it. */
+ *  settings-3b: Export, Check and Apply take a fresh box read, and these fixtures stand in for it. */
 export const noFreshBox = async (): Promise<BoxSettingsSource> => ({
   nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'canned readings take no box read' }),
 });

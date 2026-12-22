@@ -1,4 +1,4 @@
-// Settings S6, Task 4 (effortless install, `settings-3b`): `ccrc settings apply <file> --box-only [--box <key>]` and the ONE
+// settings-3b, Task 4 (effortless install): `ccrc settings apply <file> --box-only [--box <key>]` and the ONE
 // box-settings write function it calls, `_settings_box_apply` (which S9's install step calls from its own spine, with no terminal).
 // Every case runs the REAL `ccd/ccrc` in a fixture HOME, with a fixture tree whose `server/dist/shared` holds shims of the sources
 // (`settingsBoxApplyRig.ts`): nothing reaches the live HOME. The operator's form runs on a pty (node-pty); the sourced function

@@ -497,7 +497,7 @@ interface TokenSyncGate { spawning: boolean }
  *  op, on this connection or another, answers `busy` while one verb runs. */
 interface ModelsGate { spawning: boolean }
 
-/** ONE per agent PROCESS as well, for the `settings-write` op (settings S6), for ModelsGate's reason and a gate of its
+/** ONE per agent PROCESS as well, for the `settings-write` op (settings-3b), for ModelsGate's reason and a gate of its
  *  own (never the models gate: a settings write must not answer `busy` for a models verb): a second op, on this
  *  connection or another, answers `busy` while one verb runs. */
 interface SettingsWriteGate { spawning: boolean }
@@ -1035,7 +1035,7 @@ export interface TestboxAdminReqRefusal { testboxAdminRefused: TestboxAdminArgvR
 /** A `models` frame the builder refused (auto-advance W4, D-8692): answered `ok: true` with `kind: 'refused'` and the
  *  node's `fleetIdentity`; `bad-request` keeps meaning "this agent predates the op". Nothing was spawned. */
 export interface ModelsReqRefusal { modelsRefused: ModelsArgvRefusal; id: number }
-/** A `settings-write` frame the builder refused (settings S6): answered `ok: true` with `kind: 'refused'` and the node's
+/** A `settings-write` frame the builder refused (settings-3b): answered `ok: true` with `kind: 'refused'` and the node's
  *  `fleetIdentity`; `bad-request` keeps meaning "this agent predates the op". Nothing was spawned. */
 export interface SettingsWriteReqRefusal { settingsWriteRefused: SettingsWriteArgvRefusal; id: number }
 /** An `overlord-history` frame its reader refused (Overlord W1): answered `ok: true` as `request-refused` with the word, so
@@ -1710,7 +1710,7 @@ function handleConnection(
         send(ws, ok(req.id, { kind: 'refused', why: req.modelsRefused, fleetIdentity: readFleetIdentity(opts.home) } satisfies ModelsOpAnswer));
         return;
       }
-      // A `settings-write` frame the builder refused (settings S6): answered with the identity, nothing spawned. The log
+      // A `settings-write` frame the builder refused (settings-3b): answered with the identity, nothing spawned. The log
       // line names the op and the word only.
       if ('settingsWriteRefused' in req) {
         console.warn(`ccrc-agent: settings-write refused -> ${req.settingsWriteRefused}`);
@@ -1801,7 +1801,7 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
     spawnTestboxAdmin: rawOpts.spawnTestboxAdmin ?? makeTestboxAdminSpawn(tokenSyncEnv(rawOpts.home ?? os.homedir())),
     // The `models` op's port: the child's environment comes from the CONFIGURED home, its PATH led by this node (D-5227).
     spawnModels: rawOpts.spawnModels ?? makeModelsSpawn(modelsEnv(rawOpts.home ?? os.homedir())),
-    // The `settings-write` op's port: the models op's own three-name environment from the CONFIGURED home (settings S6).
+    // The `settings-write` op's port: the models op's own three-name environment from the CONFIGURED home (settings-3b).
     spawnSettingsWrite: rawOpts.spawnSettingsWrite ?? makeSettingsWriteSpawn(modelsEnv(rawOpts.home ?? os.homedir())),
     diskSeams: rawOpts.diskSeams ?? {},
     pressureSeams: rawOpts.pressureSeams ?? {},
@@ -1831,7 +1831,7 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
   const tokenSyncGate: TokenSyncGate = { spawning: false };
   // ONE models gate per agent process, shared by every connection (D-8692).
   const modelsGate: ModelsGate = { spawning: false };
-  // ONE settings-write gate per agent process, shared by every connection (settings S6).
+  // ONE settings-write gate per agent process, shared by every connection (settings-3b).
   const settingsWriteGate: SettingsWriteGate = { spawning: false };
   // ONE testbox-capture gate per agent process, shared by every connection (build capture runner §2.5).
   const testboxCaptureGate: TestboxCaptureGate = { spawning: false };

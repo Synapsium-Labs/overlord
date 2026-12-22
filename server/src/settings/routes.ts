@@ -1,6 +1,6 @@
 // `GET /api/settings`, the settings document (settings plan 2026-12-13, wave S1, Task 4; spec 2026-12-08 §2.1). L4, context K:
 // it asks the credential, gathers the readings (`readings.ts`, L3), composes the document (`compose.ts`, L1) and answers it.
-// It decides nothing. The box arm comes from a fresh `show` per box (`update/boxSettingsFresh.ts`, settings S6), never the
+// It decides nothing. The box arm comes from a fresh `show` per box (`update/boxSettingsFresh.ts`, settings-3b), never the
 // five-minute file, so the export carries the same box values and revision that Check and Apply use.
 //
 // EXEMPT-BUT-AUTHENTICATED, the dual-credential shape of `GET /api/landing`: the console reads it with a session and the

@@ -3377,7 +3377,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
     (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
     PROJECT_POOLS_REQUEST_BUDGET_MS);
-  // Settings S6: the fresh box read. The fleet node's row goes through the fleet io (the agent's `settings-write` op); the
+  // settings-3b: the fresh box read. The fleet node's row goes through the fleet io (the agent's `settings-write` op); the
   // server's own row is read locally through its own launcher (in local mode `deps.io` is `localIOFor(home)`, so both
   // reach this box).
   const boxNodes: BoxSettingsNodes = {
