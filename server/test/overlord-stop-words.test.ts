@@ -125,8 +125,8 @@ describe('a stop mixing failed and unmeasured checks (L1, L4, L5)', () => {
     expect(s.holds).toMatchObject([{ lane: 'lane-a', checks: expect.stringContaining('"checks":[{"check":"tools","reason":"not-in-profile"},{"check":"tool-servers","reason":"not-in-profile"}]') }]);
   });
   it('one failed check is enough to keep the standing steps, whatever the build\'s standing', () => {
-    for (const box of [null, at('not-listed'), at('capture-again'), at('listed', 'measured')]) expect(autoStartFailedItemHow(stopped(mixed, box))).toEqual(AUTOSTART_FAILED_ITEM_HOW);
-    expect(autoStartLastFailureLine(stopped(mixed, at('not-listed')))).toBe(
+    for (const box of [null, at('unlisted'), at('recapture'), at('listed', 'measured')]) expect(autoStartFailedItemHow(stopped(mixed, box))).toEqual(AUTOSTART_FAILED_ITEM_HOW);
+    expect(autoStartLastFailureLine(stopped(mixed, at('unlisted')))).toBe(
       `The latest start (${ID}) failed the sandbox check on Claude Code ${B}: tools failed (not in the profile); skills unmeasured; agents unmeasured.`);
   });
 });
@@ -149,8 +149,8 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
   });
   it('its guidance is the build\'s own standing in the test box\'s list, whole, and nothing is added to it', () => {
     const how = (box: TestBoxBuildStanding | null, build: string | null = B) => autoStartFailedItemHow(stopped(unmeasured('skills'), box, build));
-    expect(how(at('not-listed'))).toEqual([NOT_LISTED]);
-    expect(how(at('capture-again'))).toEqual([CAPTURE_AGAIN]);
+    expect(how(at('unlisted'))).toEqual([NOT_LISTED]);
+    expect(how(at('recapture'))).toEqual([CAPTURE_AGAIN]);
     expect(how(at('listed'))).toEqual([LISTED]);
     expect(how(at('listed', 'measured'))).toEqual([LISTED]);
     expect(how(null)).toEqual([]);
@@ -159,13 +159,13 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
   it('says its lists are missing, and no account fault, only of a build that has none', () => {
     const line = (box: TestBoxBuildStanding | null, build: string | null = B) => autoStartLastFailureLine(stopped(unmeasured('skills', 'agents'), box, build));
     const said = `The latest start (${ID}) was stopped on Claude Code ${B}: skills unmeasured; agents unmeasured.`;
-    expect(line(at('not-listed'))).toBe(`${said} ${NO_LISTS}`);
+    expect(line(at('unlisted'))).toBe(`${said} ${NO_LISTS}`);
     expect(line(at('listed', 'measured'))).toBe(said);
     expect(line(null)).toBe(said);
     expect(line(null, null)).toBe(`The latest start (${ID}) was stopped on an unread Claude Code build: skills unmeasured; agents unmeasured.`);
   });
   it('the item it raises has no action, on every standing', () => {
-    for (const box of [null, at('not-listed'), at('capture-again'), at('listed')]) {
+    for (const box of [null, at('unlisted'), at('recapture'), at('listed')]) {
       const input = autoStartFailedItemInput('ceiling', stopped(unmeasured('skills'), box));
       expect(Object.hasOwn(input, 'action')).toBe(false);
       expect(input.options).toBeNull();
@@ -180,8 +180,8 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
 describe('every other stop keeps the standing steps whole (L5)', () => {
   it('an account\'s own failure, another profile, a report not read, one that holds now, a create failure and none', () => {
     const last = (outcome: 'create-failed' | 'deadline-passed') => autoStartLastFailureOf({ sessionId: ID, outcome, at: 1 }, { sandbox: null, create: null });
-    for (const f of [stopped([safeCheckOf('hooks', 'not-in-profile')!], at('not-listed')), stopped([safeCheckOf('profile', 'differs-from-profile')!], at('listed')),
-      { kind: 'sandbox', sessionId: ID, report: { read: false } } as const, stopped([], at('not-listed')), last('create-failed'), last('deadline-passed'), null]) {
+    for (const f of [stopped([safeCheckOf('hooks', 'not-in-profile')!], at('unlisted')), stopped([safeCheckOf('profile', 'differs-from-profile')!], at('listed')),
+      { kind: 'sandbox', sessionId: ID, report: { read: false } } as const, stopped([], at('unlisted')), last('create-failed'), last('deadline-passed'), null]) {
       expect(autoStartFailedItemHow(f)).toEqual(AUTOSTART_FAILED_ITEM_HOW);
       expect(autoStartFailedItemInput('ceiling', f).how).toEqual(AUTOSTART_FAILED_ITEM_HOW);
     }
@@ -205,9 +205,9 @@ describe('testBoxStandingOf: what the build list shows and offers', () => {
   const trusted = { build: B, capture: 'pass' } as Parameters<typeof testBoxStandingOf>[1][number];
   const standing = (records: Parameters<typeof testBoxStandingOf>[1], rows: readonly OwnListsRow[] = []) => testBoxStandingOf(B, records, rows, digest, ownListsRecipeVersion);
   it('a build no row records is not listed; a failed one is offered Capture again; a queued or a trusted one no step', () => {
-    expect(standing([])).toEqual(at('not-listed'));
-    expect(standing([{ ...trusted, build: '9.9.8' }])).toEqual(at('not-listed'));
-    expect(standing([{ ...trusted, capture: 'fail' }])).toEqual(at('capture-again'));
+    expect(standing([])).toEqual(at('unlisted'));
+    expect(standing([{ ...trusted, build: '9.9.8' }])).toEqual(at('unlisted'));
+    expect(standing([{ ...trusted, capture: 'fail' }])).toEqual(at('recapture'));
     expect(standing([trusted])).toEqual(at('listed'));
   });
 });

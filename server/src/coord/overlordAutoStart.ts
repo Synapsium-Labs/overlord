@@ -761,8 +761,8 @@ export function autoStartFailedItemHow(f: AutoStartLastFailure | null): readonly
   if (u.build === null || u.testBox === null) return [];
   const build = buildSaid(u.build);
   switch (u.testBox.entry) {
-    case 'not-listed': return [`${build} has no entry in Settings, Debug, Test box builds; it must first be listed there.`];
-    case 'capture-again': return [`Settings, Debug, Test box builds lists ${build} and offers Capture again for it.`];
+    case 'unlisted': return [`${build} has no entry in Settings, Debug, Test box builds; it must first be listed there.`];
+    case 'recapture': return [`Settings, Debug, Test box builds lists ${build} and offers Capture again for it.`];
     case 'listed': return [`${build} is listed in Settings, Debug, Test box builds, which offers no step for it now.`];
   }
 }
