@@ -72,7 +72,7 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 20 | Settings S3: the other Automation rows, the workers cap, the update intent's fleet fields and the renewal backstop (ticket `settings-2b`, run 6186) | #5163 | done: merged 2026-12-17 at f2dd206f96 (head 440d20df38) after review runs 6231 and 6244 and one fix round; full run 50008097021, whose Linux legs were green (the macOS legs and `full-suite` red, advisory). It also moved the Shadow lanes place word to the Debug page (call 6038). Review 6244 found nothing blocking; its F1 to F3 ride follow-up `settings-pins-1` (#5192, call 6147). D-9851 is its | settings |
 | 21 | Settings S4: the accounts and projects keys in the settings file (ticket `settings-2c`, run 6250) | #5201 | done: merged 2026-12-18 at 52c16e75dd (head 3dd1bdae42) after review runs 6268, 6356 and 6365 and two fix rounds; full run 50341792275, whose Linux legs were green (the macOS legs advisory). It left the merge queue once, on a test runner teardown error in a file it does not touch, and was queued again at the same head (call 6497). Review 6365 found nothing blocking; its A1 is optional hardening for a later settings wave (call 6473). D-9896 to D-9898 are its | settings |
 | 22 | Settings S5: `ccrc settings set` and its guards (ticket `settings-3`, run 6386) | #5314 | done: merged 2026-12-19 at 0fed9d76a8 (head fe4b3a6ff0) after three review rounds and two fix rounds; it landed with eight non-critical findings kept as known limits. D-9961 to D-9963 are its | settings |
-| 23 | Settings S6: the box op, the box keys, `ccrc settings export` and `apply --box-only` (ticket `settings-3b`, run 6456) | #5615 | done: merged 2026-12-22 at ed4e336c36 (head 73a7cb1ead), under the new review order: its tests PR #5598, the S5 test change #5606 and the rules-only census PR #5613 landed first. Its two `CLAUDE.md` paragraphs follow in a docs PR of their own. D-9990 to D-9993 are its | settings |
+| 23 | Settings S6: the box op, the box keys, `ccrc settings export` and `apply --box-only` (ticket `settings-3b`, run 6456) | #5615 | done: merged 2026-12-22 at ed4e336c36 (head 73a7cb1ead), under the new review order: its tests PR #5598, the S5 test change #5606 and the rules-only census PR #5613 landed first. Its two `CLAUDE.md` paragraphs landed in docs PR #5627 (merged 2026-12-22 at a62bb745b0). Run 6456 stays open for the pair-status tests PR #5630. D-9990 to D-9993 are its | settings |
 | 24 on | Settings S7 to S9, `defaults-2` and the host-pairing slices, as the settings plan and the pairing spec order them; S8 stays narrow (item 1167) | | planned | settings |
 
 ## Decisions & deviations
@@ -400,6 +400,24 @@ Definition of done (spec §5, copied verbatim in meaning):
   issued.
 - 2026-12-21, the Intel macOS source install timed out building cmake through Homebrew in an install-e2e run. It stays
   evidence under the advisory Intel leg (D-9602); support is not changed and no gate is weakened.
+- 2026-12-22, the pair-status tests (the first host-pairing slice, #5630). Their Promise ids, HPAIR-1 to 4 and OVD-S116
+  to S127, were issued by the pinned kit against `main` at ea3fc20011, once the PR ahead of them (#5596) had landed; the
+  one other open ids PR (#5515) claims none of them. The pending record that pair-step's first write leaves is pinned by
+  pair-step's own tests PR, not by a plan PR (call 7173).
+- 2026-12-22, the tests' connection fixture observes the processes it starts; it is not network isolation. The Desktop
+  owner accepted its two gaps (a bash `/dev/tcp` redirection, and node run by absolute path without `NODE_OPTIONS`) for
+  the pair-status tests PR only, with no claim of universal isolation, keeping the six negative mutants and the passing
+  control as evidence. The check owed before the implementation lands (under Carried constraints) is recorded in the
+  test case's comment, the run's note and this ledger, not in the plan delta, whose header must equal the spec's (call
+  7175).
+- 2026-12-22, the Desktop owner asked for one test correction before the queue: S116 pins strict host-key checking
+  against the trusted server identity, BatchMode and no agent forwarding on the preflight's ssh command line, so a
+  permissive ssh config cannot loosen them; an unknown or changed host key refuses with 12 (unreachable), with no
+  prompt, no `known_hosts` write and no pairing write; a mutant that turns checking off goes red. The ids stay the same.
+  No connect refusal in this slice writes a pairing file: the first pairing write is pair-step's.
+- 2026-12-22, goals modifications 273 and 274 name no pull request, and the goals marker marks by one, so neither is
+  marked. The ledger PR #5626's merge, recorded here and in the run's note, is their evidence, and nothing rewrites
+  them (call 7180).
 
 ## Carried constraints
 
@@ -409,6 +427,12 @@ Definition of done (spec §5, copied verbatim in meaning):
 - The `feat/go-core` and `feat/windows-port` branches touch `deploy/build-release.sh`, the release workflows,
   `install-session-hooks.sh` and `deploy/deploy.sh`. A wave that edits those files says so in its PR body, so the merge
   with the Go core is visible.
+
+- Owed before the host-pairing implementation lands (the Desktop owner's rulings of 2026-12-22): transport coverage
+  measured on a disposable Linux host, child processes included, with independent network observation or isolated CI,
+  and no live probes or credentials; an unsupported `ws` URL exits before any transport; no path in the implementation
+  that the fixture does not observe; and the implementation's tests carry the status check's ssh protections (strict
+  host-key checking, BatchMode, no forwarding, and 12 with no write on an unknown or changed host key).
 
 - Landed: follow-up `bundles-3` (#4678, merged 2026-12-10): it carried the minor points of reviews 5596 (A to L) and 5633
   (F1 to F7) and the two test budgets of #4522's queue ejections (`ccrc-install-tree`'s personal-tmux case and
@@ -454,7 +478,14 @@ Definition of done (spec §5, copied verbatim in meaning):
 
 ## Next-wave brief
 
-State on 2026-12-22: settings S6 (#5615) has merged. Run 6456 stays open for its docs PR (the root `CLAUDE.md` export
+State on 2026-12-22, later: the docs PR #5627, the ledger PR #5626 and #5596 have merged, so the pair-status tests' ids
+were issued (HPAIR-1 to 4, OVD-S116 to S127). Their tests PR #5630 is in one focused fix round (S116's ssh protections)
+before the queue. Next on run 6456, once #5630 lands: the read-only pair-status implementation, with the kit's Promise
+sync and the checks owed under Carried constraints (the merged plan's step 2); then pair-step's tests, which carry the
+pending-record pin (call 7173), and its implementation (step 3); then the plan's remaining delivery steps. Waves left: 3
+to 6.
+
+State on 2026-12-22, morning (kept for the record): settings S6 (#5615) has merged. Run 6456 stays open for its docs PR (the root `CLAUDE.md` export
 sentence and `agent/CLAUDE.md`'s paragraph for the `settings-write` op) and the local pair-status tests, whose Promise
 ids wait for the PR ahead of them to land. Waves left: 3 to 6 (S7 to S9, `defaults-2` and the host-pairing slices, some
 of which may share a wave, and the final proof). Every wave follows the review order above.
