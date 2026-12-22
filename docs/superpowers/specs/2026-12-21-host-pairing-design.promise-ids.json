@@ -1,0 +1,78 @@
+{
+  "base": "ea3fc20011507068849428c72804a497a6c3e662",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-1",
+      "tbd": "TBD-pair-route"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-2",
+      "tbd": "TBD-pair-check"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-3",
+      "tbd": "TBD-pair-addresses"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-4",
+      "tbd": "TBD-pair-transport"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S116",
+      "tbd": "TBD-pair-preflight"
+    },
+    {
+      "id": "OVD-S117",
+      "tbd": "TBD-pair-status"
+    },
+    {
+      "id": "OVD-S118",
+      "tbd": "TBD-pair-agent-down"
+    },
+    {
+      "id": "OVD-S119",
+      "tbd": "TBD-pair-status-half"
+    },
+    {
+      "id": "OVD-S120",
+      "tbd": "TBD-pair-status-unreadable"
+    },
+    {
+      "id": "OVD-S121",
+      "tbd": "TBD-pair-status-evidence"
+    },
+    {
+      "id": "OVD-S122",
+      "tbd": "TBD-pair-status-address"
+    },
+    {
+      "id": "OVD-S123",
+      "tbd": "TBD-pair-transport-plain"
+    },
+    {
+      "id": "OVD-S124",
+      "tbd": "TBD-pair-transport-redirect"
+    },
+    {
+      "id": "OVD-S125",
+      "tbd": "TBD-pair-transport-unproven"
+    },
+    {
+      "id": "OVD-S126",
+      "tbd": "TBD-pair-transport-loopback"
+    },
+    {
+      "id": "OVD-S127",
+      "tbd": "TBD-pair-transport-kept"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-host-pairing-design.md"
+}
