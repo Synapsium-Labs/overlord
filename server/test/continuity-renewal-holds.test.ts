@@ -359,7 +359,7 @@ it.fails('a hold placed by the generations pass keeps, serves and logs only chec
     const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
     for (const text of [...texts, kept]) for (const b of [...bad, 'PRIVATE-PLAN.md']) expect(flat(text)).not.toContain(flat(b));
     // Nor any run of eight characters of a digest this start reported or was read against; another id in hex digits is no digest.
-    const digests = [expected.digest, expected.constitutionSha256, expected.hookSha256, 'c9d0e1f2'.repeat(8), 'e5f6a7b8'.repeat(8), 'a1b2c3d4'.repeat(8)];
+    const digests = [expected.digest, expected.constitutionSha256, expected.constitutionPredecessorSha256 ?? '', expected.hookSha256,'c9d0e1f2'.repeat(8), 'e5f6a7b8'.repeat(8), 'a1b2c3d4'.repeat(8)];
     const parts = digests.flatMap((d) => Array.from({ length: d.length - 7 }, (_, i) => d.slice(i, i + 8)));
     for (const text of texts) expect(parts.filter((p) => text.toLowerCase().includes(p))).toEqual([]);
   } finally { await app.close(); }
