@@ -76,6 +76,9 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
   const character = useCharacter();
   const names = useCharacterNames();
   useOverlordSessionStream(state.kind === 'bound' ? state.sessionId : null);
+  // A stale answer or a changed designation must keep its own explanation.
+  const ready = state.kind === 'bound' && designation.state === 'answered'
+    && readiness.state === 'answered' && readiness.value.word === 'ready';
   const doors = useLadderDoors(null);
   const placeRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -83,7 +86,7 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
   return (
     <PageScaffold title="Throne Room" wide>
       <div className="ov-place" data-overlord-place ref={placeRef}>
-        <header className="ov-place-head" data-throne-head data-throne-slot="head">
+        <header className="ov-place-head" data-throne-head data-ready={ready || undefined} data-throne-slot="head">
           <FacePart scale={2} />
           <div className="ov-place-id">
             <p className="ov-place-name" data-overlord-name><bdi>{speakerName(character, names.names, THRONE_WORDS.name)}</bdi></p>
@@ -135,6 +138,7 @@ function useChatFill(place: RefObject<HTMLDivElement | null>, chat: RefObject<HT
     if (host === null || el === null) return undefined;
     let observer: ResizeObserver | null = null;
     let watched: HTMLElement | null = null;
+    const reports = host.querySelector('[data-throne-reports-body]');
     const measure = (): void => {
       // Asked each time: the shell's layout, and so which box scrolls, follows the width.
       const port = scrollingBoxOf(el);
@@ -145,12 +149,17 @@ function useChatFill(place: RefObject<HTMLDivElement | null>, chat: RefObject<HT
       }
       const portTop = port === null ? 0 : port.getBoundingClientRect().top + port.clientTop;
       const scrolled = port === null ? window.scrollY : port.scrollTop;
+      // The panel's top is independent of its height. Reserve space below it
+      // for the thread, the phone's two-row composer and the bottom bar.
+      const reportsTop = (reports?.getBoundingClientRect().top ?? portTop) - portTop + scrolled;
+      host.style.setProperty('--ov-reports-top', `${Math.round(reportsTop)}px`);
       const top = el.getBoundingClientRect().top - portTop + scrolled;
       host.style.setProperty('--ov-chat-top', `${Math.round(top)}px`);
       host.style.setProperty('--ov-port-h', `${port === null ? window.innerHeight : port.clientHeight}px`);
     };
     observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(host);
+    if (reports !== null) observer?.observe(reports);
     measure();
     window.addEventListener('resize', measure);
     return () => {

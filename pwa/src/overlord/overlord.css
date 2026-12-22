@@ -102,12 +102,13 @@
    below the first screen; the rail beside the chat has none. */
 .ov-reports-body {
   display: grid; gap: var(--sp-3); min-width: 0;
-  max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain;
+  max-height: min(40dvh, max(7rem, calc(var(--ov-port-h) - var(--ov-reports-top, 0px) - var(--safe-bottom, 0px) - 15rem)));
+  overflow-y: auto; overscroll-behavior: contain;
 }
 .ov-reports[data-open='false'] .ov-reports-body { display: none; }
 
 @container ov-place (min-width: 52rem) {
-  .ov-throne-body { grid-template-columns: minmax(0, 1fr) 17rem; align-items: start; }
+  .ov-throne-body { grid-template-columns: minmax(0, 1fr) 17rem; column-gap: var(--sp-6); align-items: start; }
   .ov-throne-chat { grid-column: 1; grid-row: 1; }
   .ov-reports { grid-column: 2; grid-row: 1; }
   /* The rail is always open: the device's fold is the panel's alone. */
@@ -281,3 +282,53 @@
 .ov-name-card { display: grid; gap: var(--sp-2); }
 .ov-name-card-title { margin: 0; font-weight: var(--weight-medium); background: var(--bg-surface); color: var(--ink-primary); }
 .ov-name-card-lead { margin: 0; background: var(--bg-surface); color: var(--ink-secondary); }
+
+
+/* The thread, reports and character share one frame on a wide desk. */
+.ov-place { width: 100%; max-width: 72rem; margin-inline: auto; }
+.ov-place-head .ov-face { width: 3rem; height: 3rem; }
+.ov-place-head[data-ready] :is(.ov-place-word, [data-readiness-sentence]) { display: none; }
+.ov-place-head[data-ready] .ovl-readiness {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+}
+.ov-place-head[data-ready] .ovl-readiness-head { grid-column: 1; grid-row: 1; margin: 0; }
+.ov-place-head[data-ready] .ovl-readiness-meta { grid-column: 2; grid-row: 1; }
+.ov-place-head[data-ready] .ovl-readiness-detail { grid-column: 1 / 3; grid-row: 2; }
+.ov-place-head[data-ready] .ovl-pause { grid-column: 3; grid-row: 1 / 3; }
+.ov-place-head[data-ready] .ovl-readiness > :not(.ovl-readiness-head, .ovl-readiness-meta, .ovl-readiness-detail, .ovl-pause) {
+  grid-column: 1 / -1;
+}
+@container ov-place (width < 42rem) {
+  .ov-place-head { padding: var(--sp-2) var(--sp-3); gap: var(--sp-1) var(--sp-2); }
+  .ov-place-head .ov-face { width: 2.5rem; height: 2.5rem; }
+  .ov-place-head[data-ready] .ovl-readiness { padding-block-start: var(--sp-1); }
+}
+@container ov-place (min-width: 42rem) {
+  .ov-place-head[data-ready] .ov-place-id { flex: 0 1 auto; }
+  .ov-place-head[data-ready] .ovl-readiness { margin-inline-start: auto; }
+}
+
+/* One report surface. Its sections stay independent for partial and stale data. */
+.ov-reports .ov-reports-body {
+  gap: 0;
+  border: 1px solid var(--edge-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
+}
+.ov-reports-body > :is(.ov-since, .ov-portfolio, .ov-capacity) {
+  border: 0;
+  border-radius: 0;
+  padding: var(--sp-4);
+}
+.ov-reports .ov-reports-body > :first-child { border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.ov-reports .ov-reports-body > :last-child { border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.ov-reports .ov-reports-body > * + * { border-top: 1px solid var(--edge-subtle); }
+.ov-reports-body :is(.ov-since-title, .ov-portfolio-title, .ov-capacity-title) {
+  font: var(--weight-semibold) var(--fs-base) / var(--lh-tight) var(--family-ui);
+}
+.ov-since-line { justify-content: space-between; }
+.ov-reports-body :is(.ov-since-line, .ov-portfolio-note, .ov-capacity-note) { font-size: var(--fs-sm); }
+.ov-reports-toggle { gap: var(--sp-2); }
+.ov-reports-toggle[aria-expanded='true'] svg:last-child { transform: rotate(180deg); }

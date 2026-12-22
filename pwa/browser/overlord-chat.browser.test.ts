@@ -506,7 +506,7 @@ describe.each(SKINS)('a long thread in %s', (skin) => {
 });
 
 // @promise OVD-S109
-it.fails('Throne Room shows one healthy status in a compact character header', async () => {
+it('Throne Room shows one healthy status in a compact character header', async () => {
   for (const skin of SKINS) {
     const { ctx, page } = await open(skin, PHOSPHOR, 360);
     try {
@@ -522,7 +522,7 @@ it.fails('Throne Room shows one healthy status in a compact character header', a
 });
 
 // @promise OVD-S110
-it.fails('Throne Room phone input gets a full line above the privacy and send controls', async () => {
+it('Throne Room phone input gets a full line above the privacy and send controls', async () => {
   for (const skin of SKINS) for (const width of [360, 390]) {
     const { ctx, page } = await open(skin, PHOSPHOR, width);
     try {
@@ -541,7 +541,7 @@ it.fails('Throne Room phone input gets a full line above the privacy and send co
 });
 
 // @promise OVD-S111
-it.fails('Throne Room bounds the reading column beside reports and aligns it with the composer', async () => {
+it('Throne Room bounds the reading column beside reports and aligns it with the composer', async () => {
   for (const skin of SKINS) for (const width of [1920, 1440, 1280]) {
     const { ctx, page, errors } = await open(skin, PHOSPHOR, width);
     try {
