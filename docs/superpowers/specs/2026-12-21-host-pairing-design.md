@@ -124,7 +124,7 @@ Only like endpoints are compared. The check never compares the two boxes' opposi
 
 Each comparison normalises both sides first: the scheme and host in lower case, and the scheme's default port filled in. The server origin is then compared as an origin (scheme, host and port). The agent endpoint is compared as a whole URL (scheme, host, port and path), because its path, `/agent` in the manual's form, is part of it. A difference is `mismatch`, naming that key under `keys`. A valid pairing is preserved: comparing rewrites nothing.
 
-**Proposed, for review: where each expected value comes from.** Each is the value the pairing step writes, so the step and the check agree on what they compare. Neither is ever inferred from the SSH destination or alias.
+**Where each expected value comes from (D11).** Each is the value the pairing step writes, so the step and the check agree on what they compare. Neither is ever inferred from the SSH destination or alias.
 
 | Expected value | Its source |
 |---|---|
@@ -135,7 +135,7 @@ The step keeps no other record. Nothing adopts or rewrites a pairing made before
 
 ### 3.3 The command forms
 
-**Proposed, for review.** Three sub-words of one installer verb, refused inside a Claude Code session as the other operator-only verbs are:
+**Agreed (D12).** Three sub-words of one installer verb, refused inside a Claude Code session as the other operator-only verbs are:
 
 | Form | Exits |
 |---|---|
@@ -145,16 +145,8 @@ The step keeps no other record. Nothing adopts or rewrites a pairing made before
 
 What each argument accepts, and what it refuses. A refusal exits 2 before anything is read or sent, and its message never echoes the value:
 - **`<ssh-destination>`:** exactly one, at most 255 bytes. It must not start with `-` and must hold no whitespace or control character. It names the SSH route, and nothing else is ever derived from it.
-- **`--agent-url <url>`:** a check of form only. Whether its channel protects the token is decided later, at step 6 of section 3.4, and answers 13 rather than 2, so a pairing made by hand over a plaintext link can still be read and reported:
-  - the scheme is `ws` or `wss`;
-  - it has a host: a DNS name, an IPv4 address or a bracketed IPv6 address;
-  - the port is optional, and the path is optional;
-  - it has no user information, query or fragment, and is at most 255 bytes.
-- **`--server-url <url>`:**
-  - the scheme is `http` or `https`;
-  - it has a host, as above, and an optional port;
-  - it has no path other than `/`, and no user information, query or fragment;
-  - it is at most 255 bytes.
+- **`--agent-url <url>`:** a check of form only. Whether its channel protects the token is decided later, at step 6 of section 3.4, and answers 13 rather than 2, so a pairing made by hand over a plaintext link can still be read and reported. It takes the scheme `ws` or `wss`; a host, which is a DNS name, an IPv4 address or a bracketed IPv6 address; an optional port and path; no user information, query or fragment; at most 255 bytes.
+- **`--server-url <url>`:** the scheme `http` or `https`; a host, as above, and an optional port; no path other than `/`, and no user information, query or fragment; at most 255 bytes.
 - **Anything else:** a flag given twice, an unknown flag, a missing value, or `--agent-url` missing from `connect`.
 
 **How Desktop passes the endpoint:** with `--agent-url`, and with `--server-url` only for a server box that configures no origin, on `status` and `connect`. The pairing verbs take no `--settings`. `install.sh --settings` stays address-only for pairing, as the reviewer required: it carries an exported document's addresses, never a token or an endpoint flag, and this spec does not widen it.
@@ -197,9 +189,7 @@ The pairing token is a bearer credential: whoever holds it is the server, to the
 
 The check opens no connection to a `ws` endpoint. Nothing else is read as proof: no configuration, no socket table, no process and no command line, since none of them authenticates the connection the token would travel on.
 
-**The connection follows nothing:**
-- It follows no redirect. A redirect answer to the upgrade request is an answer the check cannot classify, 13, and no second request is made to the place it names. The token is never sent by then, since it rides the first frame after the connection opens.
-- It reads no proxy setting from the environment and connects directly.
+**The connection follows nothing.** It follows no redirect: a redirect answer to the upgrade request is an answer the check cannot classify, 13, and no second request is made to the place it names. The token is never sent by then, since it rides the first frame after the connection opens. It reads no proxy setting from the environment and connects directly.
 
 **Fail closed.** Every case above answers `unmeasured` (13) before anything is sent, in the status check and in the pairing step alike (section 3.4, step 6).
 
@@ -291,13 +281,7 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 
 The contract in #5568: one installer-owned step on the server box, one read-only status with five words, the read-only SSH preflight, no plain-text token handover, a valid pairing kept and a mismatch reported, files written once at 0600, rotation separate, the terminal hand-off, documented machine-readable words and codes, and no second settings writer. The reviewer's decisions on resuming only a proven interrupted transaction (D3), the agent route (D6) and the first fleet install with an agent that refuses work until paired (D7).
 
-The reviewer's clarification of the status contract:
-- the bare word or one JSON object, with stderr empty (D8);
-- the details each answer carries, and a key present on one side with nothing to account for it counting as disagreeing (D9);
-- like-for-like address comparison (D10);
-- where the expected addresses come from, and missing evidence answering `unmeasured` before any token is sent (D11);
-- the command forms and their flags (D12);
-- the agent link carrying the token over verified `wss` only in this slice, with every `ws` endpoint answering `unmeasured` untouched, and the SSH stream left for later (D13).
+The reviewer's clarification of the status contract, D8 to D13 in section 4: the output, the details, like-for-like address comparison, where the expected addresses come from, the command forms, and the agent link carrying the token over verified `wss` only in this slice.
 
 ### Waiting on you
 
