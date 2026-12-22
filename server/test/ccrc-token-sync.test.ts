@@ -1361,12 +1361,11 @@ describe('ccrc token probe --file <path> [--url <base>] (spec §10.3)', () => {
 });
 
 // The pair-status slice of the host-pairing spec (2026-12-21, sections 3 to 3.5 and 6). Each block below pins one scenario,
-// named on its first line; its Promise pin is added with its id when the slice's ids are issued. Every block builds two
+// the one its Promise pin names. Every block builds two
 // fixture homes, the server box's and the fleet box's, a recorded SSH transport (an `ssh` stand-in first on the server box's
 // PATH that records each call and runs its remote command with the fleet box's home), and, where the agent is reached, a
 // stand-in agent on 127.0.0.1. A `wss` agent presents a certificate signed by a fixture CA that only the fixture's trust store
 // holds (named the two standard ways, OpenSSL's `SSL_CERT_FILE` and Node's `NODE_EXTRA_CA_CERTS`), never the box's own store.
-
 // @promise OVD-S116
 it.fails('pair-status: the preflight answers exactly reachable or unreachable over the server box\'s own SSH route, refuses bad arguments with exit 2 before asking SSH, writes nothing, and a desktop SSH agent does not count', () => {
   const serverHome = mkTmp('pair-preflight-server-');
