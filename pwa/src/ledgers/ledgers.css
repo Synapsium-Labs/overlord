@@ -821,9 +821,6 @@
   .shell-nav .pt-tree :is(.pt-programmes, .pt-fold) { margin-inline-start: var(--sp-2); }
   .shell-nav .pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) { padding-inline: 0; }
 }
-@media (min-width: 900px) and (forced-colors: none) {
-  .shell-nav { scrollbar-width: thin; }
-}
 /* One shared icon column keeps the full hit area without charging each
    programme another indent. Weight and the guide distinguish the group. */
 @media (min-width: 900px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
