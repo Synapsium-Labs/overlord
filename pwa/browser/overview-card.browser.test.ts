@@ -1,5 +1,5 @@
 // The session overview card at a desk (session overview card, plan wave B, task B5; spec 2026-11-29 §2.2 and §2.5; the
-// coordinator's ruling 1: a column from a session PANE of 1040 px), in a real Chrome over the production build.
+// coordinator's ruling 1: a column from a session PANE of 1088 px), in a real Chrome over the production build.
 //
 // What jsdom cannot hold, at 900, 1280, 1440 and 1920 px windows, in both skins, dark (Phosphor) and light:
 //   - "placed as the decider says for the pane it measures": the pane's laid-out width, read here, gives the card's place

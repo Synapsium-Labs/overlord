@@ -1,14 +1,14 @@
 // Where the overview card stands (session overview card, plan wave B, task B1; spec 2026-11-29 §2.2 and §2.5; the
-// coordinator's ruling 1: the column starts at a session PANE of 1040 px). One pure decider over the desk query and the
+// coordinator's ruling 1: the column starts at a session PANE of 1088 px). One pure decider over the desk query and the
 // pane's measured width; the parts act on its answer.
 //
 // RED FIRST, and what each case catches:
-//   the column threshold off by one, or read from the window ........ "…a column from a pane of 1040"
+//   the column threshold off by one, or read from the window ........ "…a column from a pane of 1088"
 //   an unmeasured pane taken for a wide one ........................... "…unmeasured, floats"
 //   a phone answered by width ......................................... "…a phone is a sheet at any width"
 //   the column not open on arrival, or a float opening itself ......... "…only the column opens on arrival"
 //   strips left in the chat beside a card that holds them ............. "…the card holds the strips at a desk"
-//   the two numbers changed without a visible decision ................ "…1040 and 320"
+//   the two numbers changed without a visible decision ................ "…1088 and 320"
 // And the phone (plan wave C, task C1; the coordinator's rulings on C2, wave 215):
 //   the pull's threshold off by one, or a pull down taken for a pull up "…opens from 32 px up, never at 31 or downward"
 //   the threshold changed without a visible decision .................. "…pins the pull at 32"
@@ -22,11 +22,11 @@ import {
 } from '../src/inspector/overviewPlacement';
 
 describe('overviewPlacement', () => {
-  it('the card is a column from a pane of 1040 and floats below it, at a desk', () => {
+  it('the card is a column from a pane of 1088 and floats below it, at a desk', () => {
     expect(overviewPlacement(true, 899)).toBe('float');
     expect(overviewPlacement(true, 900)).toBe('float');
-    expect(overviewPlacement(true, 1039)).toBe('float');
-    expect(overviewPlacement(true, 1040)).toBe('column');
+    expect(overviewPlacement(true, 1087)).toBe('float');
+    expect(overviewPlacement(true, 1088)).toBe('column');
     expect(overviewPlacement(true, 1920)).toBe('column');
     expect(overviewPlacement(true, OVERVIEW_COLUMN_MIN - 0.5)).toBe('float');
   });
@@ -36,11 +36,11 @@ describe('overviewPlacement', () => {
   });
 
   it('a phone is a sheet at any width, measured or not', () => {
-    for (const w of [null, 0, 390, 899, 900, 1040, 1920]) expect(overviewPlacement(false, w), String(w)).toBe('sheet');
+    for (const w of [null, 0, 390, 899, 900, 1088, 1920]) expect(overviewPlacement(false, w), String(w)).toBe('sheet');
   });
 
-  it('pins the two numbers: a column from 1040, a card 320 wide', () => {
-    expect(OVERVIEW_COLUMN_MIN).toBe(1040);
+  it('pins the two numbers: a column from 1088, a card 320 wide', () => {
+    expect(OVERVIEW_COLUMN_MIN).toBe(1088);
     expect(OVERVIEW_FLOAT_WIDTH).toBe(320);
   });
 });

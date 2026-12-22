@@ -401,7 +401,7 @@ describe('a status wrapped under the title takes its own taps on a phone (review
  *  plan's own figures. */
 const TRIGGER_390 = 43;
 const TRIGGER_900 = 44;
-const LONG_PROJECT = 'project-a-with-a-very-long-project-name-that-fills-the-line';
+const LONG_PROJECT = 'project-a-with-a-very-long-project-name-that-fills-the-line-even-in-a-wider-pane';
 const LETTERS = `${LONG_PROJECT}-${LONG_PROJECT}-${LONG_PROJECT}`;
 const crumbSession = (project: string, workspace: string, name: string) => fleetSession({
   ...WS, id: `${project}-${workspace}`, project, workdir: `/w/${project}/${workspace}`, workspace, name, branch: `ws/${name}`,

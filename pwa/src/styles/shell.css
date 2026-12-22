@@ -447,14 +447,39 @@
     view-transition-name: none !important;
   }
 
-  /* Let the card surfaces extend equally into the list gutters. */
-  .shell-nav .proj-card { margin-inline: calc(-1 * var(--sp-2)); }
+  /* Waiting replaces the project list with decision controls. */
+  .app-shell:has(.shell-nav .wl-beside) { grid-template-columns: 280px minmax(0, 1fr); }
   .shell-nav .bucket-bar { gap: 2px; }
   .shell-nav .bucket-bar :is(.class-chooser, .bucket-head) {
     padding-inline: 2px;
     gap: 2px;
   }
+  .shell-nav .fleet-archived-row {
+    font-family: var(--family-ui);
+    font-size: var(--fs-xs);
+    padding-inline: 0;
+  }
+  .shell-nav [data-banner="disk"] [role="status"] { padding-inline: var(--sp-1); }
+  .shell-nav [data-banner="disk"] .banner-msg {
+    font-size: var(--fs-xs);
+    font-family: var(--family-ui);
+  }
+  .shell-nav .sess-line:not(:has(.sess-meta--context, .sess-marker)) {
+    padding-inline: var(--sp-1);
+    column-gap: var(--sp-1);
+  }
+  .shell-nav .sess-line:not(:has(.sess-meta--context, .sess-marker)) .sess-label-fit {
+    word-break: break-all;
+  }
+  .shell-nav .sess-meta :is(.sess-child, .sess-pw-wave) { max-width: 100%; white-space: normal; }
+  .shell-nav .proj-card-toggle > :is(.proj-card-pin, .proj-card-stranded, .proj-card-last, .proj-card-count) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .shell-nav .fleet-list:has(.proj-card) { margin-inline: calc(-1 * var(--sp-2)); }
   .shell-nav .proj-card { padding-inline: var(--sp-1); }
+  .shell-nav .proj-card .sess-line { padding-inline: var(--sp-1); }
 
   /* Let long context and stall warnings use the full row below the lamp and action.
      Reserve their hit areas on the title line in both skins. */

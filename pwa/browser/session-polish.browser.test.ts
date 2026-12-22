@@ -391,7 +391,7 @@ describe('the pilot holds under the Review Focus', () => {
   }
 
   // (2) Keyboard focus on each door while the transcript has scrolled under the sticky header: the ring stays inside it.
-  for (const view of SKINS.flatMap((skin) => THEMES.map((theme) => ({ skin, theme, width: 1280 })))) {
+  for (const view of SKINS.flatMap((skin) => THEMES.map((theme) => ({ skin, theme, width: 1152 })))) {
     it(`(2) a door's focus ring stays inside the header while the transcript scrolls (${named(view)})`, async () => {
       const { ctx, page, errors } = await openSession(view);
       try {
@@ -694,7 +694,7 @@ describe('the conversation reads at a measure, and one call is one row (wave 228
   // Instrument), 106 to 130 characters a line, or the column where that is narrower (Instrument at 1280, both skins at
   // 1440 beside the overview card's column). The code block, its 300-column line scrolling inside it, and the opened tool
   // output take the whole column.
-  for (const view of SKINS.flatMap((skin) => THEMES.flatMap((theme) => [768, 1280, 1440].map((width) => ({ skin, theme, width }))))) {
+  for (const view of SKINS.flatMap((skin) => THEMES.flatMap((theme) => [768, 1152, 1440].map((width) => ({ skin, theme, width }))))) {
     const desk = view.width >= 900;
     it(`prose at ${desk ? '106 to 130' : '72 to 80'} characters a line, code and tool output at the column (${named(view)})`, async () => {
       const { ctx, page, errors } = await openSession(view);
