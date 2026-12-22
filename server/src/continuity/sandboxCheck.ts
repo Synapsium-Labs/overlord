@@ -6,6 +6,8 @@
 // NO VERDICT IS STORED (slug `verdict-computed-on-read`). Every reader computes it here, from the report of the session's
 // newest `startup` or `resume` start (`continuityStore.ts#startLoadsOfNewestStart`, joined by `startId`) and the server's own
 // profile, so no reader sees an older start's report or a verdict computed against another build's profile.
+// A settle that stops a pending start records what it found on the attempt (`overlordDesignationStore.ts#failPending`): that is
+// why the start was stopped, for the stop item, and never a verdict on a start.
 //
 // UNMEASURED IS NEVER HELD (Review Focus 3). A property whose input is missing, of a shape this build does not know, or carried
 // from a start the server cannot vouch for reads `unmeasured`, and `engaged` needs every property `held`.
@@ -267,15 +269,6 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   }
 
   return { engaged: out.every((p) => p.state === 'held'), properties: out };
-}
-
-/** A failed attempt's stored report read again with no read of the registry, for the stop item: the workspace check is what the
- *  report itself fails (a cwd or an instruction file outside the workspace, whatever project the row names), and `unmeasured`
- *  otherwise, since the row's project was not read. So a check that failed is never read back as one that was not measured. */
-export function storedStartProperties(expected: ExpectedSurface, report: StartLoadsRow, carry: CarryFact): readonly PropertyVerdict[] {
-  const read = sandboxVerdict(expected, report, { kind: 'unmeasured', reason: 'the registry row was not read' }, carry).properties;
-  const own = sandboxVerdict(expected, report, { kind: 'measured', project: expected.project }, carry).properties;
-  return read.map((p, i) => (p.property === 'workspace' && own[i]!.state === 'failed' ? own[i]! : p));
 }
 
 /** The ladder's condition input: the verdict of the session's newest `startup` or `resume` start, by that start's own

@@ -854,7 +854,8 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // coordinator unattended work A1),
     // and MIGRATIONS[189] (claude_build_own_lists.unreads and unreadVersion, the own-lists unread bound, Overlord wave 400),
     // and MIGRATIONS[190] (kit_installs and kit_package_templates, the package install record, Kit wave 25),
-    // and MIGRATIONS[191] (overlord_account_holds.checks, the failed launch checks of an account hold, #5570).
+    // and MIGRATIONS[191] (overlord_account_holds.checks, the failed launch checks of an account hold, and
+    // overlord_designation.attemptFindings, what the settle found of a start it stopped, #5570).
     expect(COORD_SCHEMA_VERSION).toBe(192);
     expect(MIGRATIONS.length).toBe(192);
   });

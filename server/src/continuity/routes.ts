@@ -29,7 +29,7 @@ import type { BackstopRead } from '../../../shared/renewal-readings.js';
 import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
 import { timerCapOf } from '../../../shared/fleetRoles.js';
 import { ANCHOR_SLOT_LANE, CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
-import { failedChecksOf, safeBuildOf, stopLogged, unheldChecksOf, type FailedCheck } from '../../../shared/launch-check.js';
+import { safeBuildOf, stopFindingsOf, stopLogged, unheldChecksOf, type StopFindings } from '../../../shared/launch-check.js';
 import { CARD_REFUSALS, NOTE_REFUSALS, PROBE_REFUSALS, START_LOADS_REFUSALS } from '../../../shared/refusal.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import { shadowSizeLogger, sizeWords } from './shadowSizeLog.js';
@@ -117,9 +117,10 @@ export interface SandboxSettlePort {
   /** The wait between two tries of that prompt, through the server's scheduler (this file reads no ambient timer). Absent: the
    *  prompt is tried once. */
   pause?(ms: number): Promise<void>;
-  /** The pending attempt ends `overlord-sandbox-unmet`, its stop owed; `changed` is false when it was no longer pending. `hold`,
-   *  when given, is written by the one hold writer in the failure's own transaction, and `held` answers it. */
-  failPending(sessionId: string, at: number, hold?: { readonly lane: string; readonly startId: number; readonly checks: readonly FailedCheck[] }):
+  /** The pending attempt ends `overlord-sandbox-unmet`, its stop owed; `changed` is false when it was no longer pending. `stop` is
+   *  what the settle found, recorded with the failure in its own transaction. Its `lane`, when given, is the account to hold for
+   *  it, written there by the one hold writer, and `held` answers it. */
+  failPending(sessionId: string, at: number, stop: { readonly startId: number; readonly found: StopFindings | null; readonly lane?: string }):
     { readonly ok: boolean; readonly changed?: boolean; readonly held?: { readonly ok: boolean; readonly changed?: boolean } };
   /** The account the session runs on, the registry's measured wrapper (the lane a generation is minted with), or null when the
    *  registry did not measure it. Absent (a test, an older wiring): the failed start's account is unknown and holds nothing. */
@@ -1541,6 +1542,7 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
   if (act.kind === 'fail-pending') {
     // What did not hold, through the one redacting reader: the log, the record and the stop item carry nothing else of the verdict.
     const unheld = unheldChecksOf(act.properties);
+    const found = stopFindingsOf({ build: n.report.claudeVersion, checks: unheld });
     console.warn(`ccrc-server: ${stopLogged(act.sessionId, safeBuildOf(n.report.claudeVersion), unheld)}; stopping it`);
     // The attempt's identity is the one `sandboxSettle` measured (the pending session, its generation, the newest start). A
     // record that is refused, and one that throws, each still stop that body through the drain as unrecorded: no stop owed,
@@ -1551,7 +1553,7 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
     const h = holdOfStart(verdict, lane);
     let f: ReturnType<SandboxSettlePort['failPending']>;
     try {
-      f = port.failPending(act.sessionId, wall(), h.kind === 'hold' ? { lane: h.lane, startId: n.start.id, checks: failedChecksOf(unheld) } : undefined);
+      f = port.failPending(act.sessionId, wall(), { startId: n.start.id, found, ...(h.kind === 'hold' ? { lane: h.lane } : {}) });
     } catch (e) {
       console.warn(`ccrc-server: the failed attempt of ${act.sessionId} could not be recorded (it threw: ${e instanceof Error ? e.message : String(e)}); stopping it unrecorded`);
       await port.drain(act.sessionId, true);

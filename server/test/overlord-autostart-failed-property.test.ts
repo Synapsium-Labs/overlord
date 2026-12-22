@@ -18,8 +18,10 @@ import {
   type AutoStartVerdict,
 } from '../src/coord/overlordAutoStart.js';
 import { consentKeyOf } from '../src/coord/overlordConsent.js';
+import { settleLoads } from '../src/continuity/routes.js';
 import * as sandbox from '../src/continuity/sandboxCheck.js';
-import { ATTEMPT_OUTCOME_MAP, type AttemptOutcome } from '../../shared/overlord-designation.js';
+import { stopFindingsOf, unheldChecksOf } from '../../shared/launch-check.js';
+import { ATTEMPT_OUTCOME_MAP, OVERLORD_PROJECT, type AttemptOutcome } from '../../shared/overlord-designation.js';
 import { FIXTURE_OWN_LISTS, heldReport } from './sim/sandboxSets.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { startPassOf } from '../src/coord/overlordStartPass.js';
@@ -41,9 +43,10 @@ const issueVerdict = () => {
   return sandbox.sandboxVerdict(e, heldReport(e, {}, { instructions: [ancestor, con, imported] as never }),
     { kind: 'unmeasured', reason: 'not read by the start lane' }).properties;
 };
-/** The verdict as the pass hands it over: with its build, and no test box list read (`overlord-stop-words.test.ts` reads one). */
+/** The verdict's findings as the settle records them and the pass hands them over: with its build, and no test box list read
+ *  (`overlord-stop-words.test.ts` reads one). */
 const BUILD = '9.9.9';
-const readAgain = (properties: ReturnType<typeof issueVerdict>) => ({ properties, build: BUILD, testBox: null });
+const foundIn = (properties: ReturnType<typeof issueVerdict>) => ({ ...stopFindingsOf({ build: BUILD, checks: unheldChecksOf(properties) })!, testBox: null });
 /** ccd's real refusal line for #4932's case, as the body adapter keeps it (`overlordBody.ts#detailOf`): `_profile_refused`'s
  *  sentence, ending in the instruction file's absolute path. The path is a stand-in; the shape is ccd's. */
 const CCD_REFUSAL = 'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace: /<home>/.claude-x/CLAUDE.md';
@@ -72,8 +75,8 @@ const expectNoPrivateText = (line: string): void => {
 
 describe('autoStartLastFailureOf: what the latest failed start was', () => {
   it('a sandbox failure names every check that did not hold, with its one word and none of its detail (#4932\'s report)', () => {
-    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(issueVerdict()), create: null });
-    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, report: { read: true, build: BUILD, testBox: null, unheld: [
+    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: foundIn(issueVerdict()), create: null });
+    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, found: { build: BUILD, testBox: null, checks: [
       { check: 'instructions', word: 'not-in-profile' }, { check: 'workspace', word: 'unmeasured' },
     ] } });
     expect(autoStartLastFailureLine(f!)).toBe(
@@ -83,7 +86,7 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
   it('a stop with the workspace alone unmeasured: the line names it as unmeasured, and says no check failed', () => {
     const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
     const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'unmeasured', reason: 'not read by the start lane' }).properties;
-    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(props), create: null })!))
+    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: foundIn(props), create: null })!))
       .toBe(`The latest start (${ID}) was stopped on Claude Code ${BUILD}: workspace unmeasured.`);
   });
 
@@ -91,19 +94,14 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
     const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
     const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'measured', project: e.project }).properties
       .map((p) => p.property === 'skills' ? { property: p.property, state: 'unmeasured' as const, detail: 'the own lists were not measured', fromAccount: false } : p);
-    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(props), create: null })!))
+    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: foundIn(props), create: null })!))
       .toBe(`The latest start (${ID}) was stopped on Claude Code ${BUILD}: skills unmeasured.`);
   });
 
-  it('a report not read again says so, and a report read again with every property held says that, never the same line', () => {
-    const unread = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: null, create: null })!;
-    expect(unread).toStrictEqual({ kind: 'sandbox', sessionId: ID, report: { read: false } });
-    expect(autoStartLastFailureLine(unread)).toBe(`The latest start (${ID}) was stopped at the sandbox check; its report could not be read again.`);
-    const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
-    const allHeld = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'measured', project: e.project }).properties;
-    expect(allHeld.every((p) => p.state === 'held')).toBe(true);
-    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(allHeld), create: null })!))
-      .toBe(`The latest start (${ID}) was stopped at the sandbox check; read again now, its report holds every property.`);
+  it('a stop with nothing on record says so, and never that a check failed', () => {
+    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: null, create: null })!;
+    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, found: null });
+    expect(autoStartLastFailureLine(f)).toBe(`The latest start (${ID}) was stopped at the sandbox check; what the check found is not on record.`);
   });
 
   it('ccd\'s real refusal line, path included, becomes the server\'s phrase: no path survives', () => {
@@ -179,7 +177,7 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
   });
 
   it('ccd\'s refusal and the sandbox check\'s failure read apart: each names its own words, never the other\'s', () => {
-    const s = autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(issueVerdict()), create: null })!);
+    const s = autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: foundIn(issueVerdict()), create: null })!);
     const c = createLine(kept(CCD_REFUSAL));
     expect(s).toContain('sandbox check');
     expect(s).not.toContain('stands above the workspace');
@@ -192,14 +190,14 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
       expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt(o), { sandbox: null, create: null })!))
         .toBe(`The latest start (${ID}) failed: ${ATTEMPT_OUTCOME_MAP[o]}.`);
     }
-    for (const o of ['retired', 'consent-off'] as const) expect(autoStartLastFailureOf(attempt(o), { sandbox: readAgain(issueVerdict()), create: null })).toBeNull();
-    expect(autoStartLastFailureOf(null, { sandbox: readAgain(issueVerdict()), create: null })).toBeNull();
+    for (const o of ['retired', 'consent-off'] as const) expect(autoStartLastFailureOf(attempt(o), { sandbox: foundIn(issueVerdict()), create: null })).toBeNull();
+    expect(autoStartLastFailureOf(null, { sandbox: foundIn(issueVerdict()), create: null })).toBeNull();
   });
 });
 
 describe('autoStartFailedItemInput: the stop\'s words, then the latest failure', () => {
   const failure: AutoStartLastFailure = { kind: 'sandbox', sessionId: ID,
-    report: { read: true, unheld: [{ check: 'instructions', word: 'not-in-profile' }], build: BUILD, testBox: null } };
+    found: { checks: [{ check: 'instructions', word: 'not-in-profile' }], build: BUILD, testBox: null } };
   it('with a failure, the why is the stop\'s own words and then the failure\'s line; the title is the stop\'s', () => {
     const input = autoStartFailedItemInput('ceiling', failure);
     expect(input.title).toBe(AUTOSTART_FAILED_ITEM_WORDS.ceiling.title);
@@ -245,7 +243,7 @@ describe('the lane\'s one write raises the stop item with the latest failure nam
   it('a stop stored with a failure handed in raises one item whose why names it', () => {
     const coord = openStore();
     seedConsentOn(coord.db);
-    const lastFailure = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: readAgain(issueVerdict()), create: null });
+    const lastFailure = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: foundIn(issueVerdict()), create: null });
     const r = coord.recordActIntent({
       consentSeen: consentKeyOf(consentRead(coord.db)), verdict: FAILED_CEILING, facts: FACTS as never, at: NOW, newId: 'overlord-new', lastFailure,
     });
@@ -346,7 +344,7 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     expectNoPrivateText(lines[0]!);
   });
 
-  it('a start the sandbox check failed: the item names the failed property from the start\'s stored report', async () => {
+  it('a start the sandbox check failed: the item names the failed property as the settle found it', async () => {
     const g = await passRig({ act: true });
     twoFailedBefore(g);
     const pass = startPassOf(g.deps);
@@ -372,12 +370,17 @@ describe('the pass names the latest failed start in the item its stop raises (#4
       },
     } as StartLoadsReport;
     expect(g.r.coord.insertStartLoads(NEW_ID, report, T0 + 200)).toMatchObject({ ok: true });
-    expect(g.r.coord.failPending(NEW_ID, 'overlord-sandbox-unmet', T0 + 300, true)).toMatchObject({ ok: true, changed: true });
+    expect(await settleLoads({
+      serial: g.serial, expected: () => e, read: () => g.r.coord.designationRead(), drain: async () => undefined,
+      goLive: () => { throw new Error('this start never goes live'); },
+      failPending: (id, at, stop) => g.r.coord.failPending(id, 'overlord-sandbox-unmet', at, true, stop),
+      workspaceOf: async () => ({ kind: 'measured', project: OVERLORD_PROJECT }),
+    }, g.r.coord, NEW_ID, (start as { id: number }).id, () => T0 + 300)).toMatchObject({ act: 'fail-pending' });
     g.clock.t = T0 + 1000;
     await pass();
     expect(whys(g)).toHaveLength(1);
     // A build with no measured own lists leaves skills and agents unmeasured (review 5982 F2): the line names them as unmeasured. The
-    // report itself says an instruction file lay outside the workspace, so that check is said to have failed, registry read or not.
+    // report itself says an instruction file lay outside the workspace, so that check is said to have failed.
     expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) failed the sandbox check on `
       + 'Claude Code 9.9.9: instructions failed (not in the profile); skills unmeasured; agents unmeasured; workspace failed (outside the workspace).']);
   });

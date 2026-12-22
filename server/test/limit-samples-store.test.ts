@@ -109,6 +109,7 @@ describe('the migration (the plan\'s F15)', () => {
     // version before limit samples (190, the own-lists unread bound's two columns, needs no line of its own: they go with
     // claude_build_own_lists below; nor does an account hold's failed launch checks, 192, #5570: the column goes with
     // overlord_account_holds).
+    first.exec('ALTER TABLE overlord_designation DROP COLUMN attemptFindings;'); // 192, a stopped attempt's findings (#5570)
     first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18

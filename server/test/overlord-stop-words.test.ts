@@ -13,12 +13,14 @@ import {
 import { autoStartFailedItemInput } from '../src/coord/overlordAutoStartStore.js';
 import { startPassOf } from '../src/coord/overlordStartPass.js';
 import { settleLoads } from '../src/continuity/routes.js';
-import { expectedSurfaceOf, sandboxVerdict, storedStartProperties } from '../src/continuity/sandboxCheck.js';
+import { expectedSurfaceOf, sandboxVerdict } from '../src/continuity/sandboxCheck.js';
 import { launchDigestOf } from '../src/continuity/launchProfile.js';
 import type { StartLoadsReport } from '../src/continuity/startLoads.js';
-import { failedChecksOf, recordedChecksOf, safeBuildOf, safeCheckOf, stopLogged, unheldChecksOf, type SafeCheck } from '../../shared/launch-check.js';
+import {
+  failedChecksOf, recordedChecksOf, safeBuildOf, safeCheckOf, stopFindingsOf, stopLogged, unheldChecksOf, type SafeCheck,
+} from '../../shared/launch-check.js';
 import { testBoxStandingOf, type OwnListsRow, type TestBoxBuildStanding } from '../../shared/ownListsLane.js';
-import { ownListsRecipeVersion } from '../../shared/ownListsResult.js';
+import { OWN_LISTS_CHECKS, ownListsRecipeVersion } from '../../shared/ownListsResult.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { GEN } from './overlordConsentRig.js';
 import { NEW_ID, T0, closeRigs, passRig, type PassRig } from './overlordStartPassRig.js';
@@ -34,8 +36,8 @@ const UUID = '22222222-2222-4222-8222-222222222222';
 const e = expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
 
 const unmeasured = (...checks: string[]): SafeCheck[] => checks.map((c) => safeCheckOf(c, 'unmeasured')!);
-const stopped = (unheld: readonly SafeCheck[], testBox: TestBoxBuildStanding | null, build: string | null = B): AutoStartLastFailure =>
-  ({ kind: 'sandbox', sessionId: ID, report: { read: true, unheld, build, testBox } });
+const stopped = (checks: readonly SafeCheck[], testBox: TestBoxBuildStanding | null, build: string | null = B): AutoStartLastFailure =>
+  ({ kind: 'sandbox', sessionId: ID, found: { ...stopFindingsOf({ build, checks })!, testBox } });
 const at = (entry: TestBoxBuildStanding['entry'], builtInLists: TestBoxBuildStanding['builtInLists'] = 'unmeasured'): TestBoxBuildStanding => ({ entry, builtInLists });
 
 const NOT_LISTED = `Claude Code ${B} has no entry in Settings, Debug, Test box builds; it must first be listed there.`;
@@ -44,8 +46,10 @@ const LISTED = `Claude Code ${B} is listed in Settings, Debug, Test box builds, 
 const NO_LISTS = `Claude Code ${B} has no measured built-in lists, which is not an account fault.`;
 
 /** One start through the real pass and settle, on a build with no entry, the third failure in the lane's window: the raised item, every
- *  line logged and the hold rows. */
-async function stopOf(over: Partial<StartLoadsReport>, loaded: Partial<StartLoadsReport['loaded']>, rigged: (g: PassRig) => void = () => undefined) {
+ *  line logged and the hold rows. `since` changes the store between the settle and the pass that raises the item; `at` is what the
+ *  settle checks the start against, and the project its registry row names. */
+async function stopOf(over: Partial<StartLoadsReport>, loaded: Partial<StartLoadsReport['loaded']>, rigged: (g: PassRig) => void = () => undefined,
+  since: (g: PassRig) => void = () => undefined, at: { expected?: typeof e; project?: string } = {}) {
   const g = await passRig({ act: true });
   g.r.db.prepare(
     'INSERT INTO overlord_autostart (id, failedStarts, backoffCount, nextTryAt, updatedAt) VALUES (1, ?, 2, ?, ?) '
@@ -67,12 +71,13 @@ async function stopOf(over: Partial<StartLoadsReport>, loaded: Partial<StartLoad
   try {
     g.clock.t = T0 + 300;
     const { act } = await settleLoads({
-      serial: g.serial, expected: () => e, read: () => g.r.coord.designationRead(), drain: async () => undefined,
+      serial: g.serial, expected: () => at.expected ?? e, read: () => g.r.coord.designationRead(), drain: async () => undefined,
       goLive: () => { throw new Error('this start never goes live'); },
       failPending: (id, when, hold) => g.r.coord.failPending(id, 'overlord-sandbox-unmet', when, true, hold),
-      workspaceOf: async () => ({ kind: 'measured', project: OVERLORD_PROJECT }), laneOf: async () => 'lane-a',
+      workspaceOf: async () => ({ kind: 'measured', project: at.project ?? OVERLORD_PROJECT }), laneOf: async () => 'lane-a',
     }, g.r.coord, NEW_ID, start.id, () => g.clock.t);
     expect(act).toBe('fail-pending');
+    since(g);
     g.clock.t = T0 + 1000;
     await pass();
   } finally { console.warn = real; }
@@ -104,6 +109,14 @@ describe('the one redacting reader', () => {
     expect(recordedChecksOf([known, { check: 'tools', reason: 'unmeasured' }])).toEqual({ checks: [known], unread: true });
     for (const raw of ['unreadable', {}, undefined, 7]) expect(recordedChecksOf(raw)).toEqual({ checks: [], unread: true });
   });
+  it('a stop\'s findings keep no detail, name a build only when it is a version, and are never a part taken for the whole', () => {
+    const tools = safeCheckOf('tools', 'not-in-profile')!;
+    expect(stopFindingsOf({ build: B, checks: [{ ...tools, detail: 'stray-tool' }] })).toEqual({ build: B, checks: [tools] });
+    expect(stopFindingsOf({ build: 'a1b2c3d4a1b2c3d4', checks: [tools] })).toEqual({ build: null, checks: [tools] });
+    for (const raw of [null, 7, {}, { build: B, checks: [] }, { build: B, checks: ['tools'] }, { build: B, checks: [tools, { check: 'tools', word: 'a-newer-word' }] }]) {
+      expect(stopFindingsOf(raw), JSON.stringify(raw)).toBeNull();
+    }
+  });
   it('a build is said only when it is a version', () => {
     expect(safeBuildOf(B)).toBe(B);
     for (const v of ['a1b2c3d4a1b2c3d4', '9.9.9-a1b2c3d4', '12345678', null]) expect(safeBuildOf(v), String(v)).toBeNull();
@@ -115,7 +128,7 @@ describe('a stop mixing failed and unmeasured checks (L1, L4, L5)', () => {
   it('the item and the log name each check with its own word, on its build, and nothing of what the start loaded', async () => {
     const s = await stopOf({}, { tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__stray-server__search'], toolServers: ['door', 'stray-server'] });
     expect(s.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) failed the sandbox check on Claude Code ${B}: `
-      + 'tools failed (not in the profile); tool-servers failed (not in the profile); skills unmeasured; agents unmeasured; workspace unmeasured.');
+      + 'tools failed (not in the profile); tool-servers failed (not in the profile); skills unmeasured; agents unmeasured.');
     expect(s.settled).toBe(`ccrc-server: the sandbox check failed for ${NEW_ID} on Claude Code ${B} (tools failed: not-in-profile; `
       + 'tool-servers failed: not-in-profile; skills unmeasured; agents unmeasured); stopping it');
     for (const text of [s.why, s.how.join('\n'), s.log.join('\n'), JSON.stringify(s.holds)]) expect(text).not.toMatch(/stray|built-in lists|own lists|not read/i);
@@ -135,7 +148,7 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
   it('through the lane: its sentence, its one line of guidance, no button, no hold, and a log that calls nothing failed', async () => {
     const s = await stopOf({}, {});
     expect(s.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) was stopped on Claude Code ${B}: skills unmeasured; `
-      + `agents unmeasured; workspace unmeasured. ${NO_LISTS}`);
+      + `agents unmeasured. ${NO_LISTS}`);
     expect(s.how).toEqual([NOT_LISTED]);
     expect([s.action, s.options]).toEqual([null, null]);
     expect(s.holds).toEqual([]);
@@ -144,7 +157,7 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
   it('a build list that cannot be read still raises the item, with no guidance made up in its place', async () => {
     const s = await stopOf({}, {}, (g) => { g.r.coord.claudeBuilds = () => { throw new Error('the table is gone'); }; });
     expect(s.how).toEqual([]);
-    expect(s.why).toContain(`was stopped on Claude Code ${B}: skills unmeasured; agents unmeasured; workspace unmeasured.`);
+    expect(s.why).toContain(`was stopped on Claude Code ${B}: skills unmeasured; agents unmeasured.`);
     expect(s.why).not.toContain('account');
   });
   it('its guidance is the build\'s own standing in the test box\'s list, whole, and nothing is added to it', () => {
@@ -178,10 +191,10 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
 });
 
 describe('every other stop keeps the standing steps whole (L5)', () => {
-  it('an account\'s own failure, another profile, a report not read, one that holds now, a create failure and none', () => {
+  it('an account\'s own failure, another profile, nothing on record, a create failure and none', () => {
     const last = (outcome: 'create-failed' | 'deadline-passed') => autoStartLastFailureOf({ sessionId: ID, outcome, at: 1 }, { sandbox: null, create: null });
     for (const f of [stopped([safeCheckOf('hooks', 'not-in-profile')!], at('unlisted')), stopped([safeCheckOf('profile', 'differs-from-profile')!], at('listed')),
-      { kind: 'sandbox', sessionId: ID, report: { read: false } } as const, stopped([], at('unlisted')), last('create-failed'), last('deadline-passed'), null]) {
+      { kind: 'sandbox', sessionId: ID, found: null } as const, last('create-failed'), last('deadline-passed'), null]) {
       expect(autoStartFailedItemHow(f)).toEqual(AUTOSTART_FAILED_ITEM_HOW);
       expect(autoStartFailedItemInput('ceiling', f).how).toEqual(AUTOSTART_FAILED_ITEM_HOW);
     }
@@ -189,26 +202,76 @@ describe('every other stop keeps the standing steps whole (L5)', () => {
   });
 });
 
-describe('a stored report read again: the workspace check', () => {
-  const ws = (over: Partial<Parameters<typeof heldReport>[1]>, loaded = {}) =>
-    unheldChecksOf(storedStartProperties(e, heldReport(e, over, loaded), { kind: 'none' })).filter((c) => c.check === 'workspace');
-  it('failed when the report itself shows it, and unmeasured, never failed or held, when only the registry would say', () => {
-    expect(ws({ cwdInWorkspace: false })).toEqual([{ check: 'workspace', word: 'outside-workspace' }]);
-    expect(ws({}, { instructions: [{ type: 'User', name: 'CLAUDE.md', inWorkspace: false, sha256: 'a'.repeat(64) }] })).toEqual([{ check: 'workspace', word: 'outside-workspace' }]);
-    expect(ws({})).toEqual([{ check: 'workspace', word: 'unmeasured' }]);
-    expect(ws({ cwdInWorkspace: null })).toEqual([{ check: 'workspace', word: 'unmeasured' }]);
+describe('the item says what the settle found, whatever changed before the item was raised (review 6533 F1)', () => {
+  const own = Object.values(FIXTURE_OWN_LISTS)[0]!;
+  const listing = (skills: readonly string[]) => expectedSurfaceOf('overlord', { [B]: { ...own, skills: [...skills] } })!;
+  /** The capture lane's clean result for this build: from now on the check is served these lists. */
+  const measured = (skills: readonly string[]) => (g: PassRig): void => {
+    expect(g.r.coord.recordOwnLists({ build: B, digest: launchDigestOf('overlord'), role: 'overlord', version: ownListsRecipeVersion, word: 'listed',
+      skills: [...skills], agents: [...own.agents], builtInTypes: [], evidence: OWN_LISTS_CHECKS.map((check) => ({ check, clean: true, detail: null })) }, T0 + 400)).toBe(true);
+  };
+  const added = [...own.skills, 'later-skill'];
+  const loadedMore = { skills: [...heldReport(e).loaded.skills, 'later-skill'] };
+
+  it('a failed start whose stored report holds by then keeps its failed check and the standing steps whole', async () => {
+    const s = await stopOf({}, loadedMore, undefined, measured(added), { expected: listing(own.skills) });
+    // The report does hold now, on the lists the check is served since: judged again, it would name no failed check.
+    expect(sandboxVerdict(listing(added), heldReport(e, { claudeVersion: B }, loadedMore), { kind: 'measured', project: OVERLORD_PROJECT }).engaged).toBe(true);
+    expect(s.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) failed the sandbox check on Claude Code ${B}: skills failed (not in the profile).`);
+    expect(s.how).toEqual([...AUTOSTART_FAILED_ITEM_HOW]);
+    expect(s.settled).toContain('(skills failed: not-in-profile)');
+    expect(s.holds).toHaveLength(1);
+  });
+  it('an unmeasured start whose stored report fails by then is still never called failed, and still gets the test-box line alone', async () => {
+    const s = await stopOf({}, loadedMore, (g) => { g.r.coord.noteClaudeBuildsSeen([B], T0); }, measured(own.skills));
+    expect(s.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) was stopped on Claude Code ${B}: skills unmeasured; agents unmeasured.`);
+    expect(s.how).toEqual([LISTED]);
+    expect(s.holds).toEqual([]);
+  });
+  it('a workspace only the registry shows to be wrong is said to have failed, as the log says it', async () => {
+    const s = await stopOf({}, {}, undefined, undefined, { project: 'project-a' });
+    expect(s.why).toContain('skills unmeasured; agents unmeasured; workspace failed (outside the workspace).');
+    expect(s.settled).toContain('workspace failed: outside-workspace');
+    expect(s.how).toEqual([...AUTOSTART_FAILED_ITEM_HOW]);
+  });
+  it('with nothing on record for that attempt, the item says so and keeps the standing steps', async () => {
+    const other = JSON.stringify({ sessionId: 'overlord-other', build: B, checks: unmeasured('skills') });
+    const newer = JSON.stringify({ sessionId: NEW_ID, build: B, checks: [...unmeasured('skills'), { check: 'skills', word: 'a-newer-word' }] });
+    const none = JSON.stringify({ sessionId: NEW_ID, build: B, checks: [] });
+    // null: a server older than the record ended the attempt; `other`: one run after a rollback left an earlier attempt's record.
+    for (const stored of [null, other, newer, none, '{']) {
+      const s = await stopOf({}, {}, undefined, (g) => { g.r.db.prepare('UPDATE overlord_designation SET attemptFindings = ?').run(stored); });
+      expect(s.why, String(stored)).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) was stopped at the sandbox check; what the check found is not on record.`);
+      expect(s.how).toEqual([...AUTOSTART_FAILED_ITEM_HOW]);
+    }
+  });
+  it('a later attempt that ends with nothing found leaves no earlier findings behind', async () => {
+    const { r: { coord, db } } = await passRig();
+    db.prepare("INSERT INTO overlord_designation (id, pendingId, pendingKind, pendingSince, pendingDeadlineAt, pendingActor, pendingActorKind, pendingActorIssuer, pendingActorStrength, "
+      + "term, designatedTerm, model, accountPools, pastIds, stopsOwed, actor, updatedAt, attemptFindings) VALUES (1, 'overlord-later', 'designate', 1, 2, 'op', 'operator', 'account-gate', 'operator', "
+      + "0, 0, 'opus', '{\"pools\":[],\"untagged\":true}', '[]', '[]', 'op', 1, 'earlier')").run();
+    expect(coord.failPending('overlord-later', 'deadline-passed', 3, false)).toMatchObject({ ok: true, changed: true });
+    expect(db.prepare('SELECT attemptId, attemptFindings FROM overlord_designation').get()).toEqual({ attemptId: 'overlord-later', attemptFindings: null });
   });
 });
 
 describe('testBoxStandingOf: what the build list shows and offers', () => {
   const digest = launchDigestOf('overlord');
   const trusted = { build: B, capture: 'pass' } as Parameters<typeof testBoxStandingOf>[1][number];
-  const standing = (records: Parameters<typeof testBoxStandingOf>[1], rows: readonly OwnListsRow[] = []) => testBoxStandingOf(B, records, rows, digest, ownListsRecipeVersion);
+  const standing = (records: Parameters<typeof testBoxStandingOf>[1], rows: readonly OwnListsRow[] = []) => testBoxStandingOf(B, records, rows, {}, digest, ownListsRecipeVersion);
   it('a build no row records is not listed; a failed one is offered Capture again; a queued or a trusted one no step', () => {
     expect(standing([])).toEqual(at('unlisted'));
     expect(standing([{ ...trusted, build: '9.9.8' }])).toEqual(at('unlisted'));
     expect(standing([{ ...trusted, capture: 'fail' }])).toEqual(at('recapture'));
     expect(standing([trusted])).toEqual(at('listed'));
+  });
+  it('a given-up capture offers Capture again only for the Overlord\'s own current profile, the row the build list draws the button from', async () => {
+    const { r: { coord } } = await passRig();
+    for (const n of [1, 2, 3]) coord.markOwnListsAttempt(B, digest, 'overlord', T0 + n, 'sent', ownListsRecipeVersion, 'fault');
+    const [givenUp] = coord.claudeBuildOwnListRows();
+    expect(standing([trusted], [givenUp!])).toEqual(at('recapture'));
+    expect(standing([trusted], [{ ...givenUp!, digest: 'd'.repeat(64) }])).toEqual(at('listed'));
+    expect(standing([trusted], [{ ...givenUp!, role: 'researcher' }])).toEqual(at('listed'));
   });
 });
 

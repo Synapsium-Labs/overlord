@@ -291,13 +291,15 @@ export function captureAgainPlan(
 /** Where one build stands for the test box's build list, for the stop item of an Overlord start whose check was not measured.
  *  `entry`: `unlisted` when no trust row records the build (the list draws those rows and no other), `recapture` when the
  *  operator's Capture again would act on it ({@link captureAgainPlan}, the door's own decision), else `listed`, with no step
- *  offered. `builtInLists`: whether the sandbox check is served this build's lists ({@link ownListsServedOf}, its own rule). */
+ *  offered. `builtInLists`: whether the sandbox check is served this build's lists: `served` is what it is served now, for this
+ *  digest and version ({@link ownListsServedOf}, read by the caller as the check reads it). */
 export interface TestBoxBuildStanding { readonly entry: 'unlisted' | 'recapture' | 'listed'; readonly builtInLists: 'measured' | 'unmeasured' }
-export function testBoxStandingOf(build: string, records: readonly ClaudeBuildRecord[], rows: readonly OwnListsRow[], digest: string, version: string): TestBoxBuildStanding {
+export function testBoxStandingOf(build: string, records: readonly ClaudeBuildRecord[], rows: readonly OwnListsRow[],
+  served: ClaudeCodeOwnLists, digest: string, version: string): TestBoxBuildStanding {
   const trust = records.find((r) => r.build === build);
   const own = rows.find((r) => r.build === build && r.digest === digest && r.role === OWN_LISTS_LANE_ROLE);
   return {
     entry: trust === undefined ? 'unlisted' : captureAgainPlan(build, trust, own, version).kind === 'act' ? 'recapture' : 'listed',
-    builtInLists: Object.hasOwn(ownListsServedOf(rows, digest, version), build) ? 'measured' : 'unmeasured',
+    builtInLists: Object.hasOwn(served, build) ? 'measured' : 'unmeasured',
   };
 }

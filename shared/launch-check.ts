@@ -56,6 +56,22 @@ export function recordedChecksOf(raw: unknown): { readonly checks: readonly Fail
   return { checks: known, unread: known.length !== raw.length };
 }
 
+/** What the settle found of a start it stopped: the build its report names, and every check that did not hold. The stop item says
+ *  these and never judges the stored report again, so a later release or list cannot change what the start was stopped for. */
+export interface StopFindings { readonly build: string | null; readonly checks: readonly [SafeCheck, ...SafeCheck[]] }
+/** Findings through the one reader, both as they are recorded and as they are read back: null when there is no check, or any entry
+ *  is not one this build knows, so a part is never taken for the whole. */
+export function stopFindingsOf(raw: unknown): StopFindings | null {
+  const r = typeof raw === 'object' && raw !== null ? (raw as { build?: unknown; checks?: unknown }) : {};
+  if (!Array.isArray(r.checks)) return null;
+  const [first, ...rest] = (r.checks as readonly unknown[]).map((e) => {
+    const c = typeof e === 'object' && e !== null ? (e as { check?: unknown; word?: unknown }) : {};
+    return safeCheckOf(c.check, c.word);
+  });
+  if (first === undefined || first === null || rest.includes(null)) return null;
+  return { build: safeBuildOf(r.build), checks: [first, ...(rest as SafeCheck[])] };
+}
+
 /** A check as a person reads it: `tools failed (not in the profile)`, or `skills unmeasured`. */
 export const checkSaid = (c: SafeCheck): string =>
   (c.word === 'unmeasured' ? `${c.check} unmeasured` : `${c.check} failed (${REASON_SAID[c.word]})`);

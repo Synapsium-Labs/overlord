@@ -3,7 +3,8 @@
 // Ring L3, context C5. ONE table, `overlord_designation` (migration 83), its ONE row (`id = 1`), and the only functions that
 // write it: `designatePending`, `rebindPending` (designation B), `bindPendingGeneration`, `goLive`, `failPending`, `retire`,
 // `applyDesignationRestoreInTx`, `stopDone`, and the Settings doors' `setModelClass` and `setAccountSet` (designation C).
-// `designationRead` is the one reader. Writes are synchronous, each in one `tx(db, …)` (the caller's transaction for Confirm).
+// `designationRead` is the one reader, but for a failed attempt's findings, which `attemptFindings` reads for the stop item.
+// Writes are synchronous, each in one `tx(db, …)` (the caller's transaction for Confirm).
 //
 // THE AUTHORITY DUTIES (the journal's "THE CALLER'S DUTIES", `overlordAuthorityJournal.ts#OverlordAuthorityJournal`): a writer
 // that records an authority move calls `appendInTx` BEFORE it writes the row, checks the answer, and on `{ok:false}` writes no
@@ -31,7 +32,7 @@ import {
   type AttemptOutcome, type DesignationRead, type DesignationView, type OverlordModelClass, type PendingKind,
 } from '../../../shared/overlord-designation.js';
 import type { PoolSet } from '../../../shared/poolset.js';
-import type { FailedCheck } from '../../../shared/launch-check.js';
+import { failedChecksOf, stopFindingsOf, type StopFindings } from '../../../shared/launch-check.js';
 import { readActorColumns, type ActorWire } from '../../../shared/overlord-identity.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';
 import { CONSENT_ACTOR_COLUMNS, consentRefOf, isAccountGateOperator, isConsentActor } from '../auth/attributionIdentity.js';
@@ -167,6 +168,17 @@ export function designationRead(db: DatabaseSync): DesignationRead {
   } catch (e) {
     return { kind: 'unmeasured', why: `the designation row could not be read: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/** What the settle found of the failed attempt `sessionId`, as `failPending` recorded it, or null when nothing readable stands for
+ *  that attempt: an attempt an older server ended, a record of another attempt, a value this build does not know, or a failed
+ *  read. The stop item says the same of each, so they are one answer. */
+export function attemptFindings(db: DatabaseSync, sessionId: string): StopFindings | null {
+  try {
+    const stored = (db.prepare('SELECT attemptFindings FROM overlord_designation WHERE id = 1').get() as { attemptFindings: string | null } | undefined)?.attemptFindings;
+    const raw = JSON.parse(stored ?? 'null') as { readonly sessionId?: unknown } | null;
+    return raw?.sessionId === sessionId ? stopFindingsOf(raw) : null;
+  } catch { return null; }
 }
 
 /** The row as a writer builds on it, inside its transaction: `null` for none, a view, or the unreadable answer. */
@@ -389,37 +401,43 @@ function goLiveRebind(db: DatabaseSync, add: (entry: OverlordAuthorityMove) => A
 
 // ── failPending ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The stop a settle hands with its failure: the start, what the check found of it, and the account to hold for it, if any. */
+export interface SettledStop { readonly startId: number; readonly found?: StopFindings | null; readonly lane?: string }
+
 /** `held`: the account hold the caller handed, as the one hold writer answered it; absent when none was handed. */
 export type FailResult = { ok: true; changed: boolean; held?: HoldWrite } | { ok: false; reason: 'bad-outcome' } | RowUnreadable;
 
 /** The pending attempt ended without going live: clear the slot, write its outcome, and owe its stop when asked. Only for the
  *  pending id. It never touches the term or a live binding, and appends nothing. A generation the pending body minted (it is
- *  `overlord` by `identityOf` from its start) ends `retired` in the same transaction (review 2366 N3). `hold`, when the settle
- *  hands one (`holdOfStart` ruled the failed start's account held; renewal readings G, ticket
- *  first-start-failure-holds-its-account), is written by the one hold writer in the same transaction, so the failure and its
- *  hold commit or roll back together; a hold the table refuses is answered in `held` and never undoes the failure. */
+ *  `overlord` by `identityOf` from its start) ends `retired` in the same transaction (review 2366 N3). `stop` is the settle's: what
+ *  it found is recorded on the attempt, for the stop item (#5570). Its `lane`, when the settle names one (`holdOfStart` ruled the
+ *  failed start's account held; renewal readings G, ticket first-start-failure-holds-its-account), is held, with the failed ones
+ *  of those checks, by the one hold writer in the same transaction, so the failure and its hold commit or roll back together; a
+ *  hold the table refuses is answered in `held` and never undoes the failure. */
 export function failPending(db: DatabaseSync, sessionId: string, outcome: AttemptOutcome, at: number, owesStop: boolean,
-  hold?: { readonly lane: string; readonly startId: number; readonly checks?: readonly FailedCheck[] }): FailResult {
+  stop?: SettledStop): FailResult {
   if (!Object.hasOwn(ATTEMPT_OUTCOME_MAP, outcome)) return { ok: false, reason: 'bad-outcome' };
   return tx(db, (): FailResult => {
     const h = held(db);
     if ('ok' in h) return h;
     const p = h.row?.pending ?? null;
     if (h.row === null || p === null || p.sessionId !== sessionId) return { ok: true, changed: false };
-    failPendingInTx(db, h.row, p, outcome, at, owesStop);
-    const w = hold === undefined ? undefined : holdAccount(db, { ...hold, at });
+    failPendingInTx(db, h.row, p, outcome, at, owesStop, stop?.found);
+    const w = stop?.lane === undefined ? undefined : holdAccount(db, { lane: stop.lane, startId: stop.startId, at, checks: failedChecksOf(stop.found?.checks ?? []) });
     return w === undefined ? { ok: true, changed: true } : { ok: true, changed: true, held: w };
   });
 }
 
 /** The one step that ends a pending attempt, inside the caller's transaction: `failPending`'s, and go-live's consent re-check's
  *  (auto-start PR 3, Task 6). Clears the slot, writes the outcome, owes the stop when asked, ends the body's generation and stamps
- *  its `failed` line with the attempt's own actor. Appends nothing. */
+ *  its `failed` line with the attempt's own actor. Appends nothing. `attemptFindings` is written every time, null when nothing was
+ *  found, and names its attempt: a server older than it, run after a rollback, ends a later attempt and leaves it as it was. */
 function failPendingInTx(db: DatabaseSync, row: DesignationView, p: NonNullable<DesignationView['pending']>, outcome: AttemptOutcome, at: number,
-  owesStop: boolean): void {
+  owesStop: boolean, found?: StopFindings | null): void {
   const owed = owesStop ? withId(row.stopsOwed, p.sessionId) : row.stopsOwed;
-  db.prepare(`UPDATE overlord_designation SET ${CLEAR_PENDING}, attemptId = ?, attemptOutcome = ?, attemptAt = ?, stopsOwed = ?, updatedAt = ? WHERE id = 1`)
-    .run(p.sessionId, outcome, at, JSON.stringify(owed), at);
+  const findings = stopFindingsOf(found);
+  db.prepare(`UPDATE overlord_designation SET ${CLEAR_PENDING}, attemptId = ?, attemptOutcome = ?, attemptAt = ?, attemptFindings = ?, stopsOwed = ?, updatedAt = ? WHERE id = 1`)
+    .run(p.sessionId, outcome, at, findings === null ? null : JSON.stringify({ sessionId: p.sessionId, ...findings }), JSON.stringify(owed), at);
   endOverlordGeneration(db, p.sessionId, at); // the failed attempt's body never went live: its generation ends here (N3)
   stampLines(db, [designationLine(p.sessionId, 'failed', p.actorDetail, at)]); // no append: the attempt's actor, as its row recorded it
 }
