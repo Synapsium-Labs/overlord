@@ -480,8 +480,10 @@ Definition of done (spec §5, copied verbatim in meaning):
 
 State on 2026-12-22, later: the docs PR #5627, the ledger PR #5626 and #5596 have merged, so the pair-status tests' ids
 were issued (HPAIR-1 to 4, OVD-S116 to S127). Their tests PR #5630 is in one focused fix round (S116's ssh protections)
-before the queue. Next on run 6456: pair-step's tests, which carry the pending-record pin (call 7173), then the later
-host-pairing slices and their implementation, behind the owed checks under Carried constraints. Waves left: 3 to 6.
+before the queue. Next on run 6456, once #5630 lands: the read-only pair-status implementation, with the kit's Promise
+sync and the checks owed under Carried constraints (the merged plan's step 2); then pair-step's tests, which carry the
+pending-record pin (call 7173), and its implementation (step 3); then the plan's remaining delivery steps. Waves left: 3
+to 6.
 
 State on 2026-12-22, morning (kept for the record): settings S6 (#5615) has merged. Run 6456 stays open for its docs PR (the root `CLAUDE.md` export
 sentence and `agent/CLAUDE.md`'s paragraph for the `settings-write` op) and the local pair-status tests, whose Promise
