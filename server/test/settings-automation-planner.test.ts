@@ -41,6 +41,7 @@ import { SettingsSnapshots, registerSettingsRoutes } from '../src/settings/route
 import type { Deps } from '../src/server.js';
 import { updateIntentWriters } from '../src/update/updateIntentSetting.js';
 import { testDeps } from './helpers.js';
+import { noFreshBox } from './settingsFixture.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const CAP = 'fleet.workersCap';
@@ -126,9 +127,9 @@ const rig = async (o: RigOpts = {}) => {
     if (ask.stepUp === true && !t.steppedUp) { void refuseRoute(reply, 'step-up-required'); return { pass: false }; }
     return { pass: true, actor: { kind: 'device' } as unknown as AccountActor, sessionIdHash: 'h' };
   };
-  registerSettingsRoutes(app, { authEnabled: armed, sessionAuth, mailToken: () => null, snapshots, read });
+  registerSettingsRoutes(app, { authEnabled: armed, sessionAuth, mailToken: () => null, snapshots, freshBox: noFreshBox, read });
   registerSettingsApplyRoutes(app, {
-    read, snapshots, writers, gate, operator: () => ({ kind: 'operator', subject: 'device-a 0123abcd' }) as unknown as RecordedActor,
+    freshBox: noFreshBox, read, snapshots, writers, gate, operator: () => ({ kind: 'operator', subject: 'device-a 0123abcd' }) as unknown as RecordedActor,
     serial: (fn) => handle.serial(fn), authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },
   });
   return t;

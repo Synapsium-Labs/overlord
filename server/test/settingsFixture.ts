@@ -2,6 +2,7 @@
 // would answer it, shared by the compose test and the route test. Neutral names only: this repository is public.
 import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
 import type { ReadingRow, SettingsReadings } from '../src/settings/compose.js';
+import type { BoxSettingsSource } from '../src/settings/readings.js';
 
 export const reading = (keys: string[], value: unknown, derived?: boolean): ReadingRow =>
   ({ keys, reading: derived === undefined ? { value } : { value, derived } });
@@ -55,4 +56,10 @@ export const example1 = (): SettingsReadings => ({
     v(['measured', 'workersCap'], 3),
     v(['measured', 'node-2', 'sessionSliceMemoryMax'], '12G'),
   ],
+});
+
+/** The doors' `freshBox` for a test whose `read` ignores its box source (the readings are canned): a source that lists no node.
+ *  settings-3b: Export, Check and Apply take a fresh box read, and these fixtures stand in for it. */
+export const noFreshBox = async (): Promise<BoxSettingsSource> => ({
+  nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'canned readings take no box read' }),
 });

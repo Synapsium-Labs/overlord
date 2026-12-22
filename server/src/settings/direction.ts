@@ -6,7 +6,8 @@
 // `authorityDirection`; a decision row's move goes through `decisionRowDirection`'s six rules inside it (D-9653). A side
 // neither the fold nor the decision model's own read can measure answers `unmeasured`, never a guessed default.
 //
-// An `order` entry reads its words narrowest first, a number larger or `true` over `false` as wider. A value the order cannot
+// An `order` entry reads its words narrowest first (its direction's own where it carries them, as a box key that opens a
+// protection does, else its value's), a number larger or `true` over `false` as wider. A value the order cannot
 // place, the derived `"auto"` among them, reads as widening: the conservative side, so an unknown move confirms.
 import { isDecisionRowId, type DecisionRowId, type DecisionRowSide } from '../../../shared/decisionModel.js';
 import { wordsOf, type SettingEntry } from '../../../shared/settingsCatalogue.js';
@@ -28,7 +29,8 @@ const PLAN_OP_KEY = 'settings-plan';
 function orderMove(entry: SettingEntry, from: unknown, to: unknown): SettingMove {
   if (typeof from === 'boolean' && typeof to === 'boolean') return to && !from ? 'widens' : 'narrows';
   if (typeof from === 'number' && typeof to === 'number') return to > from ? 'widens' : 'narrows';
-  const words = wordsOf(entry);
+  const own = entry.direction.kind === 'order' ? entry.direction.words : undefined;
+  const words = own ?? wordsOf(entry);
   if (words !== null && typeof from === 'string' && typeof to === 'string') {
     const a = words.indexOf(from);
     const b = words.indexOf(to);

@@ -29991,7 +29991,7 @@ _settings_now() {
   SETTINGS_NOW="${BASH_REMATCH[1]}"
 }
 _settings_set() {
-  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0 f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 arc=0 what word below=""
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0
   _ccrc_ask_names
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -30017,6 +30017,14 @@ _settings_set() {
   else
     _ccrc_operator_only "settings set"
   fi
+  _settings_set_core "$key" "$val" "$unset" "$expect" "$have_expect"
+}
+# `_settings_set_core <KEY> <VALUE> <unset 0|1> <EXPECT> <have_expect 0|1>` — everything `settings set` does after its guards, from the
+# closed list to the answer, which exits. It holds no guard of its own: `_settings_set` calls it after its guards, and
+# `_settings_box_apply` calls it once per key in a subshell (S9's install step has no terminal). `unset` is its own word here, so
+# a value that spells `--unset` is a value.
+_settings_set_core() {
+  local key="$1" val="$2" unset="$3" expect="$4" have_expect="$5" f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 arc=0 what word below=""
   # The closed list.
   if ! _settings_settable "$key"; then
     if ! _set_spec "$key"; then _settings_answer not-settable "$(_set_text "$key" 64) is not one of ccrc's settings; nothing was written"
@@ -30096,12 +30104,90 @@ _settings_set() {
   else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
 }
 
+# ── ccrc settings export, and ccrc settings apply <file> --box-only (settings plan S6, Task 4) ──
+# `export` prints the console's settings document (`GET /api/settings`, read through `ccrc-api settings show`, which holds the box
+# token) as JSON and only reads: no guard, open to every session. It needs `ccrc-api`, which a server-role box does not install.
+# `apply <file> --box-only [--box <key>]` is the operator's (`_ccrc_operator_only`, as `settings set`'s plain form): it applies the
+# keys of THIS box's entry of an export through `_settings_box_apply`, and leaves the rest of the file in `~/.ccrc/settings-console.json`
+# for the console. The whole file is applied in the console's Edit as JSON (Check, then Apply), never here.
+# The decisions are `deploy/settings-op.mjs`'s, run with the box's node on the placed tree's built shared modules (no second checker).
+_settings_export() {
+  local api="$HOME/.local/bin/ccrc-api" out="" rc=0
+  _ccrc_ask_names
+  [ $# -eq 0 ] || { echo "$PROG: settings export: takes no argument. Usage: $NAME_CCRC settings export" >&2; exit 2; }
+  [ -x "$api" ] || _ccrc_die "settings export: $api is not on this box (a server-role box installs none), so the console's settings document cannot be read here. Nothing was changed."
+  command -v "$CCRC_NODE" >/dev/null 2>&1 || _ccrc_die "settings export: node is not on PATH, and it runs ${CCRC_HERE%/*}/deploy/settings-op.mjs. Nothing was changed."
+  out="$("$api" settings show 2>/dev/null)" || rc=$?
+  [ -n "$out" ] || _ccrc_die "settings export: ccrc-api gave no answer (exit $rc), so the console's settings document was not read. Nothing was changed."
+  "$CCRC_NODE" "$CCRC_HERE/../deploy/settings-op.mjs" document <<< "$out"
+  exit $?
+}
+_settings_apply() {
+  local file="" box="" only=0
+  _ccrc_ask_names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --box-only) only=1 ;;
+      --box) [ $# -ge 2 ] && [ -n "$2" ] || _settings_apply_usage "--box needs the key of this box's entry"; box="$2"; shift ;;
+      -*) _settings_apply_usage "unknown flag $(_set_text "$1" 40)" ;;
+      *) [ -z "$file" ] || _settings_apply_usage "one file"; file="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] || _settings_apply_usage "no file"
+  [ "$only" = 1 ] || { echo "$PROG: settings apply: the whole file is applied in the console's Edit as JSON (Check, then Apply); this box applies its own keys with --box-only. Nothing was changed." >&2; exit 2; }
+  _ccrc_operator_only "settings apply"
+  _settings_box_apply "$file" "$box"
+  exit $?
+}
+_settings_apply_usage() { echo "$PROG: settings apply: $1. Usage: $NAME_CCRC settings apply <file> --box-only [--box <key>]" >&2; exit 2; }
+# `_settings_box_apply <file> [<box>]` — the ONE box-settings write function: `settings apply --box-only` calls it after its guard, and
+# S9's install step calls it from its own spine with no terminal, so it holds no operator guard itself and never calls
+# `_settings_set` (whose plain form does). It reads this box's FILE-LAYER view (`_settings_file_json`: the operator's shell may carry
+# a CCRC_* variable, D-9962), its node id and its recorded role, hands them to `settings-op.mjs box-plan` (G18's pick, the checker
+# with no live document, F8's refusal), and reads back the helper's tab-separated lines: `refuse` stops with nothing written; `set`
+# and `unset` each run `_settings_set_core` in a subshell (its answer EXITS) over `--expect` the value the plan read, so each key is
+# guarded by its own compare and a failed line never undoes an earlier one; `repair` and `skip` print their sentence and write
+# nothing; `console` counts the lines left in ~/.ccrc/settings-console.json. rc 1 when the plan refused or any core answer was a
+# refusal word, after every line ran; rc 0 otherwise. The box compares no whole-document revision: it holds none.
+_settings_box_apply() {
+  local file="${1:-}" box="${2:-}" view nodeid="" role="" plan="" settings_action a b c ans rc=0 bad=0 consoled=0
+  _ccrc_ask_names
+  [ -n "$file" ] || { echo "$PROG: settings apply: no file. Nothing was changed." >&2; return 2; }
+  command -v "$CCRC_NODE" >/dev/null 2>&1 || { echo "$PROG: settings apply: node is not on PATH, and it runs ${CCRC_HERE%/*}/deploy/settings-op.mjs. Nothing was changed." >&2; return 1; }
+  view="$(_settings_file_json 2>/dev/null)" || { echo "$PROG: settings apply: this box's own settings view could not be read. Nothing was changed." >&2; return 1; }
+  if [ -f "$BOX_NODE_ID_FILE" ] && [ -r "$BOX_NODE_ID_FILE" ]; then IFS= read -r nodeid < "$BOX_NODE_ID_FILE" || :; fi
+  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)" || role=""; fi
+  plan="$("$CCRC_NODE" "$CCRC_HERE/../deploy/settings-op.mjs" box-plan "$file" "$nodeid" "$role" ${box:+"$box"} <<< "$view")" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "$PROG: settings apply: the settings helper failed (exit $rc). Nothing was changed." >&2; return 1; }
+  if [[ "$plan" == refuse$'\t'* ]]; then echo "$PROG: settings apply: ${plan#refuse$'\t'}" >&2; return 1; fi
+  while IFS=$'\t' read -r settings_action a b c; do
+    case "$settings_action" in
+      set|unset)
+        if [ "$settings_action" = set ]; then ans="$( _settings_set_core "$a" "$b" 0 "$c" 1 </dev/null )" || :
+        else ans="$( _settings_set_core "$a" "" 1 "$b" 1 </dev/null )" || :; fi
+        case "$ans" in
+          written:\ *|removed:\ *|unchanged:\ *) ;;
+          *) bad=1; [ -n "$ans" ] || ans="no answer: nothing was written" ;;
+        esac
+        printf '%s: %s\n' "$a" "$ans" ;;
+      repair|skip) printf '%s: %s\n' "$a" "$b" ;;
+      console) consoled="$a" ;;
+    esac
+  done <<< "$plan"
+  if [ "$consoled" != 0 ]; then
+    echo "$consoled line(s) of the file are not this box's own settings: they wait in ~/.ccrc/settings-console.json. Apply them in the console (Edit as JSON, then Check, then Apply)."
+  fi
+  return "$bad"
+}
+
 cmd_settings() {
-  # The sub-words (settings plan S5), before the bare form's flag loop, each in a function of its own: the body below is the bare
-  # form's alone (box-settings-read.test.ts reads its words). `export` and `apply` come with settings plan S6.
+  # The sub-words (settings plan S5, S6), before the bare form's flag loop, each in a function of its own: the body below is the bare
+  # form's alone (box-settings-read.test.ts reads its words).
   case "${1:-}" in
     set) shift; _settings_set "$@"; return ;;
-    export|apply) _ccrc_ask_names; _ccrc_die "'$NAME_CCRC settings $1' is not in this build of ccrc yet. Nothing was changed." ;;
+    export) shift; _settings_export "$@"; return ;;
+    apply) shift; _settings_apply "$@"; return ;;
   esac
   local json=0 write=0 k rc val st from why now sj="" tx="" sep="" dl_plain dl_min dl_max o fw cls ap slot
   local s_ok=ok s_refused=refused s_unmeasured=unmeasured f_env=environment f_file=file f_sized=sized f_empty=empty f_default=default
