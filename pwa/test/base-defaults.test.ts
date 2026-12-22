@@ -258,5 +258,7 @@ it.fails('thin native scrollbars yield to system contrast and hidden strips', ()
   }
   const chat = readFileSync(path.join(REPO, 'pwa', 'src', 'session', 'chat.css'), 'utf8');
   expect(declaredValues(chat, '.term-wrap-row--table', 'scrollbar-width')).toEqual(['none']);
+  const companion = readFileSync(path.join(REPO, 'pwa', 'src', 'face', 'companion.css'), 'utf8');
+  expect(declaredValues(companion, '.desktop-overlay .companion-tasks', 'scrollbar-width')).toEqual(['none']);
   expect(declaredValues(chat, '.ask-tabs', 'scrollbar-width')).toEqual([]);
 });
