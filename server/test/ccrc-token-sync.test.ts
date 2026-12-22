@@ -1367,36 +1367,119 @@ describe('ccrc token probe --file <path> [--url <base>] (spec §10.3)', () => {
 // stand-in agent on 127.0.0.1. A `wss` agent presents a certificate signed by a fixture CA that only the fixture's trust store
 // holds (named the two standard ways, OpenSSL's `SSL_CERT_FILE` and Node's `NODE_EXTRA_CA_CERTS`), never the box's own store.
 // @promise OVD-S116
-it.fails('pair-status: the preflight answers exactly reachable or unreachable over the server box\'s own SSH route, refuses bad arguments with exit 2 before asking SSH, writes nothing, and a desktop SSH agent does not count', () => {
+it.fails('pair-status: the preflight answers exactly reachable or unreachable over the server box\'s own SSH route, with strict host-key checking, batch mode and agent forwarding off on its own command line whatever the SSH configuration says; an unknown or a changed host key answers unreachable (12) with no prompt and known_hosts unchanged; bad arguments exit 2 before asking SSH; nothing is written, and a desktop SSH agent does not count', () => {
   const serverHome = mkTmp('pair-preflight-server-');
   const fleetHome = mkTmp('pair-preflight-fleet-');
   const rec = mkTmp('pair-preflight-rec-');
-  // It reaches `fleet-a` with the server box's own identity, `fleet-desktop` only through a forwarded SSH agent, nothing else.
+  const keys = mkTmp('pair-preflight-keys-');
+  // Fixture host keys: the key each fleet host presents, and the old key the server box still holds for fleet-changed.
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'for h in fleet-a fleet-new fleet-changed fleet-desktop old-fleet-changed; do',
+    '  ssh-keygen -q -t ed25519 -N "" -C "$h" -f "$1/k-$h"',
+    '  cut -d " " -f 1,2 "$1/k-$h.pub" > "$1/$h.pub"',
+    'done',
+  ].join('\n'), 'mint', keys], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture host keys: ' + minted.stderr).toBe(0);
+  const pub = (h: string): string => read(join(keys, h + '.pub')).trim();
+  // The server box trusts fleet-a and fleet-desktop as they present themselves, holds an old key for fleet-changed, and
+  // has never seen fleet-new. Its SSH configuration is permissive: it turns host-key checking off, batch mode off and
+  // agent forwarding on. ssh takes the first value it is given for an option, and its command line comes before the
+  // configuration, so only what the preflight puts on its own command line protects it.
+  mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+  const knownHosts = join(serverHome, '.ssh', 'known_hosts');
+  writeFileSync(knownHosts, ['fleet-a ' + pub('fleet-a'), 'fleet-desktop ' + pub('fleet-desktop'),
+    'fleet-changed ' + pub('old-fleet-changed'), ''].join('\n'), { mode: 0o600 });
+  writeFileSync(join(serverHome, '.ssh', 'config'), 'Host *\n  StrictHostKeyChecking no\n  BatchMode no\n  ForwardAgent yes\n', { mode: 0o600 });
+  // The recorded transport models ssh. Each option comes from the command line first, then the configuration, then
+  // ssh's default (StrictHostKeyChecking ask, BatchMode no, ForwardAgent no). Under strict checking an unknown or a
+  // changed host key is refused before standard input is read. With checking off, or accept-new, an unknown key is added
+  // to known_hosts and the connection goes on. Where real ssh would ask the terminal (a host key to confirm, or a
+  // password), it notes a prompt; where the agent would be forwarded, it notes that. It reaches `fleet-a` with the server
+  // box's own identity and `fleet-desktop` only through a forwarded SSH agent; no other name resolves. It keeps to bash 3.
   writeFileSync(join(harnessBin(serverHome), 'ssh'), [
     '#!/usr/bin/env bash',
-    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+    'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(keys),
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$@" > "$REC/$n.argv"',
     'env > "$REC/$n.env"',
-    'cat > "$REC/$n.stdin"',
-    'dest=""; viaagent=yes; [ -n "${SSH_AUTH_SOCK:-}" ] || viaagent=no',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""; cfg="$HOME/.ssh/config"; dest=""',
+    'lc() { printf "%s" "$1" | tr "[:upper:]" "[:lower:]"; }',
+    'set_opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "$(lc "$k")" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=$(lc "$v") ;;',
+    '    batchmode) [ -n "$batch" ] || batch=$(lc "$v") ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=$(lc "$v") ;;',
+    '    identityagent) [ -n "$agent" ] || agent=$(lc "$v") ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
     'while [ $# -gt 0 ]; do',
     '  case "$1" in',
-    '    -o) case "$2" in IdentityAgent=none|IdentityAgent=None) viaagent=no ;; esac; shift 2 ;;',
-    '    -oIdentityAgent=none|-oIdentityAgent=None) viaagent=no; shift ;;',
-    '    -[BbcDEeFIiJLlmOpQRSWw]) shift 2 ;;',
+    '    -o) set_opt "$2"; shift 2 ;;',
+    '    -o*) set_opt "${1#-o}"; shift ;;',
+    '    -F) cfg=$2; shift 2 ;;',
+    '    -A) set_opt ForwardAgent=yes; shift ;;',
+    '    -a) set_opt ForwardAgent=no; shift ;;',
+    '    -[BbcDEeIiJLlmOpQRSWw]) shift 2 ;;',
     '    -*) shift ;;',
-    '    *) dest="$1"; shift; break ;;',
+    '    *) dest=$1; shift; break ;;',
     '  esac',
     'done',
-    'case "${dest##*@}" in',
-    '  fleet-a) ;;',
-    '  fleet-desktop) [ "$viaagent" = yes ] || { echo "Permission denied (publickey)." >&2; exit 255; } ;;',
-    '  *) echo "ssh: Could not resolve hostname ${dest##*@}: Name or service not known" >&2; exit 255 ;;',
+    'if [ -r "$cfg" ]; then',
+    '  while read -r line; do case "$line" in ""|"#"*|[Hh]ost" "*|[Mm]atch" "*) ;; *) set_opt "$line" ;; esac; done < "$cfg"',
+    'fi',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    'viaagent=yes; [ -n "${SSH_AUTH_SOCK:-}" ] || viaagent=no; [ "$agent" != none ] || viaagent=no',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'case "$host" in',
+    '  fleet-a|fleet-new|fleet-changed|fleet-desktop) ;;',
+    '  *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;;',
     'esac',
+    'presented=$(cat "$KEYS/$host.pub")',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -n "$known" ] && [ "$known" = "$presented" ]; then',
+    '  :',
+    'elif [ -z "$known" ]; then',
+    '  case "$shk" in',
+    '    yes) echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '      echo "Host key verification failed." >&2; exit 255 ;;',
+    '    no|off|accept-new) echo "Warning: Permanently added $host (ED25519) to the list of known hosts." >&2',
+    '      printf "%s %s\\n" "$host" "$presented" >> "$kh" ;;',
+    '    *) [ "$batch" = yes ] || { : > "$REC/$n.prompted"; echo "Are you sure you want to continue connecting (yes/no/[fingerprint])?" >&2; }',
+    '      echo "Host key verification failed." >&2; exit 255 ;;',
+    '  esac',
+    'else',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2',
+    '  case "$shk" in',
+    '    no|off) fwd=no ;;',
+    '    *) echo "Host key verification failed." >&2; exit 255 ;;',
+    '  esac',
+    'fi',
+    'if [ "$host" = fleet-desktop ] && [ "$viaagent" != yes ]; then',
+    '  [ "$batch" = yes ] || { : > "$REC/$n.prompted"; echo "$host password:" >&2; }',
+    '  echo "Permission denied (publickey,password)." >&2; exit 255',
+    'fi',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    'cat > "$REC/$n.stdin"',
     'cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
     'HOME="$FLEET" exec bash -c "$cmd" < "$REC/$n.stdin"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  // A host-key scan answers the key each fixture host presents, so a preflight that scans before it connects reads the
+  // same keys and never looks a name up.
+  writeFileSync(join(harnessBin(serverHome), 'ssh-keyscan'), [
+    '#!/usr/bin/env bash',
+    'KEYS=' + JSON.stringify(keys),
+    'h=""; for a in "$@"; do h=$a; done',
+    'case "$h" in',
+    '  fleet-a|fleet-new|fleet-changed|fleet-desktop) printf "%s %s\\n" "$h" "$(cat "$KEYS/$h.pub")" ;;',
+    '  *) echo "getaddrinfo $h: Name or service not known" >&2; exit 1 ;;',
+    'esac',
     '',
   ].join('\n'), { mode: 0o755 });
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
@@ -1425,6 +1508,7 @@ it.fails('pair-status: the preflight answers exactly reachable or unreachable ov
   };
   const asked = (): string => read(join(rec, 'count')).trim();
   const before = snapshot(serverHome) + snapshot(fleetHome);
+  const knownBefore = readFileSync(knownHosts);
   expect(Object.values(pair(['fleet-a']))).toEqual([0, 'reachable\n', '']);
   expect(Object.values(pair(['fleet-a', '--json']))).toEqual([0, '{"preflight":"reachable"}\n', '']);
   expect(Number(asked() || '0'), 'the preflight asked the SSH route').toBeGreaterThan(0);
@@ -1432,6 +1516,12 @@ it.fails('pair-status: the preflight answers exactly reachable or unreachable ov
   expect(Object.values(pair(['fleet-gone', '--json']))).toEqual([12, '{"preflight":"unreachable"}\n', '']);
   // Reachable only through the desktop's forwarded agent: that is not the server box's own route.
   expect(Object.values(pair(['fleet-desktop', '--json']))).toEqual([12, '{"preflight":"unreachable"}\n', '']);
+  // A host key the server box has never seen, and one that has changed: strict checking refuses both, as unreachable.
+  for (const host of ['fleet-new', 'fleet-changed']) {
+    expect(Object.values(pair([host])), host).toEqual([12, 'unreachable\n', '']);
+    expect(Object.values(pair([host, '--json'])), host).toEqual([12, '{"preflight":"unreachable"}\n', '']);
+  }
+  expect(readFileSync(knownHosts).equals(knownBefore), 'known_hosts is unchanged, byte for byte').toBe(true);
   // Bad arguments (spec section 3.3) exit 2 before SSH is asked, and the message never echoes the value.
   const count = asked();
   for (const args of [[], ['--json'], ['-oProxyCommand=marker-a'], ['fleet-a', 'marker-b'], ['fleet a marker-c'],
@@ -1442,10 +1532,31 @@ it.fails('pair-status: the preflight answers exactly reachable or unreachable ov
   }
   expect(asked()).toBe(count);
   expect(snapshot(serverHome) + snapshot(fleetHome), 'nothing was written on either box').toBe(before);
-  for (const f of readdirSync(rec).filter((n) => n.endsWith('.argv'))) {
-    const argv = read(join(rec, f)).split('\n');
-    expect(argv, f).not.toContain('-A');
-    expect(argv.join(' '), f).not.toMatch(/ForwardAgent[= ]yes/i);
+  // Every SSH call carries its own protections on its command line, where the permissive configuration cannot relax
+  // them: strict host-key checking against the server box's own known hosts, batch mode, and agent forwarding off. No
+  // call prompted, forwarded the agent, or read standard input past a refused host key.
+  const calls = readdirSync(rec).filter((n) => n.endsWith('.argv')).map((n) => n.replace(/\.argv$/, ''));
+  expect(calls.length, 'the preflight asked SSH').toBeGreaterThan(0);
+  for (const c of calls) {
+    const argv = read(join(rec, c + '.argv')).split('\n').filter((a) => a !== '');
+    const host = read(join(rec, c + '.host')).trim();
+    const at = 'call ' + c + ' to ' + host;
+    const opts = new Map<string, string>();
+    argv.forEach((a, i) => {
+      const kv = a === '-o' ? argv[i + 1] ?? '' : a.startsWith('-o') ? a.slice(2) : '';
+      const m = /^([A-Za-z]+)(?:=| +)(.*)$/.exec(kv);
+      if (m !== null && !opts.has(m[1].toLowerCase())) opts.set(m[1].toLowerCase(), m[2].toLowerCase());
+    });
+    expect(opts.get('stricthostkeychecking'), at + ': strict host-key checking on the command line').toBe('yes');
+    expect(opts.get('batchmode'), at + ': batch mode on the command line').toBe('yes');
+    expect(opts.get('forwardagent') === 'no' || argv.includes('-a'), at + ': agent forwarding off on the command line').toBe(true);
+    expect(argv, at).not.toContain('-A');
+    expect(opts.get('userknownhostsfile') ?? '', at + ': the server box\'s own known hosts').not.toContain('/dev/null');
+    expect(existsSync(join(rec, c + '.prompted')), at + ': no prompt').toBe(false);
+    expect(existsSync(join(rec, c + '.forwarded')), at + ': no agent forwarded').toBe(false);
+    if (host === 'fleet-new' || host === 'fleet-changed') {
+      expect(existsSync(join(rec, c + '.stdin')), at + ': refused before standard input was read').toBe(false);
+    }
   }
 }, 180_000);
 

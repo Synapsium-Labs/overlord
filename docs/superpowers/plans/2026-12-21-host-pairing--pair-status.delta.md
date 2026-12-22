@@ -13,11 +13,11 @@ out of scope:
 manual: none - The operator manual documents the pairing verbs, their status words and exit codes.
 ### Requirements to add
 - TBD-pair-route - Prove the server box's own SSH route
-  Body: The pairing preflight SHALL prove, before either box is installed, that the server box reaches the fleet box over SSH with its own identity, SHALL NOT count a forwarded or desktop SSH agent, and SHALL write nothing on either box.
+  Body: The pairing preflight SHALL prove, before either box is installed, that the server box reaches the fleet box over SSH with its own identity, SHALL put strict host-key checking against the server box's own known hosts, batch mode and agent forwarding off on its own SSH command line so that no SSH configuration can relax them, SHALL answer unreachable to an unknown or a changed host key with no prompt and no change to the known hosts, SHALL NOT count a forwarded or desktop SSH agent, and SHALL write nothing on either box.
   code: `ccd/ccrc#_pair_preflight`
   Scenario: TBD-pair-preflight - A server box with and without its own SSH route to the fleet box
-    - WHEN Run the preflight before install
-    - THEN It answers reachable or unreachable and writes nothing, and Desktop's access does not count
+    - WHEN Run the preflight before install, with a permissive SSH configuration, a host key the server box has never seen and one that has changed
+    - THEN It answers reachable or unreachable and writes nothing, its SSH command line carries strict host-key checking, batch mode and agent forwarding off, an unknown or changed host key answers unreachable with no prompt and known_hosts unchanged, and Desktop's access does not count
 - TBD-pair-check - Report a pairing in one of five words
   Body: The pairing status check SHALL answer exactly one of paired, not-paired, mismatch, unreachable or unmeasured with its exit code, printing exactly the word and a newline or exactly the agreed JSON object with stderr empty, SHALL decide from the two boxes' files and the pairing step's pending record, the server box's private `~/.ccrc/pair.pending`, before any address or agent, and SHALL write nothing on either box.
   code: `ccd/ccrc#_pair_status`
