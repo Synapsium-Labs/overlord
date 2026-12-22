@@ -2863,7 +2863,7 @@ MODELS_SUBAGENT_CLASSES="haiku sonnet"
 usage() {
   _ccrc_ask_names   # the models and codex paragraphs name the proved command; a verb that asked first keeps its answer
   cat <<EOF
-usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|setup|sizing}
+usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|pair|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|setup|sizing}
 
 The lifecycle CLI for a Claude Code fleet box — installs, updates and
 diagnoses a box, as a sibling to ccd (which drives sessions once one is
@@ -3169,6 +3169,14 @@ already running).
             proves it with one call. "ccrc token probe --file <path>
             [--url <base>]" presents a file's value once and prints only the
             HTTP status and accepted, refused or unmeasured
+  pair      host pairing, read-only in this build. "ccrc pair preflight
+            <ssh-destination> [--json]" proves this box's own SSH route:
+            reachable (0) or unreachable (12). "ccrc pair status
+            <ssh-destination> [--agent-url <wss-url>] [--server-url <url>]
+            [--json]" answers paired (0), not-paired (10), mismatch (11),
+            unreachable (12) or unmeasured (13; any ws:// address). "ccrc pair
+            connect" checks the same way and does not pair yet. None of the
+            three writes anything on either box
   restamp   re-stamp one file ccrc generated (a "ccrc:generated" marker, as
             on the session hook's generated region) after its body changed. A file
             with no marker is refused, never adopted; so is ccd/ccd, which is
