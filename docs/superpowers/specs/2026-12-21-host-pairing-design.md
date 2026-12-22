@@ -173,7 +173,7 @@ The status check, and the pairing step before it writes, decide in this order an
    - One side is committed: `not-paired` (10) with `interrupted: "one-side"` when proven, otherwise `mismatch` (11) with `keys`.
    - Both sides are committed and their files disagree: `mismatch` (11) with `keys`.
 5. **The address evidence, only once both sides are complete and agree.** An expected value that is missing or cannot be read gives `unmeasured` (13), never `mismatch` and never `paired`. This answer comes before the token is sent anywhere. A committed address that differs from its expected value gives `mismatch` (11) with `keys`.
-6. **The transport, before any connection that would carry the token** (section 3.5). A channel not proven protected gives `unmeasured` (13), and nothing is sent: a plaintext `ws` endpoint that is not on a loopback address opens no connection at all.
+6. **The transport, before any connection that would carry the token** (section 3.5): `wss` verified on that connection's own TLS handshake, or `unmeasured` (13) with nothing sent. Any `ws` endpoint, loopback included, opens no connection at all.
 7. **The agent, at the verified endpoint over the proven channel only, presenting the token** (section 2.3):
    - it accepts the token: `paired` (0);
    - it refuses the token: `mismatch` (11) with `by: "agent"`;
@@ -186,16 +186,16 @@ The pairing step decides steps 1 to 4 the same way. Where it would then write, i
 
 The pairing token is a bearer credential: whoever holds it is the server, to the agent. Equal URLs do not protect it, so the status check and the pairing step present it only over a channel proven authenticated and encrypted. The token rides the link's first frame after the connection opens, the `hello` frame `server/src/remote/client.ts#FleetClient` sends, never the upgrade request. So nothing reaches the far end before the channel is proven and the connection opens.
 
-**Two channels count, and each is verified before the connection that carries the token:**
+**In this slice one channel counts: `wss`, verified on the connection that carries the token.**
+- The TLS handshake of that very connection verifies the certificate chain against the server box's system trust store, and the certificate's name against the URL's host.
+- Nothing turns verification off, and nothing falls back to `ws`.
+- An untrusted, expired or self-signed certificate, or a name that does not match, fails the handshake before the upgrade request. The answer is 13, and nothing is sent.
 
-| Channel | How it is verified | Not proven, so 13 |
-|---|---|---|
-| `wss` to any host | The TLS handshake verifies the certificate chain against the server box's system trust store, and the certificate's name against the URL's host. Nothing turns verification off, and nothing falls back to `ws` | An untrusted, expired or self-signed certificate, or a name that does not match. The handshake fails before the upgrade request, so nothing is sent |
-| `ws` to a loopback literal, `127.0.0.1` or `[::1]` | The listener on that port must be measured as an SSH local forward over the verified route. The server box's socket table names the process listening on the URL's port. It must be an `ssh` process of the server box's own user whose command line holds a `-L` forward for that port to the fleet box's agent, and whose destination is the verified SSH destination. `ssh -G` resolves that destination, and its host key must be the one the preflight verified | Any listener that is not such a forward: another process, a forward to another destination or host key, a forward set only in an SSH config file, or a socket table or process the check cannot read |
+**Every `ws` endpoint answers 13, loopback included.** A plaintext `ws` endpoint is never proven, whatever it reaches:
+- On another host it crosses a network in the clear. A private network or VPN the check cannot verify does not count.
+- On a loopback address, nothing in the connection itself says where its bytes go next.
 
-**Nothing else counts:**
-- A `ws` endpoint on any other host is plaintext across a network and is never used, whatever network it crosses. A private network or VPN the check cannot verify does not count. The check opens no connection to it.
-- The name `localhost` is not a loopback literal: name resolution could send it elsewhere.
+The check opens no connection to a `ws` endpoint. Nothing else is read as proof: no configuration, no socket table, no process and no command line, since none of them authenticates the connection the token would travel on.
 
 **The connection follows nothing:**
 - It follows no redirect. A redirect answer to the upgrade request is an answer the check cannot classify, 13, and no second request is made to the place it names. The token is never sent by then, since it rides the first frame after the connection opens.
@@ -203,11 +203,22 @@ The pairing token is a bearer credential: whoever holds it is the server, to the
 
 **Fail closed.** Every case above answers `unmeasured` (13) before anything is sent, in the status check and in the pairing step alike (section 3.4, step 6).
 
-**The protected shapes that already work keep working, unchanged.** Neither needs a rewrite, and the check rewrites nothing:
-- A server box whose `CCRC_AGENT_URL` is `wss` to the fleet box's agent behind a TLS-terminating proxy, with a certificate the server box's system store trusts, reads `paired`.
-- A server box whose `CCRC_AGENT_URL` is `ws` on a loopback literal, kept by an SSH local forward from the server box to the fleet box's agent over the verified route, reads `paired`.
+**What keeps working, and what reads 13.** The check rewrites nothing on either box, whatever it answers:
+- **`wss` keeps working.** A server box whose `CCRC_AGENT_URL` is `wss` to the fleet box's agent behind a TLS-terminating proxy, with a certificate the server box's system store trusts, reads `paired` with no rewrite.
+- **A loopback `ws` reads 13.** This is a server box whose `CCRC_AGENT_URL` is `ws` on a loopback address, such as one kept by an SSH local forward made by hand. Every file on both boxes is left untouched.
+- **A plaintext `ws` to another host reads 13,** with every file left untouched too.
 
-A pairing over a plaintext `ws` link to another host reads `unmeasured` (13) and is left as it is. The manual's example of a split pairing today is such a link, `ws://<fleet address>:7789/agent`. The pair-status slice replaces that example with the two protected shapes above.
+**The remedy for 13 on either `ws` shape** is to move the agent link to `wss` behind TLS, as the exposure's Caddy serves the console, and point `CCRC_AGENT_URL` at that address. Once the SSH stream below exists, the other remedy is a pairing over it. The remedy is written here and in the manual text the pair-status slice ships, beside the word `unmeasured`. The status output prints no guidance: the agreed output rule of section 3.1 stands.
+
+The manual's split-pairing example today is a plaintext link, `ws://<fleet address>:7789/agent`. The pair-status slice replaces it with the `wss` shape only.
+
+**Later, not in this slice: an SSH stream the check opens itself.** The agent link could be carried over SSH. That would be proven only by a stream bound to the connection the token travels on, with each part proved as follows:
+- **The session:** the check opens the SSH connection itself, to the verified destination. Host key checking is strict, against a known-hosts list holding only the fingerprint the preflight verified, so the live session's own key exchange proves the host key.
+- **The configuration:** the user's SSH configuration is not read, so nothing in it can redirect the destination or add a forward. Agent forwarding, X11 and every other forward are off.
+- **The remote end:** the token travels only on a direct stream that same session opens to the fleet box's agent endpoint, the one the trusted `--agent-url` names. It is never a listener on the server box.
+- **The lifetime:** the stream closes when the check or the step ends.
+
+It needs its own decision, scenarios and review before any slice builds it.
 
 ## 4. Decisions
 
@@ -225,7 +236,7 @@ A pairing over a plaintext `ws` link to another host reads `unmeasured` (13) and
 | D10 | How addresses are compared | Like endpoints only, never the two boxes' opposite URLs with each other and never an endpoint inferred from an SSH alias (section 3.2) | Agreed |
 | D11 | Where the expected addresses come from, and missing evidence | The server origin is the effective `CCRC_ORIGIN` through `ccd/ccrc#_box_unit_env`, or `--server-url` when the box configures none. The agent endpoint is an independently supplied `--agent-url`, never inferred. The only record is the existing pending record, which binds both for a resume. A pairing made by hand is verified read-only, never adopted or rotated. Missing evidence for a complete pair answers `unmeasured` (13) before any token is sent (sections 3.2 and 3.4) | Agreed |
 | D12 | The command forms | `ccrc pair preflight`, `ccrc pair status` and `ccrc pair connect`, with `--agent-url` and `--server-url` as separate flags and no `--settings`; bad forms exit 2 (section 3.3) | Agreed |
-| D13 | The agent link must protect the token | The token is presented only over `wss` with a verified certificate, or `ws` on a loopback literal measured as an SSH local forward over the verified route. Anything else, a redirect, or an unproven channel answers `unmeasured` (13) before anything is sent; no proxy is used. Existing protected shapes read `paired` with no rewrite (section 3.5) | Proposed |
+| D13 | The agent link must protect the token | In this slice the token is presented only over `wss`, verified on that connection's own TLS handshake, with no proxy and no redirect followed. Any `ws` endpoint, loopback included, and any unproven channel answers `unmeasured` (13) before anything is sent, every file untouched. No configuration, socket table or process is read as proof. A `wss` pairing reads `paired` with no rewrite. An SSH stream the check opens itself is a later option, with its proof requirements stated (section 3.5) | Agreed |
 
 ## 5. Promise delta
 
@@ -261,10 +272,11 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 | TBD-pair-secret | Any run of the step or the check | Inspect output, logs, arguments, child environments, standard input and a settings export | The token appears in none of them |
 | TBD-pair-resume | A step interrupted after one commit, for the same verified pair of hosts | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"one-side"}`. The proof in section 2.2 holds, only the missing side is committed with the same token, nothing is overwritten or rotated, and the status reads paired |
 | TBD-pair-resume-none | A step interrupted after the pending record, before either commit | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"record-only"}`. The proof holds, and both sides are committed with the recorded token: no regeneration and no rotation |
-| TBD-pair-transport-plain | A complete, agreeing pair whose agent endpoint is plaintext `ws` on a host that is not a loopback literal, given as `--agent-url` | Run the status check, then the pairing step | Each answers `unmeasured` (13). The endpoint sees no connection, no token is sent, the step generates no token, and nothing is written |
+| TBD-pair-transport-plain | A complete, agreeing pair whose agent endpoint is plaintext `ws` on another host, not a loopback address, given as `--agent-url` | Run the status check, then the pairing step | Each answers `unmeasured` (13). The endpoint sees no connection, no token is sent, the step generates no token, and nothing is written |
 | TBD-pair-transport-redirect | A complete, agreeing pair whose agent endpoint answers the upgrade request with a redirect, with a proxy set in the environment | Run the status check | It answers `unmeasured` (13). The redirect's target and the proxy see no connection, and no token is sent |
-| TBD-pair-transport-unproven | A complete, agreeing pair whose channel is not proven: `wss` with a certificate the store does not trust, or with another name, or `ws` on a loopback port whose listener is not a measured SSH forward to the verified destination, or whose socket table cannot be read | Run the status check | It answers `unmeasured` (13), no token is sent, and nothing is written |
-| TBD-pair-transport-kept | A pairing over `wss` with a trusted certificate, and one over `ws` on a loopback literal kept by a measured SSH forward over the verified route | Run the status check on each | Each answers exactly `{"status":"paired"}` (0), and neither box's files change |
+| TBD-pair-transport-unproven | A complete, agreeing pair over `wss` whose certificate the store does not trust, or whose certificate names another host | Run the status check | It answers `unmeasured` (13), no token is sent, and nothing is written |
+| TBD-pair-transport-loopback | A complete, agreeing pair whose agent endpoint is `ws` on `127.0.0.1`, standing for an SSH local forward made by hand | Run the status check | It answers `unmeasured` (13). The endpoint sees no `hello` frame, and both boxes' files are byte-identical |
+| TBD-pair-transport-kept | A pairing over `wss` with a certificate the trust store holds | Run the status check | It answers exactly `{"status":"paired"}` (0), and both boxes' files are byte-identical |
 | TBD-pair-resume-elsewhere | A proven interrupted transaction, re-run with a different `--agent-url` or server origin than its pending record names | Run the step again | It answers `mismatch` (11) and writes nothing on either box |
 | TBD-pair-cleanup | A step interrupted after both commits, before the record is removed | Run the status check, then the step | The status reads exactly `{"status":"paired"}` from the committed sides, and the step verifies both against the record and only removes it, rewriting neither side |
 | TBD-pair-unknown-side | One readable side with no pending record, or with a pairing id, host key, destination or digest that does not match | Run the pairing step | It answers `mismatch` (11) and writes nothing on either box |
@@ -284,11 +296,12 @@ The reviewer's clarification of the status contract:
 - the details each answer carries, and a key present on one side with nothing to account for it counting as disagreeing (D9);
 - like-for-like address comparison (D10);
 - where the expected addresses come from, and missing evidence answering `unmeasured` before any token is sent (D11);
-- the command forms and their flags (D12).
+- the command forms and their flags (D12);
+- the agent link carrying the token over verified `wss` only in this slice, with every `ws` endpoint answering `unmeasured` untouched, and the SSH stream left for later (D13).
 
 ### Waiting on you
 
-The reviewer must rule on one clarification: **D13**, which channels may carry the token, how each is verified, and which existing shapes keep working (section 3.5).
+Nothing in this clarification. The SSH stream of section 3.5 needs its own decision before any slice builds it.
 
 ### Later
 

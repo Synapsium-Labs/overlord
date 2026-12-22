@@ -10,7 +10,7 @@ Each slice is delivered by its own tests PR, then its implementation PR, from `m
 
 ```horkos-slices
 slice: pair-status
-  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address, TBD-pair-transport-plain, TBD-pair-transport-redirect, TBD-pair-transport-unproven, TBD-pair-transport-kept
+  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address, TBD-pair-transport-plain, TBD-pair-transport-redirect, TBD-pair-transport-unproven, TBD-pair-transport-loopback, TBD-pair-transport-kept
 slice: pair-step
   scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-resume-elsewhere, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
 ```
@@ -44,22 +44,22 @@ slice: pair-step
    - **TBD-pair-status-evidence:** a complete, agreeing pair with no `--agent-url`, or with a box that configures no origin and no `--server-url`, answers 13. The recorded agent sees no connection, so the token went nowhere.
    - **TBD-pair-status-address:** a committed `CCRC_SERVER_URL` that differs from the server origin, and a `CCRC_AGENT_URL` that differs from `--agent-url`, each answer 11 with that key under `keys`. The recorded agent sees no connection.
 
-   The transport of the spec's section 3.5 is pinned through four cases of their own, each with its own fixtures:
+   The transport of the spec's section 3.5 is pinned through five cases of their own, each with its own fixtures. The one trusted channel is a fixture `wss` agent whose certificate is signed by a fixture CA. Only the fixture's trust store holds that CA, never the box's own:
    - **TBD-pair-transport-plain:** a recording endpoint on a non-loopback fixture address, named by a plaintext `ws` `--agent-url`. Both the status check and `ccrc pair connect` answer 13. The endpoint records no connection, no token file appears, and both fixture homes are unchanged.
-   - **TBD-pair-transport-redirect:** a fixture `wss` endpoint, trusted as below, that answers the upgrade request with a redirect to a second recording endpoint. A recording proxy is named in the environment's proxy variables. The answer is 13, and the second endpoint and the proxy record nothing.
+   - **TBD-pair-transport-redirect:** a fixture `wss` endpoint, trusted through the fixture CA, that answers the upgrade request with a redirect to a second recording endpoint. A recording proxy is named in the environment's proxy variables. The answer is 13, and the second endpoint and the proxy record nothing.
    - **TBD-pair-transport-unproven:** one case per cause, each answering 13 with the recording agent seeing no `hello` frame:
      - a fixture `wss` endpoint whose certificate is signed by a CA the fixture trust store does not hold;
-     - one whose certificate names another host;
-     - a loopback `ws` port whose recorded listener is not `ssh`;
-     - one whose recorded `ssh` forward names another destination;
-     - one whose recorded socket table cannot be read.
-   - **TBD-pair-transport-kept:** two cases, each answering exactly `{"status":"paired"}` with both fixture homes byte-identical before and after:
-     - a fixture `wss` agent whose certificate is signed by a fixture CA that only the fixture's trust store holds, never the box's own;
-     - a loopback `ws` agent whose recorded socket table and process list show an `ssh` local forward to the verified fixture destination, with the host key the recorded preflight verified.
+     - one signed by the fixture CA whose certificate names another host.
+   - **TBD-pair-transport-loopback:** a recording endpoint on `127.0.0.1`, named by a `ws` `--agent-url` and standing for an SSH local forward made by hand. It needs no real forward, because the check opens no connection to any `ws` endpoint. The answer is 13, the endpoint records no connection and no `hello` frame, and both fixture homes are byte-identical before and after.
+   - **TBD-pair-transport-kept:** the fixture `wss` agent, answering exactly `{"status":"paired"}`, with both fixture homes byte-identical before and after.
 
-   The socket table, the process list and `ssh -G` are recorded fixtures read through the same seam as the recorded SSH transport. No test opens a real forward or reads the box's own sockets.
+   No fixture claims to prove what the check does not test: no case records a socket table, a process list or an SSH configuration, and no test opens a real forward.
 
-   Every other case that reaches the agent uses one of the two kept channels' fixtures, so none of them presents the token over an unproven channel: the paired case, the agent's refusal and the agent route's `unreachable`. The same slice replaces the manual's plaintext split-pairing example, `ws://<fleet address>:7789/agent`, with the two protected shapes.
+   Every other case that reaches the agent uses the fixture `wss` agent, so none of them presents the token over an unproven channel: the paired case, the agent's refusal and the agent route's `unreachable`.
+
+   The same slice ships the manual text:
+   - It replaces the manual's plaintext split-pairing example, `ws://<fleet address>:7789/agent`, with the `wss` shape only.
+   - It writes the remedy for `unmeasured` on a `ws` pairing beside that word: move the agent link to `wss` behind TLS. The status output itself prints no guidance.
 
    Which fixture each case uses for the pending record:
    - **None:** every pair-status case except one plants no pending record: paired, not-paired, the file and agent mismatches, both unreachable routes, the half cases, the evidence and address cases, the transport cases, and the unreadable server and fleet sides.
