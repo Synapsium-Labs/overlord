@@ -245,8 +245,9 @@ real values: `deploy/reference-fleet.md` (gitignored).
   the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings` and `ccrc settings --from
   timer`, which only read (`--write` records `~/.ccrc/box-settings.json`, never `ccrc.env`), stay open to every session;
   so does `ccrc settings export` or `overlord settings export` (wave S6), which reads the console's settings document
-  through `ccrc-api settings show` (`GET /api/settings`, with the box token) and prints it to stdout as JSON, writing no
-  file. A box with no `ccrc-api` (a server-role box installs none) refuses it and changes nothing.
+  through `ccrc-api settings show` (`overlord-api` where it is placed beside it; `GET /api/settings`, with the box token)
+  and prints it to stdout as JSON, writing no file. A box with no `ccrc-api` (a server-role box installs none) refuses
+  it and changes nothing.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
@@ -870,7 +871,7 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
-  settings CLI's `ccrc settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with
+  settings CLI's `overlord settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with
   sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
   hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   Check and Apply (wave S2), `POST /api/settings/plan` and `POST /api/settings/apply`, consult no box token and are
