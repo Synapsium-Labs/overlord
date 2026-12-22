@@ -279,7 +279,7 @@ it('retries only verification and preserves the prior console until all checks s
 });
 
 // @promise OVD-S94
-it.fails('recommends only applicable routes without granting approval', () => {
+it('recommends only applicable routes without granting approval', () => {
   const { recommendAccess } = desktopModule('guided-setup');
   for (const [server, audience, choices] of [
     ['local', 'this-device', ['local']],
@@ -295,7 +295,7 @@ it.fails('recommends only applicable routes without granting approval', () => {
 });
 
 // @promise OVD-S95
-it.fails('guides external Serve setup and probes the private address only on this device', async () => {
+it('guides external Serve setup and probes the private address only on this device', async () => {
   const { guideAccess, checkAddress } = desktopModule('guided-setup');
   const address = 'https://console.example.org';
   const guide = guideAccess({ server: 'remote', audience: 'devices', choice: 'tailscale', address });
@@ -312,7 +312,7 @@ it.fails('guides external Serve setup and probes the private address only on thi
 });
 
 // @promise OVD-S96
-it.fails('hands public access to existing exposure setup with separate consent', () => {
+it('hands public access to existing exposure setup with separate consent', () => {
   const { guideAccess } = desktopModule('guided-setup');
   const input = { server: 'remote', audience: 'public', choice: 'duckdns', label: 'console' };
   const guide = guideAccess(input);
@@ -324,7 +324,7 @@ it.fails('hands public access to existing exposure setup with separate consent',
 });
 
 // @promise OVD-S97
-it.fails('resumes with selections only and rechecks authentication before offering a replacement', async () => {
+it('resumes with selections only and rechecks authentication before offering a replacement', async () => {
   const { guideAccess, checkAddress } = desktopModule('guided-setup');
   const selection = { server: 'remote', audience: 'devices', choice: 'private', address: 'https://console.example.org' };
   const { resume } = guideAccess({ ...selection, approved: true, status: 'ready', loginLink: 'synthetic-secret' });

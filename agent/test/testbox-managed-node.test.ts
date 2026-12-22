@@ -57,6 +57,9 @@ const BOX_FILES_FIXTURE = path.join(HERE, 'fixtures', 'testbox-box-files.json');
 // ---------------------------------------------------------------------------------------------------------------
 
 const RELEASED_FRAME_TYPES = ['capture.state', 'capture.submit', 'probe.state', 'probe.submit', 'run.cancel', 'run.log', 'run.submit', 'run.summary', 'status', 'tools.sync'];
+/** The frame types added after that release, each a whole new type of its own (Kit W25: the package install frames); a type
+ *  is additive and a field of a released frame is not (the status test below). */
+const ADDED_FRAME_TYPES = ['kit.act', 'kit.acted', 'kit.state', 'kit.submit'];
 const RELEASED_STATUS_KEYS = ['failedKeys', 'heldRunUsers', 'pristine', 'proto', 'queueDepth', 'reason', 'release', 'repositories', 'runs', 'serviceVersion', 'state', 'sync', 't', 'tools'];
 const RELEASED_TOOLS_KEYS = ['chrome', 'git', 'node', 'npm', 'python3', 'tmux'];
 const RELEASED_TOOLS_SYNC_KEYS = ['measuredAt', 'release', 't', 'versions'];
@@ -1028,7 +1031,7 @@ describe('the ready file (spec §2.7)', () => {
 
 describe('no frame gained a field (D-8912)', () => {
   it('the family\'s frame types and protocol number are the released ones', () => {
-    expect(keys(TESTBOX_FRAME_TYPE_MAP)).toEqual(RELEASED_FRAME_TYPES);
+    expect(keys(TESTBOX_FRAME_TYPE_MAP)).toEqual([...RELEASED_FRAME_TYPES, ...ADDED_FRAME_TYPES].sort());
     expect(TESTBOX_PROTO).toBe(1);
   });
 

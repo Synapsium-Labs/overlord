@@ -1,6 +1,6 @@
 import {
   BACKUP_OP, DISK_OP, MODELS_OP, MODELS_OP_REQUEST_TIMEOUT_MS, OVERLORD_HISTORY_OP, PRESSURE_OP, READDIR_MTIMES_OP, TESTBOX_ADMIN_OP, TESTBOX_CAPTURE_OP,
-  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
+  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_KIT_OP, TESTBOX_KIT_REQUEST_MS, readTestboxKitReply, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
   OWN_LISTS_UNREAD_DETAIL, ownListsReplyUnread, readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
   type TailReset,
 } from '../../../shared/agent-protocol.js';
@@ -430,6 +430,21 @@ export function createIo(client: FleetClient): FleetIO {
           return { ok: true, reply: { outcome: 'not-taken', refusal: null, result: null, detail: DELIVERY_BAD_REQUEST_DETAIL, delivery: null } };
         }
         return { ok: false, reason: 'unanswered' };
+      }
+    },
+
+    /** The agent's `testbox-kit` op (Kit W25, D-9954): an agent whose `ready.ops` does not name it is never sent it: `no-op`.
+     *  The answer is `readTestboxKitReply`'s, read for THIS request: a reply it refuses is no answer to trust, `transport`. A
+     *  frame that never left (`LinkNotSentError`) is `transport`, the request's own deadline `timeout` (the link keeps no
+     *  other word for it), and every other fault `transport`; `box-unsupported` is the agent's own word, passed on. */
+    async testboxKit(req) {
+      if (!(client.state.agentOps ?? []).includes(TESTBOX_KIT_OP)) return { ok: false, reason: 'no-op' };
+      try {
+        const raw: unknown = await client.request({ t: 'req', op: TESTBOX_KIT_OP, ...req }, TESTBOX_KIT_REQUEST_MS);
+        return readTestboxKitReply(raw, req) ?? { ok: false, reason: 'transport' };
+      } catch (e) {
+        if (e instanceof LinkNotSentError) return { ok: false, reason: 'transport' };
+        return { ok: false, reason: e instanceof Error && !(e instanceof AgentOpError) && e.message === 'timeout' ? 'timeout' : 'transport' };
       }
     },
 

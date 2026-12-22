@@ -1,4 +1,4 @@
-// Instrument's list column (W2 Task S9, D-5472): the frame's `nav` slot, 340px at the frame's left edge (420 at >=1600), on
+// Instrument's list column (W2 Task S9, D-5472): the frame's `nav` slot, sized by the shared shell, on
 // `--bg-page`. It holds the shared `FleetColumn`, whose list is this set's `FleetList` part, the status-grouped table (S10, D-5473).
 // At a desk its head is the pool lag alone, and none at all when the epochs agree (W2 desk polish T2e, D-6335; T2g,
 // D-6715): the top bar holds the wordmark, the Settings and Bell doors and the Machinery menu with its Docs, Accounts and Inbox

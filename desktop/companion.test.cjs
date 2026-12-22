@@ -68,6 +68,33 @@ test('the companion is transparent, draggable and clickable', { timeout: process
   };
   await launch(lifecycle ? '0.0.1' : process.env.OVERLORD_DESKTOP_VERSION);
   const setup = await app.firstWindow();
+  if (!packaged || process.env.OVERLORD_TEST_SETUP === '1') {
+    await setup.locator('#start').click();
+    const local = process.platform === 'linux' || (process.platform === 'darwin' && process.arch === 'arm64');
+    assert.equal(await setup.locator('#here').isEnabled(), local);
+    await setup.locator('#transport').selectOption('ssh');
+    await setup.locator('#host').fill('server.example.org');
+    await setup.locator('#user').fill('operator');
+    await setup.locator('#open-access').click();
+    assert.equal(await setup.locator('#method').inputValue(), 'private');
+    assert.equal(await setup.locator('#method option[value=local]').isDisabled(), true);
+    await setup.locator('#help-access').click();
+    await setup.locator('[data-audience="this-device"]').press('Enter');
+    assert.equal(await setup.locator('#method').inputValue(), 'tailscale');
+    assert.match(await setup.locator('#reason').innerText(), /loopback/i);
+    await setup.locator('#help-access').click();
+    await setup.locator('[data-audience="public"]').click();
+    assert.equal(await setup.locator('#method').inputValue(), 'duckdns');
+    assert.equal(await setup.locator('#approve-access').isChecked(), false);
+    await setup.locator('#later').click();
+    await setup.locator('#open-access').click();
+    assert.equal(await setup.locator('#method').inputValue(), 'duckdns');
+    assert.equal(await setup.locator('#instructions').isVisible(), false);
+    await setup.locator('#leave-access').click();
+    await setup.locator('#back').click();
+    await setup.locator('#server').waitFor();
+    assert.equal(fs.existsSync(path.join(profile, 'server.txt')), false);
+  }
   const address = 'http://127.0.0.1:' + server.address().port;
   const connected = app.waitForEvent('window');
   await setup.getByLabel('Server address').fill(address + '/fleet?test=ignored');
