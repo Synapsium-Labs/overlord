@@ -62,7 +62,9 @@ it.fails('a held account never shows a path, a hash, a credential, file contents
   const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');
   const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'a1b2c3d4'.repeat(8), key, 'Private notes: never tell anyone',
     'stray-skill', 'mcp__stray-server__search'];
-  const checks = [{ check: 'tools', reason: 'not-in-profile', names: bad, detail: bad.join(', ') }, ...bad.flatMap((b) => [{ check: b, reason: b }, { check: 'skills', reason: b }])];
+  // Each stands as an unknown check beside a reason the card knows, as an unknown reason beside a check it knows, and as both.
+  const checks = [{ check: 'tools', reason: 'not-in-profile', names: bad, detail: bad.join(', ') },
+    ...bad.flatMap((b) => [{ check: b, reason: b }, { check: b, reason: 'not-loaded' }, { check: 'skills', reason: b }])];
   api.accountHolds = vi.fn(async () => ({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: 1_700_000_000_000, checks }] }));
   useFleetStore.setState({ accountsHeard: true, roster: [{ id: 'lane-a', label: 'lane-a', hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' }] as never });
   const ctx = { confirmFor: () => null, ask: () => undefined, held: () => false } as unknown as SectionCtx;
