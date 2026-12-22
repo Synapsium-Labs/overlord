@@ -2658,3 +2658,2491 @@ it('pair-status: a pairing over wss with a certificate the trust store holds rea
     agent.kill('SIGKILL');
   }
 }, 300_000);
+
+// The pair-step slice of the host-pairing spec (2026-12-21, sections 2, 2.2, 3 and 6; plan steps 3 and 4): `ccrc pair connect`
+// pairs the two boxes, and a re-run resumes an interrupted step only on proof. Each block below pins the scenario its pin
+// names, and builds its own fixtures: the server box's and the fleet box's homes; a recorded transport (`ssh`, `scp`, `sftp`
+// and `ssh-keyscan` stand-ins first on the server box's PATH) that checks the fleet box's host key against the server box's
+// own known hosts as ssh does, runs each remote command with the fleet box's home and a clean environment, copies each `scp`
+// file into that home at its source's mode, and records every call's arguments, environment, standard input, remote trace and
+// what stood on both boxes before and after it; a `node` that records its arguments and environment; and a `wss` agent on
+// 127.0.0.1, signed by a fixture CA only the fixture trust store holds, which accepts the token the fleet home has committed,
+// read at each hello. The transport can be armed to stop the step where a crash would: `record` kills it at its first call
+// once the pending record stands, `fleet` right after the call that committed the fleet side, and `both` at its first call
+// once both sides stand; `drop` fails that first call after the record as a lost connection, and `plant` puts another
+// pairing at the fleet side right after the token's file is copied there. Nothing here knows the record's format, the
+// token file's place or the pairing id's spelling: each case reaches its state by running the step, and reads what it made.
+// scenario TBD-pair-first
+it.fails('pair-step: on two boxes neither has paired, the step checks the route and host key first, makes the token privately at 0600, writes the pending record by a rename before either commit, moves the token once by scp as a 0600 file, commits the fleet side and then the server side once each by a rename, checks the status again and removes the record; it answers 0, and 2 before SSH, 12 and 13 with nothing written and no token made', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const status = (b: Awaited<ReturnType<typeof rig>>) => {
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([plain.stderr, machine.stderr, machine.code], 'the status check: stderr empty, one exit').toEqual(['', '', plain.code]);
+    return { code: machine.code, json: JSON.parse(machine.stdout || 'null'), plain: plain.stdout };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  const carriers = (b: Awaited<ReturnType<typeof rig>>, secret: string, keep: string[] = []): string[] => [
+    ...readdirSync(b.rec).filter((n) => /\.(argv|env|stdin|remote|pending)$/.test(n) || n.startsWith('node.')).filter((n) => peek(join(b.rec, n)).includes(secret)),
+    ...files(b.serverHome).filter((p) => p !== '.ccrc/ccrc.env' && !keep.includes(p) && peek(join(b.serverHome, p)).includes(secret)).map((p) => 'server ' + p),
+    ...files(b.fleetHome).filter((p) => p !== '.ccrc/agent.env' && peek(join(b.fleetHome, p)).includes(secret)).map((p) => 'fleet ' + p),
+    ...b.out.filter((o) => o.includes(secret)).map(() => 'output'),
+  ];
+  const calls = (b: Awaited<ReturnType<typeof rig>>) => Array.from({ length: Number(peek(join(b.rec, 'count')).trim() || '0') }, (_, i) => String(i + 1))
+    .map((n) => ({
+      n, tool: peek(join(b.rec, n + '.tool')).trim(), host: peek(join(b.rec, n + '.host')).trim(),
+      before: peek(join(b.rec, n + '.before')).trim(), after: peek(join(b.rec, n + '.after')).trim(), pending: peek(join(b.rec, n + '.pending')),
+      files: peek(join(b.rec, n + '.files')).split('\n').filter((l) => l !== ''), copied: peek(join(b.rec, n + '.copied')).split('\n').filter((l) => l !== ''),
+      marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
+    }));
+  try {
+    const b = await rig();
+    const watched = join(mkTmp('pair-step-watch-'), 'events');
+    writeFileSync(watched, '');
+    const w = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const [log, ...dirs] = process.argv.slice(1);',
+      'for (const d of dirs) fs.watch(d, (ev, name) => fs.appendFileSync(log, d + " " + ev + " " + String(name) + "\\n"));',
+      'console.log("ready");',
+    ].join('\n'), watched, join(b.serverHome, '.ccrc'), join(b.fleetHome, '.ccrc')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(w);
+    await new Promise<void>((resolve, reject) => {
+      w.stdout!.once('data', () => resolve());
+      w.once('exit', (code) => reject(new Error('the watcher exited ' + String(code))));
+    });
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, r.stderr).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const events = peek(watched).split('\n').filter((l) => l !== '');
+    const T = tokenIn(join(b.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T, 'the step made a token of at least 32 bytes, in hex').toMatch(/^[0-9a-f]{64,}$/);
+    expect(tokenIn(join(b.fleetHome, '.ccrc', 'agent.env')), 'both sides hold that one token').toBe(T);
+    for (const f of [join(b.serverHome, '.ccrc', 'ccrc.env'), join(b.fleetHome, '.ccrc', 'agent.env')]) expect(lstatSync(f).mode & 0o777, f).toBe(0o600);
+    const kept = ['CCRC_ROLE=server', 'CCRC_FLEET=remote', 'CCRC_ORIGIN=https://server-a.example.invalid'];
+    const serverLines = peek(join(b.serverHome, '.ccrc', 'ccrc.env')).split('\n');
+    expect(serverLines.filter((l) => kept.includes(l)), 'the server side keeps every line it held, in order').toEqual(kept);
+    expect(serverLines, 'and gains the agent endpoint as given').toContain('CCRC_AGENT_URL=' + b.url);
+    const fleetUrl = /^CCRC_SERVER_URL=(.*)$/m.exec(peek(join(b.fleetHome, '.ccrc', 'agent.env')))?.[1] ?? 'none:';
+    expect(new URL(fleetUrl).origin, 'the fleet side names the server origin').toBe('https://server-a.example.invalid');
+    const s = status(b);
+    expect([s.code, s.json, s.plain]).toEqual([0, { status: 'paired' }, 'paired\n']);
+    expect(b.seen(), 'the agent accepted the new token').toContain('right');
+    expect(fresh(b), 'no record, token file or temporary file is left on either box').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+    expect(carriers(b, T), 'the token rode nothing').toEqual([]);
+    // The order, from what stood on both boxes at each call of the transport.
+    const c = calls(b);
+    for (const k of c) expect(k.marks, 'call ' + k.n + ': strict host keys, batch mode, no forwarding, no desktop agent').toEqual([]);
+    expect(c[0]?.before, 'the first call, the route and its host key, comes before the record').toBe('');
+    expect(c[0]?.files.filter((f) => !b.server.includes(f.split(' ')[0] ?? '')), 'and before any token file').toEqual([]);
+    const moves = c.filter((k) => k.tool === 'scp');
+    expect(moves.length, 'the token moved once, by scp, as a file').toBe(1);
+    const m = moves[0]!;
+    expect([m.before, m.host], 'with the record standing and neither side committed').toEqual(['record', 'fleet-a']);
+    for (const f of m.files.filter((x) => !b.server.includes(x.split(' ')[0] ?? ''))) expect(f, 'every file the step had made was private').toMatch(/ 600$/);
+    expect(m.copied, 'one file, at 0600, to a temporary name').toEqual([expect.stringMatching(/^600 (?!\.ccrc\/agent\.env$)\S+$/)]);
+    expect(m.pending, 'the record holds the token\'s digest').toMatch(new RegExp(sha(T) + '|' + sha(T + '\n')));
+    expect(m.pending, 'never the token').not.toContain(T);
+    expect(m.pending, 'the agent endpoint').toContain('127.0.0.1:' + new URL(b.url).port + '/agent');
+    expect(m.pending, 'the server origin').toContain('server-a.example.invalid');
+    expect(m.pending, 'the destination').toContain('fleet-a');
+    const fp = spawnSync('ssh-keygen', ['-lf', join(pki, 'host.pub')], { encoding: 'utf8' }).stdout.split(' ')[1] ?? 'none';
+    expect([fp, pub('host').split(' ')[1] ?? 'none'].some((x) => m.pending.includes(x)), 'the verified host key').toBe(true);
+    const commit = c.find((k) => !k.before.endsWith('fleet') && k.after.endsWith('fleet'));
+    expect([commit?.before, commit?.after], 'the fleet side was committed with the record standing, the server side not yet').toEqual(['record', 'record fleet']);
+    expect(c.indexOf(m), 'after the token moved').toBeLessThan(c.indexOf(commit!));
+    expect(c.flatMap((k) => [k.before, k.after]), 'the server side never came before the fleet side').not.toContain('record server');
+    expect(c.map((k) => k.before), 'the status was checked again with both committed and the record standing').toContain('record server fleet');
+    const ev = (home: string, name: string, kind: string): number => events.filter((l) => l === join(home, '.ccrc') + ' ' + kind + ' ' + name).length;
+    expect(ev(b.serverHome, 'pair.pending', 'change'), 'the record was never written in place').toBe(0);
+    expect(ev(b.serverHome, 'pair.pending', 'rename'), 'it was placed by a rename, and removed').toBeGreaterThanOrEqual(2);
+    expect([ev(b.serverHome, 'ccrc.env', 'rename'), ev(b.serverHome, 'ccrc.env', 'change')], 'the server side was committed once, by a rename').toEqual([1, 0]);
+    expect([ev(b.fleetHome, 'agent.env', 'rename'), ev(b.fleetHome, 'agent.env', 'change')], 'the fleet side was committed once, by a rename').toEqual([1, 0]);
+    // The step's other exits, each with nothing written and no token made.
+    const e = await rig();
+    const before = snapshot(e.serverHome) + snapshot(e.fleetHome);
+    for (const args of [['connect'], ['connect', 'fleet-a'], ['connect', 'fleet-a', '--agent-url'], ['connect', 'fleet-a', '--agent-url', e.url, '--json'],
+      ['connect', 'fleet-a', '--agent-url', e.url, '--agent-url', e.url], ['connect', 'fleet-a', 'fleet-b', '--agent-url', e.url],
+      ['connect', '-oProxyCommand=marker-a', '--agent-url', e.url], ['connect', 'fleet-a', '--agent-url', 'wss://marker-b@127.0.0.1/agent'],
+      ['connect', 'fleet-a', '--agent-url', e.url, '--server-url', 'https://marker-c.example.invalid']]) {
+      const x = run(e, args);
+      expect(x.code, args.join(' ')).toBe(2);
+      expect(x.stdout + x.stderr, args.join(' ')).not.toMatch(/marker-/);
+    }
+    expect(calls(e), 'no bad form asked SSH').toEqual([]);
+    expect(run(e, ['connect', 'fleet-gone', '--agent-url', e.url]).code, 'a destination SSH cannot reach').toBe(12);
+    writeFileSync(join(e.rec, 'down'), '');
+    expect(run(e, ['connect', 'fleet-a', '--agent-url', e.url]).code, 'a route that refuses the connection').toBe(12);
+    rmSync(join(e.rec, 'down'));
+    expect(run(e, ['connect', 'fleet-a', '--agent-url', 'ws://127.0.0.1:' + new URL(e.url).port + '/agent']).code, 'a plaintext agent link').toBe(13);
+    expect(snapshot(e.serverHome) + snapshot(e.fleetHome), 'nothing written, and no token made').toBe(before);
+    expect(e.seen(), 'no agent was reached').toEqual([]);
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-keep
+it.fails('pair-step: a pairing that already stands, made by hand or by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const status = (b: Awaited<ReturnType<typeof rig>>) => {
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([plain.stderr, machine.stderr, machine.code], 'the status check: stderr empty, one exit').toEqual(['', '', plain.code]);
+    return { code: machine.code, json: JSON.parse(machine.stdout || 'null'), plain: plain.stdout };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  const calls = (b: Awaited<ReturnType<typeof rig>>) => Array.from({ length: Number(peek(join(b.rec, 'count')).trim() || '0') }, (_, i) => String(i + 1))
+    .map((n) => ({
+      n, tool: peek(join(b.rec, n + '.tool')).trim(), host: peek(join(b.rec, n + '.host')).trim(),
+      before: peek(join(b.rec, n + '.before')).trim(), after: peek(join(b.rec, n + '.after')).trim(), pending: peek(join(b.rec, n + '.pending')),
+      files: peek(join(b.rec, n + '.files')).split('\n').filter((l) => l !== ''), copied: peek(join(b.rec, n + '.copied')).split('\n').filter((l) => l !== ''),
+      marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
+    }));
+  const pairBy = (b: Awaited<ReturnType<typeof rig>>, serverToken: string, fleetToken: string, fleetOrigin = 'https://server-a.example.invalid'): void => {
+    writeFileSync(join(b.serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
+      + 'CCRC_AGENT_URL=' + b.url + '\nCCRC_AGENT_TOKEN=' + serverToken + '\n', { mode: 0o600 });
+    writeFileSync(join(b.fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=' + fleetOrigin + '\nCCRC_AGENT_TOKEN=' + fleetToken + '\n', { mode: 0o600 });
+  };
+  try {
+    // A pairing made by hand, before the step existed: verified read-only, never adopted.
+    const h = await rig();
+    const H = randomBytes(32).toString('hex');
+    pairBy(h, H, H);
+    const hand = snapshot(h.serverHome) + snapshot(h.fleetHome);
+    const k = run(h, ['connect', 'fleet-a', '--agent-url', h.url]);
+    expect(k.code, k.stderr).toBe(0);
+    expect(snapshot(h.serverHome) + snapshot(h.fleetHome), 'a pairing made by hand is verified, never adopted, rewritten or rotated').toBe(hand);
+    expect(h.seen(), 'the agent was shown its token').toContain('right');
+    expect(calls(h).filter((c) => c.tool !== 'ssh'), 'no token moved').toEqual([]);
+    // A pairing the step made: a second run only verifies it.
+    const s = await rig();
+    const first = run(s, ['connect', 'fleet-a', '--agent-url', s.url]);
+    expect(first.code, first.stderr).toBe(0);
+    const T = tokenIn(join(s.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T, 'the step made a token').toMatch(/^[0-9a-f]{64,}$/);
+    const made = snapshot(s.serverHome) + snapshot(s.fleetHome);
+    const moved = calls(s).length;
+    const again = run(s, ['connect', 'fleet-a', '--agent-url', s.url]);
+    expect(again.code, again.stderr).toBe(0);
+    expect(snapshot(s.serverHome) + snapshot(s.fleetHome), 'the second run wrote nothing').toBe(made);
+    expect(calls(s).slice(moved).filter((c) => c.tool !== 'ssh'), 'and moved no token').toEqual([]);
+    expect([tokenIn(join(s.serverHome, '.ccrc', 'ccrc.env')), tokenIn(join(s.fleetHome, '.ccrc', 'agent.env'))], 'and rotated nothing').toEqual([T, T]);
+    // A mismatch, of the token or of an address, is reported and nothing is written.
+    for (const [serverToken, fleetToken, origin, keys] of [
+      [randomBytes(32).toString('hex'), randomBytes(32).toString('hex'), 'https://server-a.example.invalid', ['CCRC_AGENT_TOKEN']],
+      [H, H, 'https://server-b.example.invalid', ['CCRC_SERVER_URL']],
+    ] as const) {
+      const m = await rig();
+      pairBy(m, serverToken, fleetToken, origin);
+      const before = snapshot(m.serverHome) + snapshot(m.fleetHome);
+      const r = run(m, ['connect', 'fleet-a', '--agent-url', m.url]);
+      expect(r.code, r.stderr).toBe(11);
+      const st = status(m);
+      expect([st.code, st.json], 'the status names the keys that disagree').toEqual([11, { status: 'mismatch', keys: [...keys] }]);
+      expect(snapshot(m.serverHome) + snapshot(m.fleetHome), 'nothing written on either box').toBe(before);
+      expect(m.seen(), 'the agent was shown no token').not.toContain('right');
+      expect(calls(m).filter((c) => c.tool !== 'ssh'), 'no token moved').toEqual([]);
+    }
+    // A pairing that appears at the fleet side after the token is copied there: the no-clobber rename refuses, 11.
+    const p = await rig();
+    const foreign = 'CCRC_SERVER_URL=https://server-b.example.invalid\nCCRC_AGENT_TOKEN=' + randomBytes(32).toString('hex') + '\n';
+    writeFileSync(join(p.rec, 'foreign'), foreign);
+    writeFileSync(join(p.rec, 'arm'), 'plant');
+    const serverBefore = read(join(p.serverHome, '.ccrc', 'ccrc.env'));
+    const r = run(p, ['connect', 'fleet-a', '--agent-url', p.url]);
+    expect(existsSync(join(p.rec, 'arm')), 'the race was run').toBe(false);
+    expect(r.code, r.stderr).toBe(11);
+    expect(read(join(p.fleetHome, '.ccrc', 'agent.env')), 'the pairing that appeared is kept, byte for byte').toBe(foreign);
+    expect(lstatSync(join(p.fleetHome, '.ccrc', 'agent.env')).mode & 0o777).toBe(0o600);
+    expect(read(join(p.serverHome, '.ccrc', 'ccrc.env')), 'and the server side was not committed').toBe(serverBefore);
+    expect(fresh(p).fleet, 'the token file copied there is gone').toEqual(['.ccrc/agent.env']);
+    expect(p.seen(), 'the agent was shown no token').not.toContain('right');
+    // And one that appears at the server side after the fleet side was committed: refused the same way.
+    const q = await rig();
+    const planted = 'CCRC_AGENT_URL=wss://127.0.0.1:9/agent\nCCRC_AGENT_TOKEN=' + randomBytes(32).toString('hex') + '\n';
+    writeFileSync(join(q.rec, 'foreign'), planted);
+    writeFileSync(join(q.rec, 'arm'), 'plantserver');
+    const serverText = read(join(q.serverHome, '.ccrc', 'ccrc.env'));
+    const r2 = run(q, ['connect', 'fleet-a', '--agent-url', q.url]);
+    expect(existsSync(join(q.rec, 'arm')), 'the race was run').toBe(false);
+    expect(r2.code, r2.stderr).toBe(11);
+    expect(read(join(q.serverHome, '.ccrc', 'ccrc.env')), 'the server side that appeared is kept, byte for byte').toBe(serverText + planted);
+    expect(q.seen(), 'the agent was shown no token').not.toContain('right');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-secret
+it.fails('pair-step: under an inherited environment that exports the names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const carriers = (b: Awaited<ReturnType<typeof rig>>, secret: string, keep: string[] = []): string[] => [
+    ...readdirSync(b.rec).filter((n) => /\.(argv|env|stdin|remote|pending)$/.test(n) || n.startsWith('node.')).filter((n) => peek(join(b.rec, n)).includes(secret)),
+    ...files(b.serverHome).filter((p) => p !== '.ccrc/ccrc.env' && !keep.includes(p) && peek(join(b.serverHome, p)).includes(secret)).map((p) => 'server ' + p),
+    ...files(b.fleetHome).filter((p) => p !== '.ccrc/agent.env' && peek(join(b.fleetHome, p)).includes(secret)).map((p) => 'fleet ' + p),
+    ...b.out.filter((o) => o.includes(secret)).map(() => 'output'),
+  ];
+  try {
+    const b = await rig();
+    // The inherited environment of fix round 1 (F1), widened: every name a read uses or a step may use arrives exported,
+    // allexport and xtrace are on in this shell, and the fleet box's remote shell starts with both on too.
+    const NAMES = ['PSS_TOKEN', 'PFS_TOKEN', 'BUE_VAL', 'v', 'out', 'rest', 'line', 'tok', 'token', 'TOKEN', 'secret', 'value', 'key'];
+    const hostile = { SHELLOPTS: 'allexport:xtrace', ...Object.fromEntries(NAMES.map((n) => [n, 'pair-f1-marker'])) };
+    writeFileSync(join(b.rec, 'fleetopts'), 'allexport:xtrace');
+    // Every common tool either box's shell may start is recorded, its arguments and its environment, then run.
+    const bin = harnessBin(b.serverHome);
+    writeFileSync(join(bin, 'pair-recorder'), [
+      '#!/bin/sh',
+      'me=${0##*/}',
+      '{ printf "%s\\n" "$me $*" >> ' + JSON.stringify(join(b.rec, 'tools.argv')) + '; /usr/bin/env >> ' + JSON.stringify(join(b.rec, 'tools.env')) + '; } 2>/dev/null',
+      'for d in /usr/local/bin /usr/bin /bin; do [ -x "$d/$me" ] && exec "$d/$me" "$@"; done',
+      'echo "$me: not found" >&2; exit 127',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    for (const t of ['mv', 'rm', 'cp', 'cat', 'chmod', 'ln', 'install', 'mktemp', 'sha256sum', 'od', 'tr', 'grep', 'cut', 'awk', 'sed', 'head',
+      'tail', 'openssl', 'base64', 'xxd', 'dd', 'tee', 'ssh-keygen', 'sort', 'stat', 'find', 'touch', 'printf', 'echo']) {
+      if (!existsSync(join(bin, t))) symlinkSync(join(bin, 'pair-recorder'), join(bin, t));
+    }
+    writeFileSync(join(b.rec, 'arm'), 'record');
+    const cut = run(b, ['connect', 'fleet-a', '--agent-url', b.url], hostile);
+    expect(cut.signal, 'the step was stopped once its record stood').toBe('SIGKILL');
+    for (const form of [[], ['--json']]) {
+      const x = run(b, ['status', 'fleet-a', '--agent-url', b.url, ...form], hostile);
+      expect(x.code, 'the status check reads the interrupted step').toBe(10);
+    }
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url], hostile);
+    expect(r.code, r.stderr).toBe(0);
+    const done = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json'], hostile);
+    expect([done.code, done.stdout]).toEqual([0, '{"status":"paired"}\n']);
+    const T = tokenIn(join(b.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T, 'the step made a token').toMatch(/^[0-9a-f]{64,}$/);
+    expect(tokenIn(join(b.fleetHome, '.ccrc', 'agent.env')), 'both sides hold it').toBe(T);
+    // The box's settings view, the document a settings export carries, after the pairing.
+    const view = spawnSync('bash', [CCRC, 'settings', '--json'], { encoding: 'utf8', env: b.env, input: '' });
+    expect(view.status, view.stderr).toBe(0);
+    expect(JSON.parse(view.stdout), 'the settings view is a document').toBeTypeOf('object');
+    b.out.push(view.stdout + view.stderr);
+    expect(carriers(b, T), 'the token rode nothing but the two committed sides').toEqual([]);
+    // The checks above were real: the trace ran on both boxes, the tools were recorded, node was started.
+    expect(b.out.some((o) => /^\++ /m.test(o)), 'xtrace was on in this box\'s shell').toBe(true);
+    expect(readdirSync(b.rec).filter((n) => n.endsWith('.remote')).some((n) => /^\++ /m.test(peek(join(b.rec, n)))), 'and in the fleet box\'s').toBe(true);
+    expect(peek(join(b.rec, 'tools.argv')).split('\n').length, 'the tools either shell started were recorded').toBeGreaterThan(10);
+    expect(peek(join(b.rec, 'node.env')), 'node was started, with an environment').toContain('PATH=');
+    expect(b.seen(), 'and the agent was shown the token').toContain('right');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-resume
+it.fails('pair-step: a step stopped right after the fleet side was committed reads {"status":"not-paired","interrupted":"one-side"}; the re-run commits only the server side, with the same token, rewrites nothing and moves no token again, and the status then reads paired; a retry stopped after its record and again after the fleet side ends the same way', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const status = (b: Awaited<ReturnType<typeof rig>>) => {
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([plain.stderr, machine.stderr, machine.code], 'the status check: stderr empty, one exit').toEqual(['', '', plain.code]);
+    return { code: machine.code, json: JSON.parse(machine.stdout || 'null'), plain: plain.stdout };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  const calls = (b: Awaited<ReturnType<typeof rig>>) => Array.from({ length: Number(peek(join(b.rec, 'count')).trim() || '0') }, (_, i) => String(i + 1))
+    .map((n) => ({
+      n, tool: peek(join(b.rec, n + '.tool')).trim(), host: peek(join(b.rec, n + '.host')).trim(),
+      before: peek(join(b.rec, n + '.before')).trim(), after: peek(join(b.rec, n + '.after')).trim(), pending: peek(join(b.rec, n + '.pending')),
+      files: peek(join(b.rec, n + '.files')).split('\n').filter((l) => l !== ''), copied: peek(join(b.rec, n + '.copied')).split('\n').filter((l) => l !== ''),
+      marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
+    }));
+  try {
+    const b = await rig();
+    const serverEnv = join(b.serverHome, '.ccrc', 'ccrc.env');
+    const fleetEnv = join(b.fleetHome, '.ccrc', 'agent.env');
+    writeFileSync(join(b.rec, 'arm'), 'fleet');
+    const cut = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(cut.signal, 'the step was stopped right after the fleet side was committed').toBe('SIGKILL');
+    const T = tokenIn(fleetEnv);
+    expect(T, 'the fleet side holds the token').toMatch(/^[0-9a-f]{64,}$/);
+    expect(tokenIn(serverEnv), 'the server side is not committed').toBe('');
+    const st = lstatSync(fleetEnv);
+    const kept = [st.ino, st.mtimeMs, st.mode, read(fleetEnv)];
+    const one = status(b);
+    expect([one.code, one.json, one.plain], 'one side committed, proven').toEqual([10, { status: 'not-paired', interrupted: 'one-side' }, 'not-paired\n']);
+    const n0 = calls(b).length;
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(tokenIn(serverEnv), 'the server side was committed with the same token').toBe(T);
+    expect(lstatSync(serverEnv).mode & 0o777).toBe(0o600);
+    const now = lstatSync(fleetEnv);
+    expect([now.ino, now.mtimeMs, now.mode, read(fleetEnv)], 'the fleet side was not rewritten').toEqual(kept);
+    expect(calls(b).slice(n0).filter((c) => c.tool !== 'ssh'), 'and the token was not moved again').toEqual([]);
+    const done = status(b);
+    expect([done.code, done.json, done.plain]).toEqual([0, { status: 'paired' }, 'paired\n']);
+    expect(b.seen(), 'the agent accepted it').toContain('right');
+    expect(fresh(b), 'no record or token file is left').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+    // A retry that repeats a re-run: stopped once its record stood, stopped again right after the fleet side, then run to the end.
+    const c = await rig();
+    writeFileSync(join(c.rec, 'arm'), 'record');
+    expect(run(c, ['connect', 'fleet-a', '--agent-url', c.url]).signal, 'the first run was stopped once its record stood').toBe('SIGKILL');
+    const P0 = read(join(c.serverHome, '.ccrc', 'pair.pending'));
+    const first = status(c);
+    expect([first.code, first.json]).toEqual([10, { status: 'not-paired', interrupted: 'record-only' }]);
+    writeFileSync(join(c.rec, 'arm'), 'fleet');
+    expect(run(c, ['connect', 'fleet-a', '--agent-url', c.url]).signal, 'the re-run was stopped right after the fleet side').toBe('SIGKILL');
+    const second = status(c);
+    expect([second.code, second.json]).toEqual([10, { status: 'not-paired', interrupted: 'one-side' }]);
+    const last = run(c, ['connect', 'fleet-a', '--agent-url', c.url]);
+    expect(last.code, last.stderr).toBe(0);
+    const T2 = tokenIn(join(c.serverHome, '.ccrc', 'ccrc.env'));
+    expect(tokenIn(join(c.fleetHome, '.ccrc', 'agent.env')), 'both sides hold one token').toBe(T2);
+    expect([sha(T2), sha(T2 + '\n')].some((d) => P0.includes(d)), 'the token the first run recorded: none was made again').toBe(true);
+    expect(calls(c).filter((x) => x.copied.length > 0).length, 'the token was copied to the fleet box once in all').toBe(1);
+    const end = status(c);
+    expect([end.code, end.json]).toEqual([0, { status: 'paired' }]);
+    expect(fresh(c), 'no record or token file is left').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-resume-none
+it.fails('pair-step: a step stopped once its record stood, before either commit, reads {"status":"not-paired","interrupted":"record-only"}, and the re-run commits both sides with the recorded token, makes no other; a re-run whose connection drops answers 12 and writes nothing; a token file with no record is discarded and the re-run starts again with a new token', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const status = (b: Awaited<ReturnType<typeof rig>>) => {
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([plain.stderr, machine.stderr, machine.code], 'the status check: stderr empty, one exit').toEqual(['', '', plain.code]);
+    return { code: machine.code, json: JSON.parse(machine.stdout || 'null'), plain: plain.stdout };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  try {
+    const b = await rig();
+    writeFileSync(join(b.rec, 'arm'), 'record');
+    expect(run(b, ['connect', 'fleet-a', '--agent-url', b.url]).signal, 'the step was stopped once its record stood').toBe('SIGKILL');
+    const P0 = read(join(b.serverHome, '.ccrc', 'pair.pending'));
+    expect(tokenIn(join(b.serverHome, '.ccrc', 'ccrc.env')), 'the server side is not committed').toBe('');
+    expect(fresh(b).fleet, 'nor the fleet side, and no token was copied there').toEqual([]);
+    const first = status(b);
+    expect([first.code, first.json, first.plain], 'the record proven, neither side committed').toEqual([10, { status: 'not-paired', interrupted: 'record-only' }, 'not-paired\n']);
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, r.stderr).toBe(0);
+    const T = tokenIn(join(b.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T, 'the server side was committed').toMatch(/^[0-9a-f]{64,}$/);
+    expect(tokenIn(join(b.fleetHome, '.ccrc', 'agent.env')), 'and the fleet side, with the same token').toBe(T);
+    expect([sha(T), sha(T + '\n')].some((d) => P0.includes(d)), 'the recorded token: none was made again').toBe(true);
+    const done = status(b);
+    expect([done.code, done.json]).toEqual([0, { status: 'paired' }]);
+    expect(fresh(b), 'no record or token file is left').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+    // A re-run whose connection drops after the record: 12 and nothing written; the next re-run resumes.
+    const d = await rig();
+    writeFileSync(join(d.rec, 'arm'), 'record');
+    expect(run(d, ['connect', 'fleet-a', '--agent-url', d.url]).signal).toBe('SIGKILL');
+    const P1 = read(join(d.serverHome, '.ccrc', 'pair.pending'));
+    writeFileSync(join(d.rec, 'arm'), 'drop');
+    const before = snapshot(d.serverHome) + snapshot(d.fleetHome);
+    const dropped = run(d, ['connect', 'fleet-a', '--agent-url', d.url]);
+    expect(existsSync(join(d.rec, 'arm')), 'the connection was dropped').toBe(false);
+    expect(dropped.code, dropped.stderr).toBe(12);
+    expect(snapshot(d.serverHome) + snapshot(d.fleetHome), 'nothing written').toBe(before);
+    const resumed = run(d, ['connect', 'fleet-a', '--agent-url', d.url]);
+    expect(resumed.code, resumed.stderr).toBe(0);
+    const Td = tokenIn(join(d.serverHome, '.ccrc', 'ccrc.env'));
+    expect(tokenIn(join(d.fleetHome, '.ccrc', 'agent.env'))).toBe(Td);
+    expect([sha(Td), sha(Td + '\n')].some((x) => P1.includes(x)), 'the recorded token').toBe(true);
+    // A token file with no record (a step stopped between making the token and writing the record): nothing was handed
+    // anywhere, so the status reads plain not-paired and the re-run discards that file and starts again with a new token.
+    const t = await rig();
+    writeFileSync(join(t.rec, 'arm'), 'record');
+    expect(run(t, ['connect', 'fleet-a', '--agent-url', t.url]).signal).toBe('SIGKILL');
+    const P2 = read(join(t.serverHome, '.ccrc', 'pair.pending'));
+    rmSync(join(t.serverHome, '.ccrc', 'pair.pending'));
+    expect(fresh(t).server.length, 'the token file stands alone').toBe(1);
+    const alone = status(t);
+    expect([alone.code, alone.json, alone.plain]).toEqual([10, { status: 'not-paired' }, 'not-paired\n']);
+    const again = run(t, ['connect', 'fleet-a', '--agent-url', t.url]);
+    expect(again.code, again.stderr).toBe(0);
+    const T3 = tokenIn(join(t.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T3).toMatch(/^[0-9a-f]{64,}$/);
+    expect([sha(T3), sha(T3 + '\n')].some((x) => P2.includes(x)), 'a new token').toBe(false);
+    expect(fresh(t), 'the stale token file is gone').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-resume-elsewhere
+it.fails('pair-step: a re-run of an interrupted step toward another agent endpoint or server origin than its record names answers 11 and writes nothing on either box, the status reading the committed sides alone; the re-run toward the recorded endpoints then completes', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  try {
+    // Stopped once its record stood, neither side committed: another --agent-url path.
+    const a = await rig();
+    writeFileSync(join(a.rec, 'arm'), 'record');
+    expect(run(a, ['connect', 'fleet-a', '--agent-url', a.url]).signal, 'the step was stopped once its record stood').toBe('SIGKILL');
+    const other = a.url.replace(/\/agent$/, '/agent-b');
+    const before = snapshot(a.serverHome) + snapshot(a.fleetHome);
+    const heard = a.seen().length;
+    const r1 = run(a, ['connect', 'fleet-a', '--agent-url', other]);
+    expect(r1.code, r1.stderr).toBe(11);
+    expect(snapshot(a.serverHome) + snapshot(a.fleetHome), 'nothing written on either box').toBe(before);
+    expect(a.seen().length, 'no connection was opened').toBe(heard);
+    const s1 = run(a, ['status', 'fleet-a', '--agent-url', other, '--json']);
+    expect([s1.code, s1.stdout, s1.stderr], 'not proof: the committed sides alone, no detail').toEqual([10, '{"status":"not-paired"}\n', '']);
+    const ok1 = run(a, ['connect', 'fleet-a', '--agent-url', a.url]);
+    expect(ok1.code, ok1.stderr).toBe(0);
+    expect(tokenIn(join(a.fleetHome, '.ccrc', 'agent.env')), 'the recorded endpoints complete it').toBe(tokenIn(join(a.serverHome, '.ccrc', 'ccrc.env')));
+    // A box that configures no origin: another --server-url than the record's.
+    const o = await rig({ origin: false });
+    writeFileSync(join(o.rec, 'arm'), 'record');
+    expect(run(o, ['connect', 'fleet-a', '--agent-url', o.url, '--server-url', 'https://server-a.example.invalid']).signal).toBe('SIGKILL');
+    const before2 = snapshot(o.serverHome) + snapshot(o.fleetHome);
+    const r2 = run(o, ['connect', 'fleet-a', '--agent-url', o.url, '--server-url', 'https://server-b.example.invalid']);
+    expect(r2.code, r2.stderr).toBe(11);
+    expect(snapshot(o.serverHome) + snapshot(o.fleetHome), 'nothing written on either box').toBe(before2);
+    const ok2 = run(o, ['connect', 'fleet-a', '--agent-url', o.url, '--server-url', 'https://server-a.example.invalid']);
+    expect(ok2.code, ok2.stderr).toBe(0);
+    const origin = /^CCRC_SERVER_URL=(.*)$/m.exec(read(join(o.fleetHome, '.ccrc', 'agent.env')))?.[1] ?? 'none:';
+    expect(new URL(origin).origin, 'the fleet side names the recorded origin').toBe('https://server-a.example.invalid');
+    // Stopped right after the fleet side was committed: another --agent-url path.
+    const f = await rig();
+    writeFileSync(join(f.rec, 'arm'), 'fleet');
+    expect(run(f, ['connect', 'fleet-a', '--agent-url', f.url]).signal).toBe('SIGKILL');
+    const otherF = f.url.replace(/\/agent$/, '/agent-b');
+    const before3 = snapshot(f.serverHome) + snapshot(f.fleetHome);
+    const r3 = run(f, ['connect', 'fleet-a', '--agent-url', otherF]);
+    expect(r3.code, r3.stderr).toBe(11);
+    expect(snapshot(f.serverHome) + snapshot(f.fleetHome), 'nothing written on either box').toBe(before3);
+    const s3 = run(f, ['status', 'fleet-a', '--agent-url', otherF, '--json']);
+    expect([s3.code, (JSON.parse(s3.stdout || 'null') as { status?: string } | null)?.status, s3.stderr], 'one side, not proof: mismatch').toEqual([11, 'mismatch', '']);
+    const ok3 = run(f, ['connect', 'fleet-a', '--agent-url', f.url]);
+    expect(ok3.code, ok3.stderr).toBe(0);
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-cleanup
+it.fails('pair-step: a step stopped after both commits, before its record is removed, reads exactly {"status":"paired"}, and the re-run verifies both sides against the record and only removes it, rewriting neither side and moving no token', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const status = (b: Awaited<ReturnType<typeof rig>>) => {
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([plain.stderr, machine.stderr, machine.code], 'the status check: stderr empty, one exit').toEqual(['', '', plain.code]);
+    return { code: machine.code, json: JSON.parse(machine.stdout || 'null'), plain: plain.stdout };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  const calls = (b: Awaited<ReturnType<typeof rig>>) => Array.from({ length: Number(peek(join(b.rec, 'count')).trim() || '0') }, (_, i) => String(i + 1))
+    .map((n) => ({
+      n, tool: peek(join(b.rec, n + '.tool')).trim(), host: peek(join(b.rec, n + '.host')).trim(),
+      before: peek(join(b.rec, n + '.before')).trim(), after: peek(join(b.rec, n + '.after')).trim(), pending: peek(join(b.rec, n + '.pending')),
+      files: peek(join(b.rec, n + '.files')).split('\n').filter((l) => l !== ''), copied: peek(join(b.rec, n + '.copied')).split('\n').filter((l) => l !== ''),
+      marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
+    }));
+  try {
+    const b = await rig();
+    const pending = join(b.serverHome, '.ccrc', 'pair.pending');
+    writeFileSync(join(b.rec, 'arm'), 'both');
+    expect(run(b, ['connect', 'fleet-a', '--agent-url', b.url]).signal, 'the step was stopped after both commits').toBe('SIGKILL');
+    expect(existsSync(pending), 'its record stands').toBe(true);
+    const T = tokenIn(join(b.serverHome, '.ccrc', 'ccrc.env'));
+    expect(T).toMatch(/^[0-9a-f]{64,}$/);
+    expect(tokenIn(join(b.fleetHome, '.ccrc', 'agent.env')), 'both sides committed').toBe(T);
+    const sides = (): unknown[] => [join(b.serverHome, '.ccrc', 'ccrc.env'), join(b.fleetHome, '.ccrc', 'agent.env')]
+      .map((p) => { const s = lstatSync(p); return [s.ino, s.mtimeMs, s.mode, read(p)]; });
+    const kept = sides();
+    const st = status(b);
+    expect([st.code, st.json, st.plain], 'paired, read from the committed sides, with no detail').toEqual([0, { status: 'paired' }, 'paired\n']);
+    expect(existsSync(pending), 'the status check removes nothing').toBe(true);
+    const n0 = calls(b).length;
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(existsSync(pending), 'the step removed its record').toBe(false);
+    expect(sides(), 'and rewrote neither side').toEqual(kept);
+    expect(calls(b).slice(n0).filter((c) => c.tool !== 'ssh'), 'and moved no token').toEqual([]);
+    expect(fresh(b), 'no record or token file is left').toEqual({ server: [], fleet: ['.ccrc/agent.env'] });
+    expect(b.seen(), 'the agent accepted the token').toContain('right');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-unknown-side
+it.fails('pair-step: a readable side the step cannot account for, one with no pending record or one whose record names another pairing id, host key, destination or token digest, answers 11, writes nothing on either box and reaches no agent', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const fresh = (b: Awaited<ReturnType<typeof rig>>) => ({
+    server: files(b.serverHome).filter((p) => !b.server.includes(p)), fleet: files(b.fleetHome).filter((p) => !b.fleet.includes(p)) });
+  // One case: the step on a box in the given state answers 11, writes nothing on either box and reaches no agent.
+  const refused = (b: Awaited<ReturnType<typeof rig>>, why: string, dest = 'fleet-a'): void => {
+    const before = snapshot(b.serverHome) + snapshot(b.fleetHome);
+    const heard = b.seen().length;
+    const r = run(b, ['connect', dest, '--agent-url', b.url]);
+    expect(r.code, why + ': ' + r.stderr).toBe(11);
+    expect(snapshot(b.serverHome) + snapshot(b.fleetHome), why + ': nothing written on either box').toBe(before);
+    expect(b.seen().length, why + ': no agent reached').toBe(heard);
+  };
+  const stopped = async (arm: string) => {
+    const b = await rig();
+    writeFileSync(join(b.rec, 'arm'), arm);
+    expect(run(b, ['connect', 'fleet-a', '--agent-url', b.url]).signal, 'the step was stopped (' + arm + ')').toBe('SIGKILL');
+    return b;
+  };
+  try {
+    // No pending record: the server side alone, then the fleet side alone.
+    const s = await rig();
+    writeFileSync(join(s.serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n'
+      + 'CCRC_AGENT_URL=' + s.url + '\nCCRC_AGENT_TOKEN=' + randomBytes(32).toString('hex') + '\n', { mode: 0o600 });
+    refused(s, 'the server side alone, no record');
+    const f = await rig();
+    writeFileSync(join(f.fleetHome, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN='
+      + randomBytes(32).toString('hex') + '\n', { mode: 0o600 });
+    refused(f, 'the fleet side alone, no record');
+    // A record of another pairing: a step stopped once its record stood, then a second step stopped right after its fleet
+    // side, then the first step's record and token file put back. The committed fleet side carries the second's id and token.
+    const x = await stopped('record');
+    const pending = join(x.serverHome, '.ccrc', 'pair.pending');
+    const R1 = readFileSync(pending);
+    const tf1 = fresh(x).server.filter((p) => p !== '.ccrc/pair.pending');
+    expect(tf1.length, 'the first step\'s token file').toBe(1);
+    const TF1 = readFileSync(join(x.serverHome, tf1[0]));
+    rmSync(pending);
+    writeFileSync(join(x.rec, 'arm'), 'fleet');
+    expect(run(x, ['connect', 'fleet-a', '--agent-url', x.url]).signal, 'the second step was stopped after its fleet side').toBe('SIGKILL');
+    writeFileSync(pending, R1, { mode: 0o600 });
+    writeFileSync(join(x.serverHome, tf1[0]), TF1, { mode: 0o600 });
+    refused(x, 'a record whose pairing id the committed side does not carry');
+    // A record whose host key is no longer the one SSH verifies: the fleet box's key changed and the operator accepted it.
+    const y = await stopped('record');
+    writeFileSync(join(y.serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('other') + '\nfleet-b ' + pub('other') + '\n', { mode: 0o600 });
+    writeFileSync(join(y.rec, 'presents'), 'other');
+    refused(y, 'a record that names another host key');
+    // A record for another destination: the same fleet box reached under another name.
+    const z = await stopped('record');
+    refused(z, 'a record that names another destination', 'fleet-b');
+    // A token file whose digest is not the record's.
+    const w = await stopped('record');
+    const tf = fresh(w).server.filter((p) => p !== '.ccrc/pair.pending');
+    expect(tf.length, 'the token file').toBe(1);
+    writeFileSync(join(w.serverHome, tf[0]), randomBytes(32).toString('hex'));
+    refused(w, 'a token file whose digest differs from the record\'s');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-unreadable-side
+it.fails('pair-step: with a side or the pending record that cannot be read, the fleet side or the server side at mode 000, the record at mode 000, torn or empty, the status check answers exactly unmeasured (13), the step exits 13, and neither writes anything', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  // One case: the status check, plain and JSON, then the step, on a box in the given state.
+  const unmeasured = (b: Awaited<ReturnType<typeof rig>>, why: string): void => {
+    const before = snapshot(b.serverHome) + snapshot(b.fleetHome);
+    const heard = b.seen().length;
+    const plain = run(b, ['status', 'fleet-a', '--agent-url', b.url]);
+    expect([plain.code, plain.stdout, plain.stderr], why + ': the status check').toEqual([13, 'unmeasured\n', '']);
+    const machine = run(b, ['status', 'fleet-a', '--agent-url', b.url, '--json']);
+    expect([machine.code, machine.stdout, machine.stderr], why + ': the status check, JSON').toEqual([13, '{"status":"unmeasured"}\n', '']);
+    const step = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(step.code, why + ': the step: ' + step.stderr).toBe(13);
+    expect(snapshot(b.serverHome) + snapshot(b.fleetHome), why + ': nothing written on either box').toBe(before);
+    expect(b.seen().length, why + ': no agent reached').toBe(heard);
+  };
+  const paired = async () => {
+    const b = await rig();
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, 'the pairing the case starts from: ' + r.stderr).toBe(0);
+    return b;
+  };
+  const stopped = async () => {
+    const b = await rig();
+    writeFileSync(join(b.rec, 'arm'), 'record');
+    expect(run(b, ['connect', 'fleet-a', '--agent-url', b.url]).signal, 'the step was stopped once its record stood').toBe('SIGKILL');
+    return b;
+  };
+  try {
+    const f = await paired();
+    chmodSync(join(f.fleetHome, '.ccrc', 'agent.env'), 0o000);
+    unmeasured(f, 'the fleet side at mode 000');
+    const s = await paired();
+    chmodSync(join(s.serverHome, '.ccrc', 'ccrc.env'), 0o000);
+    unmeasured(s, 'the server side at mode 000');
+    const p = await stopped();
+    chmodSync(join(p.serverHome, '.ccrc', 'pair.pending'), 0o000);
+    unmeasured(p, 'the record at mode 000');
+    const t = await stopped();
+    const whole = readFileSync(join(t.serverHome, '.ccrc', 'pair.pending'));
+    writeFileSync(join(t.serverHome, '.ccrc', 'pair.pending'), whole.subarray(0, Math.floor(whole.length / 2)));
+    unmeasured(t, 'a torn record');
+    const e = await stopped();
+    writeFileSync(join(e.serverHome, '.ccrc', 'pair.pending'), '');
+    unmeasured(e, 'an empty record');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);
+
+// scenario TBD-pair-handoff
+it.fails('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written: it prints the command to run on the operator\'s own terminal, which never turns host key checking off, asks nothing itself and exits 14, and once that is done a re-run pairs; a changed host key is unreachable (12)', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const snapshot = (root: string): string => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        const st = lstatSync(p);
+        const bytes = st.isFile() && (st.mode & 0o400) !== 0 ? createHash('sha256').update(readFileSync(p)).digest('hex') : '-';
+        out.push([p.slice(root.length), String(st.mode), String(st.size), String(st.mtimeMs), String(st.ino), bytes].join(' '));
+        if (e.isDirectory()) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort().join('\n');
+  };
+  const files = (root: string): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (!e.isDirectory()) out.push(p.slice(root.length + 1));
+        else if (p !== join(root, '.local')) walk(p);
+      }
+    };
+    walk(root);
+    return out.sort();
+  };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'for k in host other; do ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/$k"; done',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host keys: ' + minted.stderr).toBe(0);
+  const pub = (k: string): string => peek(join(pki, k + '.pub')).trim().split(' ').slice(0, 2).join(' ');
+  const kids: ReturnType<typeof spawn>[] = [];
+  const serve = async (fleetHome: string) => {
+    const seen = join(mkTmp('pair-step-agent-'), 'seen');
+    writeFileSync(seen, '');
+    const c = spawn(nodeBin, ['-e', [
+      'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+      'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+      'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+      'const wss = new WebSocketServer({ server: srv });',
+      'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+      '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+      '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+      '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+      '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+      'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+    ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), join(fleetHome, '.ccrc', 'agent.env'), seen],
+    { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+    kids.push(c);
+    const port = await new Promise<number>((resolve, reject) => {
+      c.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      c.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    return { port, seen: (): string[] => peek(seen).split('\n').filter((l) => l !== '') };
+  };
+  const transport = (rec: string, serverHome: string, fleetHome: string): string => [
+    '#!/usr/bin/env bash',
+    '{ set +x +a; } 2>/dev/null',
+    'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
+    'me=${0##*/}',
+    'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+    'n=$((n + 1)); echo "$n" > "$REC/count"',
+    'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
+    'state() { local s=""; [ -e "$SERVER/.ccrc/pair.pending" ] && s=record; grep -q "^CCRC_AGENT_TOKEN=" "$SERVER/.ccrc/ccrc.env" 2>/dev/null && s="$s server"; [ -e "$FLEET/.ccrc/agent.env" ] && s="$s fleet"; printf "%s" "${s# }"; }',
+    'b=$(state); printf "%s\\n" "$b" > "$REC/$n.before"',
+    'find "$SERVER" -path "$SERVER/.local" -prune -o -type f -printf "%P %m\\n" | sort > "$REC/$n.files"',
+    'cp "$SERVER/.ccrc/pair.pending" "$REC/$n.pending" 2>/dev/null',
+    'presented=$(cut -d " " -f 1,2 "$KEYS/$(cat "$REC/presents").pub")',
+    'if [ "$me" = ssh-keyscan ]; then',
+    '  h=""; for a in "$@"; do h=$a; done',
+    '  case "$h" in fleet-a|fleet-b) printf "%s %s\\n" "$h" "$presented"; exit 0 ;; esac',
+    '  echo "getaddrinfo $h: Name or service not known" >&2; exit 1',
+    'fi',
+    '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+    'shk=""; batch=""; fwd=""; agent=""; kh=""',
+    'opt() {',
+    '  local k v',
+    '  case "$1" in *=*) k=${1%%=*}; v=${1#*=} ;; *" "*) k=${1%% *}; v=${1#* } ;; *) return 0 ;; esac',
+    '  case "${k,,}" in',
+    '    stricthostkeychecking) [ -n "$shk" ] || shk=${v,,} ;;',
+    '    batchmode) [ -n "$batch" ] || batch=${v,,} ;;',
+    '    forwardagent) [ -n "$fwd" ] || fwd=${v,,} ;;',
+    '    identityagent) [ -n "$agent" ] || agent=${v,,} ;;',
+    '    userknownhostsfile) [ -n "$kh" ] || kh=$v ;;',
+    '  esac',
+    '}',
+    'if [ "$me" = ssh ]; then takes="[BbcDEeFIiJLlmOpQRSWw]"; else takes="[cDFiJlPSX]"; fi',
+    'while [ $# -gt 0 ]; do',
+    '  case "$1" in',
+    '    -o) opt "$2"; shift 2 ;;',
+    '    -o?*) opt "${1#-o}"; shift ;;',
+    '    -A) opt ForwardAgent=yes; shift ;;',
+    '    -a) opt ForwardAgent=no; shift ;;',
+    '    --) shift; break ;;',
+    '    -$takes) shift 2 ;;',
+    '    -*) shift ;;',
+    '    *) break ;;',
+    '  esac',
+    'done',
+    'if [ "$me" = ssh ]; then dest=${1:-}; [ $# -eq 0 ] || shift; else target=${!#}; dest=${target%%:*}; fi',
+    'host=${dest##*@}; printf "%s\\n" "$host" > "$REC/$n.host"',
+    'shk=${shk:-ask}; batch=${batch:-no}; fwd=${fwd:-no}; kh=${kh:-$HOME/.ssh/known_hosts}',
+    'case "$kh" in "~/"*) kh=$HOME/${kh#"~/"} ;; esac',
+    '[ "$shk" = yes ] || : > "$REC/$n.relaxed"',
+    '[ "$batch" = yes ] || : > "$REC/$n.prompting"',
+    '[ "$fwd" != yes ] || : > "$REC/$n.forwarded"',
+    '[ "$agent" = none ] || [ -z "${SSH_AUTH_SOCK:-}" ] || : > "$REC/$n.desktop"',
+    'arm=$(cat "$REC/arm" 2>/dev/null)',
+    'if { [ "$arm" = record ] && [[ "$b" == record* ]]; } || { [ "$arm" = both ] && [[ "$b" == *"server fleet" ]]; }; then',
+    '  rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0',
+    'fi',
+    'if [ "$arm" = drop ] && [[ "$b" == record* ]]; then rm -f "$REC/arm"; echo "Connection to $host closed by remote host." >&2; exit 255; fi',
+    '[ ! -e "$REC/down" ] || { echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255; }',
+    'case "$host" in fleet-a|fleet-b) ;; *) echo "ssh: Could not resolve hostname $host: Name or service not known" >&2; exit 255 ;; esac',
+    'known=$(awk -v h="$host" \'$1 == h { print $2 " " $3; exit }\' "$kh" 2>/dev/null)',
+    'if [ -z "$known" ]; then',
+    '  [ "$shk" != yes ] || echo "No ED25519 host key is known for $host and you have requested strict checking." >&2',
+    '  echo "Host key verification failed." >&2; exit 255',
+    'elif [ "$known" != "$presented" ]; then',
+    '  echo "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" >&2; echo "Host key verification failed." >&2; exit 255',
+    'fi',
+    'if [ -f "$HOME/.ssh/id_ed25519" ] && ! ssh-keygen -y -P "" -f "$HOME/.ssh/id_ed25519" >/dev/null 2>&1; then',
+    '  echo "$host: Permission denied (publickey)." >&2; exit 255',
+    'fi',
+    'rc=0',
+    'if [ "$me" = ssh ]; then',
+    '  cat > "$REC/$n.stdin"',
+    '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+    '  fo=$(cat "$REC/fleetopts" 2>/dev/null)',
+    '  env -i HOME="$FLEET" PATH="$PATH" LANG=C ${fo:+SHELLOPTS=$fo} bash -c "$cmd" < "$REC/$n.stdin" 2> "$REC/$n.remote"; rc=$?',
+    'else',
+    '  rpath=${target#*:}',
+    '  case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) echo "scp: $rpath: No such file or directory" >&2; exit 1 ;; esac',
+    '  for s in "${@:1:$#-1}"; do',
+    '    d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+    '    m=$(stat -c %a "$s" 2>/dev/null) || { echo "scp: $s: No such file or directory" >&2; rc=1; continue; }',
+    '    printf "%s %s\\n" "$m" "${d#"$FLEET/"}" >> "$REC/$n.copied"',
+    '    { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+    '  done',
+    '  if [ "$arm" = plant ]; then rm -f "$REC/arm"; cp "$REC/foreign" "$FLEET/.ccrc/agent.env"; chmod 600 "$FLEET/.ccrc/agent.env"; fi',
+    'fi',
+    'a=$(state); printf "%s\\n" "$a" > "$REC/$n.after"',
+    'if [ "$arm" = fleet ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; : > "$REC/$n.killed"; kill -KILL 0; fi',
+    'if [ "$arm" = plantserver ] && [[ "$b" != *fleet ]] && [[ "$a" == *fleet ]]; then rm -f "$REC/arm"; cat "$REC/foreign" >> "$SERVER/.ccrc/ccrc.env"; fi',
+    'exit "$rc"',
+    '',
+  ].join('\n');
+  const rig = async (o: { origin?: boolean } = {}) => {
+    const serverHome = mkTmp('pair-step-server-');
+    const fleetHome = mkTmp('pair-step-fleet-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
+      + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    writeFileSync(join(rec, 'presents'), 'host');
+    const bin = harnessBin(serverHome);
+    writeFileSync(join(bin, 'pair-transport'), transport(rec, serverHome, fleetHome), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$*" >> ' + JSON.stringify(join(rec, 'node.calls')) + '\nenv >> '
+      + JSON.stringify(join(rec, 'node.env')) + '\nexec ' + JSON.stringify(nodeBin) + ' "$@"\n', { mode: 0o755 });
+    const agent = await serve(fleetHome);
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: join(bin, 'node'),
+      SSH_AUTH_SOCK: join(rec, 'desktop-agent.sock'), SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    return { serverHome, fleetHome, rec, env, url: 'wss://127.0.0.1:' + String(agent.port) + '/agent', seen: agent.seen,
+      server: files(serverHome), fleet: files(fleetHome), out: [] as string[] };
+  };
+  const run = (b: Awaited<ReturnType<typeof rig>>, args: string[], extra: Record<string, string> = {}) => {
+    const r = spawnSyncGroup('bash', [CCRC, 'pair', ...args], { encoding: 'utf8', env: { ...b.env, ...extra }, input: '', timeout: 120_000 });
+    b.out.push((r.stdout ?? '') + (r.stderr ?? ''));
+    return { code: r.status, signal: r.signal, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+  };
+  const calls = (b: Awaited<ReturnType<typeof rig>>) => Array.from({ length: Number(peek(join(b.rec, 'count')).trim() || '0') }, (_, i) => String(i + 1))
+    .map((n) => ({
+      n, tool: peek(join(b.rec, n + '.tool')).trim(), host: peek(join(b.rec, n + '.host')).trim(),
+      before: peek(join(b.rec, n + '.before')).trim(), after: peek(join(b.rec, n + '.after')).trim(), pending: peek(join(b.rec, n + '.pending')),
+      files: peek(join(b.rec, n + '.files')).split('\n').filter((l) => l !== ''), copied: peek(join(b.rec, n + '.copied')).split('\n').filter((l) => l !== ''),
+      marks: ['relaxed', 'prompting', 'forwarded', 'desktop'].filter((m) => existsSync(join(b.rec, n + '.' + m))),
+    }));
+  // One hand-off: 14 with the command printed, nothing asked, nothing written, no agent reached, no token made.
+  const handedOff = (b: Awaited<ReturnType<typeof rig>>, why: string): string => {
+    const before = snapshot(b.serverHome) + snapshot(b.fleetHome);
+    const r = run(b, ['connect', 'fleet-a', '--agent-url', b.url]);
+    expect(r.code, why + ': ' + r.stderr).toBe(14);
+    const said = r.stdout + r.stderr;
+    expect(said, why + ': the command is printed').toMatch(/\S/);
+    expect(said, why + ': and never turns host key checking off').not.toMatch(/StrictHostKeyChecking\s*=?\s*(no|off|accept-new)|UserKnownHostsFile\s*=?\s*\/dev\/null/i);
+    expect(calls(b).flatMap((c) => c.marks), why + ': the step asked nothing itself and used no other agent').toEqual([]);
+    expect(snapshot(b.serverHome) + snapshot(b.fleetHome), why + ': nothing written, known hosts untouched').toBe(before);
+    expect(b.seen(), why + ': no agent reached').toEqual([]);
+    return said;
+  };
+  try {
+    // A fleet box whose host key this box does not know.
+    const u = await rig();
+    const knownHosts = join(u.serverHome, '.ssh', 'known_hosts');
+    writeFileSync(knownHosts, 'fleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    const said = handedOff(u, 'an unknown host key');
+    expect(said, 'the command is an ssh to that destination, for the operator to check and accept the key').toMatch(/^\s*ssh\s+(?:\S+\s+)*fleet-a\b/m);
+    writeFileSync(knownHosts, 'fleet-a ' + pub('host') + '\nfleet-b ' + pub('host') + '\n', { mode: 0o600 });
+    const r1 = run(u, ['connect', 'fleet-a', '--agent-url', u.url]);
+    expect(r1.code, 'the re-run once the key is known: ' + r1.stderr).toBe(0);
+    // This box's SSH key locked behind a passphrase, with a desktop agent offered in the environment.
+    const l = await rig();
+    const key = join(l.serverHome, '.ssh', 'id_ed25519');
+    expect(spawnSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'pass-a', '-f', key]).status, 'the key was locked').toBe(0);
+    handedOff(l, 'a locked key');
+    expect(spawnSync('ssh-keygen', ['-q', '-p', '-P', 'pass-a', '-N', '', '-f', key]).status, 'the key was unlocked').toBe(0);
+    const r2 = run(l, ['connect', 'fleet-a', '--agent-url', l.url]);
+    expect(r2.code, 'the re-run once the key is unlocked: ' + r2.stderr).toBe(0);
+    // A changed host key is no hand-off: the route fails, 12, and nothing is written.
+    const c = await rig();
+    writeFileSync(join(c.rec, 'presents'), 'other');
+    const before = snapshot(c.serverHome) + snapshot(c.fleetHome);
+    const r3 = run(c, ['connect', 'fleet-a', '--agent-url', c.url]);
+    expect(r3.code, r3.stderr).toBe(12);
+    expect(snapshot(c.serverHome) + snapshot(c.fleetHome), 'nothing written').toBe(before);
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 300_000);

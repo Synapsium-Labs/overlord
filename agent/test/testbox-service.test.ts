@@ -1262,3 +1262,85 @@ describe.skipIf(!LINUX)('Linux: the clean stays on its filesystem', () => {
     expect(readFileSync(path.join(BIN, 'clean'), 'utf8')).toContain('rm -rf --one-file-system -- "$run"');
   });
 });
+
+// The pair-step slice of the host-pairing spec (2026-12-21, section 2.1): a fleet box installed before its pairing runs
+// its agent with no token. The agent stays up and answers no fleet frame to any hello until a pairing is committed; started
+// with the committed token, it answers the right one. The agent runs in a fixture home, with stand-ins for tmux and ccd.
+// scenario TBD-pair-unpaired-agent
+it.fails('pair-step: an agent started with no token stays up and answers no fleet frame to a hello with no token, a wrong one or an empty one; started with the committed token it answers that token ready', async () => {
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const home = mkTmp('pair-step-agent-home-');
+  const stubs = path.join(home, 'stub-bin');
+  mkdirSync(stubs, { recursive: true });
+  for (const tool of ['tmux', 'ccd']) writeFileSync(path.join(stubs, tool), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  mkdirSync(path.join(home, 'tmux'), { recursive: true, mode: 0o700 });
+  const freePort = (): string => spawnSync(nodeBin, ['-e',
+    'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(String(s.address().port)); s.close(); });'],
+  { encoding: 'utf8' }).stdout.trim();
+  const kids: ChildProcess[] = [];
+  const start = (port: string, extra: Record<string, string>) => {
+    const c = spawn(path.join(REPO, 'agent', 'node_modules', '.bin', 'tsx'), ['src/index.ts'], {
+      cwd: path.join(REPO, 'agent'), stdio: ['ignore', 'pipe', 'pipe'],
+      env: { HOME: home, PATH: [stubs, path.dirname(nodeBin), '/usr/bin', '/bin'].join(':'), LANG: 'C', TMUX_TMPDIR: path.join(home, 'tmux'),
+        CCRC_AGENT_HOST: '127.0.0.1', CCRC_AGENT_PORT: port, ...extra },
+    });
+    kids.push(c);
+    let said = '';
+    c.stdout!.on('data', (b) => { said += String(b); });
+    c.stderr!.on('data', (b) => { said += String(b); });
+    const exited = new Promise<number | null>((resolve) => c.once('exit', (code) => resolve(code)));
+    const listening = new Promise<boolean>((resolve) => {
+      const tick = setInterval(() => { if (/ccrc-agent on \S+:\d+/.test(said)) { clearInterval(tick); resolve(true); } }, 100);
+      void exited.then(() => { clearInterval(tick); resolve(false); });
+      setTimeout(() => { clearInterval(tick); resolve(false); }, 60_000);
+    });
+    return { c, exited, listening, said: (): string => said };
+  };
+  // One hello on a fresh connection: every frame the agent sent before the connection ended, or the error that ended it.
+  const hello = (port: string, frame: Record<string, unknown>, untilFirst = false) => new Promise<{ frames: string[]; ended: string }>((resolve) => {
+    const frames: string[] = [];
+    const ws = new WebSocket('ws://127.0.0.1:' + port + '/');
+    const done = (ended: string): void => { clearTimeout(cap); ws.removeAllListeners(); ws.terminate(); resolve({ frames, ended }); };
+    const cap = setTimeout(() => done('timeout'), 10_000);
+    ws.on('open', () => ws.send(JSON.stringify(frame)));
+    ws.on('message', (data) => { frames.push(String(data)); if (untilFirst) done('frame'); });
+    ws.on('close', (code) => done('close ' + String(code)));
+    ws.on('error', (e) => done('error ' + e.message));
+  });
+  try {
+    const port = freePort();
+    expect(port, 'a free loopback port').toMatch(/^\d+$/);
+    const unpaired = start(port, {});
+    // It stays up: still running well after start, whether or not it listens yet.
+    const early = await Promise.race([unpaired.exited.then((code) => 'exited ' + String(code)), new Promise<string>((r) => setTimeout(() => r('up'), 8_000))]);
+    expect(early, 'the unpaired agent stays up: ' + unpaired.said()).toBe('up');
+    for (const [why, frame] of [
+      ['a hello with no token', { t: 'hello', v: 1 }],
+      ['a hello with a wrong token', { t: 'hello', v: 1, token: randomBytes(32).toString('hex') }],
+      ['a hello with an empty token', { t: 'hello', v: 1, token: '' }],
+    ] as const) {
+      const answer = await hello(port, frame);
+      expect(answer.frames, why + ' is answered no fleet frame (' + answer.ended + ')').toEqual([]);
+      expect(answer.ended, why + ': the connection ends').not.toBe('timeout');
+    }
+    expect(unpaired.c.exitCode, 'and it is still up after them: ' + unpaired.said()).toBeNull();
+    unpaired.c.kill('SIGTERM');
+    await unpaired.exited;
+    // The pairing committed the fleet side; the agent's unit starts it again with that file's values.
+    const token = randomBytes(32).toString('hex');
+    mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+    writeFileSync(path.join(home, '.ccrc', 'agent.env'), 'CCRC_SERVER_URL=https://server-a.example.invalid\nCCRC_AGENT_TOKEN=' + token + '\n', { mode: 0o600 });
+    const committed = Object.fromEntries(readFileSync(path.join(home, '.ccrc', 'agent.env'), 'utf8').split('\n').filter((l) => l.includes('='))
+      .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    const port2 = freePort();
+    const paired = start(port2, committed);
+    expect(await paired.listening, 'the paired agent listens: ' + paired.said()).toBe(true);
+    const wrong = await hello(port2, { t: 'hello', v: 1, token: randomBytes(32).toString('hex') });
+    expect(wrong.frames, 'a wrong token is still answered no frame').toEqual([]);
+    const right = await hello(port2, { t: 'hello', v: 1, token }, true);
+    expect(right.frames.length, 'the committed token is answered (' + right.ended + ')').toBe(1);
+    expect(JSON.parse(right.frames[0]).t, 'with ready').toBe('ready');
+  } finally {
+    for (const c of kids) c.kill('SIGKILL');
+  }
+}, 180_000);
