@@ -51,3 +51,18 @@ slice: pair-step
 5. **The first fleet install.** In the same slice, the `--role fleet` install stops asking for a token. The unpaired agent answers no fleet frame and refuses every connection until a pairing is committed.
 6. Add the verbs to the operator-only guards and their census, and document the status words and exit codes in the manual.
 7. Use fixture homes and a recorded transport only, never a live box or a real credential. Run preflight on every head before pushing, and let the hosted check, CI and the merge queue decide.
+
+## Deviations found
+
+- **D-10028** (pair-status, the growth waiver). `ccd/ccrc` grows +230 net code lines, measured armed against the
+  merge-base with the growth counter. The slice's delta names its code anchors in that file (`_pair_preflight` and
+  `_pair_status`), so the verb, its argument reading, its answer writer, the SSH route, both side readers, the decision
+  order and the interim write point live there. The TLS, WebSocket and frame handling is in `deploy/pair-op.mjs`. The
+  waiver is `server/test/growth-waivers/D-10028-ccd-ccrc.json`.
+- **D-10029** (pair-status, an interim `connect`). Step 3 gives `ccrc pair connect` to pair-step, but the tests this slice
+  pins (OVD-S123 and OVD-S125) run `connect` and need its answer. So this slice ships `connect` read-only (calls 7187 and
+  7189): it parses its section 3.3 form, decides as the status check does, and proves the transport for its
+  `--agent-url`. It answers 2 only for a refusal before anything is read, 11, 12 and 13 as the status check does, and 0
+  for a pairing the agent accepts. Where pair-step would write (a box neither side paired, over a proven `wss` link; a
+  pending record that stands; a host key the server box does not know), it fails closed: 13, one line on stderr, and no
+  token made, written or sent. Pair-step replaces that interim 13. `ccrc-pair-connect.test.ts` pins it.

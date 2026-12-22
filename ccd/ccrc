@@ -6575,7 +6575,7 @@ _pair_url() {
   local kind="$1" u="$2" scheme auth path host port="" octet LC_ALL=C
   PURL=""
   [ "${#u}" -le 255 ] || return 1
-  case "$u" in *[[:space:][:cntrl:]]*|*[?#@]*) return 1 ;; esac
+  case "$u" in *[[:space:][:cntrl:]]*|*[?#]*) return 1 ;; esac   # user information fails every host form below
   [[ "$u" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(/.*)?$ ]] || return 1
   scheme="${BASH_REMATCH[1],,}"; auth="${BASH_REMATCH[2]}"; path="${BASH_REMATCH[3]}"
   case "$kind:$scheme" in agent:ws|agent:wss|server:http|server:https|origin:http|origin:https) ;; *) return 1 ;; esac
