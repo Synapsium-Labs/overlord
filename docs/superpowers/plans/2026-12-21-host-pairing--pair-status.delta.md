@@ -10,6 +10,8 @@ workspaces: ccd
 purpose: Pair a server box with a separate fleet box in one installer step, and report the pairing's state read-only.
 out of scope:
  - Rotating the token, pairing more than one fleet box with one server and network provisioning.
+ - Network isolation in the tests. The plaintext-ws fixture observes node's dns, socket and TLS calls in processes that load its hook, and a listed set of network tools. It does not observe bash's /dev/tcp or a node started by absolute path with NODE_OPTIONS removed.
+ - Owed before the implementation lands, not by the tests: verify actual transport coverage on a disposable Linux host, child processes included, with independent network observation (a network namespace, or a packet or connection log outside the process), with no live probe and no credential. Confirm that an unsupported ws URL exits before any transport is reached, and that the implementation has no unobserved network path.
 manual: none - The operator manual documents the pairing verbs, their status words and exit codes.
 ### Requirements to add
 - TBD-pair-route - Prove the server box's own SSH route
@@ -47,7 +49,7 @@ manual: none - The operator manual documents the pairing verbs, their status wor
   code: `ccd/ccrc#_pair_status`
   Scenario: TBD-pair-transport-plain - A complete, agreeing pair whose agent endpoint is plaintext ws on another host
     - WHEN Run the status check, then the pairing step
-    - THEN Each answers unmeasured (13) with no connection attempted and no name looked up, the step generates no token, and nothing is written
+    - THEN Each answers unmeasured (13) with no name lookup, connect or network tool call observed by the fixture, the step generates no token, and nothing is written
   Scenario: TBD-pair-transport-redirect - An agent endpoint that answers the upgrade with a redirect, with a proxy set
     - WHEN Run the status check
     - THEN It answers unmeasured (13), and the redirect's target and the proxy see no connection

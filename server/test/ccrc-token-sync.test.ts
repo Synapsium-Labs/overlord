@@ -2064,18 +2064,21 @@ it.fails('pair-status: a committed address that differs from its expected value 
 }, 300_000);
 
 // Scenario: TBD-pair-transport-plain
-it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, which look up no name, attempt no connection, generate no token and write nothing', () => {
+it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws on another host answers unmeasured (13) from the status check and the pairing step, with no name lookup, connect or network tool call observed by the fixture, no token generated and nothing written', () => {
   const TOKEN = ['5eed', 'f1ee7'].join('').repeat(8).slice(0, 64);
   const url = 'ws://agent-a.example.invalid:7789/agent';
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const realOf = (tool: string): string => spawnSync('bash', ['-c', 'command -v ' + tool], { encoding: 'utf8' }).stdout.trim();
-  // A deny-all transport that records. Every node process the check starts loads `deny.cjs`, by a `node` first on PATH
-  // and by NODE_OPTIONS: it notes and refuses every name lookup, socket connect and TLS connect. Every network tool the
-  // check could run instead (curl, wget, a WebSocket client, nc, socat, telnet, a resolver, `openssl s_client`, `getent
-  // hosts`) is a stand-in first on PATH that notes its call and fails. So an attempt is a line in `attempts`, whether it
-  // would have failed or not, and the zero this test asks for is measured, not inferred from an unresolvable name.
-  // Not seen by it: bash's own /dev/tcp, and a node started by absolute path with NODE_OPTIONS removed. A network
-  // namespace would close both, and unprivileged namespaces are not available on every box that runs this suite.
+  // An observing fixture, not network isolation. It sees two kinds of attempt and refuses each one it sees:
+  //  - in a node process started through the `node` stand-in first on PATH, or with NODE_OPTIONS kept, `deny.cjs` notes
+  //    the `dns` module's lookup and resolve calls (callback and promise forms), `net.Socket` connects and `tls.connect`;
+  //  - stand-ins first on PATH note a call of curl, wget, websocat, wscat, nc, ncat, netcat, socat, telnet, host, dig,
+  //    nslookup, `openssl s_client` and `getent hosts` (other openssl and getent calls pass through to the real tools).
+  // An observed attempt is a line in `attempts`, whether it would have succeeded or not, so the zero this test asks for
+  // is the fixture's count, not an inference from a name that resolves nowhere. Two paths are NOT observed: bash's own
+  // /dev/tcp, and a node started by absolute path with NODE_OPTIONS removed. Nor is anything else outside the two lists
+  // above. Observing those needs independent network observation, such as a network namespace, which unprivileged
+  // users cannot create on every box that runs this suite.
   const deny = mkTmp('pair-plain-deny-');
   const attempts = join(deny, 'attempts');
   writeFileSync(attempts, '');
@@ -2165,7 +2168,7 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
     expect(snapshot(serverHome) + snapshot(fleetHome), verb + ': nothing written, no token file made').toBe(before);
     const recorded = readdirSync(rec).filter((n) => /\.(argv|stdin)$/.test(n)).map((n) => read(join(rec, n))).join('\n');
     expect(recorded + (r.stdout ?? '') + (r.stderr ?? ''), verb + ': the token rode nothing').not.toContain(TOKEN);
-    expect(read(attempts), verb + ': no name looked up and no connection attempted').toBe('');
+    expect(read(attempts), verb + ': the fixture observed no name lookup, connect or network tool call').toBe('');
     return r;
   };
   const status = run(true, 'status');
