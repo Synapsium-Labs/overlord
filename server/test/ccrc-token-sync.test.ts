@@ -29,6 +29,7 @@ import { mkTmp } from './tmpHelpers.js';
 import { harnessBin } from './ccdWsHelpers.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import {
   CLAIM_CODE_RE, NODE_FILES, TOKEN_SYNC_EXIT, TOKEN_SYNC_FROM, TOKEN_SYNC_STDERR_PREFIX, TOKEN_SYNC_SYNCED_RE,
   TOKEN_TRANSPORTS, tokenSyncSpawnArgv,
@@ -115,7 +116,7 @@ const proofAnswers = (home: string, status: number): void => {
 function runToken(home: string, args: string[], input: string, extra: NodeJS.ProcessEnv = {}, o: { timeout?: number } = {}): Run {
   const env = { ...ccrcContainedEnv(home, process.env, { managers: true, curl: 'poison' }), ...extra };
   assertNoRealTool(env, home);
-  const r = spawnSync('bash', ['-c', 'umask 022; exec bash "$0" "$@"', CCRC, 'token', ...args],
+  const r = spawnSyncGroup('bash', ['-c', 'umask 022; exec bash "$0" "$@"', CCRC, 'token', ...args],
     { encoding: 'utf8', env, input, ...(o.timeout === undefined ? {} : { timeout: o.timeout }) });
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
