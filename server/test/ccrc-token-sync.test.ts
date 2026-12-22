@@ -498,8 +498,9 @@ describe('ccrc token sync: refusals — each word, its exit code, and what it le
     expect(made.status, made.stderr).toBe(0);
     const before = lstatSync(fifo);
     // `runToken` is synchronous and returns only when every holder of its stderr has exited, and a writer body that opens
-    // the FIFO for reading (the mutant) is blocked until a writer shows up, so a `finally` after the call would never run:
-    // the `timeout` kills the verb's shell, not the python it forked. So the unblock is a helper started BEFORE the call.
+    // the FIFO for reading (the mutant) is blocked until a writer shows up, so a `finally` after the call would not run
+    // until the verb ends or the `timeout` fires; the timeout kills the verb's whole process group, the forked python
+    // included. So the unblock is a helper started BEFORE the call.
     // It sleeps, then opens the FIFO with O_WRONLY|O_NONBLOCK and closes it, which frees a reader blocked on it and, with
     // no reader, throws ENXIO (ignored). It ends on its own, and the `finally` kills it by its recorded PID if it has not.
     const helper = spawn('python3', ['-I', '-c', [
