@@ -10,7 +10,7 @@ Each slice is delivered by its own tests PR, then its implementation PR, from `m
 
 ```horkos-slices
 slice: pair-status
-  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address
+  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address, TBD-pair-transport-plain, TBD-pair-transport-redirect, TBD-pair-transport-unproven, TBD-pair-transport-kept
 slice: pair-step
   scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-resume-elsewhere, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
 ```
@@ -44,8 +44,25 @@ slice: pair-step
    - **TBD-pair-status-evidence:** a complete, agreeing pair with no `--agent-url`, or with a box that configures no origin and no `--server-url`, answers 13. The recorded agent sees no connection, so the token went nowhere.
    - **TBD-pair-status-address:** a committed `CCRC_SERVER_URL` that differs from the server origin, and a `CCRC_AGENT_URL` that differs from `--agent-url`, each answer 11 with that key under `keys`. The recorded agent sees no connection.
 
+   The transport of the spec's section 3.5 is pinned through four cases of their own, each with its own fixtures:
+   - **TBD-pair-transport-plain:** a recording endpoint on a non-loopback fixture address, named by a plaintext `ws` `--agent-url`. Both the status check and `ccrc pair connect` answer 13. The endpoint records no connection, no token file appears, and both fixture homes are unchanged.
+   - **TBD-pair-transport-redirect:** a fixture `wss` endpoint, trusted as below, that answers the upgrade request with a redirect to a second recording endpoint. A recording proxy is named in the environment's proxy variables. The answer is 13, and the second endpoint and the proxy record nothing.
+   - **TBD-pair-transport-unproven:** one case per cause, each answering 13 with the recording agent seeing no `hello` frame:
+     - a fixture `wss` endpoint whose certificate is signed by a CA the fixture trust store does not hold;
+     - one whose certificate names another host;
+     - a loopback `ws` port whose recorded listener is not `ssh`;
+     - one whose recorded `ssh` forward names another destination;
+     - one whose recorded socket table cannot be read.
+   - **TBD-pair-transport-kept:** two cases, each answering exactly `{"status":"paired"}` with both fixture homes byte-identical before and after:
+     - a fixture `wss` agent whose certificate is signed by a fixture CA that only the fixture's trust store holds, never the box's own;
+     - a loopback `ws` agent whose recorded socket table and process list show an `ssh` local forward to the verified fixture destination, with the host key the recorded preflight verified.
+
+   The socket table, the process list and `ssh -G` are recorded fixtures read through the same seam as the recorded SSH transport. No test opens a real forward or reads the box's own sockets.
+
+   Every other case that reaches the agent uses one of the two kept channels' fixtures, so none of them presents the token over an unproven channel: the paired case, the agent's refusal and the agent route's `unreachable`. The same slice replaces the manual's plaintext split-pairing example, `ws://<fleet address>:7789/agent`, with the two protected shapes.
+
    Which fixture each case uses for the pending record:
-   - **None:** every pair-status case except one plants no pending record: paired, not-paired, the file and agent mismatches, both unreachable routes, the half cases, the evidence and address cases, and the unreadable server and fleet sides.
+   - **None:** every pair-status case except one plants no pending record: paired, not-paired, the file and agent mismatches, both unreachable routes, the half cases, the evidence and address cases, the transport cases, and the unreadable server and fleet sides.
    - **One unreadable record:** only the unreadable-record case of TBD-pair-status-unreadable plants a pending record, at mode 000 beside two agreeing complete sides. A record that cannot be read proves nothing, so its answer is 13 and never carries `interrupted`.
 
    So no pair-status case plants a readable record, and the `interrupted` detail is pinned in pair-step (step 4).
