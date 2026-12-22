@@ -374,20 +374,41 @@ describe('_ws_reclaim_idwalk — B: birth times come from _plat_btime, inside th
     expect(walk([], { bt: [c], pre: '_plat_btime() { echo x; };' }).lines).toEqual(['B 0 un', 'end 1']);
   });
 
-  it('B: three paths with the middle one absent: each is asked alone, and only the absent one is un', () => {
+  it('B: three paths with the middle one absent: only the absent one is un', () => {
     const c = dir('c'); const c2 = dir('c2');
     const n = (p: string): string => h.sh(`_plat_btime ${q(p)}`);
     expect(walk([], { bt: [c, at('nope'), c2] }).lines).toEqual([`B 0 ${n(c)}`, 'B 1 un', `B 2 ${n(c2)}`, 'end 3']);
   });
 
-  it.skipIf(!LINUX)('B: one batch call when every path answers, one call per path when one does not', () => {
+  // Every gone row puts a path that is not there among the birth times. One of them used to fail the batch, and each
+  // path was then asked in a process of its own: hundreds of them on a full registry, past the walk's bound.
+  const SPY = '_plat_btime() { echo "$#" >> "$HOME/bt-calls";'
+    + ' if [ "$CCD_OS" = darwin ]; then stat -f %B "$@"; else stat -c %W "$@"; fi; };';
+  it('B: the paths that stand are asked in one batch, whatever is absent beside them', () => {
     const c = dir('c'); const c2 = dir('c2');
-    const spy = '_plat_btime() { echo "$#" >> "$HOME/bt-calls"; stat -c %W "$@"; };';
-    walk([], { bt: [c, c2], pre: spy });
+    const n = (p: string): string => h.sh(`_plat_btime ${q(p)}`);
+    walk([], { bt: [c, c2], pre: SPY });
     expect(linesAt('bt-calls'), 'one call, with both paths').toEqual(['2']);
     fs.rmSync(path.join(h.home, 'bt-calls'));
-    walk([], { bt: [c, at('nope'), c2], pre: spy });
-    expect(linesAt('bt-calls'), 'the batch, then each path alone').toEqual(['3', '1', '1', '1']);
+    const r = walk([], { bt: [at('gone0'), c, at('gone1'), c2, at('gone2')], pre: SPY });
+    expect(r.lines, 'each answer at its own path’s index')
+      .toEqual(['B 0 un', `B 1 ${n(c)}`, 'B 2 un', `B 3 ${n(c2)}`, 'B 4 un', 'end 5']);
+    expect(linesAt('bt-calls'), 'one call, with the two that stand').toEqual(['2']);
+  });
+
+  it('B: nothing standing asks nothing, and a dangling link is still a path that stands', () => {
+    expect(walk([], { bt: [at('gone0'), at('gone1')], pre: SPY }).lines).toEqual(['B 0 un', 'B 1 un', 'end 2']);
+    expect(linesAt('bt-calls'), 'no call at all').toEqual([]);
+    fs.symlinkSync(at('nowhere'), at('dangling'));
+    const n = h.sh(`_plat_btime ${q(at('dangling'))}`);
+    expect(walk([], { bt: [at('dangling')] }).lines).toEqual([`B 0 ${n}`, 'end 1']);
+  });
+
+  it('B: a batch that fails anyway asks each standing path alone', () => {
+    const c = dir('c'); const c2 = dir('c2');
+    const pre = '_plat_btime() { echo "$#" >> "$HOME/bt-calls"; (( $# == 1 )) || return 1; echo 1234; };';
+    expect(walk([], { bt: [c, at('gone'), c2], pre }).lines).toEqual(['B 0 1234', 'B 1 un', 'B 2 1234', 'end 3']);
+    expect(linesAt('bt-calls'), 'the batch, then each standing path').toEqual(['2', '1', '1']);
   });
 });
 
