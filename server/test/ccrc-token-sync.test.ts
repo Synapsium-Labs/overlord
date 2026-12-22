@@ -5333,10 +5333,10 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     expect(told2.code, 'the hand-off: ' + told2.stderr).toBe(14);
     const argv2 = argvOf(t, told2.stderr.split('\n').filter((x) => /^\s*ssh\s/.test(x))[0].trim());
     const sshDir = join(t.serverHome, '.ssh');
-    const refused = (why: string): void => {
+    const refused = (why: string, extra: Record<string, string> = {}): void => {
       const before = snapshot(t.serverHome) + snapshot(t.fleetHome);
       const closes = tm.log().filter((x) => x.startsWith('O-')).length;
-      const r = run(t, ['connect', dest, '--agent-url', t.url]);
+      const r = run(t, ['connect', dest, '--agent-url', t.url], extra);
       expect(r.code, why + ': ' + r.stderr).toBe(13);
       expect(snapshot(t.serverHome) + snapshot(t.fleetHome), why + ': nothing written').toBe(before);
       expect(tm.log().filter((x) => x.startsWith('O-')).length, why + ': nothing closed').toBe(closes);
@@ -5351,6 +5351,14 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     refused('~/.ssh behind a link');
     rmSync(sshDir);
     expect(spawnSync('mv', [sshDir + '-real', sshDir]).status).toBe(0);
+    const homeLink = join(mkTmp('pl-'), 'h');
+    symlinkSync(t.serverHome, homeLink);
+    refused('a link higher on the path: the home reached through a link', { HOME: homeLink });
+    const elsewhere = join(mkTmp('pl-'), 's');
+    expect(spawnSync(nodeBin, ['-e', 'require("net").createServer().listen(process.argv[1], () => process.exit(0))', elsewhere]).status, 'a socket elsewhere').toBe(0);
+    rmSync(tm.socket(user));
+    symlinkSync(elsewhere, tm.socket(user));
+    refused('a link at the control path to a socket elsewhere');
     rmSync(tm.socket(user));
     writeFileSync(tm.socket(user), '');
     refused('a regular file at the control path');
