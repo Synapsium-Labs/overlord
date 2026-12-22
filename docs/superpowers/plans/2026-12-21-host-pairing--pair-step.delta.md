@@ -4,13 +4,6 @@ cause: delivery
 summary: Pair two boxes in one installer step that writes each side once with no clobber, resumes only on proof and hands a new or locked key to the operator; a first fleet install runs unpaired.
 
 capability: host-pairing
-title: Pair a separate fleet box with its server box
-id prefix: HPAIR
-workspaces: ccd
-purpose: Pair a server box with a separate fleet box in one installer step, and report the pairing's state read-only.
-out of scope:
- - Rotating the token, pairing more than one fleet box with one server and network provisioning.
-manual: none - The operator manual documents the pairing verbs, their status words and exit codes.
 ### Requirements to add
 - TBD-pair-step - Pair two boxes in one step, writing each side once
   Body: The pairing step SHALL run on the server box as `ccrc pair connect <ssh-destination> --agent-url <url> [--server-url <url>]`, SHALL refuse a bad form, a missing `--agent-url` among them, with exit 2 before any SSH call, SHALL verify the destination and its host key, generate the token into a private 0600 file, write the pending record holding the token's digest, the agent endpoint and the server origin before either commit, commit the fleet side and then the server side each with a no-clobber rename at 0600, check the status again and then remove the record, SHALL answer 0, 11, 12 or 13 as the status check does, SHALL only verify a pairing that already stands and never rewrite, adopt or rotate it, and SHALL stop with exit 14, printing the operator's command and writing nothing, when a new host key or a locked key needs a terminal.
