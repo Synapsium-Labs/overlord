@@ -31,7 +31,7 @@ import type { FleetSession } from '../../../shared/api';
 import { toast } from '@overlord/ui';
 import { ApiError, api, failedTo } from '../lib/api';
 import { RENEW_NOW_RECORDED_TEXT, RENEW_NOW_SHADOW_TEXT, renewNowText, renewStillWaits } from '../lib/refusalWords';
-import { beginRenew, renewRowNow, settleRenew, useRenewWatch } from '../stores/renewRequests';
+import { beginRenew, renewRowNow, settleRenew, useRenewWatch } from './renewRequestStore';
 import { createTargetSlot } from '../command/targetSlot';
 import type { SessionCommandTarget } from '../command/registry';
 import { useFollowLink } from '../lib/useTabLink';

@@ -34,7 +34,7 @@ import { COORDINATOR_BADGE, WAITING_ON_WORKERS, type SessionFactSet } from '../f
 // the markup, nothing else.
 import { headerChip, headerTickMs, sessionHeaderView, titleClickToggles, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
 import { useTitleCut } from './useTitleCut';
-import { useRenewRow } from '../stores/renewRequests';
+import { useRenewRow } from './renewRequestStore';
 
 export interface SessionHeaderProps {
   session: FleetSession | null;

@@ -14,8 +14,8 @@ import { sessionGenerationOf } from '../../../shared/sessionGeneration';
 import { overlordRole } from '../fleet/sessionFacts';
 import {
   RENEW_ROW_NONE, observeRenew, renewPressedOf, renewRowOf, type LadderAnswer, type RenewRequest, type RenewRow,
-} from '../session/renewRequest';
-import { useOverlordStore, type OverlordState } from './overlord';
+} from './renewRequest';
+import { useOverlordStore, type OverlordState } from '../stores/overlord';
 
 interface RenewRequestsState {
   readonly bySession: Readonly<Record<string, RenewRequest>>;

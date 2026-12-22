@@ -11,7 +11,7 @@ import { sessionMenu } from '../src/session/sessionMenu';
 import { renewNowText } from '../src/lib/refusalWords';
 import { SessionFlows } from '../src/session/SessionFlows';
 import { CommandLayer } from '../src/command/CommandLayer';
-import { useRenewRequests } from '../src/stores/renewRequests';
+import { useRenewRequests } from '../src/session/renewRequestStore';
 import { fleetSession } from './fleetFixture';
 
 // A request outlives the screen (wave 410), so each case starts with none waiting.

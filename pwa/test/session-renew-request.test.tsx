@@ -16,7 +16,7 @@ import { SessionFlows } from '../src/session/SessionFlows';
 import { SessionHeader, useSessionHeaderView, type SessionHeaderProps } from '../src/session/SessionHeader';
 import { OverviewSections } from '../src/inspector/OverviewSections';
 import { useOverlordStore } from '../src/stores/overlord';
-import { useRenewRequests } from '../src/stores/renewRequests';
+import { useRenewRequests } from '../src/session/renewRequestStore';
 
 const REAL = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
   overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };

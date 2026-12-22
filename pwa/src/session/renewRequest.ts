@@ -1,6 +1,6 @@
 // Renew now's request, from the press to its outcome (Renew now for the Overlord, wave 410; spec
 // `docs/superpowers/specs/2026-12-21-overlord-renew-control-design.md` §2). Pure, no React and no I/O: L1. The store
-// (`stores/renewRequests.ts`) keeps one request per session, so it outlives the session screen, and asks these deciders:
+// (`renewRequestStore.ts`) keeps one request per session, so it outlives the session screen, and asks these deciders:
 //
 //   * `renewPressedOf` is the generation a press is sent on.
 //   * `observeRenew` is what a fleet frame, and for the Overlord the ladder's read count, does to a request: the session
