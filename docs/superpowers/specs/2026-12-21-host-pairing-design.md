@@ -45,7 +45,7 @@ The step runs in this order, and never records the digest of a token it has not 
 
 1. The preflight verifies the destination and the fleet box's SSH host key.
 2. The token is generated privately on the server box, into a 0600 file.
-3. The pending record is written on the server box: a private 0600 file holding a pairing id, the destination, the verified host key fingerprint and the digest of that token (never the token). It is written before either box's commit.
+3. The pending record is written on the server box: a private 0600 file holding a pairing id, the destination, the verified host key fingerprint, the intended agent endpoint and server origin (section 3.2), and the digest of that token (never the token). It is written before either box's commit, and it is the only record the step keeps: it is removed at step 6.
 4. The fleet side is committed, carrying the pairing id.
 5. The server side is committed, carrying the pairing id.
 6. The status is checked again. Once it reads `paired`, the pending record is removed.
@@ -55,6 +55,7 @@ A step can stop at any point in that order. A re-run tells the cases apart by pr
 **What proves an interrupted transaction.** All of these must hold:
 - the pending record is present and readable;
 - it names the same destination and host key the preflight verifies now;
+- it names the same agent endpoint and server origin this run is given and resolves (section 3.2), so a resume can only continue toward the endpoints the step started with. The pairing step always tests this, since it requires `--agent-url`. The status check tests it only for the endpoints it is given, and sends nothing on a record's word alone;
 - the server box's private token file is present, and its digest matches the record;
 - every side already committed carries the record's pairing id, and its token's digest matches the record.
 
@@ -70,10 +71,11 @@ A step can stop at any point in that order. A re-run tells the cases apart by pr
 **Anything short of that proof writes nothing.** Two different answers come out of it:
 - **A side that is readable but unknown is a mismatch.** That is a side with no pending record, or with a different pairing id, digest, host key or destination. The answer is `mismatch` (11), and nothing is written on either box: half a pairing the step cannot account for may belong to another server.
 - **A side or record that cannot be read is unmeasured.** The status check answers `unmeasured` (13), and the pairing step exits 13 and writes nothing.
+- **A resume toward different endpoints is a mismatch.** A readable record that names another agent endpoint or server origin than this run's is not proof. The pairing step answers `mismatch` (11) and writes nothing on either box. The status check reads the committed sides alone, as for any unproven record: no detail with neither side committed, and `mismatch` (11) with one side committed.
 
 ### 2.3 SSH works, but the agent does not answer
 
-The status check reads both sides over SSH, then asks the fleet box's agent at the server box's agent address, presenting the token.
+The status check reads both sides over SSH. It then asks the fleet box's agent at the server box's agent address, presenting the token, and it does so only after that address has matched the trusted expected endpoint (section 3.2). The token is never sent to an endpoint that has not been verified.
 
 - **The agent cannot be reached** (no answer, connection refused, or a timeout), while SSH works and both sides agree: the answer is `unreachable` (12). The pairing cannot carry the link, and the remedy is the network or the agent's service, not a new pairing. The JSON form names the route that failed, `agent` or `ssh`, as a detail of that one word.
 - **The agent answers and refuses the token:** the answer is `mismatch` (11). Its JSON form carries `by: "agent"`, never `keys`: the two boxes' files may agree, and the remedy is the agent, not the files (section 3.1).
@@ -91,7 +93,7 @@ The status check is read-only: it writes nothing on either box. It answers exact
 | `not-paired` | Neither box holds a committed pairing, or only a proven interrupted transaction stands (section 2.2) | 10 | 0 after committing what is missing, then `paired` |
 | `mismatch` | The boxes disagree, a readable side cannot be accounted for (section 2.2), or the agent refuses the token | 11 | 11, nothing written |
 | `unreachable` | SSH or the agent link cannot be reached from the server box (section 2.3) | 12 | 12, nothing written |
-| `unmeasured` | A side or the pending record could not be read, or an answer could not be classified | 13 | 13, nothing written |
+| `unmeasured` | A side or the pending record could not be read, the expected addresses of a complete pair are missing or unreadable (section 3.4), or an answer could not be classified | 13 | 13, nothing written |
 
 The step also exits 2 for bad arguments and 14 when it handed the operator a terminal step. The status check reads the pairing from the committed sides alone. When a proven interrupted transaction stands, its JSON form says so as a detail of `not-paired` (section 3.1). The exit codes above, 2 and 14 are the whole set; this section adds none.
 
@@ -120,18 +122,62 @@ Only like endpoints are compared. The check never compares the two boxes' opposi
 - **The fleet box's `CCRC_SERVER_URL`** is compared with the server box's authoritative server origin.
 - **The server box's `CCRC_AGENT_URL`** is compared with the expected fleet agent endpoint, which must be known independently.
 
-Each comparison reads the two addresses as origins (scheme, host and port, with the scheme's default port filled in). A difference is `mismatch`, naming that key under `keys`. A valid pairing is preserved: comparing rewrites nothing.
+Each comparison normalises both sides first: the scheme and host in lower case, and the scheme's default port filled in. The server origin is then compared as an origin (scheme, host and port). The agent endpoint is compared as a whole URL (scheme, host, port and path), because its path, `/agent` in the manual's form, is part of it. A difference is `mismatch`, naming that key under `keys`. A valid pairing is preserved: comparing rewrites nothing.
 
-**Proposed, for review: where each expected value comes from, and what missing evidence answers.**
+**Proposed, for review: where each expected value comes from.** Each is the value the pairing step writes, so the step and the check agree on what they compare. Neither is ever inferred from the SSH destination or alias.
 
 | Expected value | Its source |
 |---|---|
-| The server box's authoritative server origin | The server box's configured origin, `CCRC_ORIGIN`, read from its exposure file or `ccrc.env`. This is the origin section 2.1 has the step write into the fleet box's `agent.env` |
-| The expected fleet agent endpoint | The endpoint the pairing step committed. The step records it on the server box in its committed pairing record, beside the pairing id, the destination, the verified host key and the token's digest. The operator gives it to the step explicitly, or it comes from an exported settings document's address. It is never read from the fleet box's own bind address (`CCRC_AGENT_HOST` and `CCRC_AGENT_PORT`, loopback by default) and never derived from the SSH destination |
+| The server box's server origin | **Configured:** the effective `CCRC_ORIGIN` as `ccrc.service` receives it, read through the one existing resolver of that precedence, `ccd/ccrc#_box_unit_env`. That resolver reads the exposure file, the unit's second `EnvironmentFile`, over the server box's own `ccrc.env`. Its unmeasured answers (rc 2, an exposure file there and unreadable; rc 3, a shape it cannot decide) are `unmeasured` (13). No second resolver is written.<br>**When the box configures no origin:** the explicit intended origin passed as `--server-url` (section 3.3), as section 2.1 already has the step carry it.<br>**When both exist:** `--server-url` must equal the configured origin, or the run exits 2 before anything is read |
+| The expected fleet agent endpoint | An independently supplied, trusted endpoint, given by setup or by the operator as `--agent-url` (section 3.3). It is never read from the fleet box's own bind (`CCRC_AGENT_HOST` and `CCRC_AGENT_PORT`, loopback by default) and never derived from the SSH destination. The step writes it into the server box's `ccrc.env` as `CCRC_AGENT_URL`, and records it in the pending record only while the step runs (section 2.2) |
 
-When an expected value is missing or cannot be read, that comparison answers `unmeasured` (13), never `mismatch` and never `paired`, and the check writes nothing.
+The step keeps no other record. Nothing adopts or rewrites a pairing made before this step existed, and nothing rotates its token. A pairing made by hand is verified read-only: run the status check with an explicit `--agent-url`, and with `--server-url` when the box configures no origin. The pairing step on such a pairing writes nothing when it reads `paired`, and reports anything else under the same exits.
 
-One consequence for review: a pairing made by hand before this step existed has no committed record, so its agent endpoint would answer `unmeasured` until the operator records it. How such a pairing is adopted is left open.
+### 3.3 The command forms
+
+**Proposed, for review.** Three sub-words of one installer verb, refused inside a Claude Code session as the other operator-only verbs are:
+
+| Form | Exits |
+|---|---|
+| `ccrc pair preflight <ssh-destination> [--json]` | 0 `reachable`, 12 `unreachable`, 2 bad arguments |
+| `ccrc pair status <ssh-destination> [--agent-url <url>] [--server-url <url>] [--json]` | 0, 10, 11, 12, 13 as section 3, 2 bad arguments |
+| `ccrc pair connect <ssh-destination> --agent-url <url> [--server-url <url>]` | 0, 11, 12, 13 as section 3, 2 bad arguments, 14 a terminal hand-off |
+
+What each argument accepts, and what it refuses. A refusal exits 2 before anything is read or sent, and its message never echoes the value:
+- **`<ssh-destination>`:** exactly one, at most 255 bytes. It must not start with `-` and must hold no whitespace or control character. It names the SSH route, and nothing else is ever derived from it.
+- **`--agent-url <url>`:**
+  - the scheme is `ws` or `wss`;
+  - it has a host: a DNS name, an IPv4 address or a bracketed IPv6 address;
+  - the port is optional, and the path is optional;
+  - it has no user information, query or fragment, and is at most 255 bytes.
+- **`--server-url <url>`:**
+  - the scheme is `http` or `https`;
+  - it has a host, as above, and an optional port;
+  - it has no path other than `/`, and no user information, query or fragment;
+  - it is at most 255 bytes.
+- **Anything else:** a flag given twice, an unknown flag, a missing value, or `--agent-url` missing from `connect`.
+
+**How Desktop passes the endpoint:** with `--agent-url`, and with `--server-url` only for a server box that configures no origin, on `status` and `connect`. The pairing verbs take no `--settings`. `install.sh --settings` stays address-only for pairing, as the reviewer required: it carries an exported document's addresses, never a token or an endpoint flag, and this spec does not widen it.
+
+**The reason for separate flags:** a settings document holds a box's address and its agent port as two separate shown entries. Building an endpoint from them, or from the SSH destination, would be inference. A flag is the one explicit, independently supplied value the check can trust, and the value the step writes as given.
+
+### 3.4 The order the check decides in
+
+The status check, and the pairing step before it writes, decide in this order and stop at the first answer:
+
+1. **Arguments:** a refusal exits 2.
+2. **The SSH route:** cannot be reached, so `unreachable` (12) with `route: "ssh"`.
+3. **Reading the sides:** the server side, the fleet side or the pending record cannot be read, so `unmeasured` (13).
+4. **Classifying the files.** This step needs no address evidence: an absent expected URL never hides an empty install or a one-sided pair.
+   - Neither side is committed: `not-paired` (10), with `interrupted: "record-only"` when a proven record stands.
+   - One side is committed: `not-paired` (10) with `interrupted: "one-side"` when proven, otherwise `mismatch` (11) with `keys`.
+   - Both sides are committed and their files disagree: `mismatch` (11) with `keys`.
+5. **The address evidence, only once both sides are complete and agree.** An expected value that is missing or cannot be read gives `unmeasured` (13), never `mismatch` and never `paired`. This answer comes before the token is sent anywhere. A committed address that differs from its expected value gives `mismatch` (11) with `keys`.
+6. **The agent, at the verified endpoint only, presenting the token** (section 2.3):
+   - it accepts the token: `paired` (0);
+   - it refuses the token: `mismatch` (11) with `by: "agent"`;
+   - it does not answer: `unreachable` (12) with `route: "agent"`;
+   - its answer cannot be classified: `unmeasured` (13).
 
 ## 4. Decisions
 
@@ -147,7 +193,8 @@ One consequence for review: a pairing made by hand before this step existed has 
 | D8 | What the check and the preflight print | The bare word and a newline, or exactly one JSON object, on stdout, with stderr empty, for every classified outcome; bad arguments stay exit 2 (section 3.1) | Agreed |
 | D9 | The details a status answer carries | `keys` only when the files disagree, `by: "agent"` only when the agent refuses the token, `route` only on `unreachable`, and `interrupted` (`record-only` or `one-side`) only on a proven `not-paired`; `paired` and `unmeasured` carry none (section 3.1) | Agreed |
 | D10 | How addresses are compared | Like endpoints only, never the two boxes' opposite URLs with each other and never an endpoint inferred from an SSH alias (section 3.2) | Agreed |
-| D11 | Where the expected addresses come from, and missing evidence | The server box's configured origin, and the agent endpoint the step committed; missing or unreadable evidence answers `unmeasured` (13) and writes nothing (section 3.2) | Proposed |
+| D11 | Where the expected addresses come from, and missing evidence | The server origin is the effective `CCRC_ORIGIN` through `ccd/ccrc#_box_unit_env`, or `--server-url` when the box configures none. The agent endpoint is an independently supplied `--agent-url`, never inferred. The only record is the existing pending record, which binds both for a resume. A pairing made by hand is verified read-only, never adopted or rotated. Missing evidence for a complete pair answers `unmeasured` (13) before any token is sent (sections 3.2 and 3.4) | Proposed |
+| D12 | The command forms | `ccrc pair preflight`, `ccrc pair status` and `ccrc pair connect`, with `--agent-url` and `--server-url` as separate flags and no `--settings`; bad forms exit 2 (section 3.3) | Proposed |
 
 ## 5. Promise delta
 
@@ -176,11 +223,14 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 | TBD-pair-agent-down | SSH works and both sides agree, but the agent does not answer, refuses the token, or answers unclassifiably | Run the status check | It answers `unreachable` (12) with `route: "agent"`, `mismatch` (11) with `by: "agent"` and no `keys`, or `unmeasured` (13), and writes nothing |
 | TBD-pair-status-half | One side committed and the other absent, with no proof of an interrupted transaction, the server side only or the fleet side only | Run the status check | It answers `mismatch` (11) with `keys` naming only the affected keys, never a value, and writes nothing |
 | TBD-pair-status-unreadable | The server side, the fleet side or the pending record cannot be read | Run the status check | It answers exactly `{"status":"unmeasured"}` (13) and writes nothing |
+| TBD-pair-status-evidence | Both sides complete and agreeing, with no `--agent-url`, or with a box that configures no origin and no `--server-url` | Run the status check | It answers `unmeasured` (13), sends the token nowhere, and writes nothing |
+| TBD-pair-status-address | Both sides complete, the fleet box's `CCRC_SERVER_URL` differing from the server origin, or the server box's `CCRC_AGENT_URL` differing from `--agent-url` | Run the status check | It answers `mismatch` (11) with `keys` naming that key, sends the token nowhere, and writes nothing |
 | TBD-pair-first | Two installed boxes that are not paired | Run the pairing step | Each side is written once at 0600 and the status reads paired |
 | TBD-pair-keep | A valid pairing, or a mismatch | Run the pairing step again | A valid pairing is unchanged; a mismatch is reported, names the keys and writes nothing |
 | TBD-pair-secret | Any run of the step or the check | Inspect output, logs, arguments, child environments, standard input and a settings export | The token appears in none of them |
 | TBD-pair-resume | A step interrupted after one commit, for the same verified pair of hosts | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"one-side"}`. The proof in section 2.2 holds, only the missing side is committed with the same token, nothing is overwritten or rotated, and the status reads paired |
 | TBD-pair-resume-none | A step interrupted after the pending record, before either commit | Run the status check, then the step again | The status reads exactly `{"status":"not-paired","interrupted":"record-only"}`. The proof holds, and both sides are committed with the recorded token: no regeneration and no rotation |
+| TBD-pair-resume-elsewhere | A proven interrupted transaction, re-run with a different `--agent-url` or server origin than its pending record names | Run the step again | It answers `mismatch` (11) and writes nothing on either box |
 | TBD-pair-cleanup | A step interrupted after both commits, before the record is removed | Run the status check, then the step | The status reads exactly `{"status":"paired"}` from the committed sides, and the step verifies both against the record and only removes it, rewriting neither side |
 | TBD-pair-unknown-side | One readable side with no pending record, or with a pairing id, host key, destination or digest that does not match | Run the pairing step | It answers `mismatch` (11) and writes nothing on either box |
 | TBD-pair-unreadable-side | A side or the pending record that cannot be read | Run the status check, then the step | The status answers `unmeasured` (13), and the step exits 13 and writes nothing |
@@ -194,11 +244,16 @@ manual: none - The operator manual documents the pairing verbs, their status wor
 
 The contract in #5568: one installer-owned step on the server box, one read-only status with five words, the read-only SSH preflight, no plain-text token handover, a valid pairing kept and a mismatch reported, files written once at 0600, rotation separate, the terminal hand-off, documented machine-readable words and codes, and no second settings writer. The reviewer's decisions on resuming only a proven interrupted transaction (D3), the agent route (D6) and the first fleet install with an agent that refuses work until paired (D7).
 
-The reviewer's clarification of the status contract: the bare word or one JSON object with stderr empty (D8), the details each answer carries (D9), and like-for-like address comparison (D10).
+The reviewer's clarification of the status contract:
+- the bare word or one JSON object, with stderr empty (D8);
+- the details each answer carries, and a key present on one side with nothing to account for it counting as disagreeing (D9);
+- like-for-like address comparison (D10).
 
 ### Waiting on you
 
-The reviewer: where the expected addresses come from and what missing evidence answers (D11, section 3.2), including how a pairing made by hand before the step is adopted.
+The reviewer must rule on two proposals:
+- **D11:** where the expected addresses come from, and that missing evidence answers `unmeasured` before any token is sent (sections 3.2 and 3.4).
+- **D12:** the command forms and their flags (section 3.3).
 
 ### Later
 

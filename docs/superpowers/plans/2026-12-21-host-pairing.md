@@ -10,15 +10,27 @@ Each slice is delivered by its own tests PR, then its implementation PR, from `m
 
 ```horkos-slices
 slice: pair-status
-  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable
+  scenarios: TBD-pair-preflight, TBD-pair-status, TBD-pair-agent-down, TBD-pair-status-half, TBD-pair-status-unreadable, TBD-pair-status-evidence, TBD-pair-status-address
 slice: pair-step
-  scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
+  scenarios: TBD-pair-first, TBD-pair-keep, TBD-pair-secret, TBD-pair-resume, TBD-pair-resume-none, TBD-pair-resume-elsewhere, TBD-pair-cleanup, TBD-pair-unknown-side, TBD-pair-unreadable-side, TBD-pair-handoff, TBD-pair-fleet-install, TBD-pair-unpaired-agent
 ```
 
 ## Delivery
 
 1. After Vision revision 21, merge this spec and plan. Keep the branch.
-2. **pair-status.** Land strict expected-failure tests for the preflight and the five status words, with fixture homes for both boxes and a recorded SSH transport, then the read-only check and preflight in `ccd/ccrc`. Prove that neither writes anything. The tests pin the spec's section 3.1 exactly:
+2. **pair-status.** Land strict expected-failure tests for the preflight and the five status words, with fixture homes for both boxes and a recorded SSH transport, then the read-only check and preflight in `ccd/ccrc`. Prove that neither writes anything.
+
+   The tests run the exact forms of the spec's section 3.3:
+   - `ccrc pair preflight <ssh-destination> [--json]`, pinned to exits 0, 12 and 2;
+   - `ccrc pair status <ssh-destination> --agent-url <url> [--server-url <url>] [--json]`, pinned to 0, 10, 11, 12, 13 and 2.
+
+   Each refusal of section 3.3 is pinned at exit 2, with nothing read or sent and the value never echoed:
+   - a destination starting with `-`;
+   - an `--agent-url` with another scheme, user information, a query or a fragment;
+   - a `--server-url` with a path;
+   - a flag given twice, and an unknown flag.
+
+   The tests also pin the spec's section 3.1 exactly:
    - for every classified outcome, the plain form's whole stdout is the word and a newline, and stderr is empty;
    - `--json` prints exactly the JSON object, checked by equality, never by a partial match.
 
@@ -26,19 +38,21 @@ slice: pair-step
    - `keys` on a file mismatch, `route` on both `unreachable` routes, and `by: "agent"` with no `keys` on a refused token;
    - none on `paired`, on `not-paired` without an interrupted transaction, or on `unmeasured`.
 
-   The address comparison of section 3.2 is pinned in the same test once D11 is ruled:
-   - a fleet box's `CCRC_SERVER_URL` that differs from the server box's origin, and a `CCRC_AGENT_URL` that differs from the committed agent endpoint, are each a mismatch naming that key;
-   - a missing origin or endpoint is `unmeasured`.
-
-   Two cases sit beside the TBD-pair-status case in the status test, each a case of its own:
-   - **TBD-pair-status-half:** one side committed with no proof, the server side only and the fleet side only, answers 11 with `keys`.
+   The decision order of section 3.4 is pinned through these cases, each its own case beside the TBD-pair-status case in the status test:
+   - **TBD-pair-status-half:** one side committed with no proof, the server side only and the fleet side only, answers 11 with `keys`. It answers so with no `--agent-url` too, so a missing address never hides it.
    - **TBD-pair-status-unreadable:** the server side, the fleet side and the pending record, each unreadable in turn, answer 13.
+   - **TBD-pair-status-evidence:** a complete, agreeing pair with no `--agent-url`, or with a box that configures no origin and no `--server-url`, answers 13. The recorded agent sees no connection, so the token went nowhere.
+   - **TBD-pair-status-address:** a committed `CCRC_SERVER_URL` that differs from the server origin, and a `CCRC_AGENT_URL` that differs from `--agent-url`, each answer 11 with that key under `keys`. The recorded agent sees no connection.
 
-   The `interrupted` detail is not pinned in this slice: no pair-status test plants a pending record.
-3. **pair-step.** Land the tests, then the step, in the spec's order:
+   Which fixture each case uses for the pending record:
+   - **None:** every pair-status case except one plants no pending record: paired, not-paired, the file and agent mismatches, both unreachable routes, the half cases, the evidence and address cases, and the unreadable server and fleet sides.
+   - **One unreadable record:** only the unreadable-record case of TBD-pair-status-unreadable plants a pending record, at mode 000 beside two agreeing complete sides. A record that cannot be read proves nothing, so its answer is 13 and never carries `interrupted`.
+
+   So no pair-status case plants a readable record, and the `interrupted` detail is pinned in pair-step (step 4).
+3. **pair-step.** Land the tests, then the step, as `ccrc pair connect <ssh-destination> --agent-url <url> [--server-url <url>]`. The tests pin its exits: 0, 11, 12, 13, 2 (with `--agent-url` missing among the refusals) and 14. The step runs in the spec's order:
    - verify the destination and host key;
    - generate the token privately into a 0600 file;
-   - write the pending record with that token's digest, before either commit;
+   - write the pending record, with that token's digest and the intended agent endpoint and server origin, before either commit;
    - move the token over the server box's SSH connection as a file and commit the fleet side, then the server side, each with a no-clobber rename;
    - re-check the status and remove the record.
 
@@ -49,7 +63,9 @@ slice: pair-step
    - after one commit: it commits only the missing side;
    - after both commits: it only removes the record.
 
-   Break each part of the proof in turn: a readable unknown side gives `mismatch` with no write, and an unreadable side or record gives `unmeasured` with no write.
+   Break each part of the proof in turn: a readable unknown side gives `mismatch` with no write, and an unreadable side or record gives `unmeasured` with no write. TBD-pair-resume-elsewhere breaks the endpoint part: a re-run with a different `--agent-url`, or a different server origin, than the record names gives `mismatch` (11) with no write on either box. These fixtures plant readable pending records, which the pair-status tests never do.
+
+   A pairing made before the step, with no pending record, is only verified: `connect` on it writes nothing when the status reads `paired`, and adopts or rotates nothing (TBD-pair-keep).
 
    The pair-step tests pin the status check's `interrupted` detail, by equality:
    - before the re-run, a proven record with neither side committed reads `{"status":"not-paired","interrupted":"record-only"}`;
