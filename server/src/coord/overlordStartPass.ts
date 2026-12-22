@@ -15,13 +15,14 @@
 // carries the watcher's item reach, so it pushes once (review 4992 F3). It decides nothing itself: the deciders are the L1
 // functions it asks.
 import { OVERLORD_PROJECT, type OverlordModelClass } from '../../../shared/overlord-designation.js';
-import { OWN_LISTS_LANE_ROLE, testBoxStandingOf, type TestBoxBuildStanding } from '../../../shared/ownListsLane.js';
+import { testBoxStandingOf, type TestBoxBuildStanding } from '../../../shared/ownListsLane.js';
 import { ownListsRecipeVersion } from '../../../shared/ownListsResult.js';
 import type { PoolSet } from '../../../shared/poolset.js';
 import { workspaceId } from '../../../shared/slug.js';
 import { accountOriginClass } from '../accounts/gate.js';
 import type { CallerIdentity } from '../auth/callerIdentity.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
+import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
 import type { DesignationView } from '../../../shared/overlord-designation.js';
 import { inventoryBuilds } from '../fleetstate.js';
 import { projectHome } from '../limits.js';
@@ -102,8 +103,8 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
   const testBoxOf = (build: string): TestBoxBuildStanding | null => {
     if (d.coord.claudeBuilds === undefined || d.coord.claudeBuildOwnListRows === undefined) return null;
     try {
-      const digest = launchDigestOf(OWN_LISTS_LANE_ROLE);
-      return testBoxStandingOf(build, d.coord.claudeBuilds(), d.coord.claudeBuildOwnListRows(), d.coord.claudeBuildOwnLists(digest, ownListsRecipeVersion), digest, ownListsRecipeVersion);
+      const [records, rows, surface] = [d.coord.claudeBuilds(), d.coord.claudeBuildOwnListRows(), overlordExpectedSurface(d.coord)];
+      return surface === null ? null : testBoxStandingOf(build, records, rows, surface.ownLists, surface.digest, ownListsRecipeVersion);
     } catch (e) {
       console.warn(`ccrc-server: overlord start lane: the test box's build list could not be read, so a stop names no step there: ${e instanceof Error ? e.message : String(e)}`);
       return null;
