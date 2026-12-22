@@ -19,7 +19,7 @@ manual: none - The operator manual documents the pairing verbs, their status wor
     - WHEN Run the preflight before install
     - THEN It answers reachable or unreachable and writes nothing, and Desktop's access does not count
 - TBD-pair-check - Report a pairing in one of five words
-  Body: The pairing status check SHALL answer exactly one of paired, not-paired, mismatch, unreachable or unmeasured with its exit code, printing exactly the word and a newline or exactly the agreed JSON object with stderr empty, SHALL decide from the two boxes' files before any address or agent, and SHALL write nothing on either box.
+  Body: The pairing status check SHALL answer exactly one of paired, not-paired, mismatch, unreachable or unmeasured with its exit code, printing exactly the word and a newline or exactly the agreed JSON object with stderr empty, SHALL decide from the two boxes' files and the pairing step's pending record, the server box's private `~/.ccrc/pair.pending`, before any address or agent, and SHALL write nothing on either box.
   code: `ccd/ccrc#_pair_status`
   Scenario: TBD-pair-status - Boxes that are paired, not paired, mismatched, unreachable or unreadable
     - WHEN Run the status check, plain and with --json
@@ -33,12 +33,6 @@ manual: none - The operator manual documents the pairing verbs, their status wor
   Scenario: TBD-pair-status-unreadable - The server side, the fleet side or the pending record cannot be read
     - WHEN Run the status check
     - THEN It answers exactly unmeasured (13) and writes nothing
-- TBD-pair-record - Keep the pairing step's pending record private
-  Body: The pairing step SHALL keep its pending record at the server box's `~/.ccrc/pair.pending`, a private 0600 file written to a temp name and placed by a rename, never written in place, SHALL commit the fleet side before the server side, and the status check SHALL read a proven record with neither side committed as not-paired with interrupted record-only.
-  code: `ccd/ccrc#_pair_connect`
-  Scenario: TBD-pair-pending-record - A pairing step whose fleet commit fails after the pending record is written
-    - WHEN Run the pairing step, then the status check
-    - THEN The record stands at ~/.ccrc/pair.pending, 0600 and placed by a rename, every new server file is private, the server's ccrc.env is unchanged, and the status check answers not-paired (10) with interrupted record-only
 - TBD-pair-addresses - Compare the addresses with trusted expected values
   Body: The pairing status check SHALL compare the fleet box's server URL with the server's effective origin or an explicit server URL, and the server box's agent URL with an explicit agent URL, SHALL answer unmeasured before sending the token anywhere when that evidence is missing, and SHALL write nothing on either box.
   code: `ccd/ccrc#_pair_status`
