@@ -237,22 +237,22 @@ describe('the scrollbar thumb is fitted, never a hairline or a hand-tuned litera
 });
 
 // @promise OVD-S143
-it.fails('thin native scrollbars cover the viewport and nested console scrollers', () => {
+it('thin native scrollbars cover the viewport and nested console scrollers', () => {
   for (const css of [BASE_CSS, PREVIEW_CSS]) {
     expect(stripComments(css)).toMatch(/:where\(\*\)\s*\{\s*scrollbar-width:\s*thin;\s*\}/);
-    expect(declaredValues(css, 'html', 'scrollbar-color')).toEqual(['var(--scrollbar-thumb) transparent']);
+    expect(declaredValues(css, 'html', 'scrollbar-color')).toEqual([norm('var(--scrollbar-thumb) transparent')]);
   }
 });
 
 // @promise OVD-S144
-it.fails('thin native scrollbars carry through to launcher setup', () => {
+it('thin native scrollbars carry through to launcher setup', () => {
   const setup = readFileSync(path.join(REPO, 'desktop', 'setup.html'), 'utf8');
   expect(setup).toMatch(/@media\s*\(forced-colors:\s*none\)\s*\{\s*:where\(\*\)\s*\{\s*scrollbar-width:\s*thin;/);
   expect(setup).toMatch(/html\s*\{\s*scrollbar-color:\s*#[a-f0-9]{6}\s+transparent;/i);
 });
 
 // @promise OVD-S145
-it.fails('thin native scrollbars yield to system contrast and hidden strips', () => {
+it('thin native scrollbars yield to system contrast and hidden strips', () => {
   for (const css of [BASE_CSS, PREVIEW_CSS]) {
     expect(stripComments(css)).toMatch(/@media\s*\(forced-colors:\s*none\)\s*\{\s*:where\(\*\)\s*\{\s*scrollbar-width:\s*thin;/);
   }

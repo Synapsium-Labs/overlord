@@ -887,7 +887,3 @@
   .work-pulse { animation: work-orbit 1.1s linear infinite; }
 }
 @keyframes work-orbit { to { transform: rotate(1turn); } }
-
-@media (min-width: 900px) and (forced-colors: none) {
-  .shell-nav { scrollbar-width: thin; }
-}
