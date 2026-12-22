@@ -2949,9 +2949,10 @@ already running).
             generate wrappers, then run doctor: exit 3 when every step ran and
             doctor failed. Single-box, localhost. Re-running converges; it
             never damages an existing install. [--role server|fleet|both]
-            (default both, today's single box). fleet: prompts (tty-only) for
-            the server URL and agent token, writes ~/.ccrc/agent.env 0600
-            seed-once, and runs ccrc-agent.service instead of ccrc.service.
+            (default both, today's single box). fleet: asks for nothing,
+            writes no ~/.ccrc/agent.env (the box stays unpaired until
+            'pair connect' runs on the server box), and runs
+            ccrc-agent.service instead of ccrc.service.
             server: today's spine minus nothing — the difference from 'both'
             is reserved for later stages. A first install arms the cleanup
             lanes (--cleanup=shadow leaves them in shadow; a re-install never)
@@ -3169,14 +3170,17 @@ already running).
             proves it with one call. "ccrc token probe --file <path>
             [--url <base>]" presents a file's value once and prints only the
             HTTP status and accepted, refused or unmeasured
-  pair      host pairing, read-only in this build. "ccrc pair preflight
+  pair      host pairing, run on the server box. "ccrc pair preflight
             <ssh-destination> [--json]" proves this box's own SSH route:
             reachable (0) or unreachable (12). "ccrc pair status
             <ssh-destination> [--agent-url <wss-url>] [--server-url <url>]
             [--json]" answers paired (0), not-paired (10), mismatch (11),
-            unreachable (12) or unmeasured (13; any ws:// address). "ccrc pair
-            connect" checks the same way and does not pair yet. None of the
-            three writes anything on either box
+            unreachable (12) or unmeasured (13; any ws:// address); neither
+            writes anything. "ccrc pair connect <ssh-destination> --agent-url
+            <wss-url> [--server-url <url>]" pairs the two boxes, writing the
+            token on both and never replacing a pairing that stands, or hands
+            a new host key or a locked key to your terminal (14). It restarts
+            nothing: the console uses the pairing after the server restarts
   restamp   re-stamp one file ccrc generated (a "ccrc:generated" marker, as
             on the session hook's generated region) after its body changed. A file
             with no marker is refused, never adopted; so is ccd/ccd, which is
@@ -6490,12 +6494,13 @@ cmd_token() {
 # 3 the server side, the fleet side and the pending record, read; 4 the files; 5 the expected addresses, once both sides
 # are complete and agree; 6 the transport; 7 the agent.
 #
-# `ccrc pair connect` (the pairing step, plan step 3) decides 1 to 7 the same way and, in this build, writes nothing:
-# where it would write, it fails closed with 13 (`_pair_write_point`). The pairing step replaces that interim answer.
+# `ccrc pair connect` (the pairing step, plan steps 3 and 4) decides 1 to 7 the same way. Where neither side holds a
+# token it pairs (`_pair_fresh`, then `_pair_resume`); where its own pending record stands it resumes it; it hands a new
+# host key or a locked key to the operator's terminal (14, `_pair_handoff`) and restarts nothing.
 #
 # All three refuse inside a Claude Code session or a fleet session's pane (spec 3.3, D5): the session half of
 # `_ccrc_operator_only`, before anything is read or run, as exit 2. Not its terminal half: the status check is read by
-# programs. The classifier, hook and child-deny rows come with the pairing step (plan step 6).
+# programs. The classifier, the session hook and the child deny file name all three, under both names (plan step 6).
 PAIR_PENDING_FILE="$HOME/.ccrc/pair.pending"   # the pairing step's pending record (spec 2.2); this slice only asks if it reads
 PAIR_VERB=""; PAIR_DEST=""; PAIR_JSON=0; PAIR_AGENT=""; PAIR_SERVER=""   # _pair_args
 PURL=""                                                                   # _pair_url: the normalised URL
@@ -6656,11 +6661,17 @@ _pair_ssh() {
 # alone (-O exit on its own path).
 # The directory is the one ssh itself names (`ssh -G`): the real client expands `~` from the password database, not from
 # HOME, so a box where the two differ is refused rather than handed a command whose master the re-run would never find.
-# PAIR_CP_MAX is the longest control path checked here; the real client also listens first on that path plus a 17-byte
-# temporary suffix, so a master opens only for a path of at most 90 bytes (measured), and the manual says so.
+# PAIR_CP_MAX is the longest control path this step accepts (a socket's address holds 107 bytes and a NUL). The real
+# client also listens first on that path plus a 17-byte temporary suffix, so a master opens only for a path of
+# PAIR_CP_SUPPORTED bytes or fewer (measured on Linux; macOS is measured separately): a home of PAIR_HOME_SUPPORTED bytes
+# under the standard ~/.ssh layout. Between the two the hand-off warns and still prints its command (call 7216, interim;
+# a follow-up moves the refusal to 90).
 PAIR_CP=(-o ControlMaster=no -o ControlPath=none)
 PAIR_CP_PATH=""
 PAIR_CP_MAX=107
+PAIR_CP_SUPPORTED=90
+PAIR_HOME_SUPPORTED=34
+PCP_LEN=0
 _pair_ssh_dir_ok() {
   local d="$HOME/.ssh"
   [ -d "$d" ] && [ ! -L "$d" ] && [ "$(cd -P -- "$d" 2>/dev/null && pwd)" = "$d" ] \
@@ -6669,6 +6680,7 @@ _pair_ssh_dir_ok() {
 # _pair_ctl_path — the pairing master's path as ssh names it, into PCP_PATH; 1 (with one stderr line) when ssh names
 # no path of the pairing's form, one outside HOME/.ssh, or one too long to be a socket.
 _pair_ctl_path() {
+  local LC_ALL=C   # the length is counted in bytes, as the socket's address is (a multibyte home counts each byte)
   PCP_PATH="$(ssh -G -o 'ControlPath=~/.ssh/ccrc-pair-%C' -- "$PAIR_DEST" </dev/null 2>/dev/null | awk '$1 == "controlpath" { print $2; exit }')"
   if [[ ! "$PCP_PATH" =~ ^/.*/ccrc-pair-[0-9a-f]{40}$ ]]; then
     printf '%s: pair connect: ssh named no pairing control path for this destination.\n' "$PROG" >&2; return 1
@@ -6676,9 +6688,18 @@ _pair_ctl_path() {
   if [ "${PCP_PATH%/*}" != "$HOME/.ssh" ]; then
     printf "%s: pair connect: ssh resolves ~ to another home than HOME on this box, so a pairing master would stand where this step does not look.\n" "$PROG" >&2; return 1
   fi
-  if [ "${#PCP_PATH}" -gt "$PAIR_CP_MAX" ]; then
-    printf '%s: pair connect: the pairing control path would be %s bytes, longer than a socket path can be (%s).\n' "$PROG" "${#PCP_PATH}" "$PAIR_CP_MAX" >&2; return 1
+  PCP_LEN="${#PCP_PATH}"
+  if [ "$PCP_LEN" -gt "$PAIR_CP_MAX" ]; then
+    printf '%s: pair connect: the pairing control path would be %s bytes; ssh supports %s bytes for it (measured on Linux; macOS is measured separately) and a socket path can never pass %s, so no pairing master is offered and nothing was written. Pair from a home whose path is %s bytes or shorter (the standard ~/.ssh layout).\n' \
+      "$PROG" "$PCP_LEN" "$PAIR_CP_SUPPORTED" "$PAIR_CP_MAX" "$PAIR_HOME_SUPPORTED" >&2; return 1
   fi
+}
+# The 91 to 107 byte band (call 7216, interim): the hand-off still prints the command, with one line before it, because
+# ssh's own listener adds a 17-byte temporary suffix and refuses such a path ("path too long"), opening nothing.
+_pair_ctl_band_warn() {
+  [ "$PCP_LEN" -gt "$PAIR_CP_SUPPORTED" ] || return 0
+  printf "%s: pair connect: the pairing control path is %s bytes, longer than the %s bytes ssh supports for it (measured on Linux; macOS is measured separately), so the command below is likely to stop with ssh's own 'path too long' error, opening nothing and writing nothing. Pairing from a home whose path is %s bytes or shorter (the standard ~/.ssh layout) avoids it.\n" \
+    "$PROG" "$PCP_LEN" "$PAIR_CP_SUPPORTED" "$PAIR_HOME_SUPPORTED" >&2
 }
 _pair_ctl_open() {
   local cp
@@ -6764,15 +6785,6 @@ _pair_fleet_side() {
   return 0
 }
 
-# _pair_write_point <why> — where the pairing step would write, once SSH and the reads have succeeded: generate the token
-# and commit the sides, or remove a leftover pending record. This build cannot complete or verify a new pairing, so it
-# fails closed: unmeasured (13), with one line on stderr, and nothing written or sent. The pairing step (plan step 3)
-# replaces this interim answer.
-_pair_write_point() {
-  echo "$PROG: pair connect: $1; this build checks a pairing but does not write one yet, so nothing was written." >&2
-  _pair_say 13 unmeasured
-}
-
 # _pair_link <hello|handshake> — the transport (section 3.5) and, for `hello`, the agent (section 2.3): one word from
 # deploy/pair-op.mjs, or `unclassified` when it could not be run. Only `wss` reaches it; `ws` is refused before.
 _pair_link() {
@@ -6809,10 +6821,25 @@ _pair_record() {
   PR_STATE=ok
 }
 
+# The host key the route checks. The destination's own host name is looked up first. When known_hosts holds no key under
+# it, the name ssh itself looks the key up by is asked of ssh (`-G`, which connects nowhere): the HostName its
+# configuration resolves the destination to, as `[name]:port` on a port other than 22, or its HostKeyAlias when one is
+# set. A destination that is a Host alias, or a fleet box on another port, then finds the key it is checked against.
+# A port that is not a number finds no key (13).
 _pair_hostkey() {
-  local host="${PAIR_DEST##*@}" line
+  local host="${PAIR_DEST##*@}" port=22 alias="" k v line
   PHK=""
   line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
+  if [ -z "$line" ]; then
+    while read -r k v; do
+      case "$k" in hostname) host=$v ;; port) port=$v ;; hostkeyalias) alias=$v ;; esac
+    done < <(ssh -G -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none \
+      -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -- "$PAIR_DEST" </dev/null 2>/dev/null)
+    [[ "$port" =~ ^[0-9]+$ ]] || return 0
+    if [ -n "$alias" ] && [ "$alias" != none ]; then host=$alias
+    elif [ "$port" != 22 ]; then host="[$host]:$port"; fi
+    line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
+  fi
   [ -n "$line" ] || return 0
   PHK="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')"
 }
@@ -6860,6 +6887,7 @@ _pair_handoff() {
         _pair_ssh_dir_ok || {
           printf "%s: pair connect: ~/.ssh is not this user's private directory (mode 0700, no link on its path), so no pairing master is offered; nothing was written.\n" "$PROG" >&2
           _pair_say 13 unmeasured; }
+        _pair_ctl_band_warn
         local cmd
         printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o IdentityAgent=none -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ForwardX11=no -N -f %q" "$PAIR_DEST"
         printf '%s: pair connect: this box'"'"'s SSH key is locked, and this step never uses an agent or changes the key. On your own terminal, run the command below and type the passphrase once. It opens one connection to the fleet box that waits in the background and closes itself after 5 minutes idle. While it stands, other processes running as this user can use that connection. Then run this step again: it uses that connection and closes it when it ends.\n  %s\n' "$PROG" "$cmd" >&2
@@ -6940,7 +6968,12 @@ _pair_recheck() {
     || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
   word="$(_pair_link hello)"
   case "$word" in
-    accepted) rm -f -- "$PAIR_PENDING_FILE" "$HOME/.ccrc/$PR_TOKENFILE"; _pair_say 0 paired ;;
+    accepted)
+      rm -f -- "$PAIR_PENDING_FILE" "$HOME/.ccrc/$PR_TOKENFILE"
+      # The step restarts nothing (call 7215): the agent took the token at this check's connection, and the console's
+      # server reads ccrc.env only when it starts.
+      echo "connect: the pairing is committed on both boxes; the console picks it up at the server's next restart (ccrc.service)" >&2
+      _pair_say 0 paired ;;
     refused) _pair_say 11 mismatch '"by":"agent"' ;;
     no-answer) _pair_say 12 unreachable '"route":"agent"' ;;
     *) _pair_say 13 unmeasured ;;
@@ -21455,10 +21488,10 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 # with NO leading `-`, i.e. REQUIRED — and no step here wrote `agent.env`, so
 # installing the unit manufactured one systemd refuses to start, a red line in
 # every `systemctl --user` listing describing a thing the operator never asked
-# for. Stage 4's Task 5 keeps that reasoning and moves the gate onto the ROLE:
-# `--role fleet` now WRITES `agent.env` (`_inst_agent_env`, seed-once, before
-# this step runs), so on a fleet box the required file exists by the time the
-# unit lands — and it is `ccrc.service` that must not be given to THAT box,
+# for. Stage 4's Task 5 moved the gate onto the ROLE, and host pairing's
+# pair-step made the unit's `EnvironmentFile=-` optional: a fleet install writes
+# no `agent.env`, the agent starts unpaired and refuses every connection until
+# the pairing step commits one. It is `ccrc.service` that must not be given to THAT box,
 # because a fleet host runs no server. Every other role keeps today's exact
 # set: `ccrc.service` in, agent unit out. (Compare `deploy/ccrc.service:12`,
 # whose `EnvironmentFile=-%h/.ccrc/ccrc.env` carries the dash and therefore

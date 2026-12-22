@@ -2968,7 +2968,7 @@ it('pair-step: on two boxes neither has paired, the step checks the route and ho
 }, 300_000);
 
 // @promise OVD-S132
-it('pair-step: a pairing that already stands, made by handor by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
+it('pair-step: a pairing that already stands, made by hand or by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -3247,7 +3247,7 @@ it('pair-step: a pairing that already stands, made by handor by the step, is onl
 }, 300_000);
 
 // @promise OVD-S134
-it('pair-step: under an inherited environment that exportsthe names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
+it('pair-step: under an inherited environment that exports the names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
