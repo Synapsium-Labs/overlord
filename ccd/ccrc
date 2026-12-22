@@ -30151,7 +30151,7 @@ _settings_apply_usage() { echo "$PROG: settings apply: $1. Usage: $NAME_CCRC set
 # nothing; `console` counts the lines left in ~/.ccrc/settings-console.json. rc 1 when the plan refused or any core answer was a
 # refusal word, after every line ran; rc 0 otherwise. The box compares no whole-document revision: it holds none.
 _settings_box_apply() {
-  local file="${1:-}" box="${2:-}" view nodeid="" role="" plan="" kind a b c ans rc=0 bad=0 consoled=0
+  local file="${1:-}" box="${2:-}" view nodeid="" role="" plan="" settings_action a b c ans rc=0 bad=0 consoled=0
   _ccrc_ask_names
   [ -n "$file" ] || { echo "$PROG: settings apply: no file. Nothing was changed." >&2; return 2; }
   command -v "$CCRC_NODE" >/dev/null 2>&1 || { echo "$PROG: settings apply: node is not on PATH, and it runs ${CCRC_HERE%/*}/deploy/settings-op.mjs. Nothing was changed." >&2; return 1; }
@@ -30161,10 +30161,10 @@ _settings_box_apply() {
   plan="$("$CCRC_NODE" "$CCRC_HERE/../deploy/settings-op.mjs" box-plan "$file" "$nodeid" "$role" ${box:+"$box"} <<< "$view")" || rc=$?
   [ "$rc" -eq 0 ] || { echo "$PROG: settings apply: the settings helper failed (exit $rc). Nothing was changed." >&2; return 1; }
   if [[ "$plan" == refuse$'\t'* ]]; then echo "$PROG: settings apply: ${plan#refuse$'\t'}" >&2; return 1; fi
-  while IFS=$'\t' read -r kind a b c; do
-    case "$kind" in
+  while IFS=$'\t' read -r settings_action a b c; do
+    case "$settings_action" in
       set|unset)
-        if [ "$kind" = set ]; then ans="$( _settings_set_core "$a" "$b" 0 "$c" 1 </dev/null )" || :
+        if [ "$settings_action" = set ]; then ans="$( _settings_set_core "$a" "$b" 0 "$c" 1 </dev/null )" || :
         else ans="$( _settings_set_core "$a" "" 1 "$b" 1 </dev/null )" || :; fi
         case "$ans" in
           written:\ *|removed:\ *|unchanged:\ *) ;;
