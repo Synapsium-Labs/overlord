@@ -272,6 +272,67 @@ describe('the newest ladder answer decides', () => {
   });
 });
 
+describe('the verifying read and what a decided request does next', () => {
+  it('the advance itself reads the ladder: no read by hand, and the answer to it decides', async () => {
+    overlordReads();
+    api.renewNow = recorded();
+    await readLadder(new Error('ladder unreachable'));
+    const o = 'overlord-b2c3d4e5';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    await press();
+    const verifying = vi.fn<typeof api.overlordLadder>(() => Promise.resolve(ladder('full', 'full')));
+    api.overlordLadder = verifying;
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await settle();
+    await settle();
+    expect(verifying).toHaveBeenCalledTimes(1);
+    expect(rowWords()).toMatch(/Renewed/);
+  });
+
+  it('an effective rung below the chosen one reads Not restored even when no cause is listed', async () => {
+    overlordReads();
+    api.renewNow = recorded();
+    await readLadder(new Error('ladder unreachable'));
+    const o = 'overlord-c2d3e4f5';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    await press();
+    ladderDown();
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await readLadder(ladder('full', 'advise'));
+    expect(rowWords()).toMatch(/Not restored/);
+    expect(rowWords()).not.toMatch(/Renewed/);
+  });
+
+  it('a decided request ends on the next walk or generation, and a degraded frame after it reads Not restored', async () => {
+    api.renewNow = recorded();
+    const c = 'lane-a-project-a-decided';
+    const view = render(page(row(c, 'coordinator', { n: 5 })));
+    await press();
+    view.rerender(page(row(c, 'coordinator', { n: 6 })));
+    await settle();
+    expect(rowWords()).toMatch(/Renewed/);
+    // The renewed generation then reported degraded: the renewal did not hold.
+    view.rerender(page(row(c, 'coordinator', { n: 6, phase: 'degraded', stoppedAt: 'card-not-read' })));
+    await settle();
+    expect(rowWords()).toMatch(/Not restored/);
+    view.unmount();
+    useRenewRequests.setState({ bySession: {} });
+    for (const later of [{ n: 6, phase: 'renewing' }, { n: 7 }]) {
+      const v = render(page(row(c, 'coordinator', { n: 5 })));
+      await press();
+      v.rerender(page(row(c, 'coordinator', { n: 6 })));
+      await settle();
+      expect(rowWords(), JSON.stringify(later)).toMatch(/Renewed/);
+      v.rerender(page(row(c, 'coordinator', later)));
+      await settle();
+      expect(rowWords(), JSON.stringify(later)).not.toMatch(/Renewed|Requested|Not restored/);
+      expect(renewRow(), JSON.stringify(later)).not.toBeDisabled();
+      v.unmount();
+      useRenewRequests.setState({ bySession: {} });
+    }
+  });
+});
+
 describe('the wait on a Requested row', () => {
   it('says that renewal waits and why while the row reads Requested', async () => {
     api.renewNow = recorded();
