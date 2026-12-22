@@ -22,8 +22,9 @@
 // binding the server's decider would send with them (`server/src/coord/overlordLadder.ts#effectiveRung`).
 //
 // Each case is whole in itself, as the review gate reads a new test file: its rows are revived from the wire's own reader,
-// the page is the session screen's composition, the ladder is read through the store's own read, and every `api` call the
-// case reaches is replaced by a `vi.fn` for the case and put back after it, so nothing renews. Fixture ids only.
+// the page is the session screen's composition, and the ladder is read through the store's own read. The renew door and the
+// Overlord's reads are replaced by a `vi.fn` for the case and put back after it; the page's own lists still make three real
+// reads (products, programmes and the portfolio), none of which renews anything. Fixture ids only.
 import { createElement, Fragment } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -43,7 +44,7 @@ import { sessionMenu } from '../src/session/sessionMenu';
 import { generationLineOf } from '../src/session/generationWords';
 
 describe('Renew now for the Overlord (strict expected failures until the implementation PR)', () => {
-  // @promise OVD-S98
+  // @promise OVD-S109
   it.fails('offers Renew now where the generation reads live, the Overlord included, with the fault gate of Move; never elsewhere', () => {
     const row = (id: string, role: string | null, generation: unknown, over: Record<string, unknown> = {}): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
@@ -79,7 +80,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     expect(screen.queryByRole('option', { name: /Renew now/ })).not.toBeNull();
   });
 
-  // @promise OVD-S99
+  // @promise OVD-S110
   it.fails('sends one request per session while one waits, and a renew-pending answer reads Requested, never an error', async () => {
     const real = api.renewNow;
     try {
@@ -188,7 +189,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     }
   });
 
-  // @promise OVD-S100
+  // @promise OVD-S111
   it.fails('says that renewal waits and why, for a hold-off after a degraded renewal or a due not started, never that one is under way', () => {
     const row = (id: string, role: string, generation: Record<string, unknown>): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
@@ -215,7 +216,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
     expect(stopped?.spoken).not.toMatch(underWay);
   });
 
-  // @promise OVD-S101
+  // @promise OVD-S112
   it.fails('reads Renewed only when the generation advanced with phase live and the Overlord rung is restored, else Not restored with the step', async () => {
     const real = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
       overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };
@@ -268,16 +269,24 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       const c = 'lane-a-project-a-c8';
       const one = render(page(row(c, 'coordinator', { n: 5 })));
       await press();
+      // A walk that went back to live on the old number did not renew it.
+      one.rerender(page(row(c, 'coordinator', { n: 5, phase: 'renewing' })));
+      one.rerender(page(row(c, 'coordinator', { n: 5 })));
+      expect(rowWords()).not.toMatch(/Renewed/);
       for (const g of [{ n: 5 }, { n: 5, phase: 'renewing' }, { n: 6, phase: 'renewing' }]) {
         one.rerender(page(row(c, 'coordinator', g)));
         expect(rowWords(), JSON.stringify(g)).not.toMatch(/Renewed/);
         expect(rowWords(), JSON.stringify(g)).not.toMatch(/Not restored/);
+        // The request still waits on every frame of the walk: no second one can be sent.
+        expect(renewRow(), JSON.stringify(g)).toBeDisabled();
       }
       one.rerender(page(row(c, 'coordinator', { n: 6 })));
       expect(rowWords()).toMatch(/Renewed/);
       expect(rowWords()).not.toMatch(/Not restored/);
-      // Renewed ends the request: Renew now is offered again.
+      // Renewed ends the request: Renew now is offered again, and a press sends a new request.
       expect(renewRow()).not.toBeDisabled();
+      await press();
+      expect(api.renewNow).toHaveBeenCalledTimes(2);
       one.unmount();
 
       // A degraded renewal reported instead, on the old number or the new one: Not restored, naming the step it stopped at.
@@ -325,6 +334,9 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).toMatch(/the start checks failed/i);
       expect(rowWords()).toMatch(/hold-off|held off/i);
+      // And the try is really sent.
+      await press();
+      expect(api.renewNow).toHaveBeenCalledTimes(4);
       two.unmount();
 
       // A press on a generation that already reads degraded: that failure is not this request's outcome. It reads Requested,
@@ -375,11 +387,14 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       // Seen live, it waits for a read after that: the read during the walk is not one, nor is a failed read's kept value.
       three.rerender(page(row(o, 'overlord', { n: 6 })));
       expect(rowWords()).not.toMatch(/Renewed/);
+      // Waiting for the verifying read is not a failure either.
+      expect(rowWords()).not.toMatch(/Not restored/);
       await readLadder(new Error('ladder unreachable'));
       expect(rowWords()).not.toMatch(/Renewed/);
+      expect(rowWords()).not.toMatch(/Not restored/);
       // A rung held below the chosen one is not restored, nor is the chosen rung while a cause binds it: each fixture carries
-      // the binding the server sends with it (an unknown condition caps at off).
-      await readLadder(ladder('full', 'off', [cause('a-later-condition', 'condition', 'off', false)]));
+      // the binding the server sends with it (a latch this build does not know keeps the cap it was raised with).
+      await readLadder(ladder('full', 'off', [cause('a-later-latch', 'latch', 'off', false)]));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).not.toMatch(/Renewed/);
       await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
@@ -390,6 +405,9 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).not.toMatch(/Renewed/);
       await readLadder(ladder('chat', 'chat', [cause('probes-failed-twice', 'latch', 'chat')]));
+      expect(rowWords()).toMatch(/Not restored/);
+      expect(rowWords()).not.toMatch(/Renewed/);
+      await readLadder(ladder('chat', 'chat', [cause('load-past-95', 'condition', 'chat')]));
       expect(rowWords()).toMatch(/Not restored/);
       expect(rowWords()).not.toMatch(/Renewed/);
       // A chat rung the operator chose, with nothing binding it, is the rung restored.
@@ -411,11 +429,29 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
       await readLadder(ladder('full', 'full'));
       four.rerender(page(row(o2, 'overlord', { n: 6 })));
       expect(rowWords()).not.toMatch(/Renewed/);
+      expect(rowWords()).not.toMatch(/Not restored/);
       await readLadder(new Error('ladder unreachable'));
       expect(rowWords()).not.toMatch(/Renewed/);
+      expect(rowWords()).not.toMatch(/Not restored/);
       await readLadder(ladder('full', 'full'));
       expect(rowWords()).toMatch(/Renewed/);
       four.unmount();
+      // Nor does a read issued before the advance and answered after it.
+      const o4 = 'overlord-a3b4c5d6';
+      const six = render(page(row(o4, 'overlord', { n: 5 })));
+      await press();
+      let release: (w: LadderWire) => void = () => undefined;
+      api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => new Promise<LadderWire>((x) => { release = x; }));
+      const held = useOverlordStore.getState().readAll();
+      await act(async () => { await new Promise((x) => setTimeout(x, 0)); });
+      expect(api.overlordLadder).toHaveBeenCalledTimes(1);
+      six.rerender(page(row(o4, 'overlord', { n: 6 })));
+      await act(async () => { release(ladder('full', 'full')); await held; });
+      expect(rowWords()).not.toMatch(/Renewed/);
+      expect(rowWords()).not.toMatch(/Not restored/);
+      await readLadder(ladder('full', 'full'));
+      expect(rowWords()).toMatch(/Renewed/);
+      six.unmount();
 
       // A degraded Overlord is Not restored with its step, even with the ladder read back at the chosen rung.
       const o3 = 'overlord-c9d0e1f2';
