@@ -108,6 +108,7 @@ function ArchiveRoute(): ReactNode {
   return <ArchiveScreen sessions={sessions} delegation={delegation} onOpen={(id) => navigate(sessionPath(id))} />;
 }
 
+// @promise OSSB-1
 export function App(): ReactNode {
   const { path, search } = useLocation();
   // A DOCS TAB (desktop polish wave 174, `lib/docTab.ts`): it draws the reader alone and is quiet. It opens no fleet

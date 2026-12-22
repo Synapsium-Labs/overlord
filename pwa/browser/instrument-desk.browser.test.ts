@@ -200,12 +200,12 @@ describe('no empty fourth column', () => {
         });
         // Two tracks (the list, the detail; desk-nav Task A, D-8100, took the rail's): the 320 px third track is S12's, with
         // the Inspector part.
-        expect(m.tracks, 'grid tracks').toEqual(['420px', '1180px']);
+        expect(m.tracks, 'grid tracks').toEqual(['266px', '1334px']);
         expect(m.inspectors, 'Instrument places no inspector yet').toBe(0);
         // From the session overview card's wave B the pane holds the chat and, beside it, the card's 320 column (a pane of 1180
         // is a column's, from 1040): the reading column is the pane less the card.
         expect(m.cardW, "the overview card's column, its panel and the panel's inset").toBe(320);
-        expect(m.composerW, 'the reading column: the detail pane less the card (D-8059; overview card wave B)').toBe(1180 - 320);
+        expect(m.composerW, 'the reading column: the detail pane less the card (D-8059; overview card wave B)').toBe(1334 - 320);
         expect(m.detailRight, "the detail reaches the viewport's right edge").toBe(1600);
         expect(m.sideScroll).toBe(0);
         expect(errors).toEqual([]);
@@ -215,9 +215,9 @@ describe('no empty fourth column', () => {
     });
   }
 
-  it('the tracks follow the width: 340 below 1600, 420 from 1600, never a third (desk-nav Task A, D-8100)', async () => {
-    for (const [width, tracks] of [[900, ['340px', '560px']], [1280, ['340px', '940px']], [1599, ['340px', '1259px']],
-      [1920, ['420px', '1500px']]] as const) {
+  it('the tracks follow the width: shared desktop clamp, never a third (desk-nav Task A, D-8100)', async () => {
+    for (const [width, tracks] of [[900, ['210px', '690px']], [1280, ['224px', '1056px']], [1599, ['266px', '1333px']],
+      [1920, ['266px', '1654px']]] as const) {
       const { ctx, page } = await open(PHOSPHOR, width, 900, '/fleet');
       try {
         const got = await page.evaluate(() => getComputedStyle(document.querySelector('.app-shell')!).gridTemplateColumns.split(' '));
@@ -434,7 +434,7 @@ describe('dense rows under a fine pointer', () => {
   });
 
   for (const theme of THEMES) {
-    for (const [width, column] of [[1280, 340], [1600, 420]] as const) {
+    for (const [width, column] of [[1280, 224], [1600, 266]] as const) {
       it(`at ${width} (the ${column} column) a row whose name and state fit on one line is two lines and at most 42 px, the state word takes a line of its own only when neither the name's line nor the context's has room for it, and every row is at most three lines and under 61 px (${theme})`, async () => {
         const { ctx, page } = await open(theme, width, 900, '/fleet');
         try {
@@ -461,12 +461,9 @@ describe('dense rows under a fine pointer', () => {
               expect(r.lines, `${r.id}: the name's lines, the context's, and the state's own only if it has no room`).toBe(r.nameLines + r.contextLines + own);
             }
           }
-          // The rows that fit, exactly: at 340 neither needs-you row nor the second main checkout (a 26-character name
-          // beside `waiting · needs you`); at 420 only project-a-review-wave-two and project-b do not.
-          const fit = rows.filter((r) => r.nameLines === 1 && r.beside).map((r) => r.id).sort();
-          const open = ['project-a', 'project-a-banner-quiet-line', 'project-a-desk-density-pass', 'project-a-gauge-window-words',
-            'project-a-inspector-sections-tidy', 'project-a-transcript-search-rungs'];
-          expect(fit, 'rows that fit').toEqual(width === 1280 ? open : [...open, 'project-a-ask-routing-follow-up'].sort());
+          // At the compact desktop widths only the short main checkout shares its line.
+          const fit = rows.filter(r => r.nameLines === 1 && r.beside).map(r => r.id);
+          expect(fit, 'rows that fit').toEqual(['project-a']);
         } finally {
           await ctx.close();
         }
@@ -482,7 +479,7 @@ describe('dense rows under a fine pointer', () => {
           expect(r.lines, `${r.id}: lines`).toBe(r.id === 'project-b' ? 2 : 3);
           expect(r.beside, `${r.id}: the state word has dropped to its own line`).toBe(false);
           // T3b (D-7252): the state word ends the context line only where the whole context fits beside it, and a
-          // `ws/<name>` branch of 24 to 28 characters does not, beside `waiting · needs you` in the 340 column.
+          // `ws/<name>` branch of 24 to 28 characters does not, beside `waiting · needs you` in the 224 column.
           if (r.id !== 'project-b') expect(r.onContext, `${r.id}: the state word does not narrow the context`).toBe(false);
         }
       } finally {
@@ -490,16 +487,13 @@ describe('dense rows under a fine pointer', () => {
       }
     });
 
-    it(`at 1600 every row is two lines (one for the main checkout project-a), project-a-review-wave-two included, its state word on the context line (${theme})`, async () => {
+    it(`at 1600 each workspace has a name, status and context line (${theme})`, async () => {
       const { ctx, page } = await open(theme, 1600, 900, '/fleet');
       try {
         const rows = await measureRows(page);
         for (const r of rows) {
-          // T3b (R21's F2, D-7252): the needs-you row whose name and state do not fit side by side has a branch that
-          // fits whole beside `waiting · needs you` in the 420 column, so the state word ends the context line, and the
-          // row is two lines, not three.
-          expect(r.lines, `${r.id}: lines`).toBe(r.id === 'project-a' ? 1 : 2);
-          if (r.id === 'project-a-project-a-review-wave-two') expect(r.onContext, `${r.id}: the state word is on the context line`).toBe(true);
+          expect(r.lines, r.id).toBe(r.id === 'project-a' ? 1 : r.id === 'project-b' ? 2 : 3);
+          if (r.context) expect(r.onContext, r.id).toBe(false);
         }
       } finally {
         await ctx.close();

@@ -815,6 +815,12 @@
 }
 .pt-toolbar > button { border-color: transparent; }
 
+/* Keep the action targets square and borrow space from the tree margins. */
+@media (min-width: 900px) {
+  .shell-nav .pt-tree { margin-inline: calc(-1 * var(--sp-2)); }
+  .shell-nav .pt-tree :is(.pt-programmes, .pt-fold) { margin-inline-start: var(--sp-2); }
+  .shell-nav .pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) { padding-inline: 0; }
+}
 .pt-tree .pt-fold-toggle { width: calc(100% - var(--sp-1)); }
 .pt-tree .pt-programmes {
   display: grid;
@@ -829,8 +835,17 @@
   display: grid; place-items: center; width: auto; min-width: var(--nav-target); min-height: var(--nav-target);
 }
 .pt-tree .pt-tail > *, .pt-tree .pt-overview > * { grid-area: 1 / 1; }
-.pt-tree .pt-tail time { font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
-.pt-tree .pt-tail:has(button) time, .pt-tree .pt-overview > svg { visibility: hidden; }
+.pt-tree .pt-tail time { display: grid; place-items: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.pt-tree .pt-tail:has(button) > :is(time, .work-pulse), .pt-tree .pt-overview > svg { visibility: hidden; }
+/* Touch has no hover swap. Ring the always-available menu in the same cell. */
+@media (hover: none), (any-pointer: coarse) {
+  .pt-tree .pt-tail:has(button) .work-pulse {
+    visibility: visible;
+    pointer-events: none;
+    width: var(--sp-8);
+    height: var(--sp-8);
+  }
+}
 .pt-tree .pt-flag { line-height: 1.4; font-variant-numeric: tabular-nums; }
 .pt-tree .pt-chevron, .pt-tree .pt-project-name, .pt-tree .pt-fold-toggle, .pt-tree .pt-actions {
   min-height: var(--nav-target); height: auto; padding-block: 0;
@@ -842,9 +857,9 @@
     padding-inline-end: var(--sp-2);
   }
   .pt-tree .pt-actions { opacity: 0; pointer-events: none; }
-  .pt-tree .pt-tail:has(button) time { visibility: visible; }
+  .pt-tree .pt-tail:has(button) > :is(time, .work-pulse) { visibility: visible; }
   .pt-tree :is(.tree-row, .pt-session):is(:hover, :focus-within, [data-menu]) .pt-actions { opacity: 1; pointer-events: auto; }
-  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-tail:has(button) time { visibility: hidden; }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-tail:has(button) > :is(time, .work-pulse) { visibility: hidden; }
   .pt-tree :is(.tree-row, .pt-session):hover { background: var(--bg-raised); }
   .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview > :not(.pt-flag) { visibility: hidden; }
   .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview:not(:has(.pt-flag)) > svg { visibility: visible; }

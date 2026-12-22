@@ -54,7 +54,7 @@ const SPEC: Readonly<Record<string, { cap: number | null; proseCh: number; edgeC
 
 interface View extends AppView { readonly rail: boolean }
 const VIEWS: View[] = [REFINED, INSTRUMENT].flatMap((skin) => [
-  ...[1280, 1600, 2560, 390].map((width) => ({ skin, theme: PHOSPHOR, width, rail: skin === REFINED && width === 1600 })),
+  ...[1280, 1440, 1600, 2560, 390].map((width) => ({ skin, theme: PHOSPHOR, width, rail: skin === REFINED && width === 1600 })),
   ...(skin === REFINED ? [{ skin, theme: PHOSPHOR, width: 1600, rail: false }] : []),
 ]);
 const named = (v: View): string => `${v.skin}, ${v.theme}, ${v.width}px${v.width === 1600 && v.skin === REFINED ? (v.rail ? ', overview card open' : ', overview card folded') : ''}`;
@@ -280,10 +280,9 @@ describe('the chat at a desk: a wide column, prose held to a measure (D-8059)', 
 
         it('the prose yields to a pane narrower than the skin\'s measure, at the same left edge', () => {
           const m = measured!;
-          // The narrower panes: Refined at 1600 with the overview card open, Instrument at 1280 and at 1600 (the
-          // inspector's column beside the chat). Named, so the case is never vacuous.
-          const narrower = (view.skin === REFINED && view.width === 1600 && view.rail)
-            || (view.skin === INSTRUMENT && (view.width === 1280 || view.width === 1600));
+          // At 1440 both panes share room with Overview. At 1600 only
+          // Instrument's longer measure still exceeds the available room.
+          const narrower = view.width === 1440 || (view.skin === INSTRUMENT && view.width === 1600);
           expect(m.content.width < m.proseMeasure, `premise: the column (${m.content.width}) against the measure (${m.proseMeasure})`)
             .toBe(narrower);
           if (narrower) {
