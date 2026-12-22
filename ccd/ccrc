@@ -548,6 +548,7 @@ _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
     return $_rc
   else stat -c%a "$@"; fi
 }
+_plat_owner() { if [ "$CCD_OS" = darwin ]; then stat -f %u "$@"; else stat -c %u "$@"; fi; }   # <file> -> its owner's uid (host pairing's ~/.ssh and socket checks)
 
 # `date -d <string>` PARSES an arbitrary date; BSD's `date` has no such flag
 # and needs the input format spelled out. The one string ccrc parses this way
@@ -6675,7 +6676,7 @@ PCP_LEN=0
 _pair_ssh_dir_ok() {
   local d="$HOME/.ssh"
   [ -d "$d" ] && [ ! -L "$d" ] && [ "$(cd -P -- "$d" 2>/dev/null && pwd)" = "$d" ] \
-    && [ "$(stat -c '%u %a' -- "$d" 2>/dev/null)" = "$(id -u) 700" ]
+    && [ "$(_plat_owner "$d" 2>/dev/null)" = "$(id -u)" ] && [ "$(_plat_mode "$d" 2>/dev/null)" = 700 ]
 }
 # _pair_ctl_path — the pairing master's path as ssh names it, into PCP_PATH; 1 (with one stderr line) when ssh names
 # no path of the pairing's form, one outside HOME/.ssh, or one too long to be a socket.
@@ -6707,7 +6708,7 @@ _pair_ctl_open() {
   _pair_ctl_path || _pair_say 13 unmeasured
   cp="$PCP_PATH"
   [ -e "$cp" ] || [ -L "$cp" ] || return 0
-  { _pair_ssh_dir_ok && [ -S "$cp" ] && [ ! -L "$cp" ] && [ "$(stat -c '%u' -- "$cp" 2>/dev/null)" = "$(id -u)" ]; } || {
+  { _pair_ssh_dir_ok && [ -S "$cp" ] && [ ! -L "$cp" ] && [ "$(_plat_owner "$cp" 2>/dev/null)" = "$(id -u)" ]; } || {
     printf "%s: pair connect: a pairing master stands, but ~/.ssh is not this user's private directory or the entry is not this user's socket; nothing was used, closed or written.\n" "$PROG" >&2
     _pair_say 13 unmeasured; }
   PAIR_CP=(-o ControlMaster=no -o "ControlPath=$cp"); PAIR_CP_PATH="$cp"
@@ -6853,7 +6854,7 @@ _pair_proof() {
   case "$PAIR_ORIGIN_STATE" in configured|given) [ "$PR_ORIGIN" = "$PAIR_ORIGIN" ] || { PROOF=elsewhere; return 0; } ;; esac
   [ -e "$f" ] || return 0
   { [ -f "$f" ] && [ -r "$f" ]; } || { PROOF=unreadable; return 0; }
-  d="$(sha256sum < "$f" 2>/dev/null)"; d="${d%% *}"
+  d="$(_plat_sha256 < "$f" 2>/dev/null)"; d="${d%% *}"
   [ "$d" = "$PR_DIGEST" ] || return 0
   IFS= read -r tok < "$f" || [ -n "$tok" ]
   [ -z "$PSS_TOKEN" ] || { [ "$PSS_TOKEN" = "$tok" ] && [ "$PSS_ID" = "$PR_ID" ]; } || return 0
@@ -6908,7 +6909,7 @@ _pair_fresh() {
   [[ "$id" =~ ^[0-9a-f]{16}$ ]] || _pair_say 13 unmeasured
   tf="$HOME/.ccrc/pair.token.$id"
   ( umask 077; printf '%s' "$(od -An -tx1 -N32 /dev/urandom 2>/dev/null | tr -d ' \n')" > "$tf.tmp" ) && mv -f -- "$tf.tmp" "$tf" || _pair_say 13 unmeasured
-  d="$(sha256sum < "$tf" 2>/dev/null)"; d="${d%% *}"
+  d="$(_plat_sha256 < "$tf" 2>/dev/null)"; d="${d%% *}"
   ( umask 077; printf 'ccrc-pair-pending 1\nid %s\ndest %s\nhostkey %s\nagent %s\norigin %s\ndigest %s\ntoken %s\nend\n' \
       "$id" "$PAIR_DEST" "$PHK" "$PAIR_AGENT" "$PAIR_ORIGIN" "$d" "pair.token.$id" > "$PAIR_PENDING_FILE.tmp" ) \
     && mv -f -- "$PAIR_PENDING_FILE.tmp" "$PAIR_PENDING_FILE" || _pair_say 13 unmeasured
