@@ -6514,9 +6514,10 @@ cmd_pair() {
   # readers (`BUE_VAL` and its buffer `v`, and `out`, `rest` and `line` for the fleet side's answer), and allexport and
   # xtrace are off until this function returns (`local -`).
   local -; set +x +a
-  export -n PSS_TOKEN PFS_TOKEN BUE_VAL v out rest line
+  export -n PSS_TOKEN PFS_TOKEN BUE_VAL v out rest line tok
   _pair_args "$sub" "$@"
   if [ "$sub" = preflight ]; then _pair_preflight; fi
+  if [ "$sub" = connect ]; then _pair_ctl_open; fi
   _pair_status
 }
 
@@ -6644,8 +6645,56 @@ _pair_origin() {
 _pair_ssh() {
   ssh -T -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none \
     -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardX11=no \
-    -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no -o ConnectTimeout=15 \
+    "${PAIR_CP[@]}" -o PermitLocalCommand=no -o ConnectTimeout=15 \
     -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -- "$@"
+}
+
+# The pairing master (fix round 1, G1). A locked key hands off to the person's own terminal, which opens one master at
+# ~/.ssh/ccrc-pair-%C (ssh's own hash of this host, the destination host, port and user). A re-run of connect uses it only
+# when ~/.ssh is a real directory owned by this user at mode 0700 with no link on its path, and the entry there is a
+# socket owned by this user; anything else standing there answers 13. Every outcome of such a run closes that master
+# alone (-O exit on its own path).
+# The directory is the one ssh itself names (`ssh -G`): the real client expands `~` from the password database, not from
+# HOME, so a box where the two differ is refused rather than handed a command whose master the re-run would never find.
+# PAIR_CP_MAX is the longest control path checked here; the real client also listens first on that path plus a 17-byte
+# temporary suffix, so a master opens only for a path of at most 90 bytes (measured), and the manual says so.
+PAIR_CP=(-o ControlMaster=no -o ControlPath=none)
+PAIR_CP_PATH=""
+PAIR_CP_MAX=107
+_pair_ssh_dir_ok() {
+  local d="$HOME/.ssh"
+  [ -d "$d" ] && [ ! -L "$d" ] && [ "$(cd -P -- "$d" 2>/dev/null && pwd)" = "$d" ] \
+    && [ "$(stat -c '%u %a' -- "$d" 2>/dev/null)" = "$(id -u) 700" ]
+}
+# _pair_ctl_path — the pairing master's path as ssh names it, into PCP_PATH; 1 (with one stderr line) when ssh names
+# no path of the pairing's form, one outside HOME/.ssh, or one too long to be a socket.
+_pair_ctl_path() {
+  PCP_PATH="$(ssh -G -o 'ControlPath=~/.ssh/ccrc-pair-%C' -- "$PAIR_DEST" </dev/null 2>/dev/null | awk '$1 == "controlpath" { print $2; exit }')"
+  if [[ ! "$PCP_PATH" =~ ^/.*/ccrc-pair-[0-9a-f]{40}$ ]]; then
+    printf '%s: pair connect: ssh named no pairing control path for this destination.\n' "$PROG" >&2; return 1
+  fi
+  if [ "${PCP_PATH%/*}" != "$HOME/.ssh" ]; then
+    printf "%s: pair connect: ssh resolves ~ to another home than HOME on this box, so a pairing master would stand where this step does not look.\n" "$PROG" >&2; return 1
+  fi
+  if [ "${#PCP_PATH}" -gt "$PAIR_CP_MAX" ]; then
+    printf '%s: pair connect: the pairing control path would be %s bytes, longer than a socket path can be (%s).\n' "$PROG" "${#PCP_PATH}" "$PAIR_CP_MAX" >&2; return 1
+  fi
+}
+_pair_ctl_open() {
+  local cp
+  compgen -G "$HOME/.ssh/ccrc-pair-*" >/dev/null || return 0   # no master entry stands: no question to ask ssh
+  _pair_ctl_path || _pair_say 13 unmeasured
+  cp="$PCP_PATH"
+  [ -e "$cp" ] || [ -L "$cp" ] || return 0
+  { _pair_ssh_dir_ok && [ -S "$cp" ] && [ ! -L "$cp" ] && [ "$(stat -c '%u' -- "$cp" 2>/dev/null)" = "$(id -u)" ]; } || {
+    printf "%s: pair connect: a pairing master stands, but ~/.ssh is not this user's private directory or the entry is not this user's socket; nothing was used, closed or written.\n" "$PROG" >&2
+    _pair_say 13 unmeasured; }
+  PAIR_CP=(-o ControlMaster=no -o "ControlPath=$cp"); PAIR_CP_PATH="$cp"
+  trap '_pair_ctl_close' EXIT
+}
+_pair_ctl_close() {
+  [ -n "$PAIR_CP_PATH" ] || return 0
+  ssh -O exit -o "ControlPath=$PAIR_CP_PATH" -- "$PAIR_DEST" </dev/null >/dev/null 2>&1 || true
 }
 
 # _pair_server_side — this box's committed side: CCRC_AGENT_TOKEN and CCRC_AGENT_URL in ccrc.env alone (the exposure
@@ -6654,7 +6703,7 @@ _pair_ssh() {
 # skip its refusal of an undecidable ccrc.env and read the token as unset.
 _pair_server_side() {
   local rc
-  PSS_STATE=ok; PSS_TOKEN=""; PSS_URL=""
+  PSS_STATE=ok; PSS_TOKEN=""; PSS_URL=""; PSS_ID=""
   CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_TOKEN; rc=$?
   case "$BUE_ENV" in absent) PSS_STATE=absent; return 0 ;; unreadable) PSS_STATE=unreadable; return 0 ;; esac
   [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
@@ -6662,6 +6711,9 @@ _pair_server_side() {
   CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_URL; rc=$?
   [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
   PSS_URL="$BUE_VAL"
+  CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_PAIR_ID; rc=$?
+  [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
+  PSS_ID="$BUE_VAL"
 }
 
 # The fleet side, read on the fleet box by THIS file's own reader: `_pair_fleet_side` sends `_box_env_value` and the three
@@ -6678,7 +6730,7 @@ printf 'ccrc-pair-read 1\n'
 if [ ! -e "$f" ] && [ ! -L "$f" ]; then printf 'side absent\n'; exit 0; fi
 if [ ! -f "$f" ] || [ ! -r "$f" ]; then printf 'side unreadable\n'; exit 0; fi
 printf 'side ok\n'
-for k in CCRC_SERVER_URL CCRC_AGENT_TOKEN; do
+for k in CCRC_SERVER_URL CCRC_AGENT_TOKEN CCRC_PAIR_ID; do
   v="$(_box_env_value "$f" "$k" unit)"; r=$?
   printf 'key %s %s %s\n' "$k" "$r" "$v"
 done
@@ -6690,7 +6742,7 @@ EOF
 # that stops before its `end` line is unreadable: a side cut short is never taken for a side with no token.
 _pair_fleet_side() {
   local out rc line rest k r ok=0
-  PFS_STATE=unreadable; PFS_TOKEN=""; PFS_URL=""
+  PFS_STATE=unreadable; PFS_TOKEN=""; PFS_URL=""; PFS_ID=""
   out="$( { declare -f _box_env_value _box_env_unit_whole _box_env_qopen _box_env_has_nul; _pair_fleet_script; } \
     | _pair_ssh "$PAIR_DEST" bash -s 2>/dev/null)"; rc=$?
   case "$out" in 'ccrc-pair-read 1'$'\n'*) ;; *) [ "$rc" -eq 255 ] && PFS_STATE=unreached; return 0 ;; esac
@@ -6706,7 +6758,7 @@ _pair_fleet_side() {
       'key '*)
         line="${line#key }"; k="${line%% *}"; line="${line#* }"; r="${line%% *}"; line="${line#"$r"}"; line="${line# }"
         case "$r" in 0|1) ;; *) PFS_STATE=unreadable; return 0 ;; esac
-        case "$k" in CCRC_AGENT_TOKEN) PFS_TOKEN="$line" ;; CCRC_SERVER_URL) PFS_URL="$line" ;; esac ;;
+        case "$k" in CCRC_AGENT_TOKEN) PFS_TOKEN="$line" ;; CCRC_SERVER_URL) PFS_URL="$line" ;; CCRC_PAIR_ID) PFS_ID="$line" ;; esac ;;
     esac
   done
   return 0
@@ -6734,31 +6786,190 @@ _pair_link() {
   printf '%s\n' "${word:-unclassified}"
 }
 
-_pair_status() {
-  local keys="" word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
-  # 2 and 3: the SSH route, which is also the fleet side's read, then the server side and the pending record.
-  # An unknown, a changed or a locked key is a failure of the SSH route, never a write point: 12 on all three sub-words
-  # (call 7190), until the pairing step brings its terminal hand-off (exit 14, spec 3.3).
+PROTO_SSH_OPTS=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none
+  -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardX11=no
+  -o PermitLocalCommand=no -o ConnectTimeout=15)
+
+_pair_record() {
+  local line k v n=0 ended=0
+  PR_STATE=absent; PR_ID=""; PR_DEST=""; PR_HOSTKEY=""; PR_AGENT=""; PR_ORIGIN=""; PR_DIGEST=""; PR_TOKENFILE=""
+  if [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; then return 0; fi
+  PR_STATE=unreadable
+  { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } || return 0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    if [ "$n" -eq 1 ]; then [ "$line" = 'ccrc-pair-pending 1' ] || return 0; continue; fi
+    if [ "$line" = end ]; then ended=1; break; fi
+    k="${line%% *}"; v="${line#* }"
+    case "$k" in id) PR_ID="$v" ;; dest) PR_DEST="$v" ;; hostkey) PR_HOSTKEY="$v" ;; agent) PR_AGENT="$v" ;;
+      origin) PR_ORIGIN="$v" ;; digest) PR_DIGEST="$v" ;; token) PR_TOKENFILE="$v" ;; *) return 0 ;; esac
+  done < "$PAIR_PENDING_FILE"
+  [ "$ended" -eq 1 ] && [ -n "$PR_ID" ] && [ -n "$PR_DEST" ] && [ -n "$PR_HOSTKEY" ] && [ -n "$PR_AGENT" ] && [ -n "$PR_ORIGIN" ] \
+    && [[ "$PR_DIGEST" =~ ^[0-9a-f]{64}$ ]] && [[ "$PR_TOKENFILE" =~ ^pair\.token\.[0-9a-f]+$ ]] || return 0
+  PR_STATE=ok
+}
+
+_pair_hostkey() {
+  local host="${PAIR_DEST##*@}" line
+  PHK=""
+  line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
+  [ -n "$line" ] || return 0
+  PHK="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')"
+}
+
+_pair_proof() {
+  local f="$HOME/.ccrc/$PR_TOKENFILE" d tok=""
+  PROOF=unknown
+  _pair_hostkey
+  { [ "$PR_DEST" = "$PAIR_DEST" ] && [ -n "$PHK" ] && [ "$PR_HOSTKEY" = "$PHK" ]; } || return 0
+  if [ -n "$PAIR_AGENT" ] && [ "$PR_AGENT" != "$PAIR_AGENT" ]; then PROOF=elsewhere; return 0; fi
+  case "$PAIR_ORIGIN_STATE" in configured|given) [ "$PR_ORIGIN" = "$PAIR_ORIGIN" ] || { PROOF=elsewhere; return 0; } ;; esac
+  [ -e "$f" ] || return 0
+  { [ -f "$f" ] && [ -r "$f" ]; } || { PROOF=unreadable; return 0; }
+  d="$(sha256sum < "$f" 2>/dev/null)"; d="${d%% *}"
+  [ "$d" = "$PR_DIGEST" ] || return 0
+  IFS= read -r tok < "$f" || [ -n "$tok" ]
+  [ -z "$PSS_TOKEN" ] || { [ "$PSS_TOKEN" = "$tok" ] && [ "$PSS_ID" = "$PR_ID" ]; } || return 0
+  [ -z "$PFS_TOKEN" ] || { [ "$PFS_TOKEN" = "$tok" ] && [ "$PFS_ID" = "$PR_ID" ]; } || return 0
+  PROOF=proven
+}
+
+_pair_key_locked() {
+  local k any=0
+  for k in "$HOME/.ssh/id_ed25519" "$HOME/.ssh/id_ecdsa" "$HOME/.ssh/id_rsa"; do
+    [ -f "$k" ] || continue
+    any=1
+    ssh-keygen -y -P '' -f "$k" >/dev/null 2>&1 && return 1
+  done
+  [ "$any" -eq 1 ]
+}
+
+_pair_handoff() {
+  local err
+  err="$(_pair_ssh "$PAIR_DEST" true </dev/null 2>&1 >/dev/null)"
+  case "$err" in
+    *'IDENTIFICATION HAS CHANGED'*) return 0 ;;
+    # Only a key ssh itself names unknown is handed to the terminal: a bare verification failure proves no new key, so it
+    # stays an SSH failure (12), and a changed key never reads as one to accept.
+    *'host key is known for'*)
+      printf "%s: pair connect: this box does not know the fleet box's host key yet. Check its fingerprint and accept it on your own terminal, then run this step again:\n  ssh %q true\n" "$PROG" "$PAIR_DEST" >&2
+      exit 14 ;;
+    *'Permission denied'*)
+      if _pair_key_locked; then
+        _pair_ctl_path || _pair_say 13 unmeasured
+        _pair_ssh_dir_ok || {
+          printf "%s: pair connect: ~/.ssh is not this user's private directory (mode 0700, no link on its path), so no pairing master is offered; nothing was written.\n" "$PROG" >&2
+          _pair_say 13 unmeasured; }
+        local cmd
+        printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o IdentityAgent=none -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ForwardX11=no -N -f %q" "$PAIR_DEST"
+        printf '%s: pair connect: this box'"'"'s SSH key is locked, and this step never uses an agent or changes the key. On your own terminal, run the command below and type the passphrase once. It opens one connection to the fleet box that waits in the background and closes itself after 5 minutes idle. While it stands, other processes running as this user can use that connection. Then run this step again: it uses that connection and closes it when it ends.\n  %s\n' "$PROG" "$cmd" >&2
+        exit 14
+      fi ;;
+  esac
+}
+
+_pair_fresh() {
+  local id tf d word
+  case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
+  word="$(_pair_link handshake)"
+  case "$word" in proven) ;; no-answer) _pair_say 12 unreachable '"route":"agent"' ;; *) _pair_say 13 unmeasured ;; esac
+  case "$PAIR_ORIGIN_STATE" in configured|given) ;; *) _pair_say 13 unmeasured ;; esac
+  _pair_hostkey; [ -n "$PHK" ] || _pair_say 13 unmeasured
+  for tf in "$HOME"/.ccrc/pair.token.*; do [ ! -f "$tf" ] || rm -f -- "$tf"; done
+  id="$(od -An -tx1 -N8 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  [[ "$id" =~ ^[0-9a-f]{16}$ ]] || _pair_say 13 unmeasured
+  tf="$HOME/.ccrc/pair.token.$id"
+  ( umask 077; printf '%s' "$(od -An -tx1 -N32 /dev/urandom 2>/dev/null | tr -d ' \n')" > "$tf.tmp" ) && mv -f -- "$tf.tmp" "$tf" || _pair_say 13 unmeasured
+  d="$(sha256sum < "$tf" 2>/dev/null)"; d="${d%% *}"
+  ( umask 077; printf 'ccrc-pair-pending 1\nid %s\ndest %s\nhostkey %s\nagent %s\norigin %s\ndigest %s\ntoken %s\nend\n' \
+      "$id" "$PAIR_DEST" "$PHK" "$PAIR_AGENT" "$PAIR_ORIGIN" "$d" "pair.token.$id" > "$PAIR_PENDING_FILE.tmp" ) \
+    && mv -f -- "$PAIR_PENDING_FILE.tmp" "$PAIR_PENDING_FILE" || _pair_say 13 unmeasured
+  _pair_record; [ "$PR_STATE" = ok ] || _pair_say 13 unmeasured
+  _pair_resume
+}
+
+_pair_resume() {
+  case "$PAIR_ORIGIN_STATE" in configured|given) ;; *) _pair_say 13 unmeasured ;; esac
+  [ -n "$PFS_TOKEN" ] || _pair_commit_fleet
+  [ -n "$PSS_TOKEN" ] || _pair_commit_server
+  _pair_recheck
+}
+
+_pair_abandon() {   # the step's own record and token file, after a refused commit
+  rm -f -- "$PAIR_PENDING_FILE" "$HOME/.ccrc/$PR_TOKENFILE"
+  _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
+}
+
+_pair_commit_fleet() {
+  local inc="pair.incoming.$PR_ID" out rc
+  scp -q "${PROTO_SSH_OPTS[@]}" "${PAIR_CP[@]}" -- "$HOME/.ccrc/$PR_TOKENFILE" "$PAIR_DEST:.ccrc/$inc" </dev/null >/dev/null 2>&1; rc=$?
+  [ "$rc" -eq 0 ] || _pair_say 12 unreachable '"route":"ssh"'
+  out="$( { printf 'set +x +a\numask 077\nLC_ALL=C\n'
+    printf 'f="$HOME/.ccrc/agent.env"; in="$HOME/.ccrc/%s"; t="$HOME/.ccrc/.agent.env.%s"\n' "$inc" "$PR_ID"
+    printf 'tok=""; IFS= read -r tok < "$in" || [ -n "$tok" ] || { rm -f "$in"; echo unreadable; exit 0; }\nrm -f "$in"\n'
+    printf "printf 'CCRC_SERVER_URL=%%s\\\\nCCRC_AGENT_TOKEN=%%s\\\\nCCRC_PAIR_ID=%%s\\\\n' %q \"\$tok\" %q > \"\$t\"\n" "$PAIR_ORIGIN" "$PR_ID"
+    printf 'if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$t"; echo clobber; exit 0; fi\n'
+    printf 'mv -n "$t" "$f" 2>/dev/null\nif [ -e "$t" ]; then rm -f "$t"; echo clobber; exit 0; fi\necho committed\n'
+  } | _pair_ssh "$PAIR_DEST" bash -s 2>/dev/null)"; rc=$?
+  case "$out" in
+    committed) ;;
+    clobber) _pair_abandon ;;
+    *) [ "$rc" -ne 255 ] || _pair_say 12 unreachable '"route":"ssh"'; _pair_say 13 unmeasured ;;
+  esac
+}
+
+_pair_commit_server() {
+  local env="$HOME/.ccrc/ccrc.env" t="$HOME/.ccrc/.ccrc.env.pair.$PR_ID" tok=""
+  IFS= read -r tok < "$HOME/.ccrc/$PR_TOKENFILE" || [ -n "$tok" ] || _pair_say 13 unmeasured
+  _pair_server_side
+  [ "$PSS_STATE" != unreadable ] || _pair_say 13 unmeasured
+  [ -z "$PSS_TOKEN" ] || _pair_abandon
+  ( umask 077
+    { [ ! -e "$env" ] || grep -v -e '^CCRC_AGENT_URL=' -e '^CCRC_AGENT_TOKEN=' -e '^CCRC_PAIR_ID=' "$env"
+      printf 'CCRC_AGENT_URL=%s\nCCRC_AGENT_TOKEN=%s\nCCRC_PAIR_ID=%s\n' "$PAIR_AGENT" "$tok" "$PR_ID"; } > "$t" ) \
+    && mv -f -- "$t" "$env" || _pair_say 13 unmeasured
+}
+
+_pair_recheck() {
+  local word
   _pair_fleet_side
   [ "$PFS_STATE" != unreached ] || _pair_say 12 unreachable '"route":"ssh"'
   _pair_server_side
-  { [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; } || { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } \
-    || _pair_say 13 unmeasured
+  { [ "$PSS_STATE" = ok ] && [ "$PFS_STATE" = ok ]; } || _pair_say 13 unmeasured
+  { [ -n "$PSS_TOKEN" ] && [ "$PSS_TOKEN" = "$PFS_TOKEN" ] && [ "$PSS_ID" = "$PR_ID" ] && [ "$PFS_ID" = "$PR_ID" ]; } \
+    || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
+  word="$(_pair_link hello)"
+  case "$word" in
+    accepted) rm -f -- "$PAIR_PENDING_FILE" "$HOME/.ccrc/$PR_TOKENFILE"; _pair_say 0 paired ;;
+    refused) _pair_say 11 mismatch '"by":"agent"' ;;
+    no-answer) _pair_say 12 unreachable '"route":"agent"' ;;
+    *) _pair_say 13 unmeasured ;;
+  esac
+}
+
+_pair_status() {
+  local keys="" word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
+  _pair_fleet_side
+  if [ "$PFS_STATE" = unreached ]; then
+    [ "$PAIR_VERB" != connect ] || _pair_handoff
+    _pair_say 12 unreachable '"route":"ssh"'
+  fi
+  _pair_server_side
+  _pair_record
+  [ "$PR_STATE" != unreadable ] || _pair_say 13 unmeasured
   { [ "$PSS_STATE" != unreadable ] && [ "$PFS_STATE" != unreadable ]; } || _pair_say 13 unmeasured
-  # A readable pending record is the pairing step's to prove, resume or remove (spec 2.2): the step stops at it.
-  [ "$PAIR_VERB" != connect ] || [ ! -e "$PAIR_PENDING_FILE" ] || _pair_write_point "a pending record from an earlier pairing step stands"
-  # 4: the files alone. A readable pending record proves nothing in this slice: the proof of an interrupted step is the
-  # pairing step's (spec 2.2), so the committed sides decide, as for any unproven record.
+  if [ "$PR_STATE" = ok ]; then
+    _pair_proof
+    if [ "$PAIR_VERB" = connect ]; then
+      case "$PROOF" in proven) _pair_resume ;; unreadable) _pair_say 13 unmeasured ;; *) _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]' ;; esac
+    elif [ "$PROOF" = proven ]; then
+      if [ -z "$PSS_TOKEN" ] && [ -z "$PFS_TOKEN" ]; then _pair_say 10 not-paired '"interrupted":"record-only"'; fi
+      if [ -z "$PSS_TOKEN" ] || [ -z "$PFS_TOKEN" ]; then _pair_say 10 not-paired '"interrupted":"one-side"'; fi
+    fi
+  fi
   if [ -z "$PSS_TOKEN" ] && [ -z "$PFS_TOKEN" ]; then
     [ "$PAIR_VERB" = connect ] || _pair_say 10 not-paired
-    # The step proves the transport for its --agent-url before it would make a token (section 3.4, last paragraph).
-    case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
-    word="$(_pair_link handshake)"
-    case "$word" in
-      proven) _pair_write_point "neither box holds a pairing and the agent link is proven, so the step would pair them" ;;
-      no-answer) _pair_say 12 unreachable '"route":"agent"' ;;
-      *) _pair_say 13 unmeasured ;;
-    esac
+    _pair_fresh
   fi
   { [ -n "$PSS_TOKEN" ] && [ "$PSS_TOKEN" = "$PFS_TOKEN" ]; } || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
   # 5: the expected addresses, only now; missing or unreadable evidence answers before the token goes anywhere.
@@ -18926,7 +19137,7 @@ cmd_install() {
   # lands with instead is the one fact its operator needs next: the agent is
   # up, and the SERVER box's ccrc.env is where the pairing happens.
   if [ "$INST_ROLE" = fleet ]; then
-    echo "install: agent: fleet role — ccrc-agent.service serves this box; set CCRC_AGENT_URL and CCRC_AGENT_TOKEN in the SERVER box's ccrc.env (CCRC_FLEET=remote) to reach it"
+    echo "install: agent: fleet role — ccrc-agent.service serves this box once it is paired; pair it from the server box with 'ccrc pair connect'"
     echo "install: next: add your first session with: $NAME_CCD menu   (and read $BOX_ENV_FILE)"
     _inst_doctor_tail
     return
@@ -19190,69 +19401,20 @@ _sizing_write() {
   return 1
 }
 
-# ── _inst_agent_env — the fleet role's one credential file (Stage 4, Task 5) ─
-# `~/.ccrc/agent.env` is what `ccrc-agent.service`'s REQUIRED
-# `EnvironmentFile=` reads, and until this step existed it had no local writer
-# at all — which is exactly why `_inst_units` used to refuse the agent's unit
-# outright (D-73: a fleet box had no installer path). Seed-once, like every
-# user-owned file above it: the box's operator edits it (bind address, port,
-# projects root — `deploy/ccrc-agent.env.example` documents the rest) and ccrc
-# never rewrites it.
-#
-# THE PROMPTS ARE TTY-ONLY, `cmd_passwd`'s refusal for `cmd_passwd`'s reason:
-# under `curl … | bash` stdin is the INSTALLER SCRIPT, so a read here would
-# take a line of shell as this fleet's bearer token. The token itself is read
-# with `-s` (never echoed) under the same two traps `cmd_passwd` arms — a
-# Ctrl-C mid-read must not leave the terminal with echo off, and must LEAVE.
-# The seed-once check runs BEFORE the tty gate, so a converged fleet box
-# re-runs (and `ccrc update` re-runs) non-interactively.
-#
-# 0600 VIA `umask 077` ON THE TEMP *AND* `chmod 600` BEFORE THE RENAME: the
-# umask means no instant exists in which the token sits readable at any name,
-# and the chmod is the stated mode (a permissive umask must not widen it).
+# ── _inst_agent_env — the fleet role's one credential file (Stage 4, Task 5; host pairing, pair-step) ─
+# `~/.ccrc/agent.env` is what `ccrc-agent.service`'s optional `EnvironmentFile=-` reads. Since host pairing (spec
+# 2026-12-21 section 2.1, decision D7) the install asks for nothing and writes none: the pairing step, run on the server
+# box (`ccrc pair connect`), is its one writer, so no token is ever typed or pasted, and the agent runs unpaired, refusing
+# every connection, until that step commits it. A box that already holds the file keeps it, byte for byte (seed-once):
+# the box's operator may edit it (bind address, port, projects root, `deploy/ccrc-agent.env.example`) and ccrc never
+# rewrites it. Neither arm reads a terminal, so `curl … | bash` and `ccrc update` re-run it non-interactively.
 _inst_agent_env() {
   [ "$INST_ROLE" = fleet ] || return 0
-  local dest="$HOME/.ccrc/agent.env"
-  if [ -e "$dest" ]; then
+  if [ -e "$HOME/.ccrc/agent.env" ]; then
     echo "install: agent.env: kept (user-owned, never overwritten)"
     return 0
   fi
-  [ -t 0 ] \
-    || _ccrc_die "stdin is not a terminal, and --role fleet will not read the agent token from a pipe or a file. Under \`curl … | bash\` stdin is the INSTALLER SCRIPT, so a read here would take a line of shell as this fleet's bearer token. Run '$NAME_CCRC install --role fleet' from a terminal. Nothing was written to \$HOME/.ccrc/agent.env."
-  local url="" token=""
-  printf '%s\n' "$PROG: configuring this box as a FLEET host — two values land in \$HOME/.ccrc/agent.env (0600); the token is not echoed; Ctrl-C aborts" >&2
-  if ! IFS= read -rp "Server WS URL (where this fleet's ccrc server runs, e.g. ws://203.0.113.7:7788 or https://mybox.example.com): " url; then
-    printf '\n' >&2
-    _ccrc_die "no server URL was entered — nothing was written"
-  fi
-  [ -n "$url" ] || _ccrc_die "the server URL is empty — nothing was written"
-  # `cmd_passwd`'s two traps, for its stated reason: one restores echo on ANY
-  # exit, the other restores it and LEAVES on Ctrl-C — a single handler that
-  # only ran `stty echo` would turn Ctrl-C into "echo back on, prompt still
-  # running", i.e. the token typed in cleartext.
-  trap 'stty echo 2>/dev/null' EXIT
-  trap 'stty echo 2>/dev/null; printf "\n" >&2; exit 130' INT TERM
-  if ! IFS= read -rsp "Agent token (becomes CCRC_AGENT_TOKEN — the bearer the server must present; generate with: openssl rand -hex 32): " token; then
-    printf '\n' >&2
-    _ccrc_die "no agent token was entered — nothing was written"
-  fi
-  printf '\n' >&2
-  trap - EXIT INT TERM
-  [ -n "$token" ] || _ccrc_die "the agent token is empty — nothing was written"
-  local tmp="$dest.tmp.$$"
-  if ! (
-    umask 077
-    {
-      printf '%s\n' "# ccrc fleet-box agent config — written once by 'ccrc install --role fleet'; edit freely, ccrc never rewrites it."
-      printf '%s\n' "# Keys and defaults: deploy/ccrc-agent.env.example in the shipped tree."
-      printf '%s\n' "CCRC_AGENT_TOKEN=$token"
-      printf '%s\n' "CCRC_SERVER_URL=$url"
-    } > "$tmp"
-  ) || ! chmod 600 "$tmp" || ! mv -f "$tmp" "$dest"; then
-    rm -f "$tmp"
-    _ccrc_die "writing $dest failed"
-  fi
-  echo "install: agent.env: written (0600 — CCRC_AGENT_TOKEN and CCRC_SERVER_URL set; neither value is ever printed)"
+  echo "install: agent.env: none yet: this fleet box is unpaired until '$NAME_CCRC pair connect' runs on the server box"
 }
 
 _inst_rc() {   # seed-once, the third file on the user-owned side of the rule

@@ -234,52 +234,24 @@ function pair(b: Box, args: string[]) {
     remote: readdirSync(b.rec).filter((n) => n.endsWith('.remote')).map((n) => read(join(b.rec, n))).join('') };
 }
 
-const INTERIM = /^ccrc: pair connect: .*; this build checks a pairing but does not write one yet, so nothing was written\.\n$/;
-
-describe('ccrc pair connect: read-only in the pair-status slice, failing closed where the pairing step would write', () => {
-  it('a box neither side has paired, over a proven wss link: 13, one stderr line, no token made and no hello sent', async () => {
-    const kids: ReturnType<typeof spawn>[] = [];
-    try {
-      const pki = mintPki();
-      const agent = await serveAgent(pki, kids);
-      const r = pair(box({ ca: pki.ca }), ['connect', 'fleet-a', '--agent-url', agent.url]);
-      expect([r.code, r.stdout]).toEqual([13, 'unmeasured\n']);
-      expect(r.stderr).toMatch(INTERIM);
-      expect(r.stderr).toContain('the agent link is proven');
-      // The handshake proved the channel, and nothing went over it: no upgrade, no hello.
-      expect(agent.seen(), 'one verified TLS session and nothing after it').toEqual(['tls']);
-    } finally {
-      for (const c of kids) c.kill('SIGKILL');
-    }
-  }, 120_000);
-
-  it('a pending record from an earlier step, beside a pair the agent accepts: 13 and the record untouched; status reads paired', async () => {
-    const kids: ReturnType<typeof spawn>[] = [];
-    try {
-      const pki = mintPki();
-      const agent = await serveAgent(pki, kids);
-      const b = box({ server: true, fleet: true, agentUrl: agent.url, pending: true, ca: pki.ca });
-      const r = pair(b, ['connect', 'fleet-a', '--agent-url', agent.url]);
-      expect([r.code, r.stdout]).toEqual([13, 'unmeasured\n']);
-      expect(r.stderr).toMatch(INTERIM);
-      expect(r.stderr).toContain('a pending record');
-      expect(agent.seen(), 'the step stopped before the agent').toEqual([]);
-      const s = pair(b, ['status', 'fleet-a', '--agent-url', agent.url, '--json']);
-      expect([s.code, s.stdout, s.stderr]).toEqual([0, '{"status":"paired"}\n', '']);
-    } finally {
-      for (const c of kids) c.kill('SIGKILL');
-    }
-  }, 120_000);
-
-  // An SSH failure is never a write point (call 7190): an unknown, a changed or a locked key answers 12 with route ssh on
-  // all three sub-words, connect included, until the pairing step brings its terminal hand-off (exit 14). Nothing
-  // accepts or records a key, and nothing prompts.
+// The pair-status slice shipped `connect` read-only (D-10029), failing closed with 13 where the pairing step would write.
+// The pairing step replaced that interim 13: its writing cases, and the record beside a pair that already agrees, are the
+// pinned pair-step scenarios in ccrc-token-sync.test.ts (OVD-S131, OVD-S138). The cases here are the ones it keeps, run
+// through this file's helper, which proves that nothing is written on either box.
+describe('ccrc pair connect: what it answers without writing anything', () => {
+  // An SSH failure is never a write point (call 7190): an unknown, a changed or a locked key answers 12 with route ssh from
+  // status and preflight. Nothing accepts or records a key, and nothing prompts. This file's ssh stand-in prints only the
+  // bare verification failure for an unknown and a changed key alike, which proves no new key, so connect hands nothing to
+  // the terminal and answers 12 too. Its hand-offs (a key ssh names unknown, and a locked key, which opens a pairing master)
+  // are OVD-S133's, whose stand-in prints what the real client prints and models that master.
   for (const hostKey of ['unknown', 'changed', 'locked'] as const) {
-    it('a ' + hostKey + ' key fails the SSH route: unreachable (12) with route ssh from connect, status and preflight alike', () => {
+    it('a ' + hostKey + ' key fails the SSH route: unreachable (12) with route ssh from status and preflight alike, and connect writes nothing', () => {
       const b = box({ server: true, fleet: true, agentUrl: 'wss://agent-a.example.invalid/agent', hostKey });
       const url = ['--agent-url', 'wss://agent-a.example.invalid/agent'];
-      const connect = pair(b, ['connect', 'fleet-a', ...url]);
-      expect([connect.code, connect.stdout, connect.stderr]).toEqual([12, 'unreachable\n', '']);
+      if (hostKey !== 'locked') {
+        const connect = pair(b, ['connect', 'fleet-a', ...url]);
+        expect([connect.code, connect.stdout, connect.stderr]).toEqual([12, 'unreachable\n', '']);
+      }
       const status = pair(b, ['status', 'fleet-a', ...url, '--json']);
       expect([status.code, status.stdout, status.stderr]).toEqual([12, '{"status":"unreachable","route":"ssh"}\n', '']);
       const preflight = pair(b, ['preflight', 'fleet-a', '--json']);

@@ -116,7 +116,7 @@ import { canonicalize, checkCcrcSwitchStat, checkPath, checkReadTarget, checkSte
 export interface AgentOpts {
   host?: string;            // default 127.0.0.1 — NEVER 0.0.0.0/::
   port?: number;            // default 7789
-  token: string;            // bearer token every connection must present in `hello`
+  token: string | null;     // bearer token every connection must present in `hello`; null: not paired, every hello is refused
   home?: string;             // whitelist root for .cc-sessions/.cc-limits/.cc-clips/.claude* — default os.homedir()
   projectsRoot?: string;    // whitelist root for fleet project checkouts
   helloTimeoutMs?: number;  // default 3000 — override for fast tests only
@@ -1003,6 +1003,13 @@ function isHelloShaped(msg: unknown): msg is { t: 'hello'; token: unknown } {
   return typeof msg === 'object' && msg !== null && (msg as { t?: unknown }).t === 'hello';
 }
 
+/** The one decision on a connection's first frame (host pairing, pair-step): a hello whose token is the one this agent
+ *  holds. An agent that holds none (`null`: started before its pairing was committed) and an empty one accept nothing,
+ *  so a hello with no token, an empty one or any other is refused alike. */
+export function helloAccepted(held: string | null, msg: unknown): boolean {
+  return held !== null && held !== '' && isHelloShaped(msg) && msg.token === held;
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
@@ -1601,6 +1608,7 @@ function handleConnection(
     testboxSeams: opts.testboxSeams,
     historyOp,
   };
+  const held = opts.token;
 
   const helloTimer = setTimeout(() => {
     if (!authed) ws.close(AUTH_CLOSE_CODE, 'hello-timeout');
@@ -1616,7 +1624,7 @@ function handleConnection(
     }
 
     if (!authed) {
-      if (!isHelloShaped(msg) || msg.token !== opts.token) {
+      if (held === null || !helloAccepted(held, msg)) {
         clearTimeout(helloTimer);
         ws.close(AUTH_CLOSE_CODE, 'unauthorized');
         return;
@@ -1653,7 +1661,7 @@ function handleConnection(
         t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, WITNESS_OP, SETTINGS_WRITE_OP],
         // `host` (Overlord W1, the isolation word, §7.4): this process's uid and its host ids digested under the bearer this
         // connection just proved, measured on every ready; the raw ids never leave this process.
-        host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), opts.token),
+        host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), held),
         // `boxNames` (Overlord W2r PR 4): this box's host name and interface addresses, read on every ready, for the research
         // fetcher's fleet names and own addresses. A seam that throws is `'unmeasured'`, never an empty list.
         boxNames: boxNamesOrUnmeasured(opts.boxNames),
