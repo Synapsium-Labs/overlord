@@ -170,6 +170,32 @@ describe('guards-fix-1: the setup and sizing rows in deny and account modes', ()
   });
 });
 
+// Host pairing, pair-step: `ccrc pair` (preflight, status, connect) is a `verb` row like settings' (a child's deny mode
+// refuses it, the every-session account mode does not). The corpus's `pair-step:` rows run through both modes: a forbidden
+// row answers `verb` in deny mode and nothing in account mode; a row that is not forbidden (bare `ccrc pair`, prose, a
+// grep pattern, another word holding `pair`) answers nothing in either. Each half goes red when the hook's row is removed.
+describe('pair-step: the ccrc pair rows in deny and account modes', () => {
+  interface Row { tool: string; input: Record<string, unknown>; class: ApprovalClass; why: string }
+  const rows = (JSON.parse(fs.readFileSync(CORPUS_FILE, 'utf8')) as Row[]).filter((r) => r.why.startsWith('pair-step'));
+  const asPayloads = rows.map((r) => ({ tool_name: r.tool, tool_input: r.input }));
+  it('has rows of both kinds to hold', () => {
+    expect(rows.filter((r) => r.class === 'forbidden').length).toBeGreaterThan(10);
+    expect(rows.filter((r) => r.class !== 'forbidden').length).toBeGreaterThan(4);
+  });
+  it('deny mode: a forbidden row answers verb ccrc pair, the rest answer nothing', () => {
+    const out = runForbiddenJq('deny', asPayloads);
+    const bad = rows.flatMap((r, i) => {
+      const want = r.class === 'forbidden' ? 'verb\tccrc pair' : '';
+      return out[i] === want ? [] : [`${r.why} (${String(r.input.command)}): got ${JSON.stringify(out[i])}`];
+    });
+    expect(bad).toEqual([]);
+  });
+  it('account mode: no pair row answers', () => {
+    const out = runForbiddenJq('account', asPayloads);
+    expect(rows.flatMap((r, i) => (out[i] === '' ? [] : [`${r.why}: got ${JSON.stringify(out[i])}`]))).toEqual([]);
+  });
+});
+
 // guards-fix-1 (review I1): `xmatch`'s sizing twin, a `$VAR` program naming the operator program on the same line. The
 // classifier calls such a line escalate, so no corpus row can carry it; the hook refuses it in deny mode (a child) as a `verb`
 // row and not in account mode, as for the update verbs. The controls (no apply, an unrelated variable program) answer nothing.
