@@ -1182,17 +1182,31 @@ it.fails('pair-step: a first --role fleet install with no terminal asks for no t
       SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
     }, { managers: true, curl: 'poison' });
     assertNoRealTool(env, serverHome);
-    // Each call is bounded, and its whole process group is ended with it.
-    const { spawnSyncGroup } = await import('./spawnGroup.js');
-    const pair = (args: string[]) => spawnSyncGroup('bash', [join(REPO, 'ccd', 'ccrc'), 'pair', ...args], { encoding: 'utf8', env, input: '', timeout: 120_000 });
-    const before = pair(['status', 'fleet-a', '--agent-url', url, '--json']);
+    // Each call is bounded, and its whole process group is ended with it, as the suite's group runner does: the step
+    // leads a process group of its own (detached), and both its exit and a bound of 120 s end every process in that
+    // group (a timed spawnSync would end only the step itself, leaving what it started running).
+    const endGroup = (pid: number | undefined): void => {
+      if (pid !== undefined) spawnSync('bash', ['-c', 'kill -KILL -- "-$1" 2>/dev/null; true', 'end-group', String(pid)]);
+    };
+    const pair = (args: string[]) => new Promise<{ status: number | null; signal: string | null; stdout: string; stderr: string }>((done) => {
+      const c = spawn('bash', [join(REPO, 'ccd', 'ccrc'), 'pair', ...args], { env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const [out, err] = [[] as string[], [] as string[]];
+      c.stdout.setEncoding('utf8').on('data', (d: string) => out.push(d));
+      c.stderr.setEncoding('utf8').on('data', (d: string) => err.push(d));
+      c.stdin.end();
+      const bound = setTimeout(() => endGroup(c.pid), 120_000);
+      c.on('exit', () => { clearTimeout(bound); endGroup(c.pid); });
+      c.on('error', (e) => { clearTimeout(bound); done({ status: null, signal: null, stdout: '', stderr: String(e) }); });
+      c.on('close', (status, signal) => done({ status, signal, stdout: out.join(''), stderr: err.join('') }));
+    });
+    const before = await pair(['status', 'fleet-a', '--agent-url', url, '--json']);
     expect([before.status, before.stdout, before.stderr], 'the fleet box reads not-paired').toEqual([10, '{"status":"not-paired"}\n', '']);
-    const step = pair(['connect', 'fleet-a', '--agent-url', url]);
+    const step = await pair(['connect', 'fleet-a', '--agent-url', url]);
     expect(step.status, step.stderr).toBe(0);
     const fleetSide = read(dotCcrc(fleetHome, 'agent.env'));
     expect(fleetSide, 'the step wrote the fleet side').toMatch(/^CCRC_AGENT_TOKEN=[0-9a-f]{64,}$/m);
     expect(lstatSync(dotCcrc(fleetHome, 'agent.env')).mode & 0o777).toBe(0o600);
-    const after = pair(['status', 'fleet-a', '--agent-url', url, '--json']);
+    const after = await pair(['status', 'fleet-a', '--agent-url', url, '--json']);
     expect([after.status, after.stdout, after.stderr], 'and then reads paired').toEqual([0, '{"status":"paired"}\n', '']);
     expect(peek(seen).split('\n'), 'the agent accepted the committed token').toContain('right');
     expect(readdirSync(rec).filter((n) => n.endsWith('.relaxed')), 'host keys were checked strictly, with no prompt').toEqual([]);
