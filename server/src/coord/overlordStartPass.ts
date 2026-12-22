@@ -15,12 +15,15 @@
 // carries the watcher's item reach, so it pushes once (review 4992 F3). It decides nothing itself: the deciders are the L1
 // functions it asks.
 import { OVERLORD_PROJECT, type OverlordModelClass } from '../../../shared/overlord-designation.js';
+import { safeBuildOf } from '../../../shared/launch-check.js';
+import { OWN_LISTS_LANE_ROLE, testBoxStandingOf, type TestBoxBuildStanding } from '../../../shared/ownListsLane.js';
+import { ownListsRecipeVersion } from '../../../shared/ownListsResult.js';
 import type { PoolSet } from '../../../shared/poolset.js';
 import { workspaceId } from '../../../shared/slug.js';
 import { accountOriginClass } from '../accounts/gate.js';
 import type { CallerIdentity } from '../auth/callerIdentity.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
-import { sandboxVerdict } from '../continuity/sandboxCheck.js';
+import { storedStartProperties } from '../continuity/sandboxCheck.js';
 import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
 import type { DesignationView } from '../../../shared/overlord-designation.js';
 import { inventoryBuilds } from '../fleetstate.js';
@@ -46,8 +49,9 @@ import { PENDING_DEADLINE_MS, createBody, readAccountFacts, restartBody, startFa
 export interface StartPassDeps extends Pick<OverlordRouteDeps, 'serial' | 'clock' | 'host' | 'kitRoute' | 'journal'> {
   readonly coord: OverlordCoord & Pick<CoordStore, 'autoStartRow' | 'recordActIntent' | 'recordRestartOutcome' | 'consumeTryAgainUnderKey'
     | 'armLaneUnderConsent' | 'quizBaseline' | 'flowShadowSends' | 'nodes' | 'claudeBuildOwnLists'>
-    // The failed attempt's stored loads report, which the stop item names (#4932); absent, the item names the outcome alone.
-    & Partial<Pick<CoordStore, 'startLoadsOfNewestStart'>>;
+    // The failed attempt's stored loads report, which the stop item names (#4932); absent, the item names the outcome alone. And
+    // the test box's build list, whose guidance an unmeasured stop offers (#5570); absent, it offers none.
+    & Partial<Pick<CoordStore, 'startLoadsOfNewestStart' | 'claudeBuilds' | 'claudeBuildOwnListRows'>>;
   readonly body: OverlordBody;
   readonly facts: OverlordRouteDeps['facts'];
   readonly chat?: Pick<NonNullable<OverlordRouteDeps['chat']>, 'links'>;
@@ -98,15 +102,27 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
   // words are the runner's, not ccd's (review 5992 F7).
   let createFailed: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown';
     readonly ran: boolean; readonly detail: string } | null = null;
-  /** The sandbox verdict's properties of a failed attempt's newest start, read again from its stored report, or null when it is
-   *  not read. The workspace is not read here, so that property reads unmeasured, and the item names it so beside the others that
-   *  are not held. The check runs against this server's surface and the own-lists table's lists, not the settle's (`recheck-uses-current-surface`). */
+  /** A build's standing for the test box's list, or null when that list is not read: the stop is still raised, with no guidance. */
+  const testBoxOf = (build: string): TestBoxBuildStanding | null => {
+    if (d.coord.claudeBuilds === undefined || d.coord.claudeBuildOwnListRows === undefined) return null;
+    try {
+      return testBoxStandingOf(build, d.coord.claudeBuilds(), d.coord.claudeBuildOwnListRows(), launchDigestOf(OWN_LISTS_LANE_ROLE), ownListsRecipeVersion);
+    } catch (e) {
+      console.warn(`ccrc-server: overlord start lane: the test box's build list could not be read, so a stop names no step there: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  };
+  /** The sandbox verdict's properties of a failed attempt's newest start, read again from its stored report, with the build it names
+   *  and that build's standing for the test box's list, or null when it is not read. The registry is not read here, so the workspace
+   *  is what the report alone says of it (`storedStartProperties`). The check runs against this server's surface and the own-lists
+   *  table's lists, not the settle's (`recheck-uses-current-surface`). */
   const sandboxOf = (last: DesignationView['lastAttempt']) => {
     if (last === null || last.outcome !== 'overlord-sandbox-unmet' || d.coord.startLoadsOfNewestStart === undefined) return null;
     const expected = overlordExpectedSurface(d.coord);
     const r = d.coord.startLoadsOfNewestStart(last.sessionId);
     if (expected === null || !r.ok || r.newest === null || r.newest.report === null) return null;
-    return sandboxVerdict(expected, r.newest.report, { kind: 'unmeasured', reason: 'not read by the start lane' }, r.newest.carry).properties;
+    const build = safeBuildOf(r.newest.report.claudeVersion);
+    return { properties: storedStartProperties(expected, r.newest.report, r.newest.carry), build, testBox: build === null ? null : testBoxOf(build) };
   };
   const steps: StartStepsDeps = { coord: d.coord, body: d.body, clock: d.clock, host: d.host, kitRoute: d.kitRoute, facts: d.facts };
   return (itemReach) => d.serial(async () => {

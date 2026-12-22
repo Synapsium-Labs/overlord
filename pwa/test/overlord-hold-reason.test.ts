@@ -12,7 +12,7 @@ import { AccountFactsCard } from '../src/screens/settings/AccountFactsCard';
 import { useFleetStore } from '../src/stores/fleet';
 
 // @promise OVD-S105
-it.fails('a held account shows since when, and each check that failed with its reason, beside its cause and its Clear', async () => {
+it('a held account shows since when, and each check that failed with its reason, beside its cause and its Clear', async () => {
   const at = 1_700_000_000_000;
   // Every check that can stand in a hold, and each of the four reason words.
   const checks = [{ check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-in-profile' }, { check: 'instructions', reason: 'differs-from-profile' },
@@ -36,7 +36,7 @@ it.fails('a held account shows since when, and each check that failed with its r
 });
 
 // @promise OVD-S107
-it.fails('a hold with no recorded check shows its date and says so, never a check', async () => {
+it('a hold with no recorded check shows its date and says so, never a check', async () => {
   const at = 1_700_000_000_000;
   const hold = { lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: at };
   useFleetStore.setState({ accountsHeard: true, roster: [{ id: 'lane-a', label: 'lane-a', hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' }] as never });
@@ -56,7 +56,7 @@ it.fails('a hold with no recorded check shows its date and says so, never a chec
 });
 
 // @promise OVD-S108
-it.fails('a held account never shows a path, a hash, a credential, file contents or an extra\'s name, even when the answer carries one', async () => {
+it('a held account never shows a path, a hash, a credential, file contents or an extra\'s name, even when the answer carries one', async () => {
   // The credential shape is assembled here, so this file holds none. The last two are plain names of a skill and a tool: no field
   // of the answer is a place for one, so the card shows neither under a check it knows nor as a check or reason it does not.
   const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');

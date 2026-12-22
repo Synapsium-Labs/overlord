@@ -16,7 +16,7 @@ import type { LaneArmChoice, LaneArmLane } from '../../../shared/lane-arm.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';
 import { consentRefOf, isConsentActor } from '../auth/attributionIdentity.js';
 import {
-  AUTOSTART_FAILED_ITEM_HOW, AUTOSTART_FAILED_ITEM_WORDS, autoStartActOf, autoStartBootVerdict, autoStartIntentOf, autoStartItemOf, autoStartRecordFromRow, autoStartRecordLine, autoStartRecordOf,
+  AUTOSTART_FAILED_ITEM_WORDS, autoStartActOf, autoStartBootVerdict, autoStartFailedItemHow, autoStartIntentOf, autoStartItemOf, autoStartRecordFromRow, autoStartRecordLine, autoStartRecordOf,
   autoStartLastFailureLine, autoStartRestartOutcomeOf, decideLaneArmStartLane,
   type AutoStartActVerdict, type AutoStartLastFailure, type AutoStartRecord, type AutoStartRecordFacts, type AutoStartVerdict,
   type LaneArmStartLaneVerdict,
@@ -92,14 +92,15 @@ export interface LaneItemPorts {
 }
 
 /** The one `do` item a stop raises (plan "One item on `failed`"): the stop's own words (`AUTOSTART_FAILED_ITEM_WORDS`) and what
- *  lifts it. Raised as `ccrc` and needed `blocking`, so the raise's reach pushes once (C86: "It pushes once"; review 4992 F3): while
+ *  lifts it, or, after a start whose check was not measured, the test box's own guidance alone (`autoStartFailedItemHow`). It names
+ *  no action, so it carries no button. Raised as `ccrc` and needed `blocking`, so the raise's reach pushes once (C86: "It pushes once"; review 4992 F3): while
  *  the lane recovers a body, C23's dead-body push is held, so this is the one push. */
 export function autoStartFailedItemInput(stop: AutoStartStop, failure: AutoStartLastFailure | null = null): SubjectRaiseInput {
   const w = AUTOSTART_FAILED_ITEM_WORDS[stop];
   // The latest failed start, named after the stop's own words (#4932): what failed, not only that three starts did.
   const why = failure === null ? w.why : `${w.why} ${autoStartLastFailureLine(failure)}`;
   return {
-    program: OVERLORD_PROJECT, runId: null, raisedBy: 'ccrc', kind: 'do', title: w.title, why, how: [...AUTOSTART_FAILED_ITEM_HOW],
+    program: OVERLORD_PROJECT, runId: null, raisedBy: 'ccrc', kind: 'do', title: w.title, why, how: [...autoStartFailedItemHow(failure)],
     options: null, neededBy: 'blocking', soonLabel: null, secretSlot: null,
     // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class. As the readiness item's, what
     // the lane waits on before it starts again is a setup or a sign-in only the operator can give.

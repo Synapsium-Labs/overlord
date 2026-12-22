@@ -31,6 +31,7 @@ import {
   type AttemptOutcome, type DesignationRead, type DesignationView, type OverlordModelClass, type PendingKind,
 } from '../../../shared/overlord-designation.js';
 import type { PoolSet } from '../../../shared/poolset.js';
+import type { FailedCheck } from '../../../shared/launch-check.js';
 import { readActorColumns, type ActorWire } from '../../../shared/overlord-identity.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';
 import { CONSENT_ACTOR_COLUMNS, consentRefOf, isAccountGateOperator, isConsentActor } from '../auth/attributionIdentity.js';
@@ -398,7 +399,7 @@ export type FailResult = { ok: true; changed: boolean; held?: HoldWrite } | { ok
  *  first-start-failure-holds-its-account), is written by the one hold writer in the same transaction, so the failure and its
  *  hold commit or roll back together; a hold the table refuses is answered in `held` and never undoes the failure. */
 export function failPending(db: DatabaseSync, sessionId: string, outcome: AttemptOutcome, at: number, owesStop: boolean,
-  hold?: { readonly lane: string; readonly startId: number }): FailResult {
+  hold?: { readonly lane: string; readonly startId: number; readonly checks?: readonly FailedCheck[] }): FailResult {
   if (!Object.hasOwn(ATTEMPT_OUTCOME_MAP, outcome)) return { ok: false, reason: 'bad-outcome' };
   return tx(db, (): FailResult => {
     const h = held(db);
@@ -406,7 +407,7 @@ export function failPending(db: DatabaseSync, sessionId: string, outcome: Attemp
     const p = h.row?.pending ?? null;
     if (h.row === null || p === null || p.sessionId !== sessionId) return { ok: true, changed: false };
     failPendingInTx(db, h.row, p, outcome, at, owesStop);
-    const w = hold === undefined ? undefined : holdAccount(db, { lane: hold.lane, startId: hold.startId, at });
+    const w = hold === undefined ? undefined : holdAccount(db, { ...hold, at });
     return w === undefined ? { ok: true, changed: true } : { ok: true, changed: true, held: w };
   });
 }

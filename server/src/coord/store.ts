@@ -71,6 +71,7 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { FailedCheck } from '../../../shared/launch-check.js';
 import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
 import type { OwnListsRow, OwnListsToStore, OwnListsTryOutcome } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
@@ -6121,7 +6122,7 @@ export class CoordStore {
   bindPendingGeneration(sessionId: string, generation: string, at: number): designation.BindResult { return designation.bindPendingGeneration(this.db, sessionId, generation, at); }
   rebindPending(i: designation.RebindInput): designation.RebindResult { return designation.rebindPending(this.db, i); }
   goLive(j: designation.AuthorityAppender, sessionId: string, generation: string, at: number): designation.GoLiveResult { return designation.goLive(this.db, j, sessionId, generation, at, (to, from) => this.repointOverlordMail(to, from)); }
-  failPending(sessionId: string, outcome: AttemptOutcome, at: number, owesStop: boolean, hold?: { readonly lane: string; readonly startId: number }): designation.FailResult { return designation.failPending(this.db, sessionId, outcome, at, owesStop, hold); }
+  failPending(sessionId: string, outcome: AttemptOutcome, at: number, owesStop: boolean, hold?: { readonly lane: string; readonly startId: number; readonly checks?: readonly FailedCheck[] }): designation.FailResult { return designation.failPending(this.db, sessionId, outcome, at, owesStop, hold); }
   retire(j: designation.AuthorityAppender, i: designation.RetireInput): designation.RetireResult { return designation.retire(this.db, j, i); }
   stopDone(sessionId: string): designation.StopDoneResult { return designation.stopDone(this.db, sessionId); }
   setModelClass(j: designation.AuthorityAppender, i: Parameters<typeof designation.setModelClass>[2]): designation.SettingResult { return designation.setModelClass(this.db, j, i); }
@@ -6315,7 +6316,7 @@ export class CoordStore {
   backstopRead(): ReturnType<typeof probes.backstopRead> { return probes.backstopRead(this.db); }
   setBackstop(b: { hour: number; zone: string; at: number }): { ok: boolean } { return probes.setBackstop(this.db, b); }
   /** Renewal readings PR H (§3.6): the account holds' two writers (the generations pass, the operator's door) and two reads. */
-  holdAccount(h: { lane: string; startId: number; at: number }): holds.HoldWrite { return holds.holdAccount(this.db, h); }
+  holdAccount(h: { lane: string; startId: number; at: number; checks?: readonly FailedCheck[] }): holds.HoldWrite { return holds.holdAccount(this.db, h); }
   clearAccountHold(c: { lane: string; by: string; at: number }): holds.HoldWrite { return holds.clearAccountHold(this.db, c); }
   standingHolds(): holds.StandingHoldsRead { return holds.standingHolds(this.db); }
   accountHolds(): ReturnType<typeof holds.accountHolds> { return holds.accountHolds(this.db); }

@@ -29,6 +29,7 @@ import type { BackstopRead } from '../../../shared/renewal-readings.js';
 import { ACCOUNT_ID_RE } from '../../../shared/roster.js';
 import { timerCapOf } from '../../../shared/fleetRoles.js';
 import { ANCHOR_SLOT_LANE, CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
+import { failedChecksOf, safeBuildOf, stopLogged, unheldChecksOf, type FailedCheck } from '../../../shared/launch-check.js';
 import { CARD_REFUSALS, NOTE_REFUSALS, PROBE_REFUSALS, START_LOADS_REFUSALS } from '../../../shared/refusal.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import { shadowSizeLogger, sizeWords } from './shadowSizeLog.js';
@@ -118,7 +119,7 @@ export interface SandboxSettlePort {
   pause?(ms: number): Promise<void>;
   /** The pending attempt ends `overlord-sandbox-unmet`, its stop owed; `changed` is false when it was no longer pending. `hold`,
    *  when given, is written by the one hold writer in the failure's own transaction, and `held` answers it. */
-  failPending(sessionId: string, at: number, hold?: { readonly lane: string; readonly startId: number }):
+  failPending(sessionId: string, at: number, hold?: { readonly lane: string; readonly startId: number; readonly checks: readonly FailedCheck[] }):
     { readonly ok: boolean; readonly changed?: boolean; readonly held?: { readonly ok: boolean; readonly changed?: boolean } };
   /** The account the session runs on, the registry's measured wrapper (the lane a generation is minted with), or null when the
    *  registry did not measure it. Absent (a test, an older wiring): the failed start's account is unknown and holds nothing. */
@@ -1244,8 +1245,10 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
   // `box-token-census.test.ts`'s `CONTINUITY_SESSION_DOORS` names both paths.
 
   /** `GET /api/continuity/account-holds`: the standing holds, oldest first, each its lane, its cause word, the start that held it
-   *  and when (`{ ok, holds: [{ lane, cause, startId, heldAt }] }`): no session text, only the lane names Settings shows. A table
-   *  that cannot be read answers `unmeasured` (502) with the store's detail, never an empty list. */
+   *  and when (`{ ok, holds: [{ lane, cause, startId, heldAt, checks }] }`): no session text, only the lane names Settings shows. `checks` is
+   *  each launch check the start failed as `{ check, reason }`, null for a hold with no record, `unreadable` for a record that is, and
+   *  absent when the hold's writer named none (`accountHolds.ts#StandingHold`). A table that cannot be read answers `unmeasured` (502)
+   *  with the store's detail, never an empty list. */
   app.get('/api/continuity/account-holds', async (_req, reply) => {
     const coord = deps.coord;
     if (coord === undefined) return refuseRoute(reply, 'unavailable');
@@ -1536,7 +1539,9 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
     return 'refused';
   }
   if (act.kind === 'fail-pending') {
-    console.warn(`ccrc-server: the sandbox check failed for ${act.sessionId} (${act.properties.map((p) => `${p.property}: ${p.detail}`).join('; ')}); stopping it`);
+    // What did not hold, through the one redacting reader: the log, the record and the stop item carry nothing else of the verdict.
+    const unheld = unheldChecksOf(act.properties);
+    console.warn(`ccrc-server: ${stopLogged(act.sessionId, safeBuildOf(n.report.claudeVersion), unheld)}; stopping it`);
     // The attempt's identity is the one `sandboxSettle` measured (the pending session, its generation, the newest start). A
     // record that is refused, and one that throws, each still stop that body through the drain as unrecorded: no stop owed,
     // and the record is not retried (review 3346 F1, review 3366 F7). `changed: false` alone (no longer pending) stops nothing.
@@ -1546,7 +1551,7 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
     const h = holdOfStart(verdict, lane);
     let f: ReturnType<SandboxSettlePort['failPending']>;
     try {
-      f = port.failPending(act.sessionId, wall(), h.kind === 'hold' ? { lane: h.lane, startId: n.start.id } : undefined);
+      f = port.failPending(act.sessionId, wall(), h.kind === 'hold' ? { lane: h.lane, startId: n.start.id, checks: failedChecksOf(unheld) } : undefined);
     } catch (e) {
       console.warn(`ccrc-server: the failed attempt of ${act.sessionId} could not be recorded (it threw: ${e instanceof Error ? e.message : String(e)}); stopping it unrecorded`);
       await port.drain(act.sessionId, true);

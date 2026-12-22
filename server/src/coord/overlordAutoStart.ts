@@ -12,6 +12,8 @@
 // for that record, and the two Live doors' shared rule (`laneArm.ts#laneArmBaseRefusal`) passes. A lane already live is marked
 // spent without a write, so a lane the operator later sets back to shadow is never armed again under the same record.
 import { ANCHOR_SLOT_LANE, laneArmGate, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
+import { buildSaid, checkSaid, failedChecksOf, safeBuildOf, unheldChecksOf, type SafeCheck } from '../../../shared/launch-check.js';
+import type { TestBoxBuildStanding } from '../../../shared/ownListsLane.js';
 import type { ConsentLane } from '../../../shared/overlord-consent.js';
 import { ATTEMPT_OUTCOME_MAP, type AttemptOutcome, type DesignationRead, type DesignationView, type OverlordModelClass } from '../../../shared/overlord-designation.js';
 import type { ActorWire } from '../../../shared/overlord-identity.js';
@@ -662,18 +664,22 @@ export function autoStartCreateRefusalOf(detail: string, ran: boolean): AutoStar
   return f.kind === 'account-refused' ? 'account-refused' : f.kind === 'slug-taken' ? 'slug-taken' : ran ? 'other' : 'no-answer';
 }
 
-/** A property of the start's report that is not `held`, read again: its state and the sandbox check's own detail. */
-export interface AutoStartUnheldProperty { readonly property: string; readonly state: 'failed' | 'unmeasured'; readonly detail: string }
+/** A failed start's report read again: the checks that did not hold, its build, and that build's standing for the test box's list. */
+export interface AutoStartReportReadAgain {
+  readonly read: true; readonly unheld: readonly SafeCheck[]; readonly build: string | null; readonly testBox: TestBoxBuildStanding | null;
+}
 
 /** The latest failed start, as the stop item names it (#4932, slug autostart-item-names-the-failure). Each arm carries what it
  *  knows apart from what it does not (review 5982 F2, F6):
- *  - `sandbox`: the report read again (`read`), with every property that is not `held`, or not read again;
+ *  - `sandbox`: the report read again (`read`), with every check that did not hold, each through the one redacting reader
+ *    (`shared/launch-check.ts`), its build when it names one, and where that build stands for the test box's build list (null when
+ *    the report names no build or the list was not read); or not read again;
  *  - `create`: the step that failed, whether ccd made the session, and ccd's refusal as a closed word (the create step only), or
  *    `cause: null` when the pass did not keep them (another door's create, or a server restart since);
  *  - `other`: the outcome's meaning. */
 export type AutoStartLastFailure =
   | { readonly kind: 'sandbox'; readonly sessionId: string;
-      readonly report: { readonly read: false } | { readonly read: true; readonly unheld: readonly AutoStartUnheldProperty[] } }
+      readonly report: { readonly read: false } | AutoStartReportReadAgain }
   | { readonly kind: 'create'; readonly sessionId: string;
       readonly cause: { readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly refusal: AutoStartCreateRefusal | null } | null }
   | { readonly kind: 'other'; readonly sessionId: string; readonly outcome: AttemptOutcome };
@@ -683,7 +689,8 @@ export type AutoStartLastFailure =
  *  names the same session. ccd's words are read for their refusal word and dropped here. A last attempt that is not a failure
  *  (none, `retired`, `consent-off`) names none. Pure. */
 export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: {
-  readonly sandbox: readonly { readonly property: string; readonly state: 'held' | 'failed' | 'unmeasured'; readonly detail: string }[] | null;
+  readonly sandbox: { readonly properties: readonly { readonly property: string; readonly state: 'held' | 'failed' | 'unmeasured'; readonly reason?: string }[];
+    readonly build: string | null; readonly testBox: TestBoxBuildStanding | null } | null;
   readonly create: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly ran: boolean;
     readonly detail: string } | null;
 }): AutoStartLastFailure | null {
@@ -691,8 +698,8 @@ export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: 
   const sessionId = last.sessionId;
   if (last.outcome === 'overlord-sandbox-unmet') {
     if (i.sandbox === null) return { kind: 'sandbox', sessionId, report: { read: false } };
-    const unheld = i.sandbox.flatMap((p) => p.state === 'held' ? [] : [{ property: p.property, state: p.state, detail: p.detail }]);
-    return { kind: 'sandbox', sessionId, report: { read: true, unheld } };
+    const { properties, build, testBox } = i.sandbox;
+    return { kind: 'sandbox', sessionId, report: { read: true, unheld: unheldChecksOf(properties), build: safeBuildOf(build), testBox } };
   }
   if (last.outcome === 'create-failed') {
     const c = i.create?.sessionId === sessionId ? i.create : null;
@@ -718,14 +725,26 @@ function createFailureLine(id: string, c: Extract<AutoStartLastFailure, { kind: 
   }
 }
 
-/** The item's sentence for the latest failed start. */
+/** The report of an unmeasured stop, else null: read again, some check did not hold and none of those failed. Such a stop is no
+ *  fault of an account, holds none, and says of no check that it failed. */
+function unmeasuredStopOf(f: AutoStartLastFailure | null): AutoStartReportReadAgain | null {
+  if (f === null || f.kind !== 'sandbox' || !f.report.read) return null;
+  return f.report.unheld.length > 0 && failedChecksOf(f.report.unheld).length === 0 ? f.report : null;
+}
+
+/** The item's sentence for the latest failed start. A sandbox stop is said with its build and each check's name and one fixed
+ *  word. With the report not read, or read again with nothing unheld, whether a check failed is not known, so it is not said. */
 export function autoStartLastFailureLine(f: AutoStartLastFailure): string {
   switch (f.kind) {
-    case 'sandbox':
-      if (!f.report.read) return `The latest start (${f.sessionId}) failed the sandbox check; its report could not be read again.`;
-      return f.report.unheld.length === 0
-        ? `The latest start (${f.sessionId}) failed the sandbox check; read again now, its report holds every property.`
-        : `The latest start (${f.sessionId}) failed the sandbox check: ${f.report.unheld.map((p) => `${p.property} ${p.state}: ${p.detail}`).join('; ')}.`;
+    case 'sandbox': {
+      if (!f.report.read) return `The latest start (${f.sessionId}) was stopped at the sandbox check; its report could not be read again.`;
+      if (f.report.unheld.length === 0) return `The latest start (${f.sessionId}) was stopped at the sandbox check; read again now, its report holds every property.`;
+      const build = buildSaid(f.report.build);
+      const checks = f.report.unheld.map(checkSaid).join('; ');
+      if (unmeasuredStopOf(f) === null) return `The latest start (${f.sessionId}) failed the sandbox check on ${build}: ${checks}.`;
+      return `The latest start (${f.sessionId}) was stopped on ${build}: ${checks}.`
+        + (f.report.testBox?.builtInLists === 'unmeasured' ? ` ${build} has no measured built-in lists, which is not an account fault.` : '');
+    }
     case 'create':
       return createFailureLine(f.sessionId, f.cause);
     case 'other':
@@ -733,7 +752,22 @@ export function autoStartLastFailureLine(f: AutoStartLastFailure): string {
   }
 }
 
-/** What the operator can do about any stop. */
+/** The stop item's `how`. An unmeasured stop offers the test box's own guidance for its build and nothing else (the operator's
+ *  ruling of 2026-12-22): the step the build list offers now, that it offers none, or that the build must first be listed. With no
+ *  build named, or the list not read, there is no such guidance to give. Every other stop keeps the standing lines whole. */
+export function autoStartFailedItemHow(f: AutoStartLastFailure | null): readonly string[] {
+  const u = unmeasuredStopOf(f);
+  if (u === null) return AUTOSTART_FAILED_ITEM_HOW;
+  if (u.build === null || u.testBox === null) return [];
+  const build = buildSaid(u.build);
+  switch (u.testBox.entry) {
+    case 'not-listed': return [`${build} has no entry in Settings, Debug, Test box builds; it must first be listed there.`];
+    case 'capture-again': return [`Settings, Debug, Test box builds lists ${build} and offers Capture again for it.`];
+    case 'listed': return [`${build} is listed in Settings, Debug, Test box builds, which offers no step for it now.`];
+  }
+}
+
+/** What the operator can do about any stop but an unmeasured one. */
 export const AUTOSTART_FAILED_ITEM_HOW: readonly string[] = [
   'Open Settings, The Overlord, and read the start lane\'s cause and the last start\'s outcome.',
   'Fix what failed, then press Try again on the automatic start row; or start the Overlord yourself.',
