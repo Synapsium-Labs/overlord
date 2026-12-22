@@ -15,6 +15,31 @@ export function isGenerationPhase(v: unknown): v is GenerationPhase {
   return typeof v === 'string' && (GENERATION_PHASES as readonly string[]).includes(v);
 }
 
+/** The step a degraded renewal stopped at (Renew now for the Overlord, wave 410): one word per edge into `degraded` in the server's
+ *  generation machine (`server/src/continuity/generationMachine.ts#generationStep`), each with the edge it names. The console
+ *  draws each in fixed plain words (`generationWords.ts`); a word this build does not know reads as no step recorded. */
+const GENERATION_STOP_STEP_MAP = {
+  'drain-timed-out': 'draining, its deadline passed and it was never proven',
+  'switched-off': 'any walk, the continuity row switched off',
+  'end-failed': 'clearing, the host failed before the old conversation ended',
+  'end-timed-out': 'clearing, the deadline passed before the old conversation ended',
+  'start-failed': 'clearing, the host gave up after the old conversation ended',
+  'start-timed-out': 'clearing, the deadline passed after the old conversation ended',
+  refused: 'clearing, a lasting refusal before the call',
+  'card-not-read': 'carded, the deadline passed before the card was read',
+  'checks-failed': 'probing, a second round failed',
+  'checks-timed-out': 'probing, the deadline passed',
+} as const;
+export type GenerationStopStep = keyof typeof GENERATION_STOP_STEP_MAP;
+export const GENERATION_STOP_STEPS = Object.keys(GENERATION_STOP_STEP_MAP) as GenerationStopStep[];
+export function isGenerationStopStep(v: unknown): v is GenerationStopStep {
+  return typeof v === 'string' && (GENERATION_STOP_STEPS as readonly string[]).includes(v);
+}
+
+/** The hold-off after a renewal that did not complete (wave 410), while it stands: `until`, its end in wall-clock ms as the
+ *  server estimated it when it assembled the frame (the lane keeps it in observed time, so a box that slept ends it later). */
+export interface GenerationHoldOff { readonly until: number }
+
 /** A due renewal's class, as the wire spells it: `TriggerClass` (`shared/continuity.ts`). This file imports nothing, so the list
  *  is spelled here, and a test ties it to `TRIGGER_CLASSES` in both directions. */
 export const GENERATION_DUE_CLASSES = ['hard', 'soft'] as const;
@@ -55,7 +80,9 @@ export type GenerationHeadroom =
  * mints under, so the Overlord's designated body reads the `overlord` identity's). THREE conditions, kept apart:
  *
  *   - `live`: the identity has a generation that is not ended: its term, its number, `phase` when it is not plainly live, and
- *     `due` and `headroom` (each absent when this server did not say: an older one, or an assembly the lane fed nothing);
+ *     `due` and `headroom` (each absent when this server did not say: an older one, or an assembly the lane fed nothing), and
+ *     since wave 410 `holdOff` (present only while a hold-off stands) and `stoppedAt` (only on a degraded generation whose step
+ *     the server recorded);
  *   - `none`: the read answered and the identity has no live generation (every role but the long-lived ones);
  *   - `unmeasured`: the generations or the designation could not be read this assembly; `what` names which.
  *
@@ -64,15 +91,18 @@ export type GenerationHeadroom =
  */
 export type SessionGeneration =
   | { readonly kind: 'live'; readonly term: number; readonly n: number; readonly phase?: GenerationPhase; readonly due?: GenerationDue;
-      readonly headroom?: GenerationHeadroom }
+      readonly headroom?: GenerationHeadroom; readonly holdOff?: GenerationHoldOff; readonly stoppedAt?: GenerationStopStep }
   | { readonly kind: 'none' }
   | { readonly kind: 'unmeasured'; readonly what: string };
 
 /** What a reader sees: the wire's three conditions, and `unknown` for an absent key or a value this build cannot read. A live
- *  generation's `due` and `headroom` read `null` when the server did not say or said something this build cannot read. */
+ *  generation's `due` and `headroom` read `null` when the server did not say or said something this build cannot read; so do
+ *  `holdOff` (no hold-off stands, or this server does not say: wave 410) and `stoppedAt` (not degraded, no step recorded, or a
+ *  word this build does not know). */
 export type SessionGenerationView =
   | { readonly kind: 'live'; readonly term: number; readonly n: number; readonly phase: GenerationPhase | null;
-      readonly due: GenerationDue | null; readonly headroom: GenerationHeadroom | null }
+      readonly due: GenerationDue | null; readonly headroom: GenerationHeadroom | null; readonly holdOff: GenerationHoldOff | null;
+      readonly stoppedAt: GenerationStopStep | null }
   | { readonly kind: 'none' }
   | { readonly kind: 'unmeasured'; readonly what: string }
   | { readonly kind: 'unknown' };
@@ -98,8 +128,16 @@ function parseHeadroom(v: unknown): GenerationHeadroom | null {
   return { kind: 'measured', fraction: f, row: v['row'] };
 }
 
+/** A hold-off's end as the wire carries it: a positive whole number of ms, else not read. */
+function parseHoldOff(v: unknown): GenerationHoldOff | null {
+  if (!isObject(v)) return null;
+  const until = v['until'];
+  return typeof until === 'number' && Number.isSafeInteger(until) && until > 0 ? { until } : null;
+}
+
 /** A wire value as this build reads it, or null when it cannot (a malformed value, or a phase word it does not know: the
- *  words are never a guess). A `due` or `headroom` it cannot read is left out, and the generation is kept. */
+ *  words are never a guess). A `due`, `headroom`, `holdOff` or `stoppedAt` it cannot read is left out, and the generation is
+ *  kept. */
 function parseGeneration(v: unknown): SessionGeneration | null {
   if (!isObject(v)) return null;
   if (v['kind'] === 'none') return { kind: 'none' };
@@ -108,8 +146,10 @@ function parseGeneration(v: unknown): SessionGeneration | null {
   if (v['kind'] !== 'live' || !isWhole(term, 0) || !isWhole(n, 1) || (phase !== undefined && !isGenerationPhase(phase))) return null;
   const due = parseDue(v['due']);
   const headroom = parseHeadroom(v['headroom']);
+  const holdOff = parseHoldOff(v['holdOff']);
+  const stoppedAt = isGenerationStopStep(v['stoppedAt']) ? v['stoppedAt'] : null;
   return { kind: 'live', term, n, ...(phase === undefined ? {} : { phase }), ...(due === null ? {} : { due }),
-    ...(headroom === null ? {} : { headroom }) };
+    ...(headroom === null ? {} : { headroom }), ...(holdOff === null ? {} : { holdOff }), ...(stoppedAt === null ? {} : { stoppedAt }) };
 }
 
 /** THE ONE READER of `FleetSession.generation`, for a revived row and for a live frame, which is cast. */
@@ -117,7 +157,8 @@ export function sessionGenerationOf(s: { readonly generation?: unknown }): Sessi
   const g = parseGeneration(s.generation);
   if (g === null) return { kind: 'unknown' };
   if (g.kind !== 'live') return g;
-  return { kind: 'live', term: g.term, n: g.n, phase: g.phase ?? null, due: g.due ?? null, headroom: g.headroom ?? null };
+  return { kind: 'live', term: g.term, n: g.n, phase: g.phase ?? null, due: g.due ?? null, headroom: g.headroom ?? null,
+    holdOff: g.holdOff ?? null, stoppedAt: g.stoppedAt ?? null };
 }
 
 /** `FleetSession.generation`'s persistence contract, spread into the revived row: a readable value is kept, and an absent key

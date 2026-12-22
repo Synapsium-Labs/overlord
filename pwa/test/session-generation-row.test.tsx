@@ -33,9 +33,9 @@ describe('sessionGenerationOf: the field\'s one reader', () => {
     expect(sessionGenerationOf({ generation: { kind: 'unmeasured', what: 'the generations' } }))
       .toEqual({ kind: 'unmeasured', what: 'the generations' });
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 1, n: 70 } }))
-      .toEqual({ kind: 'live', term: 1, n: 70, phase: null, due: null, headroom: null });
+      .toEqual({ kind: 'live', term: 1, n: 70, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null });
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 2, n: 4, phase: 'renewing' } }))
-      .toEqual({ kind: 'live', term: 2, n: 4, phase: 'renewing', due: null, headroom: null });
+      .toEqual({ kind: 'live', term: 2, n: 4, phase: 'renewing', due: null, headroom: null, holdOff: null, stoppedAt: null });
   });
 
   it('unmeasured is never folded into none, and a value this build cannot read is unknown, never a guess', () => {
@@ -48,7 +48,7 @@ describe('sessionGenerationOf: the field\'s one reader', () => {
 
   it('term 0 (a first designation not yet live) is a live generation, read as such; the words show no term (review 5490 F5)', () => {
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 0, n: 1 } }))
-      .toEqual({ kind: 'live', term: 0, n: 1, phase: null, due: null, headroom: null });
+      .toEqual({ kind: 'live', term: 0, n: 1, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null });
     expect(generationLine(sessionGenerationOf({ generation: live({ term: 0, n: 1 }) }))?.text).toBe('Generation 1');
   });
 });
@@ -78,7 +78,9 @@ describe('generationLine: the words', () => {
       .toBe('50% to renewal (more than 40 operator messages and answered holds).');
     const due = generationLine(sessionGenerationOf({ generation: live({ due: { kind: 'due', why: 'two-compactions', cls: 'soft' },
       headroom: { kind: 'measured', fraction: 1, row: 'two-compactions' } }) }));
-    expect(due).toMatchObject({ text: 'Generation 70 · renewal due', title: 'Renewal due: two compactions in one generation.' });
+    // Wave 410: a due that has not started says renewal waits for it to start.
+    expect(due).toMatchObject({ text: 'Generation 70 · renewal due, waiting to start',
+      title: 'Renewal due: two compactions in one generation. It has not started yet.' });
     for (const headroom of [{ kind: 'none' }, { kind: 'unmeasured', why: 'context: usage stale' }]) {
       expect(generationLine(sessionGenerationOf({ generation: live({ headroom }) }))?.text).toBe('Generation 70');
     }
@@ -96,7 +98,7 @@ describe('generationLine: the words', () => {
 
   it('a due whose trigger this build does not know says renewal due with no title (F10)', () => {
     expect(generationLine(sessionGenerationOf({ generation: live({ due: { kind: 'due', why: 'later-trigger', cls: 'hard' } }) })))
-      .toEqual({ text: 'Generation 70 · renewal due', title: null, spoken: 'Generation 70 · renewal due.' });
+      .toEqual({ text: 'Generation 70 · renewal due, waiting to start', title: null, spoken: 'Generation 70 · renewal due, waiting to start.' });
   });
 
   it('a phase speaks before a due, with the phase\'s own title (F9)', () => {
@@ -127,16 +129,17 @@ describe('the Overview section draws the generation (wave 355)', () => {
   });
 
   it('a session with a generation and no Renew now row: a read-only line in its place, no button', () => {
-    const c = panel(row('child', live({ n: 5 })));
+    // Wave 410: Renew now follows a live generation, so the line stands alone only where the generation could not be read.
+    const c = panel(row('child', { kind: 'unmeasured', what: 'the generations' }));
     expect(renewButton(c)).toBeNull();
     const w = word(c)!;
-    expect(w.textContent).toBe('Generation 5');
+    expect(w.textContent).toBe(GENERATION_UNREAD_TEXT);
     expect(w.closest('button, a, [role="switch"]')).toBeNull();
     const li = w.closest('li')!;
     expect(li.previousElementSibling?.querySelector('[data-command="session-swap"]')).not.toBeNull();
     // Wave 357, fix E (F4): the line's spoken words, which nothing points at by id, so it carries none.
     const spoken = li.querySelector<HTMLElement>('[data-generation-spoken]')!;
-    expect(spoken.textContent).toBe('Generation 5.');
+    expect(spoken.textContent).toBe(`${GENERATION_UNREAD_TEXT}. The generation could not be read: the generations.`);
     expect(spoken.className).toBe('sr-only');
     expect(spoken.hasAttribute('id')).toBe(false);
   });
@@ -155,10 +158,9 @@ describe('the Overview section draws the generation (wave 355)', () => {
     expect(texts).toEqual(['Generation 70 · 62% to renewal (context at the hard cap).', reason]);
     expect(within(c).getByRole('button', { name: 'Renew now', description: texts.join(' ') })).toBe(button);
     cleanup();
-    // A faulted row with no generation: the reason alone describes it.
+    // A faulted row with no generation is not offered Renew now at all (wave 410: the offer follows a live generation).
     const bare = panel({ ...row('coordinator', { kind: 'none' }), substrate: { at: NOW - 60_000, text: 'tmux socket gone' } } as FleetSession);
-    const b = renewButton(bare)!;
-    expect(within(bare).getByRole('button', { name: 'Renew now', description: b.title })).toBe(b);
+    expect(renewButton(bare)).toBeNull();
   });
 
   it('none, and an older server, draw nothing', () => {
@@ -178,7 +180,7 @@ describe('the Overview section draws the generation (wave 355)', () => {
       .toBe('Generation 70 · 62% to renewal');
     cleanup();
     expect(word(panel(row('coordinator', live({ due: { kind: 'due', why: 'hard-cap', cls: 'hard' } }))))!.title)
-      .toBe('Renewal due: context at the hard cap.');
+      .toBe('Renewal due: context at the hard cap. It has not started yet.');
   });
 
   it('Renew now keeps its accessible name; the generation, the gauge and the title\'s reason describe it, visually hidden', () => {
@@ -191,9 +193,9 @@ describe('the Overview section draws the generation (wave 355)', () => {
     expect(within(c).getByRole('button', { name: 'Renew now' })).toBe(button);
     expect(within(c).getByRole('button', { name: 'Renew now', description: described.textContent! })).toBe(button);
     cleanup();
-    // No generation: no description, and nothing hidden is drawn.
+    // No generation: no Renew now row (wave 410), and nothing hidden is drawn.
     const none = panel(row('coordinator', { kind: 'none' }));
-    expect(renewButton(none)!.hasAttribute('aria-describedby')).toBe(false);
+    expect(renewButton(none)).toBeNull();
     expect(none.querySelector('[data-generation-spoken]')).toBeNull();
   });
 });

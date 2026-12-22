@@ -299,8 +299,18 @@ export function waitingOnWorkers(input: {
  *  server) is a worker, and claiming a run never makes a session one. THE ONE READER of `FleetSession.role` in
  *  `pwa/src` (D-5301): the row's facts below and the palette's session entries (`sessionEntries.ts`, D-6714) ask it. */
 export function coordinatorRole(session: FleetSession): boolean {
-  const role: unknown = (session as { role?: unknown }).role;
-  return role === 'coordinator';
+  return wireRoleOf(session) === 'coordinator';
+}
+
+/** Is this session the Overlord's body? `role === 'overlord'` (`FLEET_ROLES.overlord.sessionRole`) and nothing else, read as
+ *  `coordinatorRole` reads it: Renew now's outcome asks it, since the Overlord's renewal is verified on its ladder too (wave 410). */
+export function overlordRole(session: FleetSession): boolean {
+  return wireRoleOf(session) === 'overlord';
+}
+
+/** The wire's role as the frame carries it: cast, so an older server's row may lack the key. Read only by the two above. */
+function wireRoleOf(session: FleetSession): unknown {
+  return (session as { role?: unknown }).role;
 }
 
 /** The word a coordinator is called: the badge's accessible name (D-8817), and the palette's session entries' text, which

@@ -45,7 +45,7 @@ import { generationLineOf } from '../src/session/generationWords';
 
 describe('Renew now for the Overlord (strict expected failures until the implementation PR)', () => {
   // @promise OVD-S112
-  it.fails('offers Renew now where the generation reads live, the Overlord included, with the fault gate of Move; never elsewhere', () => {
+  it('offers Renew now where the generation reads live, the Overlord included, with the fault gate of Move; never elsewhere', () => {
     const row = (id: string, role: string | null, generation: unknown, over: Record<string, unknown> = {}): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
         dialogPending: false, ultracode: false, role, ...(generation === undefined ? {} : { generation }), ...over })!;
@@ -81,7 +81,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
   });
 
   // @promise OVD-S113
-  it.fails('sends one request per session while one waits, and a renew-pending answer reads Requested, never an error', async () => {
+  it('sends one request per session while one waits, and a renew-pending answer reads Requested, never an error', async () => {
     const real = api.renewNow;
     try {
       const row = (id: string): FleetSession => reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a',
@@ -190,7 +190,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
   });
 
   // @promise OVD-S114
-  it.fails('says that renewal waits and why, for a hold-off after a degraded renewal or a due not started, never that one is under way', () => {
+  it('says that renewal waits and why, for a hold-off after a degraded renewal or a due not started, never that one is under way', () => {
     const row = (id: string, role: string, generation: Record<string, unknown>): FleetSession =>
       reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
         dialogPending: false, ultracode: false, role, generation: { kind: 'live', term: 1, n: 5, due: { kind: 'none' }, ...generation } })!;
@@ -217,7 +217,7 @@ describe('Renew now for the Overlord (strict expected failures until the impleme
   });
 
   // @promise OVD-S115
-  it.fails('reads Renewed only when the generation advanced with phase live and the Overlord rung is restored, else Not restored with the step', async () => {
+  it('reads Renewed only when the generation advanced with phase live and the Overlord rung is restored, else Not restored with the step', async () => {
     const real = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
       overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };
     try {

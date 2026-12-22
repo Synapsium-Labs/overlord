@@ -1,0 +1,144 @@
+// Renew now's request, from the press to its outcome (Renew now for the Overlord, wave 410; spec
+// `docs/superpowers/specs/2026-12-21-overlord-renew-control-design.md` §2). Pure, no React and no I/O: L1. The store
+// (`stores/renewRequests.ts`) keeps one request per session, so it outlives the session screen, and asks these deciders:
+//
+//   * `renewPressedOf` is the generation a press is sent on.
+//   * `observeRenew` is what a fleet frame, and for the Overlord the ladder's read count, does to a request: the session
+//     screen feeds it every frame it draws.
+//   * `renewRowOf` is what the row says: Requested while the request waits (Renew now disabled, so nothing is sent twice),
+//     Renewed or Not restored once the renewal is decided (Renew now offered again), or nothing.
+//
+// THE OUTCOME. Renewed only once the generation has advanced past the one pressed on and reads live. For the Overlord it also
+// needs a ladder answer to a read ISSUED after that advance was seen (`mark`, the store's `ladderIssued()` then) whose effective
+// rung equals the operator's chosen rung with no binding cause: the newest such answer decides, so a later read can turn
+// Renewed into Not restored and back (the slice's requirement, "Renewed only once ... its effective rung equals the operator's
+// chosen rung with no binding cause; otherwise Not restored", read as a standing condition of the row, D-10036). A degraded
+// renewal reported instead reads Not restored with the step it stopped at, from the frame.
+//
+// A PRESS ON A DEGRADED GENERATION. That failure is not this request's outcome: the request waits until a walk of it is seen
+// (a phase that is not degraded, another number, or another step), and only then does degraded read Not restored.
+import type { GenerationStopStep, SessionGenerationView } from '../../../shared/sessionGeneration';
+import type { LadderWire } from '../../../shared/overlord-ladder';
+import type { RenewalTrigger } from '../../../shared/continuity';
+
+type LiveGeneration = Extract<SessionGenerationView, { kind: 'live' }>;
+
+/** The generation a press was sent on: its place in the line, and whether it read degraded, at which step. */
+export interface RenewPressed {
+  readonly term: number;
+  readonly n: number;
+  readonly degraded: boolean;
+  readonly stoppedAt: GenerationStopStep | null;
+}
+
+/**
+ * One session's request:
+ *   - `waiting`: sent (`sent` false while the door has not answered) and not yet decided; `walked` once a frame showed a walk
+ *     of a request pressed on a degraded generation;
+ *   - `verifying`: the Overlord's generation advanced to `n` and reads live; the newest ladder answer to a read numbered above
+ *     `mark` decides;
+ *   - `renewed`: a session that is not the Overlord advanced to `n` and reads live;
+ *   - `stopped`: a degraded renewal was reported instead.
+ * `press` numbers the press, so an answer of an earlier press never moves a later one.
+ */
+export type RenewRequest =
+  | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly sent: boolean; readonly walked: boolean }
+  | { readonly kind: 'verifying'; readonly press: number; readonly term: number; readonly n: number; readonly mark: number }
+  | { readonly kind: 'renewed'; readonly press: number; readonly term: number; readonly n: number }
+  | { readonly kind: 'stopped'; readonly press: number };
+
+/** The generation a press is sent on, or null when the session has no live generation (no press is offered then). */
+export function renewPressedOf(g: SessionGenerationView): RenewPressed | null {
+  if (g.kind !== 'live') return null;
+  return { term: g.term, n: g.n, degraded: g.phase === 'degraded', stoppedAt: g.stoppedAt };
+}
+
+/** Has the line moved past (term, n)? */
+const advancedPast = (g: LiveGeneration, at: { readonly term: number; readonly n: number }): boolean =>
+  g.term > at.term || (g.term === at.term && g.n > at.n);
+const sameGeneration = (g: LiveGeneration, at: { readonly term: number; readonly n: number }): boolean =>
+  g.term === at.term && g.n === at.n;
+
+/** Does this frame show a walk of a request pressed on a degraded generation? Anything but that same failure drawn again. */
+function walkSeen(p: RenewPressed, g: LiveGeneration): boolean {
+  return g.phase !== 'degraded' || !sameGeneration(g, p) || g.stoppedAt !== p.stoppedAt;
+}
+
+/** What one frame does to a request. `overlord`: the session's role is the Overlord's. `ladderIssued`: the number of the newest
+ *  ladder read issued so far (the store's `ladderIssued()`). `readLadder`: the request has just seen the Overlord's advance, so
+ *  the ladder is read now (that read is numbered above the mark). `next` null: the request is over and the row says nothing. A
+ *  frame with no live generation (none, unmeasured or unknown) tells nothing, and the request is kept. */
+export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord: boolean, ladderIssued: number):
+  { readonly next: RenewRequest | null; readonly readLadder: boolean } {
+  const keep = { next: r, readLadder: false };
+  if (g.kind !== 'live') return keep;
+  switch (r.kind) {
+    case 'waiting': {
+      const walked = r.walked || (r.pressed.degraded && walkSeen(r.pressed, g));
+      if (g.phase === 'degraded' && (!r.pressed.degraded || walked)) return { next: { kind: 'stopped', press: r.press }, readLadder: false };
+      if (g.phase === null && advancedPast(g, r.pressed)) {
+        return overlord
+          ? { next: { kind: 'verifying', press: r.press, term: g.term, n: g.n, mark: ladderIssued }, readLadder: true }
+          : { next: { kind: 'renewed', press: r.press, term: g.term, n: g.n }, readLadder: false };
+      }
+      return walked === r.walked ? keep : { next: { ...r, walked }, readLadder: false };
+    }
+    case 'verifying':
+    case 'renewed':
+      if (g.phase === 'degraded') return { next: { kind: 'stopped', press: r.press }, readLadder: false };
+      // Another walk, or another generation: this request's renewal is behind it.
+      return g.phase === null && sameGeneration(g, r) ? keep : { next: null, readLadder: false };
+    case 'stopped':
+      return g.phase === 'degraded' ? keep : { next: null, readLadder: false };
+    default:
+      return keep;
+  }
+}
+
+/** The ladder as the Overlord store holds it: the newest answer's value and the number of the call it answered. */
+export interface LadderAnswer {
+  readonly seq: number;
+  readonly value: LadderWire | null;
+}
+
+/** Is the rung restored? The effective rung is the operator's chosen one, and no cause binds it. */
+export const rungRestored = (l: LadderWire): boolean => l.effectiveRung === l.operatorRung && l.binding.length === 0;
+
+/** What the row says of the request. `requested` blocks Renew now; every other answer offers it. */
+export type RenewRow =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'requested' }
+  | { readonly kind: 'renewed'; readonly overlord: boolean }
+  | { readonly kind: 'not-restored'; readonly why: { readonly kind: 'step'; readonly step: GenerationStopStep | null }
+      | { readonly kind: 'rung'; readonly ladder: LadderWire } };
+
+export const RENEW_ROW_NONE: RenewRow = { kind: 'none' };
+
+/** The trigger word the server carries a waiting Renew now under (`renewalDue.ts`'s `operator` row; its class is `hard`). */
+const OPERATOR_TRIGGER: RenewalTrigger = 'operator';
+
+/** Does the frame say the server holds a Renew now of this session? Its due names the operator's trigger, by the reason ALONE
+ *  (never by the class, which the server may set either way), on a generation that is not degraded: a degraded one carries the
+ *  standing due too, and there the phase decides (the request has ended). A request sent from another tab, or before a
+ *  reload, is held this way, so it is never sent twice either. */
+export function serverHoldsRenew(g: SessionGenerationView): boolean {
+  return g.kind === 'live' && g.phase !== 'degraded' && g.due?.kind === 'due' && g.due.why === OPERATOR_TRIGGER;
+}
+
+/** The row for a request (null: none), the frame it is drawn with, and the ladder's newest answer. */
+export function renewRowOf(r: RenewRequest | null, g: SessionGenerationView, ladder: LadderAnswer): RenewRow {
+  if (r === null) return serverHoldsRenew(g) ? { kind: 'requested' } : RENEW_ROW_NONE;
+  switch (r.kind) {
+    case 'waiting': return { kind: 'requested' };
+    case 'renewed': return { kind: 'renewed', overlord: false };
+    case 'stopped': return { kind: 'not-restored', why: { kind: 'step', step: g.kind === 'live' ? g.stoppedAt : null } };
+    case 'verifying': {
+      if (ladder.value === null || ladder.seq <= r.mark) return { kind: 'requested' };
+      return rungRestored(ladder.value) ? { kind: 'renewed', overlord: true } : { kind: 'not-restored', why: { kind: 'rung', ladder: ladder.value } };
+    }
+    default: return RENEW_ROW_NONE;
+  }
+}
+
+/** Does the row block a press? Only while the request waits, so a waiting request is never sent twice. */
+export const renewBlocks = (row: RenewRow): boolean => row.kind === 'requested';

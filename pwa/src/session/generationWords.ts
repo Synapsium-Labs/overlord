@@ -8,7 +8,13 @@
 //     read-only line in its place.
 import type { FleetSession } from '../../../shared/api';
 import { isRenewalTrigger, renewalTriggerWords } from '../../../shared/continuity';
-import { sessionGenerationOf, type GenerationPhase, type SessionGenerationView } from '../../../shared/sessionGeneration';
+import {
+  sessionGenerationOf, type GenerationPhase, type GenerationStopStep, type SessionGenerationView,
+} from '../../../shared/sessionGeneration';
+import type { LadderWire } from '../../../shared/overlord-ladder';
+import { causeWords, rungLabel } from '../overlord/ladderWords';
+import { clockOf } from '../overlord/readinessWords';
+import type { RenewRow } from './renewRequest';
 import type { SessionMenuEntry } from './sessionMenu';
 
 /** What the section draws: the muted words, the title the pointer shows (null: none), and `spoken`, the words and the title's
@@ -43,16 +49,34 @@ const PERCENT_EPSILON = 1e-9;
 /** The whole percent a fraction reaches, never past 100 (a renewal past its threshold is due, and says so instead). */
 const percentOf = (fraction: number): number => Math.min(100, Math.floor(fraction * 100 + PERCENT_EPSILON));
 
+/** A hold-off's words (wave 410): renewal waits, and until when. */
+const HOLD_OFF_TEXT = 'renewal waits: held off';
+const holdOffTitle = (until: number): string =>
+  `Held off until ${clockOf(until)} after a renewal that did not complete, so renewal waits until then.`;
+
+/** Two titles as one, either of which may be absent. */
+const titles = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : `${a} ${b}`);
+
 /** The words for one reading of the field. A phase speaks before a due, and a due before the gauge; a due or a gauge that is
- *  not measured says nothing, never a guess. The gauge's title names the row that is nearest, in its trigger's own words. */
+ *  not measured says nothing, never a guess. The gauge's title names the row that is nearest, in its trigger's own words. A
+ *  due that has not started says renewal waits for it to start, and a hold-off that stands says renewal waits and until when
+ *  (wave 410); neither says a renewal is under way. */
 export function generationLine(view: SessionGenerationView): GenerationLine | null {
   if (view.kind === 'none' || view.kind === 'unknown') return null;
   if (view.kind === 'unmeasured') return lineOf(GENERATION_UNREAD_TEXT, `The generation could not be read: ${view.what}.`);
   const name = generationName(view.term, view.n);
-  if (view.phase !== null) return lineOf(`${name} · ${PHASE_WORDS[view.phase]}`, PHASE_TITLES[view.phase]);
-  if (view.due?.kind === 'due') {
-    return lineOf(`${name} · renewal due`, isRenewalTrigger(view.due.why) ? `Renewal due: ${renewalTriggerWords(view.due.why)}.` : null);
+  const hold = view.holdOff === null ? null : { text: HOLD_OFF_TEXT, title: holdOffTitle(view.holdOff.until) };
+  if (view.phase !== null) {
+    const title = titles(PHASE_TITLES[view.phase], hold?.title ?? null);
+    return lineOf([name, PHASE_WORDS[view.phase], ...(hold === null ? [] : [hold.text])].join(' · '), title);
   }
+  if (view.due?.kind === 'due') {
+    const why = isRenewalTrigger(view.due.why) ? `Renewal due: ${renewalTriggerWords(view.due.why)}. It has not started yet.` : null;
+    return hold === null
+      ? lineOf(`${name} · renewal due, waiting to start`, why)
+      : lineOf(`${name} · renewal due · ${hold.text}`, titles(why, hold.title));
+  }
+  if (hold !== null) return lineOf(`${name} · ${hold.text}`, hold.title);
   if (view.due?.kind !== 'unmeasured' && view.headroom?.kind === 'measured') {
     const pct = percentOf(view.headroom.fraction);
     const row = renewalTriggerWords(view.headroom.row);
@@ -65,6 +89,59 @@ export function generationLine(view: SessionGenerationView): GenerationLine | nu
 /** The session's generation words, or null when its row says nothing (or there is no row yet). */
 export function generationLineOf(session: FleetSession | null): GenerationLine | null {
   return session === null ? null : generationLine(sessionGenerationOf(session));
+}
+
+/** The step a degraded renewal stopped at, in fixed plain words (wave 410): one per edge into `degraded`
+ *  (`GenerationStopStep`). */
+export const STOP_STEP_WORDS: Readonly<Record<GenerationStopStep, string>> = {
+  'drain-timed-out': 'its work did not settle in time',
+  'switched-off': 'renewal was switched off',
+  'end-failed': 'ending the old conversation failed',
+  'end-timed-out': 'ending the old conversation timed out',
+  'start-failed': 'the new conversation could not be started',
+  'start-timed-out': 'the new conversation did not start in time',
+  refused: 'the renewal was refused before it ran',
+  'card-not-read': 'the new conversation did not read its card',
+  'checks-failed': 'the start checks failed',
+  'checks-timed-out': 'the start checks did not finish in time',
+};
+/** A degraded renewal whose step the server did not name, or named in a word this build does not know. */
+export const STEP_NOT_RECORDED = 'step not recorded';
+
+/** Why the Overlord's renewed generation did not restore its rung: held below the chosen rung, or a cause binds it. */
+function rungHeldWords(l: LadderWire): string {
+  if (l.effectiveRung !== l.operatorRung) {
+    return l.effectiveRung === 'chat'
+      ? `the Overlord is held chat-only, not at your ${rungLabel(l.operatorRung)}`
+      : `the Overlord is held at ${rungLabel(l.effectiveRung)}, not at your ${rungLabel(l.operatorRung)}`;
+  }
+  const first = l.binding[0];
+  return `${first === undefined ? 'a cause' : causeWords(first.cause).text} still binds the Overlord's rung`;
+}
+
+/** What the request's outcome says before the generation's words, or null when the row says nothing of a request. */
+function renewWords(row: RenewRow): { readonly text: string; readonly title: string } | null {
+  switch (row.kind) {
+    case 'requested': return { text: 'Requested', title: 'Renew now requested: waiting for the renewal.' };
+    case 'renewed':
+      return { text: 'Renewed', title: row.overlord
+        ? 'Renewed: the new generation is live and the Overlord\'s rung is back where you set it.'
+        : 'Renewed: the new generation is live.' };
+    case 'not-restored': {
+      const why = row.why.kind === 'rung' ? rungHeldWords(row.why.ladder)
+        : row.why.step === null ? STEP_NOT_RECORDED : STOP_STEP_WORDS[row.why.step];
+      return { text: `Not restored · ${why}`, title: `The renewal did not restore normal operation: ${why}.` };
+    }
+    default: return null;
+  }
+}
+
+/** The Renew now row's words (wave 410): the request's outcome, then the generation's own words. */
+export function renewLine(generation: GenerationLine | null, row: RenewRow): GenerationLine | null {
+  const words = renewWords(row);
+  if (words === null) return generation;
+  if (generation === null) return lineOf(words.text, words.title);
+  return lineOf(`${words.text} · ${generation.text}`, titles(words.title, generation.title));
 }
 
 /** Where the Overview section draws the words: on the Renew now row when it draws one, else a read-only line in its place. */

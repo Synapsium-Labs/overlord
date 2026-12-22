@@ -7,15 +7,25 @@
 // identity's generation, by the same lookup `liveGenerationOf` makes. The phase reads the `state` column, the one the mail gate
 // reads (`RENEWING_STATES`, slug gate-reads-state-only), never the shadow column: a walk begun in shadow renews nothing, so the
 // console does not say it is renewing. The due is the row's own stored `dueWhy` and `dueClass`, from the same read.
-import type { GenerationDue, GenerationHeadroom, GenerationPhase, SessionGeneration } from '../../../shared/sessionGeneration.js';
+//
+// The hold-off (wave 410, Renew now for the Overlord): the lane keeps it in observed time on the identity's accumulator
+// (`continuityStore.ts#setHoldOff`), and decides whether it stands by the one rule the feed's permit asks (`holdOffStands`). While
+// it stands, the frame carries its end in wall-clock ms: the assembly's clock plus the observed time left, measured against the
+// accumulator as the lane last advanced it, so the end is an estimate a box that sleeps pushes later.
+import type {
+  GenerationDue, GenerationHeadroom, GenerationHoldOff, GenerationPhase, SessionGeneration,
+} from '../../../shared/sessionGeneration.js';
 import type { GenerationState, RenewalTrigger, TriggerClass } from '../../../shared/continuity.js';
 import { identityOf, type DesignationFact } from '../roleOf.js';
-import { RENEWING_STATES } from './renewalFeed.js';
+import { RENEWING_STATES, holdOffStands } from './renewalFeed.js';
 
 /** The columns of a live generation this decision reads (a `GenRow` is one). */
 export interface FleetGenerationRow {
   readonly id: number; readonly identity: string; readonly term: number; readonly n: number; readonly state: GenerationState;
   readonly dueWhy: RenewalTrigger | null; readonly dueClass: TriggerClass | null;
+  /** The identity's observed-time accumulator as the lane last advanced it, and the hold-off's end on it (absolute, null when
+   *  none was set): `continuityStore.ts`'s columns. */
+  readonly observed: { readonly ms: number }; readonly holdOffUntilObservedMs: number | null;
 }
 
 /** One assembly's reads: the live generations, or what could not be read (`the generations` or `the designation`). */
@@ -48,16 +58,28 @@ export function identityGenerationOf<R extends { readonly identity: string }>(ro
 /** The headroom of a generation the lane's last pass did not judge (one in a walk, or none run yet): the lane read nothing. */
 const NOT_JUDGED: GenerationHeadroom = { kind: 'unmeasured', why: 'the generations lane has not judged it' };
 
+/** The row's hold-off while it stands (`holdOffStands`, the feed's own rule, on the same absolute frame), its end in wall-clock
+ *  ms from `nowMs`; null when none stands. */
+export function generationHoldOffOf(row: Pick<FleetGenerationRow, 'observed' | 'holdOffUntilObservedMs'>,
+  nowMs: number): GenerationHoldOff | null {
+  const until = row.holdOffUntilObservedMs;
+  if (typeof until !== 'number' || !holdOffStands({ generationAgeObservedMs: row.observed.ms, holdOffUntilObservedMs: until })) return null;
+  return { until: nowMs + (until - row.observed.ms) };
+}
+
 /** The row's generation: the identity's live one, `none` when it has none, `unmeasured` (for every row) when a read failed.
- *  `headroom` absent (a caller the lane feeds nothing) leaves the key out: this server does not say. */
+ *  `headroom` absent (a caller the lane feeds nothing) leaves the key out: this server does not say. `nowMs` absent (a caller
+ *  that draws no frame) leaves `holdOff` out; present, `holdOff` rides only while a hold-off stands. */
 export function fleetGenerationOf(reads: FleetGenerationReads, sessionId: string,
-  headroom?: ReadonlyMap<number, GenerationHeadroom>): SessionGeneration {
+  headroom?: ReadonlyMap<number, GenerationHeadroom>, nowMs?: number): SessionGeneration {
   if (!reads.ok) return { kind: 'unmeasured', what: reads.what };
   const row = identityGenerationOf(reads.rows, reads.designation, sessionId);
   if (row === undefined) return { kind: 'none' };
   const phase = generationPhaseOf(row.state);
+  const holdOff = nowMs === undefined ? null : generationHoldOffOf(row, nowMs);
   return {
     kind: 'live', term: row.term, n: row.n, ...(phase === null ? {} : { phase }), due: generationDueOf(row),
     ...(headroom === undefined ? {} : { headroom: headroom.get(row.id) ?? NOT_JUDGED }),
+    ...(holdOff === null ? {} : { holdOff }),
   };
 }

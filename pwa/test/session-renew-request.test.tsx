@@ -1,0 +1,309 @@
+// Renew now for the Overlord (wave 410; spec `docs/superpowers/specs/2026-12-21-overlord-renew-control-design.md`): the
+// ordinary tests beside the slice's Promise cases (`session-renew-control.test.ts`), one per case the wave's brief names. Each
+// was shown red against its named broken version (the PR body lists them). The page is the session screen's composition, the
+// renew door and the Overlord's reads are `vi.fn`s put back after each case, and nothing renews. Fixture ids only.
+import { createElement, Fragment } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ToastHost } from '@overlord/ui';
+import { reviveFleetSession, type FleetSession } from '../../shared/api';
+import type { Binding, LadderWire, Rung } from '../../shared/overlord-ladder';
+import { sessionGenerationOf } from '../../shared/sessionGeneration';
+import { api } from '../src/lib/api';
+import { ApiError } from '../src/lib/apiError';
+import { CommandLayer } from '../src/command/CommandLayer';
+import { SessionFlows } from '../src/session/SessionFlows';
+import { SessionHeader, useSessionHeaderView, type SessionHeaderProps } from '../src/session/SessionHeader';
+import { OverviewSections } from '../src/inspector/OverviewSections';
+import { useOverlordStore } from '../src/stores/overlord';
+import { useRenewRequests } from '../src/stores/renewRequests';
+
+const REAL = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
+  overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };
+
+afterEach(() => {
+  cleanup();
+  Object.assign(api, REAL);
+  useRenewRequests.setState({ bySession: {} });
+  useOverlordStore.setState({ caps: { state: 'loading' }, designation: { state: 'loading' }, ladder: { state: 'loading' },
+    readiness: { state: 'loading' }, ladderSeq: 0 });
+});
+
+const row = (id: string, role: string, generation: Record<string, unknown>): FleetSession =>
+  reviveFleetSession({ id, wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w', status: 'idle',
+    dialogPending: false, ultracode: false, role, generation: { kind: 'live', term: 1, n: 5, due: { kind: 'none' }, ...generation } })!;
+
+const Card = (p: SessionHeaderProps) => createElement(OverviewSections, { view: useSessionHeaderView(p) });
+const page = (s: FleetSession) => {
+  const header: SessionHeaderProps = { session: s, status: 'idle', statusUpdatedAt: null, onInterrupt: vi.fn(), onBack: vi.fn() };
+  const actions = { changeModel: vi.fn(), changeEffort: vi.fn(), openHistory: vi.fn(), moveAccount: vi.fn(), archive: vi.fn(),
+    restore: vi.fn(), openTerminal: vi.fn(), reapWorkspace: vi.fn() };
+  return createElement(Fragment, null, createElement(ToastHost), createElement(CommandLayer, { openNewSession: vi.fn() }),
+    createElement(SessionFlows, { session: s, actions }, createElement(SessionHeader, header), createElement(Card, header)));
+};
+
+const renewRow = () => document.querySelector<HTMLButtonElement>('[data-section="overview"] button[data-command="session-renew"]');
+const rowWords = () => {
+  const r = renewRow();
+  const described = (r?.getAttribute('aria-describedby') ?? '').split(' ').filter((x) => x !== '')
+    .map((x) => document.getElementById(x)?.textContent ?? '');
+  return [r?.textContent ?? '', ...described].join(' ');
+};
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const press = async () => {
+  const r = renewRow();
+  if (r !== null) fireEvent.click(r);
+  await settle();
+};
+/** Open the palette, choose Renew now if it is listed, and close the palette again (an Escape), so the next open rebuilds its
+ *  list. */
+const pressFromPalette = async () => {
+  fireEvent.keyDown(document.body, { key: 'k', metaKey: true });
+  const option = screen.queryByRole('option', { name: /Renew now/ });
+  if (option !== null) fireEvent.click(option);
+  await settle();
+  if (screen.queryByRole('listbox') !== null) fireEvent.keyDown(document.body, { key: 'Escape' });
+};
+const noErrorToast = () => expect(document.querySelector('[role="alert"]')).toBeNull();
+
+const cause = (name: string, kind: 'latch' | 'condition', cap: Rung): Binding => ({ cause: name, kind, cap, reading: 'standing', known: true });
+const ladder = (operatorRung: Rung, effectiveRung: Rung, binding: ReadonlyArray<Binding> = []): LadderWire => ({ ok: true,
+  operatorRung, operatorRungSource: 'set', effectiveRung, binding,
+  latches: binding.filter((b) => b.kind === 'latch')
+    .map((b) => ({ cause: b.cause, cap: b.cap, raisedAt: 1, detail: '', known: b.known, narrowing: { state: 'done' } })),
+  conditions: binding.filter((b) => b.kind === 'condition')
+    .map((b) => ({ cause: b.cause, reading: 'standing', effect: { kind: 'cap', cap: b.cap } })),
+  readBy: [], lastChange: null, rungs: [] });
+/** The ladder as the store itself reads it: the word advertised, then one call of the ladder door. */
+const readLadder = async (answer: LadderWire | Error) => {
+  api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)));
+  await act(async () => { await useOverlordStore.getState().readAll(); });
+};
+const ladderDown = () => { api.overlordLadder = vi.fn<typeof api.overlordLadder>(() => Promise.reject(new Error('ladder unreachable'))); };
+const overlordReads = () => {
+  api.serverCaps = vi.fn<typeof api.serverCaps>(() => Promise.resolve({ caps: ['overlord-v1'] }));
+  api.overlordDesignation = vi.fn<typeof api.overlordDesignation>(() => Promise.reject(new Error('not read in this case')));
+  api.overlordReadiness = vi.fn<typeof api.overlordReadiness>(() => Promise.reject(new Error('not read in this case')));
+};
+const recorded = () => vi.fn<typeof api.renewNow>(() => Promise.resolve({ ok: true, id: 1, shadow: false }));
+
+describe('the request the server holds is read by its reason alone, never its class', () => {
+  it('an operator due of either class reads Requested and sends nothing; another trigger of either class does not', async () => {
+    const door = recorded();
+    api.renewNow = door;
+    // `hard` is the class the server sends (`renewalDue.ts`'s TRIGGER_CLASS.operator); `soft` must read the same.
+    for (const cls of ['hard', 'soft'] as const) {
+      const view = render(page(row(`lane-a-project-a-op-${cls}`, 'coordinator', { due: { kind: 'due', why: 'operator', cls } })));
+      expect(rowWords(), cls).toMatch(/Requested/);
+      expect(renewRow(), cls).toBeDisabled();
+      await press();
+      await pressFromPalette();
+      expect(door, cls).not.toHaveBeenCalled();
+      view.unmount();
+    }
+    for (const [why, cls] of [['hard-cap', 'hard'], ['two-compactions', 'soft']] as const) {
+      const view = render(page(row(`lane-a-project-a-${why}`, 'coordinator', { due: { kind: 'due', why, cls } })));
+      expect(rowWords(), why).not.toMatch(/Requested/);
+      expect(renewRow(), why).not.toBeDisabled();
+      view.unmount();
+    }
+    // On a degraded generation the standing due is no waiting request: the phase decides.
+    render(page(row('lane-a-project-a-op-degraded', 'coordinator', { phase: 'degraded', due: { kind: 'due', why: 'operator', cls: 'hard' } })));
+    expect(rowWords()).not.toMatch(/Requested/);
+    expect(renewRow()).not.toBeDisabled();
+  });
+});
+
+describe('the palette for the Overlord', () => {
+  it('sends nothing while the Overlord\'s request waits for the verifying read, and sends again once it is decided', async () => {
+    overlordReads();
+    const door = recorded();
+    api.renewNow = door;
+    await readLadder(new Error('ladder unreachable'));
+    const o = 'overlord-a1b2c3d4';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    await pressFromPalette();
+    expect(door).toHaveBeenCalledTimes(1);
+    ladderDown();
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    // The generation reads live and has advanced: only the verifying read is missing.
+    expect(sessionGenerationOf(row(o, 'overlord', { n: 6 })).kind).toBe('live');
+    expect(rowWords()).toMatch(/Requested/);
+    await pressFromPalette();
+    await pressFromPalette();
+    expect(door).toHaveBeenCalledTimes(1);
+    await readLadder(ladder('full', 'full'));
+    expect(rowWords()).toMatch(/Renewed/);
+    await pressFromPalette();
+    expect(door).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the redraw after the verifying read', () => {
+  it('a new Overlord frame keeps the outcome and does not snap back to Requested', async () => {
+    overlordReads();
+    api.renewNow = recorded();
+    await readLadder(new Error('ladder unreachable'));
+    const o = 'overlord-b1c2d3e4';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    await press();
+    ladderDown();
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await readLadder(ladder('full', 'full'));
+    expect(rowWords()).toMatch(/Renewed/);
+    // The same generation drawn again, and drawn with another reading beside it.
+    for (const g of [{ n: 6 }, { n: 6, headroom: { kind: 'measured', fraction: 0.1, row: 'hard-cap' } }, { n: 6 }]) {
+      view.rerender(page(row(o, 'overlord', g)));
+      await settle();
+      expect(rowWords(), JSON.stringify(g)).toMatch(/Renewed/);
+      expect(rowWords(), JSON.stringify(g)).not.toMatch(/Requested/);
+      expect(renewRow(), JSON.stringify(g)).not.toBeDisabled();
+    }
+    // A Not restored outcome is kept through a redraw too.
+    await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await settle();
+    expect(rowWords()).toMatch(/Not restored/);
+    expect(rowWords()).not.toMatch(/Requested/);
+  });
+});
+
+describe('renew-pending in the palette', () => {
+  it('after a renew-pending answer, the palette reopened sends nothing more', async () => {
+    const first = recorded();
+    api.renewNow = first;
+    const a = 'lane-a-project-a-pa';
+    const b = 'lane-a-project-a-pb';
+    const view = render(page(row(a, 'coordinator', {})));
+    await pressFromPalette();
+    expect(first).toHaveBeenCalledTimes(1);
+    const second = vi.fn<typeof api.renewNow>(() => Promise.reject(new ApiError(409, { ok: false, error: 'renew-pending' })));
+    api.renewNow = second;
+    view.rerender(page(row(b, 'coordinator', {})));
+    await pressFromPalette();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledWith(b);
+    noErrorToast();
+    expect(rowWords()).toMatch(/Requested/);
+    await pressFromPalette();
+    await pressFromPalette();
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the Overlord\'s row answered shadow, refused or renew-pending', () => {
+  it('shadow and a refusal leave Renew now offered; renew-pending reads Requested and is no error', async () => {
+    overlordReads();
+    const shadow = vi.fn<typeof api.renewNow>(() => Promise.resolve({ ok: true, id: 2, shadow: true }));
+    const refused = vi.fn<typeof api.renewNow>(() => Promise.reject(new ApiError(409, { ok: false, error: 'renew-not-long-lived' })));
+    for (const [id, call] of [['overlord-c1d2e3f4', shadow], ['overlord-d1e2f3a4', refused]] as const) {
+      api.renewNow = call;
+      const view = render(page(row(id, 'overlord', {})));
+      await press();
+      expect(call, id).toHaveBeenCalledTimes(1);
+      expect(rowWords(), id).not.toMatch(/Requested/);
+      expect(renewRow(), id).not.toBeDisabled();
+      await press();
+      expect(call, id).toHaveBeenCalledTimes(2);
+      view.unmount();
+    }
+    const pending = vi.fn<typeof api.renewNow>(() => Promise.reject(new ApiError(409, { ok: false, error: 'renew-pending' })));
+    api.renewNow = pending;
+    render(page(row('overlord-e1f2a3b4', 'overlord', {})));
+    await press();
+    noErrorToast();
+    expect(rowWords()).toMatch(/Requested/);
+    expect(renewRow()).toBeDisabled();
+    await press();
+    await pressFromPalette();
+    expect(pending).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a kept ladder with a latch', () => {
+  it('is never an outcome before the walk, nor on the advance: only a read after the advance decides', async () => {
+    overlordReads();
+    api.renewNow = recorded();
+    // The store keeps an answer with a latch from before the press.
+    await readLadder(ladder('full', 'chat', [cause('probes-failed-twice', 'latch', 'chat')]));
+    const o = 'overlord-f1a2b3c4';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    expect(rowWords()).not.toMatch(/Not restored|Renewed/);
+    await press();
+    for (const g of [{ n: 5 }, { n: 5, phase: 'renewing' }, { n: 6, phase: 'renewing' }]) {
+      view.rerender(page(row(o, 'overlord', g)));
+      expect(rowWords(), JSON.stringify(g)).not.toMatch(/Not restored|Renewed/);
+      expect(rowWords(), JSON.stringify(g)).toMatch(/Requested/);
+    }
+    ladderDown();
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await settle();
+    expect(rowWords()).not.toMatch(/Not restored|Renewed/);
+    expect(renewRow()).toBeDisabled();
+    await readLadder(ladder('full', 'chat', [cause('probes-failed-twice', 'latch', 'chat')]));
+    expect(rowWords()).toMatch(/Not restored/);
+    expect(rowWords()).toMatch(/chat-only/);
+  });
+});
+
+describe('the newest ladder answer decides', () => {
+  it('a held read then a restored one reads Renewed; a later condition reads Not restored again (D-10036)', async () => {
+    overlordReads();
+    api.renewNow = recorded();
+    await readLadder(new Error('ladder unreachable'));
+    const o = 'overlord-a2b3c4d5';
+    const view = render(page(row(o, 'overlord', { n: 5 })));
+    await press();
+    ladderDown();
+    view.rerender(page(row(o, 'overlord', { n: 6 })));
+    await readLadder(ladder('full', 'chat', [cause('generation-degraded', 'condition', 'chat')]));
+    expect(rowWords()).toMatch(/Not restored/);
+    await readLadder(ladder('full', 'full'));
+    expect(rowWords()).toMatch(/Renewed/);
+    expect(rowWords()).not.toMatch(/Not restored/);
+    // Read as a standing condition of the row (the slice's requirement, "Renewed only once ... its effective rung equals the
+    // operator's chosen rung with no binding cause; otherwise Not restored"): a later cause that binds the rung says so.
+    await readLadder(ladder('full', 'advise', [cause('shared-user', 'condition', 'advise')]));
+    expect(rowWords()).toMatch(/Not restored/);
+    expect(rowWords()).not.toMatch(/Renewed/);
+    await readLadder(ladder('full', 'full'));
+    expect(rowWords()).toMatch(/Renewed/);
+  });
+});
+
+describe('the wait on a Requested row', () => {
+  it('says that renewal waits and why while the row reads Requested', async () => {
+    api.renewNow = recorded();
+    const until = Date.now() + 60 * 60_000;
+    const h = 'lane-a-project-a-wait-h';
+    const view = render(page(row(h, 'coordinator', { holdOff: { until } })));
+    await press();
+    expect(rowWords()).toMatch(/Requested/);
+    expect(rowWords()).toMatch(/held off/i);
+    expect(rowWords()).toMatch(/wait/i);
+    expect(rowWords()).not.toMatch(/renewing|in flight|under way/i);
+    view.unmount();
+    const d = 'lane-a-project-a-wait-d';
+    const due = render(page(row(d, 'coordinator', {})));
+    await press();
+    due.rerender(page(row(d, 'coordinator', { due: { kind: 'due', why: 'hard-cap', cls: 'hard' } })));
+    expect(rowWords()).toMatch(/Requested/);
+    expect(rowWords()).toMatch(/waiting to start/);
+    expect(rowWords()).not.toMatch(/renewing|in flight|under way/i);
+  });
+});
+
+describe('the wire reader of the two new fields', () => {
+  it('reads a hold-off and a known step; a malformed one, or a word this build does not know, is left out', () => {
+    const g = (o: Record<string, unknown>) => sessionGenerationOf({ generation: { kind: 'live', term: 1, n: 5, ...o } });
+    expect(g({ holdOff: { until: 1_800_000_000_000 } })).toMatchObject({ holdOff: { until: 1_800_000_000_000 }, stoppedAt: null });
+    expect(g({ phase: 'degraded', stoppedAt: 'card-not-read' })).toMatchObject({ phase: 'degraded', stoppedAt: 'card-not-read', holdOff: null });
+    for (const holdOff of [{ until: -1 }, { until: 'soon' }, { until: 1.5 }, 'later', null]) {
+      expect(g({ holdOff }), JSON.stringify(holdOff)).toMatchObject({ kind: 'live', holdOff: null });
+    }
+    for (const stoppedAt of ['a-later-step', 7, 'toString']) {
+      expect(g({ phase: 'degraded', stoppedAt }), JSON.stringify(stoppedAt)).toMatchObject({ kind: 'live', stoppedAt: null });
+    }
+  });
+});
