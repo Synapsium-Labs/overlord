@@ -459,8 +459,8 @@
     font-size: var(--fs-xs);
     padding-inline: 0;
   }
-  .shell-nav [data-banner="disk"] [role="status"] { padding-inline: var(--sp-1); }
-  .shell-nav [data-banner="disk"] .banner-msg {
+  .shell-nav [data-banner="disk"] [role="status"] {
+    padding-inline: var(--sp-1);
     font-size: var(--fs-xs);
     font-family: var(--family-ui);
   }
