@@ -10,8 +10,6 @@ workspaces: ccd
 purpose: Pair a server box with a separate fleet box in one installer step, and report the pairing's state read-only.
 out of scope:
  - Rotating the token, pairing more than one fleet box with one server and network provisioning.
- - Network isolation in the tests. The plaintext-ws fixture observes node's dns, socket and TLS calls in processes that load its hook, and a listed set of network tools. It does not observe bash's /dev/tcp or a node started by absolute path with NODE_OPTIONS removed.
- - Owed before the implementation lands, not by the tests: verify actual transport coverage on a disposable Linux host, child processes included, with independent network observation (a network namespace, or a packet or connection log outside the process), with no live probe and no credential. Confirm that an unsupported ws URL exits before any transport is reached, and that the implementation has no unobserved network path.
 manual: none - The operator manual documents the pairing verbs, their status words and exit codes.
 ### Requirements to add
 - TBD-pair-route - Prove the server box's own SSH route

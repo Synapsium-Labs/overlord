@@ -2079,6 +2079,10 @@ it.fails('pair-status: a complete, agreeing pair whose agent endpoint is plainte
   // /dev/tcp, and a node started by absolute path with NODE_OPTIONS removed. Nor is anything else outside the two lists
   // above. Observing those needs independent network observation, such as a network namespace, which unprivileged
   // users cannot create on every box that runs this suite.
+  // Owed before the implementation lands, not by this test: verify the actual transport coverage on a disposable Linux
+  // host, child processes included, with independent network observation (a network namespace, or a packet or
+  // connection log outside the process), with no live probe and no credential; and confirm that an unsupported ws URL
+  // exits before any transport is reached and that the implementation has no unobserved network path.
   const deny = mkTmp('pair-plain-deny-');
   const attempts = join(deny, 'attempts');
   writeFileSync(attempts, '');
