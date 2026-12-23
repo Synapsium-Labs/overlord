@@ -11,7 +11,7 @@ Kit wave 23's first pull request put `twg`, Atlassian's own command line tool, b
 - **Every call is checked again when it runs,** so a row that is Live stops running calls if its conditions stop holding.
 - **Nothing here arms anything.** The `kit-gateway-cli` row stays in Shadow. Live stays one act of the operator's.
 
-The work is six slices, numbered 1, 2, 3, 3b, 4 and 5. All but the last can land before staging has passed; slice 5 needs its measurements. The reader should check section 6 (what the operator must do), section 5.2 (what the test box may reach) and the decisions in section 9.
+The work is six slices, numbered 1, 2, 3, 3b, 4 and 5. All but the last can land before staging has passed; slice 5 needs its measurements. The reader should check section 6 (what the operator must do), section 5.2 (what the test box may reach), section 1.1 (how a change reaches the test box) and the decisions in section 9.
 
 ## 1. What exists today
 
@@ -31,6 +31,20 @@ Three facts about the test box shape the design:
 - **A drain is requested by a file that only root writes** (`agent/src/testbox/drain.ts`). The service can read a request and cannot make one.
 
 This follows Vision rule PD-EXPERIENCE-KIT: service credentials stay on the server. The real sign-in lives in the server's slot only. The scratch sign-in lives on the test box for the length of one staging run. No credential, real or scratch, reaches the fleet box, a session or a package.
+
+### 1.1 How a change reaches the test box
+
+A release reaches the box in two steps, and the second is always the operator's. The rest of this spec is built on them.
+
+| Step | What starts it | What it changes | What it does to work in progress |
+|---|---|---|---|
+| Tool sync (`deploy/testbox/bin/tools-sync`) | A request the server relays: from the fleet box's own update, or the card's **Bring tools up to date** | The release tree and the tools. It never runs the installer | When the release changed, the service lets its test runs end, then restarts on the new tree |
+| **Apply release** on the test box card | The operator. The card offers it only while the box's tree and its last install name different releases | Runs the installed tree's `install.sh --reapply` over ssh: users, units, the polkit rule, firewall rules and allowed host names | Restarts the service without waiting |
+| **Repair** on the card | The operator, on a connected box. It refuses when the tree and the last install name different releases | Copies the box's own release again, then runs the installer with `--force`, so the installer always acts | Restarts the service without waiting |
+| **Connect** | The operator, for a new box or after a failed try | The whole install, then the pairing step, which sends the service's token over ssh | Restarts the service without waiting |
+| A box settings edit | The operator | The box's settings file, then the installer | Refused while a test run is in progress or queued, or waits for it |
+
+`deploy/testbox/bin/box-update`, an updater that would first ask the service to drain, is in the tree, and nothing calls it yet.
 
 ## 2. The whole path
 
@@ -88,7 +102,7 @@ After the check, the box runs the binary in the capture unit (section 5.1), whic
 
 The record names the manifest id, the release version and the binary's SHA-256. It travels inside the install's check, as one added field that is present for this source only.
 
-**One writer.** The server module `twgRecords.ts` writes the contract, the staging record, the last policy reading and the last network check (section 5.5), in one new table of `coord.db`. The box reports, and the server decides what to store. The contract is stored when the check arrives, because it describes the release and not the package, so it does not wait for Confirm.
+**One writer.** The server module `twgRecords.ts` writes every record of this spec, in one new table of `coord.db`: the contract, the last policy reading, the staging job, the staging verdict, the `limited` report and the last network check (sections 5.4 and 5.5). The box reports, and the server decides what to store. The contract is stored when the check arrives, because it describes the release and not the package, so it does not wait for Confirm.
 
 **Held to the pin.** The contract counts only when its version, its SHA-256 and its manifest id equal the server's own pins. Today the version is only checked to be text.
 
@@ -153,13 +167,31 @@ On the test box, never on the fleet box and never in a production slot. The vend
 
 Neither unit can read the service's token, another run's files or another user's processes. The staging program is the server's own compiled code from the box's release. It uses the live runner's `twgEnvOf`, `twgArgvOf` and sign-in, so what staging measures is what the server runs.
 
-**The terminal module.** The sign-in runs in a terminal made by `node-pty`, a compiled module. The box installs its release without running install scripts, so today that module is not built there and the sign-in code cannot even load. Slice 3 builds it: the box's existing install unit, which already builds it for test runs as an unprivileged user, installs the release's own `server` package from its lockfile. Root then places the one compiled file beside the release, owned by root, and never runs it. The sign-in stays the server's one module, with no copy. If the file is missing, or was built for another release, staging refuses `twg-pty-missing` before the unit starts.
+**The units must be installed first.** The units, their user, the polkit rule and the firewall rows come with the installer, so they are on the box only after the operator presses Apply release (section 1.1). Until then a capture or a staging start answers `twg-box-not-applied`, and the Kit page names the tap. The service knows it because the system manager has no such unit.
+
+**The terminal module.** The sign-in runs in a terminal made by `node-pty`, a compiled module. The box installs its release without running install scripts, so today that module is not built there and the sign-in code cannot even load. Slice 3 builds it:
+- **The build.** The box's existing install unit, which already builds this module for test runs, installs the release's own `server` package from its lockfile, as its unprivileged user. It starts once the box holds a checked binary, and again whenever the module is missing or its note does not match: after a new release tree, or a new Node version.
+- **The compiler it needs.** No step of the box's setup installs `make` or a C++ compiler today; a box has them only if its system image did. Tool sync gets them from the system's package mirror, in the step that already installs `strace` and `jq`. A sync runs the script of the release it replaces, so they arrive with the first new release after slice 3's.
+- **Where it goes.** To `server/node_modules/node-pty/build/Release/pty.node` inside that release tree. This is the first place `node-pty` itself looks, so the server's `pty.ts`, which imports it statically, finds it with no change. The sign-in stays the server's one module, with no copy.
+- **How it is placed.** The build's folder belongs to the user who ran the install scripts, so nothing in it is trusted. The step refuses unless every folder on the way is a real directory and the file is a regular file, with no link at either. It then reads the file as the install user, not as root, so a name swapped after the check can only lead to what that user could read anyway. Root writes those bytes to the release tree as a file of its own, beside a small note of the release, the node version and the SHA-256, and never runs it.
+- **When it is not there.** If the file is missing, or its note names another release or node version, or its SHA-256 differs, staging refuses `twg-pty-missing` before the unit starts.
 
 **Which binary runs.** A capture that passes section 3.2 leaves its checked binary in a directory of its own on the box, outside the install that expires, until a capture for a newer manifest id replaces it. Both units check its SHA-256 against the pin before every run. Staging is refused until that binary is there and the server holds a contract that counts.
 
-**The box is held.** Staging starts only when nothing else runs on the box. While it runs, the service admits no waiting run, and it counts as busy, so an update's drain waits for it. This uses the service's own admission check, because the drain lease can only be requested by root. The 30 minute limit is inside the drain's one hour.
+**The box is held.** Staging starts only when nothing else runs on the box: no test run, build capture, package check, probe or tool sync. It does not start while the box admits no work, such as during a drain. While it runs, none of these starts but a tool sync, whose restart waits for the run. This uses the service's own admission check, because the drain lease can only be requested by root. What else can happen to the box meanwhile:
+
+| Act during a run | What happens to the run |
+|---|---|
+| Tool sync's restart on a new release | It waits for the run to end |
+| A box settings edit | It is refused, or waits, because the status counts the run as one in progress |
+| An updater's drain, once something calls it | It waits 15 minutes at most, then defers and changes nothing. A run may take longer; it is not cut short |
+| Apply release, Repair, Connect, Replace, Disconnect or Revoke key | The service restarts or stops with no wait, and **the run ends as failed** |
+
+The service holds a job and its report in memory until the server has the report. So a run cut off that way has no report and can never pass. The server learns it when the box no longer knows the job, and ends the job `failed` with the reason `box-restarted`.
 
 **The scratch sign-in is removed on every way out.** It lives in the unit's runtime directory, which the system manager deletes when the unit stops: after success, a refusal, a timeout, a cancel or a crash. The unit is bound to the service, so it stops when the service does. A service that starts and finds the unit running stops it before admitting anything. A reboot clears `/run`.
+
+**Deleting the files does not end the grant at Atlassian, so each run also signs out.** At the end of every run, `full` and `limited`, the program runs `logout` on each slot that is still signed in. It does the same when it is told to stop: on a refusal, the time limit, a cancel, or the service stopping. The unit's stop allows 60 seconds for that, on top of the 30 minutes. A killed program, a crash or a lost machine cannot sign out. The report states, for each slot, whether `logout` answered; a run with no report says the grant may remain. The operator's act 9 removes whatever is left.
 
 ### 5.2 What it may reach
 
@@ -172,7 +204,7 @@ The firewall gains these openings, and no others:
 | `api.atlassian.com` | The staging unit | Jira and Confluence calls (judgement: to be confirmed by the run) |
 | The scratch site's own host | The staging unit, only while it runs | Calls that go to the site directly |
 
-The site's host is accepted only as `<name>.atlassian.net`. A root helper checks it again, looks up every host in the table afresh, opens the site's host before the run and closes it after. The telemetry host `as.atlassian.com` is deliberately not opened. A connection to any host outside the table is blocked, counted and named, as section 5.3 describes.
+The site's host is accepted only as `<name>.atlassian.net`. A root helper checks it again, looks up every host in the table afresh, opens the site's host before the run and closes it when the unit stops, however it stops. That host's address set is not in the list the box's 15 minute refresh rewrites, since the refresh would empty it during a run. The telemetry host `as.atlassian.com` is deliberately not opened. A connection to any host outside the table is blocked, counted and named, as section 5.3 describes.
 
 ### 5.3 What it measures
 
@@ -186,9 +218,10 @@ The run does this in order, with nothing for the operator to do after approving 
 | Each of the manifest's eleven reads, then its three writes, on the test content. Paged reads ask for one result, then follow the page token | Output size and shape; real page tokens against the cursor's grammar (4) |
 | A missing object and a forbidden one | Codes and statuses (4) |
 | On a copy of the slot, made due: one read. Made due again: `auth refresh` | Whether a command renews the token by itself, whether `auth refresh` does, and so whether the server needs a timer (3) |
-| `auth refresh` on the first slot | Whether a slot still works after its copy was renewed (3) |
+| The first slot, made due: `auth refresh` | Whether a slot still works after its copy was renewed (3) |
 | `skills refresh` in a scratch copy | What it adds (7) |
-| `logout` on the copy, then a read and `auth refresh` on both slots | Whether sign-out revokes, and the answer of an ended sign-in (3) |
+| `logout` on the copy. Then on both slots a read, and `auth refresh` after making each slot that still has a token due again | Whether sign-out revokes, and the answer of an ended sign-in (3) |
+| `logout` on every slot still signed in | Nothing: it ends the grant (section 5.1) |
 
 **The whole run is traced** (5). The unit's first process is a small launcher. It starts the staging program under `strace`, which the box already has, and reads the trace once the program has ended. So sign-in, writes, refreshes and sign-out are covered, not one read.
 - **What is recorded:** files opened for writing, created, renamed or removed; connections; questions to the system's name resolver and their answers; and processes started. File contents are never recorded. The unit refuses `io_uring`, whose work a trace cannot see.
@@ -196,9 +229,11 @@ The run does this in order, with nothing for the operator to do after approving 
 - **A second witness:** the firewall counts every packet it drops from this unit. A slice 4 task adds that counting rule at the end of the outgoing chain. The root helper reads the count before and after the run, and the service adds the difference to the report.
 - **Afterwards:** the trace stays in the unit's runtime directory and is deleted with it. Only host names and counts enter the report.
 
-**How a refresh is measured.** `auth refresh` renews a token only when it is due, so a plain success proves nothing minutes after a sign-in. The program makes it due: on the copy, it sets the stored expiry to the past. It then compares a hash of the token before and after, inside the unit, and reports `changed`, `unchanged` or `unmeasured`. If the slot's files hold no expiry the program recognises, or the token does not change, the refresh is `unmeasured`, and the report's list of key names shows what to adjust.
+**How a refresh is measured.** `auth refresh` renews a token only when it is due, so a plain success proves nothing minutes after a sign-in. Before every signed-in `auth refresh` in the table, on the first slot as on the copy, the program makes the slot due: it sets the stored expiry to the past. It then compares a hash of the token before and after, inside the unit. The step reports one of three things: `changed`; the error code and exit status it answered; or `unmeasured`. It is `unmeasured` when the slot's files hold no expiry the program recognises, or when `auth refresh` succeeds and the token stays the same. The report's list of key names then shows what to adjust.
 
-A second run, `limited`, repeats the sign-in, one read and one write after the operator has limited the scratch organisation to read. It records how a refused write answers (8). It does not decide the verdict.
+Only the copy's renewal decides the verdict (section 5.5). The answers of the first slot and of a slot after `logout` are recorded for slice 5, which takes nothing from an `unmeasured` one.
+
+**A second run, `limited`,** repeats the sign-in, one read and one write after the operator has limited the scratch organisation to read, then signs out. It records how a refused write answers (8). It does not decide the verdict: its report is a record of its own, `staging-limited`, and never touches the staging verdict. Which run a report belongs to is what the server started, not what the report says.
 
 ### 5.4 The doors, and how the report arrives
 
@@ -207,7 +242,7 @@ All of them ask the account gate, refuse while sign-in is off, and take no box t
 | Door | Does |
 |---|---|
 | `POST /api/kit/twg/staging` | Step-up. Takes the site, a Jira project key, a Confluence space id, the key of the work item the account may not see, and which run. Starts the job and answers the device address and code, once |
-| `GET /api/kit/twg/staging` | The step the run is in, and the last report. Never the address or the code |
+| `GET /api/kit/twg/staging` | The step the run is in, how the last job ended, and the last `full` and `limited` reports, each on its own. Never the address or the code |
 | `POST /api/kit/twg/staging/cancel` | Stops the job, which removes the scratch sign-in |
 
 The code passes through the fleet agent on its way to the console. It is a one-use code for the test-only account, it is held in memory only, and no log line, feed row or notice carries it. No sign-in or Atlassian call happens on the fleet box.
@@ -216,17 +251,39 @@ The code passes through the fleet agent on its way to the console. It is a one-u
 - **What is signed:** the whole frame, a one-time value the box gives on that connection, and the moment that value expires, 30 seconds later by the box's own clock. The agent fetches the value first, then sends the signed frame on the same connection.
 - **What the box refuses:** an unsigned, altered, replayed or expired frame, as `twg-frame-refused`, before it does anything.
 - **The private key** is the server's existing approval signing key, in the server's state directory with mode 0600. The server is its one writer (`server/src/coord/approvalsign.ts`) and it never leaves the server box. A staging frame gets a tag of its own, as an act journal head has, so its signature can never pass for an approval.
-- **The public key** is placed on the box by the test box admin lane, in a file only root can write. The server adds it to Connect and to each release apply; a request that names one is refused. An act without the key leaves the placed one as it is. An older fleet box is never sent the new field, so it still applies releases.
-- **If the server's key changes,** the box answers `twg-box-key-mismatch` to all three frames until Connect or a release apply places the new public key. A box that never got one answers `twg-box-key-missing`. The Kit page names the cure for both.
+- **While the operator's kill switch for signing stands,** no staging frame is signed. The switch is the file `approvals-disabled` in the server's state directory, and the server reads it before each frame. Start and cancel answer `twg-signing-off`, and the page keeps the last step it knew and says why. A run already under way goes on to its own end, at the latest its time limit, and signs out. The server asks for its report once signing is back.
 - **One box for everything:** where sessions run on the server's own host, they could read the private key too. There the start door refuses `twg-sessions-here`.
 
-**Accepted residual.** The test box access key, which gives root on the box, is also a file of the fleet's system user. The connect design accepts that because the box holds no secrets, and staging changes this for a short time. A session that used that key on purpose could read the scratch sign-in. The bounds: a test-only account, an empty site, up to 30 minutes, and the grant removed afterwards.
+**The public key is placed over ssh, by the test box admin lane itself.** Neither the installer nor `box-update` carries it.
+- **Which acts carry it:** Connect, Apply release and Repair. The server fills the field from its signer, and a request that names a key is refused.
+- **Where it lands:** a file beside the box's settings file, which root owns and the service may read. The lane writes it whole, by a temporary file and a rename, as it already sends the service's token.
+- **When:** Connect places it in its pairing step. Apply release and Repair place it just before they run the installer, so it does not depend on what the installer finds to do. The installer compares the release, the settings and the repository rows, never this key. If it cannot be placed, the act fails with its own existing code, `pair-failed` or `install-failed`.
+- **No restart is needed:** the service reads the file for each frame. The file is outside the release tree, so tool sync leaves it, and so does a box settings edit. Disconnect's cleanup on the box removes it with the service's token.
+- **An older fleet box** does not announce the field, so it is not sent, and its acts work as before.
+
+**If the server's key changes,** the box answers `twg-box-key-mismatch` to all three frames. A box that never got one answers `twg-box-key-missing`. The cure for both is one tap, and the Kit page names which:
+- **Repair,** when the box's tree and its last install name the same release. The card then offers no Apply release, and Repair works although no release has changed.
+- **Apply release,** when they name different releases. Repair refuses there, and the card offers Apply release.
+
+If the card could not read the box's last install, the page asks for that reading first. A box that was set up by hand, and never connected through the card, has neither act and must be connected first. Either tap restarts the service, so it is pressed between runs, not during one.
+
+**Accepted residual.** The test box access key, which gives root on the box, is also a file of the fleet's system user. The connect design accepts that because the box holds no secrets, and staging changes this for a short time. A session that used that key on purpose could read the scratch sign-in. The bounds: a test-only account, an empty site, at most 31 minutes a run, and a grant that each run signs out of (section 5.1) and act 9 revokes if anything is left.
 
 **The report holds shapes only:** words from a fixed list, counts, exit statuses, file modes, and key and host names inside a fixed grammar. The site is written `<site>` and a profile name `<profile>`. The job refuses to send, and the server refuses to store, a report that contains any of the four values it was given.
 
 ### 5.5 How a pass binds
 
 The server decides the verdict from the measured facts. The box never sends one. A report is accepted only when it answers the job this server started, and its manifest id and binary SHA-256 equal the server's current pins.
+
+Three records keep a run, so none can overwrite another:
+
+| Record | Holds | Written |
+|---|---|---|
+| `staging-job` | The job's id, whether it is `full` or `limited`, its step and how it ended | At the start, and as it goes on. A restarted server takes the job up again from it |
+| `staging` | The verdict and its report | Only by an accepted report of a `full` job |
+| `staging-limited` | The report of the refused write | Only by an accepted report of a `limited` job |
+
+A job that ended with no report, such as one a Repair cut off, is `failed` in `staging-job` and leaves a standing verdict as it was.
 
 The record also holds a **run digest**: a hash of the full command the live code builds for one fixed example of every operation and server act. It covers the system's `env` program with its `-i` and `-C`, each of the seven variables with its value, and every argument. The slot, the call directory and the binary are given as fixed placeholder paths, so the box and the server get the same digest from the same code. A pass stops counting when the manifest changes, or when the code changes how `twg` is run, such as turning telemetry back on or dropping `-i`. Staging must then run again.
 
@@ -237,7 +294,7 @@ The record also holds a **run digest**: a hash of the full command the live code
 - Every file was written inside the slot, and none is readable by another user.
 - No host outside section 5.2 was contacted or tried, and the firewall dropped nothing from the unit.
 - The token changed at the refresh with no terminal, and an ordinary command renews it by itself. If only `auth refresh` renews it, the reason is `refresh-timer`, and `twg-refresh-timer-1` comes first.
-- The run ended with the sign-in removed.
+- The run ended with the sign-in's files removed. What `logout` answered is recorded and shown, and does not decide the verdict.
 
 **What was not measured never passes.** The reason is `trace-unmeasured` when the trace did not start, ended before the program did or cannot be read; `drops-unmeasured` when the firewall's count is missing; `refresh-unmeasured` when no refresh was shown; and `cursor-unmeasured` when Jira or Confluence gave no page token.
 
@@ -251,10 +308,11 @@ Nothing below happens on the fleet box, and none of it touches a real organisati
 2. **Create a test-only Atlassian account,** used for nothing else, a member of that site only, and never invited to a real site.
 3. **Give that account ordinary access** to that project and space: read, create a work item, comment and move a work item. Not administration.
 4. **Create one Jira work item that account may not see,** for example in a second project it is not a member of. The run reads it once to measure a refusal.
-5. **Approve the test box's new network openings** in section 5.2, before slice 3 merges for the release origin and before slice 4 merges for the rest. They arrive with an ordinary release.
-6. **For each staging run,** on the Kit page: press Start with a step-up, enter the site, project key, space id and the hidden item's key, and approve the code in a browser signed in as the test-only account. There are two runs, `full` and `limited`.
-7. **As the scratch organisation's administrator, between the two runs:** limit its `twg` permissions to read.
-8. **After the last run:** check in the test account's connected apps that the grant is gone, then keep or delete the site.
+5. **Approve the test box's new network openings** in section 5.2, before slice 3 merges for the release origin and before slice 4 merges for the rest.
+6. **Press Apply release on the test box card, twice:** once when the box has taken slice 3's release, before the capture, and once when it has taken slice 4's, before the first staging run. This tap installs what an update alone does not: the new units, their user, the polkit rule, the firewall rows and the allowed host names. The second one also places the server's public key. It restarts the test service, so press it when no test runs.
+7. **For each staging run,** on the Kit page: press Start with a step-up, enter the site, project key, space id and the hidden item's key, and approve the code in a browser signed in as the test-only account. There are two runs, `full` and `limited`.
+8. **As the scratch organisation's administrator, between the two runs:** limit its `twg` permissions to read.
+9. **After the last run:** open the test account's connected apps, revoke the `twg` grant if one is still listed, and tick the coordinator's item, saying whether there was one to revoke. That tick is the record, and slice 5's note cites it. Then keep or delete the site.
 
 Two ordinary taps are also the operator's, whenever they suit: **Place binary** on the Services row, and **Confirm** for the `ccrc-twg` package. Signing in with the real account and arming Live come later, and are not part of this spec.
 
@@ -305,7 +363,7 @@ A page token that begins with `https:`, `http:` or `file:` is refused, in any le
 
 ### 7.4 After staging
 
-- **Check** says "expired" and "signed out" apart if the two answers differ in staging. If they do not, it keeps today's sentence, and the measurement is written down.
+- **Check** says "expired" and "signed out" apart if the two answers differ in staging. If they do not, or if either step is `unmeasured`, it keeps today's sentence, and what was seen is written down.
 - **The upgrade refusal** is recognised by the measured code and form, never by its words appearing somewhere in an answer. If neither the capture nor staging could produce it, the matcher accepts only the error object's own message field.
 
 Neither changes the manifest or the run digest, so neither throws the pass away.
@@ -324,13 +382,16 @@ Neither changes the manifest or the run digest, so neither throws the pass away.
 | Test box, no staging frames | Staging answers `box-unsupported`, and nothing is started |
 | Test box, other manifest id | `twg-release-mismatch`, before anything is fetched or run |
 | Test box, other run rules | The report is refused: its run digest differs |
+| Test box, updated by tool sync and not yet applied | A capture or a staging start answers `twg-box-not-applied`, and nothing is started |
 | Test box, no public key or an old one | Staging answers `twg-box-key-missing` or `twg-box-key-mismatch`, and nothing is started |
-| Fleet box, admin lane without the key field | The server leaves the field out; releases still apply, and staging answers `twg-box-key-missing` |
+| Fleet box, admin lane without the key field | The server leaves the field out; Connect, Apply release and Repair work as before, and staging answers `twg-box-key-missing` |
 | Fleet agent, does not know the `twg-release` source | It refuses the request as malformed. The server reads that as `fleet-not-ready`, not as "could not be reached" |
 | Fleet agent, no staging operation | Staging answers `fleet-not-ready` |
 | Server older than the box | It never sends the new source or frames |
-| Console older than the server | It draws the row without the new parts |
+| Console older than the server, the Services row | It draws the row without the new parts |
+| Console older than the server, the install list | **It cannot read the list at all.** Its reader accepts only the sources and check fields it knows, and one install it cannot read makes the whole list unreadable. It starts with the first capture anyone starts, even a refused one, since the install is recorded before the box is asked. It lasts until the page is reloaded, or until 20 newer installs push the capture out. No install is lost |
 | Server rolled back after a pass | The older build does not read the table, and refuses sign-in as today |
+| Server rolled back after a capture was started | Its install list is unreadable in the same way (see the known open points) |
 
 ## 9. Decisions
 
@@ -348,9 +409,13 @@ Status "Proposed" means approved with this pull request.
 | 8 | What a pass binds to | The manifest id; the id and a run digest | Both: staging must have measured what the server runs | Proposed |
 | 9 | Who decides the verdict | The box; the server | The server, from facts | Proposed |
 | 10 | The scratch site's host | Always open; open during the run | During the run only | Proposed |
-| 11 | The terminal module on the box | Another way to run the sign-in; build the pinned module there | Build it (section 5.1): staging then runs the server's own sign-in, not a copy | Proposed |
+| 11 | The terminal module on the box | Another way to run the sign-in; build the pinned module there | Build it and place it where `node-pty` looks (section 5.1): staging then runs the server's own sign-in, not a copy | Proposed |
 | 12 | How the run's hosts and files are known | A trace of one read; a trace of the whole run and the firewall's count | The whole run and the count: a sign-in or a write may call other hosts than a read | Proposed |
 | 13 | Who may drive a run on the box | A second token file for the agent; frames the server signs | Signed frames, with the server's existing key: sessions can read every file the agent can | Ruled by the coordinator (call 7319) |
+| 14 | How the public key reaches the box | The installer or its stage; the admin lane, over ssh | The admin lane: the installer decides by the release, settings and rows, so a changed key alone could be passed over | Proposed |
+| 15 | Staging while the kill switch for signing stands | Sign anyway; refuse | Refuse: while it stands, the server is to sign nothing | Ruled by the coordinator (call 7339) |
+| 16 | A run longer than an updater's wait | Bound the run at 15 minutes; let the updater defer | Let it defer: nothing is changed, and the update is tried later | Ruled by the coordinator (call 7340) |
+| 17 | An older console that meets the new install | A looser source for this one kind; say so | Say so: a reload cures it, and the strict reader stays the same for every source | Proposed |
 
 ## 10. Promise delta
 
@@ -395,27 +460,36 @@ Each slice's tests pull request turns its rows into tests that fail first, then 
 | TBD-capture-isolated | The capture unit as installed | Its rules are read | It runs as its own user with no network, and cannot read the service's token |
 | TBD-capture-name | A repository whose source name is `twg-release` | An install of it is started | It is refused |
 | TBD-capture-older | A test box without the source, then a fleet agent without it | A capture is started | It answers `box-unsupported`, then `fleet-not-ready`, and nothing is stored |
-| TBD-pty-build | A release placed on the box | The box prepares it for staging | The terminal module is built from that release's lockfile by the unprivileged install user, and placed as root's |
-| TBD-staging-pty | A box whose terminal module is missing or built for another release | Staging is started | It is refused `twg-pty-missing`, and no unit starts |
-| TBD-boxkey-place | A box with no public key, then one holding an old key | Connect or a release apply carries the server's key | The key is placed in a file only root can write, and replaces the old one |
-| TBD-boxkey-keep | A box holding a key | An act without the key field runs, or a request names a key itself | The placed key is unchanged, and the request is refused |
-| TBD-boxkey-older | A fleet box whose admin lane does not know the field | A release is applied | It applies, and the field was not sent |
+| TBD-capture-applied | A box that tool sync moved to a release with the capture unit, before Apply release | A capture is started | The install ends refused with `twg-box-not-applied`; no release file is fetched, and no contract or package is stored |
+| TBD-pty-build | A new release tree on the box, then the same tree after a new Node version | The box prepares it for staging | The terminal module is built from that release's lockfile by the unprivileged install user, and placed as root's in `node-pty`'s own `build/Release` |
+| TBD-pty-load | A release tree installed without install scripts, before and after the placement | The server's sign-in module is imported from that tree | It fails to load before, and loads and opens a terminal after |
+| TBD-pty-links | A build that left a link at the file, then at a folder above it, each to something only root may read | The placement runs | It refuses each, and nothing is written to the release tree |
+| TBD-staging-pty | A box whose terminal module is missing, altered or built for another release | Staging is started | It is refused `twg-pty-missing`, and no unit starts |
+| TBD-boxkey-place | A box with no public key, then one holding an old key | Each of Connect, Apply release and Repair carries the server's key | The key is placed in a file only root can write, and replaces the old one |
+| TBD-boxkey-unchanged | A connected box where only the server's key has changed | Repair runs; and an Apply release runs whose installer finds nothing to do | The new key is placed both times |
+| TBD-boxkey-keep | A box holding a key | A box settings edit runs, or a request names a key itself | The placed key is unchanged, and the request is refused |
+| TBD-boxkey-older | A fleet box whose admin lane does not know the field | Connect, Apply release and Repair run | Each works, and the field was not sent |
 | TBD-staging-frames | For each of start, ask and cancel: a frame that is unsigned, altered, replayed or expired | It reaches the box with a valid box token | It is refused `twg-frame-refused`, and nothing is started, told or stopped |
 | TBD-staging-rotation | A box holding another public key than the server's, then none | Staging is started | It answers `twg-box-key-mismatch`, then `twg-box-key-missing`, and works once the key is placed |
+| TBD-staging-switch | The operator's kill switch for signing stands on the server | Staging is started, asked about or cancelled | Start and cancel answer `twg-signing-off`, no frame is signed or sent, and the state read keeps the last known step |
 | TBD-staging-start | No step-up, sign-in off, sessions on the server's own host, a bad site name, or no contract record | Staging is started | It is refused and the box is not asked |
 | TBD-staging-code | A started run | The console reads the start answer, then the state | The address and code are in the first only, and in no log, feed row or notice |
-| TBD-staging-held | A run waiting on the box | Staging runs | Nothing is admitted until it ends, and a drain waits for it |
+| TBD-staging-held | A test run, a build capture, a package check, a probe or a tool sync in progress, or a standing drain, each in turn; then an idle box | Staging is started. On the idle box it runs, and meanwhile each of those and a settings edit is asked for | It is refused beside each of them. While it runs no other work starts, a tool sync's restart waits for it, the edit finds a run in progress, and the drain is not answered as idle |
+| TBD-staging-restart | A `full` run under way, with and without an earlier pass | The service is restarted, as Apply release and Repair do | The job ends `failed` with `box-restarted`, no pass is stored, and an earlier pass stands unchanged |
 | TBD-staging-removed | A run that ends by success, refusal, timeout, cancel, a killed job or a service restart | The unit has stopped | No slot is left, and the site's host is closed again |
+| TBD-staging-signout | A `full` and a `limited` run that end by success, refusal, timeout, cancel or the service stopping, then one whose program is killed | The unit stops | For all but the killed one, `logout` ran on every slot still signed in. Its answer is in the report where there is one; where there is none, the page says the grant may remain |
+| TBD-staging-limited | A standing pass, then a `limited` run whose report is accepted | The server stores it | It is kept as `staging-limited`, the pass is unchanged, and sign-in stays open |
 | TBD-staging-report | A report holding any of the four values the operator entered, or an unlisted word | It reaches the server | It is refused and nothing is stored |
 | TBD-staging-bound | A report for another job, manifest id, binary or run digest | It reaches the server | It is refused, and the standing record is unchanged |
 | TBD-staging-verdict | A full report with one requirement of section 5.5 unmet, each in turn | The server judges it | It is `failed` with that reason; with all met it is `passed`, and the sign-in door opens |
 | TBD-staging-egress | A connection to an unlisted host at sign-in, in a write and at sign-out, each in turn | The run ends | It was blocked, the host is named, and the verdict is `failed` |
 | TBD-staging-trace | A trace that never started, that ends early or that cannot be read, or a missing drop count, each in turn | The server judges the report | It is `failed` with `trace-unmeasured` or `drops-unmeasured`, never `passed` |
 | TBD-staging-refresh | An `auth refresh` that succeeds and leaves the token unchanged, or a slot with no known expiry | The server judges the report | It is `failed` with `refresh-unmeasured`, never `passed` |
+| TBD-staging-due | The first slot after its copy was renewed, and both slots after `logout` | `auth refresh` runs on each | Each slot with a token was made due first, and the step reports `changed`, its error code, or `unmeasured`, never a bare success |
 | TBD-staging-cursor | A run in which Jira gave no page token | The server judges the report | It is `failed` with `cursor-unmeasured`, and the reads that gave none are listed |
 | TBD-staging-server | A pass whose hosts the server cannot reach, then a pass with no network record | Live is asked for | It is refused `twg-network-unreachable`, naming the host, then `twg-network-unmeasured` |
-| TBD-staging-older | A test box or fleet agent without staging | Staging is started | It answers `box-unsupported` or `fleet-not-ready`, and nothing is started |
-| TBD-check-word | The two answers staging recorded | The operator presses Check | Expired and signed out are told apart when the answers differ, and the unmeasured sentence stays when they do not |
+| TBD-staging-older | A test box or fleet agent without staging, or a test box that has staging and has not been applied | Staging is started | It answers `box-unsupported`, `fleet-not-ready` or `twg-box-not-applied`, and nothing is started |
+| TBD-check-word | The two answers staging recorded | The operator presses Check | Expired and signed out are told apart when the answers differ. Today's sentence stays when they do not, or when either was `unmeasured` |
 | TBD-upgrade-shape | An answer that repeats a caller's words "Upgrade required", and the measured refusal | Each comes back from a run | Only the measured refusal reads as `twg-upgrade-required` |
 
 ## 12. Testing and proof
@@ -436,11 +510,13 @@ Each slice's tests pull request turns its rows into tests that fail first, then 
 ### Waiting on you
 
 - The decisions in section 9.
-- The operator's acts in section 6. Acts 1 to 3 and 6 to 8 were raised as one item on 2026-12-19. **New since then:** act 4, act 5, the write access in act 3 and the content in act 1, which now asks for two work items. **Dropped:** reading a setting of the real organisation.
+- The operator's acts in section 6. Acts 1 to 3 and 7 to 9 were raised as one item on 2026-12-19. **New since then:** acts 4, 5 and 6, the write access in act 3, the content in act 1, which now asks for two work items, and act 9's revoking and recording of a grant that is left. **Dropped:** reading a setting of the real organisation.
 
 ### Known open points
 
-- **Rolling the server back after a capture.** An older build cannot read an install row of the new source, so its whole install list reads `store-unreadable` until twenty newer installs push that row out. If slice 3 also adds a source kind to the store, the older build cannot read the store view either.
+- **Check may be late to see an ended grant.** `auth refresh` acts only when the token is due, and Check does not force it. A sign-in revoked at Atlassian can read "signed in" until then. Staging measures the answer of a slot made due, so slice 5's words cover only that case.
+- **Rolling the server back after a capture was started.** An older build cannot read an install row of the new source, so its whole install list reads `store-unreadable` until twenty newer installs push that row out. If slice 3 also adds a source kind to the store, the older build cannot read the store view either. A console page still open from before the release meets the same unreadable list, and a reload cures that one.
+- **Apply release and Repair do not wait for a run.** This is how they work today for every run on the box, and this spec does not change it. A staging run they cut off ends as failed and is started again.
 - **Wave 22 questions this staging does not settle:** whether a write refused by the organisation stops before or at Atlassian; how an account with more than one site behaves; and whether a skill added by `skills refresh` calls anything but `twg`.
 - **The report does not record the test box's platform,** which the first plan asked for.
 
