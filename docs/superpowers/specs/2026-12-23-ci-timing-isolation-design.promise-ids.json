@@ -1,0 +1,49 @@
+{
+  "base": "b33afe2f202ecc56edd2e84812eb762c928223c8",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "ci-timing-isolation",
+      "id": "CTIME-1",
+      "tbd": "TBD-isolate"
+    },
+    {
+      "capability": "ci-timing-isolation",
+      "id": "CTIME-2",
+      "tbd": "TBD-required"
+    },
+    {
+      "capability": "ci-timing-isolation",
+      "id": "CTIME-3",
+      "tbd": "TBD-listed"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S146",
+      "tbd": "TBD-alone"
+    },
+    {
+      "id": "OVD-S147",
+      "tbd": "TBD-selection"
+    },
+    {
+      "id": "OVD-S148",
+      "tbd": "TBD-quarantine"
+    },
+    {
+      "id": "OVD-S149",
+      "tbd": "TBD-fail"
+    },
+    {
+      "id": "OVD-S150",
+      "tbd": "TBD-skip"
+    },
+    {
+      "id": "OVD-S151",
+      "tbd": "TBD-census"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-ci-timing-isolation-design.md"
+}
