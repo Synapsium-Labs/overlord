@@ -271,7 +271,7 @@ describe('the ladder\'s load line reads the holds (F4: the composed server\'s bu
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): a standing hold carries `checks`, each failed launch check as
 // `{ check, reason }` and no more, or null when none was recorded. The checks are a set: no case here reads their order.
 // @promise OVD-S105
-it.fails('a hold records the checks its start failed, and a later failing start\'s hold carries its own', () => {
+it('a hold records the checks its start failed, and a later failing start\'s hold carries its own', () => {
   // The holds read with each hold's checks in one order, so an answer and what is expected of it compare as sets.
   const asSet = (read: unknown): unknown => {
     const holds = (read as { holds: { checks?: { check: string }[] }[] }).holds;
@@ -316,7 +316,7 @@ it.fails('a hold records the checks its start failed, and a later failing start\
 });
 
 // @promise OVD-S107
-it.fails('a hold written before the record reads as not recorded, even when its own start\'s report could be checked again', () => {
+it('a hold written before the record reads as not recorded, even when its own start\'s report could be checked again', () => {
   const r = rig();
   r.s.insertStartLoads(BODY, report({ toolServers: [expected.toolServer, 'notes'] }), NOW);
   // The row as the server before this change wrote it: its four columns and nothing else.
@@ -329,7 +329,7 @@ it.fails('a hold written before the record reads as not recorded, even when its 
 });
 
 // @promise OVD-S108
-it.fails('a hold placed by the generations pass keeps, serves and logs only check names and fixed reason words, whatever the start reported', async () => {
+it('a hold placed by the generations pass keeps, serves and logs only check names and fixed reason words, whatever the start reported', async () => {
   // Names the loads door admits that must never be kept, served or logged, the plain name of an unexpected tool or tool server
   // among them. Credential shapes are assembled here, so this file holds none.
   const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', 'a1b2c3d4'.repeat(8),

@@ -433,7 +433,7 @@ describe('the deciders (wave 405)', () => {
 // A reason is one of four fixed words: `not-in-profile` (something extra), `not-loaded` (something missing), `differs-from-profile`
 // (present, but not as the profile sets it) and `outside-workspace` (the workspace check's one word).
 // @promise OVD-S105
-it.fails('a first start that fails its check holds its account with the checks it failed', async () => {
+it('a first start that fails its check holds its account with the checks it failed', async () => {
   // The holds read with each hold's checks in one order, so an answer and what is expected of it compare as sets.
   const asSet = (read: unknown): unknown => {
     const holds = (read as { holds: { checks?: { check: string }[] }[] }).holds;
@@ -469,7 +469,7 @@ it.fails('a first start that fails its check holds its account with the checks i
 });
 
 // @promise OVD-S106
-it.fails('a stop on a build with no measured built-in lists names the build, the missing check and the test-box step, and is no account fault', async () => {
+it('a stop on a build with no measured built-in lists names the build, the missing check and the test-box step, and is no account fault', async () => {
   const build = '9.9.9';
   const held = heldReport(e).loaded;
   // The launch digest and recipe version the server asks its measured lists for, as the first stop asked them.
@@ -643,7 +643,7 @@ it.fails('a stop on a build with no measured built-in lists names the build, the
 });
 
 // @promise OVD-S108
-it.fails('a hold keeps, and the stop item and the server log say, only check names and fixed reason words, whatever the start reported', async () => {
+it('a hold keeps, and the stop item and the server log say, only check names and fixed reason words, whatever the start reported', async () => {
   // Names the loads door admits (printable, no space) that must never be kept, shown or logged. Credential shapes are assembled
   // here, so this file holds none.
   const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');

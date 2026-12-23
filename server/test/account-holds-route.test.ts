@@ -211,7 +211,7 @@ describe('the doors on the real server: the operator\'s alone, session-gated, ne
 
 // Explain a failed Overlord start, slice `hold-reason` (issue #5570): `checks` is null for a hold with no recorded check.
 // @promise OVD-S107
-it.fails('GET answers a hold written before the record with its date and no recorded check', async () => {
+it('GET answers a hold written before the record with its date and no recorded check', async () => {
   const { app: a, coord } = await rig();
   coord.db.prepare("INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES ('lane-a', 'launch-profile-unmet', 4, ?)").run(NOW);
   const res = await a.inject({ method: 'GET', url: URL });

@@ -83,7 +83,8 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
     first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
-    first.exec('DROP TABLE kit_gateway_calls;'); // 192, the gateway's cli call record (Kit wave 23; its index goes with it)
+    first.exec('DROP TABLE kit_gateway_calls;'); // 193, the gateway's cli call record (Kit wave 23; its index goes with it)
+    first.exec('ALTER TABLE overlord_account_holds DROP COLUMN checks; ALTER TABLE overlord_designation DROP COLUMN attemptFindings;'); // 192, an account hold's failed launch checks and a stopped attempt's findings (#5570)
     first.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
     first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
     first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)

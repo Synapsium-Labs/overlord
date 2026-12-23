@@ -20,7 +20,7 @@ import { accountFactRefusalText, api } from '../../lib/api';
 // `refreshAccounts` is the fleet store's one roster read: every fact answer, `outcome-unknown` included, reads it again.
 import { AccountHoldClear } from '../../overlord/AccountHoldClear';
 import {
-  FACT_WORDS, OVERLORD_SETTINGS_WORDS as W, billingWordOf, continuityWordOf, holdLineOf, holdsOf, type StandingHold,
+  FACT_WORDS, OVERLORD_SETTINGS_WORDS as W, billingWordOf, continuityWordOf, holdLineOf, holdSinceLineOf, holdsOf, type StandingHold,
 } from '../../overlord/overlordSettingsWords';
 import { useFleetStore } from '../../stores/fleet';
 import { DoorLines, useCardDoor, useCardRead, type SectionCtx } from './overlordCards';
@@ -88,6 +88,7 @@ function FactRow({ ctx, account, hold, onHoldCleared }: {
       {shownAt !== null && (
         <div className="ovs-actions" data-account-hold={account.id}>
           {hold !== null && <p className="ovs-note">{holdLineOf(hold)}</p>}
+          {hold !== null && <p className="ovs-note">{holdSinceLineOf(hold, dateOf)}</p>}
           <AccountHoldClear
             key={shownAt} lane={account.id} onSent={() => setLatch(shownAt)}
             onAnswered={(outcome) => { setLatch(outcome === 'refused' ? null : shownAt); onHoldCleared(); }}

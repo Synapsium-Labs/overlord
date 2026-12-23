@@ -1,0 +1,27 @@
+{
+  "base": "8f04c4bceb905c3b3bef9c9d6fd7819f16434602",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "mobile-settings",
+      "id": "OMGS-1",
+      "tbd": "TBD-style"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S146",
+      "tbd": "TBD-gear"
+    },
+    {
+      "id": "OVD-S147",
+      "tbd": "TBD-session"
+    },
+    {
+      "id": "OVD-S148",
+      "tbd": "TBD-fit"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-22-mobile-settings-design.md"
+}
