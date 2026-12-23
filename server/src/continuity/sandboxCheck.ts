@@ -184,10 +184,9 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   const out: PropertyVerdict[] = [];
 
   // profile: the role and the digest of the row ccd composed. A digest that is not this server's names both (Overlord wave 402):
-  // the stop item re-checks a stored report against the server's CURRENT profile, so after a release that changed the row it must
-  // say which row the start ran and which this server holds now, not only that they differ. ccd starts a profiled pane only on a
-  // row that hashes to the route's `profiledigest`, which the server wrote at the create, so the start's row was the server's then.
-  // The report carries no release, so the detail names none.
+  // after a release that changed the row it must say which row the start ran and which this server holds now, not only that they
+  // differ. ccd starts a profiled pane only on a row that hashes to the route's `profiledigest`, which the server wrote at the
+  // create, so the start's row was the server's then. The report carries no release, so the detail names none.
   if (report.profileRole === null || report.profileDigest === null) out.push(v('profile', 'unmeasured', 'the report names no profile'));
   else if (report.profileRole !== expected.role) out.push(failed('profile', 'differs-from-profile', `the role is ${report.profileRole}`));
   else if (report.profileDigest !== expected.digest) {

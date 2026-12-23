@@ -160,6 +160,18 @@ describe('an unmeasured stop (L2, L3, L4, L6, L7)', () => {
     expect(s.why).toContain(`was stopped on Claude Code ${B}: skills unmeasured; agents unmeasured.`);
     expect(s.why).not.toContain('account');
   });
+  // Not a version, but the stored report's own reader keeps it (it starts with a digit), so only the words' reader can drop it.
+  const notVersion = '9.9.9-extra7';
+  it('a report whose build is not a version: the settle\'s log line says the build is unread, and no log line repeats the report\'s text', async () => {
+    const s = await stopOf({ claudeVersion: notVersion }, {});
+    expect(s.settled).toBe(`ccrc-server: the sandbox check was not measured in full for ${NEW_ID} on an unread Claude Code build (skills unmeasured; agents unmeasured); stopping it`);
+    expect(s.log.join('\n')).not.toMatch(/9\.9\.9|extra7/);
+  });
+  it('a report whose build is not a version: the item claims no test-box standing for it, so it names no missing lists and no step', async () => {
+    const s = await stopOf({ claudeVersion: notVersion }, {});
+    expect(s.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) was stopped on an unread Claude Code build: skills unmeasured; agents unmeasured.`);
+    expect(s.how).toEqual([]);
+  });
   it('its guidance is the build\'s own standing in the test box\'s list, whole, and nothing is added to it', () => {
     const how = (box: TestBoxBuildStanding | null, build: string | null = B) => autoStartFailedItemHow(stopped(unmeasured('skills'), box, build));
     expect(how(at('unlisted'))).toEqual([NOT_LISTED]);
