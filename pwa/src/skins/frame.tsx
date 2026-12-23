@@ -164,12 +164,12 @@ export function ShellFrame({ set, view, detailRef, children, nav, alone }: Shell
           </div>
         )}
         <main key="detail" id={CONTENT_ID} className="shell-detail" ref={detailRef} tabIndex={-1}>
+          {children}
           {!desk && view === 'session' && alone === undefined && (
             <Door {...commandDoor('go-settings')} glyph={<Icon name="settings" size={20} />} aria-label="Settings" className="phone-settings">
               {null}
             </Door>
           )}
-          {children}
         </main>
         {StatusBar !== null && desk && (
           <footer key="status" className="shell-status">

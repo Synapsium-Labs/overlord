@@ -903,6 +903,10 @@
   .shell-detail:has(> .phone-settings) :is([data-page-scaffold] > header > div, .ph-context, .wl-head, .ep-head, .digest-head, .wi-nav, .docs-screen > .docs-head) {
     padding-inline-end: calc(var(--tap-min) + var(--sp-3) + env(safe-area-inset-right, 0px));
   }
+  /* The resume prompt stays first and its Continue button remains clear. */
+  .shell-detail:has(> .phone-settings) > .auth-resume {
+    margin-inline-end: calc(var(--tap-min) + var(--sp-4) + env(safe-area-inset-right, 0px));
+  }
   /* Only the action row shares space with Settings. The title keeps
      the full line when it wraps beneath the actions. */
   .shell-detail:has(> .phone-settings) .chat-head > :is(.chat-head-actions, .keycap--esc):last-child {
