@@ -6,7 +6,7 @@
 
 A timing check compares the processor time two versions of the same work take, against a fixed bound. Today a server shard runs its timing checks beside other test files, and on the hosted runner a heavy neighbour slows one version more than the other. A correct change then fails: #5657 is blocked this way.
 
-The fix runs every selected timing check alone, once, in a required step after its shard's other tests. Each run keeps the same selected files, each run exactly once, though the planner may repack them into different shards. Every row, its input, its method and its bound stay the same. The required `test (server)` result depends on that step. It fails when the step fails, and when selected timing work is unexpectedly skipped. No retries are added. Vision revision 26 records this.
+The fix runs every selected timing check alone, once, in a required step after its shard's other tests. Each run keeps the same selected files, each assigned exactly once to a Test, Timing or active Quarantine step, though the planner may repack them into different shards. Every row, its input, its method and its bound stay the same. The required `test (server)` result depends on that step. It fails when the step fails, and when selected timing work is unexpectedly skipped. No retries are added. Vision revision 26 records this.
 
 ## 1. Evidence
 
@@ -44,7 +44,7 @@ flowchart TD
   I --> J
 ```
 
-*Figure 1. The planner assigns each selected file once, either to a shard's Test step or to its Timing step. Both steps feed the same required result.*
+*Figure 1. The planner assigns each selected file once, to a shard's Test step, its Timing step or, for an active quarantine entry, its Quarantine step (not drawn; unchanged, and it cannot fail the job). Test and Timing feed the required result.*
 
 ### 2.1 Decisions
 
@@ -53,29 +53,30 @@ flowchart TD
 | Where timing files run | In their shard's job, in a Timing step after Test. One vitest run, with one worker and no file parallelism, over that shard's assigned timing files only. | The queue's solo retry already measures this way and read 1.000. It reuses the shard's runner and the existing pattern of a step after Test, the quarantine's. No new job or runner. |
 | Selection | The planners receive the same selected files as today. | Vision PD-EXPERIENCE-PRESERVE r5: the existing test selection is kept. |
 | Packing | The planners charge a timing file as solo, by its duration times the shard's workers, as `planShards` already charges a quarantined file. This can change the shard count and the order files are packed in, which is allowed. | A file that holds the runner alone costs that much. A shard holding one would otherwise overrun. |
-| What stays the same | The multiset of selected files across all shards. Each selected file runs exactly once in a run, either in one shard's Test step or in one shard's Timing step. | Coverage is preserved as a whole, while the packing is free to change. |
-| Which files | One list, `server/test/timing-files.json`, read by the same split as the quarantine list. It starts with the server tests whose cases read processor or wall time against a ratio or doubling bound. A census fails when a test that reads such a cost is missing from the list, or when the list names a file that does not exist. | One owner for the fact. It sits in the tests tree, beside the files it names, so the PR that turns the behaviour on stays outside the rules path class (section 4). |
+| What stays the same | The multiset of selected files across all shards. Each selected file has exactly one initial assignment in a run: one shard's Test step, one shard's Timing step, or one shard's Quarantine step while its entry is active. An ordinary retry of a failed Test file, as `retry.mjs` plans it today, is not counted as an assignment. | Coverage is preserved as a whole, while the packing is free to change. |
+| Which files and cases | One list, `server/test/timing-files.json`, read by the same split as the quarantine list. Each entry names a file and the timing cases in it, as test-name patterns, and may record an allowed skip for a named case with its reason. It starts with the server tests whose cases read processor or wall time against a ratio or doubling bound. Allowed skips are only the skips such cases already have on main, measured before the list is written. A new one needs its own ruling. A census fails when a test that reads such a cost is missing from the list, when the list names a file that does not exist, or when an entry names no case. | One owner for the fact. It sits in the tests tree, beside the files it names, so the PR that turns the behaviour on stays outside the rules path class (section 4). |
 | Failure | The Timing step can fail its job. A failed timing file fails its shard and `test (server)`. It is never retried: not in the step, and not by `retry.mjs`'s plan, which reads the Test step only. | Vision: a timing check that fails on its own is a real failure. No retries are added. |
 | The judge | A new `retry.mjs` subcommand. It always runs when the shard's timing assignment is not empty and the run was not cancelled. | `retry.mjs` already owns the shard's split, its retry plan and its verdicts. |
 
-### 2.2 How each shard gets its timing files
+### 2.2 How each shard gets its timing and quarantined files
 
-The planners have two modes today, and each assigns timing files explicitly so that every one runs exactly once.
+The planners have two modes today. Each assigns timing files and active-quarantine files explicitly, so that every one runs exactly once.
 
 | Planner mode | Test step | Timing step |
 |---|---|---|
-| Packed, with durations | The shard's packed files, less its timing files | The timing files packed into this shard |
-| No durations: every shard gets the full list and vitest's `--shard=i/n` | The full list less every timing file, with `--shard=i/n` as today | An explicit assignment: the selected timing files in sorted order, file k to shard ((k - 1) mod n) + 1. The Timing step never uses `--shard`, so no timing file runs on two shards or on none. |
+| Packed, with durations | The shard's packed files, less its timing and active-quarantine files | The timing files packed into this shard (its active-quarantine files go to its Quarantine step, as today) |
+| No durations: every shard gets the full list and vitest's `--shard=i/n` | The full list less every timing file and every active-quarantine file, with `--shard=i/n` as today | An explicit assignment: the selected timing and active-quarantine files together, in sorted order, file k to shard ((k - 1) mod n) + 1. Each goes to that shard's Timing step or, while its entry is active, its Quarantine step. Neither step uses `--shard`, so no such file runs on two shards or on none. |
 
 ### 2.3 What the judge reads
 
-The judge reads the file-times reporter's per-file `state` (`pass`, `fail` or `skip`) for the shard's assigned timing files.
+The judge reads the file-times reporter's per-file `state` (`pass`, `fail` or `skip`) for the shard's assigned timing files. It also reads each named timing case's own state, which the reporter records for the Timing step's files.
 
 | Case | Verdict |
 |---|---|
 | Zero timing files selected in the run, or none assigned to this shard | No Timing step runs, and the judge passes. Nothing timing-related was due. |
 | A timing-only shard: every file in it is a timing file | The Test step runs nothing and passes, as an empty list does today. The Timing step and the judge decide the shard. |
-| An assigned file reports `pass` | Passes. Some of its cases may be skipped, as long as one ran and passed. |
+| An assigned file reports `pass` and every named timing case passed | Passes. Its other cases may be skipped, as today. |
+| An assigned file reports `pass`, but a named timing case was skipped or no reported case matches its pattern | Red, unless the skip is an allowed skip recorded for that case. Passing cases elsewhere in the file cannot mask a timing case that did not run. |
 | An assigned file reports `fail` | Red. |
 | An assigned file reports `skip`: every case was skipped | Red. Selected timing work did not run. |
 | An assigned file reports no result, or the Timing step did not run or was cut off | Red. |
@@ -95,7 +96,7 @@ Out of scope:
 - the order inside a check's pairs;
 - the macOS legs, the perf legs and the pwa and agent suites;
 - the bounds themselves;
-- the quarantine mechanism.
+- the quarantine list, its entries and their expiry, and the rule that the Quarantine step cannot fail the job. Only how the no-durations mode assigns quarantined files changes (section 2.2).
 
 ## 3. What the operator sees
 
@@ -109,7 +110,7 @@ The pinned kit refuses a pull request that mixes rules paths, such as `.github/*
 |---|---|---|
 | 1 | This specification and its plan | specification |
 | 2 | The scenario tests, `server/test/timing-isolation.test.ts`, as strict expected failures (`it.fails`), plus the Promise sync that adds the slice's change-log entry. No `.github` file and no `ci-*` test. | tests |
-| 3 | Every `.github` change: the split, the explicit assignment, the solo charge, the Timing step and its judge, and the retry exclusion. Any `ci-*` guard tests that pin that wiring. No Promise sync and no marker edit. With no timing list yet, the split finds no timing file, so every matrix, step and verdict is unchanged. | rules only |
+| 3 | Every `.github` change: the split, the explicit assignment (timing and quarantined files), the solo charge, the reporter's per-case states for the Timing step, the Timing step and its judge, and the retry exclusion. Any `ci-*` guard tests that pin that wiring. No Promise sync and no marker edit. With no timing list yet, the split finds no timing file. Every matrix, step and verdict is unchanged, except that the no-durations mode now assigns each active-quarantine file to one shard explicitly. | rules only |
 | 4 | Turning it on: add `server/test/timing-files.json`, remove only PR 2's `it.fails` markers, and run the Promise sync. That sync changes only generated register files and adds no change-log entry. | tests |
 
 An absent list means no timing files, which is PR 3's dormant state. A list that cannot be read or parsed fails the shard, and is never read as empty. Once PR 4 has landed, deleting the list fails the census.
@@ -139,11 +140,11 @@ manual: none - A continuous integration change with no operator step.
 | Scenario | Given | When | Then |
 |---|---|---|---|
 | TBD-alone | A selection that holds a listed timing file and other files | The plan is built and the shard runs | The timing file is in its shard's Timing step after Test, run with one worker and no file parallelism, and in no Test step |
-| TBD-selection | A pull request's fast plan, or a full or merge-queue run, with durations and with none | The plan is built with the timing list | The multiset of files across all shards' Test and Timing assignments equals the selection, each file exactly once. Timing files are charged solo; the shard count and order may change. |
+| TBD-selection | A pull request's fast plan, or a full or merge-queue run, with durations and with none, and an active quarantine entry | The plan is built with the timing list | The multiset of initial assignments across all shards' Test, Timing and active Quarantine steps equals the selection, each file exactly once; ordinary retries are not counted. Timing files are charged solo; the shard count and order may change. |
 | TBD-fail | An assigned timing file reports `fail` | The shard finishes, on a pull request or in the queue | The shard and `test (server)` are red, and no retry of that file is planned or run |
-| TBD-skip | A shard with an assigned timing file, or a timing-only shard | The file reports `skip`, reports no result, or the Timing step does not run | The shard and `test (server)` are red. A run that selects no timing file has no Timing step and is not red for it. |
+| TBD-skip | A shard with an assigned timing file, or a timing-only shard | The file reports `skip` or no result, the Timing step does not run, or a named timing case is skipped or matches nothing while other cases pass | The shard and `test (server)` are red, unless the case's skip is an allowed skip. A run that selects no timing file has no Timing step and is not red for it. |
 | TBD-quarantine | `session-hook-atcmd-linear` is on both lists | The plan is built on or before 2026-12-28, then on a later day | Before or on that date it runs once, in the quarantine step only. After it, it runs once, in the Timing step, and counts towards the required result. |
-| TBD-census | A server test reads processor or wall time against a ratio or doubling bound | It is missing from the timing list, or the list names a file that does not exist | The census fails |
+| TBD-census | A server test reads processor or wall time against a ratio or doubling bound | It is missing from the timing list, the list names a file that does not exist, or an entry names no timing case | The census fails |
 
 ## Where things stand
 
