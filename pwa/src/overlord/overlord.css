@@ -109,7 +109,7 @@
 .ov-reports[data-open='false'] .ov-reports-body { display: none; }
 
 @container ov-place (min-width: 52rem) {
-  .ov-throne-body { grid-template-columns: minmax(0, 1fr) 17rem; column-gap: var(--sp-6); align-items: start; }
+  .ov-throne-body { grid-template-columns: minmax(0, 1fr) clamp(17rem, 21cqi, 23rem); column-gap: var(--sp-6); align-items: start; }
   .ov-throne-chat { grid-column: 1; grid-row: 1; }
   .ov-reports { grid-column: 2; grid-row: 1; }
   /* The rail is always open: the device's fold is the panel's alone. */
@@ -286,7 +286,8 @@
 
 
 /* The thread, reports and character share one frame on a wide desk. */
-.ov-place { width: 100%; max-width: 72rem; margin-inline: auto; }
+.throne-page { --page-max-wide: none; }
+.ov-place { width: 100%; max-width: none; }
 .ov-place-head .ov-face { width: 3rem; height: 3rem; }
 .ov-place-head[data-ready] :is(.ov-place-word, [data-readiness-sentence]) { display: none; }
 .ov-place-head[data-ready] .ovl-readiness {
@@ -325,7 +326,7 @@
 }
 .ov-reports .ov-reports-body > :first-child { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .ov-reports .ov-reports-body > :last-child { border-radius: 0 0 var(--r-lg) var(--r-lg); }
-.ov-reports .ov-reports-body > * + * { border-top: 1px solid var(--edge-subtle); }
+.ov-reports .ov-reports-body > :not(:empty) + * { border-top: 1px solid var(--edge-subtle); }
 .ov-reports-body :is(.ov-since-title, .ov-portfolio-title, .ov-capacity-title) {
   font: var(--weight-semibold) var(--fs-base) / var(--lh-tight) var(--family-ui);
 }

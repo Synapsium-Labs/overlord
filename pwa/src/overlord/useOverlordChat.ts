@@ -59,7 +59,7 @@ export type EarlierState =
 /** Whether an older page is being read, or the last one could not be. */
 export type OlderLoad = 'idle' | 'loading' | 'failed';
 
-interface ReviewSend { id: number; recorded: (messageId: number) => void }
+interface ReviewSend { id: string | number; recorded: (messageId: number) => void }
 export interface OverlordChat {
   /** The last NEWEST page read, or null before the first. */
   readonly thread: ChatThread | null;
@@ -121,7 +121,7 @@ export function useOverlordChat(port: OverlordChatPort): OverlordChat {
   const again = useRef(false);
   const stale = useRef(false);
   const status = useRef<SessionStatus | null>(null);
-  const bindings = useRef(new Map<number, { text: string; key: string; term: number; sessionId: string }>());
+  const bindings = useRef(new Map<string | number, { text: string; key: string; term: number; sessionId: string }>());
   const earlierNow = useRef<Map<string, EarlierState>>(new Map());
 
   const commitPaging = (paged: ChatPaged | null, load: OlderLoad): void => {

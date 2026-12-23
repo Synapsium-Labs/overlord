@@ -12,10 +12,10 @@
 //    marks that row alone.
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
-import { Button } from '@overlord/ui';
+import { Button, Character } from '@overlord/ui';
 import { api } from '../lib/api';
 import { isolatedName } from '../fleet/characterWords';
-import { useSavedName } from '../lib/character';
+import { useCharacter, useSavedName } from '../lib/character';
 import { onPageHidden, onPageVisible } from '../lib/pageClock';
 import { HANDLED_WORDS } from '../responses/responseWords';
 import {
@@ -154,10 +154,15 @@ export function ChatReply({ entry }: { entry: ReplyEntry }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   // The reply names its speaker as the operator named the character (delegated rulings PR 1), or as today.
   const savedName = useSavedName();
+  const character = useCharacter();
   useReplySeen(row.id, ref, replyReceiptWatched(response));
   return (
     <div className="oc-reply" role="group" aria-label={savedName === null ? `Overlord reply ${row.id}` : `${isolatedName(savedName)} reply ${row.id}`} ref={ref}>
-      <span className="oc-caret" aria-hidden="true">❯</span>
+      <div className="tm-author">
+        <span aria-hidden="true"><Character character={character} mood="neutral" scale={1} play={false} label="Overlord" /></span>
+        <strong>{savedName === null ? 'The Overlord' : isolatedName(savedName)}</strong>
+        <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
+      </div>
       <p className="oc-reply-text">{row.text}</p>
       {(row.cut || row.offRecord) && (
         <p className="oc-reply-marks">
