@@ -900,29 +900,31 @@
     padding: 0;
     justify-content: center;
   }
-  .shell-detail:has(> .phone-settings) :is([data-page-scaffold] > header > div, .ph-context, .wl-head, .ep-head, .digest-head, .wi-nav, .docs-screen > .docs-head) {
+  .shell-detail:has(> .phone-settings) :is([data-page-scaffold] > header > div, .ph-context, .wl-head, .ep-head, .digest-head, .wi-nav) {
     padding-inline-end: calc(var(--tap-min) + var(--sp-3) + env(safe-area-inset-right, 0px));
+  }
+  .shell-detail:has(> .phone-settings) .docs-screen > .docs-head > :is(.docs-head-bar, .docs-compact-bar) {
+    margin-inline-end: calc(var(--tap-min) + var(--sp-1));
+  }
+  .shell-detail:has(> .phone-settings) .docs-screen > .docs-full .docs-actions {
+    column-gap: var(--sp-1);
   }
   /* The resume prompt stays first and its Continue button remains clear. */
   .shell-detail:has(> .phone-settings) > .auth-resume {
     margin-inline-end: calc(var(--tap-min) + var(--sp-4) + env(safe-area-inset-right, 0px));
   }
+  .shell-detail:has(> .phone-settings) .ref-session-head {
+    column-gap: var(--sp-1);
+    padding-inline: var(--sp-1);
+  }
   /* Only the action row shares space with Settings. The title keeps
      the full line when it wraps beneath the actions. */
   .shell-detail:has(> .phone-settings) .chat-head > :is(.chat-head-actions, .keycap--esc):last-child {
-    margin-inline-end: calc(var(--tap-min) + env(safe-area-inset-right, 0px));
+    margin-inline-end: calc(var(--tap-min) + var(--sp-2) + env(safe-area-inset-right, 0px));
   }
   /* Keep the gear with the sticky decision controls. Compact the labels,
      keeping the full tap area and letting narrower phones wrap naturally. */
   .shell-detail:has(.wi-nav) > .phone-settings { position: fixed; }
   .shell-detail:has(> .phone-settings) :is(.wi-nav, .wi-steps-nav) { column-gap: var(--sp-1); }
   .shell-detail:has(> .phone-settings) .wi-nav :is(.wi-back, .wi-step) { font-size: var(--fs-sm); }
-}
-/* At narrow widths the Refined title and status need the same second
-   line as Instrument to keep both controls readable and tappable. */
-@media (max-width: 419px) {
-  .shell-detail:has(> .phone-settings) .ref-session-title {
-    order: 1;
-    flex-basis: 100%;
-  }
 }
