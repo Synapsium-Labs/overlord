@@ -95,7 +95,7 @@ function ActRow({ entry, word = null }: { entry: SessionMenuEntry; word?: Genera
     <li>
       <button
         type="button"
-        className={cn('insp-link', entry.danger === true && 'insp-link--danger')}
+        className={cn('insp-link', entry.danger === true && 'insp-link--danger', word !== null && 'insp-link--worded')}
         disabled={!entry.enabled}
         title={entry.title}
         aria-describedby={word === null ? undefined : titled ? `${spokenId} ${titleId}` : spokenId}

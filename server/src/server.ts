@@ -1543,6 +1543,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         hookStates: watcher?.currentHookStates(), records: reg.records, coord: deps.coord,
         usageReadings: watcher?.currentUsage(), headBranches: watcher?.currentHeadBranches(), landings: watcher?.currentLandings(), providerRetries: watcher?.currentProviderRetries(),
         generationHeadroom: watcher?.currentGenerationHeadroom(),
+        generationLane: watcher?.currentGenerationLane(),
       }),
       pools: poolsWire(
         poolsRead,
@@ -2016,6 +2017,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
           hookStates: watcher?.currentHookStates(), records: reg.records, coord: deps.coord,
           usageReadings: watcher?.currentUsage(), headBranches: watcher?.currentHeadBranches(), landings: watcher?.currentLandings(), providerRetries: watcher?.currentProviderRetries(),
           generationHeadroom: watcher?.currentGenerationHeadroom(),
+          generationLane: watcher?.currentGenerationLane(),
         })
         : null));
     }
