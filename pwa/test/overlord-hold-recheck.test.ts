@@ -144,16 +144,21 @@ it.fails('an answer is shown only beside its own standing hold, and one the cons
     expect([row, unread]).toEqual([row, expect.not.stringMatching(/passes now|still fails/i)]);
     expect(beside).not.toContain('Re-check:');
   }
-  // Once the operator has cleared a hold there is nothing left to re-check, so its row drops the line, whether or not the
-  // holds can be read again.
-  for (const again of [200, 502]) {
-    let reads = 0;
+  // Once a Clear has answered that the hold is cleared, or that none stands any more (404), there is nothing left to re-check, so its
+  // row drops the line, whether or not the holds can be read again. The hold stands until the Clear is sent, however often it is read.
+  const refused = (status: number, error: string): Response => new Response(JSON.stringify({ ok: false, error }), { status, headers: { 'content-type': 'application/json' } });
+  for (const [clear, again] of [[200, 200], [200, 502], [404, 502]] as const) {
+    let sent = false;
+    let readsSince = 0;
     Object.assign(api, createApi(vi.fn(async (path: unknown) => {
-      if (String(path).endsWith('/clear')) return json({ ok: true, lane: 'lane-a' });
+      if (String(path).endsWith('/clear')) {
+        sent = true;
+        return clear === 200 ? json({ ok: true, lane: 'lane-a' }) : refused(clear, 'not-found');
+      }
       if (String(path).endsWith('/recheck')) return json({ ok: true, holds: [pass] });
-      reads += 1;
-      if (reads === 1) return json({ ok: true, holds });
-      return again === 200 ? json({ ok: true, holds: holds.slice(1) }) : new Response('{"ok":false,"error":"unmeasured"}', { status: again, headers: { 'content-type': 'application/json' } });
+      if (!sent) return json({ ok: true, holds });
+      readsSince += 1;
+      return again === 200 ? json({ ok: true, holds: holds.slice(1) }) : refused(again, 'unmeasured');
     }) as unknown as typeof fetch));
     const { container } = render(createElement(AccountFactsCard, { ctx }));
     const row = (): string => container.querySelector('[data-account-hold="lane-a"]')?.textContent ?? '';
@@ -162,9 +167,12 @@ it.fails('an answer is shown only beside its own standing hold, and one the cons
       fireEvent.click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Re-check the holds')!);
       await waitFor(() => expect(row()).toContain(passes));
       fireEvent.click(container.querySelector('[data-hold-clear="lane-a"]')!);
-      await waitFor(() => expect([row(), reads]).toEqual([expect.stringContaining('The hold was cleared.'), 2]));
-      await waitFor(() => expect(row()).not.toContain('Re-check:'));
-      expect(row()).toContain('The hold was cleared.');
+      await waitFor(() => expect(readsSince).toBeGreaterThan(0));
+      await waitFor(() => expect([clear, again, row()]).toEqual([clear, again, expect.not.stringContaining('Re-check:')]));
+      // Gone for good, not only while the Clear or the read after it was on its way.
+      await new Promise((done) => { setTimeout(done, 50); });
+      expect([clear, again, row()]).toEqual([clear, again, expect.not.stringContaining('Re-check:')]);
+      if (clear === 200) expect(row()).toContain('The hold was cleared.');
     } finally { cleanup(); }
   }
 });
