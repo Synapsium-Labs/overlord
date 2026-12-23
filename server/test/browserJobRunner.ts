@@ -5,8 +5,12 @@
 // pwa/browser/slowFirst.ts in its own process, and hands the real reporter the results the caller names.
 //
 // A red job is an ANSWER here, and a caller may expect one. So nothing else may look like it: a child that cannot
-// start, times out or dies by a signal THROWS, and so does anything in the job this runner does not model (a condition,
-// a step key, a vitest option), naming the step and what it wrote. Only a command that ran and said no reds a step.
+// start, times out or dies by a signal THROWS, naming the step and what it wrote. So does anything this runner does not
+// model: a condition or a step key on any step, and on a step that is due also a value, a vitest option, an action, or a
+// variable GitHub sets and this runner does not. Only a command that ran and said no reds a step.
+//
+// Not modelled, and silent: the steps before the split. So the queue's docs-only skip (the queue-reach step) never
+// happens here, and a pull request's skip is the caller's to give (`reach`).
 //
 // Every child goes through `spawnSyncGroup` with a time limit. A synchronous spawn blocks vitest's own timer, so the
 // children of one `browserJobs()` also share `JOBS_MS`, which is under `TEST_MS`, the limit of a test that uses it.
@@ -17,11 +21,12 @@ import { parse } from 'yaml';
 import { spawnSyncGroup } from './spawnGroup.js';
 import { platformDeadline } from './timeScale.js';
 
-/** One step's limit. The slowest step measured took 0.7 s, and a whole job about 0.5 s. */
+/** One step's limit. Measured in the same three runs: the slowest step took 0.45 s, the slowest whole job 0.74 s. */
 export const STEP_MS = platformDeadline(20_000);
 /** The limit of all the children one `browserJobs()` starts. */
 export const JOBS_MS = platformDeadline(100_000);
-/** The limit of a test that calls `browserJobs()` once: a hung child ends before it, so its own message is what shows. */
+/** The limit of a test that uses it. With one `browserJobs()` call, a hung child ends before this, so its own message is
+ *  what shows. Each further call has a `JOBS_MS` of its own, so a test that makes several leans on the step's limit. */
 export const TEST_MS = platformDeadline(120_000);
 
 export type Step = { name?: string; id?: string; if?: string | boolean; env?: Record<string, string>; run?: string; uses?: string;
@@ -58,10 +63,12 @@ export function repoText(file: string): string | null {
 }
 
 type Job = { 'continue-on-error'?: unknown; defaults?: unknown; strategy: { matrix: { shard: number[]; total: number[] } }; steps: Step[] };
-const job = (parse(repoText('.github/workflows/ci.yml') ?? '') as { jobs: { 'browser-pwa': Job } }).jobs['browser-pwa'];
+const jobOf = (root: string): Job =>
+  (parse(readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8')) as { jobs: { 'browser-pwa': Job } }).jobs['browser-pwa'];
+const ownJob = jobOf(REPO);
 /** The browser job's steps, all of them, and its matrix. */
-export const browserSteps: readonly Step[] = job.steps;
-export const browserMatrix = job.strategy.matrix;
+export const browserSteps: readonly Step[] = ownJob.steps;
+export const browserMatrix = ownJob.strategy.matrix;
 
 /** Every browser test file under `root`, as vitest.browser.config.ts includes them. */
 export function browserTests(root = REPO): string[] {
@@ -118,6 +125,14 @@ function readStep(step: Step): { step: Step; name: string; due: (read: Read, red
   return { step, name, mayFail, due: (read, red) => tests.every((t) => t(read)) && (always || !red) };
 }
 
+/** Throws when a due step needs what GitHub would give it and this runner does not: any action but the upload, which is
+ *  taken to succeed and runs nothing here, or a `GITHUB_*` name or `CI` in its command (comment lines aside). */
+function refuseUnmodelled({ run, uses, env = {} }: Step, name: string): void {
+  if (run === undefined && !uses?.startsWith('actions/upload-artifact@')) throw new Error(`step "${name}": this runner does not model ${uses ?? 'a step that runs nothing'}`);
+  const unset = (run?.replace(/^\s*#.*$/gm, '').match(/\b(?:GITHUB_\w+|CI)\b/g) ?? []).filter((n) => n !== 'GITHUB_OUTPUT' && !(n in env));
+  if (unset.length > 0) throw new Error(`step "${name}": its command uses ${unset.join(', ')}, which this runner does not set`);
+}
+
 /** The stand-in for vitest. It models the options below and refuses any other, and it needs `--config`, without which
  *  the real one would find no browser file. An attempt's number is how often the file ran before. */
 const STAND_IN = `
@@ -165,17 +180,18 @@ writeFileSync(at('calls.json'), JSON.stringify([...calls, { step: process.env.ST
 process.exitCode = failed ? 1 : 0;
 `;
 
-/** The runner for one test. `steps` (as given, else the browser job's from the split on), `root` and the limits are for
- *  the runner's own tests. */
+/** The runner for one test. `steps` (as given, else the browser job's from the split on), `root` (a tree with its own
+ *  ci.yml, scripts and browser files) and the limits are for the runner's own tests. */
 export function browserJobs({ steps, root = REPO, stepMs = STEP_MS, jobsMs = JOBS_MS }:
   { steps?: Step[]; root?: string; stepMs?: number; jobsMs?: number } = {}):
   { runJob: (o: JobInput) => JobRun; planRetry: (o: { event: string; failed: string[]; held?: string[] }) => { red: boolean; verdict: string; retry: string[] } } {
-  const first = browserSteps.findIndex((s) => s.run?.includes('retry.mjs quarantine '));
+  const job = root === REPO ? ownJob : jobOf(root);
+  const first = job.steps.findIndex((s) => s.run?.includes('retry.mjs quarantine '));
   if (first < 0) throw new Error('the browser job has no step that runs retry.mjs quarantine');
   for (const key of ['continue-on-error', 'defaults'] as const) {
     if (job[key] !== undefined) throw new Error(`the browser job: this runner does not model ${key}`);
   }
-  const read = (steps ?? browserSteps.slice(first)).map(readStep);
+  const read = (steps ?? job.steps.slice(first)).map(readStep);
   const suite = browserTests(root);
   const known = (files: string[]): void => {
     const odd = files.filter((f) => !suite.includes(f));
@@ -183,15 +199,16 @@ export function browserJobs({ steps, root = REPO, stepMs = STEP_MS, jobsMs = JOB
   };
   const end = Date.now() + jobsMs;
 
-  /** Runs one step's command in `sim`. Returns its exit status and its outputs; throws unless it ran to its own end. */
-  const spawn = (name: string, sim: string, script: string, env: Record<string, string>, cwd: string): { ok: boolean; outputs: Map<string, string> } => {
+  /** Runs one step's command in `sim`, which is its home too, never the real one. Returns its exit status, its outputs
+   *  and what it wrote; throws unless it ran to its own end. */
+  const spawn = (name: string, sim: string, script: string, env: Record<string, string>, cwd: string): { ok: boolean; outputs: Map<string, string>; wrote: string } => {
     const timeout = Math.min(stepMs, end - Date.now());
     if (timeout <= 0) throw new Error(`step "${name}" did not start: this test's jobs used up their ${jobsMs} ms`);
     const out = path.join(sim, 'output');
     writeFileSync(out, '');
-    const { PATH = '', HOME = '', TMPDIR = tmpdir() } = process.env;
+    const { PATH = '', TMPDIR = tmpdir() } = process.env;
     const r = spawnSyncGroup('bash', ['-e', '-c', script], { cwd: path.join(root, cwd), encoding: 'utf8', timeout, killSignal: 'SIGKILL',
-      env: { PATH, HOME, TMPDIR, ...env, SIM: sim, STEP: name, RUNNER_TEMP: sim, GITHUB_OUTPUT: out } });
+      env: { PATH, HOME: sim, TMPDIR, ...env, SIM: sim, STEP: name, RUNNER_TEMP: sim, GITHUB_OUTPUT: out } });
     // A shell's own words for a command that could not start (126, 127) or died by a signal (128 and up) are no answer either.
     const why = r.error ? `${r.error.message} (limit ${timeout} ms)` : r.signal ? `killed by ${r.signal}`
       : r.status === null ? 'no exit status' : r.status >= 126 ? `the shell exited ${r.status}` : null;
@@ -206,7 +223,7 @@ export function browserJobs({ steps, root = REPO, stepMs = STEP_MS, jobsMs = JOB
     const started = count('started').length;
     const recorded = (JSON.parse(count('calls.json') || '[]') as Call[]).length;
     if (started !== recorded) throw new Error(`step "${name}": the stand-in for vitest broke\n${r.stdout}${r.stderr}`);
-    return { ok: r.status === 0, outputs };
+    return { ok: r.status === 0, outputs, wrote: `${r.stdout}${r.stderr}` };
   };
   /** A fresh directory for one job or one command, with its own quarantine list, removed afterwards. */
   const inSim = <T>(held: string[], run: (sim: string) => T): T => {
@@ -242,8 +259,8 @@ export function browserJobs({ steps, root = REPO, stepMs = STEP_MS, jobsMs = JOB
     let red = false;
     const outcomes: Record<string, string> = {};
     for (const { step, name, due, mayFail } of read) {
-      // A due step that only `uses` an action (the upload) is taken to succeed; it runs nothing here.
       let outcome = due(value, red) && name !== o.unrun ? 'success' : 'skipped';
+      if (outcome === 'success') refuseUnmodelled(step, name);
       if (outcome === 'success' && step.run !== undefined) {
         const script = dated(fill(step.run), sim).replaceAll('./node_modules/.bin/vitest', `bash '${path.join(sim, 'vitest')}'`);
         const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, fill(String(v))]));
@@ -259,14 +276,17 @@ export function browserJobs({ steps, root = REPO, stepMs = STEP_MS, jobsMs = JOB
     return { red, outcomes, calls: JSON.parse(readFileSync(path.join(sim, 'calls.json'), 'utf8')) as Call[] };
   });
 
-  /** One `retry.mjs plan` over the whole suite, in which exactly `failed` failed. */
+  /** One `retry.mjs plan` over the whole suite, in which exactly `failed` failed. A plan that broke exits 1 as a red one
+   *  does, but every plan that answers writes a verdict, so one without it throws. */
   const planRetry = (o: { event: string; failed: string[]; held?: string[] }): { red: boolean; verdict: string; retry: string[] } => inSim(o.held ?? [], (sim) => {
     known(o.failed);
     const results = path.join(sim, 'times.json');
     writeFileSync(results, JSON.stringify({ testResults: suite.map((f) => ({ name: path.join(root, 'pwa', f), state: o.failed.includes(f) ? 'fail' : 'pass' })) }));
     const script = `node ../.github/ci/retry.mjs plan --package browser --event '${o.event}' --exit ${o.failed.length > 0 ? 1 : 0} --results '${results}'`;
-    const { ok, outputs } = spawn('retry.mjs plan', sim, dated(script, sim), {}, 'pwa');
-    return { red: !ok, verdict: outputs.get('verdict') ?? '', retry: (outputs.get('retry') ?? '').split(' ').filter(Boolean) };
+    const { ok, outputs, wrote } = spawn('retry.mjs plan', sim, dated(script, sim), {}, 'pwa');
+    const verdict = outputs.get('verdict');
+    if (verdict === undefined) throw new Error(`retry.mjs plan wrote no verdict, so it broke\n${wrote}`);
+    return { red: !ok, verdict, retry: (outputs.get('retry') ?? '').split(' ').filter(Boolean) };
   });
 
   return { runJob, planRetry };
