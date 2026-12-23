@@ -10,7 +10,7 @@ import type { SectionCtx } from '../src/screens/settings/overlordCards';
 import { AccountFactsCard } from '../src/screens/settings/AccountFactsCard';
 import { useFleetStore } from '../src/stores/fleet';
 
-// @promise OVD-S155
+// @promise OVD-S161
 it.fails('one tap re-checks every standing hold, and each hold says still fails, passes now or cannot tell in the agreed words', async () => {
   const lanes = ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-e', 'lane-f', 'lane-g', 'lane-h', 'lane-i'];
   const holds = lanes.map((lane, i) => ({ lane, cause: 'launch-profile-unmet', startId: 10 + i, heldAt: 1_700_000_000_000 + i, checks: null }));
@@ -101,7 +101,7 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
   } finally { cleanup(); }
 });
 
-// @promise OVD-S155
+// @promise OVD-S161
 it.fails('an answer is shown only beside its own standing hold, and one the console cannot read whole is said as that', async () => {
   const heldAt = 1_700_000_000_000;
   const holds = ['lane-a', 'lane-b'].map((lane) => ({ lane, cause: 'launch-profile-unmet', startId: 4, heldAt, checks: null }));
@@ -177,7 +177,7 @@ it.fails('an answer is shown only beside its own standing hold, and one the cons
   }
 });
 
-// @promise OVD-S155
+// @promise OVD-S161
 it.fails('a re-check that fails says so and that nothing changed, and an older server is said as that', async () => {
   const holds = [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: 1_700_000_000_000, checks: null }];
   useFleetStore.setState({ accountsHeard: true, roster: [{ id: 'lane-a', label: 'lane-a', hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' }] as never });
@@ -205,7 +205,7 @@ it.fails('a re-check that fails says so and that nothing changed, and an older s
   for (const body of [{ ok: true }, { ok: true, holds: 'none' }, []]) expect(await drawn(200, body)).toMatch(/The holds could not be re-checked \([^)]+\)\. Nothing changed\./);
 });
 
-// @promise OVD-S155
+// @promise OVD-S161
 it.fails('a re-check never shows a path, a digest, a credential, file contents or an extra\'s name, even when the answer carries one', async () => {
   // The credential shape is assembled here, so this file holds none. The last ones are plain names of what a start loaded, and a build
   // that is no version.

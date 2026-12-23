@@ -237,7 +237,7 @@ it('GET answers a hold written before the record with its date and no recorded c
 });
 
 // Explain a failed Overlord start, slice `hold-recheck` (issue #5570): the re-check is the operator's read, beside the holds read.
-// @promise OVD-S155
+// @promise OVD-S161
 it.fails('with sign-in armed the re-check is refused without a session, the box token opens nothing, and a signed-in operator is answered', async () => {
   const url = `${URL}/recheck`;
   const { app: a, coord } = await server(true);
