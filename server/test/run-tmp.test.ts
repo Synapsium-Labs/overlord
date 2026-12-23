@@ -46,7 +46,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEAD_SUFFIX, RUN_DIR_ENV, RUN_OWNER, RUN_PREFIX, RUN_QUIET_ENV, RUN_QUIET_S, RUN_REFUSED_ENV, RUN_SOCKET,
-  RUN_SUN_PATH_MAX, RUN_TMP, SHORT_BASE, SHORT_DIR_ENV, SHORT_NAME_RE, SHORT_PREFIX, SHORT_REFUSED_ENV, condemn, openRun,
+  RUN_SUN_PATH_MAX, RUN_TMP, SHORT_BASE, SHORT_DIR_ENV, SHORT_NAME_RE, SHORT_PREFIX, SHORT_REFUSED_ENV, condemn, condemnOwned, openRun,
   probeRun, reapRuns, removeOwnedDir,
 } from './run-tmp.globalsetup.mjs';
 import { mkShortTmp, mkTmp, removeTmpFixturesSince, tmpMark } from './tmpHelpers.js';
@@ -1286,6 +1286,24 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
         }
       });
     }
+
+    it('T8m: teardown\'s removal leaves a root another uid owns and a link at the root\'s path, and removes this uid\'s own', () => {
+      const base = socketBase();
+      const mine = path.join(base, `${SHORT_PREFIX}mine01`);
+      mkdirSync(mine);
+      writeFileSync(path.join(mine, 'x'), 'x');
+      expect(condemnOwned(mine, process.getuid!() + 1)).toBe('left:foreign-uid');
+      expect(readdirSync(mine), 'a root of another uid was touched').toEqual(['x']);
+      const v = victim();
+      const link = path.join(base, `${SHORT_PREFIX}link01`);
+      symlinkSync(v, link);
+      expect(condemnOwned(link)).toBe('left:not-a-directory');
+      expect(lstatSync(link).isSymbolicLink(), 'the link was moved').toBe(true);
+      expect(readdirSync(v), 'a removal went through the link').toEqual(['keep']);
+      expect(condemnOwned(mine)).toBe('removed');
+      expect(existsSync(mine) || existsSync(mine + DEAD_SUFFIX)).toBe(false);
+      expect(condemnOwned(mine)).toBe('gone');
+    });
 
     it('T8l: mkShortTmp refuses a short root that is a symbolic link, and makes nothing through it', () => {
       const keep = process.env[SHORT_DIR_ENV];
