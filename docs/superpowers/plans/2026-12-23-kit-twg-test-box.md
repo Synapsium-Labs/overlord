@@ -75,8 +75,8 @@ Slices 1, 2 and 3b are independent of each other. Slice 3 needs slice 1's pins a
 3. **The unit** `ccrc-testbox-twg-capture.service` with the user `ccrc-tb-twg`: no network, strict file system, a runtime directory, a five minute bound. Its name joins the polkit rule and `UNIT_NAME` together, and the test that holds them equal. The service asks the system manager whether the unit exists before it fetches anything, and answers `twg-box-not-applied` when it does not. That is a new read in `systemd.ts` (`LoadState`, which needs no root), because today's `active` answers the same for a missing unit and a stopped one. It cannot see that an installed unit is out of date, so a later change to a unit or a firewall row names its Apply release in its own PR.
 4. **The firewall row** for the release origin, open to the service. It joins `ROWS` in `egress`, the rule file and `tbs_egress_names` in one PR.
    - **The refresh learns to wait,** in the same implementation PR as this first row, so no box ever runs the row without it. Before its batch, `egress` lists the loaded table once, through its `_sys` seam, and keeps the rows whose `_v4` and `_v6` sets are both declared. The others are left out of the batch, which stays one transaction.
-   - **How it ends:** 0 when every row left out is also absent from the names file; 1 when a row in the names file has no sets, after the others are refreshed; 2, with nothing changed, when the table cannot be listed. A failed list is never read as "no sets".
-   - **Red cases:** the new script over the six-row names file and the six rows' sets refreshes all six and exits 0; a named row with no sets; a list that fails. The test's stand-in for `nft` learns to list the sets of the file it loaded, and to refuse a batch that names a set it does not hold, as the real one does.
+   - **How it ends:** 0 when every name resolved and every row left out is also absent from the names file; 1 when a name did not resolve, as today, or a row in the names file has no sets, after the others are refreshed; 2, with nothing changed, when the table cannot be listed. A failed list is never read as "no sets".
+   - **Red cases:** the new script over the six-row names file and the six rows' sets refreshes all six and exits 0; a named row with no sets; a list that fails. The test's stand-in for `nft` learns to list the sets of the file it loaded, and to refuse a batch that names a set it does not hold, as the real one does. Today's cases for this script load no firewall first, so they gain that step.
    - The installer keeps placing no copy of this script.
 5. **The capture program,** compiled server code run by the unit: the contract in batches of ten leaves, the upgrade refusal's shape, and the skills. The service reads its output as untrusted: regular files only, with the existing size and count limits.
 6. **The package** is built by a pure function over that file list, then judged by `shared/kitCheck.ts` unchanged. Archive times, owners and order are fixed.
@@ -127,7 +127,7 @@ The key travels the way the acts run today: the fleet box's admin lane, over ssh
 
 ### The staging runs (the operator, with the coordinator)
 
-The spec's section 6 is the operator's list. The order:
+The spec's section 6 is the operator's list. The test box "has taken" a release when its card shows that release running; before the service has restarted on it, neither Apply release nor Repair works. The order:
 
 1. Slice 3 is released and the test box has taken it by tool sync. **Apply release**, or Repair where the card offers no Apply release, installs the capture unit, its user, the polkit rule, the release origin's firewall row and its host name.
 2. Place binary, then the capture and its Confirm.
