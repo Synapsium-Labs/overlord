@@ -10,7 +10,7 @@ import { fileState } from '../../.github/ci/file-times-reporter.mjs';
 import { PROFILES } from '../../.github/ci/shards.mjs';
 
 describe('timing checks run alone', () => {
-  // @promise OVD-S146
+  // @promise OVD-S149
   it.fails('a listed timing file runs in the Timing step after Test, with one worker and no file parallelism, and in no Test step', () => {
     const repo = path.resolve(__dirname, '../..');
     const yml = readFileSync(path.join(repo, '.github/workflows/ci.yml'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
@@ -57,7 +57,7 @@ describe('timing checks run alone', () => {
     }
   }, 60_000);
 
-  // @promise OVD-S147
+  // @promise OVD-S150
   it.fails('every selected file has one initial assignment, with durations and with none, on a pull request and in a full run', () => {
     const repo = path.resolve(__dirname, '../..');
     const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-timing-selection-'));
@@ -154,7 +154,7 @@ describe('timing checks run alone', () => {
     }
   }, 180_000);
 
-  // @promise OVD-S149
+  // @promise OVD-S152
   it.fails('a failed timing file reds its shard and the required result, and no retry of it is planned', () => {
     const repo = path.resolve(__dirname, '../..');
     const server = path.join(repo, 'server');
@@ -205,7 +205,7 @@ describe('timing checks run alone', () => {
     }
   }, 60_000);
 
-  // @promise OVD-S150
+  // @promise OVD-S153
   it.fails('timing work that did not run is red, and only a reported skip whose recorded condition holds is allowed', () => {
     const repo = path.resolve(__dirname, '../..');
     const server = path.join(repo, 'server');
@@ -272,7 +272,7 @@ describe('timing checks run alone', () => {
     }
   }, 120_000);
 
-  // @promise OVD-S148
+  // @promise OVD-S151
   it.fails('the quarantined timing file runs once in the Quarantine step through its expiry day, then once in the Timing step', () => {
     const repo = path.resolve(__dirname, '../..');
     const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-timing-quarantine-'));
@@ -299,7 +299,7 @@ describe('timing checks run alone', () => {
     }
   }, 60_000);
 
-  // @promise OVD-S151
+  // @promise OVD-S154
   it.fails('every server test that holds a measured cost to a ratio is on the list, with its files and its timing cases', () => {
     const repo = path.resolve(__dirname, '../..');
     const listPath = path.join(repo, 'server/test/timing-files.json');
