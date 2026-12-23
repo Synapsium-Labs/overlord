@@ -478,7 +478,8 @@ describe('a request the server does not hold ends, and Renew now is offered agai
 });
 
 // Fix round 2 of review 6537. A frame's `lane` is the mode at the lane's last pass (up to a period old); the renew door reads
-// the row when it is pressed. Each case below is red on e6c4df6bc7.
+// the row when it is pressed. Each case below is red on e6c4df6bc7, but one: the answer whose body cannot be read pins a
+// branch this round added, and e6c4df6bc7 answered it the same by ending every waiting request on a shadow frame.
 describe('the door\'s answer, not a frame\'s lane, is the authority for a press (G1)', () => {
   it('a press answered live on a frame still from the shadow pass reads Requested and stays so, through the walk', async () => {
     const door = recorded();
@@ -516,6 +517,19 @@ describe('the door\'s answer, not a frame\'s lane, is the authority for a press 
     expect(pending).toHaveBeenCalledTimes(1);
     noErrorToast();
     expect(screen.queryByText(RENEW_NOW_SHADOW_TEXT)).toBeNull();
+  });
+
+  it('an answer whose body cannot be read names no mode: the frame\'s lane decides it', async () => {
+    const unreadable = vi.fn<typeof api.renewNow>(() => Promise.resolve('unreadable' as const));
+    api.renewNow = unreadable;
+    const c = 'lane-a-project-a-unreadable';
+    const view = render(page(row(c, 'coordinator', { n: 5 })));
+    await press();
+    expect(rowWords()).toMatch(/Requested/);
+    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
+    await settle();
+    expect(rowWords()).not.toMatch(/Requested/);
+    expect(renewRow()).not.toBeDisabled();
   });
 
   it('the frame\'s lane ends only a request whose door named no mode: not one unanswered, not one answered live', () => {
