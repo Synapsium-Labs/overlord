@@ -649,7 +649,9 @@ describe('ccrc pair connect: both hand-off commands turn off every forward and t
       '_pair_ssh() { echo ' + JSON.stringify(sshError) + ' >&2; return 255; }', '_pair_handoff', 'echo returned'], join(home, 'bin'));
     const lines = r.stderr.split('\n').filter((l) => /^\s*ssh\s/.test(l));
     expect(lines.length, 'one command printed: ' + r.stderr).toBe(1);
-    const words = spawnSync('bash', ['-c', 'eval "set -- $1"; printf "%s\\n" "$@"', '_', lines[0]], { encoding: 'utf8' }).stdout.split('\n').filter((w) => w !== '');
+    // Split as a shell reads it, in an environment built from scratch: the line is the step's output, so it runs with
+    // none of this process's environment (raw-spawn-census, D-5251).
+    const words = spawnSync('bash', ['-c', 'eval "set -- $1"; printf "%s\\n" "$@"', '_', lines[0]], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' } }).stdout.split('\n').filter((w) => w !== '');
     const options = new Map<string, string>();
     for (let i = 0; i < words.length; i++) if (words[i] === '-o') { const kv = words[++i] ?? ''; options.set(kv.slice(0, kv.indexOf('=')).toLowerCase(), kv.slice(kv.indexOf('=') + 1)); }
     return { code: r.code, words, options };
