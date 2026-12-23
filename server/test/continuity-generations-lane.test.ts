@@ -1617,6 +1617,8 @@ describe('shadow is structural: the lane imports nothing that sends', () => {
       '../coord/rollTarget.js', '../coord/bindingReads.js',
       '../roleOf.js', '../time/observed.js', './compactions.js', './continuityStore.js', './generationMachine.js', './generationStart.js',
       './renewalDue.js',
+      // The one redacting reader of a hold's launch checks (#5570; L0), which sends nothing.
+      '../../../shared/launch-check.js',
       // The probes piece: the round's composition and schedule (L1) and the snapshot's reader (L1); none of them sends.
       '../../../shared/continuity-card.js', './card.js', './probes.js', './probeSchedule.js',
       // The renewal act: the walk's deciders (L1). The acts are planned here and taken by `renewalActs.ts`, never imported.

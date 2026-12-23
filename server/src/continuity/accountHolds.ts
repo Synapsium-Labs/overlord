@@ -13,10 +13,17 @@
 // A SEPARATE MODULE, beside `continuityStore.ts` (slug holds-store-in-its-own-module): one table and its two writers, so the
 // store the start, generation, card and probe tables share grows by nothing.
 import type { DatabaseSync } from 'node:sqlite';
+import { recordedChecksOf, type FailedCheck } from '../../../shared/launch-check.js';
 import type { AccountHoldsRead } from '../../../shared/renewal-readings.js';
 
-/** One standing hold as the operator's read serves it: the lane, its cause, the start that held it and when. No text. */
-export interface StandingHold { readonly lane: string; readonly cause: string; readonly startId: number; readonly heldAt: number }
+/** One standing hold as the operator's read serves it: the lane, its cause, the start that held it and when, and the launch checks
+ *  that start failed, each its name and one fixed reason word. No text. `checks` is null when the hold has no record (it was written
+ *  before the record, and no check is ever guessed for it), absent when its writer was handed no check to record, and `unreadable`
+ *  when the stored value is not one this build reads whole: the hold itself still stands and is still served. */
+export interface StandingHold {
+  readonly lane: string; readonly cause: string; readonly startId: number; readonly heldAt: number;
+  readonly checks?: FailedCheck[] | null | 'unreadable';
+}
 
 export type StandingHoldsRead = { readonly ok: true; readonly holds: readonly StandingHold[] } | { readonly ok: false; readonly detail: string };
 export type HoldWrite = { readonly ok: true; readonly changed: boolean } | { readonly ok: false; readonly detail: string };
@@ -26,15 +33,17 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 /** Hold `lane` for the start `startId`. Written once per start: a standing hold, or a cleared one, from the same start or an
  *  earlier one answers `changed: false`, so a restart that asks the same start again never undoes the operator's clear. A later
  *  failing start holds a cleared lane again (a fresh `heldAt`), and moves a standing hold onto its own start id, keeping its
- *  `heldAt`. */
-export function holdAccount(db: DatabaseSync, h: { readonly lane: string; readonly startId: number; readonly at: number }): HoldWrite {
+ *  `heldAt`. `checks` are the start's failed launch checks, written with the start id they belong to and passed through the one
+ *  redacting reader once more; a call that names none records an empty list. */
+export function holdAccount(db: DatabaseSync, h: { readonly lane: string; readonly startId: number; readonly at: number; readonly checks?: readonly FailedCheck[] }): HoldWrite {
   try {
+    const { checks } = recordedChecksOf(h.checks);
     const r = db.prepare(
-      "INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES (?, 'launch-profile-unmet', ?, ?) "
-      + 'ON CONFLICT (lane) DO UPDATE SET startId = excluded.startId, '
+      "INSERT INTO overlord_account_holds (lane, cause, startId, heldAt, checks) VALUES (?, 'launch-profile-unmet', ?, ?, ?) "
+      + 'ON CONFLICT (lane) DO UPDATE SET startId = excluded.startId, checks = excluded.checks, '
       + 'heldAt = CASE WHEN overlord_account_holds.clearedAt IS NULL THEN overlord_account_holds.heldAt ELSE excluded.heldAt END, '
       + 'clearedAt = NULL, clearedBy = NULL WHERE excluded.startId > overlord_account_holds.startId',
-    ).run(h.lane, h.startId, h.at);
+    ).run(h.lane, h.startId, h.at, JSON.stringify({ startId: h.startId, checks }));
     return { ok: true, changed: Number(r.changes) === 1 };
   } catch (e) {
     return { ok: false, detail: `overlord_account_holds write failed: ${errText(e)}` };
@@ -52,12 +61,25 @@ export function clearAccountHold(db: DatabaseSync, c: { readonly lane: string; r
   }
 }
 
+/** A hold's recorded checks from its column, as {@link StandingHold} says them: `undefined` is the absent field. The
+ *  record names its own start: a server older than it, run after a rollback, moves a hold to a later start and leaves the record
+ *  as it was, so a record of another start is none of this one's. */
+function checksOf(stored: string | null, startId: number): StandingHold['checks'] {
+  if (stored === null) return null;
+  let raw: { readonly startId?: unknown; readonly checks?: unknown } | null;
+  try { raw = JSON.parse(stored) as typeof raw; } catch { return 'unreadable'; }
+  if (typeof raw?.startId !== 'number') return 'unreadable';
+  if (raw.startId !== startId) return null;
+  const { checks, unread } = recordedChecksOf(raw.checks);
+  return unread ? 'unreadable' : checks.length === 0 ? undefined : [...checks];
+}
+
 /** The standing holds, oldest first, or why they could not be read: never an empty list in place of an unread one. */
 export function standingHolds(db: DatabaseSync): StandingHoldsRead {
   try {
-    const rows = db.prepare('SELECT lane, cause, startId, heldAt FROM overlord_account_holds WHERE clearedAt IS NULL ORDER BY heldAt, lane')
-      .all() as unknown as StandingHold[];
-    return { ok: true, holds: rows.map((r) => ({ lane: r.lane, cause: r.cause, startId: r.startId, heldAt: r.heldAt })) };
+    const rows = db.prepare('SELECT lane, cause, startId, heldAt, checks FROM overlord_account_holds WHERE clearedAt IS NULL ORDER BY heldAt, lane')
+      .all() as unknown as (Omit<StandingHold, 'checks'> & { readonly checks: string | null })[];
+    return { ok: true, holds: rows.map((r) => ({ lane: r.lane, cause: r.cause, startId: r.startId, heldAt: r.heldAt, checks: checksOf(r.checks, r.startId) })) };
   } catch (e) {
     return { ok: false, detail: `overlord_account_holds read failed: ${errText(e)}` };
   }

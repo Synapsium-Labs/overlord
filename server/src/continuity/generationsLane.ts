@@ -67,6 +67,7 @@
 // The gather's optional `w1` port (W1's renewal readings, `renewalReadingsWiring.ts`) adds each wired producer's reading, and
 // `renewalInputsOf` spreads them over its `W1` defaults, so a field no producer answers keeps `W1`.
 import { CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
+import { failedChecksOf, unheldChecksOf } from '../../../shared/launch-check.js';
 import { RENEWAL_LANE_PERIOD_MS, RENEWAL_MODE_DEFAULT, SOFT_BUDGET, noteKeyText, type ProbeRoundKind } from '../../../shared/continuity.js';
 import { CARD_MAIL_MAX, type CardFacts, type CardMail, type CardNote } from '../../../shared/continuity-card.js';
 import { OVERLORD_OPERATOR_MARK } from '../../../shared/operatorMessages.js';
@@ -1428,7 +1429,8 @@ export function holdOverlordStart(deps: Pick<GenerationsDeps, 'holdsSettled' | '
   const h = holdOfStart(v.verdict, g.lane);
   if (h.kind === 'unmeasured') return;
   if (h.kind === 'hold') {
-    const w = coord.holdAccount({ lane: h.lane, startId: v.startId, at: now });
+    const checks = v.verdict === 'unmeasured' ? [] : failedChecksOf(unheldChecksOf(v.verdict.properties));
+    const w = coord.holdAccount({ lane: h.lane, startId: v.startId, at: now, checks });
     if (!w.ok) { deps.log(`ccrc-server: generations: the account hold for start ${v.startId} could not be written (${w.detail}); asked again next pass`); return; }
     if (w.changed) deps.log(`ccrc-server: generations: the Overlord's start ${v.startId} loaded what its launch profile does not list from ${h.lane}'s own configuration; ${h.lane} is held out of its ordered list until the operator clears it`);
   }
