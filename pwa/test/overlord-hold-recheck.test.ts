@@ -12,7 +12,7 @@ import { useFleetStore } from '../src/stores/fleet';
 
 // @promise OVD-S155
 it.fails('one tap re-checks every standing hold, and each hold says still fails, passes now or cannot tell in the agreed words', async () => {
-  const lanes = ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-e', 'lane-f', 'lane-g', 'lane-h'];
+  const lanes = ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-e', 'lane-f', 'lane-g', 'lane-h', 'lane-i'];
   const holds = lanes.map((lane, i) => ({ lane, cause: 'launch-profile-unmet', startId: 10 + i, heldAt: 1_700_000_000_000 + i, checks: null }));
   const lists = [{ check: 'skills', word: 'unmeasured' }, { check: 'agents', word: 'unmeasured' }];
   const answers = [
@@ -25,6 +25,8 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
     { answer: 'cannot-tell', why: 'not-measured', build: null, checks: lists },
     // Held for what the account loaded, and now failing only on the launch's own settings.
     { answer: 'still-fails', why: null, build: '2.1.340', checks: [{ check: 'remote-control', word: 'differs-from-profile' }, { check: 'permission-mode', word: 'differs-from-profile' }] },
+    // One this console cannot read whole.
+    { answer: 'still-fails', why: null, build: '2.1.340', checks: [{ check: 'later-check', word: 'later-word' }] },
   ];
   const said = [
     'Re-check: still fails. tools failed (not in the profile); skills unmeasured.',
@@ -35,6 +37,7 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
     'Re-check: cannot tell. skills unmeasured; agents unmeasured, on Claude Code 2.1.340.',
     'Re-check: cannot tell. skills unmeasured; agents unmeasured.',
     'Re-check: still fails. remote-control failed (differs from the profile); permission-mode failed (differs from the profile).',
+    'Re-check: this answer could not be read.',
   ];
   const note = 'This reads what each held start loaded at the time. It does not look at the accounts now, and it changes nothing.';
   const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -48,13 +51,18 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
     return json({ ok: true, holds: holds.map((h, i) => ({ lane: h.lane, startId: h.startId, heldAt: h.heldAt, ...answers[i] })) });
   });
   Object.assign(api, createApi(doors as unknown as typeof fetch));
-  useFleetStore.setState({ accountsHeard: true, roster: [...lanes, 'lane-i'].map((id) => ({ id, label: id, hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' })) as never });
+  useFleetStore.setState({ accountsHeard: true, roster: [...lanes, 'lane-j'].map((id) => ({ id, label: id, hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' })) as never });
   const ctx = { confirmFor: () => null, ask: () => undefined, held: () => false } as unknown as SectionCtx;
   const { container } = render(createElement(AccountFactsCard, { ctx }));
   const button = (words: string): HTMLButtonElement | undefined => [...container.querySelectorAll('button')].find((b) => b.textContent === words);
   const hold = (lane: string): string => container.querySelector(`[data-account-hold="${lane}"]`)?.textContent ?? '';
-  // Every piece of text the card draws, whole.
-  const texts = (): string[] => [...container.querySelectorAll('*')].filter((el) => el.children.length === 0).map((el) => el.textContent?.trim() ?? '').filter((t) => t !== '');
+  // Every piece of text the card draws, one inside a marked-up sentence too; and what a screen reader or a tooltip says.
+  const texts = (): string[] => [...container.querySelectorAll('*')].flatMap((el) => [...el.childNodes]).filter((n) => n.nodeType === Node.TEXT_NODE)
+    .map((n) => n.textContent ?? '').filter((t) => t.trim() !== '');
+  const labels = (): string[] => [...container.querySelectorAll('[title], [aria-label]')].flatMap((el) => [el.getAttribute('title') ?? '', el.getAttribute('aria-label') ?? '']);
+  // `all` less each of `known` once, the longest first, and less the one sentence on clearing that is agreed.
+  const beyond = (all: string, known: readonly string[]): string => [...known].sort((x, y) => y.length - x.length)
+    .reduce((rest, k) => rest.replace(k, '\n'), all).replaceAll('The hold stays until you clear it.', '\n');
   try {
     await waitFor(() => expect(container.querySelector('[data-hold-clear="lane-a"]')).not.toBeNull());
     // Nothing is asked and nothing is said before the tap.
@@ -62,7 +70,7 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
     expect(container.textContent).toContain(note);
     expect(container.textContent).not.toContain('Re-check:');
     expect(asked).toEqual(['GET /api/continuity/account-holds']);
-    const before = texts();
+    const [before, labelled] = [texts(), labels()];
     fireEvent.click(button('Re-check the holds')!);
     await waitFor(() => expect(button('Re-checking…')).toBeDefined());
     // A second tap while it runs asks nothing more.
@@ -72,9 +80,12 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
     lanes.forEach((lane, i) => expect(hold(lane)).toContain(said[i]));
     // Each line once, and an account with no hold gets none.
     expect(container.textContent?.split('Re-check: ')).toHaveLength(said.length + 1);
-    expect(container.querySelector('[data-account-facts="lane-i"]')?.textContent).not.toContain('Re-check:');
-    // Nothing else the answer brings speaks of the account, of blame or of clearing: the hold and its own Clear stay as they were.
-    for (const t of texts().filter((x) => !before.includes(x) && !said.includes(x))) expect(t).not.toMatch(/account|clear|safe|ready|fault|blame/i);
+    expect(container.querySelector('[data-account-facts="lane-j"]')?.textContent).not.toContain('Re-check:');
+    // Nothing else the answer brings speaks of the account, of blame or of clearing, in the text as a whole, in a part of a sentence or
+    // in a label: the hold and its own Clear stay as they were.
+    for (const t of [beyond(container.textContent ?? '', [...said, ...before]), beyond(labels().join('\n'), [...said, ...labelled])]) {
+      expect(t).not.toMatch(/account|clear|safe|ready|fault|blame/i);
+    }
     for (const lane of lanes) expect(container.querySelector<HTMLButtonElement>(`[data-hold-clear="${lane}"]`)?.disabled).toBe(false);
     // It asked its one read, once, and never cleared, saved or changed anything.
     expect(asked.filter((x) => x.endsWith('/recheck'))).toEqual(['GET /api/continuity/account-holds/recheck']);
@@ -91,7 +102,7 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
 });
 
 // @promise OVD-S155
-it.fails('an answer is shown only beside its own hold, and one the console cannot read whole is never passes now', async () => {
+it.fails('an answer is shown only beside its own standing hold, and one the console cannot read whole is said as that', async () => {
   const heldAt = 1_700_000_000_000;
   const holds = ['lane-a', 'lane-b'].map((lane) => ({ lane, cause: 'launch-profile-unmet', startId: 4, heldAt, checks: null }));
   const pass = { lane: 'lane-a', startId: 4, heldAt, answer: 'passes-now', why: null, build: '2.1.340', checks: [] as unknown };
@@ -117,12 +128,44 @@ it.fails('an answer is shown only beside its own hold, and one the console canno
   expect(other).not.toContain('Re-check:');
   // An account that has since been held by a later start, and one that is not held here: neither answer is this hold's.
   for (const h of await drawn({ ok: true, holds: [{ ...pass, startId: 5 }, { ...pass, lane: 'lane-c' }] })) expect(h).not.toContain('Re-check:');
-  // A check beside a pass, a word this console does not know, or a part missing: not read whole, so never a pass.
+  // A check beside a pass, a failure with no failed check, a word this console does not know (alone or beside one it does), or a part
+  // missing: not read whole. The console says that it could not read it, and nothing of what it may have said.
   const { checks: _checks, ...noChecks } = pass;
   const { why: _why, ...noWhy } = pass;
-  for (const row of [{ ...pass, checks: [{ check: 'tools', word: 'not-in-profile' }] }, { ...pass, checks: [{ check: 'later-check', word: 'later-word' }] },
-    { ...pass, checks: 'none' }, { ...pass, checks: null }, { ...pass, why: 'not-measured' }, { ...pass, why: 'a-later-word' }, { ...pass, answer: 'passes' }, noChecks, noWhy]) {
-    for (const h of await drawn({ ok: true, holds: [row] })) expect(h).not.toMatch(/passes now/i);
+  const [known, later] = [{ check: 'tools', word: 'not-in-profile' }, { check: 'later-check', word: 'later-word' }];
+  const fails = { ...pass, answer: 'still-fails', checks: [known] };
+  const cannot = { ...pass, answer: 'cannot-tell', why: 'not-measured', checks: [{ check: 'skills', word: 'unmeasured' }] };
+  for (const row of [{ ...pass, checks: [known] }, { ...pass, checks: [later] }, { ...pass, checks: 'none' }, { ...pass, checks: null }, { ...pass, why: 'not-measured' },
+    { ...pass, why: 'a-later-word' }, { ...pass, answer: 'passes' }, noChecks, noWhy, { ...fails, checks: [later] }, { ...fails, checks: [known, later] },
+    { ...fails, checks: [{ check: 'tools', word: 'later-word' }] }, { ...fails, checks: [{ check: 'later-check', word: 'not-in-profile' }] }, { ...fails, checks: [] },
+    { ...fails, checks: cannot.checks }, { ...fails, checks: null }, { ...cannot, why: 'a-later-word' }, { ...cannot, checks: [...cannot.checks, later] }]) {
+    const [unread, beside] = await drawn({ ok: true, holds: [row] });
+    expect([row, unread]).toEqual([row, expect.stringContaining('Re-check: this answer could not be read.')]);
+    expect([row, unread]).toEqual([row, expect.not.stringMatching(/passes now|still fails/i)]);
+    expect(beside).not.toContain('Re-check:');
+  }
+  // Once the operator has cleared a hold there is nothing left to re-check, so its row drops the line, whether or not the
+  // holds can be read again.
+  for (const again of [200, 502]) {
+    let reads = 0;
+    Object.assign(api, createApi(vi.fn(async (path: unknown) => {
+      if (String(path).endsWith('/clear')) return json({ ok: true, lane: 'lane-a' });
+      if (String(path).endsWith('/recheck')) return json({ ok: true, holds: [pass] });
+      reads += 1;
+      if (reads === 1) return json({ ok: true, holds });
+      return again === 200 ? json({ ok: true, holds: holds.slice(1) }) : new Response('{"ok":false,"error":"unmeasured"}', { status: again, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch));
+    const { container } = render(createElement(AccountFactsCard, { ctx }));
+    const row = (): string => container.querySelector('[data-account-hold="lane-a"]')?.textContent ?? '';
+    try {
+      await waitFor(() => expect(container.textContent).toContain('Re-check the holds'));
+      fireEvent.click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Re-check the holds')!);
+      await waitFor(() => expect(row()).toContain(passes));
+      fireEvent.click(container.querySelector('[data-hold-clear="lane-a"]')!);
+      await waitFor(() => expect([row(), reads]).toEqual([expect.stringContaining('The hold was cleared.'), 2]));
+      await waitFor(() => expect(row()).not.toContain('Re-check:'));
+      expect(row()).toContain('The hold was cleared.');
+    } finally { cleanup(); }
   }
 });
 

@@ -3,7 +3,7 @@
 // checks }`. `answer` is `still-fails`, `passes-now` or `cannot-tell`; `why` is null but for `cannot-tell`; `checks` is each check that
 // did not hold as `{ check, word }`, read as a set. It describes what that start loaded then, never the account now. That sign-in
 // guards it is pinned in `account-holds-route.test.ts`. Each case builds its own server over a fixture HOME and removes it.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
@@ -100,24 +100,32 @@ it.fails('a report that is missing, unreadable, of another launch profile or unm
       toolServers: ['door'], startContext: [] };
     const extra = { ...clean, tools: [...clean.tools, 'mcp__notes__search'] };
     let n = 0;
-    // A start with its report, or with none, and the hold it placed.
-    const held = (lane: string, over: Partial<StartLoadsReport> | null): number => {
+    // A start of a body on `lane` with its report, or with none.
+    const start = (lane: string, over: Partial<StartLoadsReport> | null): number => {
       n += 1;
-      const [sessionId, reportId, uuid] = [`${lane}-overlord`, `r-${lane}-1`, 'u-1'];
+      const [sessionId, reportId, uuid] = [`${lane}-overlord`, `r-${lane}-${n}`, 'u-1'];
       const s = c.insertStart({ sessionId, reportId, uuid, source: 'startup', model: null, rowIncarnation: null, reportedAt: n, receivedAt: n });
-      const startId = (s as { id: number }).id;
       if (over !== null) {
         expect(c.insertStartLoads(sessionId, { profileRole: 'overlord', profileDigest: e.digest, launchRc: 'off', claudeVersion: '2.1.340',
           permissionMode: 'bypassPermissions', cwdInWorkspace: true, carriedFrom: null, loaded: clean, ...over,
           fromId: sessionId, fromUuid: uuid, reportId, bodySha256: 'b'.repeat(64), reportedAt: n }, n)).toMatchObject({ ok: true, fresh: true });
       }
+      return (s as { id: number }).id;
+    };
+    // That start and the hold it placed. The same body started clean before it and again after it: neither start is the one held, so
+    // neither may answer for it, whatever its own report lacks.
+    const held = (lane: string, over: Partial<StartLoadsReport> | null): number => {
+      start(lane, {});
+      const startId = start(lane, over);
       c.holdAccount({ lane, startId, at: n, checks: [{ check: 'tools', reason: 'not-in-profile' }] });
+      start(lane, {});
       return startId;
     };
     held('lane-a', { loaded: extra });
     held('lane-b', null);
-    // A hold whose start is not on record at all.
+    // A hold whose start is not on record at all, though the body has started clean since.
     c.holdAccount({ lane: 'lane-c', startId: 999, at: n, checks: [{ check: 'tools', reason: 'not-in-profile' }] });
+    start('lane-c', {});
     // A stored report cut short, and one that parses to no report. Neither says what the start loaded, so neither can pass or fail.
     for (const lane of ['lane-d', 'lane-e']) {
       c.db.prepare('UPDATE continuity_start_loads SET loaded = ? WHERE startId = ?').run(lane === 'lane-d' ? '{"tools":["mcp' : '[]', held(lane, { loaded: extra }));
@@ -208,10 +216,11 @@ it.fails('a check an old report cannot answer is unmeasured, never held and neve
     const workspace = '[{"check":"workspace","reason":"outside-workspace"},{"check":"hooks","reason":"not-in-profile"}]';
     // The hook's command is part of the launch profile, so under today's profile another hook is an extra one.
     expect(await said({}, { hooks: hook }, hooks)).toBe('still-fails hooks:not-in-profile');
-    // The constitution is not: one workspace file that is not today's may be an older one. Its known predecessor holds, as in the check.
+    // The constitution is not: one workspace file that is not today's may be an older one. Its known predecessor holds, as in the check,
+    // for as long as the profile names one.
     expect(await said({}, { instructions: [memory('9'.repeat(64))] }, hooks)).toBe('cannot-tell instructions:unmeasured');
     expect(await said({}, { instructions: [memory('9'.repeat(64))], hooks: hook }, hooks)).toBe('still-fails hooks:not-in-profile instructions:unmeasured');
-    expect(await said({}, { instructions: [memory(e.constitutionPredecessorSha256!)] }, hooks)).toBe('passes-now');
+    expect(await said({}, { instructions: [memory(e.constitutionPredecessorSha256 ?? e.constitutionSha256)] }, hooks)).toBe('passes-now');
     // A file too many, none, or one from outside the workspace is told by the report alone.
     expect(await said({}, { instructions: [memory(e.constitutionSha256), users] }, hooks)).toBe('still-fails instructions:not-in-profile workspace:outside-workspace');
     expect(await said({}, { instructions: [] }, hooks)).toBe('still-fails instructions:not-loaded');
@@ -221,9 +230,22 @@ it.fails('a check an old report cannot answer is unmeasured, never held and neve
     expect(await said({}, {}, workspace)).toBe('cannot-tell workspace:unmeasured');
     expect(await said({}, { hooks: hook }, workspace)).toBe('still-fails hooks:not-in-profile workspace:unmeasured');
     expect(await said({ cwdInWorkspace: false }, {}, workspace)).toBe('still-fails workspace:outside-workspace');
-    // A record nobody can read may have said it too, so it never passes. One of another start is none of this hold's.
-    expect(await said({}, {}, '{"startId":')).toMatch(/^cannot-tell/);
+    // A record nobody can read may have said it too, so it never passes; nor does one that names a check or a word this build does not
+    // know, alone or beside one it does. One of another start is none of this hold's.
+    for (const record of ['{"startId":', '[{"check":"later-check","reason":"later-word"}]', '[{"check":"later-check","reason":"not-in-profile"}]',
+      '[{"check":"tools","reason":"later-word"}]', '[{"check":"hooks","reason":"not-in-profile"},{"check":"later-check","reason":"later-word"}]']) {
+      expect([record, await said({}, {}, record)]).toEqual([record, expect.stringMatching(/^cannot-tell/)]);
+    }
     expect(await said({}, {}, '{"startId":9999,"checks":[{"check":"workspace","reason":"outside-workspace"}]}')).toBe('passes-now');
+    // Any one check left unmeasured is enough: all the others hold, and the hold still does not pass. (An instruction list nobody read
+    // leaves the workspace unmeasured with it; instructions alone are the older constitution above.)
+    const alone: [string, Partial<StartLoadsReport>, Partial<StartLoadsReport['loaded']>][] = [['tools', {}, { tools: 'unmeasured' }],
+      ['tool-servers', {}, { toolServers: 'unmeasured' }], ['skills', {}, { skills: 'unmeasured' }], ['agents', {}, { agents: 'unmeasured' }],
+      ['hooks', {}, { hooks: 'unmeasured' }], ['remote-control', { launchRc: null }, {}], ['permission-mode', { permissionMode: null }, {}],
+      ['workspace', { cwdInWorkspace: null }, {}]];
+    for (const [check, over, loaded] of alone) expect(await said(over, loaded, hooks)).toBe(`cannot-tell ${check}:unmeasured`);
+    expect(await said({}, { instructions: 'unmeasured' }, hooks)).toBe('cannot-tell instructions:unmeasured workspace:unmeasured');
+    expect(await said({ profileRole: null, profileDigest: null }, {}, hooks)).toMatch(/^cannot-tell/);
     // A hold older than the record is judged on its report, and one with none cannot be.
     expect(await said({}, {}, null)).toBe('passes-now');
     expect(await said({}, { hooks: hook }, null)).toBe('still-fails hooks:not-in-profile');
@@ -241,7 +263,7 @@ it.fails('a check an old report cannot answer is unmeasured, never held and neve
 });
 
 // @promise OVD-S155
-it.fails('a re-check writes nothing: every table, the roster and the session\'s files stay as they were, and nothing runs on the box', async () => {
+it.fails('a re-check writes nothing: the store and every file under the home stay as they were, none is added, and nothing runs on the box', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   for (const d of ['.ccrc', '.cc-sessions']) mkdirSync(path.join(home, d));
   const roster = path.join(home, '.ccrc', 'accounts.json');
@@ -275,11 +297,18 @@ it.fails('a re-check writes nothing: every table, the roster and the session\'s 
       c.holdAccount({ lane, startId: (s as { id: number }).id, at: i, checks: [{ check: 'skills', reason: 'not-in-profile' }] });
     }
     c.clearAccountHold({ lane: 'lane-d', by: 'device-1', at: 9 });
-    const tables = c.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[];
-    // Every row of every table, the connection's own count of rows it changed, the files' bytes and the calls to the box.
-    const state = (): string => JSON.stringify([tables.map((t) => [t.name, c.db.prepare(`SELECT * FROM "${t.name}"`).all()]),
-      c.db.prepare('SELECT total_changes() AS n').get(), files.map((f) => readFileSync(f, 'base64')), calls]);
+    // The store's whole schema and every row of every table, the connection's own count of rows it changed, every file and folder under
+    // the home but the store's own with each file's bytes, and the calls to the box.
+    const state = (): string => {
+      const schema = c.db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all() as { type: string; name: string }[];
+      const under = readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => !/^coord\.db(-wal|-shm)?$/.test(f.name))
+        .map((f) => [path.join(f.parentPath, f.name), f.isFile() ? readFileSync(path.join(f.parentPath, f.name), 'base64') : '']).sort();
+      return JSON.stringify([schema, schema.filter((t) => t.type === 'table').map((t) => c.db.prepare(`SELECT * FROM "${t.name}"`).all()),
+        c.db.prepare('SELECT total_changes() AS n').get(), under, calls]);
+    };
     const before = state();
+    // The roster and the session's files are among what is compared.
+    for (const f of files) expect(before).toContain(f);
     const url = '/api/continuity/account-holds/recheck';
     const first = await app.inject({ method: 'GET', url });
     expect(first.statusCode).toBe(200);
