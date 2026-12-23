@@ -6817,7 +6817,8 @@ _pair_record() {
   PR_STATE=absent; PR_ID=""; PR_DEST=""; PR_HOSTKEY=""; PR_AGENT=""; PR_ORIGIN=""; PR_DIGEST=""; PR_TOKENFILE=""
   if [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; then return 0; fi
   PR_STATE=unreadable
-  _pair_private "$PAIR_PENDING_FILE" || return 0
+  # `read` drops a NUL, so the bytes as stored decide: a NUL anywhere is no record (review F2), by ccrc's one detector.
+  _pair_private "$PAIR_PENDING_FILE" && ! _box_env_has_nul "$PAIR_PENDING_FILE" || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then [ "$line" = 'ccrc-pair-pending 1' ] || return 0; continue; fi
@@ -6832,7 +6833,10 @@ _pair_record() {
     && [ -n "$PR_HOSTKEY" ] && [ -n "$PR_AGENT" ] && [ -n "$PR_ORIGIN" ] && [[ "$PR_DIGEST" =~ ^[0-9a-f]{64}$ ]] || return 0
   tf="$HOME/.ccrc/$PR_TOKENFILE"
   if [ -e "$tf" ] || [ -L "$tf" ]; then
-    _pair_private "$tf" && { IFS= read -r -N 65 tok < "$tf" || [ -n "$tok" ]; } && [[ "$tok" =~ ^[0-9a-f]{64}$ ]] || return 0
+    # The token file as the step writes it, by its bytes as stored: exactly 64, all lowercase hex (`read` drops a NUL, so
+    # the length decides one after the 64; one inside them leaves 63 for the pattern).
+    _pair_private "$tf" && [ "$(( $(wc -c < "$tf") ))" -eq 64 ] \
+      && { IFS= read -r -N 65 tok < "$tf" || [ -n "$tok" ]; } && [[ "$tok" =~ ^[0-9a-f]{64}$ ]] || return 0
   fi
   PR_STATE=ok
 }
@@ -6851,7 +6855,8 @@ _pair_hostkey() {
     case "$k" in hostname) host=$v ;; port) port=$v ;; hostkeyalias) alias=$v ;; esac
   done <<< "$route"
   [ -n "$host" ] && [[ "$port" =~ ^[0-9]+$ ]] || _pair_say 13 unmeasured
-  if [ -n "$alias" ] && [ "$alias" != none ]; then host=$alias
+  # Any alias ssh -G names is the entry, as given: `HostKeyAlias none` is an alias called none, never "no alias" (review).
+  if [ -n "$alias" ]; then host=$alias
   elif [ "$port" != 22 ]; then host="[$host]:$port"; fi
   line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
   [ -n "$line" ] && PHK="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')" && [ -n "$PHK" ] || _pair_say 13 unmeasured
@@ -6904,7 +6909,9 @@ _pair_handoff() {
           _pair_say 13 unmeasured; }
         _pair_ctl_band_warn
         local cmd
-        printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o StrictHostKeyChecking=yes %s -N -f %q" "$off" "$PAIR_DEST"
+        # UpdateHostKeys=no: this sign-in is real, and ssh's default would add the fleet box's other host keys to
+        # known_hosts (review: one line became two); this command's own, the accept command above is not changed by it.
+        printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o StrictHostKeyChecking=yes -o UpdateHostKeys=no %s -N -f %q" "$off" "$PAIR_DEST"
         printf '%s: pair connect: this box'"'"'s SSH key is locked, and this step never uses an agent or changes the key. On your own terminal, run the command below and type the passphrase once. It opens one connection to the fleet box that waits in the background and closes itself after 5 minutes idle. While it stands, other processes running as this user can use that connection. Then run this step again: it uses that connection and closes it when it ends.\n  %s\n' "$PROG" "$cmd" >&2
         exit 14
       fi ;;
@@ -6975,7 +6982,19 @@ _pair_commit_fleet() {
 
 _pair_commit_server() {
   # The env file by its one name (BOX_ENV_FILE), the file `_pair_server_side` reads, with the temporary name beside it.
-  local env="$BOX_ENV_FILE" t="${BOX_ENV_FILE%/*}/.ccrc.env.pair.$PR_ID" tok=""
+  local env="$BOX_ENV_FILE" t="${BOX_ENV_FILE%/*}/.ccrc.env.pair.$PR_ID" tok="" lrc=0 took=0
+  # One writer at a time: the read, the check and the rename below are one act under ~/.ccrc/update.lock, the lock
+  # ccrc.env's line writers (`settings set`, `auth`) hold, so a second pairing reads this one's token and stops (review:
+  # two at once lost one). Taken before the read and never waited for; each refusal is 13 with nothing written, its
+  # own word on the JSON line (stderr stays empty, spec D8).
+  [ -n "$UPD_LOCK_FD" ] || took=1
+  _ver_lock_try || lrc=$?
+  case "$lrc" in
+    0) ;;
+    1) _pair_say 13 unmeasured '"lock":"busy"' ;;
+    2) _pair_say 13 unmeasured '"lock":"no-flock"' ;;
+    *) _pair_say 13 unmeasured '"lock":"unmeasured"' ;;
+  esac
   IFS= read -r tok < "$HOME/.ccrc/$PR_TOKENFILE" || [ -n "$tok" ] || _pair_say 13 unmeasured
   _pair_server_side
   [ "$PSS_STATE" != unreadable ] || _pair_say 13 unmeasured
@@ -6985,6 +7004,7 @@ _pair_commit_server() {
     { if [ -e "$env" ]; then grep -v -e '^CCRC_AGENT_URL=' -e '^CCRC_AGENT_TOKEN=' -e '^CCRC_PAIR_ID=' "$env"; [ $? -le 1 ] || exit 1; fi
       printf 'CCRC_AGENT_URL=%s\nCCRC_AGENT_TOKEN=%s\nCCRC_PAIR_ID=%s\n' "$PAIR_AGENT" "$tok" "$PR_ID"; } > "$t" ) \
     && mv -f -- "$t" "$env" || { rm -f -- "$t"; _pair_say 13 unmeasured; }
+  [ "$took" -eq 0 ] || _upd_unlock
 }
 
 _pair_recheck() {
