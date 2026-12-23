@@ -2,7 +2,9 @@
 // palette's Renew now, for a coordinator and for the Overlord, at a phone width and a desk width in both skins, in a real
 // Chrome over the production build. What jsdom cannot hold: the row is drawn inside the viewport with its words whole (no
 // text clipped or ellipsized, the page never scrolling sideways), and the palette lists Renew now, enabled, inside the
-// viewport. The coordinator's row carries the longest words this wave draws: a due under a standing hold-off.
+// viewport. The coordinators' rows carry the longest generation words this wave draws: a due under a standing hold-off, live
+// and in shadow (review 6537 M8). The outcome words (Renewed, and Not restored with its cause) need a press and a later frame,
+// so they are not drawn here: the jsdom cases in `test/session-renew-request.test.tsx` hold them.
 //
 // Run: `( cd pwa && CCRC_CHROME=<a Chrome or Chromium binary> ./node_modules/.bin/vitest run --config vitest.browser.config.ts browser/renew-control-look.browser.test.ts )`.
 // `CCRC_SHOTS=<a directory>` keeps one picture of the card and one of the palette per view and session.
@@ -23,6 +25,11 @@ const COORDINATOR = fleetSession({
   name: null, status: 'idle', bucket: 'idle', role: 'coordinator',
   generation: { kind: 'live', term: 1, n: 5, due: { kind: 'due', why: 'hard-cap', cls: 'hard' }, holdOff: { until: HOLD_UNTIL }, lane: 'live' },
 });
+const SHADOW_COORDINATOR = fleetSession({
+  id: 'lane-a-project-b', wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w/project-a', workspace: null,
+  name: null, status: 'idle', bucket: 'idle', role: 'coordinator',
+  generation: { kind: 'live', term: 1, n: 7, due: { kind: 'due', why: 'hard-cap', cls: 'hard' }, holdOff: { until: HOLD_UNTIL }, lane: 'shadow' },
+});
 const OVERLORD = fleetSession({
   id: 'lane-a-overlord', wrapper: 'lane-a', home: 'lane-a', project: 'project-a', workdir: '/w/project-a', workspace: null,
   name: null, status: 'idle', bucket: 'idle', role: 'overlord',
@@ -34,7 +41,7 @@ const FIXTURE: AppFixture = {
     '/api/projects': { roots: ['/w'], projects: [{ name: 'project-a', workdir: '/w/project-a' }] },
     '/api/runs': [], '/api/claims': [],
   },
-  fleetFrames: [{ type: 'fleet', sessions: [COORDINATOR, OVERLORD] }],
+  fleetFrames: [{ type: 'fleet', sessions: [COORDINATOR, SHADOW_COORDINATOR, OVERLORD] }],
 };
 
 let dist: string | undefined;
@@ -90,7 +97,8 @@ async function rowFaults(page: Page): Promise<{ faults: string[]; text: string; 
 
 describe('the Renew now row and the palette, at a phone and at a desk', () => {
   for (const view of VIEWS) {
-    for (const [who, session, words] of [['a coordinator', COORDINATOR, /held off/], ['the Overlord', OVERLORD, /generation 12/i]] as const) {
+    for (const [who, session, words] of [['a coordinator', COORDINATOR, /held off/], ['a coordinator in shadow', SHADOW_COORDINATOR,
+      /recorded in shadow · renewal waits: held off/], ['the Overlord', OVERLORD, /generation 12/i]] as const) {
       it(`${who}, ${named(view)}`, async () => {
         const { ctx, page, errors } = await openApp(browser!, view, FIXTURE);
         try {
