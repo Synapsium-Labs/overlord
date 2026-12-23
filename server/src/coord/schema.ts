@@ -6011,6 +6011,26 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TABLE kit_package_templates (name TEXT NOT NULL, version TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,
     PRIMARY KEY (name, version, path));
   `,
+
+  // ── 192: user_version 191 -> 192 ──────────────────────────────────────────
+  // The failed launch checks of an account hold (issue #5570, spec 2026-12-21-overlord-launch-check-diagnosis-design.md, slice
+  // hold-reason): `overlord_account_holds.checks`, the JSON `{ startId, checks: [{ check, reason }] }`, each word one of
+  // `shared/launch-check.ts`'s closed lists and nothing of what the start loaded (ruling 1429). ONE writer, the hold's own,
+  // `continuity/accountHolds.ts#holdAccount`. NO BACKFILL: a hold written before this entry reads null, "not recorded", and no
+  // check is guessed for it. ONE COLUMN of that table: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never
+  // names it; its inserts leave it null, and its move of a hold to a later start leaves the record of the start before, which is
+  // why the record names its start and the reader takes another start's as none.
+  // And `overlord_designation.attemptFindings`: what the settle found of the last attempt when it stopped that start, the JSON
+  // `{ sessionId, build, checks: [{ check, word }] }`, a word being a reason or `unmeasured`, which the start lane's stop item says
+  // instead of judging the stored report again. Written with the attempt's outcome by `overlordDesignationStore.ts#failPendingInTx`
+  // and nothing else. NO BACKFILL: null reads "not on record". It names its attempt, for the same rollback.
+  // The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 191 before
+  // this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE overlord_account_holds ADD COLUMN checks TEXT;
+  ALTER TABLE overlord_designation ADD COLUMN attemptFindings TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a
