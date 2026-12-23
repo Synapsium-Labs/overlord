@@ -1,7 +1,7 @@
 // Explain a failed Overlord start, slice `hold-recheck` (spec docs/superpowers/specs/2026-12-21-overlord-launch-check-diagnosis-design.md,
 // issue #5570): the read-only re-check of the standing holds in Settings, The Overlord, Account facts. The card's own client is built
 // over a stand-in fetch, so what is pinned is the path it asks and the words it shows, not a method's name. The server's half is in
-// `server/test/continuity-start-loads-route.test.ts` and `account-holds-route.test.ts`. Neutral names only.
+// `server/test/account-holds-recheck.test.ts` and `account-holds-route.test.ts`. Neutral names only.
 import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
@@ -10,7 +10,7 @@ import type { SectionCtx } from '../src/screens/settings/overlordCards';
 import { AccountFactsCard } from '../src/screens/settings/AccountFactsCard';
 import { useFleetStore } from '../src/stores/fleet';
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('one tap re-checks every standing hold, and each hold says still fails, passes now or cannot tell in the agreed words', async () => {
   const lanes = ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-e', 'lane-f', 'lane-g', 'lane-h'];
   const holds = lanes.map((lane, i) => ({ lane, cause: 'launch-profile-unmet', startId: 10 + i, heldAt: 1_700_000_000_000 + i, checks: null }));
@@ -90,7 +90,7 @@ it.fails('one tap re-checks every standing hold, and each hold says still fails,
   } finally { cleanup(); }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('an answer is shown only beside its own hold, and one the console cannot read whole is never passes now', async () => {
   const heldAt = 1_700_000_000_000;
   const holds = ['lane-a', 'lane-b'].map((lane) => ({ lane, cause: 'launch-profile-unmet', startId: 4, heldAt, checks: null }));
@@ -126,7 +126,7 @@ it.fails('an answer is shown only beside its own hold, and one the console canno
   }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('a re-check that fails says so and that nothing changed, and an older server is said as that', async () => {
   const holds = [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 4, heldAt: 1_700_000_000_000, checks: null }];
   useFleetStore.setState({ accountsHeard: true, roster: [{ id: 'lane-a', label: 'lane-a', hue: 'cyan', homeAble: true, hidden: false, pool: 'pool-a' }] as never });
@@ -154,7 +154,7 @@ it.fails('a re-check that fails says so and that nothing changed, and an older s
   for (const body of [{ ok: true }, { ok: true, holds: 'none' }, []]) expect(await drawn(200, body)).toMatch(/The holds could not be re-checked \([^)]+\)\. Nothing changed\./);
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('a re-check never shows a path, a digest, a credential, file contents or an extra\'s name, even when the answer carries one', async () => {
   // The credential shape is assembled here, so this file holds none. The last ones are plain names of what a start loaded, and a build
   // that is no version.

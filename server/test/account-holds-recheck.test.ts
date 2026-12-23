@@ -20,7 +20,7 @@ import { buildServer } from '../src/server.js';
 import { systemTimePorts } from '../src/time/system.js';
 import type { ClaudeCodeOwnLists } from '../../shared/overlord-sandbox.js';
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('each standing hold is answered from its own start\'s report, never a newer one: still fails, passes now or cannot tell', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   mkdirSync(path.join(home, '.ccrc'));
@@ -80,7 +80,7 @@ it.fails('each standing hold is answered from its own start\'s report, never a n
   } finally { await app.close(); c.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('a report that is missing, unreadable, of another launch profile or unmeasured is cannot tell, and spoils no other hold', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   mkdirSync(path.join(home, '.ccrc'));
@@ -164,7 +164,7 @@ it.fails('a report that is missing, unreadable, of another launch profile or unm
   } finally { await app.close(); c.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('a check an old report cannot answer is unmeasured, never held and never the account\'s failure', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   mkdirSync(path.join(home, '.ccrc'));
@@ -240,7 +240,7 @@ it.fails('a check an old report cannot answer is unmeasured, never held and neve
   } finally { await app.close(); c.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('a re-check writes nothing: every table, the roster and the session\'s files stay as they were, and nothing runs on the box', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   for (const d of ['.ccrc', '.cc-sessions']) mkdirSync(path.join(home, d));
@@ -293,7 +293,7 @@ it.fails('a re-check writes nothing: every table, the roster and the session\'s 
   } finally { await app.close(); c.db.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
-// @promise TBD-recheck
+// @promise OVD-S155
 it.fails('the answer and the server log say only check names and fixed words, whatever the start reported or the hold recorded', async () => {
   const home = mkdtempSync(path.join(tmpdir(), 'ccrc-recheck-'));
   mkdirSync(path.join(home, '.ccrc'));
