@@ -557,3 +557,134 @@ it('Throne Room bounds the reading column beside reports and aligns it with the 
     } finally { await ctx.close(); }
   }
 });
+
+// @promise OVD-S155, OVD-S156, OVD-S157, OVD-S158, OVD-S159, OVD-S160
+it.fails('Throne modes preserve evidence, drafts and confirmed decisions across the review journey', async () => {
+  // The fixture never asks a real coordinator or applies a live decision.
+  async function reviewRoom(skin: string, width: number) {
+    const base = fixtureFor(12);
+    const request = {
+      id: 41, state: 'needs-you', group: 'needs-you', owner: 'Atlas', news: 'Release is ready for review',
+      lastNewsAt: NOW - 9000, openedAt: NOW - 10000, closedAt: null, revision: 3, parentRequestId: null,
+      takenFrom: null, citedMessageIds: [], escalation: { at: NOW - 5000, reason: 'needs-proposal', actId: 8 },
+    };
+    const opened = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/health': { ok: true, caps: ['overlord-v1', 'overlord-route-v1'] } },
+    });
+    const { page, ctx } = opened;
+    const writes: string[] = [];
+    let revision = 3;
+    await ctx.route('**/api/requests', route => route.fulfill({ json: { ok: true, at: NOW, requests: [
+      { ...request, revision }, { ...request, id: 42, escalation: undefined, news: 'Ordinary hold' },
+      { ...request, id: 43, closedAt: NOW, state: 'dropped' },
+    ] } }));
+    await ctx.route('**/api/requests/*/*', route => {
+      writes.push(route.request().url());
+      return route.fulfill({ json: { ok: true, applied: true, request: { id: 41, state: 'dropped', revision: revision + 1 }, outcomes: [] } });
+    });
+    await ctx.route('**/api/acts?*', route => route.fulfill({ json: { ok: true, measures: null, acts: [
+      { id: 8, at: NOW - 5000, actor: { kind: 'overlord', subject: SID }, kind: 'escalate-request', requestId: 41,
+        programme: 'Atlas', summary: 'Check the release plan', why: 'Proposal required', state: 'applied', outcome: null },
+    ] } }));
+    await page.goto(server!.origin + '/overlord');
+    await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+    const tab = (name: string) => page.getByRole('tab', { name: new RegExp(name) });
+    return { ...opened, writes, change: () => { revision += 1; }, tab };
+  }
+
+
+  // Throne modes keep unsent drafts and reading positions across switches.
+  {
+    const { page, ctx, tab, writes } = await reviewRoom(REFINED, 1280);
+    try {
+      const general = page.locator('.oc-composer textarea');
+      await general.fill('General draft');
+      const scroll = page.locator('.oc-thread');
+      await scroll.evaluate(el => { el.scrollTop = 60; });
+      await tab('Waiting on you').click({ timeout: 3000 });
+      const question = page.locator('[data-review] textarea');
+      await question.fill('What is blocked?', { timeout: 3000 });
+      await tab('Timeline').click();
+      expect(await general.inputValue()).toBe('General draft');
+      expect(await scroll.evaluate(el => el.scrollTop)).toBeCloseTo(60, 0);
+      await tab('Waiting on you').click();
+      expect(await question.inputValue()).toBe('What is blocked?');
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne activity includes recorded work, evidence and a return to live.
+  {
+    const { page, ctx } = await reviewRoom(INSTRUMENT, 1280);
+    try {
+      const rail = page.locator('[data-throne-rail]');
+      await rail.getByText('Check the release plan').first().click({ timeout: 3500 });
+      expect(await rail.textContent()).toContain('Proposal required');
+      expect(await rail.textContent()).not.toContain('A short reply, off the record');
+      await rail.getByText('Return to live').click();
+      expect(await rail.getByText('Show older').isVisible()).toBe(true);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne inbox excludes generic holds and closed escalations.
+  {
+    const { ctx, page, tab } = await reviewRoom(REFINED, 1280);
+    try {
+      await tab('Waiting on you.*1').click({ timeout: 3500 });
+      const rail = page.locator('[data-throne-rail]');
+      expect(await rail.textContent()).not.toContain('Ordinary hold');
+      expect(await rail.locator('a[href="/waiting"]').count()).toBe(1);
+      await page.getByRole('button', { name: 'Later', exact: true }).click();
+      await page.getByRole('button', { name: 'Resume review' }).click();
+      expect(await page.locator('[data-review]').textContent()).toContain('Release is ready for review');
+    } finally { await ctx.close(); }
+  }
+
+  // Throne review keeps advice separate from deciding.
+  {
+    const { ctx, page, tab, writes } = await reviewRoom(INSTRUMENT, 1280);
+    try {
+      await tab('Waiting on you').click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByText('Preview withdrawal').click();
+      expect(await review.textContent()).toContain('#41');
+      expect(await review.textContent()).toContain('Atlas');
+      expect(writes).toEqual([]);
+      await review.getByText('Cancel', { exact: true }).click();
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne review rechecks a changed request before confirmation.
+  {
+    const { ctx, page, tab, writes, change } = await reviewRoom(REFINED, 1280);
+    try {
+      await tab('Waiting on you').click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByText('Preview withdrawal').click();
+      change();
+      await review.getByText('Confirm withdrawal').click();
+      await expect.poll(() => review.textContent()).toMatch(/changed/i);
+      expect(writes).toEqual([]);
+      await review.getByText('Preview withdrawal').click();
+      await review.getByText('Confirm withdrawal').click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(writes.at(0)).toMatch(/requests\/41\/withdraw$/);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne modes fit phones and widescreen in both skins.
+  {
+    for (const skin of SKINS) for (const width of WIDTHS) {
+      const { page, ctx, tab } = await reviewRoom(skin, width);
+      try {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+        await tab('Waiting on you').press('Enter', { timeout: 3500 });
+        await page.waitForSelector('[data-review] textarea', { timeout: 3500 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (width < 900) expect(await tab('Timeline').isVisible()).toBe(false);
+        else expect(await page.locator('.shell-nav [data-throne-rail]').isVisible()).toBe(true);
+      } finally { await ctx.close(); }
+    }
+  }
+}, 150000);
