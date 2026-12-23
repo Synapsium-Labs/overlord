@@ -50,7 +50,7 @@ import { THRONE_WORDS, placeWordOf } from './placeWords';
 import { PortfolioStrip } from './PortfolioStrip';
 import { ReadinessPart } from './ReadinessPart';
 import { RestoreBanner } from './RestoreBanner';
-import { SincePart } from './SincePart';
+import { SincePart, useFleetReview } from './SincePart';
 import { ConsentPrompt, LatchHolds, NameCard, ReportsPanel, StartNote, StoppedNote, ThroneGear } from './ThroneParts';
 import { speakerName } from '../fleet/characterWords';
 import { useCharacter, useCharacterNames } from '../lib/character';
@@ -85,9 +85,11 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
   const chatRef = useRef<HTMLDivElement>(null);
   const [slugs, setSlugs] = useState<string[]>([]);
   const [activity, setActivity] = useState<HTMLSpanElement | null>(null);
+  const fleet = useFleetReview();
+  const [context, setContext] = useState<HTMLDivElement | null>(null);
   useChatFill(placeRef, chatRef);
   return (
-    <PageScaffold title="Throne Room" wide actions={<span ref={setActivity} />}>
+    <PageScaffold className="throne-page" title="Throne Room" wide actions={<span ref={setActivity} />}>
       <div className="ov-place" data-overlord-place ref={placeRef}>
         <header className="ov-place-head" data-throne-head data-ready={ready || undefined} data-throne-slot="head">
           <FacePart scale={2} />
@@ -113,12 +115,13 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
         </div>
         <div className="ov-throne-body" data-throne-slot="body">
           <ReportsPanel>
-            <SincePart />
+            <div ref={setContext} className="tm-context" />
+            <SincePart fleet={fleet.waiting} />
             <PortfolioStrip onProgrammes={setSlugs} />
             <CapacityLine />
           </ReportsPanel>
           <div className="ov-throne-chat" ref={chatRef}>
-            <ThroneScope value={{ slugs, activity }}>
+            <ThroneScope value={{ slugs, activity, context, ...fleet }}>
               <ChatPart sessionId={state.kind === 'bound' ? state.sessionId : null} />
             </ThroneScope>
           </div>

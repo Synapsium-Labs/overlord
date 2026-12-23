@@ -9,8 +9,9 @@
 // CLASS NAMES for the place's one stylesheet: `ov-since` (the section), `ov-since-title`, `ov-since-lines` (a list with no
 // markers, one line per row), `ov-since-line` (a row: the label above the text on a phone), `ov-since-label` (the section's
 // name, secondary ink), `ov-since-text`, `ov-since-reading`. A line whose read failed carries `data-measured="false"`.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { WaitingView } from '../../../shared/ledgers';
+import { onPageVisible } from '../lib/pageClock';
 import { api } from '../lib/api';
 import { isProgrammesAnswer } from '../screens/usePrograms';
 import { readLastHere, writeLastHere } from './lastHere';
@@ -18,37 +19,57 @@ import { sinceLines, sinceOf, type SinceFacts } from './sinceWords';
 
 export const SINCE_WORDS = { title: 'Since you were last here', reading: 'Reading…' } as const;
 
-type Settled = { [K in keyof SinceFacts]: SinceFacts[K] | null };
-
 const FAILED = { state: 'failed' } as const;
 
-export function SincePart({ now = Date.now }: { readonly now?: () => number }): ReactNode {
-  // Read first, written after: one read of the stamp and one clock reading per mount.
-  const [visit] = useState(() => ({ lastHere: readLastHere(), nowMs: now() }));
-  const [settled, setSettled] = useState<Settled>({ waiting: null, programmes: null });
+export type FleetRead = { state: 'answered'; value: WaitingView } | typeof FAILED | null;
 
+export function useFleetReview() {
+  const [waiting, setWaiting] = useState<FleetRead>(null);
+  const [generation, reload] = useState(0);
   useEffect(() => {
     let live = true;
-    const keep = <K extends keyof SinceFacts>(key: K, read: SinceFacts[K]): void => {
-      if (live) setSettled((s) => ({ ...s, [key]: read }));
-    };
-    writeLastHere(visit.nowMs);
     api.waiting().then(
       (body): void => {
         // An answer without its list is not an answer (a proxy's page, an older shape): failed, never an empty list.
         const view = (body as { waiting?: WaitingView } | null)?.waiting;
-        keep('waiting', view !== undefined && Array.isArray(view.items) ? { state: 'answered', value: view } : FAILED);
+        if (live) setWaiting(view != null && Array.isArray(view.items) && (view.approvals === undefined || Array.isArray(view.approvals)) ? { state: 'answered', value: view } : FAILED);
       },
-      (): void => { keep('waiting', FAILED); },
+      (): void => { if (live) setWaiting(FAILED); },
     );
+    return () => { live = false; };
+  }, [generation]);
+  const refreshFleet = useCallback(() => reload(n => n + 1), []);
+  useEffect(() => onPageVisible(refreshFleet), [refreshFleet]);
+  return { waiting, refreshFleet };
+}
+
+export function SincePart({ now = Date.now, fleet }: { readonly now?: () => number; fleet?: FleetRead }): ReactNode {
+  return fleet === undefined ? <OwnRead now={now} /> : <Report now={now} waiting={fleet} />;
+}
+
+function OwnRead({ now }: { now: () => number }) {
+  const { waiting } = useFleetReview();
+  return <Report now={now} waiting={waiting} />;
+}
+
+function Report({ now, waiting }: { now: () => number; waiting: FleetRead }) {
+  // Read first, written after: one read of the stamp and one clock reading per mount.
+  const [visit] = useState(() => ({ lastHere: readLastHere(), nowMs: now() }));
+  const [programmes, setProgrammes] = useState<SinceFacts['programmes'] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const keep = (read: SinceFacts['programmes']): void => {
+      if (live) setProgrammes(read);
+    };
+    writeLastHere(visit.nowMs);
     api.programmes(sinceOf(visit.lastHere, visit.nowMs)).then(
-      (body): void => { keep('programmes', isProgrammesAnswer(body) ? { state: 'answered', value: body } : FAILED); },
-      (): void => { keep('programmes', FAILED); },
+      (body): void => { keep(isProgrammesAnswer(body) ? { state: 'answered', value: body } : FAILED); },
+      (): void => { keep(FAILED); },
     );
     return () => { live = false; };
   }, [visit]);
 
-  const { waiting, programmes } = settled;
   const lines = waiting === null || programmes === null ? null : sinceLines({ waiting, programmes }, visit.lastHere, visit.nowMs);
   return (
     <section className="ov-since" aria-label={SINCE_WORDS.title} data-overlord-since>

@@ -695,7 +695,7 @@ it('Throne modes preserve evidence, drafts and confirmed decisions across the re
 }, 150000);
 
 // @promise OVD-S155, OVD-S157, OVD-S158, OVD-S160
-it.fails('Live fleet review works without routing, shares the report count and fills widescreen', async () => {
+it('Live fleet review works without routing, shares the report count and fills widescreen', async () => {
   for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
     const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, fixtureFor(5));
     const writes: string[] = [];
