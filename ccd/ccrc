@@ -6974,7 +6974,8 @@ _pair_commit_fleet() {
 }
 
 _pair_commit_server() {
-  local env="$HOME/.ccrc/ccrc.env" t="$HOME/.ccrc/.ccrc.env.pair.$PR_ID" tok=""
+  # The env file by its one name (BOX_ENV_FILE), the file `_pair_server_side` reads, with the temporary name beside it.
+  local env="$BOX_ENV_FILE" t="${BOX_ENV_FILE%/*}/.ccrc.env.pair.$PR_ID" tok=""
   IFS= read -r tok < "$HOME/.ccrc/$PR_TOKENFILE" || [ -n "$tok" ] || _pair_say 13 unmeasured
   _pair_server_side
   [ "$PSS_STATE" != unreadable ] || _pair_say 13 unmeasured
@@ -9566,9 +9567,10 @@ _acct_candidates() {
 #     not an escape — bash implements `<<<` with a temp file on disk. A flag
 #     whose safe use is a convention is not a guard.
 #
-#  2. THE TTY GATE INVERTS HERE, and nowhere else in this file. All three of
-#     this file's other `[ -t 0 ]` gates — `cmd_passwd` (:3026), `cmd_expose`
-#     (:3221) and `_inst_agent_env` (:5640) — refuse a PIPE, because
+#  2. THE TTY GATE INVERTS HERE, and nowhere else in this file. Both of
+#     this file's other `[ -t 0 ]` gates — `cmd_passwd` (:3026) and `cmd_expose`
+#     (:3221) — refuse a PIPE (`_inst_agent_env` had a third until host
+#     pairing's pair-step, when the fleet install stopped reading a token), because
 #     under `curl … | bash` stdin is the installer script and a `read` would
 #     take a line of shell as the operator's answer. This flag exists for the
 #     machine caller and requires a pipe, so it refuses a TERMINAL — a human
@@ -21510,8 +21512,8 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 #
 # ── THE ROLE GATE THAT REPLACED THE BLANKET `ccrc-agent.service` REFUSAL ──
 # This verb used to refuse the agent's unit OUTRIGHT, and the reason was one
-# character: `deploy/ccrc-agent.service:6` is `EnvironmentFile=%h/.ccrc/agent.env`
-# with NO leading `-`, i.e. REQUIRED — and no step here wrote `agent.env`, so
+# character: `deploy/ccrc-agent.service:6` was then `EnvironmentFile=%h/.ccrc/agent.env`
+# with NO leading `-`, i.e. required — and no step here wrote `agent.env`, so
 # installing the unit manufactured one systemd refuses to start, a red line in
 # every `systemctl --user` listing describing a thing the operator never asked
 # for. Stage 4's Task 5 moved the gate onto the ROLE, and host pairing's
@@ -21581,10 +21583,15 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 #
 # THE ROLE PICKS THE LAUNCH LINE, as it picks the label (D-8388). A fleet box's
 # job is `ccrc-agent.service`'s translation: the agent's entry point, and its
-# ONE env file, `~/.ccrc/agent.env`, which that unit reads with no `-`, i.e.
-# REQUIRED. So the fleet line stops (`|| exit 1`) where systemd refuses to
-# start, and never reads ccrc.env or exposure.env, which a fleet unit does not
-# read either. Every other role gets the server's line, unchanged.
+# ONE env file, `~/.ccrc/agent.env`, which that unit reads with a `-`
+# (`EnvironmentFile=-`, host pairing's pair-step: the pairing step is the file's
+# one writer, and an unpaired agent starts and refuses every connection until it
+# picks the pairing up). So the fleet line starts with the file absent, as
+# systemd does, and still stops (`|| exit 1`) on a file that stands but is not a
+# regular file, cannot be read, or fails while it is sourced: such a file never
+# starts the agent unconfigured. It never reads ccrc.env or exposure.env, which
+# a fleet unit does not read either. Every other role gets the server's line,
+# unchanged.
 # The two fields that belong to the moment of the install, the job's PATH (`_svc_job_path`) and its ProcessType
 # (`_launchd_class`), are the fourth and fifth arguments when a caller gives them, and today's values when it does not:
 # `ccrc auth`'s job proof asks this same writer for the bytes it expects, with a sentinel in each (wave 193).
@@ -21603,7 +21610,7 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] [<domain>] 
   if [ "$role" = fleet ]; then
     local agent_env="$HOME/.ccrc/agent.env"
     entry="$HOME/ccrc/agent/dist/agent/src/index.js"
-    cmd="set -a; . '$agent_env' || exit 1; set +a; exec '$shim' '$entry'"
+    cmd="set -a; { [ -f '$agent_env' ] &amp;&amp; . '$agent_env'; } || [ ! -e '$agent_env' ] || exit 1; set +a; exec '$shim' '$entry'"
   fi
   cat <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -21791,10 +21798,15 @@ _inst_units() {
   # the one gate in this function that is not `[ "$INST_ROLE" != server ]`,
   # and the difference IS the fix.
   #
-  # DERIVED FROM ITS PRECONDITION, NOT FROM A SIBLING. `ccd-pool-sync:52`
+  # DERIVED FROM ITS PRECONDITION, NOT FROM A SIBLING. `ccd-pool-sync`
   # refuses without `$HOME/.ccrc/agent.env`, and the only thing in this tree
-  # that writes that file is `_inst_agent_env`, whose whole condition is
-  # `[ "$INST_ROLE" = fleet ] || return 0`. Copying the siblings' gate would
+  # that writes that file is the pairing step (`ccrc pair connect`, run on the
+  # server box), which writes it on a fleet box alone. A fleet install writes
+  # none (host pairing's pair-step), so each service unit waits for the file by
+  # its own `ConditionPathExists=%h/.ccrc/agent.env`: on an unpaired box systemd
+  # skips the run, which is not a failure, and the first run after the pairing
+  # commits syncs, with no restart; a file that stands but cannot be read still
+  # fails the run. Copying the siblings' gate would
   # be INSUFFICIENT rather than merely inelegant: `both` is not `server`, and
   # `both` is the DEFAULT role (`:1381`, `:8925`), so `!= server` would leave
   # the default install arming a timer whose binary exits 1 every 60 seconds
@@ -21812,7 +21824,8 @@ _inst_units() {
     # pair, on THIS gate and derived the same way — from its own
     # precondition, not from the sibling above it. `ccd-update-sync` refuses
     # without `$HOME/.ccrc/agent.env` (the server URL) exactly as
-    # `ccd-pool-sync` does, and only a `fleet` install writes that file; on
+    # `ccd-pool-sync` does, and waits for it by the same condition: only the
+    # pairing step writes that file, on a fleet box alone; on
     # `server`/`both` the server process writes `~/.ccrc/update-intent`
     # itself, so a timer there would be a second writer of one path that
     # fails every 60 seconds. `deploy/deploy.sh` installs NO copy of this
@@ -22307,9 +22320,11 @@ _inst_enable() {
   done
   # account-pool-membership wave 1, Task 4 fix round 2 (ruling T4-R1): the
   # pool-sync timer, on THE SAME GATE `_inst_units` puts on its unit files and
-  # for the same reason — `fleet`, because `_inst_agent_env` writes this
-  # timer's one precondition under exactly `[ "$INST_ROLE" = fleet ]`, and
-  # `both` (the default) gets no agent.env either. Spelled `!= fleet ||` so it
+  # for the same reason — `fleet`, because this timer's one precondition,
+  # agent.env, is written on a fleet box alone, by the pairing step (host
+  # pairing's pair-step: no install writes it, and the service unit's
+  # `ConditionPathExists` skips each run until it stands), and `both` (the
+  # default) gets no agent.env either. Spelled `!= fleet ||` so it
   # reads in the shape of the role-gated enables below while naming the
   # opposite set; an enable for a unit file this role never installed is
   # `Unit ccd-pool-sync.timer does not exist` on stderr and nothing else.
