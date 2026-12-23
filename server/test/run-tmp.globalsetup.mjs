@@ -160,6 +160,18 @@ export function condemn(dir) {
   }
 }
 
+/** `condemn`, for a real directory this uid owns and nothing else: `lstat`, never `stat`, so a symbolic link at the
+ *  path (or a file, or another uid's directory) is left as it is, never renamed, followed or removed through: the
+ *  reaper's own rule, for a path this run named itself. Absent is `gone`, as `condemn` answers it.
+ *  @param {string} dir @param {number} [uid] @returns {'removed' | 'gone' | `left:${string}`} */
+export function condemnOwned(dir, uid = process.getuid?.() ?? -1) {
+  let st;
+  try { st = lstatSync(dir); } catch (e) { return e.code === 'ENOENT' ? 'gone' : `left:${e.code ?? 'lstat'}`; }
+  if (!st.isDirectory()) return 'left:not-a-directory';
+  if (st.uid !== uid) return 'left:foreign-uid';
+  return condemn(dir);
+}
+
 /** True when `sock` is too long to bind or connect without truncation. */
 const tooLong = (sock) => Buffer.byteLength(sock) > RUN_SUN_PATH_MAX;
 
@@ -280,11 +292,12 @@ export function removeOwnedDir(dir, uid = process.getuid?.() ?? -1) {
  *  exit code the run had reached (the header says why no timer); vitest's own listeners, `exit` among them, still
  *  run. `extra` are further directories (vitest's own `tmpDir`, D-6623) removed by `removeOwnedDir` after the run.
  *  Returns the disarm, which teardown calls last. `run` may name several runs (the run parent and its short root),
- *  all condemned by the one arm: a second arm's listener would never run, because the first exits the process.
+ *  all condemned by the one arm: a second arm's listener would never run, because the first exits the process. Each
+ *  goes through `condemnOwned`, so a run whose path is no longer this uid's real directory is left untouched.
  *  @param {string | string[]} run @param {string[]} [extra] @returns {() => void} */
 export function armSignals(run, extra = []) {
   const runs = [run].flat();
-  const collect = () => { for (const r of runs) condemn(r); for (const d of extra) removeOwnedDir(d); };
+  const collect = () => { for (const r of runs) condemnOwned(r); for (const d of extra) removeOwnedDir(d); };
   const onSignal = (sig) => {
     collect();
     process.exit(128 + RUN_SIGNALS[sig]);
@@ -423,14 +436,18 @@ async function openShort(quietS) {
   return { base, opened };
 }
 
-/** Remove this run's short root at teardown, as the run parent is removed: a failed rename drops `owner.json`, so the
- *  root reads `unowned` and a later run collects it once quiet; then the socket closes and `/tmp` is reaped again. */
+/** Remove this run's short root at teardown, by the literal path it was made at and only while that path is still this
+ *  uid's real directory (`condemnOwned`): a symbolic link or anything else put there is left untouched and said so. A
+ *  failed rename drops `owner.json`, so the root reads `unowned` and a later run collects it once quiet, as the run
+ *  parent's does; then the socket closes and `/tmp` is reaped again, by the short root's own anchored name. */
 async function closeShort(short, quietS) {
   delete process.env[SHORT_DIR_ENV];
   delete process.env[SHORT_REFUSED_ENV];
   if (!short.opened) return;
-  const r = condemn(short.opened.run);
-  if (r.startsWith('left:')) {
+  const r = condemnOwned(short.opened.run);
+  if (r === 'left:not-a-directory' || r === 'left:foreign-uid') {
+    warn(`${short.opened.run} is no longer this run's directory (${r.slice(5)}); left as it is`);
+  } else if (r.startsWith('left:')) {
     warn(`could not remove ${short.opened.run} (${r}); the next run retries`);
     try { rmSync(path.join(short.opened.run, RUN_OWNER), { force: true }); } catch { /* left for a later run, as the parent's */ }
   }

@@ -25,7 +25,7 @@
 // registry is per test file (vitest isolates by default), so `made` holds
 // exactly what this file made, and the hook registers on this file's root
 // suite when it imports the module.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach } from 'vitest';
@@ -86,6 +86,12 @@ export function mkShortTmp(prefix: string): string {
     const why = process.env[SHORT_REFUSED_ENV];
     throw new Error(why ? `this run's short fixture root was refused (${why})`
       : `this run has no short fixture root: ${SHORT_DIR_ENV} is unset (is test/run-tmp.globalsetup.mjs the globalSetup?)`);
+  }
+  // `lstat`, so a symbolic link at the root's path is refused, never made through: the root must be this uid's own
+  // real directory, as the run made it.
+  const st = lstatSync(root, { throwIfNoEntry: false });
+  if (!st?.isDirectory() || st.uid !== process.getuid?.()) {
+    throw new Error(`this run's short fixture root ${root} is not this user's real directory; nothing was made in it`);
   }
   for (let n = 0; ; n += 1) {
     const dir = path.join(root, prefix + n.toString(36));
