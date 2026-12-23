@@ -6035,7 +6035,8 @@ export const MIGRATIONS: readonly string[] = [
   // ── 193: user_version 192 -> 193 ──────────────────────────────────────────
   // The gateway's durable record of a cli service's calls (Kit wave 23, plan docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md,
   // Decision 9 as amended by ruling A5). `kit_gateway_calls`: one row per call that reached the gateway's verdict, refused, in
-  // shadow or run alike: who called (`launchKind`, `launchId`, and the pin's `role` when it was read), the row's `lane`, the
+  // shadow or run alike: who the call SAID it was (`launchKind`, `launchId`), whether that was proven (`launchCheck`: `ok`, or the
+  // launch check that failed), the pin's `role` when it was read, beside `ok` only, the row's `lane`, the
   // manifest's operation (`op`, null when the call parsed to none), the `outcome` word, the run's `exit` and `ms` when one ran, the
   // operation's input KEY names (`inputs`, a JSON list) and the manifest's id. Never a value, an output, an argv or a credential.
   // ONE writer, `kit/gatewayJournal.ts`, which also deletes rows past its retention. No CHECK: the words are L1's. ONE NEW TABLE AND
@@ -6045,7 +6046,7 @@ export const MIGRATIONS: readonly string[] = [
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE kit_gateway_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, service TEXT NOT NULL,
-    launchKind TEXT NOT NULL, launchId TEXT NOT NULL, role TEXT, lane TEXT NOT NULL, op TEXT, outcome TEXT NOT NULL,
+    launchKind TEXT NOT NULL, launchId TEXT NOT NULL, launchCheck TEXT NOT NULL, role TEXT, lane TEXT NOT NULL, op TEXT, outcome TEXT NOT NULL,
     exit INTEGER, ms INTEGER, inputs TEXT NOT NULL, manifest TEXT NOT NULL);
   CREATE INDEX kit_gateway_calls_by_at ON kit_gateway_calls (at);
   `,

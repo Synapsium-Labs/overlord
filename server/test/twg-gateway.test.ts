@@ -50,7 +50,7 @@ const OK_STDOUT = twgProjectionOf(twgOutcomeOf(OK_RUN).class === 'ok' ? (JSON.pa
 interface FakeRunner extends TwgRunner { calls: Array<Parameters<TwgRunner['run']>[0]> }
 function fakeRunner(answer: () => Promise<TwgRunResult> | TwgRunResult = () => OK_RESULT): FakeRunner {
   const calls: FakeRunner['calls'] = [];
-  return { calls, run: async (x) => { calls.push(x); return answer(); }, invalidate: () => undefined };
+  return { calls, run: async (x) => { calls.push(x); return answer(); } };
 }
 
 let apps: FastifyInstance[] = [];

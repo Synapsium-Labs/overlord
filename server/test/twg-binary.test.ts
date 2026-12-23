@@ -1,7 +1,8 @@
 // Kit wave 23, Task 4 (plan docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Point 2): the twg slot and the binary's check.
 // Every case works in a fixture slot under the test's own temp directory and a fixture file for the binary; nothing runs.
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureTwgSlot, placeTwgBinary, readTwgBinary, twgBinaryPathOf, twgSlotOf } from '../src/kit/twgBinary.js';
@@ -215,6 +216,26 @@ describe('placeTwgBinary', () => {
     expect(modeOf(twgBinaryPathOf(slot, '1.5.0'))).toBe(0o500);
     expect(await readTwgBinary(slot, PIN)).toEqual({ kind: 'placed', path: twgBinaryPathOf(slot, '1.5.0') });
     expect(leftovers(slot)).toEqual([]);
+  });
+
+  // Review 6539 m3: the digest is of the bytes received, so only the count `write` returns says they reached the file.
+  it('finishes a short write, and refuses one that makes no progress, placing nothing', async () => {
+    const probe = await open(path.join(mkTmp('twg-place-'), 'probe'), 'w');
+    const proto = Object.getPrototypeOf(probe) as { write(...a: unknown[]): Promise<{ bytesWritten: number }> };
+    await probe.close();
+    const real = proto.write;
+    const answer = { ...LINUX, fetch: fakeFetch({ [URL_OK]: { status: 200, body: BODY } }) };
+    vi.spyOn(proto, 'write').mockImplementationOnce(function (this: unknown, b: unknown) {
+      return real.call(this, (b as Uint8Array).subarray(0, 5));
+    });
+    const slot = slotIn();
+    expect(await placeTwgBinary(slot, PIN, URL_OK, answer)).toMatchObject({ kind: 'placed' });
+    expect(readFileSync(twgBinaryPathOf(slot, '1.5.0'), 'utf8')).toBe(BODY);
+    vi.spyOn(proto, 'write').mockResolvedValue({ bytesWritten: 0 });
+    const stuck = slotIn();
+    expect(await placeTwgBinary(stuck, PIN, URL_OK, answer)).toEqual({ kind: 'refused', word: 'twg-unreadable', why: 'short-write' });
+    expect(existsSync(twgBinaryPathOf(stuck, '1.5.0'))).toBe(false);
+    expect(leftovers(stuck)).toEqual([]);
   });
 
   it('follows a redirect on the same origin, and refuses one off it without fetching there', async () => {

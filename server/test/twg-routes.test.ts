@@ -34,14 +34,14 @@ const ran = (act: 'refresh' | 'logout', exit: number | null, stdout = ''): TwgRu
 
 interface Rig {
   app: FastifyInstance; slot: string; steppedUp: Set<string>;
-  asked: boolean[]; started: string[]; ownersSeen: string[]; cancelled: string[]; runs: unknown[];
+  asked: boolean[]; started: string[]; ownersSeen: string[]; cancelled: string[]; runs: unknown[]; holds: string[];
   call(method: 'GET' | 'POST', url: string, o?: { cookie?: string | null }): Promise<{ status: number; json: Record<string, unknown>; body: string }>;
 }
 
 function rig(o: {
   enabled?: boolean; host?: TwgHost; staging?: unknown; platform?: { platform: string; arch: string };
   start?: TwgSignInStart; state?: TwgSignInState; runResult?: TwgRunResult; runnerWired?: boolean; signInWired?: boolean;
-  throwInStaging?: boolean; slot?: string; runThrows?: boolean;
+  throwInStaging?: boolean; slot?: string; runThrows?: boolean; signInStands?: boolean;
 } = {}): Rig {
   const slot = o.slot ?? mkTmp('ccrc-twg-routes-');
   const steppedUp = new Set<string>();
@@ -66,15 +66,20 @@ function rig(o: {
   const ownersSeen: string[] = [];
   const cancelled: string[] = [];
   const runs: unknown[] = [];
+  const holds: string[] = [];
   const signIn: TwgSignIn = {
     start: async (owner) => { started.push(owner); return o.start ?? { kind: 'device', url: URL_SECRET, code: CODE_SECRET, expiresAt: 99 }; },
     state: (owner) => { ownersSeen.push(owner); return o.state ?? { state: 'waiting', expiresAt: 99 }; },
     cancel: (owner) => { cancelled.push(owner); return true; },
+    withNone: async (act) => {
+      if (o.signInStands === true) return { kind: 'busy' };
+      holds.push('held');
+      try { return { kind: 'done', value: await act() }; } finally { holds.push(`released with config ${existsSync(path.join(slot, 'config')) ? 'there' : 'gone'} after ${runs.length} run`); }
+    },
   };
-  const runner = {
-    run: async (x: unknown) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); },
-    invalidate: () => undefined,
-  } as unknown as TwgRunner;
+  const runner: TwgRunner = {
+    run: async (x) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); },
+  };
   const deps: KitTwgRouteDeps = {
     gate: base, slot,
     signIn: () => (o.signInWired === false ? undefined : signIn),
@@ -87,7 +92,7 @@ function rig(o: {
   registerKitTwgRoutes(app, deps);
   apps.push(app);
   return {
-    app, slot, steppedUp, asked, started, ownersSeen, cancelled, runs,
+    app, slot, steppedUp, asked, started, ownersSeen, cancelled, runs, holds,
     async call(method, url, c = {}) {
       const cookie = c.cookie === undefined ? COOKIE : c.cookie;
       const res = await app.inject({ method, url, headers: cookie === null ? {} : { cookie } });
@@ -222,14 +227,14 @@ describe('POST cancel', () => {
 });
 
 describe('POST check', () => {
-  it('answers the three states', async () => {
+  it('answers signed in, signed out, and unmeasured for AUTH_INVALID, which an unsigned refresh answers too (D-10046)', async () => {
     const ok = rig({ runResult: ran('refresh', 0, '{}') });
     expect((await ok.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'signed-in' });
     expect(ok.runs).toEqual([{ kind: 'act', act: 'refresh' }]);
     const out = rig({ runResult: ran('refresh', 77, '{"error":{"code":"AUTH_REQUIRED","statusCode":401}}') });
     expect((await out.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'signed-out' });
-    const exp = rig({ runResult: ran('refresh', 77, '{"error":{"code":"AUTH_INVALID","statusCode":401}}') });
-    expect((await exp.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'expired' });
+    const either = rig({ runResult: ran('refresh', 77, '{"error":{"code":"AUTH_INVALID","statusCode":401}}') });
+    expect((await either.call('POST', '/api/kit/twg/check')).json).toEqual({ ok: true, state: 'unmeasured' });
   });
   it('answers a refusal word', async () => {
     refusedAs(await rig({ runResult: { kind: 'busy' } }).call('POST', '/api/kit/twg/check'), 'twg-busy');
@@ -257,6 +262,22 @@ describe('POST sign-out', () => {
     expect(existsSync(path.join(r.slot, 'config'))).toBe(false);
     expect(existsSync(path.join(r.slot, 'cache'))).toBe(false);
     expect(existsSync(path.join(r.slot, 'bin', 'f'))).toBe(true);
+  });
+  it('logs out and removes the files inside the hold that ends every sign-in (review 6539 F2)', async () => {
+    const r = rig({ runResult: ran('logout', 0) }); plant(r.slot);
+    await r.call('POST', '/api/kit/twg/sign-out');
+    expect(r.holds).toEqual(['held', 'released with config gone after 1 run']);
+  });
+  it('while a sign-in process still stands it answers twg-busy, runs nothing and removes nothing', async () => {
+    const r = rig({ signInStands: true }); plant(r.slot);
+    refusedAs(await r.call('POST', '/api/kit/twg/sign-out'), 'twg-busy');
+    expect(r.runs).toEqual([]);
+    expect(existsSync(path.join(r.slot, 'config'))).toBe(true);
+  });
+  it('answers with no sign-in composition wired', async () => {
+    const r = rig({ signInWired: false, runResult: ran('logout', 0) }); plant(r.slot);
+    expect((await r.call('POST', '/api/kit/twg/sign-out')).json).toEqual({ ok: true, loggedOut: true });
+    expect(existsSync(path.join(r.slot, 'config'))).toBe(false);
   });
   it('a failed logout still removes the files and says loggedOut false', async () => {
     const r = rig({ runResult: ran('logout', 1) }); plant(r.slot);

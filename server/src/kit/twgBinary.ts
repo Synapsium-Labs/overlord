@@ -171,7 +171,12 @@ export async function placeTwgBinary(
         total += chunk.byteLength;
         if (total > maxBytes) return { kind: 'refused', word: 'twg-unreadable', why: 'too-large' };
         h.update(chunk);
-        await fd.write(chunk);
+        // The digest is of the bytes received, so what reached the file is counted: a short write is finished, a stuck one refused.
+        for (let at = 0; at < chunk.byteLength;) {
+          const { bytesWritten } = await fd.write(chunk.subarray(at));
+          if (bytesWritten <= 0) return { kind: 'refused', word: 'twg-unreadable', why: 'short-write' };
+          at += bytesWritten;
+        }
       }
       await fd.sync();
     } finally { await fd.close(); }

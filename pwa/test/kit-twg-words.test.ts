@@ -47,7 +47,7 @@ describe('the state line and the buttons', () => {
   it('claims no sign-in before a Check', () => {
     expect(twgStateLine(null, false)).toBe('Sign-in not checked in this page view.');
     expect(twgStateLine('signed-in', false)).toBe('Signed in.');
-    expect(twgStateLine('expired', false)).toBe('Sign-in expired.');
+    expect(twgStateLine('unmeasured', false)).toBe('Not signed in, or the sign-in expired: the server cannot tell which yet.');
     expect(twgStateLine('signed-out', false)).toBe('Not signed in.');
     expect(twgStateLine('signed-out', true)).toBe('Sign-in waiting for your approval.');
   });
@@ -92,7 +92,11 @@ describe('the doors’ answers', () => {
   const good = { ok: true, url: 'https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH', code: 'ABCD-EFGH', expiresAt: 5 };
 
   it('takes an address on the activation page only', () => {
-    expect(twgPromptOf(good)).toEqual({ url: good.url, code: 'ABCD-EFGH' });
+    expect(twgPromptOf(good)).toEqual({ url: good.url, code: 'ABCD-EFGH', expiresAt: 5 });
+    // No usable time is a code with no countdown, never no code.
+    for (const expiresAt of [undefined, null, 'soon', Number.NaN]) {
+      expect(twgPromptOf({ ...good, expiresAt })).toEqual({ url: good.url, code: 'ABCD-EFGH', expiresAt: null });
+    }
     // Built here, not written out: a written user name in an address reads as an email address to the tree's own scan.
     const named = new URL(good.url);
     named.username = 'x';
@@ -107,16 +111,19 @@ describe('the doors’ answers', () => {
   });
 
   it('reads each flow state, and a refusal or a bad body is not a state', () => {
-    for (const state of ['none', 'waiting', 'signed-in', 'timed-out'] as const) expect(twgFlowOf({ ok: true, state })).toEqual({ state });
+    for (const state of ['none', 'signed-in', 'timed-out'] as const) expect(twgFlowOf({ ok: true, state })).toEqual({ state });
+    expect(twgFlowOf({ ok: true, state: 'waiting', expiresAt: 5 })).toEqual({ state: 'waiting', expiresAt: 5 });
+    expect(twgFlowOf({ ok: true, state: 'waiting', expiresAt: null })).toEqual({ state: 'waiting', expiresAt: null });
+    expect(twgFlowOf({ ok: true, state: 'waiting' })).toEqual({ state: 'waiting', expiresAt: null });
     expect(twgFlowOf({ ok: true, state: 'failed', word: 'twg-usage' })).toEqual({ state: 'failed', word: 'twg-usage' });
     for (const bad of [null, {}, { ok: true, state: 'other' }, { state: 'none' }]) expect(twgFlowOf(bad)).toBeNull();
-    expect(readKitTwgFlow(200, { ok: true, state: 'waiting' })).toEqual({ kind: 'view', view: { state: 'waiting' } });
+    expect(readKitTwgFlow(200, { ok: true, state: 'none' })).toEqual({ kind: 'view', view: { state: 'none' } });
     expect(readKitTwgFlow(200, 'junk')).toEqual({ kind: 'unreadable' });
     expect(readKitTwgFlow(409, { ok: false, error: 'auth-off' })).toEqual({ kind: 'refused', word: 'auth-off' });
   });
 
   it('says how a waited-for flow ended', () => {
-    expect(twgEndOf({ state: 'waiting' })).toBeNull();
+    expect(twgEndOf({ state: 'waiting', expiresAt: 5 })).toBeNull();
     expect(twgEndOf({ state: 'signed-in' })!.text).toBe(W.signedIn);
     expect(twgEndOf({ state: 'timed-out' })!.text).toBe(W.timedOut);
     expect(twgEndOf({ state: 'none' })!.text).toBe(W.ended);
@@ -124,7 +131,7 @@ describe('the doors’ answers', () => {
   });
 
   it('reads Check, sign-out and cancel, malformed ones included', () => {
-    for (const state of ['signed-in', 'expired', 'signed-out'] as const) {
+    for (const state of ['signed-in', 'unmeasured', 'signed-out'] as const) {
       expect(twgSeenOf({ ok: true, state })).toBe(state);
       expect(twgCheckSaid({ ok: true, state })).toEqual([]);
     }

@@ -124,6 +124,15 @@ function launchChecked(f: GatewayLaunchFacts, digestOf: (s: string) => string, s
   return { kind: 'record', record: f.record.value };
 }
 
+/** What the durable record says of the launch: `ok` when its own checks (`launchChecked`) all held, else the first one that did not.
+ *  Asked beside the verdict, because a cli call's words are refused before the launch is checked: that row still names who the call
+ *  SAID it was, and only `ok` says it was proven (review 6539 F8). */
+export function launchCheckOf(f: GatewayLaunchFacts, digestOf: (s: string) => string, same: (a: string, b: string) => boolean):
+  'ok' | GatewayWord | AttributionRefusal {
+  const l = launchChecked(f, digestOf, same);
+  return l.kind === 'record' ? 'ok' : l.word;
+}
+
 /** A passthrough service's sign-in as a word, or null when it is signed in. Not handed over reads as unmeasured. */
 function signInWord(signIn: Measured<'signed-in' | 'expired'> | undefined): CheckedWord | null {
   if (signIn === undefined || signIn.kind === 'unmeasured') return 'service-unmeasured';

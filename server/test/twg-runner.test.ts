@@ -209,18 +209,16 @@ describe('the binary check', () => {
     expect(await runner.run(someOp())).toEqual({ kind: 'binary', state: { kind: 'unplaced' } });
     expect(existsSync(r.record)).toBe(false);
     renameSync(`${r.bin}.aside`, r.bin);
-    runner.invalidate();
     expect(ranOf(await runner.run(someOp())).run.exit).toBe(0);
   });
 
-  it('remembers a placed answer until invalidate, then answers mismatch for changed bytes', async () => {
+  it('remembers a placed answer for the runner\'s life, and a new runner measures again', async () => {
     const r = await rig('process.stdout.write("{}");');
     const runner = makeRunner(r);
     expect(ranOf(await runner.run(someOp())).run.exit).toBe(0);
     writeFileSync(r.bin, `${readFileSync(r.bin, 'utf8')}// changed\n`);
     expect(ranOf(await runner.run(someOp())).run.exit).toBe(0);
-    runner.invalidate();
-    expect(await runner.run(someOp())).toEqual({ kind: 'binary', state: { kind: 'mismatch' } });
+    expect(await makeRunner(r).run(someOp())).toEqual({ kind: 'binary', state: { kind: 'mismatch' } });
   });
 
   it('answers binary unmeasured for a binary that is a symbolic link, and runs nothing', async () => {

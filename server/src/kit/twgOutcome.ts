@@ -164,10 +164,11 @@ export function twgRunAnswerOf(r: TwgRunEvidence): TwgAnswer {
   }
 }
 
-/** What Check answers (`auth refresh`, plan Point 4): the sign-in's state, or a refusal word. Signed in, expired and signed out
- *  are three states; a run that could not say which is never read as signed out. */
+/** What Check answers (`auth refresh`, plan Point 4): the sign-in's state, or a refusal word. `unmeasured` is `AUTH_INVALID`: wave
+ *  22 measured a refresh answering it where nobody had ever signed in, so it cannot say expired from never signed in until PR B's
+ *  staging measures both (D-10046). A run that could not say is never read as signed out. */
 export type TwgCheck =
-  | { kind: 'state'; state: 'signed-in' | 'expired' | 'signed-out' }
+  | { kind: 'state'; state: 'signed-in' | 'unmeasured' | 'signed-out' }
   | { kind: 'refused'; word: TwgAnswerWord };
 
 export function twgCheckOf(r: TwgRunEvidence): TwgCheck {
@@ -178,7 +179,7 @@ export function twgCheckOf(r: TwgRunEvidence): TwgCheck {
   const o = twgOutcomeOf(r.run);
   switch (o.class) {
     case 'ok': return { kind: 'state', state: 'signed-in' };
-    case 'sign-in-expired': return { kind: 'state', state: 'expired' };
+    case 'sign-in-expired': return { kind: 'state', state: 'unmeasured' };
     case 'signed-out': return { kind: 'state', state: 'signed-out' };
     case 'upgrade-required': return { kind: 'refused', word: 'twg-upgrade-required' };
     case 'usage': return { kind: 'refused', word: 'twg-usage' };

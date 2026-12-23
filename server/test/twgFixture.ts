@@ -8,7 +8,8 @@ import { ensureTwgSlot, twgBinaryPathOf } from '../src/kit/twgBinary.js';
 
 export const FIXTURE_VERSION = '9.9.9';
 
-export type FixtureScenario = 'trigger' | 'timeout' | 'sleep' | 'silent';
+/** `stubborn` starts a child in its own process group that ignores SIGTERM and SIGHUP; the leader itself dies on either. */
+export type FixtureScenario = 'trigger' | 'timeout' | 'sleep' | 'silent' | 'stubborn';
 
 export interface FixtureOptions {
   scenario: FixtureScenario;
@@ -39,6 +40,12 @@ export function fixtureScript(cfg: FixtureOptions & { record: string; trigger: s
     `const rec = { pid: process.pid, env: process.env, cwd: process.cwd(), stdin: '' };`,
     `const save = () => fs.writeFileSync(cfg.record, JSON.stringify(rec));`,
     `save();`,
+    // The child says it is ready only once its handlers stand, and ends by itself after 30 s, so a failing case leaves none behind.
+    `if (cfg.scenario === 'stubborn') {`,
+    `  const child = "process.on('SIGTERM', () => {}); process.on('SIGHUP', () => {}); setTimeout(() => process.exit(0), 30000);"`,
+    `    + "require('node:fs').writeFileSync(process.argv[1], String(process.pid));";`,
+    `  require('node:child_process').spawn(process.execPath, ['-e', child, cfg.record + '.child'], { stdio: 'ignore' });`,
+    `}`,
     `if (cfg.scenario === 'silent') { setInterval(() => {}, 1000); } else {`,
     `  process.stdout.write('Visit: ' + cfg.visit + '\\n');`,
     `  process.stdout.write('Code: ' + cfg.code + '\\n');`,
@@ -73,6 +80,12 @@ export interface FixtureRecord { pid: number; env: Record<string, string>; cwd: 
 
 export const recordOf = (rig: FixtureRig): FixtureRecord | null =>
   existsSync(rig.record) ? (JSON.parse(readFileSync(rig.record, 'utf8')) as FixtureRecord) : null;
+
+/** The `stubborn` scenario's child, once it says it is ready. */
+export const childPidOf = (rig: FixtureRig): number | null => {
+  const file = `${rig.record}.child`;
+  return existsSync(file) ? Number(readFileSync(file, 'utf8')) || null : null;
+};
 
 /** Polls `fn` until it answers a value that is not undefined/false/null, or fails after `ms`. */
 export async function until<T>(fn: () => T | Promise<T>, ms = 8000, what = 'condition'): Promise<NonNullable<T>> {

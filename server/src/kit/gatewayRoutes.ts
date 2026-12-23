@@ -80,7 +80,7 @@ import { emptyBudgetState, type BudgetState } from './gatewayBudget.js';
 import { readLaunchRecord, readPinFresh } from './gatewayReads.js';
 import {
   gatewayAnswerOutcome, gatewayCallBodyOf, gatewayCallVerdict, gatewayCallerOf, gatewayCliInputs, gatewayLinearParts, gatewayPassthroughInput,
-  gatewayToolsServices, gatewayToolsVerdict, passthroughCatalogAwaited, passthroughCatalogDue, passthroughRefusal, passthroughSignInOf,
+  gatewayToolsServices, gatewayToolsVerdict, launchCheckOf, passthroughCatalogAwaited, passthroughCatalogDue, passthroughRefusal, passthroughSignInOf,
   type GatewayCaller, type GatewayLaunchFacts, type Measured, type PassthroughToolsFacts,
 } from './gatewayVerdict.js';
 import type { LiveCatalogFetch, OAuthSession } from './oauthSession.js';
@@ -376,13 +376,14 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps):
     // A cli row records its service and its one command, never the call's words (they carry its inputs).
     const recordTool = cli !== null ? { service: cli.service, tool: tool === cli.row.tool ? tool : '' } : offered(service, tool, ptFacts?.catalog);
     // THE ONE RECORD POINT: a cli call's row goes to the durable record too (ruling A5), whatever its outcome; `ran` is the run's
-    // exit status and duration when the binary ran.
+    // exit status and duration when the binary ran. The row says whether the launch was proven, whatever the outcome says.
+    const launchCheck = cli === null ? null : launchCheckOf(launch, digestOf, same);
     const record = (outcome: string, ran: { exit: number | null; ms: number } | null = null): void => {
       const who = { kind: caller.kind, id: caller.id };
       into.record({ at: now, launch: who, ...recordTool, lane, outcome });
-      if (cli === null) return;
+      if (cli === null || launchCheck === null) return;
       deps.cli?.journal?.({
-        at: now, service: cli.service, launch: who, role: launch.pin?.kind === 'read' ? launch.pin.value.role : null, lane,
+        at: now, service: cli.service, launch: who, launchCheck, role: launch.pin?.kind === 'read' ? launch.pin.value.role : null, lane,
         ...twgCallFactsOf(input['argv']), outcome, exit: ran?.exit ?? null, ms: ran?.ms ?? null,
       });
     };

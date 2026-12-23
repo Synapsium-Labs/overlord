@@ -71,6 +71,20 @@ describe('the twg manifest (Kit wave 23 Task 1)', () => {
     }
   });
 
+  it('names every excluded word, so none leaves the list unseen (review 6539 m7)', () => {
+    expect([...TWG_EXCLUDED_WORDS].sort()).toEqual([
+      'delete', 'grant', 'group', 'invite', 'merge', 'permission', 'pipeline', 'revoke', 'role', 'run', 'suspend',
+    ]);
+  });
+
+  it('a page token is opaque text and never an address (review 6539 m5)', () => {
+    const cursor = TWG_INPUT_TYPES.cursor;
+    for (const v of ['abc123', 'eyJhIjoxfQ==', 'a:b', 'a/b', 'a//b', 'a:/b']) expect(matches(cursor, v), v).toBe(true);
+    for (const v of ['https://example.com/x', 'http://127.0.0.1', 'a://b', 'x=y://z']) expect(matches(cursor, v), v).toBe(false);
+    expect(matches(cursor, 'a'.repeat(512))).toBe(true);
+    expect(matches(cursor, 'a'.repeat(513))).toBe(false);
+  });
+
   it('no input is a file option, and no input type accepts a path or stdin by its grammar alone', () => {
     for (const [name, op] of ops()) {
       for (const i of op.inputs) if (i.flag !== null) expect(TWG_FILE_OPTIONS as readonly string[], `${name}.${i.name}`).not.toContain(i.flag);

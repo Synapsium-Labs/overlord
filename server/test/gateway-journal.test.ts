@@ -12,6 +12,7 @@ import { LAUNCH_CREDENTIAL_HEADER } from '../../shared/gateway.js';
 import type { KitEntry } from '../../shared/kit.js';
 import { KIT_GATEWAY_CLI_LANE } from '../../shared/lane-arm.js';
 import { TWG_MANIFEST } from '../../shared/twgManifest.js';
+import { SecretMasker } from '../src/accounts/mask.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import type { MeasuredRead } from '../src/io.js';
@@ -33,7 +34,7 @@ afterEach(async () => { for (const a of apps) await a.close(); apps = []; try { 
 
 const rows = (): Record<string, unknown>[] => db.prepare('SELECT * FROM kit_gateway_calls ORDER BY id').all() as Record<string, unknown>[];
 const rowOf = (over: Partial<GatewayJournalRow> = {}): GatewayJournalRow => ({
-  at: NOW, service: 'twg', launch: { kind: 'fleet', id: 'lane-a-project-a' }, role: 'worker', lane: 'live', op: 'jira.workitem.get',
+  at: NOW, service: 'twg', launch: { kind: 'fleet', id: 'lane-a-project-a' }, launchCheck: 'ok', role: 'worker', lane: 'live', op: 'jira.workitem.get',
   outcome: 'pass', exit: 0, ms: 12, inputs: ['key'], ...over,
 });
 
@@ -41,8 +42,8 @@ describe('GatewayJournal over a real coord.db', () => {
   it('writes one row with every fact it was handed and the manifest id', () => {
     expect(new GatewayJournal(db).append(rowOf())).toBe(true);
     expect(rows()).toEqual([{
-      id: 1, at: NOW, service: 'twg', launchKind: 'fleet', launchId: 'lane-a-project-a', role: 'worker', lane: 'live', op: 'jira.workitem.get',
-      outcome: 'pass', exit: 0, ms: 12, inputs: '["key"]', manifest: TWG_MANIFEST.id,
+      id: 1, at: NOW, service: 'twg', launchKind: 'fleet', launchId: 'lane-a-project-a', launchCheck: 'ok', role: 'worker', lane: 'live',
+      op: 'jira.workitem.get', outcome: 'pass', exit: 0, ms: 12, inputs: '["key"]', manifest: TWG_MANIFEST.id,
     }]);
   });
 
@@ -119,7 +120,7 @@ async function door(o: { lane: 'live' | 'shadow'; answer?: TwgRunResult; role?: 
     attribute: async (id, uuid) => (uuid === `u-${id}` ? { ok: true } : { ok: false, error: 'stale-uuid', detail: 'stale' }),
     io: { readFileMeasured: async (p) => files.get(p) ?? { ok: false, reason: 'absent' } }, registryDir: REG,
     lane: () => 'live', linear: async () => ({ status: 200, payload: { ok: true }, headers: {} }), now: () => clock,
-    cli: { lane: () => o.lane, runner: () => ({ run, invalidate: () => undefined }), mask: (t) => t, journal: o.journal ?? ((r) => { journal.append(r); }) },
+    cli: { lane: () => o.lane, runner: () => ({ run }), mask: (t) => t, journal: o.journal ?? ((r) => { journal.append(r); }) },
   });
   await app.ready();
   apps.push(app);
@@ -161,6 +162,29 @@ describe('the call door hands every cli call that reached the verdict to the jou
     ]);
     expect(shadow.run).not.toHaveBeenCalled();
     expect(live.run).not.toHaveBeenCalled();
+  });
+
+  // Review 6539 F8: the box token alone reaches this door, so an id in the body is a claim until the launch's own checks hold.
+  it('a call that did not prove its launch says which check failed and holds no role, a refused parse included', async () => {
+    const d = await door({ lane: 'live' });
+    const get = ['jira', 'workitem', 'get', KEY];
+    await d.call(['login'], {}, '');
+    await d.call(['login'], {}, 'another-credential');
+    await d.call(['login'], { byUuid: 'u-another-session' });
+    await d.call(get, { byId: 'lane-b-project-a', byUuid: 'u-lane-b-project-a' });
+    await d.call(get, { byId: HAND, byUuid: undefined }, 'another-credential');
+    // The same two calls from the launch itself.
+    await d.call(['login']);
+    await d.call(get);
+    expect(rows().map((r) => [r['launchId'], r['launchCheck'], r['role'], r['outcome']])).toEqual([
+      [SESSION, 'launch-credential-missing', null, 'twg-op-refused'],
+      [SESSION, 'launch-credential-mismatch', null, 'twg-op-refused'],
+      [SESSION, 'stale-uuid', null, 'twg-op-refused'],
+      ['lane-b-project-a', 'launch-credential-absent', null, 'launch-credential-absent'],
+      [HAND, 'launch-credential-mismatch', null, 'launch-credential-mismatch'],
+      [SESSION, 'ok', 'worker', 'twg-op-refused'],
+      [SESSION, 'ok', 'worker', 'pass'],
+    ]);
   });
 
   it('a hand launch and a pin that could not be read write no role', async () => {
@@ -215,6 +239,29 @@ describe('the call door hands every cli call that reached the verdict to the jou
         .toEqual([{ ...row, lane: 'shadow', outcome: 'pass' }, { ...row, lane: 'live', outcome: 'twg-binary-unplaced' }]);
       const kit = (await r.app.inject({ method: 'GET', url: '/api/kit' })).json() as { gatewayCli: { counts: unknown } };
       expect(kit.gatewayCli.counts).toEqual({ live: { 'twg-binary-unplaced': 1 }, shadow: { pass: 1 } });
+    } finally { await r.close(); coord.db.close(); }
+  });
+
+  // Review 6539 F5: the server's half of D-9989. The value fits its input type as sent and not once the server's masker has covered
+  // it, so the refusal is the proof that the masker the server holds is the one this door asks.
+  it('buildServer hands the cli door the server\'s own masker: a value it covers never reaches the runner', async () => {
+    const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-gateway-journal-mask-'), 'coord.db')));
+    const masker = new SecretMasker();
+    const own = masker.maskText.bind(masker);
+    vi.spyOn(masker, 'maskText').mockImplementation((text, opts) => own(text, opts).split(KEY).join('[masked]'));
+    const r = await proxyRig({ over: { coord, masker } });
+    try {
+      const reg = path.join(r.home, '.cc-sessions');
+      writeFileSync(path.join(reg, `${RIG_SESSION}.launchcred`), `v=1 digest=${DIGEST} at=1764633600\n`);
+      writeFileSync(path.join(reg, `${RIG_SESSION}.kitpin`), `v=1 mode=live role=worker digest=${kitDigestOf(ENTRIES)} entries=${TEXT} ccrc=- at=1764633600 record=ok\n`);
+      coord.setLaneArm(KIT_GATEWAY_CLI_LANE, 'live', 1);
+      const call = (key: string) => r.app.inject({
+        method: 'POST', url: '/api/gateway/call', headers: { 'x-ccrc-mail-token': PROXY_TOKEN, [LAUNCH_CREDENTIAL_HEADER]: CRED },
+        payload: { byId: RIG_SESSION, byUuid: `u-${RIG_SESSION}`, service: 'twg', tool: 'twg', input: { argv: ['jira', 'workitem', 'get', key] } },
+      });
+      expect((await call(KEY)).json()).toMatchObject({ error: 'twg-input-refused' });
+      // The control: a value the masker leaves alone reaches the runner, which finds no binary placed.
+      expect((await call('ZZQ-1')).json()).toMatchObject({ error: 'twg-binary-unplaced' });
     } finally { await r.close(); coord.db.close(); }
   });
 

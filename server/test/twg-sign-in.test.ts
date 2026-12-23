@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TWG_ENV_NAMES } from '../../shared/twgManifest.js';
 import { twgBinaryPathOf } from '../src/kit/twgBinary.js';
 import { twgEnvOf } from '../src/kit/twgPolicy.js';
-import { makeTwgSignIn, type TwgSignIn, type TwgSignInDeps } from '../src/kit/twgSession.js';
+import { TWG_DEVICE_WINDOW_MS, makeTwgSignIn, type TwgSignIn, type TwgSignInDeps } from '../src/kit/twgSession.js';
 import {
-  FIXTURE_CODE, FIXTURE_URL, FIXTURE_VERSION, placeFixture, pidGone, recordOf, sha256Of, until,
+  FIXTURE_CODE, FIXTURE_URL, FIXTURE_VERSION, childPidOf, placeFixture, pidGone, recordOf, sha256Of, until,
   type FixtureOptions, type FixtureRig,
 } from './twgFixture.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -179,5 +179,135 @@ describe('twg sign-in (real pty, fixture binary)', () => {
     expect(await signInOf(other).start('owner-a')).toEqual({ kind: 'refused', word: 'twg-binary-unplaced' });
     expect(twgBinaryPathOf(rig.slot, FIXTURE_VERSION)).toContain(FIXTURE_VERSION);
     expect(tmpEntries(rig.slot)).toEqual([]);
+  });
+
+  // Review 6539 F6: a stop is the whole group's, and its SIGKILL is not called off when the leader has gone (D-5621).
+  it('9: a group member that ignores SIGTERM is gone too, after the leader', async () => {
+    const rig = await rigOf({ scenario: 'stubborn' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    const child = await until(() => childPidOf(rig), 8000, 'the child to be ready');
+    expect(s.cancel('owner-a')).toBe(true);
+    await until(() => pidGone(rec.pid), 5000, 'the leader to be gone');
+    // The premise: it outlived the SIGTERM that ended the leader.
+    expect(pidGone(child)).toBe(false);
+    await until(() => pidGone(child), 6000, 'the stubborn child to be gone');
+  }, 30_000);
+});
+
+// Review 6539 F4: the console counts the code down, so what it is told is the code's own window, not the server's flow bound.
+describe('the device code\'s window', () => {
+  it('is 300 s from the prompt (wave 22, 4d), inside the flow bound', async () => {
+    expect(TWG_DEVICE_WINDOW_MS).toBe(300_000);
+    const rig = await rigOf({ scenario: 'sleep' });
+    const t0 = Date.now();
+    const s = signInOf(rig);
+    const r = await s.start('owner-a');
+    if (r.kind !== 'device') throw new Error('no device prompt');
+    expect(r.expiresAt).toBeGreaterThanOrEqual(t0 + 300_000);
+    expect(r.expiresAt).toBeLessThanOrEqual(Date.now() + 300_000);
+    expect(s.state('owner-a')).toEqual({ state: 'waiting', expiresAt: r.expiresAt });
+  });
+
+  it('is not known before the prompt is read', async () => {
+    const rig = await rigOf({ scenario: 'silent' });
+    const s = signInOf(rig, { promptMs: 5000 });
+    const started = s.start('owner-a');
+    await until(() => recordOf(rig), 4000, 'the record');
+    expect(s.state('owner-a')).toEqual({ state: 'waiting', expiresAt: null });
+    s.cancel('owner-a');
+    await started;
+  });
+});
+
+// Review 6539 F2: sign-out's hold. No sign-in process is left when the files go, whoever began it, and none starts meanwhile.
+describe('withNone', () => {
+  it('ends another session\'s sign-in, and acts only once its whole group is gone', async () => {
+    const rig = await rigOf({ scenario: 'stubborn' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    const child = await until(() => childPidOf(rig), 8000, 'the child to be ready');
+    const out = await s.withNone(async () => {
+      // A killed child nobody has reaped yet still has a pid, so it is asked for with a short wait.
+      await until(() => pidGone(rec.pid) && pidGone(child), 1500, 'the whole group to be gone');
+      return { again: await s.start('owner-b') };
+    });
+    expect(out).toEqual({ kind: 'done', value: { again: { kind: 'refused', word: 'twg-busy' } } });
+    expect(s.state('owner-a')).toEqual({ state: 'none' });
+    expect((await s.start('owner-b')).kind).toBe('device');
+  }, 30_000);
+
+  it('a cancelled sign-in whose leader is gone still counts while its SIGKILL is owed to the group', async () => {
+    const rig = await rigOf({ scenario: 'stubborn' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    const child = await until(() => childPidOf(rig), 8000, 'the child to be ready');
+    s.cancel('owner-a');
+    await until(() => pidGone(rec.pid), 1500, 'the leader to be gone');
+    expect(pidGone(child)).toBe(false);
+    // Within the 2 s grace, so only the hold's own SIGKILL ends it this soon.
+    expect(await s.withNone(async () => { await until(() => pidGone(child), 800, 'the child to be gone'); return 'acted'; }))
+      .toEqual({ kind: 'done', value: 'acted' });
+  }, 30_000);
+
+  it('a sign-in still being prepared starts nothing', async () => {
+    const rig = await rigOf({ scenario: 'sleep' });
+    const spawned: string[] = [];
+    const s = signInOf(rig, { spawnPty: (file) => { spawned.push(file); throw new Error('unreached'); } });
+    const starting = s.start('owner-a');
+    expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+    expect(await starting).toEqual({ kind: 'refused', word: 'twg-busy' });
+    expect(spawned).toEqual([]);
+    expect(tmpEntries(rig.slot)).toEqual([]);
+  });
+
+  it('answers busy and does not act while a process that was ended before still stands', async () => {
+    const rig = await rigOf({ scenario: 'sleep' });
+    const sent: string[] = [];
+    const s = signInOf(rig, { killGroup: (_pid, sig) => { sent.push(sig); } });
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    s.cancel('owner-a');
+    let acted = false;
+    expect(await s.withNone(async () => { acted = true; })).toEqual({ kind: 'busy' });
+    expect(acted).toBe(false);
+    expect(sent).toContain('SIGKILL');
+    process.kill(-rec.pid, 'SIGKILL');
+    await until(() => pidGone(rec.pid), 5000, 'the process to be gone');
+    // The hold is not left behind.
+    expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+  }, 30_000);
+
+  it('a sign-in that finished before is no longer read as signed in', async () => {
+    const rig = await rigOf({ scenario: 'trigger' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    writeFileSync(rig.trigger, '');
+    await until(() => s.state('owner-a').state === 'signed-in', 8000, 'the sign-in');
+    await s.withNone(async () => undefined);
+    expect(s.state('owner-a')).toEqual({ state: 'none' });
+  });
+
+  it('a start whose flow was stopped does not free the start that took its place', async () => {
+    const rig = await rigOf({ scenario: 'silent' });
+    const s = signInOf(rig, { promptMs: 5000 });
+    const first = s.start('owner-a');
+    await until(() => recordOf(rig), 4000, 'the record');
+    s.cancel('owner-a');
+    const second = s.start('owner-b');
+    await first;
+    expect(await s.start('owner-c')).toEqual({ kind: 'refused', word: 'twg-busy' });
+    await until(() => s.cancel('owner-b'), 4000, 'the second flow to run');
+    await second;
+  });
+
+  it('a throw in the act is thrown on, and the hold is not left behind', async () => {
+    const rig = await rigOf({ scenario: 'sleep' });
+    const s = signInOf(rig);
+    await expect(s.withNone(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    expect((await s.start('owner-a')).kind).toBe('device');
   });
 });

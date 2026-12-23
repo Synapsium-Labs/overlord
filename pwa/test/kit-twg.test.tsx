@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import type { KitStoreAnswer, TwgServiceView } from '../../shared/kit';
+import { countdownWords } from '../src/fleet/accountWords';
 import { ApiError, api } from '../src/lib/api';
 import { KitScreen } from '../src/kit/KitScreen';
 import { TWG_REFUSAL_WORDS, TWG_WORDS as W, type TwgFlowState } from '../src/kit/kitTwgWords';
@@ -42,9 +43,10 @@ const button = (name: string): HTMLButtonElement => within(row()).getByRole('but
 const press = async (name: string): Promise<void> => { fireEvent.click(button(name)); await tick(); };
 const text = (sel: string): string | null => row().querySelector(sel)?.textContent ?? null;
 const startSignIn = async (): Promise<void> => {
-  signInSpy.mockImplementation(async () => { flow = { state: 'waiting' }; return PROMPT; });
+  signInSpy.mockImplementation(async () => { flow = { state: 'waiting', expiresAt: null }; return PROMPT; });
   await press(W.signIn);
 };
+const countdown = (): string | null => text('[data-kit-twg-countdown]');
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -188,7 +190,7 @@ describe('sign in', () => {
 
   it('an address that is not Atlassian’s is never offered', async () => {
     await open();
-    signInSpy.mockImplementation(async () => { flow = { state: 'waiting' }; return { ...PROMPT, url: 'https://example.org/oauth/activate' }; });
+    signInSpy.mockImplementation(async () => { flow = { state: 'waiting', expiresAt: null }; return { ...PROMPT, url: 'https://example.org/oauth/activate' }; });
     await press(W.signIn);
     expect(text('[data-kit-twg-noprompt]')).toBe(W.noAddress);
     expect(document.body.textContent).not.toContain('ABCD-EFGH');
@@ -197,11 +199,45 @@ describe('sign in', () => {
   });
 
   it('a page opened while this session’s sign-in waits shows waiting with Cancel and no code', async () => {
-    flow = { state: 'waiting' };
+    flow = { state: 'waiting', expiresAt: null };
     await open();
     expect(text('[data-kit-twg-noprompt]')).toBe(W.elsewhere);
+    expect(countdown()).toBeNull();
     expect(button(W.cancel).disabled).toBe(false);
     expect(button(W.signIn).disabled).toBe(true);
+  });
+
+  it('counts the code down to the time the sign-in answer gave, each second, and stops at the end', async () => {
+    await open();
+    const expiresAt = Date.now() + 300_000;
+    // The state door gives no time here, so the countdown can only be the sign-in answer's own.
+    signInSpy.mockImplementation(async () => { flow = { state: 'waiting', expiresAt: null }; return { ...PROMPT, expiresAt }; });
+    await press(W.signIn);
+    expect(countdown()).toBe(countdownWords(expiresAt, Date.now()));
+    expect(countdown()).toMatch(/5:00 left$/);
+    await tick(1000);
+    expect(countdown()).toMatch(/4:59 left$/);
+    await tick(299_000);
+    expect(countdown()).toMatch(/0:00 left$/);
+    flow = { state: 'timed-out' };
+    await tick(3000);
+    expect(countdown()).toBeNull();
+  });
+
+  it('a page that did not start the sign-in counts down to the time the state door gives', async () => {
+    // One read answers and every later one fails, so the countdown can only be the first read's.
+    stateSpy.mockResolvedValue({ kind: 'no-answer' }).mockResolvedValueOnce(view({ state: 'waiting', expiresAt: Date.now() + 120_000 }));
+    await open();
+    expect(text('[data-kit-twg-noprompt]')).toBe(W.elsewhere);
+    expect(countdown()).toMatch(/2:00 left$/);
+  });
+
+  it('takes a time the state door gives later', async () => {
+    flow = { state: 'waiting', expiresAt: null };
+    await open();
+    flow = { state: 'waiting', expiresAt: Date.now() + 63_000 };
+    await tick(3000);
+    expect(countdown()).toMatch(/1:00 left$/);
   });
 
   it('an earlier flow’s end is not announced on open', async () => {
@@ -236,7 +272,7 @@ describe('sign in', () => {
 });
 
 describe('Check and Sign out', () => {
-  it.each([['signed-in', 'Signed in.'], ['expired', 'Sign-in expired.'], ['signed-out', 'Not signed in.']])('Check answers %s', async (state, words) => {
+  it.each([['signed-in', 'Signed in.'], ['unmeasured', 'Not signed in, or the sign-in expired: the server cannot tell which yet.'], ['signed-out', 'Not signed in.']])('Check answers %s', async (state, words) => {
     await open();
     checkSpy.mockResolvedValue({ ok: true, state });
     const reads = servicesSpy.mock.calls.length;

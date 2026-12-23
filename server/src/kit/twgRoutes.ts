@@ -6,8 +6,8 @@
 //   POST /api/kit/twg/sign-in          STEP-UP: the device prompt (address and code), once, to the caller alone
 //   GET  /api/kit/twg/sign-in          the flow's state for this console session; never the address or code
 //   POST /api/kit/twg/sign-in/cancel   stops this console session's flow
-//   POST /api/kit/twg/check            `auth refresh`: signed in, expired or signed out
-//   POST /api/kit/twg/sign-out         `auth logout`, then the slot's config/ and cache/ removed whatever it answered
+//   POST /api/kit/twg/check            `auth refresh`: signed in, signed out, or unmeasured (D-10046)
+//   POST /api/kit/twg/sign-out         every sign-in ended, `logout`, then the slot's config/ and cache/ removed whatever it answered
 //
 // DECIDE IN L1, ACT HERE. The sign-in's refusals are `twgSignInRefusalOf`'s and the staging fact is `twgStagingPassed`'s; Check's
 // states are `twgCheckOf`'s. This file reads the facts, calls them, acts and answers; it decides nothing. Check and sign-out are
@@ -108,11 +108,11 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
   app.post('/api/kit/twg/sign-out', async (req, reply) => {
     const gate = deps.gate(req, reply, { cap: null, stepUp: false });
     if (!gate.pass) return reply;
-    try {
+    /** `logout`, then the files, whatever it answered; `removed` false when the files could not go. */
+    const signOut = async (): Promise<{ loggedOut: boolean; removed: boolean }> => {
       let loggedOut = false;
       const runner = deps.runner();
       if (runner !== undefined) {
-        // Its answer is not a refusal: the files go either way.
         try {
           const r = await runner.run({ kind: 'act', act: 'logout' });
           loggedOut = r.kind === 'ran' && r.run.exit === 0;
@@ -121,10 +121,16 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
       try {
         await rm(path.join(deps.slot, 'config'), { recursive: true, force: true });
         await rm(path.join(deps.slot, 'cache'), { recursive: true, force: true });
-      } catch {
-        return refuseRoute(reply, 'twg-unreadable');
-      }
-      return { ok: true, loggedOut };
+      } catch { return { loggedOut, removed: false }; }
+      return { loggedOut, removed: true };
+    };
+    try {
+      // Inside the sign-in's hold: a flow still waiting could otherwise write a new sign-in after the files went.
+      const signIn = deps.signIn();
+      const held = signIn === undefined ? { kind: 'done' as const, value: await signOut() } : await signIn.withNone(signOut);
+      if (held.kind === 'busy') return refuseRoute(reply, 'twg-busy');
+      if (!held.value.removed) return refuseRoute(reply, 'twg-unreadable');
+      return { ok: true, loggedOut: held.value.loggedOut };
     } catch {
       return threw(reply, 'sign-out');
     }

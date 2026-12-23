@@ -116,6 +116,13 @@ describe('twgCallOf: the operation', () => {
     for (const h of TWG_EXCLUDED_HEADS) refusedWith([h, 'x'], 'twg-op-refused');
     for (const h of TWG_EXCLUDED_HEADS) if (h !== 'help') refusedWith([h], 'twg-op-refused');
   });
+  it('refuses a merge, a pipeline run and a delete, under their own head and under one that is allowed', () => {
+    refusedWith(['bitbucket', 'pull-requests', 'merge', '1'], 'twg-op-refused');
+    refusedWith(['bitbucket', 'pipeline', 'run'], 'twg-op-refused');
+    refusedWith(['jira', 'pull-requests', 'merge', '1'], 'twg-op-refused');
+    refusedWith(['jira', 'pipeline', 'run'], 'twg-op-refused');
+    refusedWith(['jira', 'workitem', 'delete', 'ABC-12'], 'twg-op-refused');
+  });
 });
 
 describe('twgCallOf: the rest of the words', () => {

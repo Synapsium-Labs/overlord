@@ -4,10 +4,14 @@
 // THE CODE AND ADDRESS live in this component's state alone: dropped when the flow ends or is cancelled, gone with the component,
 // and never logged, stored or put in the page's address.
 //
+// THE COUNTDOWN runs to the code's own end as the server measured it (300 s from the prompt), not to the server's later bound on the
+// whole flow: past the first the code no longer works, whatever the server still waits for.
+//
 // POLLING. The state door is read once on open (and on a return to the page), and every 3 s only while a sign-in waits.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@ccrc/ui';
 import type { TwgServiceView } from '../../../shared/kit';
+import { Countdown } from '../accounts/RunFrame';
 import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
@@ -31,8 +35,9 @@ export function useSettling(): { readonly settling: boolean; readonly hold: () =
   return { settling, hold: () => setSettling(true), settle };
 }
 
-/** A sign-in this page is waiting on: its prompt (null when this page has none to show) and why there is none. */
-interface Waiting { readonly prompt: TwgPrompt | null; readonly missing: string }
+/** A sign-in this page is waiting on: its prompt (null when this page has none to show), why there is none, and when the code stops
+ *  working (null until a door said). */
+interface Waiting { readonly prompt: TwgPrompt | null; readonly missing: string; readonly expiresAt: number | null }
 
 export function KitTwgPart({ ctx, view, reading, reread }: {
   readonly ctx: SectionCtx; readonly view: TwgServiceView; readonly reading: boolean; readonly reread: () => Promise<void>;
@@ -54,8 +59,11 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
       const flow = read.view;
       if (waiting === null) {
         // Only a waiting flow is adopted: a page that did not wait for one says nothing about how an earlier one ended.
-        if (flow.state === 'waiting') { setEnd(null); setWaiting({ prompt: null, missing: TW.elsewhere }); }
+        if (flow.state === 'waiting') { setEnd(null); setWaiting({ prompt: null, missing: TW.elsewhere, expiresAt: flow.expiresAt }); }
         return;
+      }
+      if (flow.state === 'waiting' && flow.expiresAt !== null && flow.expiresAt !== waiting.expiresAt) {
+        setWaiting({ ...waiting, expiresAt: flow.expiresAt });
       }
       const ended = twgEndOf(flow);
       if (ended === null) return;
@@ -78,7 +86,11 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
       () => [],
       // No re-read of the services: a sign-in moves nothing in them, and a failed one would take this row and its code away.
       async (o) => {
-        if (o === 'done') { setSeen(null); setWaiting({ prompt: twgPromptOf(got.answer), missing: TW.noAddress }); }
+        if (o === 'done') {
+          const shown = twgPromptOf(got.answer);
+          setSeen(null);
+          setWaiting({ prompt: shown, missing: TW.noAddress, expiresAt: shown?.expiresAt ?? null });
+        }
         await hold.settle(async () => {});
       },
     );
@@ -126,6 +138,7 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
           <p className="kit-note">{TW.codeHelp}</p>
         </div>
       ))}
+      {waiting !== null && waiting.expiresAt !== null && <div data-kit-twg-countdown><Countdown expiresAt={waiting.expiresAt} waiting /></div>}
       {buttons.cancel && (
         <div className="kit-actions">
           <Button variant="ghost" size="fit" disabled={door.busy || ctx.held(CARD)} onClick={cancel}>{TW.cancel}</Button>

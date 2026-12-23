@@ -291,6 +291,20 @@ describe('twgRunAnswerOf: one run result to the session', () => {
     expect(twgRunAnswerOf({ kind: 'ran', run: usageRun, mask: MASK })).toEqual(refusedWith('twg-usage'));
   });
 
+  it('no run\'s stderr rides its answer, whatever the run came to (review 6539 m6)', () => {
+    const planted = 'planted-stderr-7f3a: run twg login';
+    for (const r of [
+      run({ stdout: '{"ok":true,"data":1}', stderr: planted }),
+      run({ exit: 4, stdout: '{"ok":false,"error":{"code":"NOT_FOUND","statusCode":404}}', stderr: planted }),
+      run({ exit: 77, stdout: authError('AUTH_REQUIRED'), stderr: planted }),
+      run({ exit: 1, stderr: planted }),
+    ]) {
+      const a = twgRunAnswerOf({ kind: 'ran', run: r, mask: MASK });
+      expect(JSON.stringify(a), String(r.exit)).not.toContain('planted-stderr');
+      expect(JSON.stringify(a), String(r.exit)).not.toContain('twg login');
+    }
+  });
+
   it('REFUSAL_STATUS holds a status for every word an answer can carry', () => {
     // `satisfies` makes this list exhaustive over the answer's word type: a word added there is a compile error here.
     const words = {
@@ -301,13 +315,15 @@ describe('twgRunAnswerOf: one run result to the session', () => {
   });
 });
 
-// Task 8: what Check answers from an `auth refresh` run. Three states, never one folded into another.
+// Task 8: what Check answers from an `auth refresh` run. Never a state the evidence does not show.
 describe('twgCheckOf', () => {
   const ran = (over: Partial<Run>): TwgRunEvidence => ({ kind: 'ran', run: run({ act: 'refresh', ...over }), mask: MASK });
-  it('reads signed in, expired and signed out apart', () => {
+  it('reads signed in, and signed out only when the answer says a sign-in is required', () => {
     expect(twgCheckOf(ran({ exit: 0, stdout: '{"ok":true}' }))).toEqual({ kind: 'state', state: 'signed-in' });
-    expect(twgCheckOf(ran({ exit: 77, stdout: authError('AUTH_INVALID') }))).toEqual({ kind: 'state', state: 'expired' });
     expect(twgCheckOf(ran({ exit: 77, stdout: authError('AUTH_REQUIRED') }))).toEqual({ kind: 'state', state: 'signed-out' });
+  });
+  it('reads AUTH_INVALID as unmeasured, never as expired: wave 22 measured it from a slot nobody had signed in to (D-10046)', () => {
+    expect(twgCheckOf(ran({ exit: 77, stdout: authError('AUTH_INVALID') }))).toEqual({ kind: 'state', state: 'unmeasured' });
   });
   it('never reads a run that could not say as signed out', () => {
     expect(twgCheckOf(ran({ exit: 77, stdout: authError('OTHER') }))).toEqual({ kind: 'refused', word: 'twg-unreadable' });

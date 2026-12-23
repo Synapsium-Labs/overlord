@@ -64,9 +64,9 @@ export function twgPolicyLineOf(policy: TwgServiceView['policy']): { readonly to
 
 // ─── The state line and the buttons ────────────────────────────────────────────────────────────────────────────────────
 
-/** What a Check answered. */
-export type TwgSeen = 'signed-in' | 'expired' | 'signed-out';
-const SEEN: readonly TwgSeen[] = ['signed-in', 'expired', 'signed-out'];
+/** What a Check answered. `unmeasured`: the CLI's one answer for an expired sign-in and for none at all (D-10046). */
+export type TwgSeen = 'signed-in' | 'unmeasured' | 'signed-out';
+const SEEN: readonly TwgSeen[] = ['signed-in', 'unmeasured', 'signed-out'];
 
 /** The state line. The view cannot say whether anyone is signed in, so before a Check it says so. */
 export function twgStateLine(seen: TwgSeen | null, waiting: boolean): string {
@@ -74,7 +74,7 @@ export function twgStateLine(seen: TwgSeen | null, waiting: boolean): string {
   switch (seen) {
     case null: return 'Sign-in not checked in this page view.';
     case 'signed-in': return 'Signed in.';
-    case 'expired': return 'Sign-in expired.';
+    case 'unmeasured': return 'Not signed in, or the sign-in expired: the server cannot tell which yet.';
     case 'signed-out': return 'Not signed in.';
   }
 }
@@ -142,8 +142,14 @@ export function twgRefusalOf(err: unknown): string {
 
 // ─── The doors' answers ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The device prompt. It is shown from component state and kept nowhere else. */
-export interface TwgPrompt { readonly url: string; readonly code: string }
+/** The device prompt. It is shown from component state and kept nowhere else. `expiresAt` is when the code stops working. */
+export interface TwgPrompt { readonly url: string; readonly code: string; readonly expiresAt: number | null }
+
+/** When the code stops working, as either sign-in door says it, or null: then no countdown is drawn. */
+function codeEndOf(body: Readonly<Record<string, unknown>>): number | null {
+  const { expiresAt } = body;
+  return typeof expiresAt === 'number' && Number.isFinite(expiresAt) ? expiresAt : null;
+}
 
 const SIGN_IN_ORIGIN = 'https://auth.atlassian.com';
 const SIGN_IN_PATH = '/oauth/activate';
@@ -156,20 +162,22 @@ export function twgPromptOf(body: unknown): TwgPrompt | null {
   try {
     const u = new URL(body['url']);
     if (u.origin !== SIGN_IN_ORIGIN || u.pathname !== SIGN_IN_PATH || u.username !== '' || u.password !== '') return null;
-    return { url: u.href, code };
+    return { url: u.href, code, expiresAt: codeEndOf(body) };
   } catch { return null; }
 }
 
 /** The state door's answer: this console session's flow. */
 export type TwgFlowState =
-  | { readonly state: 'none' | 'waiting' | 'signed-in' | 'timed-out' }
+  | { readonly state: 'none' | 'signed-in' | 'timed-out' }
+  | { readonly state: 'waiting'; readonly expiresAt: number | null }
   | { readonly state: 'failed'; readonly word: string | null };
 
 export function twgFlowOf(body: unknown): TwgFlowState | null {
   if (!isRecord(body) || body['ok'] !== true) return null;
   const s = body['state'];
   if (s === 'failed') return { state: 'failed', word: typeof body['word'] === 'string' ? body['word'] : null };
-  return isOneOf(['none', 'waiting', 'signed-in', 'timed-out'] as const, s) ? { state: s } : null;
+  if (s === 'waiting') return { state: 'waiting', expiresAt: codeEndOf(body) };
+  return isOneOf(['none', 'signed-in', 'timed-out'] as const, s) ? { state: s } : null;
 }
 
 export const readKitTwgFlow = (status: number, body: unknown): KitRead<TwgFlowState> => readKit(status, body, twgFlowOf);

@@ -46,8 +46,6 @@ export type TwgRunResult =
 
 export interface TwgRunner {
   run(x: Parameters<typeof twgArgvOf>[0]): Promise<TwgRunResult>;
-  /** Forget the binary check, so the next run re-reads it (called after a placement). */
-  invalidate(): void;
 }
 
 export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
@@ -55,17 +53,15 @@ export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
   const boundMs = deps.boundMs ?? PASSTHROUGH_ANSWER_BUDGET_MS;
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
   let inFlight = 0;
-  /** The binary's path once measured placed; null until then and after `invalidate`. */
+  /** The binary's path once measured placed; null until then. Held for the runner's life: nothing in the server replaces a placed
+   *  binary yet, and PR B's placement door brings the way to forget it. */
   let placedPath: string | null = null;
-  /** Bumped by `invalidate`, so a check that began before it never caches its answer. */
-  let generation = 0;
 
   async function binaryOf(): Promise<{ path: string } | { state: Exclude<TwgBinaryState, { kind: 'placed' }> }> {
     if (placedPath !== null) return { path: placedPath };
-    const started = generation;
     const state = await readTwgBinary(slot, pin);
     if (state.kind !== 'placed') return { state };
-    if (started === generation) placedPath = state.path;
+    placedPath = state.path;
     return { path: state.path };
   }
 
@@ -101,6 +97,5 @@ export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
       inFlight++;
       try { return await runOne(x); } finally { inFlight--; }
     },
-    invalidate() { generation++; placedPath = null; },
   };
 }

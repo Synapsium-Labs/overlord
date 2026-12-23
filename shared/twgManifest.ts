@@ -45,8 +45,9 @@ export const TWG_INPUT_TYPES = {
   'space-key': { kind: 'pattern', re: /^[A-Za-z0-9~]{1,255}$/ },
   limit: { kind: 'integer', min: 1, max: 100 },
   // An opaque page token: base64-like, at most 512 bytes, never beginning with a path or option character. Staging (§4.4)
-  // checks the real tokens against it; a narrower grammar than the service's refuses `twg-input-refused`, never runs.
-  cursor: { kind: 'pattern', re: /^[A-Za-z0-9][A-Za-z0-9+/=_.:~-]{0,511}$/ },
+  // checks the real tokens against it; a narrower grammar than the service's refuses `twg-input-refused`, never runs. No `://`, so
+  // an address is never a token.
+  cursor: { kind: 'pattern', re: /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9+/=_.:~-]{0,511}$/ },
   query: { kind: 'text', maxBytes: 2000, newlines: false },
   text: { kind: 'text', maxBytes: 32 * 1024, newlines: true },
   name: { kind: 'text', maxBytes: 255, newlines: false },
@@ -163,7 +164,7 @@ export const TWG_EXCLUDED_HEADS = [
 
 /** Words no operation's path holds anywhere: every resource delete, access grants and revocations, invitations and
  *  suspensions, a merge and a pipeline run. */
-export const TWG_EXCLUDED_WORDS = ['delete', 'grant', 'revoke', 'invite', 'suspend', 'merge', 'run', 'permission', 'role', 'group'] as const;
+export const TWG_EXCLUDED_WORDS = ['delete', 'grant', 'revoke', 'invite', 'suspend', 'merge', 'pipeline', 'run', 'permission', 'role', 'group'] as const;
 
 /** Every file-bearing option of wave 22's 6c. A word naming one is refused `twg-file-refused` before anything runs. */
 export const TWG_FILE_OPTIONS = [
