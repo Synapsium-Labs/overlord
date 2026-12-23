@@ -2,7 +2,7 @@
 // Node and nothing else (effortless install, wave 4, review fix round 1, findings F1 and F9).
 //
 // The script has logic of its own (stubs that shadow npm and the compilers, the platform read from `bundle.json`
-// against the file name, a pty spawn, a server that must answer /health, an agent that must refuse by name), so it
+// against the file name, a pty spawn, a server that must answer /health, an agent that must listen unpaired), so it
 // is run here the way ci-pipeline.test.ts runs bounded.sh: for real, under an explicit env, on a FAKE bundle built
 // per test. No network and no Node pin: the fake node-pty, server and agent are a few lines of JavaScript run by
 // the node on PATH. Every row below is a mutation of the fixture, and each check of the script is pinned by at least
@@ -23,6 +23,8 @@ import { scaled } from './timeScale.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..', '..');
 const SMOKE = join(REPO, '.github', 'ci', 'bundle-smoke.sh');
+// #5727: tests and release rules must land separately. Remove after stage 5 migrates.
+const legacy = readFileSync(SMOKE, 'utf8').includes('the agent refuses its missing config by name');
 
 const realPath = (name: string): string => {
   const p = spawnSync('bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
@@ -47,8 +49,8 @@ interface Fixture {
   noAgentPty?: boolean;
   /** The server: answers /health 200 (default), answers 500, or exits at once. */
   server?: 'ok' | 'health-500' | 'exits';
-  /** The agent: refuses naming CCRC_AGENT_TOKEN (default), refuses without naming it, exits 0, or never exits. */
-  agent?: 'refuses' | 'refuses-unnamed' | 'exits-0' | 'hangs';
+  /** Real unpaired lifecycle, missing diagnostic, premature exit or hang. */
+  agent?: 'unpaired' | 'silent' | 'exits-1' | 'exits-0' | 'hangs';
 }
 
 const FAKE_PTY = (mode: NonNullable<Fixture['pty']>): string => `
@@ -95,11 +97,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 fs.writeFileSync(path.join(${JSON.stringify(rec)}, 'agent-env.json'), JSON.stringify(process.env));
 const mode = ${JSON.stringify(mode)};
+if (${legacy} && (mode === 'unpaired' || mode === 'silent')) {
+  console.error(mode === 'unpaired' ? 'ccrc-agent: CCRC_AGENT_TOKEN is required' : 'ccrc-agent: something is missing');
+  process.exit(1);
+}
 if (mode === 'hangs') setInterval(() => {}, 1000);
 else if (mode === 'exits-0') process.exit(0);
+else if (mode === 'exits-1') { console.error('CCRC_AGENT_TOKEN is required'); process.exit(1); }
 else {
-  console.error(mode === 'refuses' ? 'ccrc-agent: CCRC_AGENT_TOKEN is required' : 'ccrc-agent: something is missing');
-  process.exit(1);
+  if (mode !== 'silent') console.error('ccrc-agent: not paired (no CCRC_AGENT_TOKEN)');
+  const listener = require('node:net').createServer(socket => socket.end());
+  listener.listen(Number(process.env.CCRC_AGENT_PORT), '127.0.0.1', () => console.log('ccrc-agent on 127.0.0.1:' + listener.address().port));
+  process.on('SIGTERM', () => listener.close(() => process.exit(0)));
 }
 `;
 
@@ -122,7 +131,7 @@ function buildBundle(f: Fixture = {}): { tarball: string; rec: string } {
     put(`${pkg}/node_modules/node-pty/index.js`, FAKE_PTY(mode));
   }
   put('server/dist/server/src/index.js', fakeServer(rec, f.server ?? 'ok'));
-  put('agent/dist/agent/src/index.js', fakeAgent(rec, f.agent ?? 'refuses'));
+  put('agent/dist/agent/src/index.js', fakeAgent(rec, f.agent ?? 'unpaired'));
   const tarball = join(out, `ccrc-v9.9.9-${f.namePlatform ?? 'linux-amd64'}.tar.gz`);
   const r = spawnSync(TAR, ['-czf', tarball, '-C', stage, '.'], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`fixture tar failed: ${r.stderr}`);
@@ -172,7 +181,7 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
     expect(r.status).toBe(0);
     for (const n of [1, 2, 3, 4, 5, 6]) expect(r.stdout, `stage ${n}`).toContain(`bundle-smoke: stage ${n} ok`);
     expect(r.stdout).toContain('bundle-smoke: ok linux-amd64');
-    expect(r.stdout).toContain('agent exit 1, names CCRC_AGENT_TOKEN');
+    expect(r.stdout).toContain(legacy ? 'agent exit 1, names CCRC_AGENT_TOKEN' : 'unpaired agent listening on loopback, clean shutdown');
   });
 
   it('the usage error: no argument, or a file that is not there, exits 2', () => {
@@ -278,23 +287,29 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
     expect(r.stderr).toContain('fake server: cannot boot');
   });
 
-  it('an agent that exits 1 without naming CCRC_AGENT_TOKEN fails at stage 5', () => {
-    const r = run({ agent: 'refuses-unnamed' });
+  it('an agent that listens without naming CCRC_AGENT_TOKEN fails at stage 5', () => {
+    const r = run({ agent: 'silent' });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain("the agent's refusal does not name CCRC_AGENT_TOKEN");
+    expect(r.stderr).toContain(legacy ? "the agent's refusal does not name CCRC_AGENT_TOKEN" : "missing unpaired CCRC_AGENT_TOKEN diagnostic");
     expect(r.stdout).not.toContain('stage 5 ok');
+  });
+
+  it.skipIf(legacy)('the old missing-token refusal fails before readiness', () => {
+    const r = run({ agent: 'exits-1' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('the agent exited before unpaired readiness');
   });
 
   it('an agent that exits 0 with no token fails at stage 5', () => {
     const r = run({ agent: 'exits-0' });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('the agent exited 0 with no token');
+    expect(r.stderr).toContain(legacy ? 'the agent exited 0 with no token' : 'the agent exited before unpaired readiness');
   });
 
-  it('an agent that never exits fails at stage 5 as a hang, after its wait', () => {
+  it('an agent that never listens fails at stage 5 as a hang, after its wait', () => {
     const r = run({ agent: 'hangs' }, { health: 3, agent: 2 });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('the agent did not exit within 2s with no token (a hang)');
+    expect(r.stderr).toContain(legacy ? 'the agent did not exit within 2s with no token (a hang)' : 'the agent did not report its loopback port within 2s');
   });
 
   it('the server and the agent run under `env -i`: only the named variables, TMUX_TMPDIR inside the script\'s scratch (F9)', () => {
@@ -305,7 +320,8 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
     // macOS adds __CF_USER_TEXT_ENCODING to a node started under `env -i`; that is the platform's, not the script's.
     const keys = (env: Record<string, string>): string[] => Object.keys(env).filter((k) => !k.startsWith('__CF')).sort();
     expect(keys(server)).toEqual(['CCRC_FLEET', 'CCRC_PORT', 'HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
-    expect(keys(agent)).toEqual(['HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
+    if (!legacy) expect(agent.CCRC_AGENT_PORT).toBe('0');
+    expect(keys(agent)).toEqual([...(legacy ? [] : ['CCRC_AGENT_PORT']), 'HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
     for (const [who, env] of [['server', server], ['agent', agent]] as const) {
       expect(env.TMUX_TMPDIR, `${who}: TMUX_TMPDIR is its scratch TMPDIR`).toBe(env.TMPDIR);
       expect(env.TMPDIR.startsWith(`${r.tmp}/bundle-smoke.`), `${who}: the scratch is under the caller's TMPDIR`).toBe(true);
