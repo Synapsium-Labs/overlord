@@ -4620,6 +4620,15 @@ _check_pool-sync() {
     _dr_skip pool-sync "ccd-pool-sync.timer is not installed on this box — no control plane by configuration (--role both/--role server, the single-box default); this box places from the declared \$HOME/.ccrc/accounts.json tag instead, which is correct here"
     return 3
   fi
+  # NOT PAIRED YET (host pairing, call 7288): a fleet install writes no agent.env, and the service unit skips each run
+  # by `ConditionPathExists=%h/.ccrc/agent.env` until the pairing step writes it. `[ -e ]` is that condition's own
+  # test (it follows a link, so a dangling one is absent to both), and it reads nothing of the file. Only on a box with
+  # fleet evidence (`_dr_fleet_evidence`, the `fleet` check's own question, which reports the one not-paired WARN); a
+  # leftover timer on a server box, and a file that stands but cannot be read, go on to the arms below and FAIL.
+  if _dr_fleet_evidence && [ ! -e "$HOME/.ccrc/agent.env" ]; then
+    _dr_skip pool-sync "this fleet box is not paired yet: nothing to sync until '$DR_CCRC pair connect' runs on the server box"
+    return 3
+  fi
 
   # ABSENCE, on an INSTALLED box, is the false-PASS `_check_services` cannot
   # see: this node's own `ccd-pool-sync` oneshot has never once succeeded,
@@ -5128,6 +5137,12 @@ _check_update-sync() {
   local unit_path="$CCRC_UNIT_DIR/$(_dr_unit_file ccd-update-sync.timer)"
   if [ ! -f "$unit_path" ]; then
     _dr_skip update-sync "ccd-update-sync.timer is not installed on this box — no puller here (only a --role fleet install places it; a server/both box's own process writes ~/.ccrc/update-intent itself, and macOS ships no systemd timer)"
+    return 3
+  fi
+  # NOT PAIRED YET (host pairing, call 7288): as `_check_pool-sync`'s own arm, by the service unit's condition's test,
+  # on a box with fleet evidence only.
+  if _dr_fleet_evidence && [ ! -e "$HOME/.ccrc/agent.env" ]; then
+    _dr_skip update-sync "this fleet box is not paired yet: nothing to sync until '$DR_CCRC pair connect' runs on the server box"
     return 3
   fi
 
@@ -6338,6 +6353,14 @@ _check_sigstore-root() {
 # agent-first deploy that adds or changes pools — the roster lane lands on one
 # box before the other, the deploy output says so, and it clears when the
 # second lane runs.
+# Fleet evidence (host pairing): this box records CCRC_ROLE=fleet in a ccrc.env it can read, or has the agent's unit
+# without the server's. The one question `_check_fleet`'s not-paired WARN and the two sync checks' not-paired SKIP ask,
+# so the three agree on which boxes are fleet boxes.
+_dr_fleet_evidence() {
+  local role=""
+  [ -n "${BOX_ENV_FILE:-}" ] && [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ] && role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  [ "$role" = fleet ] || { [ -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc-agent.service)" ] && [ ! -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc.service)" ]; }
+}
 _check_fleet() {
   # THE READERS LIVE IN `ccrc`, NOT HERE, and that is not an accident of where
   # the code was typed: `ccrc status` makes the same call, and a copy of an
@@ -6363,9 +6386,8 @@ _check_fleet() {
     # agent runs and refuses every connection, and the step that pairs it runs on the server box. Read only on a box with
     # fleet evidence (its recorded role, or the agent's unit without the server's), only from a file it can read, and
     # only for a value's presence: the token itself is never printed.
-    local role="" ae="$HOME/.ccrc/agent.env"
-    [ -n "${BOX_ENV_FILE:-}" ] && [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ] && role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
-    if { [ "$role" = fleet ] || { [ -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc-agent.service)" ] && [ ! -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc.service)" ]; }; } \
+    local ae="$HOME/.ccrc/agent.env"
+    if _dr_fleet_evidence \
       && { { [ ! -e "$ae" ] && [ ! -L "$ae" ]; } || { [ -f "$ae" ] && [ -r "$ae" ] && [ -z "$(_box_env_value "$ae" CCRC_AGENT_TOKEN)" ]; }; }; then
       local how="on the server box, run $NAME_CCRC pair connect <this box's SSH destination> --agent-url <this agent's wss:// address>; $NAME_CCRC pair status there then reads paired"
       # The step never replaces a file that stands (spec section 2, no clobber), so a file with no token would answer
