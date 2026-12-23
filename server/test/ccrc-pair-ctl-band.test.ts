@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkTmp } from './tmpHelpers.js';
+import { mkShortTmp } from './tmpHelpers.js';
 import { harnessBin } from './ccdWsHelpers.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
@@ -42,9 +42,9 @@ function snapshot(root: string): string {
  *  `multibyte`), a locked key, and an ssh stand-in that answers `-G` with that path and refuses the route as a locked
  *  key does. */
 function box(target: number, multibyte = false) {
-  const base = mkTmp('pcb-');
+  const base = mkShortTmp('c');   // the short root (control-path spec, section 2.4): a long TMPDIR leaves no room
   const room = target - bytes(SUFFIX) - bytes(base) - 2;   // the separator and one leading letter
-  expect(room, 'the test temp root leaves room for a ' + target + '-byte control path').toBeGreaterThanOrEqual(2);
+  expect(room, 'the fixture base ' + base + ' leaves room for a ' + target + '-byte control path').toBeGreaterThanOrEqual(2);
   const name = 'h' + (multibyte ? '\u00e9' + 'x'.repeat(room - 2) : 'x'.repeat(room));
   const home = join(base, name);
   expect(bytes(home + SUFFIX)).toBe(target);

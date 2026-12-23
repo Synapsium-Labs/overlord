@@ -109,6 +109,25 @@ export const RUN_NAME_RE = new RegExp(`^${RUN_PREFIX}[A-Za-z0-9]{6}(${DEAD_SUFFI
 export const RUN_DIR_ENV = 'CCRC_TEST_RUN_DIR';
 /** Set, to the refusal's code, only when this run could not have its own parent (D-4497). */
 export const RUN_REFUSED_ENV = 'CCRC_TEST_RUN_REFUSED';
+// THE SHORT ROOT (host pairing's control-path spec, section 2.4). A fixture whose PATH LENGTH is the subject (the
+// pairing step's control socket under `<home>/.ssh`, which ssh refuses past 90 bytes on Linux) cannot live under a run
+// parent built in a long TMPDIR: this session's own TMPDIR makes such a home 143 bytes. So every run also opens a SECOND
+// run directory, under the real path of `/tmp` (`/private/tmp` on macOS), named `SHORT_PREFIX` plus `mkdtemp`'s six
+// characters: the same `openRun` (mode 0700, its own `live.sock` and `owner.json`), the same arm and teardown, and a reap
+// of `/tmp` that matches ONLY that anchored name, this uid, and a run dead or unowned and quiet, exactly as the run
+// parent's. A home made in it is `<root>/<prefix><n>` (`mkShortTmp`, tmpHelpers.ts): 24 bytes on Linux, 33 on macOS
+// for a one-character prefix. A run that cannot open it says so, sets `SHORT_REFUSED_ENV`, and goes on: `mkShortTmp`
+// then fails, and no case that needs it can pass by skipping.
+export const SHORT_PREFIX = 'ccrcs-';
+/** The short root's own name and nothing else: anchored, as `RUN_NAME_RE` is, so `ccrcs-` and a `mkTmp` prefix that
+ *  starts like it never meet. */
+export const SHORT_NAME_RE = new RegExp(`^${SHORT_PREFIX}[A-Za-z0-9]{6}(${DEAD_SUFFIX.replace('.', '\\.')})?$`);
+/** Where the short root is made: always the box's `/tmp`, real-pathed, whatever TMPDIR says. */
+export const SHORT_BASE = '/tmp';
+/** The short root, as the workers see it. */
+export const SHORT_DIR_ENV = 'CCRC_TEST_SHORT_DIR';
+/** Set, to the refusal's code, only when this run could not open its short root. */
+export const SHORT_REFUSED_ENV = 'CCRC_TEST_SHORT_REFUSED';
 /** For tests only: the quiet window in whole seconds, in place of `RUN_QUIET_S`. */
 export const RUN_QUIET_ENV = 'CCRC_TEST_RUN_QUIET_S';
 /** The signals the arm collects on, by number, so an armed exit is 128+n as a default action's would be. */
@@ -139,6 +158,29 @@ export function condemn(dir) {
   } catch (e) {
     return `left:${e.code ?? 'rm'}`;
   }
+}
+
+/** `condemn`, for a real directory this uid owns and nothing else: `lstat`, never `stat`, so a symbolic link at the
+ *  path (or a file, or another uid's directory) is left as it is, never renamed, followed or removed through: the
+ *  reaper's own rule, for a path this run named itself. Absent is `gone`, as `condemn` answers it. With `id` (the
+ *  identity `openRun` recorded), a directory of this uid that is not that same directory, one put in the place of the
+ *  run's, is left too: `left:replaced`.
+ *  @param {string} dir @param {number} [uid] @param {{ dev: bigint, ino: bigint }} [id]
+ *  @returns {'removed' | 'gone' | `left:${string}`} */
+export function condemnOwned(dir, uid = process.getuid?.() ?? -1, id = undefined) {
+  let st;
+  try { st = lstatSync(dir, { bigint: true }); } catch (e) { return e.code === 'ENOENT' ? 'gone' : `left:${e.code ?? 'lstat'}`; }
+  if (!st.isDirectory()) return 'left:not-a-directory';
+  if (st.uid !== BigInt(uid)) return 'left:foreign-uid';
+  if (id !== undefined && (st.dev !== id.dev || st.ino !== id.ino)) return 'left:replaced';
+  return condemn(dir);
+}
+
+/** The identity `condemnOwned` checks: device and inode, by `lstat`, as bigints.
+ *  @param {string} dir @returns {{ dev: bigint, ino: bigint }} */
+export function dirIdentity(dir) {
+  const st = lstatSync(dir, { bigint: true });
+  return { dev: st.dev, ino: st.ino };
 }
 
 /** True when `sock` is too long to bind or connect without truncation. */
@@ -206,13 +248,17 @@ function unmake(run) {
 /** Make this run's directory under `base` and start listening on its socket: `mkdtemp`, `mkdir tmp`, the
  *  length check, `listen` (unref'd, so it never holds vitest open), then `owner.json` (`wx`, 0600). Any failure
  *  removes what was made and answers `{ refused: <code> }` — a TMPDIR too long for `sun_path` answers `EINVAL`.
- *  @param {string} base
- *  @returns {Promise<{ run: string, server: import('node:net').Server } | { refused: string }>} */
-export function openRun(base) {
+ *  `prefix` is `RUN_PREFIX`, or `SHORT_PREFIX` for the short root. `id` is the directory's identity (`dirIdentity`),
+ *  taken right after the `mkdtemp`, which the arm and the short root's teardown check before they remove it.
+ *  @param {string} base @param {string} [prefix]
+ *  @returns {Promise<{ run: string, id: { dev: bigint, ino: bigint }, server: import('node:net').Server } | { refused: string }>} */
+export function openRun(base, prefix = RUN_PREFIX) {
   let run;
-  try { run = mkdtempSync(path.join(base, RUN_PREFIX)); } catch (e) { return Promise.resolve({ refused: e.code ?? 'mkdtemp' }); }
+  try { run = mkdtempSync(path.join(base, prefix)); } catch (e) { return Promise.resolve({ refused: e.code ?? 'mkdtemp' }); }
   /** Every refusal after the `mkdtemp` goes through here, so none of them can leave the directory behind. */
   const refused = (code) => { unmake(run); return { refused: code }; };
+  let id;
+  try { id = dirIdentity(run); } catch (e) { return Promise.resolve(refused(`id-${e.code ?? 'lstat'}`)); }
   try { mkdirSync(path.join(run, RUN_TMP)); } catch (e) { return Promise.resolve(refused(e.code ?? 'mkdir')); }
   const sock = path.join(run, RUN_SOCKET);
   if (tooLong(sock)) return Promise.resolve(refused('EINVAL'));
@@ -239,7 +285,7 @@ export function openRun(base) {
         resolve(refused(`owner-${e.code ?? 'write'}`));
         return;
       }
-      resolve({ run, server });
+      resolve({ run, id, server });
     });
   });
 }
@@ -259,10 +305,15 @@ export function removeOwnedDir(dir, uid = process.getuid?.() ?? -1) {
  *  takes the default action mid-`rm` (measured). Each signal condemns the run and exits 128+n there and then, whatever
  *  exit code the run had reached (the header says why no timer); vitest's own listeners, `exit` among them, still
  *  run. `extra` are further directories (vitest's own `tmpDir`, D-6623) removed by `removeOwnedDir` after the run.
- *  Returns the disarm, which teardown calls last.
- *  @param {string} run @param {string[]} [extra] @returns {() => void} */
+ *  Returns the disarm, which teardown calls last. `run` may name several runs (the run parent and its short root),
+ *  all condemned by the one arm: a second arm's listener would never run, because the first exits the process. Each
+ *  goes through `condemnOwned`, so a run whose path is no longer this uid's real directory is left untouched, and a run
+ *  given as `{ run, id }` (what `openRun` answers) also when another directory has been put in its place.
+ *  @typedef {string | { run: string, id: { dev: bigint, ino: bigint } }} Armed
+ *  @param {Armed | Armed[]} run @param {string[]} [extra] @returns {() => void} */
 export function armSignals(run, extra = []) {
-  const collect = () => { condemn(run); for (const d of extra) removeOwnedDir(d); };
+  const runs = [run].flat().map((r) => (typeof r === 'string' ? { run: r, id: undefined } : r));
+  const collect = () => { for (const r of runs) condemnOwned(r.run, undefined, r.id); for (const d of extra) removeOwnedDir(d); };
   const onSignal = (sig) => {
     collect();
     process.exit(128 + RUN_SIGNALS[sig]);
@@ -284,10 +335,13 @@ export function armSignals(run, extra = []) {
  *  `<verdict>:not-quiet`, `not-a-directory`, `foreign-uid`, a failed removal's `left:<code>`, `gone` for an entry
  *  another actor removed between the listing and its `lstat` (runs overlap under a shared TMPDIR; that is not a
  *  failure), or `error:<code>`. A base that cannot be listed answers `left: [['.', 'unreadable:<code>']]`.
+ *  `nameRe` is the one anchored name the walk matches: `RUN_NAME_RE`, or `SHORT_NAME_RE` for the short roots in `/tmp`.
  *  @param {string} base
- *  @param {{ now?: number, uid?: number, quietS?: number }} [opts]
+ *  @param {{ now?: number, uid?: number, quietS?: number, nameRe?: RegExp }} [opts]
  *  @returns {Promise<{ removed: [string, string][], left: [string, string][] }>} */
-export async function reapRuns(base, { now = Date.now(), uid = process.getuid?.() ?? -1, quietS = RUN_QUIET_S } = {}) {
+export async function reapRuns(base, {
+  now = Date.now(), uid = process.getuid?.() ?? -1, quietS = RUN_QUIET_S, nameRe = RUN_NAME_RE,
+} = {}) {
   /** @type {[string, string][]} */ const removed = [];
   /** @type {[string, string][]} */ const left = [];
   let names;
@@ -296,7 +350,7 @@ export async function reapRuns(base, { now = Date.now(), uid = process.getuid?.(
     if (r.startsWith('left:')) left.push([name, r]); else removed.push([name, `${why}:${r}`]);
   };
   for (const name of names) {
-    if (!RUN_NAME_RE.test(name)) continue;
+    if (!nameRe.test(name)) continue;
     const dir = path.join(base, name);
     try {
       let st;
@@ -332,9 +386,9 @@ function parseQuiet(raw) {
 }
 
 /** Reap `base`, saying so only when something was removed or could not be: a quiet walk prints nothing. */
-async function reapAndReport(base, quietS) {
+async function reapAndReport(base, quietS, nameRe = RUN_NAME_RE) {
   const t0 = Date.now();
-  const r = await reapRuns(base, { quietS });
+  const r = await reapRuns(base, { quietS, nameRe });
   const reaped = r.removed.filter(([, why]) => why.endsWith(':removed')).length;   // a `gone` was another actor's
   if (reaped > 0) warn(`reaped ${reaped} dead test-run dir(s) under ${base} in ${Date.now() - t0} ms`);
   for (const [name, why] of r.left) {
@@ -378,6 +432,45 @@ function refuse(code, where) {
   return () => { delete process.env[RUN_REFUSED_ENV]; };
 }
 
+/** Open this run's short root (the header's THE SHORT ROOT): reap the quiet dead short roots in `/tmp` by their own
+ *  anchored name, then `openRun` there with `SHORT_PREFIX`. A refusal is said once and recorded in `SHORT_REFUSED_ENV`,
+ *  and the run goes on without one. */
+async function openShort(quietS) {
+  delete process.env[SHORT_DIR_ENV];
+  delete process.env[SHORT_REFUSED_ENV];
+  const refused = (code, where) => {
+    process.env[SHORT_REFUSED_ENV] = code;
+    warn(`short fixture root refused (${code}) under ${where}; a test that needs one fails`);
+    return {};
+  };
+  let base;
+  try { base = realpathSync(SHORT_BASE); } catch (e) { return refused(`tmp-${e.code ?? 'realpath'}`, SHORT_BASE); }
+  await reapAndReport(base, quietS, SHORT_NAME_RE);
+  const opened = await openRun(base, SHORT_PREFIX);
+  if ('refused' in opened) return refused(opened.refused, base);
+  process.env[SHORT_DIR_ENV] = opened.run;
+  return { base, opened };
+}
+
+/** Remove this run's short root at teardown, by the literal path it was made at and only while that path is still this
+ *  uid's real directory (`condemnOwned`): a symbolic link or anything else put there is left untouched and said so. A
+ *  failed rename drops `owner.json`, so the root reads `unowned` and a later run collects it once quiet, as the run
+ *  parent's does; then the socket closes and `/tmp` is reaped again, by the short root's own anchored name. */
+async function closeShort(short, quietS) {
+  delete process.env[SHORT_DIR_ENV];
+  delete process.env[SHORT_REFUSED_ENV];
+  if (!short.opened) return;
+  const r = condemnOwned(short.opened.run, undefined, short.opened.id);
+  if (r === 'left:not-a-directory' || r === 'left:foreign-uid' || r === 'left:replaced') {
+    warn(`${short.opened.run} is no longer this run's directory (${r.slice(5)}); left as it is`);
+  } else if (r.startsWith('left:')) {
+    warn(`could not remove ${short.opened.run} (${r}); the next run retries`);
+    try { rmSync(path.join(short.opened.run, RUN_OWNER), { force: true }); } catch { /* left for a later run, as the parent's */ }
+  }
+  short.opened.server.close();
+  await reapAndReport(short.base, quietS, SHORT_NAME_RE);
+}
+
 /** vitest's `globalSetup`, run in its MAIN process before any worker is forked — so the workers inherit the
  *  TMPDIR set here, and everything they and their children make lands in this run's `tmp/`. Reaps the base,
  *  opens the run, arms; the returned teardown disarms, restores TMPDIR, removes the run, and reaps again, so a
@@ -397,7 +490,8 @@ export default async function setup(project) {
   process.env[RUN_DIR_ENV] = opened.run;
   process.env.TMPDIR = path.join(opened.run, RUN_TMP);
   const vitestTmp = typeof project?.tmpDir === 'string' && path.isAbsolute(project.tmpDir) ? [project.tmpDir] : [];
-  const disarm = armSignals(opened.run, vitestTmp);
+  const short = await openShort(quietS);
+  const disarm = armSignals(short.opened ? [opened, short.opened] : opened, vitestTmp);
   return async () => {
     if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
     delete process.env[RUN_DIR_ENV];
@@ -419,6 +513,7 @@ export default async function setup(project) {
     if (r === 'gone') warn(`${opened.run} was already gone at teardown: another actor removed this run while it was live`);
     opened.server.close();
     await reapAndReport(base, quietS);
+    await closeShort(short, quietS);
     // Last, not first: a signal libuv has caught but this loop has not read yet is dropped by a disarm, and the run
     // would exit as if it had never been signalled. Two immediates are a whole turn of the loop, whichever phase this
     // runs in, and the turn is what reads it: a quiet reap above has no I/O of its own to wait for.

@@ -25,13 +25,61 @@
 // registry is per test file (vitest isolates by default), so `made` holds
 // exactly what this file made, and the hook registers on this file's root
 // suite when it imports the module.
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import { assertNoPoisonLeft } from './containedTools.js';
+import { SHORT_DIR_ENV, SHORT_REFUSED_ENV } from './run-tmp.globalsetup.mjs';
 
 const made: string[] = [];
+
+/** What a short fixture was when `mkShortTmp` made it: its own device and inode, and its root's (both from `lstat`, as
+ *  bigints, so no inode loses precision), keyed by the real path it was handed out as. A short root is shared by every
+ *  file of the run and sits in the world-writable `/tmp`, so the path alone is not proof: a root swapped for a symbolic
+ *  link would send a recursive removal (or the poison scan) through the link, into whatever it points at. */
+interface ShortIdentity { dev: bigint; ino: bigint; root: string; rootDev: bigint; rootIno: bigint }
+const shortMade = new Map<string, ShortIdentity>();
+
+/** Why a short fixture is no longer the directory `mkShortTmp` made, or null while it still is (absent, under an
+ *  unchanged root, is still it: a test that removed its own fixture is the normal case). Re-measured before any scan
+ *  and any removal, at the real path recorded: the root by `lstat` (a link or another directory at its path refuses),
+ *  then the fixture by `lstat` (another directory at its path refuses). No `realpath` comparison follows: with the
+ *  root's identity and the fixture's both unchanged, the recorded path cannot resolve anywhere else short of a
+ *  directory hard link or a bind mount, so a third check could never refuse. */
+function shortDrift(dir: string, id: ShortIdentity): string | null {
+  let root;
+  try { root = lstatSync(id.root, { bigint: true }); } catch (e) { return `root ${(e as NodeJS.ErrnoException).code ?? 'lstat'}`; }
+  if (!root.isDirectory()) return 'root is not a directory';
+  if (root.dev !== id.rootDev || root.ino !== id.rootIno) return 'root replaced';
+  let st;
+  try { st = lstatSync(dir, { bigint: true }); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' ? null : `${code ?? 'lstat'}`;
+  }
+  if (!st.isDirectory()) return 'not a directory';
+  if (st.dev !== id.dev || st.ino !== id.ino) return 'replaced';
+  return null;
+}
+
+/** Split `dirs` into those a cleanup may scan and remove, and the short fixtures it must refuse. A refused fixture's
+ *  identity is forgotten with it; one that passes keeps its identity until the cleanup has removed it, so a fixture
+ *  whose removal throws and is kept for the `afterAll` is judged again there. */
+function judge(dirs: readonly string[]): { ok: string[]; refused: string[] } {
+  const ok: string[] = [];
+  const refused: string[] = [];
+  for (const dir of dirs) {
+    const id = shortMade.get(dir);
+    const why = id === undefined ? null : shortDrift(dir, id);
+    if (why === null) { ok.push(dir); continue; }
+    shortMade.delete(dir);
+    refused.push(`${dir} (${why})`);
+  }
+  return { ok, refused };
+}
+
+const refusal = (refused: readonly string[]): Error => new Error(
+  `short fixture(s) no longer the directory mkShortTmp made; nothing was scanned or removed through them:\n  ${refused.join('\n  ')}`);
 
 /** The errors a recursive remove meets when something still writes into the tree it is removing: a store's
  *  unawaited write landing between the walk and the `rmdir` (ENOTEMPTY, measured on the Linux CI runner in
@@ -74,6 +122,42 @@ export function mkTmp(prefix: string): string {
   return dir;
 }
 
+/** A fixture directory in this run's SHORT ROOT (`run-tmp.globalsetup.mjs`, THE SHORT ROOT), for a case whose
+ *  subject is a path's length: `<root>/<prefix><n>`, made by an exclusive `mkdir` at mode 0700 with the first free
+ *  `n` (base 36), never `mkdtemp`, whose six characters a 90-byte socket path cannot spare on macOS. Remembered and
+ *  removed with `mkTmp`'s, but only while it is still the directory made here (`shortDrift`); the root itself goes with
+ *  the run. A run with no short root THROWS, naming why: a case that needs a short path fails rather than running on a
+ *  long one or skipping. A prefix holding a path separator is refused: the fixture is one name in the root. */
+export function mkShortTmp(prefix: string): string {
+  if (/[\\/]/.test(prefix)) throw new Error(`mkShortTmp takes a name prefix, not a path: ${JSON.stringify(prefix)} holds a separator`);
+  const root = process.env[SHORT_DIR_ENV];
+  if (!root) {
+    const why = process.env[SHORT_REFUSED_ENV];
+    throw new Error(why ? `this run's short fixture root was refused (${why})`
+      : `this run has no short fixture root: ${SHORT_DIR_ENV} is unset (is test/run-tmp.globalsetup.mjs the globalSetup?)`);
+  }
+  // `lstat`, so a symbolic link at the root's path is refused, never made through: the root must be this uid's own
+  // real directory, as the run made it.
+  const st = lstatSync(root, { throwIfNoEntry: false, bigint: true });
+  if (!st?.isDirectory() || st.uid !== BigInt(process.getuid?.() ?? -1)) {
+    throw new Error(`this run's short fixture root ${root} is not this user's real directory; nothing was made in it`);
+  }
+  for (let n = 0; ; n += 1) {
+    const dir = path.join(root, prefix + n.toString(36));
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw e;
+    }
+    const real = realpathSync(dir);
+    const own = lstatSync(real, { bigint: true });
+    shortMade.set(real, { dev: own.dev, ino: own.ino, root: path.dirname(real), rootDev: st.dev, rootIno: st.ino });
+    made.push(real);
+    return real;
+  }
+}
+
 /** Remove every directory `mkTmp` made in this file, and forget them. Exported
  *  so the hook below has something a test can call: an `afterAll` cannot be
  *  observed from inside the file it runs for. */
@@ -81,7 +165,9 @@ export function removeTmpFixtures(): void {
   // `force` because a fixture the test already removed itself is the normal
   // case, not an error — several files own their own cleanup and this is the
   // net underneath them.
-  const dirs = made.splice(0);
+  // A short fixture that is no longer the directory `mkShortTmp` made is refused before the scan, and neither scanned
+  // nor removed: the rest still are, and the refusal is thrown after the leak.
+  const { ok: dirs, refused } = judge(made.splice(0));
   // Scanned BEFORE removal: a poison record is read off the directory it lies in (D-8394). Every directory is then
   // removed whatever the scan found, and whatever an earlier removal threw; the leak is reported first.
   let leak: unknown = null;
@@ -89,8 +175,10 @@ export function removeTmpFixtures(): void {
   let rmErr: unknown = null;
   for (const dir of dirs) {
     try { removeDir(dir); } catch (e) { rmErr ??= e; }
+    shortMade.delete(dir);
   }
   if (leak !== null) throw leak;
+  if (refused.length > 0) throw refusal(refused);
   if (rmErr !== null) throw rmErr;
 }
 
@@ -105,15 +193,17 @@ export function tmpMark(): number {
  *  directory is never forgotten unremoved (centralised-update wave 13, R20a). */
 export function removeTmpFixturesSince(mark: number): void {
   const kept: string[] = [];
-  const dirs = made.splice(mark);
+  // A refused short fixture is forgotten, never kept for the `afterAll`: it would be refused again there.
+  const { ok: dirs, refused } = judge(made.splice(mark));
   // Scanned BEFORE removal: a poison record is read off the directory it lies in (D-8394).
   let leak: unknown = null;
   try { assertNoPoisonLeft(dirs); } catch (e) { leak = e; }
   for (const dir of dirs) {
-    try { removeDir(dir); } catch { kept.push(dir); }
+    try { removeDir(dir); shortMade.delete(dir); } catch { kept.push(dir); }
   }
   made.push(...kept);
   if (leak !== null) throw leak;
+  if (refused.length > 0) throw refusal(refused);
 }
 
 /** OPT-IN, for a file whose one end-of-file sweep is too big for one hook: called at a file's top level, it
