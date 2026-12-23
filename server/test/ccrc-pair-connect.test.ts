@@ -174,6 +174,8 @@ function box(o: { server?: boolean; fleet?: boolean; agentUrl?: string; pending?
     '#!/usr/bin/env bash',
     'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KH=' + JSON.stringify(join(serverHome, '.ssh', 'known_hosts')),
     'PRESENTED=' + JSON.stringify(pub('host')) + '; LOCKED=' + (o.hostKey === 'locked' ? '1' : '0'),
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$@" > "$REC/$n.argv"',

@@ -1136,6 +1136,8 @@ it('pair-step: a first --role fleet install with no terminal asks for no token a
       '{ set +x +a; } 2>/dev/null',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; PRESENTED=' + JSON.stringify(hostKey),
       'me=${0##*/}',
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"',

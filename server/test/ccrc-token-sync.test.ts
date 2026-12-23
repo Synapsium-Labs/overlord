@@ -1402,6 +1402,8 @@ it('pair-status: the preflight answers exactly reachable or unreachable over the
   writeFileSync(join(harnessBin(serverHome), 'ssh'), [
     '#!/usr/bin/env bash',
     'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(keys),
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1645,6 +1647,8 @@ it('pair-status: the status check answers each of the five words with its exit c
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1800,6 +1804,8 @@ it('pair-status: SSH works and both boxes agree, but the wss agent does not answ
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1889,6 +1895,8 @@ it('pair-status: one side committed with no proof of an interrupted transaction,
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -1972,6 +1980,8 @@ it('pair-status: a server side, a fleet side or a pending record that cannot be 
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2041,6 +2051,8 @@ it('pair-status: a complete, agreeing pair with no --agent-url, with no configur
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2135,6 +2147,8 @@ it('pair-status: a committed address that differs from its expected value answer
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2263,6 +2277,8 @@ it('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws 
     writeFileSync(join(bin, 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -2369,6 +2385,8 @@ it('pair-status: an agent endpoint that answers the upgrade request with a redir
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2472,6 +2490,8 @@ it('pair-status: a wss agent whose certificate the trust store does not hold, or
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2546,6 +2566,8 @@ it('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for an SSH 
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2633,6 +2655,8 @@ it('pair-status: a pairing over wss with a certificate the trust store holds rea
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2743,6 +2767,8 @@ it('pair-step: on two boxes neither has paired, the step checks the route and ho
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3038,6 +3064,8 @@ it('pair-step: a pairing that already stands, made by hand or by the step, is on
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3303,6 +3331,8 @@ it('pair-step: under an inherited environment that exports the names the reads u
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3536,6 +3566,8 @@ it('pair-step: a step stopped right after the fleet side was committed reads {"s
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3791,6 +3823,8 @@ it('pair-step: a step stopped once its record stood, before either commit, reads
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4043,6 +4077,8 @@ it('pair-step: a re-run of an interrupted step toward another agent endpoint or 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4265,6 +4301,8 @@ it('pair-step: a step stopped after both commits, before its record is removed, 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4496,6 +4534,8 @@ it('pair-step: a readable side the step cannot account for, one with no pending 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4744,6 +4784,8 @@ it('pair-step: with a side or the pending record that cannot be read, the fleet 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4979,6 +5021,8 @@ it('pair-step: a fleet box whose host key this box does not know, or an SSH key 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
