@@ -84,8 +84,10 @@ describe('the planner with no durations', () => {
     expect(planShards(FILES, null, PROFILE, SOLO).map((s) => [s.files, s.vitestShard])).toEqual([[FILES, '1/3'], [FILES, '2/3'], [FILES, '3/3']]);
   });
 
-  // The one thing the timing mechanism changes with no list: before it, every shard's split named the held file and the
-  // Quarantine step's own `--shard` partitioned it.
+  // The timing mechanism changes two things with no list. This is the first: before it, every shard's split named the
+  // held file and the Quarantine step's own `--shard` partitioned it. The second is the day: the planners and a shard's
+  // split and report now read the quarantine list on the day `select` decided, not each on its own clock
+  // (ci-timing.test.ts holds that).
   it('one shard\'s split names the quarantined file, and every shard keeps the whole Test list for vitest\'s --shard', () => {
     const rows = toMatrix(planShards(FILES, null, PROFILE, SOLO)).include;
     expect(rows.map((m) => m.vitest_shard)).toEqual(['1/3', '2/3', '3/3']);

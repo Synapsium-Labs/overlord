@@ -5,8 +5,9 @@
 //
 // Most cases RUN a server shard: `runShard` takes ci.yml's own `server-shard` steps, evaluates their `if:` and `env:`
 // and hands each script to bash in a fixture tree that holds a copy of `.github/ci`. Only the test runner is a stand-in:
-// it runs the files `CCRC_TEST_LIST` names, partitions them under `--shard` as vitest does, and drives the reporter the
-// step names, so a report exists only where the step asks for one.
+// it runs the files `CCRC_TEST_LIST` names, partitions them under `--shard` as vitest does, refusing more shards than
+// files unless `--passWithNoTests` is there, and drives the reporter the step names, so a report exists only where the
+// step asks for one.
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -128,6 +129,7 @@ const T2 = 'test/fx-timing-two.test.ts';
 const BOTH = 'test/fx-timing-held.test.ts';
 const A = 'test/fx-a.test.ts';
 const B = 'test/fx-b.test.ts';
+const C = 'test/fx-c.test.ts';
 const HELD = 'test/fx-held.test.ts';
 const CASE = 'a fixture > costs at most 1.15x';
 const PERF_SKIP = { when: { env: 'CCRC_PERF', isNot: '1' }, reason: 'runs in the perf job only' };
@@ -147,7 +149,12 @@ const argv = process.argv.slice(2);
 const does = JSON.parse(readFileSync(process.env.STANDIN_FILES, 'utf8'));
 let files = readFileSync(process.env.CCRC_TEST_LIST, 'utf8').split('\\n').filter(Boolean);
 const shard = /^--shard=(\\d+)\\/(\\d+)$/.exec(argv.find((a) => a.startsWith('--shard')) ?? '');
-if (shard) { const size = Math.ceil(files.length / shard[2]); files = [...files].sort().slice(size * (shard[1] - 1), size * shard[1]); }
+if (shard) {
+  const [i, n] = [Number(shard[1]), Number(shard[2])];
+  if (n > files.length && !argv.includes('--passWithNoTests')) { console.error('--shard: ' + n + ' shards over ' + files.length + ' test files'); process.exit(1); }
+  const start = (k) => k * Math.floor(files.length / n) + Math.min(k, files.length % n);
+  files = [...files].sort().slice(start(i - 1), start(i));
+}
 const cut = files.findIndex((f) => does[f]?.cut);
 appendFileSync(process.env.STANDIN_LOG, JSON.stringify({ step: process.env.STANDIN_STEP, argv, files, perf: process.env.CCRC_PERF ?? null }) + '\\n');
 (async () => {
@@ -254,7 +261,9 @@ describe('a shard runs its timing files alone, after Test, and is judged on them
     expect(r.ok, JSON.stringify(r.stderr)).toBe(true);
     const timing = r.log.filter((l) => l.step === 'Timing');
     expect(timing, 'one run of the test runner').toHaveLength(1);
-    expect(timing[0]!.argv).toEqual(expect.arrayContaining(['run', '--maxWorkers=1', '--no-file-parallelism']));
+    // Without that config vitest reads no `CCRC_TEST_LIST`: it would run the whole suite here, on one worker.
+    expect(timing[0]!.argv.slice(0, 3)).toEqual(['run', '--config', 'vitest.select.config.ts']);
+    expect(timing[0]!.argv).toEqual(expect.arrayContaining(['--maxWorkers=1', '--no-file-parallelism']));
     expect(timing[0]!.argv.filter((a) => /^--(?:shard|retry)/.test(a))).toEqual([]);
     expect(r.log.map((l) => l.step), 'Timing starts after Test ended').toEqual(['Test', 'Timing']);
   });
@@ -348,16 +357,29 @@ describe('the Timing step and the judge see one CCRC_PERF', () => {
 
 describe('each file is assigned once, by the day the plan was made on', () => {
   const list = [entry(T1), entry(T2), entry(BOTH)];
-  const files = [A, B, HELD, BOTH, T1, T2];
+  const files = [A, B, C, HELD, BOTH, T1, T2];
 
   it('packed or not, a file on both lists is held through its expiry day and is a required timing check after it', () => {
     const root = tree({ timing: list, quarantine: [held(BOTH)] });
     for (const shard of ['', '1/2']) {
-      const on = runShard(root, [A, BOTH], { shard, day: '2026-12-28' });
-      expect([on.ran['Quarantined files'], on.ran.Timing], `its expiry day, shard "${shard}"`).toEqual([[BOTH], undefined]);
-      const after = runShard(root, [A, BOTH], { shard, day: '2026-12-29' });
-      expect([after.ran['Quarantined files'], after.ran.Timing], `the day after, shard "${shard}"`).toEqual([undefined, [BOTH]]);
+      const on = runShard(root, [A, B, BOTH], { shard, day: '2026-12-28' });
+      expect([on.ran['Quarantined files'], on.ran.Timing, on.ok], `its expiry day, shard "${shard}"`).toEqual([[BOTH], undefined, true]);
+      const after = runShard(root, [A, B, BOTH], { shard, day: '2026-12-29' });
+      expect([after.ran['Quarantined files'], after.ran.Timing, after.ok], `the day after, shard "${shard}"`).toEqual([undefined, [BOTH], true]);
     }
+  });
+
+  it('the quarantine report reads the entries on the split\'s day, so it names the issue of a file its own clock would call expired', () => {
+    const r = runShard(tree({ quarantine: [{ ...held(HELD), expires: '2020-01-01' }] }), [A, HELD], { day: '2020-01-01' });
+    expect(r.ran).toEqual({ Test: [A], 'Quarantined files': [HELD] });
+    expect(JSON.parse(readFileSync(path.join(r.temp, 'flakes', 'quarantine.json'), 'utf8'))).toMatchObject([{ file: `server/${HELD}`, issue: '#1', state: 'pass' }]);
+  });
+
+  it('with fewer ordinary files than shards, vitest refuses Test\'s --shard: that shard is red, never green, and its timing file still runs', () => {
+    const r = runShard(tree({ timing: list }), [A, T1], { shard: '1/2' });
+    expect(r.stderr.Test).toContain('2 shards over 1 test files');
+    expect(r.outcome).toMatchObject({ 'Plan the retry': 'failure', Timing: 'success', [JUDGE]: 'success' });
+    expect([r.ran, r.ok]).toEqual([{ Timing: [T1] }, false]);
   });
 
   it('a run whose plan handed over no day is red, never one that holds every entry', () => {
@@ -660,6 +682,11 @@ describe('the Timing step\'s report is kept: the next plan and the post-merge re
     cpSync(path.join(temp, 'times', 'times-1'), path.join(temp, 'times'), { recursive: true });
     rmSync(path.join(temp, 'times', 'times-1'), { recursive: true });
     expect(merge(root, temp)).toEqual({ [`server/${A}`]: 77_000, [`server/${T1}`]: 77_000 });
+  });
+
+  it('a shard uploads it whatever the shard\'s own result, so a red one\'s report is not lost', () => {
+    const keep = stepNamed('server-shard', 'Keep the durations');
+    expect(keep.when.split(' && ').sort()).toEqual(['always()', "needs.select.outputs.tests == 'full'"]);
   });
 
   it('a timing file that failed on main is named in the post-merge verify report', () => {

@@ -859,7 +859,8 @@ jobs:
         run: node ../.github/ci/retry.mjs timing --package server --files "$TIMING" --results "$RUNNER_TEMP/timing.json"
 
       # The only step of a shard that cannot fail its job: known flakes on the quarantine list, each with an issue and
-      # an expiry, run and report here. An expired entry is not on the list, so its file runs in Test again.
+      # an expiry, run and report here. An expired entry holds nothing: its file runs in Timing when it is on the timing
+      # list, and in Test when it is not. The report reads the entries on the split's day, so it knows each held file.
       # D-9878: it cannot fail the job by holding it to its limit either. It runs after Test, alone, so it ends
       # DEADLINE_MARGIN_S before the job's `timeout-minutes` (JOB_LIMIT_MIN, held equal by ci-pipeline.test.ts), with
       # the uploads after it still to run; a quarantined file cut there fails this step, never the job. The planners
@@ -872,6 +873,7 @@ jobs:
         env:
           QUARANTINED: ${{ steps.quarantine.outputs.files }}
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          DAY: ${{ needs.select.outputs.day }}
           JOB: server ${{ matrix.shard }}/${{ matrix.total }}
           JOB_LIMIT_MIN: 45
           DEADLINE_MARGIN_S: 180
@@ -888,7 +890,7 @@ jobs:
               echo "::warning::the quarantined files were cut at their ${left}s deadline, before the job's ${JOB_LIMIT_MIN}-minute limit ($JOB)"
             fi
           fi
-          node ../.github/ci/retry.mjs quarantine-report --package server --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+          node ../.github/ci/retry.mjs quarantine-report --package server --results "$RUNNER_TEMP/quarantined.json" --job "$JOB" --out "$RUNNER_TEMP/flakes" --today "$DAY"
           exit "$rc"
 
       # What flake-ledger.mjs --artifacts reads: each retried file and its second result, each quarantined file's result.
