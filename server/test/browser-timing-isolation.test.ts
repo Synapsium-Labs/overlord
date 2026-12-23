@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 describe('a browser timing check runs alone', () => {
-  // @promise TBD-browser-alone
+  // @promise OVD-S161
   it.fails('a listed browser file runs in one shard\'s Timing step after Test, alone, and in no Test step, for any number of shards', () => {
     type Attempt = { state: string; cases?: Record<string, string> };
     type Call = { step: string; named: string[]; opts: Record<string, string[]>; ran: string[] };
@@ -136,7 +136,7 @@ process.exitCode = failed ? 1 : 0;
     }
   }, 120_000);
 
-  // @promise TBD-browser-coverage
+  // @promise OVD-S162
   it.fails('each browser file has one place across the Test, Timing and Quarantined steps, and a listed file\'s place is Timing', () => {
     type Attempt = { state: string; cases?: Record<string, string> };
     type Call = { step: string; named: string[]; opts: Record<string, string[]>; ran: string[] };
@@ -251,7 +251,7 @@ process.exitCode = failed ? 1 : 0;
     }
   }, 120_000);
 
-  // @promise TBD-browser-fail
+  // @promise OVD-S163
   it.fails('a listed browser file that fails reds its job and is not retried, on a pull request or in the queue', () => {
     type Attempt = { state: string; cases?: Record<string, string> };
     type Call = { step: string; named: string[]; opts: Record<string, string[]>; ran: string[] };
@@ -377,7 +377,7 @@ process.exitCode = failed ? 1 : 0;
     }
   }, 120_000);
 
-  // @promise TBD-browser-skip
+  // @promise OVD-S164
   it.fails('a browser job whose listed file or named timing case did not run is red, and it is green when all of them passed', () => {
     type Attempt = { state: string; cases?: Record<string, string> };
     type Call = { step: string; named: string[]; opts: Record<string, string[]>; ran: string[] };
@@ -488,7 +488,7 @@ process.exitCode = failed ? 1 : 0;
     }
   }, 120_000);
 
-  // @promise TBD-browser-listed
+  // @promise OVD-S165
   it.fails('the browser timing list names the Runs & claims file with both of its timing cases, and only files that exist', () => {
     const repo = path.resolve(__dirname, '../..');
     const listPath = path.join(repo, 'pwa/browser/timing-files.json');
