@@ -21,7 +21,7 @@ manual: none - A continuous integration change with no operator step.
   Scenario: TBD-selection - A pull request's fast plan, or a full or merge-queue run, with durations and with none, and an active quarantine entry
     - WHEN The plan is built with the timing list
     - THEN The initial assignments across all shards' Test, Timing and active Quarantine steps equal the selection, each file exactly once, ordinary retries not counted, and timing files are charged solo while the shard count and order may change
-  Scenario: TBD-quarantine - The one quarantined timing file is on both lists
+  Scenario: TBD-quarantine - `session-hook-atcmd-linear` is on both lists
     - WHEN The plan is built on or before 2026-12-28, then on a later day
     - THEN Through that date it runs once, in the Quarantine step only, and after it once, in the Timing step, where it counts towards the required result
 - TBD-required - Fail the required result on failed or missing timing work
@@ -35,7 +35,7 @@ manual: none - A continuous integration change with no operator step.
     - THEN The shard and the required server result are red, unless the case's reported skip is an allowed skip whose recorded condition holds, and a run that selects no timing file has no Timing step and is not red for it
 - TBD-listed - Keep the timing list complete
   Body: The census SHALL fail when a server test that holds processor or wall time to a ratio or doubling bound is missing from the timing list, when the list names a file that does not exist, or when an entry names no timing case.
-  code: `.github/ci/retry.mjs#planShard`
+  code: `.github/ci/retry.mjs#checkQuarantine`
   Scenario: TBD-census - A server test reads processor or wall time against a ratio or doubling bound
     - WHEN It is missing from the timing list, the list names a file that does not exist, or an entry names no timing case
     - THEN The census fails
