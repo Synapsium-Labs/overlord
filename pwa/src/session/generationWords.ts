@@ -140,7 +140,7 @@ function renewWords(row: RenewRow): { readonly text: string; readonly title: str
         : 'Renewed: the new generation is live.' };
     case 'not-restored': {
       // A rung read after the renewal says what is true now, whatever binds it, and never blames the renewal for a cause that
-      // came later (review 6536 F6, the plan's deviation entry for 10036); a degraded renewal is the renewal's own failure.
+      // came later (review 6536 F6, D-10036); a degraded renewal is the renewal's own failure.
       if (row.why.kind === 'rung') {
         const why = rungHeldWords(row.why.ladder);
         return { text: `Not restored · ${why}`, title: `Normal operation is not restored now: ${why}.` };
