@@ -574,7 +574,7 @@ describe('ccrc pair connect: a commit that cannot write its temporary file abort
     mkdirSync(bin);
     if (grepExit !== null) writeFileSync(join(bin, 'grep'), '#!/bin/sh\necho "grep: read error" >&2\nexit ' + String(grepExit) + '\n', { mode: 0o755 });
     const r = cutRun(home, [cut('_pair_say'), cut('_pair_commit_server'),
-      'PAIR_VERB=connect; PAIR_JSON=0; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_AGENT=wss://agent-a.example.invalid:443/agent',
+      'BOX_ENV_FILE="$HOME/.ccrc/ccrc.env"; PAIR_VERB=connect; PAIR_JSON=0; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_AGENT=wss://agent-a.example.invalid:443/agent',
       '_pair_server_side() { PSS_STATE=ok; PSS_TOKEN=""; }', '_pair_abandon() { echo abandoned; exit 11; }',
       '_pair_commit_server', 'echo committed'], bin);
     return { ...r, env: read(join(home, '.ccrc', 'ccrc.env')), left: readdirSync(join(home, '.ccrc')).filter((n) => n.startsWith('.ccrc.env.pair')) };
