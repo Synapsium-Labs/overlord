@@ -11,7 +11,7 @@ import { KIT_LANE_WORDS, type KitEntry, type KitPin } from '../../shared/kit.js'
 import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
 import { emptyBudgetState } from '../src/kit/gatewayBudget.js';
 import {
-  PASSTHROUGH_CATALOG_MAX_AGE_MS, gatewayAnswerOutcome, gatewayCallBodyOf, gatewayCallVerdict, gatewayCallerOf, gatewayLinearParts,
+  PASSTHROUGH_CATALOG_MAX_AGE_MS, gatewayAnswerOutcome, gatewayCliInputs, gatewayCallBodyOf, gatewayCallVerdict, gatewayCallerOf, gatewayLinearParts,
   gatewayPassthroughInput, gatewayToolsServices, gatewayToolsVerdict, gatewayVerdict, passthroughCatalogAwaited, passthroughCatalogDue, passthroughRefusal,
   passthroughSignInOf, type GatewayFacts, type Measured, type PassthroughToolsFacts,
 } from '../src/kit/gatewayVerdict.js';
@@ -461,6 +461,19 @@ describe('the passthrough verdict (Kit W5 Task 7): service, sign-in, tool from t
     expect(gatewayPassthroughInput({ a: 1, b: 2 }, () => 'same')).toEqual({ ok: false });
   });
 
+  it("a twg run's inputs are masked by the same composition, and one whose masked form no longer fits its type is null (D-9989)", () => {
+    const shaped = `sk-${'A1b2C3d4E5f6G7h8'.repeat(3)}`;
+    const registered = 'fixture-registered-value-Wq3Er5';
+    const mask = (t: string): string => SHAPE_ONLY_MASKER.maskText(t).split(registered).join('[MASKED]').split('QQW-7').join('[MASKED]');
+    const call = (key: string, body: string) => ({ kind: 'op' as const, op: 'jira.workitem.comment.add' as const, inputs: { key, body } });
+    const out = gatewayCliInputs(call('ZZQ-1', `see ${shaped} and ${registered}; Authorization: Bearer fixtureHdrTok7`), mask);
+    expect(out).toMatchObject({ key: 'ZZQ-1', body: expect.stringMatching(/^see /) });
+    for (const secret of [shaped, registered, 'fixtureHdrTok7']) expect(out!['body']).not.toContain(secret);
+    expect(gatewayCliInputs(call('ZZQ-1', 'plain words'), mask)).toEqual({ key: 'ZZQ-1', body: 'plain words' });
+    expect(gatewayCliInputs(call('QQW-7', 'plain words'), mask), 'a masked key is no issue key').toBeNull();
+    expect(gatewayCliInputs(call('ZZQ-1', 'plain words'), () => 'same'), 'two keys masked to one text').toBeNull();
+  });
+
   it('an input nested too deep to walk is refused, never sent', () => {
     let deep: unknown = 'x';
     for (let i = 0; i < 200_000; i += 1) deep = [deep];
@@ -488,5 +501,90 @@ describe('gatewayAnswerOutcome (fix round 1, review 4650 m1): what the record ke
     expect(gatewayAnswerOutcome(502, { ok: false, error: 'Not A Word' })).toBe('http-502');
     expect(gatewayAnswerOutcome(500, 'text')).toBe('http-500');
     expect(gatewayAnswerOutcome(429, { error: 'x'.repeat(65) })).toBe('http-429');
+  });
+});
+
+// Kit wave 23, Task 7 (plan docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md): a cli service's order. The service; the tool
+// (`twg` only); the call's words parsed against the manifest; then the launch's checks and the kit exactly as for Linear; then
+// the role grant (a hand launch reads only); then the lane; last the budget. A pass is a `run` of the parsed call.
+describe('the cli verdict (Kit wave 23 Task 7): service, tool, the manifest parse, the launch, kit, grant, lane, budget', () => {
+  const TWG: KitEntry = { name: GATEWAY_SERVICES.twg.package, version: 'builtin', builtin: false };
+  const READ_ARGV = ['jira', 'project', 'list'];
+  const WRITE_ARGV = ['jira', 'workitem', 'comment', 'add', 'ABC-1', '--body', 'fixture text'];
+  const roleUp = (role: KitPin['role']): Measured<KitPin> => read({ ...pin([CCRC, TWG]), role });
+  const cli = (over: Partial<GatewayFacts> = {}): GatewayFacts =>
+    fleet({ service: 'twg', tool: 'twg', argv: READ_ARGV, pin: read(pin([CCRC, TWG])), ...over });
+  const handCli = (over: Partial<GatewayFacts> = {}): GatewayFacts =>
+    hand({ service: 'twg', tool: 'twg', argv: READ_ARGV, record: read(record({ entries: [CCRC, TWG] })), ...over });
+
+  it('runs a granted operation in live, with its parsed inputs', () => {
+    expect(verdict(cli())).toEqual({ kind: 'run', call: { kind: 'op', op: 'jira.project.list', inputs: {} } });
+    expect(verdict(cli({ argv: WRITE_ARGV }))).toMatchObject({ kind: 'run', call: { kind: 'op', op: 'jira.workitem.comment.add' } });
+  });
+
+  it('answers help from the manifest as a run of help, after the launch and kit checks', () => {
+    expect(verdict(cli({ argv: ['--help'] }))).toEqual({ kind: 'run', call: { kind: 'help', op: null } });
+    expect(verdict(cli({ argv: ['--help'], presented: null }))).toEqual({ kind: 'refused', word: 'launch-credential-missing' });
+  });
+
+  it('refuses another tool name, before the parse', () => {
+    expect(verdict(cli({ tool: 'linear_issue' }))).toEqual({ kind: 'refused', word: 'unknown-tool' });
+    expect(verdict(cli({ tool: 'twg_x', argv: 'not a list' }))).toEqual({ kind: 'refused', word: 'unknown-tool' });
+  });
+
+  it('refuses a call the manifest does not hold with the parse word, before the launch checks', () => {
+    expect(verdict(cli({ argv: ['login'], presented: null }))).toEqual({ kind: 'refused', word: 'twg-op-refused' });
+    expect(verdict(cli({ argv: ['jira', 'workitem', 'get', 'ABC-1', '--fields', '@/etc/passwd'] })))
+      .toMatchObject({ kind: 'refused', word: expect.stringMatching(/^twg-(input|file)-refused$/) });
+    expect(verdict(cli({ argv: 'not a list' }))).toEqual({ kind: 'refused', word: 'twg-input-refused' });
+    expect(verdict(cli({ argv: undefined }))).toEqual({ kind: 'refused', word: 'twg-input-refused' });
+  });
+
+  it('refuses a kit without ccrc-twg, and an unmeasured kit, as for Linear', () => {
+    expect(verdict(cli({ pin: read(pin([CCRC, LINEAR])) }))).toEqual({ kind: 'refused', word: 'kit-lacks-service' });
+    expect(verdict(cli({ pin: { kind: 'unmeasured', detail: 'x' } }))).toEqual({ kind: 'refused', word: 'kit-unmeasured' });
+    expect(verdict(handCli({ record: read(record({ entries: [CCRC] })) }))).toEqual({ kind: 'refused', word: 'kit-lacks-service' });
+  });
+
+  it('grants by the pin role: a reviewer and the Overlord read only, plain writes all three, worker comments only', () => {
+    expect(verdict(cli({ argv: WRITE_ARGV, pin: roleUp('reviewer') }))).toEqual({ kind: 'refused', word: 'twg-role-refused' });
+    expect(verdict(cli({ argv: WRITE_ARGV, pin: roleUp('overlord') }))).toEqual({ kind: 'refused', word: 'twg-role-refused' });
+    expect(verdict(cli({ argv: WRITE_ARGV, pin: roleUp('worker') }))).toMatchObject({ kind: 'run' });
+    const create = ['jira', 'workitem', 'create', '--project', 'ABC', '--type', 'Task', '--summary', 'fixture'];
+    expect(verdict(cli({ argv: create, pin: roleUp('worker') }))).toEqual({ kind: 'refused', word: 'twg-role-refused' });
+    expect(verdict(cli({ argv: create, pin: roleUp('plain') }))).toMatchObject({ kind: 'run' });
+    expect(verdict(cli({ pin: roleUp('reviewer') }))).toMatchObject({ kind: 'run' });
+  });
+
+  it('lets a hand launch read and refuses its write hand-write-refused', () => {
+    expect(verdict(handCli())).toMatchObject({ kind: 'run' });
+    expect(verdict(handCli({ argv: WRITE_ARGV }))).toEqual({ kind: 'refused', word: 'hand-write-refused' });
+  });
+
+  it('in shadow answers the word live would have reached, and pass for a run; an identity refusal is never shadowed', () => {
+    expect(verdict(cli({ lane: 'shadow' }))).toEqual({ kind: 'shadow', would: 'pass' });
+    expect(verdict(cli({ lane: 'shadow', argv: ['login'] }))).toEqual({ kind: 'shadow', would: 'twg-op-refused' });
+    expect(verdict(cli({ lane: 'shadow', argv: WRITE_ARGV, pin: roleUp('reviewer') }))).toEqual({ kind: 'shadow', would: 'twg-role-refused' });
+    expect(verdict(cli({ lane: 'shadow', launch: { kind: 'fleet', id: 'lane-a-project-a', attribution: { ok: false, error: 'stale-uuid', detail: 'x' } } })))
+      .toEqual({ kind: 'refused', word: 'stale-uuid' });
+  });
+
+  it('refuses over budget in live only, after every check', () => {
+    expect(verdict(cli({ budget: { ok: false, retryAfterS: 7 } }))).toEqual({ kind: 'refused', word: 'gateway-budget', retryAfterS: 7 });
+    expect(verdict(cli({ budget: { ok: false, retryAfterS: 7 }, argv: ['login'] }))).toEqual({ kind: 'refused', word: 'twg-op-refused' });
+  });
+
+  it('a run spends the budget as a pass does; a refusal and a shadow verdict spend nothing', () => {
+    const s0 = emptyBudgetState();
+    const run = gatewayCallVerdict(cli(), s0, 1_000, sha, same);
+    expect(run.verdict).toMatchObject({ kind: 'run' });
+    expect(run.budget).not.toEqual(s0);
+    expect(gatewayCallVerdict(cli({ argv: ['login'] }), s0, 1_000, sha, same).budget).toEqual(s0);
+    expect(gatewayCallVerdict(cli({ lane: 'shadow' }), s0, 1_000, sha, same).budget).toEqual(s0);
+  });
+
+  it('the tools door offers no MCP tool for twg: the session calls it through its own command', () => {
+    const v = gatewayToolsVerdict({ launch: cli().launch, presented: CRED, record: read(record()), pin: read(pin([CCRC, TWG])) }, sha, same);
+    expect(v).toEqual({ kind: 'tools', tools: [] });
   });
 });

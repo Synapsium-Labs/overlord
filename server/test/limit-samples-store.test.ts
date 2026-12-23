@@ -71,6 +71,7 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
+    first.exec('DROP TABLE kit_gateway_calls;'); // 193, the gateway's cli call record (Kit wave 23; its index goes with it)
     first.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
     first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
     first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
@@ -176,7 +177,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 67);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 68);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

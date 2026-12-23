@@ -10,24 +10,32 @@
 // it, and the deciders, the reads and the doors all declare their shapes here, once.
 
 import { KIT_ROUTE_MAX_BYTES, parseKitEntries, type KitEntry } from './kit.js';
-import { KIT_GATEWAY_OAUTH_LANE } from './lane-arm.js';
-import type { KitGatewayRefusal } from './refusal.js';
+import { KIT_GATEWAY_CLI_LANE, KIT_GATEWAY_OAUTH_LANE } from './lane-arm.js';
+import type { KitGatewayRefusal, TwgRefusal } from './refusal.js';
 
 // ─── Services ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A service the gateway answers for: Linear, through the server's own proxy, and (Kit W5) Atlassian, a remote OAuth MCP service
- *  the gateway passes a call through to. */
-export type GatewayService = 'linear' | 'atlassian';
+/** A service the gateway answers for: Linear, through the server's own proxy; (Kit W5) Atlassian, a remote OAuth MCP service
+ *  the gateway passes a call through to; and (Kit wave 23) `twg`, Atlassian through its own CLI, which the server runs. */
+export type GatewayService = 'linear' | 'atlassian' | 'twg';
 
-/** The Shadow lanes row that arms the passthrough services' live answers (Kit W5): one lane for every OAuth service. Declared once,
- *  in `lane-arm.ts` beside the other rows, and re-exported here for the gateway's readers. */
-export { KIT_GATEWAY_OAUTH_LANE };
+/** The Shadow lanes rows that arm the passthrough services' live answers (Kit W5: one lane for every OAuth service) and the cli
+ *  service's runs (Kit wave 23). Declared once, in `lane-arm.ts` beside the other rows, and re-exported here for the gateway's
+ *  readers. */
+export { KIT_GATEWAY_CLI_LANE, KIT_GATEWAY_OAUTH_LANE };
 
 /** How the gateway reaches a service: a `proxy` is the server's own proxy (the key stays on the server); a `passthrough` is a
- *  remote OAuth MCP service, reached at `mcpUrl` with the console's sign-in, its authorisation server `issuer` on the same origin. */
+ *  remote OAuth MCP service, reached at `mcpUrl` with the console's sign-in, its authorisation server `issuer` on the same origin;
+ *  a `cli` is a pinned vendor binary the server runs in a slot of its own, against ccrc's manifest (`shared/twgManifest.ts`), with
+ *  the credential the console signed in (Kit wave 23). A cli service is called through one tool, `tool`, whose input is the
+ *  session's argv. */
 export type GatewayServiceRow =
   | { kind: 'proxy'; package: 'ccrc-linear' }
-  | { kind: 'passthrough'; package: 'ccrc-atlassian'; mcpUrl: 'https://mcp.atlassian.com/v1/mcp'; issuer: 'https://mcp.atlassian.com'; lane: typeof KIT_GATEWAY_OAUTH_LANE };
+  | { kind: 'passthrough'; package: 'ccrc-atlassian'; mcpUrl: 'https://mcp.atlassian.com/v1/mcp'; issuer: 'https://mcp.atlassian.com'; lane: typeof KIT_GATEWAY_OAUTH_LANE }
+  | { kind: 'cli'; package: 'ccrc-twg'; tool: 'twg'; lane: typeof KIT_GATEWAY_CLI_LANE };
+
+/** A cli service's row (Kit wave 23). */
+export type CliRow = Extract<GatewayServiceRow, { kind: 'cli' }>;
 
 /** A passthrough service's row: the sign-in's deciders (`server/src/kit/oauthPolicy.ts`) and doors read its issuer and MCP URL. */
 export type PassthroughRow = Extract<GatewayServiceRow, { kind: 'passthrough' }>;
@@ -40,6 +48,7 @@ export const GATEWAY_SERVICES: Readonly<Record<GatewayService, GatewayServiceRow
     kind: 'passthrough', package: 'ccrc-atlassian', mcpUrl: 'https://mcp.atlassian.com/v1/mcp',
     issuer: 'https://mcp.atlassian.com', lane: KIT_GATEWAY_OAUTH_LANE,
   },
+  twg: { kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: KIT_GATEWAY_CLI_LANE },
 };
 
 /** The guard over the table (wire totality): a string is a gateway service when the table holds it as its own key. */
@@ -62,8 +71,22 @@ export const KIT_REMOTE_SERVICES: Readonly<Record<string, { host: string; adapte
   figma: { host: 'mcp.figma.com', adapter: null },
 };
 
-/** The service packages' names, derived from the table: what a layer may name beside the store's packages. */
-export const GATEWAY_SERVICE_PACKAGES: readonly string[] = (Object.keys(GATEWAY_SERVICES) as GatewayService[]).map((s) => GATEWAY_SERVICES[s].package);
+/** A service's cli row (Kit wave 23), or null when the name is no gateway service or the service is reached another way. The
+ *  gateway's one reader of "is this a cli service", as `passthroughRowOf` is for a passthrough one. */
+export function cliRowOf(service: string): { service: GatewayService; row: CliRow } | null {
+  if (!isGatewayService(service)) return null;
+  const row = GATEWAY_SERVICES[service];
+  return row.kind === 'cli' ? { service, row } : null;
+}
+
+/** The built-in service packages' names, derived from the table: what a layer may name beside the store's packages, at version
+ *  `builtin` with no plugin directory, and what ccd's `KIT_SERVICE_ENTRIES` mirrors (`kit-pin-compose-parity`). A `cli` row's
+ *  package is a store package with a version and a plugin directory (D-9983), so only the `proxy` and `passthrough` rows count
+ *  here; the kit check still reads every row's `package` (`gatewayVerdict.ts#kitWord`). */
+export const GATEWAY_SERVICE_PACKAGES: readonly string[] = (Object.keys(GATEWAY_SERVICES) as GatewayService[])
+  .map((s) => GATEWAY_SERVICES[s])
+  .filter((row) => row.kind === 'proxy' || row.kind === 'passthrough')
+  .map((row) => row.package);
 /** True when a name is a gateway service's package. The kit carries it as an ordinary entry at version `builtin` with `builtin:
  *  false` (that flag is the `ccrc` package's alone, and the kit digest hashes it on both sides); ccd composes no plugin directory for it. */
 export const isGatewayServicePackage = (name: string): boolean => GATEWAY_SERVICE_PACKAGES.includes(name);
@@ -227,5 +250,6 @@ export const GATEWAY_IDENTITY_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 // ─── Words ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Why a gateway call is refused, or only recorded: the words of `KIT_GATEWAY_REFUSALS` (`shared/refusal.ts`), each its status. */
-export type GatewayWord = KitGatewayRefusal;
+/** Why a gateway call is refused, or only recorded: the words of `KIT_GATEWAY_REFUSALS` (`shared/refusal.ts`), each its status,
+ *  and (Kit wave 23) the cli service's own words, `TWG_REFUSALS`. */
+export type GatewayWord = KitGatewayRefusal | TwgRefusal;

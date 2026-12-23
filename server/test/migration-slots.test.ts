@@ -54,6 +54,10 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [188, 'CREATE TABLE coord_unattended_resumption'],
   // The own-lists unread bound (Overlord wave 400).
   [189, 'ALTER TABLE claude_build_own_lists ADD COLUMN unreads'],
+  // The failed launch checks of an account hold (#5570).
+  [191, 'ALTER TABLE overlord_account_holds ADD COLUMN checks TEXT'],
+  // The gateway's record of a cli service's calls (Kit wave 23), renumbered from 191 when #5570's entry landed first.
+  [192, 'CREATE TABLE kit_gateway_calls'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

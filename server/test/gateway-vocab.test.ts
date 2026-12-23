@@ -11,7 +11,7 @@ import {
 import {
   LANE_ARM_CONFIRM_EXTRA, LANE_ARM_LANES, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT, laneArmGate,
 } from '../../shared/lane-arm.js';
-import { KIT_GATEWAY_REFUSALS, KIT_OAUTH_REFUSALS, REFUSAL_STATUS, ROUTE_REFUSALS } from '../../shared/refusal.js';
+import { KIT_GATEWAY_REFUSALS, KIT_OAUTH_REFUSALS, REFUSAL_STATUS, ROUTE_REFUSALS, type KitGatewayRefusal } from '../../shared/refusal.js';
 import { LINEAR_OPS, LINEAR_VERBS, type LinearVerb } from '../src/linear/ops.js';
 import { LINEAR_PROXY_ROUTES } from '../src/linear/proxyRoutes.js';
 
@@ -69,15 +69,18 @@ describe('the gateway tools (Kit W4 Task 1)', () => {
     for (const v of ['figma', 'ccrc-linear', '__proto__', 'constructor', 'toString', '', 1, null]) expect(isGatewayService(v), String(v)).toBe(false);
   });
 
-  it('the services table names the linear proxy and the atlassian passthrough, and the header is the one name', () => {
+  it('the services table names the linear proxy, the atlassian passthrough and the twg cli, and the header is the one name', () => {
     expect(GATEWAY_SERVICES).toEqual({
       linear: { kind: 'proxy', package: 'ccrc-linear' },
       atlassian: {
         kind: 'passthrough', package: 'ccrc-atlassian', mcpUrl: 'https://mcp.atlassian.com/v1/mcp',
         issuer: 'https://mcp.atlassian.com', lane: 'kit-gateway-oauth',
       },
+      // Kit wave 23: a store package, so it is not among the built-in service packages (D-9983)
+      twg: { kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: 'kit-gateway-cli' },
     });
     expect(GATEWAY_SERVICE_PACKAGES).toEqual(['ccrc-linear', 'ccrc-atlassian']);
+    expect(isGatewayServicePackage('ccrc-twg')).toBe(false);
     expect(isGatewayServicePackage('ccrc-atlassian')).toBe(true);
     expect(LAUNCH_CREDENTIAL_HEADER).toBe('x-ccrc-launch-credential');
   });
@@ -186,7 +189,8 @@ describe('the launch record line (Kit W4 Task 1)', () => {
 });
 
 describe('the gateway words (Kit W4 Task 1)', () => {
-  const WANT: Readonly<Record<GatewayWord, number>> = {
+  // The twg arm's words are `GatewayWord`s too; `twg-vocab.test.ts` holds them, so this table is the gateway's own set.
+  const WANT: Readonly<Record<KitGatewayRefusal, number>> = {
     'unknown-service': 404, 'unknown-tool': 404, 'launch-credential-missing': 401, 'launch-credential-absent': 403,
     'launch-credential-mismatch': 403, 'launch-credential-unmeasured': 503, 'kit-lacks-service': 403, 'kit-unmeasured': 503,
     'hand-write-refused': 403, 'gateway-budget': 429, 'gateway-shadow': 409,

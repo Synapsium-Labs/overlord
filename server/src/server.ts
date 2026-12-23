@@ -156,6 +156,9 @@ import { readHomeCensus } from './kit/homeCensus.js';
 import { mcpRemote } from './kit/mcpRemote.js';
 import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
+import { GatewayJournal } from './kit/gatewayJournal.js';
+import { registerKitTwgRoutes } from './kit/twgRoutes.js';
+import { twgWiringOf } from './kit/twgWiring.js';
 import { createInstallLane } from './kit/installLane.js';
 import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
@@ -453,6 +456,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
   // and no body. Neither holds a token, but the one hook masks them like every kit read.
   '/api/kit/services', '/api/kit/oauth/callback',
+  // The twg sign-in's state (Kit wave 23): a state word and a time, never the device address or code; masked as every kit read is.
+  '/api/kit/twg/sign-in',
   // Comments on a document section's destination read (spec 2026-11-30 §10, SC1): a programme slug and a session id.
   '/api/doc-comments/destination',
   // The console's list of its comments (SC2): the reader's words, a coordinator's answer and a label read from a document.
@@ -2356,7 +2361,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     hookStateOf: (id) => watcher?.currentHookStates().get(id) ?? null,
   };
   const operatorDoors = (): OperatorDoorWiring => ({ knownId, answerDeps: operatorDoorDeps, gate: accountGate });
-  const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf);
+  // The twg arm (Kit wave 23): the server's own Atlassian CLI, composed once (`kit/twgWiring.ts`) for the gateway's cli service, the
+  // five console doors, the Kit page's row and the `kit-gateway-cli` row's Live check, which the Shadow lanes door asks. Building it
+  // reads and starts nothing.
+  const twg = twgWiringOf({
+    ccrcDir: deps.cfg.ccrcDir, mode: deps.cfg.fleetMode, isolation: () => deps.isolation, fleetState: () => deps.fleetState,
+    now: () => deps.time.clock.wall(),
+  });
+  const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf, twg.arm);
   // The dead-coordinator lane (workspace lifecycle §5.4) ends a programme only on this same serialiser: the watcher is
   // handed the sweep's abandon here, and has no other way to close a run. Called optionally: a test's stand-in watcher
   // (a structural double, not a `FleetWatcher`) carries no such method, and has no lane to hand it to.
@@ -2492,6 +2504,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     random: (n) => new Uint8Array(randomBytes(n)), sha256: (s) => new Uint8Array(createHash('sha256').update(s).digest()),
     now: () => deps.time.clock.wall(),
   });
+  const gatewayJournal = deps.coord === undefined ? undefined : new GatewayJournal(deps.coord.db);
   // The credential gateway's two box-token doors (Kit W4, Task 5): the same attribution, the fleet box's reads, the Shadow lanes
   // row `kit-gateway` read at each call, and the Linear proxy's in-process entry over the SAME deps, so the proxy stays the one
   // owner of the key, the buckets, the policy point and the journal. Its budget and its record are built inside, one per server.
@@ -2512,7 +2525,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       // egress profile (review 4749 F3; the verdict's `gatewayPassthroughInput` composes the two).
       mask: (text) => (deps.masker ?? SHAPE_ONLY_MASKER).maskText(text),
     },
+    // Kit wave 23: the cli services, each decided by its own row (`kit-gateway-cli` for twg), with the durable record beside the ring.
+    cli: {
+      lane: (lane) => (deps.coord !== undefined && laneArmRowViewOf(lane, deps.coord.laneArmSetting(lane), laneArmGate(lane)).live ? 'live' : 'shadow'),
+      runner: () => twg.runner,
+      mask: (text) => (deps.masker ?? SHAPE_ONLY_MASKER).maskText(text),
+      ...(gatewayJournal === undefined ? {} : { journal: (row) => { gatewayJournal.append(row); } }),
+    },
   });
+  // The twg sign-in's five console doors (Kit wave 23): behind the account gate, the sign-in with a step-up, none the box token's.
+  registerKitTwgRoutes(app, { gate: accountGate, signIn: () => twg.signIn, runner: () => twg.runner, slot: twg.slot, host: twg.host,
+    staging: twg.staging, platform: twg.platform });
   // The caller identity port (Overlord W1 gates A, §3.6 H2): its one adapter, over the readers the continuity routes take.
   const identity = attributionIdentity({
     attribute: (id, uuid, field) => attributionVerdict(deps.io, deps.cfg, id, uuid, field),
@@ -3454,6 +3477,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const catalogFailed = kitOAuth?.catalogFailed() ?? {};
       return Object.keys(catalogFailed).length === 0 ? view : { ...view, catalogFailed };
     },
+    gatewayCli: () => gateway.cliRing.view(),
     mailToken: () => deps.mailToken ?? null });
   // The console sign-in doors (Kit W5, Task 6): every one behind the account gate (the sign-in with a step-up), none the box
   // token's. `origin` is `CCRC_ORIGIN` as set, never its localhost default: the callback mode refuses `origin-unset` without it.
@@ -3464,6 +3488,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const c = await readHomeCensus(deps.runCcd, deps.fleetState);
       return c.kind === 'read' ? c.line.homes : null;
     },
+    twg: twg.view,
   });
   // The package install doors (Kit W25): behind the account gate, none the box token's. The lane runs the test box's fetch over the
   // agent link and the delivery through the one `TestboxAdminOps` arm; the boot settle runs here, as the doors register.
@@ -3494,7 +3519,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     notice, build: deps.build?.version ?? null,
     // Kit W24: a switch item's Live on a Kit launch row asks the fleet box's package store, as the Shadow lanes door does.
     ...(deps.coord === undefined ? {} : {
-      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, live),
+      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState, twgArm: twg.arm }, lane, live),
     }),
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
