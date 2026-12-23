@@ -25,11 +25,12 @@
 // registry is per test file (vitest isolates by default), so `made` holds
 // exactly what this file made, and the hook registers on this file's root
 // suite when it imports the module.
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach } from 'vitest';
 import { assertNoPoisonLeft } from './containedTools.js';
+import { SHORT_DIR_ENV, SHORT_REFUSED_ENV } from './run-tmp.globalsetup.mjs';
 
 const made: string[] = [];
 
@@ -72,6 +73,32 @@ export function mkTmp(prefix: string): string {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
   made.push(dir);
   return dir;
+}
+
+/** A fixture directory in this run's SHORT ROOT (`run-tmp.globalsetup.mjs`, THE SHORT ROOT), for a case whose
+ *  subject is a path's length: `<root>/<prefix><n>`, made by an exclusive `mkdir` at mode 0700 with the first free
+ *  `n` (base 36), never `mkdtemp`, whose six characters a 90-byte socket path cannot spare on macOS. Remembered and
+ *  removed with `mkTmp`'s, and the root itself goes with the run. A run with no short root THROWS, naming why: a case
+ *  that needs a short path fails rather than running on a long one or skipping. */
+export function mkShortTmp(prefix: string): string {
+  const root = process.env[SHORT_DIR_ENV];
+  if (!root) {
+    const why = process.env[SHORT_REFUSED_ENV];
+    throw new Error(why ? `this run's short fixture root was refused (${why})`
+      : `this run has no short fixture root: ${SHORT_DIR_ENV} is unset (is test/run-tmp.globalsetup.mjs the globalSetup?)`);
+  }
+  for (let n = 0; ; n += 1) {
+    const dir = path.join(root, prefix + n.toString(36));
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      throw e;
+    }
+    const real = realpathSync(dir);
+    made.push(real);
+    return real;
+  }
 }
 
 /** Remove every directory `mkTmp` made in this file, and forget them. Exported

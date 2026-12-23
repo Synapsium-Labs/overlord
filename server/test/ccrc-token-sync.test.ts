@@ -25,7 +25,7 @@ import {
 } from 'node:fs';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkTmp } from './tmpHelpers.js';
+import { mkShortTmp, mkTmp } from './tmpHelpers.js';
 import { harnessBin } from './ccdWsHelpers.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
@@ -5121,7 +5121,11 @@ it('pair-step: a fleet box whose host key this box does not know, or an SSH key 
   ].join('\n');
   const rig = async (o: { origin?: boolean } = {}) => {
     // A short name: the pairing master's socket, ~/.ssh/ccrc-pair-<40 hex>, must fit a socket path (at most 107 bytes).
-    const serverHome = mkTmp('ps-');
+    // The pairing master's socket is `<home>/.ssh/ccrc-pair-<40 hex>`, which ssh opens only at 90 bytes or fewer
+    // (control-path spec, section 2.4): the home comes from the short root, and a base that cannot fit it fails here.
+    const serverHome = mkShortTmp('s');
+    expect(Buffer.byteLength(serverHome + '/.ssh/ccrc-pair-') + 40, 'the control path under ' + serverHome
+      + ' fits the 90 bytes ssh opens').toBeLessThanOrEqual(90);
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
