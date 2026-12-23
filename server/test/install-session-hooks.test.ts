@@ -7,10 +7,9 @@ import { mkTmp } from './tmpHelpers.js';
 import { MANUAL_PATH } from './manualText.js';
 import { DEFAULT_TEST_ROSTER } from './helpers.js';
 import { seedAccountsSh } from './ccdWsHelpers.js';
-import { ACCOUNT_DENY_RULES, CHILD_DENY_RULES } from '../../shared/api.js';
+import { ACCOUNT_DENY_RULES, CHILD_DENY_RULES, childDenyRules } from '../../shared/api.js';
 import { HOOK_EVENTS } from '../../shared/hook-events.js';
 import { CHILD_DENY_DIGESTS_FILE, CHILD_DENY_DIGESTS_MAX } from '../src/coord/approvalDenyFloor.js';
-import { expectedChildDeny } from './childDenyNext.js';   // temporary: the pair-step's code change removes it
 
 const INSTALLER = path.resolve(__dirname, '../../ccd/install-session-hooks.sh');
 
@@ -391,9 +390,8 @@ describe('the children\'s deny file (spec §6.6, plan Task 15, D-5299)', () => {
     const doc = JSON.parse(fs.readFileSync(denyFile(), 'utf8'));
     expect(Object.keys(doc)).toEqual(['permissions']);
     expect(Object.keys(doc.permissions)).toEqual(['deny']);
-    const want = expectedChildDeny(INSTALLER, null);
-    expect(doc.permissions.deny).toHaveLength(want.length);
-    want.forEach((rule, i) => expect(doc.permissions.deny[i], `rule ${i}`).toBe(rule));
+    expect(doc.permissions.deny).toHaveLength(CHILD_DENY_RULES.length);
+    CHILD_DENY_RULES.forEach((rule, i) => expect(doc.permissions.deny[i], `rule ${i}`).toBe(rule));
   });
   // D-5696 (spec §7.6): the bash twin names `claude install` and `claude update` under the roster's upstream id too,
   // read from the generated roster this installer already sources, and is held equal to `childDenyRules` of it.
@@ -402,8 +400,8 @@ describe('the children\'s deny file (spec §6.6, plan Task 15, D-5299)', () => {
     seedAccountsSh(home, roster);
     run();
     const doc = JSON.parse(fs.readFileSync(denyFile(), 'utf8'));
-    const want = expectedChildDeny(INSTALLER, 'upstream-a');
-    expect(want.length).toBeGreaterThan(expectedChildDeny(INSTALLER, null).length);
+    const want = childDenyRules('upstream-a');
+    expect(want.length).toBeGreaterThan(CHILD_DENY_RULES.length);
     expect(doc.permissions.deny).toHaveLength(want.length);
     want.forEach((rule, i) => expect(doc.permissions.deny[i], `rule ${i}`).toBe(rule));
   });
@@ -412,13 +410,13 @@ describe('the children\'s deny file (spec §6.6, plan Task 15, D-5299)', () => {
       seedAccountsSh(home);
       fs.appendFileSync(path.join(home, '.ccrc', 'accounts.sh'), `CCRC_UPSTREAM=${JSON.stringify(bad)}\n`);
       run();
-      expect(JSON.parse(fs.readFileSync(denyFile(), 'utf8')).permissions.deny, bad).toEqual([...expectedChildDeny(INSTALLER, null)]);
+      expect(JSON.parse(fs.readFileSync(denyFile(), 'utf8')).permissions.deny, bad).toEqual([...CHILD_DENY_RULES]);
     }
   });
   it('with the default roster (upstream id claude), holds exactly CHILD_DENY_RULES', () => {
     seedAccountsSh(home);
     run();
-    expect(JSON.parse(fs.readFileSync(denyFile(), 'utf8')).permissions.deny).toEqual([...expectedChildDeny(INSTALLER, null)]);
+    expect(JSON.parse(fs.readFileSync(denyFile(), 'utf8')).permissions.deny).toEqual([...CHILD_DENY_RULES]);
   });
   it('touches no home\'s own settings.json: no permissions key, and a home\'s own deny list survives as it was', () => {
     const own = { ...EXISTING, permissions: { deny: ['Bash(rm -rf /:*)'] } };

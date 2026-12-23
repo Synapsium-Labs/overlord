@@ -35,6 +35,7 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
   beforeAll(() => { fleetHome = freshBox('ccrc-install-role-fleet-'); }, scaled(60_000));
   const fleet = (): Promise<{ home: string; r: Result }> => (fleetRun ??= (async () => {
     const home = fleetHome;
+    // Host pairing (D7): a fleet install asks for nothing, so the entries are typed only if a prompt still appears.
     const r = await runInstallTty(home, ['install', '--role', 'fleet'], [FLEET_URL, FLEET_TOKEN]);
     return { home, r };
   })());
@@ -44,27 +45,21 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
     expect(r.code, r.stdout).toBe(0);
   });
 
-  it('writes ~/.ccrc/agent.env at 0600 with both keys SET', async () => {
-    const { home } = await fleet();
-    const p = dotCcrc(home, 'agent.env');
-    expect(existsSync(p)).toBe(true);
-    // 0600 under the ambient umask 022, where a plain redirect produces 0644 —
-    // so the mode can only come from the step's own chmod, and this file holds
-    // the bearer token the whole agent surface authenticates by.
-    expect(statSync(p).mode & 0o777).toBe(0o600);
-    const env = read(p);
-    expect(env).toMatch(new RegExp(`^CCRC_AGENT_TOKEN=${FLEET_TOKEN}$`, 'm'));
-    expect(env).toMatch(/^CCRC_SERVER_URL=ws:\/\/203\.0\.113\.7:7788$/m);
+  it('on a terminal, installs with no prompt, reads no token and writes no agent.env: the pairing step is its one writer (spec 2.1, D7)', async () => {
+    const { home, r } = await fleet();
+    expect(r.code, r.stdout).toBe(0);
+    // The pty types an entry only when its prompt appears, so no prompt means nothing was typed and no token was read.
+    expect(r.stdout).not.toMatch(/Server WS URL|Agent token/);
+    expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
   });
 
-  it('never echoes the token — its only destination is the 0600 file', async () => {
+  it('never echoes the token, and says the box is unpaired until the pairing step writes agent.env', async () => {
     // The pty transcript is everything a shoulder-surfer (or a pasted terminal
-    // log) sees: the URL is typed at an echoing prompt and may appear, the
-    // token was read with -s and must not — not as an echo, not in the step's
+    // log) sees: the token must not appear — not as an echo, not in the step's
     // result line, not in doctor's tail.
     const { r } = await fleet();
     expect(r.stdout).not.toContain(FLEET_TOKEN);
-    expect(r.stdout).toContain('install: agent.env: written');
+    expect(r.stdout).toMatch(/^install: agent\.env: none yet: this fleet box is unpaired until 'ccrc pair connect' runs on the server box\r?$/m);
   });
 
   it('records the role in ccrc.env\'s first write', async () => {
@@ -259,11 +254,12 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 
   itInstalls(1)('a re-run needs no terminal and keeps agent.env byte for byte (seed-once)', async () => {
     // LAST in this describe, because it re-runs the verb against the shared
-    // box. Piped stdin on purpose: the file exists, so the tty gate must not
-    // even be reached — which is what makes `ccrc update`'s non-interactive
-    // re-run of this spine possible on a converged fleet box.
+    // box. Piped stdin on purpose: what makes `ccrc update`'s non-interactive
+    // re-run of this spine possible on a converged fleet box. The file stands
+    // as the pairing step (or the box's operator) left it, at 0600.
     const { home } = await fleet();
     const p = dotCcrc(home, 'agent.env');
+    writeFileSync(p, `CCRC_SERVER_URL=${FLEET_URL}\nCCRC_AGENT_TOKEN=${FLEET_TOKEN}\n`, { mode: 0o600 });
     const before = read(p);
     const mtimeBefore = mtime(p);
     const r2 = runInstall(home, ['install', '--role', 'fleet']);
@@ -275,18 +271,15 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 });
 
 describe('ccrc install --role: the refusals and the default', () => {
-  itInstalls(1)('with no terminal on a fresh box, --role fleet refuses before prompting and writes no agent.env', () => {
-    // `cmd_passwd`'s refusal, for the same hazard: under `curl … | bash` stdin
-    // is the INSTALLER SCRIPT, so a read here would take a line of shell as
-    // the fleet's bearer token.
+  itInstalls(1)('with no terminal on a fresh box, --role fleet installs with no prompt, reads no token and writes no agent.env (spec 2.1, D7)', () => {
+    // Under `curl … | bash` stdin is the INSTALLER SCRIPT. Before host pairing this lane refused here rather than read
+    // a line of shell as the bearer token; since D7 it reads no token at all, so the same pipe installs the box.
     const home = freshBox('ccrc-install-role-piped-');
     const r = runInstall(home, ['install', '--role', 'fleet']);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/stdin is not a terminal/);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout + r.stderr).not.toMatch(/Server WS URL|Agent token|stdin is not a terminal/);
     expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
-    // …and the run stopped there: no unit landed, no systemd call was made.
-    expect(r.stdout).not.toMatch(/^install: units:/m);
-    expect(existsSync(join(home, 'systemctl-calls'))).toBe(false);
+    expect(r.stdout).toMatch(/^install: units:/m);
   });
 
   itInstalls(1, itLinux)('--role both is byte-identical to a plain install — same units, same calls, no agent.env', () => {
@@ -1085,7 +1078,7 @@ describe('ccrc install: the harness contains the transient-unit launcher (Plan 2
 // SSH stand-ins run each remote command with the installed fleet home; its agent is a wss stand-in that accepts the token
 // the fleet home has committed.
 // @promise OVD-S141
-it.fails('pair-step: a first --role fleet install with no terminal asks for no token and writes none, and leaves no unit that needs one to start; the status check on the server box then reads not-paired until the pairing step writes the fleet side, and paired after', async () => {
+it('pair-step: a first --role fleet install with no terminal asks for no token and writes none, and leaves no unit that needs one to start; the status check on the server box then reads not-paired until the pairing step writes the fleet side, and paired after', async () => {
   const fleetHome = freshBox('ccrc-install-role-pair-');
   const r = runInstall(fleetHome, ['install', '--role', 'fleet']);
   expect(r.code, r.stderr).toBe(0);
@@ -1143,6 +1136,8 @@ it.fails('pair-step: a first --role fleet install with no terminal asks for no t
       '{ set +x +a; } 2>/dev/null',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; PRESENTED=' + JSON.stringify(hostKey),
       'me=${0##*/}',
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"',

@@ -1402,6 +1402,8 @@ it('pair-status: the preflight answers exactly reachable or unreachable over the
   writeFileSync(join(harnessBin(serverHome), 'ssh'), [
     '#!/usr/bin/env bash',
     'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(keys),
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1645,6 +1647,8 @@ it('pair-status: the status check answers each of the five words with its exit c
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1800,6 +1804,8 @@ it('pair-status: SSH works and both boxes agree, but the wss agent does not answ
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -1889,6 +1895,8 @@ it('pair-status: one side committed with no proof of an interrupted transaction,
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -1972,6 +1980,8 @@ it('pair-status: a server side, a fleet side or a pending record that cannot be 
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2041,6 +2051,8 @@ it('pair-status: a complete, agreeing pair with no --agent-url, with no configur
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2135,6 +2147,8 @@ it('pair-status: a committed address that differs from its expected value answer
       writeFileSync(join(harnessBin(serverHome), 'ssh'), [
         '#!/usr/bin/env bash',
         'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+        // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+        '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
         'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
         'n=$((n + 1)); echo "$n" > "$REC/count"',
         'cat > "$REC/$n.stdin"',
@@ -2263,6 +2277,8 @@ it('pair-status: a complete, agreeing pair whose agent endpoint is plaintext ws 
     writeFileSync(join(bin, 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'printf "%s\\n" "$@" > "$REC/$n.argv"',
@@ -2369,6 +2385,8 @@ it('pair-status: an agent endpoint that answers the upgrade request with a redir
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2472,6 +2490,8 @@ it('pair-status: a wss agent whose certificate the trust store does not hold, or
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2546,6 +2566,8 @@ it('pair-status: an agent endpoint that is ws on 127.0.0.1, standing for an SSH 
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2633,6 +2655,8 @@ it('pair-status: a pairing over wss with a certificate the trust store holds rea
     writeFileSync(join(harnessBin(serverHome), 'ssh'), [
       '#!/usr/bin/env bash',
       'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome),
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
       'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
       'n=$((n + 1)); echo "$n" > "$REC/count"',
       'cat > "$REC/$n.stdin"',
@@ -2673,7 +2697,7 @@ it('pair-status: a pairing over wss with a certificate the trust store holds rea
 // pairing at the fleet side right after the token's file is copied there. Nothing here knows the record's format, the
 // token file's place or the pairing id's spelling: each case reaches its state by running the step, and reads what it made.
 // @promise OVD-S131
-it.fails('pair-step: on two boxes neither has paired, the step checks the route and host key first, makes the token privately at 0600, writes the pending record by a rename before either commit, moves the token once by scp as a 0600 file, commits the fleet side and then the server side once each by a rename, checks the status again and removes the record; it answers 0, and 2 before SSH, 12 and 13 with nothing written and no token made', async () => {
+it('pair-step: on two boxes neither has paired, the step checks the route and host key first, makes the token privately at 0600, writes the pending record by a rename before either commit, moves the token once by scp as a 0600 file, commits the fleet side and then the server side once each by a rename, checks the status again and removes the record; it answers 0, and 2 before SSH, 12 and 13 with nothing written and no token made', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -2743,6 +2767,8 @@ it.fails('pair-step: on two boxes neither has paired, the step checks the route 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -2835,6 +2861,7 @@ it.fails('pair-step: on two boxes neither has paired, the step checks the route 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -2968,7 +2995,7 @@ it.fails('pair-step: on two boxes neither has paired, the step checks the route 
 }, 300_000);
 
 // @promise OVD-S132
-it.fails('pair-step: a pairing that already stands, made by hand or by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
+it('pair-step: a pairing that already stands, made by hand or by the step, is only verified: the step answers 0 and writes, adopts or rotates nothing; a mismatch answers 11 and writes nothing; and a pairing that appears at either side while the step runs is never replaced', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -3038,6 +3065,8 @@ it.fails('pair-step: a pairing that already stands, made by hand or by the step,
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3130,6 +3159,7 @@ it.fails('pair-step: a pairing that already stands, made by hand or by the step,
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3247,7 +3277,7 @@ it.fails('pair-step: a pairing that already stands, made by hand or by the step,
 }, 300_000);
 
 // @promise OVD-S134
-it.fails('pair-step: under an inherited environment that exports the names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
+it('pair-step: under an inherited environment that exports the names the reads use and turns on allexport and xtrace on both boxes, an interrupted step, the status checks and the resume put the token in no output, log, argument list, child environment, standard input, transport record, leftover file or settings view', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -3303,6 +3333,8 @@ it.fails('pair-step: under an inherited environment that exports the names the r
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3395,6 +3427,7 @@ it.fails('pair-step: under an inherited environment that exports the names the r
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3480,7 +3513,7 @@ it.fails('pair-step: under an inherited environment that exports the names the r
 }, 300_000);
 
 // @promise OVD-S135
-it.fails('pair-step: a step stopped right after the fleet side was committed reads {"status":"not-paired","interrupted":"one-side"}; the re-run commits only the server side, with the same token, rewrites nothing and moves no token again, and the status then reads paired; a retry stopped after its record and again after the fleet side ends the same way', async () => {
+it('pair-step: a step stopped right after the fleet side was committed reads {"status":"not-paired","interrupted":"one-side"}; the re-run commits only the server side, with the same token, rewrites nothing and moves no token again, and the status then reads paired; a retry stopped after its record and again after the fleet side ends the same way', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -3536,6 +3569,8 @@ it.fails('pair-step: a step stopped right after the fleet side was committed rea
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3628,6 +3663,7 @@ it.fails('pair-step: a step stopped right after the fleet side was committed rea
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3721,7 +3757,7 @@ it.fails('pair-step: a step stopped right after the fleet side was committed rea
 }, 300_000);
 
 // @promise OVD-S136
-it.fails('pair-step: a step stopped once its record stood, before either commit, reads {"status":"not-paired","interrupted":"record-only"}, and the re-run commits both sides with the recorded token, makes no other; a re-run whose connection drops answers 12 and writes nothing; a token file with no record is discarded and the re-run starts again with a new token', async () => {
+it('pair-step: a step stopped once its record stood, before either commit, reads {"status":"not-paired","interrupted":"record-only"}, and the re-run commits both sides with the recorded token, makes no other; a re-run whose connection drops answers 12 and writes nothing; a token file with no record is discarded and the re-run starts again with a new token', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -3791,6 +3827,8 @@ it.fails('pair-step: a step stopped once its record stood, before either commit,
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -3883,6 +3921,7 @@ it.fails('pair-step: a step stopped once its record stood, before either commit,
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3973,7 +4012,7 @@ it.fails('pair-step: a step stopped once its record stood, before either commit,
 }, 300_000);
 
 // @promise OVD-S137
-it.fails('pair-step: a re-run of an interrupted step toward another agent endpoint or server origin than its record names answers 11 and writes nothing on either box, the status reading the committed sides alone; the re-run toward the recorded endpoints then completes', async () => {
+it('pair-step: a re-run of an interrupted step toward another agent endpoint or server origin than its record names answers 11 and writes nothing on either box, the status reading the committed sides alone; the re-run toward the recorded endpoints then completes', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -4043,6 +4082,8 @@ it.fails('pair-step: a re-run of an interrupted step toward another agent endpoi
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4135,6 +4176,7 @@ it.fails('pair-step: a re-run of an interrupted step toward another agent endpoi
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4209,7 +4251,7 @@ it.fails('pair-step: a re-run of an interrupted step toward another agent endpoi
 }, 300_000);
 
 // @promise OVD-S138
-it.fails('pair-step: a step stopped after both commits, before its record is removed, reads exactly {"status":"paired"}, and the re-run verifies both sides against the record and only removes it, rewriting neither side and moving no token', async () => {
+it('pair-step: a step stopped after both commits, before its record is removed, reads exactly {"status":"paired"}, and the re-run verifies both sides against the record and only removes it, rewriting neither side and moving no token', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const tokenIn = (p: string): string => (/^CCRC_AGENT_TOKEN=(.*)$/m.exec(peek(p)) ?? ['', ''])[1];
@@ -4265,6 +4307,8 @@ it.fails('pair-step: a step stopped after both commits, before its record is rem
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4357,6 +4401,7 @@ it.fails('pair-step: a step stopped after both commits, before its record is rem
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4427,7 +4472,7 @@ it.fails('pair-step: a step stopped after both commits, before its record is rem
 }, 300_000);
 
 // @promise OVD-S139
-it.fails('pair-step: a readable side the step cannot account for, one with no pending record or one whose record names another pairing id, host key, destination or token digest, answers 11, writes nothing on either box and reaches no agent', async () => {
+it('pair-step: a readable side the step cannot account for, one with no pending record or one whose record names another pairing id, host key, destination or token digest, answers 11, writes nothing on either box and reaches no agent', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const snapshot = (root: string): string => {
@@ -4496,6 +4541,8 @@ it.fails('pair-step: a readable side the step cannot account for, one with no pe
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4588,6 +4635,7 @@ it.fails('pair-step: a readable side the step cannot account for, one with no pe
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4675,7 +4723,7 @@ it.fails('pair-step: a readable side the step cannot account for, one with no pe
 }, 300_000);
 
 // @promise OVD-S140
-it.fails('pair-step: with a side or the pending record that cannot be read, the fleet side or the server side at mode 000, the record at mode 000, torn or empty, the status check answers exactly unmeasured (13), the step exits 13, and neither writes anything', async () => {
+it('pair-step: with a side or the pending record that cannot be read, the fleet side or the server side at mode 000, the record at mode 000, torn or empty, the status check answers exactly unmeasured (13), the step exits 13, and neither writes anything', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const snapshot = (root: string): string => {
@@ -4744,6 +4792,8 @@ it.fails('pair-step: with a side or the pending record that cannot be read, the 
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',
@@ -4836,6 +4886,7 @@ it.fails('pair-step: with a side or the pending record that cannot be read, the 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4910,7 +4961,7 @@ it.fails('pair-step: with a side or the pending record that cannot be read, the 
 }, 300_000);
 
 // @promise OVD-S133
-it.fails('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written and exits 14 with one safely quoted command for the operator\'s own terminal; for a locked key that command opens one pairing master (no agent, strict host keys, no forwarding, 5 minutes idle, with a warning) that the re-run rides and then closes alone, on every outcome; a master the step cannot trust answers 13, and a changed host key 12', async () => {
+it('pair-step: a fleet box whose host key this box does not know, or an SSH key that is locked, stops the step before anything is written and exits 14 with one safely quoted command for the operator\'s own terminal; for a locked key that command opens one pairing master (no agent, strict host keys, no forwarding, 5 minutes idle, with a warning) that the re-run rides and then closes alone, on every outcome; a master the step cannot trust answers 13, and a changed host key 12', async () => {
   const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
   const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
   const snapshot = (root: string): string => {
@@ -4979,6 +5030,8 @@ it.fails('pair-step: a fleet box whose host key this box does not know, or an SS
     '{ set +x +a; } 2>/dev/null',
     'REC=' + JSON.stringify(rec) + '; SERVER=' + JSON.stringify(serverHome) + '; FLEET=' + JSON.stringify(fleetHome) + '; KEYS=' + JSON.stringify(pki),
     'me=${0##*/}',
+    // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+    '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
     'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
     'n=$((n + 1)); echo "$n" > "$REC/count"',
     'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"; env > "$REC/$n.env"',

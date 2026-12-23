@@ -664,6 +664,9 @@ describe('the Linux arms are the original GNU commands', () => {
     ['_plat_ppid', /sed -n 's\/\^PPid:\[\[:space:\]\]\*\/\/p' "\/proc\/\$\{1-\}\/status"/],
     ['_plat_cgroup', /sed -n 's\/\^0::\/\/p' "\/proc\/\$\$\/cgroup"/],
     ['_plat_mode', /else stat -c%a "\$@"; fi/],
+    // Host pairing (pair-step): the owner's uid, which the pairing code's ~/.ssh and control-socket checks read. New rather
+    // than ported, so the row binds the NAME and BOTH arms: a lost Darwin arm leaves the pairing's checks failing on macOS.
+    ['_plat_owner', /^_plat_owner\(\) \{ if \[ "\$CCD_OS" = darwin \]; then stat -f %u "\$@"; else stat -c %u "\$@"; fi; \}/m],
     // D-3524's ctime, the one timestamp a credential restore cannot backdate.
     // New rather than ported, so the row binds the NAME as well as the arm.
     ['_plat_ctime', /^_plat_ctime\(\) \{ if \[ "\$CCD_OS" = darwin \]; then stat -f %c "\$@"; else stat -c %Z "\$@"; fi; \}/m],

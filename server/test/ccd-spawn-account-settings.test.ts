@@ -16,7 +16,6 @@ import path from 'node:path';
 import { makeCcdHarness, ghContainedEnv, CCD, type CcdHarness, toolAdjToken as adj, sessionTmpToken, sessionPanePath } from './ccdWsHelpers.js';
 import { paneFragment } from './worktreeIdentityFixture.js';   // path-identity W3 (R8): the pane's entry-identity writer, read from ccd's composer
 import { ACCOUNT_DENY_RULES, CHILD_DENY_RULES } from '../../shared/api.js';
-import { expectedChildDeny } from './childDenyNext.js';   // temporary: the pair-step's code change removes it
 
 const INSTALLER = path.resolve(__dirname, '../../ccd/install-session-hooks.sh');
 
@@ -126,10 +125,9 @@ describe('a child row (D-6202 over D-5391)', () => {
       const s = settingsOf(l);
       expect(s, l).toHaveLength(1);
       const deny: string[] = JSON.parse(s[0]!).permissions.deny;
-      const child = expectedChildDeny(INSTALLER, null);
-      for (const r of child) expect(deny, r).toContain(r);
+      for (const r of CHILD_DENY_RULES) expect(deny, r).toContain(r);
       for (const r of ACCOUNT_DENY_RULES) expect(deny, r).toContain(r);
-      expect(deny).toHaveLength(new Set([...child, ...ACCOUNT_DENY_RULES]).size);
+      expect(deny).toHaveLength(new Set([...CHILD_DENY_RULES, ...ACCOUNT_DENY_RULES]).size);
     }
     expect(h.reg(CHILD, 'deny-settings')).toBe(sha(childFile()));
   });

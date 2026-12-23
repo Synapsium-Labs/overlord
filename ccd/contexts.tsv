@@ -29,6 +29,7 @@ _plat_mktemp_d	K
 _plat_tmp_is_ram	K
 _plat_session_tmpdir	K
 _plat_mode	K
+_plat_owner	K
 _plat_date_to_epoch	K
 _plat_sha256	K
 _plat_sha256_check	K
