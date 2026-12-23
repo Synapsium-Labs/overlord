@@ -699,8 +699,10 @@ describe('install.sh --pair-preflight: check the route before either install', (
       expect(dest).toBeGreaterThan(0);
       const options: string[] = [];
       for (let i = 0; i < dest; i++) {
-        if (argv[i] === '-o') options.push(argv[++i]);
-        else if (argv[i].startsWith('-o')) options.push(argv[i].slice(2));
+        if (argv[i] === '-o') {
+          i++;
+          options.push(argv[i]);
+        } else if (argv[i].startsWith('-o')) options.push(argv[i].slice(2));
       }
       // A later duplicate cannot repair an unsafe first value.
       for (const option of ['StrictHostKeyChecking=yes', 'BatchMode=yes', 'ControlMaster=no', 'ControlPath=none',
