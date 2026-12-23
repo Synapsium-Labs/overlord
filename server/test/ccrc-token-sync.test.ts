@@ -2861,6 +2861,7 @@ it('pair-step: on two boxes neither has paired, the step checks the route and ho
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3158,6 +3159,7 @@ it('pair-step: a pairing that already stands, made by hand or by the step, is on
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3425,6 +3427,7 @@ it('pair-step: under an inherited environment that exports the names the reads u
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3660,6 +3663,7 @@ it('pair-step: a step stopped right after the fleet side was committed reads {"s
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -3917,6 +3921,7 @@ it('pair-step: a step stopped once its record stood, before either commit, reads
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4171,6 +4176,7 @@ it('pair-step: a re-run of an interrupted step toward another agent endpoint or 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4395,6 +4401,7 @@ it('pair-step: a step stopped after both commits, before its record is removed, 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4628,6 +4635,7 @@ it('pair-step: a readable side the step cannot account for, one with no pending 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });
@@ -4878,6 +4886,7 @@ it('pair-step: with a side or the pending record that cannot be read, the fleet 
     const fleetHome = mkTmp('pair-step-fleet-');
     const rec = mkTmp('pair-step-rec-');
     mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'update.lock'), '');   // an installed box's lock file: install and update make it
     mkdirSync(join(fleetHome, '.ccrc'), { recursive: true });
     writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\n'
       + (o.origin === false ? '' : 'CCRC_ORIGIN=https://server-a.example.invalid\n'), { mode: 0o600 });

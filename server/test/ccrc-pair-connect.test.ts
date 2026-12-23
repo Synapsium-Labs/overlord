@@ -687,8 +687,10 @@ describe('ccrc pair connect: the server commit holds ~/.ccrc/update.lock across 
       ...(o.holder ? [': > "$HOME/readdone"', 'wait "$h"'] : []),
       'echo "rc=$rc"']);
     const ran = (f: string): boolean => existsSync(join(home, f));
+    const lock = join(home, '.ccrc', 'update.lock');
     return { ...r, env: read(join(home, '.ccrc', 'ccrc.env')), left: readdirSync(join(home, '.ccrc')).filter((n) => n.startsWith('.ccrc.env.pair')),
-      read: ran('read-ran'), grep: ran('grep-ran') };
+      read: ran('read-ran'), grep: ran('grep-ran'), lock,
+      lockBytes: existsSync(lock) && lstatSync(lock).isFile() ? readFileSync(lock) : null };
   };
   const A = BASE + 'CCRC_AGENT_URL=wss://agent-a.example.invalid:443/agent\nCCRC_AGENT_TOKEN=' + PTOK + '\nCCRC_PAIR_ID=' + PID + '\n';
 
@@ -697,11 +699,16 @@ describe('ccrc pair connect: the server commit holds ~/.ccrc/update.lock across 
     expect(cut('_upd_unlock')).toContain('UPD_LOCK_FD=""');
   });
 
-  withFlock('CONTROL: with the lock free the commit writes pairing A, and gives the lock back', () => {
+  // This home starts with no lock file (the pinned scenarios' rigs hold an installed box's): the commit makes it itself.
+  // The lock is shared, so it is released and never removed: it stays, empty, with no token in it, free at once.
+  withFlock('CONTROL: with no lock file beforehand the commit makes it, writes pairing A, and gives the lock back, leaving the file empty and free', () => {
     const r = commit();
     expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['released', 'committed', 'rc=0']);
     expect(r.env).toBe(A);
     expect(r.left).toEqual([]);
+    expect(r.lockBytes, 'the lock file stands, never unlinked').not.toBeNull();
+    expect(r.lockBytes?.length, 'empty: no token and no residue').toBe(0);
+    expect(spawnSync(FLOCK ?? 'flock', ['-n', r.lock, 'true'], { env: { PATH: '/usr/bin:/bin' } }).status, 'free at once').toBe(0);
   });
 
   withFlock('a pairing B committed by a process holding the lock: the commit refuses busy before its read, writes nothing, and B stands whole', () => {
