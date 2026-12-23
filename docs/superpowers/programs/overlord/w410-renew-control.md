@@ -14,16 +14,20 @@ plan's `## Deviations found` section (fix round 1 of review 6536, F10). The para
   and a desk width (`pwa/browser/renew-control-look.browser.test.ts`).
 - **Once.** A request of each session is kept in the console (`pwa/src/session/renewRequestStore.ts`, decided by
   `pwa/src/session/renewRequest.ts`). While it waits, the row reads Requested and Renew now is disabled, in the palette as on
-  the row: the palette asks the gate when the command runs, never from its last render. The renew door's `renew-pending`
-  answer is the request the server already holds, so it reads Requested and is never toasted as an error, except on a lane
-  in shadow, where a press is only recorded: there it ends the request with the shadow words. A shadow answer or any other
-  refusal ends the request, and Renew now is offered again. A request the server holds is also read from the frame (a due
+  the row: the palette asks the gate when the command runs, never from its last render. The renew door's answer is the
+  authority for a press (review 6537 G1): the request keeps whether the door recorded it live or answered `renew-pending`.
+  `renew-pending` is the request the server already holds, so it reads Requested and is toasted nothing; it names no mode,
+  so it never says the shadow words. A shadow answer says them, and it or any other refusal ends the request, and Renew now
+  is offered again. A request the server holds is also read from the frame (a due
   whose reason is the operator's, on a generation that is not degraded, on a lane that is live), by its reason alone, never
   by its class: so a request sent from another tab, or before a reload, also reads Requested, and so does one held after a
   local Renewed.
 - **A request that cannot finish ends.** A waiting request ends when the frame reads live on the generation it was pressed
   on with no request the server holds, after a walk was seen or when it was pressed on a walk already under way: that walk
-  returned to the same generation and did not take the press. It also ends on a frame whose lane is in shadow.
+  returned to the same generation and did not take the press. A frame whose lane is in shadow ends only a request the door
+  answered `renew-pending`, which names no mode: a frame's `lane` is the mode at the lane's last pass, up to a period old,
+  so it never ends a press the door has not answered yet or recorded live. A degraded or advanced generation is the
+  request's outcome whatever the frame's `lane` (review 6537 G2), so it is read first.
 - **Words.** Requested, Renewed and Not restored, each beside the generation's own words. A due that has not started says
   `renewal due, waiting to start`, and a standing hold-off says `renewal waits: held off`, with its end in the title.
   Neither says a renewal is under way. On a lane in shadow a due says `renewal due, recorded in shadow`, never that it waits
@@ -55,11 +59,16 @@ time left, rounded once. So:
   built before the first pass.
 - The observed accumulator keeps fractional ms; the end is whole.
 
-The same sample's mode rides as `lane`, so the console tells a press recorded in shadow from one the lane will act on.
-`GET /api/fleet` and the cold frame pass the sample too. A server that does not send the fields (an older one) leaves the
-row exactly as before. `server/test/fleet-generation-holdoff.test.ts` pins the decision, and
-`server/test/fleet-generation-holdoff-assembly.test.ts` pins it through `assembleFleet`, with a real `setHoldOff` on a
-fractional observed clock. `FLEET_PROTO` is unchanged.
+The same sample's mode rides as `lane`, for the words of a due in shadow and for a request the door answered with no mode;
+the door's own answer decides every other press (review 6537 G1). `GET /api/fleet` and the cold frame pass the sample too.
+A server that does not send the fields (an older one) leaves the row exactly as before.
+`server/test/fleet-generation-holdoff.test.ts` pins the decision, and `server/test/fleet-generation-holdoff-assembly.test.ts`
+pins it through `assembleFleet`, with a real `setHoldOff` on a fractional observed clock, and through each delivery path: the
+watcher's own frame, `GET /api/fleet` and the cold `/ws/fleet` frame (review 6537 M1). `FLEET_PROTO` is unchanged.
+
+A known limit (review 6537 M5): the sample is taken after a pass that returns. While the lane's passes keep failing, the last
+sample and its `lane` stay, the row's observed time stops moving with them, and a standing hold-off's end can lie in the
+past while the hold-off still stands.
 
 **D-10036, the newest ladder answer decides the Overlord's outcome.** It is not latched at the first verifying read. The
 slice reads "Renewed only once ... its effective rung equals the operator's chosen rung with no binding cause; otherwise Not
@@ -84,3 +93,13 @@ screen, but its watcher is the session screen's: a frame the console never draws
 starts and ends while another session is open is read from the next frame drawn. The request then reads its outcome from
 that frame (advanced: Renewed; degraded: Not restored), or keeps waiting while the generation reads as it did when pressed.
 A request the server holds is read from the frame itself on every screen.
+
+Two known limits of reading a request from frames:
+
+- **A press mid-walk whose walk ends before the lane reads it** (review 6537 M4). The lane passes such a press over. The
+  request ends on the live frame of the same number, and the server's due reads Requested again at the next pass, but that
+  press's outcome is not shown.
+- **A press the door recorded live, where the row is lowered before the lane reads it.** A shadow pass reads the request
+  and makes no due of it, so nothing renews. The request keeps Requested until the generation moves or the page is
+  reloaded: the door's answer outranks a frame's `lane` (review 6537 G1), and a frame cannot tell this lowering from a frame
+  older than the press.
