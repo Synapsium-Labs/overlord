@@ -1,3 +1,4 @@
+import { onPageVisible } from '../lib/pageClock';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFleetStore } from '../stores/fleet';
 import { api } from '../lib/api';
@@ -43,9 +44,8 @@ export function useThroneInbox(enabled: boolean, journal: boolean, programmes: r
   useEffect(() => {
     if (!enabled) { setQueue(null); setActs([]); return; }
     void refresh();
-    const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
-    document.addEventListener('visibilitychange', resume);
-    return () => { epoch.current++; document.removeEventListener('visibilitychange', resume); };
+    const stop = onPageVisible(() => void refresh());
+    return () => { epoch.current++; stop(); };
   }, [enabled, refresh]);
 
   // Reuse the portfolio read. Limit concurrent reads and drop late responses

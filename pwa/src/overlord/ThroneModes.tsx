@@ -7,6 +7,10 @@ import type { OverlordChat } from './useOverlordChat';
 import { useThroneInbox, type Decision, type Action } from './useThroneInbox';
 import './throneModes.css';
 
+function ModeHeader({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="tm-toolbar"><strong>{label}</strong>{children}</div>;
+}
+
 type Scope = { slugs: readonly string[]; activity: HTMLElement | null };
 export const ThroneScope = createContext<Scope | null>(null);
 type Props = { chat: OverlordChat; children: ReactNode; showOlder: () => void; live: () => void };
@@ -59,12 +63,11 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
   }
   events.sort((a, b) => b.at - a.at);
   return <>
-    <div className="tm-toolbar">
-      <strong>Activity</strong>
+    <ModeHeader label="Activity">
       <Button variant="ghost" size="fit" onClick={() => {
         select(''); live(); list.current?.scrollTo(0, 0); void inbox.refresh();
       }}>Return to live</Button>
-    </div>
+    </ModeHeader>
     <div className="tm-list" ref={list}>
       {(chat.trouble || inbox.partial || inbox.failed) && <p role="status">Some history is unavailable.</p>}
       {!events.length && !chat.trouble && <p>{chat.thread ? 'No recorded activity in this history.' : 'Reading activity…'}</p>}
@@ -141,10 +144,9 @@ function GuidedReview({ item, inbox, chat, later, back }: {
   return <section data-review="" className="tm-review" aria-label="Decision review">
     <div className="tm-reading" ref={reader} key={item?.id ?? 'paused'}
       onScroll={event => { if (item) positions.current.set(item.id, event.currentTarget.scrollTop); }}>
-      <div className="tm-toolbar">
-        <strong>{item ? 'Review ' + (inbox.rows.indexOf(item) + 1) + ' of ' + inbox.rows.length : 'Waiting on you'}</strong>
+      <ModeHeader label={item ? 'Review ' + (inbox.rows.indexOf(item) + 1) + ' of ' + inbox.rows.length : 'Waiting on you'}>
         <Button variant="ghost" size="fit" onClick={back}>Chat with the Overlord</Button>
-      </div>
+      </ModeHeader>
       {inbox.result && <p role="status" className="tm-proof">{inbox.result}</p>}
       {inbox.failed && <Button variant="ghost" onClick={() => void inbox.refresh()}>Retry inbox</Button>}
       {item ? <>
@@ -156,7 +158,7 @@ function GuidedReview({ item, inbox, chat, later, back }: {
           {act && <small>Act #{act.id} · {act.programme}</small>}
         </div>
         <div className="tm-callout tm-advice">
-          <strong>Suggested next step</strong>
+          <strong className="tm-suggestion">Suggested next step</strong>
           <p>{item.escalation.reason === 'needs-proposal' ? 'Ask for the proposal and its risks before deciding.'
             : 'Check the scope and impact with the Overlord before releasing this hold.'}</p>
           <Button variant="ghost" size="fit" onClick={() => {
@@ -188,7 +190,7 @@ function GuidedReview({ item, inbox, chat, later, back }: {
       </> : <>
         <h2>{inbox.rows.length ? 'Review paused' : inbox.ready ? 'No requests flagged by the Overlord' : 'No verified requests available'}</h2>
         {inbox.rows.length > 0 && <Button onClick={later}>Resume review</Button>}
-        <p><a href="/waiting">Open all fleet requests</a></p>
+        <p><a className="tm-all" href="/waiting">Open all fleet requests</a></p>
       </>}
     </div>
     {item && <div className="tm-compose">
@@ -249,10 +251,9 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
       <Timeline chat={chat} inbox={inbox} showOlder={showOlder} live={() => { live(); drawer.current?.close(); }} />
     </div>
     <div className="tm-panel" hidden={mode !== 'waiting'}>
-      <div className="tm-toolbar">
-        <strong>Review</strong>
+      <ModeHeader label="Review">
         {enabled && <Button variant="ghost" size="fit" disabled={inbox.busy} onClick={() => void inbox.refresh()}>Refresh</Button>}
-      </div>
+      </ModeHeader>
       <div className="tm-list">
         {!inbox.ready && <p>{inbox.failed || !enabled ? 'Request history unavailable.' : 'Checking requests…'}</p>}
         {count === 0 && <p>No open escalations</p>}
@@ -275,8 +276,9 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
     </Button>, scope.activity)}
     {!desk && <dialog ref={drawer} aria-label="Activity" className="tm-drawer"
       onClick={e => { if (e.target === drawer.current) drawer.current.close(); }}>
-      <div className="tm-toolbar"><strong>Activity</strong>
-        <Button variant="ghost" onClick={() => drawer.current?.close()}>Close</Button></div>
+      <ModeHeader label="Activity">
+        <Button variant="ghost" onClick={() => drawer.current?.close()}>Close</Button>
+      </ModeHeader>
       {rail}
     </dialog>}
     <div className="tm-view" hidden={mode !== 'timeline'}>{children}</div>
