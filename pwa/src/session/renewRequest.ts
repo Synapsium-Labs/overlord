@@ -17,24 +17,31 @@
 //
 // A PRESS ON A DEGRADED GENERATION. That failure is not this request's outcome: the request waits until a walk of it is seen
 // (a phase that is not degraded, another number, or another step), and only then does degraded read Not restored.
+//
+// A REQUEST THE SERVER DOES NOT HOLD (fix round 1 of review 6536, F2 and F3). The request ends with no outcome, and Renew now is
+// offered again, when a walk was seen after the press (or the press was made mid-walk) and the frame then reads live on the
+// same number with no operator due: that walk was not this press's (the lane passes a request made mid-walk over), and none
+// is waiting. It also ends on a frame that says the lane is in shadow, where a press is recorded only and never becomes a due.
 import type { GenerationStopStep, SessionGenerationView } from '../../../shared/sessionGeneration';
 import type { LadderWire } from '../../../shared/overlord-ladder';
 import type { RenewalTrigger } from '../../../shared/continuity';
 
 type LiveGeneration = Extract<SessionGenerationView, { kind: 'live' }>;
 
-/** The generation a press was sent on: its place in the line, and whether it read degraded, at which step. */
+/** The generation a press was sent on: its place in the line, whether it read degraded (at which step), and whether a walk
+ *  was already in flight (`renewing`). */
 export interface RenewPressed {
   readonly term: number;
   readonly n: number;
   readonly degraded: boolean;
   readonly stoppedAt: GenerationStopStep | null;
+  readonly renewing: boolean;
 }
 
 /**
  * One session's request:
- *   - `waiting`: sent (`sent` false while the door has not answered) and not yet decided; `walked` once a frame showed a walk
- *     of a request pressed on a degraded generation;
+ *   - `waiting`: sent and not yet decided; `walked` once a frame showed a walk of a request pressed on a degraded generation;
+ *     `inFlight` once a frame showed a walk in flight after the press (or the press was made mid-walk);
  *   - `verifying`: the Overlord's generation advanced to `n` and reads live; the newest ladder answer to a read numbered above
  *     `mark` decides;
  *   - `renewed`: a session that is not the Overlord advanced to `n` and reads live;
@@ -42,7 +49,7 @@ export interface RenewPressed {
  * `press` numbers the press, so an answer of an earlier press never moves a later one.
  */
 export type RenewRequest =
-  | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly sent: boolean; readonly walked: boolean }
+  | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly walked: boolean; readonly inFlight: boolean }
   | { readonly kind: 'verifying'; readonly press: number; readonly term: number; readonly n: number; readonly mark: number }
   | { readonly kind: 'renewed'; readonly press: number; readonly term: number; readonly n: number }
   | { readonly kind: 'stopped'; readonly press: number };
@@ -50,8 +57,11 @@ export type RenewRequest =
 /** The generation a press is sent on, or null when the session has no live generation (no press is offered then). */
 export function renewPressedOf(g: SessionGenerationView): RenewPressed | null {
   if (g.kind !== 'live') return null;
-  return { term: g.term, n: g.n, degraded: g.phase === 'degraded', stoppedAt: g.stoppedAt };
+  return { term: g.term, n: g.n, degraded: g.phase === 'degraded', stoppedAt: g.stoppedAt, renewing: g.phase === 'renewing' };
 }
+
+/** Does the frame say the continuity lane is in shadow (it records and renews nothing)? A server that does not say is not. */
+export const renewsInShadow = (g: SessionGenerationView): boolean => g.kind === 'live' && g.lane === 'shadow';
 
 /** Has the line moved past (term, n)? */
 const advancedPast = (g: LiveGeneration, at: { readonly term: number; readonly n: number }): boolean =>
@@ -74,14 +84,20 @@ export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord
   if (g.kind !== 'live') return keep;
   switch (r.kind) {
     case 'waiting': {
+      if (renewsInShadow(g)) return { next: null, readLadder: false };
       const walked = r.walked || (r.pressed.degraded && walkSeen(r.pressed, g));
+      const inFlight = r.inFlight || g.phase === 'renewing';
       if (g.phase === 'degraded' && (!r.pressed.degraded || walked)) return { next: { kind: 'stopped', press: r.press }, readLadder: false };
       if (g.phase === null && advancedPast(g, r.pressed)) {
         return overlord
           ? { next: { kind: 'verifying', press: r.press, term: g.term, n: g.n, mark: ladderIssued }, readLadder: true }
           : { next: { kind: 'renewed', press: r.press, term: g.term, n: g.n }, readLadder: false };
       }
-      return walked === r.walked ? keep : { next: { ...r, walked }, readLadder: false };
+      // A walk was seen (or pressed mid-walk) and is over on the same number, with nothing due: the server holds no request.
+      if ((r.pressed.renewing || inFlight) && g.phase === null && sameGeneration(g, r.pressed) && !serverHoldsRenew(g)) {
+        return { next: null, readLadder: false };
+      }
+      return walked === r.walked && inFlight === r.inFlight ? keep : { next: { ...r, walked, inFlight }, readLadder: false };
     }
     case 'verifying':
     case 'renewed':
@@ -118,16 +134,18 @@ export const RENEW_ROW_NONE: RenewRow = { kind: 'none' };
 const OPERATOR_TRIGGER: RenewalTrigger = 'operator';
 
 /** Does the frame say the server holds a Renew now of this session? Its due names the operator's trigger, by the reason ALONE
- *  (never by the class, which the server may set either way), on a generation that is not degraded: a degraded one carries the
- *  standing due too, and there the phase decides (the request has ended). A request sent from another tab, or before a
- *  reload, is held this way, so it is never sent twice either. */
+ *  (never by the class, which the server may set either way), on a generation that is not degraded (a degraded one carries the
+ *  standing due too, and there the phase decides: the request has ended), while the lane is not in shadow (where nothing
+ *  starts). A request sent from another tab, or before a reload, is held this way, so it is never sent twice either. */
 export function serverHoldsRenew(g: SessionGenerationView): boolean {
-  return g.kind === 'live' && g.phase !== 'degraded' && g.due?.kind === 'due' && g.due.why === OPERATOR_TRIGGER;
+  return g.kind === 'live' && g.phase !== 'degraded' && g.lane !== 'shadow' && g.due?.kind === 'due' && g.due.why === OPERATOR_TRIGGER;
 }
 
-/** The row for a request (null: none), the frame it is drawn with, and the ladder's newest answer. */
+/** The row for a request (null: none), the frame it is drawn with, and the ladder's newest answer. A request the server holds
+ *  reads Requested whatever this page last decided (F7): a new Renew now after a local Renewed waits too. */
 export function renewRowOf(r: RenewRequest | null, g: SessionGenerationView, ladder: LadderAnswer): RenewRow {
-  if (r === null) return serverHoldsRenew(g) ? { kind: 'requested' } : RENEW_ROW_NONE;
+  if (serverHoldsRenew(g)) return { kind: 'requested' };
+  if (r === null) return RENEW_ROW_NONE;
   switch (r.kind) {
     case 'waiting': return { kind: 'requested' };
     case 'renewed': return { kind: 'renewed', overlord: false };

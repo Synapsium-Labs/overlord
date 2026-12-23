@@ -57,10 +57,15 @@ const holdOffTitle = (until: number): string =>
 /** Two titles as one, either of which may be absent. */
 const titles = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : `${a} ${b}`);
 
+/** A due while the lane is in shadow (review 6536 F12): nothing will start it, so it never says it waits to start. */
+const SHADOW_DUE_TEXT = 'renewal due, recorded in shadow';
+const shadowDueTitle = (why: string | null): string =>
+  `${why === null ? 'Renewal due.' : `Renewal due: ${why}.`} Continuity is in shadow: this is recorded, and no renewal starts.`;
+
 /** The words for one reading of the field. A phase speaks before a due, and a due before the gauge; a due or a gauge that is
  *  not measured says nothing, never a guess. The gauge's title names the row that is nearest, in its trigger's own words. A
  *  due that has not started says renewal waits for it to start, and a hold-off that stands says renewal waits and until when
- *  (wave 410); neither says a renewal is under way. */
+ *  (wave 410); neither says a renewal is under way. In shadow a due says it is recorded only. */
 export function generationLine(view: SessionGenerationView): GenerationLine | null {
   if (view.kind === 'none' || view.kind === 'unknown') return null;
   if (view.kind === 'unmeasured') return lineOf(GENERATION_UNREAD_TEXT, `The generation could not be read: ${view.what}.`);
@@ -69,6 +74,12 @@ export function generationLine(view: SessionGenerationView): GenerationLine | nu
   if (view.phase !== null) {
     const title = titles(PHASE_TITLES[view.phase], hold?.title ?? null);
     return lineOf([name, PHASE_WORDS[view.phase], ...(hold === null ? [] : [hold.text])].join(' · '), title);
+  }
+  if (view.due?.kind === 'due' && view.lane === 'shadow') {
+    const why = isRenewalTrigger(view.due.why) ? renewalTriggerWords(view.due.why) : null;
+    return hold === null
+      ? lineOf(`${name} · ${SHADOW_DUE_TEXT}`, shadowDueTitle(why))
+      : lineOf(`${name} · ${SHADOW_DUE_TEXT} · ${hold.text}`, titles(shadowDueTitle(why), hold.title));
   }
   if (view.due?.kind === 'due') {
     const why = isRenewalTrigger(view.due.why) ? `Renewal due: ${renewalTriggerWords(view.due.why)}. It has not started yet.` : null;
@@ -128,8 +139,13 @@ function renewWords(row: RenewRow): { readonly text: string; readonly title: str
         ? 'Renewed: the new generation is live and the Overlord\'s rung is back where you set it.'
         : 'Renewed: the new generation is live.' };
     case 'not-restored': {
-      const why = row.why.kind === 'rung' ? rungHeldWords(row.why.ladder)
-        : row.why.step === null ? STEP_NOT_RECORDED : STOP_STEP_WORDS[row.why.step];
+      // A rung read after the renewal says what is true now, whatever binds it, and never blames the renewal for a cause that
+      // came later (review 6536 F6, the plan's deviation entry for 10036); a degraded renewal is the renewal's own failure.
+      if (row.why.kind === 'rung') {
+        const why = rungHeldWords(row.why.ladder);
+        return { text: `Not restored · ${why}`, title: `Normal operation is not restored now: ${why}.` };
+      }
+      const why = row.why.step === null ? STEP_NOT_RECORDED : STOP_STEP_WORDS[row.why.step];
       return { text: `Not restored · ${why}`, title: `The renewal did not restore normal operation: ${why}.` };
     }
     default: return null;

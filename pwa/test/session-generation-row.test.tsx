@@ -33,9 +33,9 @@ describe('sessionGenerationOf: the field\'s one reader', () => {
     expect(sessionGenerationOf({ generation: { kind: 'unmeasured', what: 'the generations' } }))
       .toEqual({ kind: 'unmeasured', what: 'the generations' });
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 1, n: 70 } }))
-      .toEqual({ kind: 'live', term: 1, n: 70, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null });
+      .toEqual({ kind: 'live', term: 1, n: 70, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null, lane: null });
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 2, n: 4, phase: 'renewing' } }))
-      .toEqual({ kind: 'live', term: 2, n: 4, phase: 'renewing', due: null, headroom: null, holdOff: null, stoppedAt: null });
+      .toEqual({ kind: 'live', term: 2, n: 4, phase: 'renewing', due: null, headroom: null, holdOff: null, stoppedAt: null, lane: null });
   });
 
   it('unmeasured is never folded into none, and a value this build cannot read is unknown, never a guess', () => {
@@ -48,7 +48,7 @@ describe('sessionGenerationOf: the field\'s one reader', () => {
 
   it('term 0 (a first designation not yet live) is a live generation, read as such; the words show no term (review 5490 F5)', () => {
     expect(sessionGenerationOf({ generation: { kind: 'live', term: 0, n: 1 } }))
-      .toEqual({ kind: 'live', term: 0, n: 1, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null });
+      .toEqual({ kind: 'live', term: 0, n: 1, phase: null, due: null, headroom: null, holdOff: null, stoppedAt: null, lane: null });
     expect(generationLine(sessionGenerationOf({ generation: live({ term: 0, n: 1 }) }))?.text).toBe('Generation 1');
   });
 });

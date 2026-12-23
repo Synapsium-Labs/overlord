@@ -48,17 +48,17 @@ export function beginRenew(session: FleetSession): number | null {
   const pressed = renewPressedOf(sessionGenerationOf(session));
   if (pressed === null) return null;
   presses += 1;
-  put(session.id, { kind: 'waiting', press: presses, pressed, sent: false, walked: false });
+  put(session.id, { kind: 'waiting', press: presses, pressed, walked: false, inFlight: false });
   return presses;
 }
 
-/** The renew door's answer to press `press`: `recorded` (a request waits, this one or one the server already held), or `ended`
- *  (answered as shadow, or refused for another reason: nothing waits). An answer of an earlier press moves nothing. */
+/** The renew door's answer to press `press`: `recorded` (a request waits, this one or one the server already held: the request
+ *  stays as it is), or `ended` (answered as shadow, or refused for another reason: nothing waits). An answer of an earlier press
+ *  moves nothing. */
 export function settleRenew(id: string, press: number, answer: 'recorded' | 'ended'): void {
   const now = requestOf(id);
   if (now === null || now.press !== press) return;
   if (answer === 'ended') put(id, null);
-  else if (now.kind === 'waiting' && !now.sent) put(id, { ...now, sent: true });
 }
 
 /** What the row says for `session` now, read outside React (the command gate, at the moment it runs). */
