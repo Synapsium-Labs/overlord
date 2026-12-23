@@ -6837,27 +6837,24 @@ _pair_record() {
   PR_STATE=ok
 }
 
-# The host key the route checks. The destination's own host name is looked up first. When known_hosts holds no key under
-# it, the name ssh itself looks the key up by is asked of ssh (`-G`, which connects nowhere): the HostName its
-# configuration resolves the destination to, as `[name]:port` on a port other than 22, or its HostKeyAlias when one is
-# set. A destination that is a Host alias, or a fleet box on another port, then finds the key it is checked against.
-# A port that is not a number finds no key (13).
+# The host key the route checks, looked up only under the route ssh itself resolves (review F4): `ssh -G`, which connects
+# nowhere, names the HostName and port, and the key is the one known_hosts holds under its HostKeyAlias when one is set,
+# else under the HostName, as `[name]:port` on a port other than 22. The destination's raw name is never looked up, so an
+# alias or another port cannot bind a stale key. ssh -G failing, a route with no host name or a port that is not a
+# number, or no key under the route, answers unmeasured (13) before anything is written.
 _pair_hostkey() {
-  local host="${PAIR_DEST##*@}" port=22 alias="" k v line
+  local host="" port="" alias="" k v line route
   PHK=""
+  route="$(ssh -G -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none \
+    -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -- "$PAIR_DEST" </dev/null 2>/dev/null)" || _pair_say 13 unmeasured
+  while read -r k v; do
+    case "$k" in hostname) host=$v ;; port) port=$v ;; hostkeyalias) alias=$v ;; esac
+  done <<< "$route"
+  [ -n "$host" ] && [[ "$port" =~ ^[0-9]+$ ]] || _pair_say 13 unmeasured
+  if [ -n "$alias" ] && [ "$alias" != none ]; then host=$alias
+  elif [ "$port" != 22 ]; then host="[$host]:$port"; fi
   line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
-  if [ -z "$line" ]; then
-    while read -r k v; do
-      case "$k" in hostname) host=$v ;; port) port=$v ;; hostkeyalias) alias=$v ;; esac
-    done < <(ssh -G -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none \
-      -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -- "$PAIR_DEST" </dev/null 2>/dev/null)
-    [[ "$port" =~ ^[0-9]+$ ]] || return 0
-    if [ -n "$alias" ] && [ "$alias" != none ]; then host=$alias
-    elif [ "$port" != 22 ]; then host="[$host]:$port"; fi
-    line="$(ssh-keygen -F "$host" -f "$HOME/.ssh/known_hosts" 2>/dev/null | grep -v '^#' | head -n 1)"
-  fi
-  [ -n "$line" ] || return 0
-  PHK="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')"
+  [ -n "$line" ] && PHK="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')" && [ -n "$PHK" ] || _pair_say 13 unmeasured
 }
 
 _pair_proof() {
@@ -6920,7 +6917,7 @@ _pair_fresh() {
   word="$(_pair_link handshake)"
   case "$word" in proven) ;; no-answer) _pair_say 12 unreachable '"route":"agent"' ;; *) _pair_say 13 unmeasured ;; esac
   case "$PAIR_ORIGIN_STATE" in configured|given) ;; *) _pair_say 13 unmeasured ;; esac
-  _pair_hostkey; [ -n "$PHK" ] || _pair_say 13 unmeasured
+  _pair_hostkey
   for tf in "$HOME"/.ccrc/pair.token.*; do [ ! -f "$tf" ] || rm -f -- "$tf"; done
   id="$(od -An -tx1 -N8 /dev/urandom 2>/dev/null | tr -d ' \n')"
   [[ "$id" =~ ^[0-9a-f]{16}$ ]] || _pair_say 13 unmeasured
