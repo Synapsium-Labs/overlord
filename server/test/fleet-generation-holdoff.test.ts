@@ -92,7 +92,9 @@ describe('the hold-off on the fleet frame', () => {
     expect(stepped).toEqual({ until: first!.until - 5_000 });
   });
 
-  it('between two passes the end does not move: the same row and sample answer the same end on every frame (F5)', () => {
+  // A frame's own clock is no input here: the end is the row's and the sample's alone. That a frame built later in the same
+  // pass carries the same end (F5) is measured through the assembly, in `fleet-generation-holdoff-assembly.test.ts`.
+  it('the end is a function of the row and the sample alone: the same pair answers the same end', () => {
     const row = gen({ observed: at(70_000.6, MONO + 0.3), holdOffUntilObservedMs: 50_000 + HOLD_OFF_MS });
     const sample = anchor({ wallMs: NOW + 12, monoMs: MONO + 12.9 });
     const a = fleetGenerationOf(reads(row), SESSION, undefined, sample);

@@ -1088,7 +1088,8 @@ export async function assembleFleetWithPanePids(
       run: sessionRun.ok ? sessionRun.run : null,
       openRun: sessionRun.ok ? sessionRun.openRun : null,
       // Wave 355: the identity's live generation, `none` or `unmeasured`; no key at all when this server has no store to ask.
-      // Wave 410: its hold-off's end, while one stands, on the assembly's own clock.
+      // Wave 410: its hold-off's end, while one stands, anchored to the generations lane's last observation (the sample), so
+      // no frame's own clock moves it; and the lane's mode at that pass.
       ...(generations === null ? {} : { generation: fleetGenerationOf(generations, r.id, generationHeadroom, generationLane) }),
       // Wave 4b: absent means unknown, so an entry the radar no longer speaks for leaves the key out, never `null` (D-7481).
       ...(landing !== undefined && freshWithin(landing.at, RADAR_PROBE_FRESH_S, Date.now()) ? { landing } : {}),
