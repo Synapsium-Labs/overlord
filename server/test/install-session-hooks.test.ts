@@ -403,7 +403,7 @@ describe('the children\'s deny file (spec §6.6, plan Task 15, D-5299)', () => {
     run();
     const doc = JSON.parse(fs.readFileSync(denyFile(), 'utf8'));
     const want = expectedChildDeny(INSTALLER, 'upstream-a');
-    expect(want.length).toBeGreaterThan(CHILD_DENY_RULES.length);
+    expect(want.length).toBeGreaterThan(expectedChildDeny(INSTALLER, null).length);
     expect(doc.permissions.deny).toHaveLength(want.length);
     want.forEach((rule, i) => expect(doc.permissions.deny[i], `rule ${i}`).toBe(rule));
   });
