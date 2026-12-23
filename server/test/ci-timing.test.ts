@@ -113,7 +113,7 @@ const fill = (value: string, ctx: Ctx): string => value.replace(/\$\{\{\s*([\s\S
 function bash(script: string, cwd: string, env: Record<string, string>): { status: number | null; stdout: string; stderr: string } {
   const file = path.join(mkTmp('ccrc-ci-timing-step-'), 'step.sh');
   writeFileSync(file, script);
-  const r = spawnSync('bash', ['--noprofile', '--norc', '-e', file], { cwd, env, encoding: 'utf8', timeout: 60_000 });
+  const r = spawnSyncGroup('bash', ['--noprofile', '--norc', '-e', file], { cwd, env, encoding: 'utf8', timeout: 60_000 });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
