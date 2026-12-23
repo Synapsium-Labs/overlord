@@ -493,6 +493,57 @@ const GH_REPO = 'https://cli.github.com/packages/rpm/gh-cli.repo';
 const GH_REPO_PLAN = `install.sh: plan: add the repository gh comes from: install dnf's config-manager plugin, then add ${GH_REPO}`;
 const APT_FULL = 'git tmux jq rsync curl util-linux python3 python3-venv diffutils gh';
 
+// A fresh Server before either role exists (#5692). Keep the bootstrap's isolated PATH and
+// release recorders. Only the SSH client is simulated. Configuration, diagnostics and
+// remote output are independent, so a successful lookup cannot stand in for a connection.
+function routeMachine(o: MachineOpts = {}): Machine {
+  const m = machine(o);
+  rmSync(join(m.home, '.local', 'bin', 'ccrc'));
+  mkdirSync(join(m.home, '.ssh'), { mode: 0o700 });
+  stub(m.bin, 'ssh', [
+    'printf "%s\\0" "$@" >> "$CCRC_TEST_REC/ssh-argv"',
+    'printf "\\0" >> "$CCRC_TEST_REC/ssh-argv"',
+    'for arg do',
+    '  if [ "$arg" = -G ]; then',
+    '    printf "%s\\n" "hostname fleet-a.example.invalid" "port 2222" "user user-a" "hostkeyalias fleet-key"',
+    '    exit 0',
+    '  fi',
+    'done',
+    'printf "%s" "$ROUTE_ERR" >&2',
+    'printf "%s" "$ROUTE_OUT"',
+    'exit "$ROUTE_RC"',
+  ].join('\n'));
+  m.env.ROUTE_ERR = 'Permission denied (publickey).\r\n';
+  m.env.ROUTE_OUT = '';
+  m.env.ROUTE_RC = '255';
+  return m;
+}
+
+describe('install.sh bootstrap: fresh Server fixture', () => {
+  it('keeps the local survey independent of SSH and the installed CLI', () => {
+    const m = routeMachine();
+    const before = trees(m);
+    for (const run of [runFile, runPipe]) {
+      const r = run(m);
+      expect(r.code).toBe(2);
+      expect(r.stdout).toMatch(/^install\.sh: survey: /m);
+      expect(existsSync(join(m.rec, 'ssh-argv'))).toBe(false);
+      expect(trees(m)).toEqual(before);
+    }
+  });
+
+  it('records argument boundaries and separates alias resolution from authentication', () => {
+    const m = routeMachine();
+    expect(runShell(m, 'ssh -G fleet-a')).toEqual({
+      code: 0, stdout: 'hostname fleet-a.example.invalid\nport 2222\nuser user-a\nhostkeyalias fleet-key\n', stderr: '',
+    });
+    expect(runShell(m, 'ssh fleet-a "id -un"')).toEqual({
+      code: 255, stdout: '', stderr: 'Permission denied (publickey).\r\n',
+    });
+    expect(readFileSync(join(m.rec, 'ssh-argv'), 'utf8')).toBe('-G\0fleet-a\0\0fleet-a\0id -un\0\0');
+  });
+});
+
 describe('install.sh bootstrap: the pipe, closed stdin and the terminal', () => {
   it('cat install.sh | bash with no terminal: prints the plan, asks nothing, exits 2, changes nothing', () => {
     const m = machine();
