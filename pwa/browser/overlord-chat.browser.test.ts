@@ -548,7 +548,12 @@ it('Throne Room bounds the reading column beside reports and aligns it with the 
       const thread = await page.locator('.oc-thread').boundingBox();
       const composer = await page.locator('.oc-composer').boundingBox();
       const reports = await page.locator('[data-throne-reports-body]').boundingBox();
-      expect(thread!.width).toBeLessThanOrEqual(840);
+      // #5712 bounds the prose inside the conversation. The scrollport and composer fill their track.
+      const widths = await page.locator('.oc-thread .oc-msg, .oc-thread .oc-reply').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().width));
+      expect(widths.length).toBeGreaterThan(0);
+      expect(Math.max(...widths)).toBeLessThanOrEqual(840);
+      expect(reports!.x - thread!.x - thread!.width).toBeLessThanOrEqual(32);
       expect(thread!.width).toBeGreaterThan(540);
       expect(thread!.x).toBeCloseTo(composer!.x, 0);
       expect(thread!.width).toBeCloseTo(composer!.width, 0);
@@ -715,6 +720,8 @@ it.fails('Live fleet review works without routing, shares the report count and f
       if (width === 2560) {
         const box = await page.locator('[data-overlord-place]').boundingBox();
         expect(box!.width).toBeGreaterThan(2050);
+        const thread = await page.locator('.oc-thread').boundingBox();
+        expect(thread!.x - (await page.locator('.shell-nav').boundingBox())!.width).toBeLessThanOrEqual(48);
         await page.getByText('44 items waiting on you', { exact: true }).first().waitFor({ timeout: 3500 });
       }
       await open();
