@@ -68,12 +68,14 @@ slice: pair-step
   made, written or sent. Pair-step replaces that interim 13. An unknown, changed or locked key is an SSH failure, not a
   write point: `connect` answers 12 with route `ssh` for it, as the status check does, until pair-step's terminal
   hand-off (exit 14). `ccrc-pair-connect.test.ts` pins it.
-- **D-10030** (pair-step, the growth waiver). `ccd/ccrc` grows +198 net code lines, measured armed against the
+- **D-10030** (pair-step, the growth waiver). `ccd/ccrc` grows +208 net code lines, measured armed against the
   merge-base with the growth counter. It was +185 before the macOS fix: `_plat_owner`, one line in the platform block,
   so the pairing code's owner check no longer runs a bare `stat -c`. The figure is re-measured on D's final head: +186
   at the first review, +198 after its fix round (findings 1 to 5 in `ccd/ccrc`: the hand-off's options, the record used
   only whole, the stored addresses checked before any write, the host key under the resolved route only, and both
-  commits stopping on a failed write). The pairing step is the verb's own half and lives beside it: the fresh pairing
+  commits stopping on a failed write), and +208 after the second review (the record and its token file read by their
+  bytes, the server commit under `~/.ccrc/update.lock`, any HostKeyAlias ssh names, and `UpdateHostKeys=no` on the
+  master command). The pairing step is the verb's own half and lives beside it: the fresh pairing
   and its resume, the two no-clobber commits, the re-check, the terminal hand-off and the pairing master it offers, and
   the host key looked up under the route ssh resolves. D-10029's interim write point is removed, and the fleet install's
   token prompt with it. The waiver is `server/test/growth-waivers/D-10030-ccd-ccrc.json`.
