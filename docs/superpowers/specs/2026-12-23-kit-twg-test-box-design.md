@@ -44,6 +44,10 @@ A release reaches the box in two steps, and the second is always the operator's.
 | **Connect** | The operator, for a new box or after a failed try | The whole install, then the pairing step, which sends the service's token over ssh | Restarts the service without waiting |
 | A box settings edit | The operator | The box's settings file, then the installer | Refused while a test run is in progress or queued, or waits for it |
 
+Two consequences matter here:
+- **Every step but tool sync runs the installer.** So a box settings edit or a Connect after a tool sync also installs what the new release ships, and the card then offers no Apply release. A settings edit will not place the server's public key, though; Connect, Apply release and Repair will (section 5.4).
+- **A tool sync changes what an installed unit runs.** Several units, the address refresh among them, start their program from the release tree. So a new program can run beside the old firewall rules and names until the installer runs (section 5.2).
+
 `deploy/testbox/bin/box-update`, an updater that would first ask the service to drain, is in the tree, and nothing calls it yet.
 
 ## 2. The whole path
@@ -167,7 +171,7 @@ On the test box, never on the fleet box and never in a production slot. The vend
 
 Neither unit can read the service's token, another run's files or another user's processes. The staging program is the server's own compiled code from the box's release. It uses the live runner's `twgEnvOf`, `twgArgvOf` and sign-in, so what staging measures is what the server runs.
 
-**The units must be installed first.** The units, their user, the polkit rule and the firewall rows come with the installer, so they are on the box only after the operator presses Apply release (section 1.1). Until then a capture or a staging start answers `twg-box-not-applied`, and the Kit page names the tap. The service knows it because the system manager has no such unit.
+**The units must be installed first.** The units, their user, the polkit rule and the firewall rows come with the installer, which a tool sync does not run. After an update they are on the box once the operator presses Apply release, or once a box settings edit or a Connect has run the installer (section 1.1). Until then a capture or a staging start answers `twg-box-not-applied`, and the Kit page names the tap. The service knows it because the system manager has no such unit.
 
 **The terminal module.** The sign-in runs in a terminal made by `node-pty`, a compiled module. The box installs its release without running install scripts, so today that module is not built there and the sign-in code cannot even load. Slice 3 builds it:
 - **The build.** The box's existing install unit, which already runs this same install for test runs, installs the release's own `server` package from its lockfile, as its unprivileged user. It starts once the box holds a checked binary, and again whenever the module is missing or its note does not match: after a new release tree, or a new Node version.
@@ -187,7 +191,7 @@ Neither unit can read the service's token, another run's files or another user's
 | An updater's drain, once something calls it | It waits 15 minutes at most, then defers and changes nothing. A run may take longer; it is not cut short |
 | Apply release, Repair, Connect, Replace, Disconnect or Revoke key | The service restarts or stops with no wait, and **the run ends as failed** |
 
-A finished run's report is kept in a file of the service's own until the server has it or another run starts, so a restart after the end loses nothing. The report holds shapes only (section 5.4). A run cut off before its end has no report and can never pass. The server learns it when the restarted box does not know the job, and ends the job `failed` with the reason `box-restarted`.
+A finished run's report is kept in a file of the service's own until another run starts, so an answer lost on the way can be asked for again, and a restart after the end loses nothing. The report holds shapes only (section 5.4). A run cut off before its end has no report and can never pass. The server learns it when the restarted box does not know the job, and ends the job `failed` with the reason `box-restarted`.
 
 **The scratch sign-in is removed on every way out.** It lives in the unit's runtime directory, which the system manager deletes when the unit stops: after success, a refusal, a timeout, a cancel or a crash. The unit is bound to the service, so it stops when the service does. A service that starts and finds the unit running stops it before admitting anything. A reboot clears `/run`.
 
@@ -205,6 +209,13 @@ The firewall gains these openings, and no others:
 | The scratch site's own host | The staging unit, only while it runs | Calls that go to the site directly |
 
 The site's host is accepted only as `<name>.atlassian.net`. A root helper checks it again, looks up every host in the table afresh, opens the site's host before the run and closes it when the unit stops, however it stops. That host's address set is not in the list the box's 15 minute refresh rewrites, since the refresh would empty it during a run. The telemetry host `as.atlassian.com` is deliberately not opened. A connection to any host outside the table is blocked, counted and named, as section 5.3 describes.
+
+**A new row must not stop the refresh of the old ones.** The box refreshes its allowed addresses every 15 minutes, with one script (`deploy/testbox/bin/egress`) that replaces every row's two address sets in a single firewall change. The script comes from the release tree, but the installer writes the sets and the host names. So today, from the tool sync that brings a new row until the installer runs, the script would name sets the firewall does not have, and the firewall would refuse the whole change. No address would be refreshed, and after a reboot the box would have none. The script changes, in the slice that adds the first row (slice 3):
+- **It first reads which sets the loaded firewall table declares,** and refreshes only the rows whose two sets are both there. If that read fails, it changes nothing and fails, as it does today when the firewall refuses.
+- **A row the installer has not brought yet waits.** It has no sets and no name in the names file. The script leaves it out, says so in its log, and succeeds. The installer's next run fills it.
+- **A row that has a name but no sets is a fault,** since the installer writes both. The script refreshes the other rows, names this one, and fails.
+
+Slice 4's rows wait in the same way, with no further change.
 
 ### 5.3 What it measures
 
@@ -247,7 +258,7 @@ All of them ask the account gate, refuse while sign-in is off, and take no box t
 
 The code passes through the fleet agent on its way to the console. It is a one-use code for the test-only account, it is held in memory only, and no log line, feed row or notice carries it. No sign-in or Atlassian call happens on the fleet box.
 
-**Only the server can start, read or cancel a run.** The box's token is not enough, because any fleet session can read it: the fleet agent and the sessions run as one system user, so nothing can belong to the agent alone. So the server signs each of the three frames, and the agent only relays them.
+**The box acts only on a frame signed with the server's key.** The box's token is not enough to start, read or cancel a run, because any fleet session can read it: the fleet agent and the sessions run as one system user, so nothing can belong to the agent alone. So the server signs each of the three frames, and the agent only relays them.
 - **What is signed:** the whole frame, a one-time value the box gives on that connection, and the moment that value expires, 30 seconds later by the box's own clock. The agent fetches the value first, then sends the signed frame on the same connection.
 - **What the box refuses:** an unsigned, altered, replayed or expired frame, as `twg-frame-refused`, before it does anything.
 - **The private key** is the server's existing approval signing key, in the server's state directory with mode 0600. The server is its one writer (`server/src/coord/approvalsign.ts`) and it never leaves the server box. A staging frame gets a tag of its own, as an act journal head has, so its signature can never pass for an approval.
@@ -267,7 +278,7 @@ The code passes through the fleet agent on its way to the console. It is a one-u
 
 If the card could not read the box's last install, the page asks for that reading first. A box that was set up by hand, and never connected through the card, has neither act and must be connected first. Either tap restarts the service, so it is pressed between runs, not during one.
 
-**Accepted residual.** The test box access key, which gives root on the box, is also a file of the fleet's system user. The connect design accepts that because the box holds no secrets, and staging changes this for a short time. A session that used that key on purpose could read the scratch sign-in. The bounds: a test-only account, an empty site, at most 31 minutes a run, and a grant that each run signs out of (section 5.1) and act 9 revokes if anything is left.
+**Accepted residual.** The test box access key, which gives root on the box, is also a file of the fleet's system user. The connect design accepts that because the box holds no secrets, and staging changes this for a short time. A session that used that key on purpose could read the scratch sign-in. It could also forge a report, or drive runs itself after a Repair that places a key of its own. A session that points the fleet at another address could forge a report too, since only requests are signed, not answers. None of this is new power over the box: the admin lane already gives a session root there. The bounds on the sign-in: a test-only account, an empty site, at most 31 minutes a run, and a grant that each run signs out of (section 5.1) and act 9 revokes if anything is left.
 
 **The report holds shapes only:** words from a fixed list, counts, exit statuses, file modes, and key and host names inside a fixed grammar. The site is written `<site>` and a profile name `<profile>`. The job refuses to send, and the server refuses to store, a report that contains any of the four values it was given.
 
@@ -309,7 +320,7 @@ Nothing below happens on the fleet box, and none of it touches a real organisati
 3. **Give that account ordinary access** to that project and space: read, create a work item, comment and move a work item. Not administration.
 4. **Create one Jira work item that account may not see,** for example in a second project it is not a member of. The run reads it once to measure a refusal.
 5. **Approve the test box's new network openings** in section 5.2, before slice 3 merges for the release origin and before slice 4 merges for the rest.
-6. **Press Apply release on the test box card, twice:** once when the box has taken slice 3's release, before the capture, and once when it has taken slice 4's, before the first staging run. This tap installs what an update alone does not: the new units, their user, the polkit rule, the firewall rows and the allowed host names. The second one also places the server's public key. It restarts the test service, so press it when no test runs.
+6. **Press Apply release, or Repair where the card offers no Apply release, twice:** once when the box has taken slice 3's release, before the capture, and once when it has taken slice 4's, before the first staging run. The card offers no Apply release when a box settings edit has already applied the release. This tap installs what an update alone does not: the new units, their user, the polkit rule, the firewall rows and the allowed host names. The second one also places the server's public key. It restarts the test service, so press it when no test runs.
 7. **For each staging run,** on the Kit page: press Start with a step-up, enter the site, project key, space id and the hidden item's key, and approve the code in a browser signed in as the test-only account. There are two runs, `full` and `limited`.
 8. **As the scratch organisation's administrator, between the two runs:** limit its `twg` permissions to read.
 9. **After the last run:** open the test account's connected apps, revoke the `twg` grant if one is still listed, and tick the coordinator's item, saying whether there was one to revoke. That tick is the record, and slice 5's note cites it. Then keep or delete the site.
@@ -382,7 +393,8 @@ Neither changes the manifest or the run digest, so neither throws the pass away.
 | Test box, no staging frames | Staging answers `box-unsupported`, and nothing is started |
 | Test box, other manifest id | `twg-release-mismatch`, before anything is fetched or run |
 | Test box, other run rules | The report is refused: its run digest differs |
-| Test box, updated by tool sync and not yet applied | A capture or a staging start answers `twg-box-not-applied`, and nothing is started |
+| Test box, updated by tool sync and not yet applied | A capture or a staging start answers `twg-box-not-applied`, and nothing is started. The address refresh goes on for the rows the box has (section 5.2) |
+| Test box, moved back to an older release after its installer brought a new row | The older script refuses a names file with a row it does not know, so no address is refreshed. The card offers Apply release, which writes the older names file and cures it |
 | Test box, no public key or an old one | Staging answers `twg-box-key-missing` or `twg-box-key-mismatch`, and nothing is started |
 | Fleet box, admin lane without the key field | The server leaves the field out; Connect, Apply release and Repair work as before, and staging answers `twg-box-key-missing` |
 | Fleet agent, does not know the `twg-release` source | It refuses the request as malformed. The server reads that as `fleet-not-ready`, not as "could not be reached" |
@@ -409,13 +421,14 @@ Status "Proposed" means approved with this pull request.
 | 8 | What a pass binds to | The manifest id; the id and a run digest | Both: staging must have measured what the server runs | Proposed |
 | 9 | Who decides the verdict | The box; the server | The server, from facts | Proposed |
 | 10 | The scratch site's host | Always open; open during the run | During the run only | Proposed |
-| 11 | The terminal module on the box | Another way to run the sign-in; build the pinned module there | Build it and place it where `node-pty` looks (section 5.1): staging then runs the server's own sign-in, not a copy | Proposed |
+| 11 | The terminal module on the box | Another way to run the sign-in; take the built module from the release's platform bundle; build the pinned module there | Build it and place it where `node-pty` looks (section 5.1): staging then runs the server's own sign-in, not a copy. The bundle would need no compiler, but tool sync would have to fetch, check and unpack a second release file, chosen by platform. The compiler does land on every job's `PATH`. That gives a job no new power: it already runs any code it likes there, and no job starts during staging, the only time the box holds a sign-in | Proposed |
 | 12 | How the run's hosts and files are known | A trace of one read; a trace of the whole run and the firewall's count | The whole run and the count: a sign-in or a write may call other hosts than a read | Proposed |
 | 13 | Who may drive a run on the box | A second token file for the agent; frames the server signs | Signed frames, with the server's existing key: sessions can read every file the agent can | Ruled by the coordinator (call 7319) |
 | 14 | How the public key reaches the box | The installer or its stage; the admin lane, over ssh | The admin lane: the installer decides by the release, settings and rows, so a changed key alone could be passed over | Proposed |
 | 15 | Staging while the kill switch for signing stands | Sign anyway; refuse | Refuse: while it stands, the server is to sign nothing | Ruled by the coordinator (call 7339) |
 | 16 | A run longer than an updater's wait | Bound the run at 15 minutes; let the updater defer | Let it defer: nothing is changed, and the update is tried later | Ruled by the coordinator (call 7340) |
 | 17 | An older console that meets the new install | A looser source for this one kind; say so | Say so: a reload cures it, and the strict reader stays the same for every source | Proposed |
+| 18 | A new firewall row between the tool sync and the installer | The installer places its own copy of the refresh script; the script skips what the firewall does not declare | The script skips it (section 5.2): a second copy would be a parallel mechanism | Ruled by the coordinator (fix round 3) |
 
 ## 10. Promise delta
 
@@ -428,7 +441,7 @@ capabilities: kit-twg
 capability: kit-twg
 title: Atlassian through its own CLI
 id prefix: KTWG
-workspaces: agent, server, shared, pwa, deploy
+workspaces: agent, server, shared, pwa, deploy, ccd
 purpose: Let sessions use Jira and Confluence through a pinned Atlassian CLI that only the server signs in to, after the test box has checked the release and a staging run has passed.
 out of scope:
  - Arming the gateway row, the forwarding command on the fleet box, and files in or out of a call.
@@ -461,6 +474,8 @@ Each slice's tests pull request turns its rows into tests that fail first, then 
 | TBD-capture-name | A repository whose source name is `twg-release` | An install of it is started | It is refused |
 | TBD-capture-older | A test box without the source, then a fleet agent without it | A capture is started | The install ends refused with `box-unsupported`, then `fleet-not-ready`, and no contract or package is stored |
 | TBD-capture-applied | A box that tool sync moved to a release with the capture unit, before Apply release | A capture is started | The install ends refused with `twg-box-not-applied`; no release file is fetched, and no contract or package is stored |
+| TBD-egress-waiting | The new release's refresh script, over the names file and the firewall sets of the install before it; then the same box after Apply release | The refresh runs each time | First every existing row gets its new addresses, the new row is left alone, and the refresh succeeds. After Apply release the new row is filled too |
+| TBD-egress-fault | A row that has a name but no sets in the firewall, then a firewall table that cannot be read | The refresh runs | First the other rows are refreshed, and it fails and names that row. Then nothing is changed, and it fails |
 | TBD-pty-build | A new release tree on the box, then the same tree after a new Node version | The box prepares it for staging | The terminal module is built from that release's lockfile by the unprivileged install user, and placed as root's in `node-pty`'s own `build/Release` |
 | TBD-pty-load | A release tree installed without install scripts, before and after the placement | The server's sign-in module is imported from that tree | It fails to load before, and loads and opens a terminal after |
 | TBD-pty-links | A build that left a link at the file, then at a folder above it, each to something only root may read | The placement runs | It refuses each, and nothing is written to the release tree |
@@ -468,6 +483,8 @@ Each slice's tests pull request turns its rows into tests that fail first, then 
 | TBD-boxkey-place | A box with no public key, then one holding an old key | Each of Connect, Apply release and Repair carries the server's key | The key is placed in a file only root can write, and replaces the old one |
 | TBD-boxkey-unchanged | A connected box where only the server's key has changed | Repair runs; and an Apply release runs whose installer finds nothing to do | The new key is placed both times |
 | TBD-boxkey-keep | A box holding a key | A box settings edit runs, or a request names a key itself | The placed key is unchanged, and the request is refused |
+| TBD-boxkey-unpair | A box holding the server's key | It is unpaired | The key's file is removed with the service's token |
+| TBD-boxkey-failed | A box where the key cannot be written | Connect runs, then Apply release and Repair | Connect ends `pair-failed`, the others `install-failed` before the installer runs, and a key placed earlier is unchanged |
 | TBD-boxkey-older | A fleet box whose admin lane does not know the field | Connect, Apply release and Repair run | Each works, and the field was not sent |
 | TBD-staging-frames | For each of start, ask and cancel: a frame that is unsigned, altered, replayed or expired | It reaches the box with a valid box token | It is refused `twg-frame-refused`, and nothing is started, told or stopped |
 | TBD-staging-rotation | A box holding another public key than the server's, then none | Staging is started | It answers `twg-box-key-mismatch`, then `twg-box-key-missing`, and works once the key is placed |

@@ -14,9 +14,9 @@ slice: twg-binary-policy
 slice: twg-sign-out
   scenarios: TBD-signout-inflight, TBD-signout-stuck, TBD-login-group
 slice: twg-capture
-  scenarios: TBD-capture-check, TBD-capture-record, TBD-capture-package, TBD-capture-confirm, TBD-capture-isolated, TBD-capture-name, TBD-capture-older, TBD-capture-applied, TBD-pty-build, TBD-pty-load, TBD-pty-links
+  scenarios: TBD-capture-check, TBD-capture-record, TBD-capture-package, TBD-capture-confirm, TBD-capture-isolated, TBD-capture-name, TBD-capture-older, TBD-capture-applied, TBD-egress-waiting, TBD-egress-fault, TBD-pty-build, TBD-pty-load, TBD-pty-links
 slice: twg-box-key
-  scenarios: TBD-boxkey-place, TBD-boxkey-unchanged, TBD-boxkey-keep, TBD-boxkey-older
+  scenarios: TBD-boxkey-place, TBD-boxkey-unchanged, TBD-boxkey-keep, TBD-boxkey-unpair, TBD-boxkey-failed, TBD-boxkey-older
 slice: twg-staging
   scenarios: TBD-staging-frames, TBD-staging-rotation, TBD-staging-switch, TBD-staging-start, TBD-staging-pty, TBD-staging-code, TBD-staging-held, TBD-staging-restart, TBD-staging-removed, TBD-staging-signout, TBD-staging-limited, TBD-staging-report, TBD-staging-bound, TBD-staging-verdict, TBD-staging-egress, TBD-staging-trace, TBD-staging-refresh, TBD-staging-due, TBD-staging-cursor, TBD-staging-server, TBD-staging-older
 slice: twg-after-staging
@@ -41,7 +41,8 @@ Slices 1, 2 and 3b are independent of each other. Slice 3 needs slice 1's pins a
 - Fixture homes, a stand-in `twg` and recorded files only. No test or worker contacts Atlassian, runs the vendor's installer, reads a secret slot, or runs the real binary on the fleet box.
 - No `ccd` verb is added. No Shadow lanes row is set.
 - New wire fields are optional, with one reader each. `FLEET_PROTO` is unchanged.
-- A change under `deploy/testbox/` that adds a unit, a user, a polkit name or a firewall row reaches the box only by the operator's **Apply release** (spec section 1.1). The slice that ships it says so in its PR, and the coordinator raises the tap.
+- A change under `deploy/testbox/` that adds a unit, a user, a polkit name or a firewall row reaches the box when the installer next runs, not by tool sync (spec section 1.1). That is the operator's **Apply release**, or a box settings edit or Connect that comes first. The slice that ships it says so in its PR, and the coordinator raises the tap.
+- Between the tool sync and that run, the new tree's programs work beside the old units, rules and names. A slice that changes a program an installed unit starts has a test of the new program over the old install.
 - Every new door joins `KIT_TWG_DOORS` in `box-token-census.test.ts`, and the paragraph in `CLAUDE.md` that lists those doors, in the same PR.
 - A migration takes the next free number when its PR is built, and is measured again before the merge.
 - Preflight every head before pushing. Push once per round.
@@ -69,10 +70,14 @@ Slices 1, 2 and 3b are independent of each other. Slice 3 needs slice 1's pins a
 
 ### Slice 3: `twg-capture` (shared, agent, deploy, server, pwa)
 
-1. **The source** `twg-release` in `readKitInstallSource`, carrying the manifest id only. The check gains one optional field, `twg`, required for this source and refused for any other. An older fleet agent refuses the source as `bad-request`; `testboxKit` in `server/src/remote/io.ts` reads that as `no-op`, as `testboxAdmin` does, so the console says `fleet-not-ready`.
+1. **The source** `twg-release` in `readKitInstallSource`, carrying the manifest id only. The check gains one optional field, `twg`, required for this source and refused for any other. An older fleet agent refuses the source as `bad-request`; `testboxKit` in `server/src/remote/io.ts` reads it as `transport` today and will read it as `no-op`, the word the install lane already turns into `fleet-not-ready`. `testboxAdmin` treats the same answer alike, with its own word `unsupported`.
 2. **The fetch and the five checks,** in the box's service, beside `kitFetch.ts`. A failed check names its step.
 3. **The unit** `ccrc-testbox-twg-capture.service` with the user `ccrc-tb-twg`: no network, strict file system, a runtime directory, a five minute bound. Its name joins the polkit rule and `UNIT_NAME` together, and the test that holds them equal. The service asks the system manager whether the unit exists before it fetches anything, and answers `twg-box-not-applied` when it does not. That is a new read in `systemd.ts` (`LoadState`, which needs no root), because today's `active` answers the same for a missing unit and a stopped one. It cannot see that an installed unit is out of date, so a later change to a unit or a firewall row names its Apply release in its own PR.
 4. **The firewall row** for the release origin, open to the service. It joins `ROWS` in `egress`, the rule file and `tbs_egress_names` in one PR.
+   - **The refresh learns to wait,** in the same implementation PR as this first row, so no box ever runs the row without it. Before its batch, `egress` lists the loaded table once, through its `_sys` seam, and keeps the rows whose `_v4` and `_v6` sets are both declared. The others are left out of the batch, which stays one transaction.
+   - **How it ends:** 0 when every row left out is also absent from the names file; 1 when a row in the names file has no sets, after the others are refreshed; 2, with nothing changed, when the table cannot be listed. A failed list is never read as "no sets".
+   - **Red cases:** the new script over the six-row names file and the six rows' sets refreshes all six and exits 0; a named row with no sets; a list that fails. The test's stand-in for `nft` learns to list the sets of the file it loaded, and to refuse a batch that names a set it does not hold, as the real one does.
+   - The installer keeps placing no copy of this script.
 5. **The capture program,** compiled server code run by the unit: the contract in batches of ten leaves, the upgrade refusal's shape, and the skills. The service reads its output as untrusted: regular files only, with the existing size and count limits.
 6. **The package** is built by a pure function over that file list, then judged by `shared/kitCheck.ts` unchanged. Archive times, owners and order are fixed.
 7. **The server** works out the content id again, stores the contract, reserves the source name, and records the package under `ccrc-twg@twg-release`. The gateway row's `package` changes with it.
@@ -93,15 +98,15 @@ The key travels the way the acts run today: the fleet box's admin lane, over ssh
 3. **The placement,** in a new file `ccd/testbox-box-key`, sourced by the admin lane as `testbox-kit-pull` is. It sends the key on ssh's standard input to a small program that runs as root: check the shape, write a temporary file beside the box's settings file, mode 0644, and rename it. Two callers:
    - `_tba_cx_pair`, before it restarts the service. A failure is `pair-failed`.
    - `_tba_cx_reapply`, before it runs `install.sh`. Apply release and Repair both go through it, so the key lands whatever the installer finds to do. Repair refuses `other-release` before that point when a tool sync has moved the box, and there Apply release is the act the card offers. A failure is `install-failed`. A box settings edit goes through it too, has no key, and changes nothing.
-4. **The removal.** `install.sh --unpair` removes the file where it removes the service's token.
+4. **The removal.** `install.sh --unpair` removes the file where it removes the service's token. Red cases: the file gone after an unpair, and each failure code of task 3 with the earlier key unchanged.
 5. **Growth.** `ccd/ccrc-testbox-admin` is capped at 1885 code lines and holds 1878. This slice adds about five there: the source line, one grammar case, reading the word, and the two calls. If it needs more than seven, the `tools-home` part first moves to a file of its own, in a commit that only moves code, as `testbox-build-copy` and `testbox-kit-pull` already are. `ccd/ccd` gains the one capability line. `ccd/ccrc` gains nothing.
 
 **Who holds these files:** measured on 2026-12-23 at 19:20 UTC, over 30 open pull requests and the live claims. No claim names them. Three pull requests change `ccd/ccd` (#2907, #5353 and #5682); none changes the others. Measure it again before the slice claims them.
 
-### Slice 4: `twg-staging` (shared, agent, deploy, server, pwa)
+### Slice 4: `twg-staging` (shared, agent, deploy, server, pwa, ccd)
 
 1. **The unit** `ccrc-testbox-twg-staging.service`: the same user, its own firewall group, a runtime directory for the slot, a 30 minute bound, 60 seconds to stop, bound to the service. It stays at the cgroup depth the firewall rules match, so it takes no slice of its own. Its name joins the polkit rule, `UNIT_NAME` and the unit list in `deploy/testbox/bin/firewall`, which puts a unit back in its set after a firewall reload. A start on a box without it answers `twg-box-not-applied`.
-2. **The firewall rows,** and the root helper that checks, opens and closes the scratch site's host. It is the unit's step before the start and after the stop, so every way out closes the host. A tool sync may switch the release during a run, so the step after the stop can be the newer release's: it closes the host whatever release opened it. The site's address set stays out of `egress`'s `ROWS`, which a timer rewrites every 15 minutes. The unit joins a cgroup set of its own. The last rule of the outgoing chain counts what is dropped from that set, and the helper reads the count before and after the run.
+2. **The firewall rows,** which wait for the installer as slice 3's does (slice 3, task 4), and the root helper that checks, opens and closes the scratch site's host. It is the unit's step before the start and after the stop, so every way out closes the host. A tool sync may switch the release during a run, so the step after the stop can be the newer release's: it closes the host whatever release opened it. The site's address set stays out of `egress`'s `ROWS`, which a timer rewrites every 15 minutes. The unit joins a cgroup set of its own. The last rule of the outgoing chain counts what is dropped from that set, and the helper reads the count before and after the run.
 3. **The launcher and the trace.** The unit's first process runs the staging program under `strace`, following every child, and reads the trace when it ends: hosts by the run's own name answers, files written, and whether the trace covers every process to its end. A pure reader turns trace text into those facts. The unit refuses `io_uring`.
 4. **The staging program,** compiled server code from the box's release, using the live runner and sign-in. The desk checks the terminal module's note and SHA-256 before the unit starts, and answers `twg-pty-missing`; the program loads the sign-in only after that, so a missing module is never a crash. The program writes its step and the device prompt to a file only the service can read, and the report to its output.
    - **Refreshes.** Each signed-in `auth refresh` runs on a slot just made due, the first slot included, and token hashes are compared in memory.
@@ -109,7 +114,7 @@ The key travels the way the acts run today: the fleet box's admin lane, over ssh
 5. **The desk** in the box's service: one job at a time, and it stops a unit it finds at start.
    - **It starts** only when `quiet()` holds, admission is open, and no probe or tool sync is running. `quiet()` alone is not enough: it stays true during a drain, and it does not count probes.
    - **While it runs** admission is closed, and the kit desk refuses with its own `box-busy`. The probe desk has no such word, so a probe waits in its queue until the run ends. Neither desk reads admission today.
-   - **When it ends** the report goes to a file of the service's own, kept until the server has read it or another run starts, and a restarted service answers from it.
+   - **When it ends** the report goes to a file of the service's own, kept until another run starts, and a restarted service answers from it. No frame tells the box that the server has read it, so the box never deletes it for that.
 
    Three readers must count it, each with its own test:
    - `quiet()`, which a drain reads.
@@ -124,9 +129,9 @@ The key travels the way the acts run today: the fleet box's admin lane, over ssh
 
 The spec's section 6 is the operator's list. The order:
 
-1. Slice 3 is released and the test box has taken it by tool sync. **Apply release** installs the capture unit, its user, the polkit rule, the release origin's firewall row and its host name.
+1. Slice 3 is released and the test box has taken it by tool sync. **Apply release**, or Repair where the card offers no Apply release, installs the capture unit, its user, the polkit rule, the release origin's firewall row and its host name.
 2. Place binary, then the capture and its Confirm.
-3. Slices 3b and 4 are released and the test box has taken them. By now it has the compiler, and builds the terminal module for this release by itself. **Apply release** again: it installs the staging unit, the remaining firewall rows and host names, and places the server's public key.
+3. Slices 3b and 4 are released and the test box has taken them. By now it has the compiler, and builds the terminal module for this release by itself. **Apply release** again, or Repair where the card offers no Apply release: it installs the staging unit, the remaining firewall rows and host names, and places the server's public key.
 4. The `full` run. A run that fails is read before it is repeated.
 5. The operator limits the organisation to read, then the `limited` run.
 6. The operator revokes any grant that is left and ticks the item, saying whether there was one.
