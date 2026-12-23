@@ -460,15 +460,31 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 
-  it('the sub-words export and apply are not in this build: refused, nothing written', () => {
-    const before = 'CCRC_BACKUP_KEEP=3\n';
+  it('apply of a valid file without --box-only, which this build does not ship, is refused at the terminal and writes nothing', async () => {
+    // settings-3b (#5571) ships `export` and `apply <file> --box-only` only; the whole file is applied in the console. So this
+    // holds before and after settings-3b lands: the operator's own terminal form without --box-only is refused, whatever the
+    // wording, the box's ccrc.env is left byte for byte as it was, and no line waits for the console.
+    const before = 'CCRC_SESSION_SLICE_MEMORY_MAX=4G\nCCRC_BACKUP_KEEP=3\n';
     const home = box('ccrc-settings-set-later-', before);
-    for (const w of ['export', 'apply']) {
-      const r = piped(home, [w]);
-      expect(r.code, r.out).not.toBe(0);
-      expect(r.out).toMatch(new RegExp(`settings ${w}' is not in this build`));
-    }
+    writeFileSync(join(home, '.ccrc', 'node-id'), 'node-1\n');
+    // Valid: an export's shape (a version, a revision, this box's entry by its node id and a second box's, each holding one
+    // kept box key and one retiring key, all in range), the shape the shipped `apply <file> --box-only` writes from: it writes
+    // this box's two keys and leaves the second box's for the console. So the refusal below comes from the missing --box-only
+    // and nothing else.
+    const doc = join(home, 'settings.json');
+    writeFileSync(doc, `${JSON.stringify({
+      version: 1, revision: 'abcdef01',
+      boxes: { 'node-1': { role: 'server', sessionSliceMemoryMax: '6G' }, 'node-2': { role: 'fleet', sessionSliceMemoryMax: '8G' } },
+      retiring: { 'node-1': { CCRC_BACKUP_KEEP: '5' }, 'node-2': { CCRC_BACKUP_KEEP: '7' } },
+    }, null, 2)}\n`);
+    const r = await tty(home, ['apply', doc]);
+    // The refusal's own exit, measured: 1 on a build without the sub-word, 2 (its usage refusal) once settings-3b ships it.
+    // Never 0, and never the fixture's -1 for a run that did not end.
+    expect([1, 2], r.out).toContain(r.code);
     expect(readEnv(home)).toBe(before);
+    expect(leftovers(home)).toEqual([]);
+    // The record of lines waiting for the console, which the box-only apply writes.
+    expect(existsSync(join(home, '.ccrc', 'settings-console.json'))).toBe(false);
   }, TIMEOUT);
 
   it('a malformed set is a usage refusal: no key, neither value nor --unset, both, an empty value', () => {
@@ -482,3 +498,148 @@ describe('the bare form is unchanged, and --from console is accepted after set o
     expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
   }, TIMEOUT);
 });
+
+// @promise OVD-S103
+it('settings-3b: apply --box-only writes only this box\'s keys and saves the rest for the console; no revision, two entries of one role or an outside secret refuse before any change', () => {
+  // The box-only apply runs the placed tree's helper on its built shared modules, so each box gets a fixture tree: ccd linked,
+  // the helper copied when the tree has one, the built modules shimmed to the sources, and a node first on PATH that loads tsx.
+  const repo = path.resolve(here, '..', '..');
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const tsx = join(repo, 'server', 'node_modules', 'tsx', 'dist', 'loader.mjs');
+  const tree = (home: string): string => {
+    const t = join(home, 'tree');
+    mkdirSync(join(t, 'deploy'), { recursive: true });
+    symlinkSync(join(repo, 'ccd'), join(t, 'ccd'));
+    const helper = join(repo, 'deploy', 'settings-op.mjs');
+    if (existsSync(helper)) writeFileSync(join(t, 'deploy', 'settings-op.mjs'), readFileSync(helper));
+    const dist = join(t, 'server', 'dist', 'shared');
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(t, 'server', 'dist', 'package.json'), '{"type":"module"}\n');
+    for (const m of ['settingsDoc', 'settingsCatalogue', 'settings-write']) {
+      writeFileSync(join(dist, `${m}.js`), 'export * from ' + JSON.stringify(join(repo, 'shared', `${m}.ts`)) + ';\n');
+    }
+    mkdirSync(join(home, 'node-bin'), { recursive: true });
+    writeFileSync(join(home, 'node-bin', 'node'), '#!' + BASH + '\nexec ' + JSON.stringify(nodeBin) + ' --import ' + JSON.stringify(tsx) + ' "$@"\n', { mode: 0o755 });
+    return join(t, 'ccd', 'ccrc');
+  };
+  // The operator's form, on a terminal: util-linux `script` gives the run a pty for stdin, which the operator guard asks.
+  const onTerminal = (home: string, args: string[]): Result => {
+    const env = envOf(home, { PATH: `${join(home, 'node-bin')}:${envOf(home)['PATH'] ?? ''}`, CCRC_NODE: 'node' });
+    const line = [BASH, tree(home), 'settings', ...args].map((w) => JSON.stringify(w)).join(' ');
+    const r = spawnSyncGroup('script', ['-qec', line, '/dev/null'], { env, cwd: home, encoding: 'utf8', input: '', timeout: 60_000 });
+    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.replace(/\r/g, '');
+    return { code: r.status ?? -1, out, stdout: out };
+  };
+  const baseEnv = 'CCRC_SESSION_SLICE_MEMORY_MAX=4G\nCCRC_BACKUP_KEEP=3\n';
+  const exportDoc = {
+    version: 1, revision: 'abcdef01',
+    boxes: { 'node-1': { role: 'server', sessionSliceMemoryMax: '6G' }, 'node-2': { role: 'fleet', sessionSliceMemoryMax: '8G' } },
+    retiring: { 'node-1': { CCRC_BACKUP_KEEP: '5' }, 'node-2': { CCRC_BACKUP_KEEP: '7' } },
+  };
+  const node1 = (prefix: string): string => {
+    const home = box(prefix, baseEnv);
+    writeFileSync(join(home, '.ccrc', 'node-id'), 'node-1\n');
+    return home;
+  };
+  const fileOf = (home: string, doc: object): string => {
+    const f = join(home, 'settings.json');
+    writeFileSync(f, JSON.stringify(doc, null, 2) + '\n');
+    return f;
+  };
+  const consoleFile = (home: string): string => join(home, '.ccrc', 'settings-console.json');
+
+  // This box's entry, by its node id: its two keys are written, and node-2's wait for the console in a file only its owner reads.
+  const pick = node1('ccrc-sbs-pick-');
+  const r = onTerminal(pick, ['apply', fileOf(pick, exportDoc), '--box-only']);
+  expect(r.code, r.out).toBe(0);
+  expect(readEnv(pick)).toBe('CCRC_SESSION_SLICE_MEMORY_MAX=6G\nCCRC_BACKUP_KEEP=5\n');
+  expect(JSON.parse(readFileSync(consoleFile(pick), 'utf8')).changes).toEqual([
+    { path: 'boxes.node-2.sessionSliceMemoryMax', from: null, to: '8G' },
+    { path: 'retiring.node-2.CCRC_BACKUP_KEEP', from: null, to: '7' },
+  ]);
+  expect(statSync(consoleFile(pick)).mode & 0o777).toBe(0o600);
+
+  // A file with no revision.
+  const bare = node1('ccrc-sbs-norev-');
+  const { revision: _revision, ...noRevision } = exportDoc;
+  const nr = onTerminal(bare, ['apply', fileOf(bare, noRevision), '--box-only']);
+  expect(nr.code, nr.out).toBe(1);
+  expect(nr.out).toMatch(/no revision/);
+  expect(readEnv(bare)).toBe(baseEnv);
+  expect(existsSync(consoleFile(bare))).toBe(false);
+
+  // Two entries of this box's role, and no node id to choose between them.
+  const two = box('ccrc-sbs-two-', 'CCRC_ROLE=fleet\nCCRC_SESSION_SLICE_MEMORY_MAX=4G\n');
+  const twoDoc = { ...exportDoc, retiring: {}, boxes: { 'node-a': { role: 'fleet', sessionSliceMemoryMax: '6G' }, 'node-b': { role: 'fleet', sessionSliceMemoryMax: '8G' } } };
+  const tr = onTerminal(two, ['apply', fileOf(two, twoDoc), '--box-only']);
+  expect(tr.code, tr.out).toBe(1);
+  expect(tr.out).toMatch(/node-a/);
+  expect(tr.out).toMatch(/node-b/);
+  expect(readEnv(two)).toBe('CCRC_ROLE=fleet\nCCRC_SESSION_SLICE_MEMORY_MAX=4G\n');
+  expect(existsSync(consoleFile(two))).toBe(false);
+
+  // A secret-shaped name outside this box's keys (a token-shaped value the masker counts, never a real one): refused whole, never
+  // echoed.
+  const npm = `npm_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`;
+  const sec = node1('ccrc-sbs-secret-');
+  const sr = onTerminal(sec, ['apply', fileOf(sec, { ...exportDoc, projects: Object.fromEntries([[npm, { pool: null }]]) }), '--box-only']);
+  expect(sr.code, sr.out).toBe(1);
+  expect(sr.out).toMatch(/looks like a secret/);
+  expect(sr.out).not.toContain(npm);
+  expect(readEnv(sec)).toBe(baseEnv);
+  expect(existsSync(consoleFile(sec))).toBe(false);
+}, 180_000);
+
+// @promise OVD-S104
+it('settings-3b: inside a Claude Code session set and apply refuse, and export and the bare read stay open', () => {
+  // Export runs the placed tree's helper on its built shared modules, so the box gets a fixture tree as in the box-only case, and
+  // a ccrc-api on its PATH that answers `settings show` with a document.
+  const repo = path.resolve(here, '..', '..');
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const tsx = join(repo, 'server', 'node_modules', 'tsx', 'dist', 'loader.mjs');
+  const home = box('ccrc-sbs-guard-', 'CCRC_BACKUP_KEEP=3\n');
+  const t = join(home, 'tree');
+  mkdirSync(join(t, 'deploy'), { recursive: true });
+  symlinkSync(join(repo, 'ccd'), join(t, 'ccd'));
+  const helper = join(repo, 'deploy', 'settings-op.mjs');
+  if (existsSync(helper)) writeFileSync(join(t, 'deploy', 'settings-op.mjs'), readFileSync(helper));
+  const dist = join(t, 'server', 'dist', 'shared');
+  mkdirSync(dist, { recursive: true });
+  writeFileSync(join(t, 'server', 'dist', 'package.json'), '{"type":"module"}\n');
+  for (const m of ['settingsDoc', 'settingsCatalogue', 'settings-write']) {
+    writeFileSync(join(dist, `${m}.js`), 'export * from ' + JSON.stringify(join(repo, 'shared', `${m}.ts`)) + ';\n');
+  }
+  mkdirSync(join(home, 'node-bin'), { recursive: true });
+  writeFileSync(join(home, 'node-bin', 'node'), '#!' + BASH + '\nexec ' + JSON.stringify(nodeBin) + ' --import ' + JSON.stringify(tsx) + ' "$@"\n', { mode: 0o755 });
+  const document = { version: 1, revision: 'abcdef01', fleet: { workersCap: 4 } };
+  mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+  writeFileSync(join(home, 'api-answer.json'), JSON.stringify({ ok: true, document }));
+  writeFileSync(join(home, '.local', 'bin', 'ccrc-api'), '#!/bin/sh\n[ "$1 $2" = "settings show" ] || { echo "fixture ccrc-api: $*" >&2; exit 90; }\ncat ' + JSON.stringify(join(home, 'api-answer.json')) + '\n', { mode: 0o755 });
+  const session = { CLAUDECODE: '1', PATH: `${join(home, 'node-bin')}:${envOf(home)['PATH'] ?? ''}`, CCRC_NODE: 'node' };
+  const ccrc = join(t, 'ccd', 'ccrc');
+  const onPipe = (args: string[]): Result => {
+    const r = spawnSyncGroup(BASH, [ccrc, 'settings', ...args], { env: envOf(home, session), encoding: 'utf8', input: '', timeout: 60_000 });
+    return { code: r.status ?? -1, out: `${r.stdout ?? ''}${r.stderr ?? ''}`, stdout: r.stdout ?? '' };
+  };
+
+  // Set and apply refuse inside the session (the session check comes before the terminal check), and write nothing.
+  const set = onPipe(['set', 'CCRC_BACKUP_KEEP', '5']);
+  expect(set.code, set.out).not.toBe(0);
+  expect(set.out).toMatch(/'(ccrc|overlord) settings set' is the operator's.*CLAUDECODE is set/);
+  const file = join(home, 'settings.json');
+  writeFileSync(file, JSON.stringify({ version: 1, revision: 'abcdef01', boxes: { 'node-1': { role: 'both', sessionSliceMemoryMax: '6G' } } }));
+  const apply = onPipe(['apply', file, '--box-only']);
+  expect(apply.code, apply.out).not.toBe(0);
+  expect(apply.out).toMatch(/'(ccrc|overlord) settings apply' is the operator's.*CLAUDECODE is set/);
+  expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
+  expect(existsSync(join(home, '.ccrc', 'settings-console.json'))).toBe(false);
+
+  // Export prints the document the console answers, in the session and on a pipe; the bare read answers this box's keys.
+  const exported = onPipe(['export']);
+  expect(exported.code, exported.out).toBe(0);
+  expect(JSON.parse(exported.stdout)).toEqual(document);
+  const read = onPipe([]);
+  expect(read.code, read.out).toBe(0);
+  expect(read.out).toContain('CCRC_BACKUP_KEEP');
+  expect(readEnv(home)).toBe('CCRC_BACKUP_KEEP=3\n');
+}, 180_000);

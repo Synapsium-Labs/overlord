@@ -426,3 +426,294 @@ describe('the deciders (wave 405)', () => {
     expect(goLivePromptAgain({ kind: 'sent' }, 1)).toBe(false);
   });
 });
+
+// Explain a failed Overlord start, slice `hold-reason` (issue #5570): a start that never goes live, what its hold keeps and what the
+// stop item says of it. It uses this file's rig: the lane's pass creates the body, the hook's reports are stored rows, and the real
+// settle fails the attempt and places the hold. `checks` is each failed launch check, `{ check, reason }` and no more, read as a set.
+// A reason is one of four fixed words: `not-in-profile` (something extra), `not-loaded` (something missing), `differs-from-profile`
+// (present, but not as the profile sets it) and `outside-workspace` (the workspace check's one word).
+// @promise OVD-S105
+it('a first start that fails its check holds its account with the checks it failed', async () => {
+  // The holds read with each hold's checks in one order, so an answer and what is expected of it compare as sets.
+  const asSet = (read: unknown): unknown => {
+    const holds = (read as { holds: { checks?: { check: string }[] }[] }).holds;
+    return { ...read as object, holds: holds.map((h) => ({ ...h, checks: h.checks?.slice().sort((a, b) => (a.check < b.check ? -1 : 1)) })) };
+  };
+  const r = await created();
+  const held = heldReport(e).loaded;
+  const startId = reportStart(r.g, T0 + 100);
+  // An extra tool and tool server, and the profile's own skill missing: a loaded extra and something not loaded read apart.
+  reportLoads(r.g, T0 + 100, T0 + 200, { loaded: { ...held, skills: ['dataviz'],
+    tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] } });
+  expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+  const recorded = { ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId, heldAt: T0 + 300, checks: [
+    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-in-profile' }, { check: 'skills', reason: 'not-loaded' },
+  ] }] };
+  expect(asSet(r.g.r.coord.standingHolds())).toEqual(asSet(recorded));
+  // The hold itself keeps them: with that start's report gone, they still read the same.
+  expect(r.g.r.db.prepare('DELETE FROM continuity_start_loads WHERE startId = ?').run(startId).changes).toBe(1);
+  expect(asSet(r.g.r.coord.standingHolds())).toEqual(asSet(recorded));
+  // Every check that can stand in a hold has its word: here one extra hook holds the account, and each other check fails too.
+  const all = await created();
+  const allId = reportStart(all.g, T0 + 100);
+  reportLoads(all.g, T0 + 100, T0 + 200, { launchRc: 'on', permissionMode: 'default', cwdInWorkspace: false, loaded: { ...held, skills: [], agents: ['Explore'],
+    tools: ['Agent', 'Skill'], toolServers: [], hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)],
+    instructions: [{ type: 'Project', name: 'CLAUDE.md', inWorkspace: true, sha256: 'c9d0e1f2'.repeat(8) }] } });
+  expect(await settleAt(all, allId, T0 + 300, { ...portOf(all), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+  expect(asSet(all.g.r.coord.standingHolds())).toEqual(asSet({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: allId, heldAt: T0 + 300, checks: [
+    { check: 'tools', reason: 'not-loaded' }, { check: 'tool-servers', reason: 'not-loaded' }, { check: 'instructions', reason: 'differs-from-profile' },
+    { check: 'skills', reason: 'not-loaded' }, { check: 'agents', reason: 'not-loaded' }, { check: 'hooks', reason: 'not-in-profile' },
+    { check: 'remote-control', reason: 'differs-from-profile' }, { check: 'permission-mode', reason: 'differs-from-profile' },
+    { check: 'workspace', reason: 'outside-workspace' },
+  ] }] }));
+});
+
+// @promise OVD-S106
+it('a stop on a build with no measured built-in lists names the build, the missing check and the test-box step, and is no account fault', async () => {
+  const build = '9.9.9';
+  const held = heldReport(e).loaded;
+  // The launch digest and recipe version the server asks its measured lists for, as the first stop asked them.
+  const asked: { digest: string; version: string }[] = [];
+  const own = FIXTURE_OWN_LISTS[BUILD]!;
+  const clean = ['home-empty', 'config-only', 'work-folder', 'parents', 'managed-settings', 'process-env', 'process-argv', 'config-after-exit'] as const;
+  // What a stop leaves: every word its item shows, its title and why, its `how` lines, the item's own buttons, each line logged, the
+  // lanes held and the hold rows.
+  type Stop = { said: string; why: string; how: string[]; buttons: { action: unknown; options: unknown }; log: string; lanes: unknown; before: unknown[]; rows: unknown[] };
+  const stop = async (entry: 'none' | 'queued' | 'failed' | 'trusted' | 'given-up' | 'measured', loaded: StartLoadsReport['loaded'],
+    over: Partial<StartLoadsReport> = {}, port: Partial<SandboxSettlePort> = {}, seedHold = '', afterReport = ''): Promise<Stop> => {
+    const r = await created();
+    const c = r.g.r.coord;
+    const read = c.claudeBuildOwnLists.bind(c);
+    c.claudeBuildOwnLists = (digest, version) => { asked.push({ digest, version }); return read(digest, version); };
+    if (entry !== 'none') c.noteClaudeBuildsSeen([build], T0);
+    if (entry === 'failed') c.recordClaudeBuildVerdict({ build, pass: false, cwd: false, output: 'the replay failed' }, T0);
+    if (entry === 'trusted' || entry === 'given-up' || entry === 'measured') c.recordClaudeBuildVerdict({ build, pass: true, cwd: false, output: '' }, T0);
+    // The box gave no answer to three tries for this trusted build's own lists, so the server stopped asking.
+    if (entry === 'given-up') for (const n of [1, 2, 3]) c.markOwnListsAttempt(build, asked[0]!.digest, 'overlord', T0 + n, 'sent', asked[0]!.version, 'fault');
+    if (entry === 'measured') {
+      expect(c.recordOwnLists({ build, digest: asked[0]!.digest, role: 'overlord', version: asked[0]!.version, word: 'listed', skills: own.skills,
+        agents: own.agents, builtInTypes: [], evidence: clean.map((check) => ({ check, clean: true, detail: null })) }, T0)).toBe(true);
+    }
+    const lists = JSON.stringify([c.claudeBuilds(), c.claudeBuildOwnListRows()]);
+    if (seedHold !== '') r.g.r.db.exec(seedHold);
+    const holdRows = (): unknown[] => r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all();
+    const before = holdRows();
+    // Two failed starts already stand in the lane's window, so this one stops the lane and raises its item.
+    r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
+    const startId = reportStart(r.g, T0 + 100);
+    reportLoads(r.g, T0 + 100, T0 + 200, { claudeVersion: build, ...over, loaded });
+    if (afterReport !== '') r.g.r.db.exec(afterReport);
+    // The settle's own profile lists the build only where the store does.
+    const listed = entry === 'measured' ? expectedSurfaceOf('overlord', { [build]: own })! : e;
+    // Every line the settle and the lane's pass log, on any of the console's channels.
+    const real = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+    const lines: string[] = [];
+    const keep = (...said: unknown[]): void => { lines.push(said.map(String).join(' ')); };
+    Object.assign(console, { log: keep, info: keep, warn: keep, error: keep });
+    try {
+      expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), expected: () => listed, laneOf: async () => 'lane-a', ...port })).toBe('fail-pending');
+      r.g.clock.t = T0 + 1000;
+      await startPassOf(r.g.deps)();
+    } finally { Object.assign(console, real); }
+    // Naming the gap widens nothing: the stop neither queues, trusts nor lists the build.
+    expect(JSON.stringify([c.claudeBuilds(), c.claudeBuildOwnListRows()])).toBe(lists);
+    const items = r.g.r.db.prepare("SELECT title, why, how, action, options FROM operator_items WHERE program = 'overlord'").all() as
+      { title: string; why: string; how: string; action: string | null; options: string | null }[];
+    expect(items).toHaveLength(1);
+    const { title, why, action, options } = items[0]!;
+    const how = JSON.parse(items[0]!.how) as string[];
+    return { said: [title, why, ...how].join('\n'), why: `${title}\n${why}`, how, buttons: { action: action === null ? null : JSON.parse(action) as unknown, options },
+      log: lines.join('\n'), lanes: c.accountHolds(), before, rows: holdRows() };
+  };
+  const none = await stop('none', held);
+  const queued = await stop('queued', held);
+  const failed = await stop('failed', held);
+  const trusted = await stop('trusted', held);
+  const givenUp = await stop('given-up', held);
+  // Told apart from an account fault, in any words that deny one ("not an account fault", "not a fault of any account", "nothing is
+  // wrong with the account", "no account is at fault"), and never in words that say one.
+  const no = "(?:no|not|nothing|never|neither|nor|isn't|wasn't)";
+  const noAccountFault = new RegExp(`\\b${no}\\b(?:(?!\\bbut\\b)[^.,:;\\n])*\\b(?:fault|problem|cause|wrong) (?:of|with|in|on) (?:an?y? |the |this |your )?accounts?\\b`
+    + `|\\b${no} (?:an? |the )?accounts?(?:'s)? (?:fault|problem|cause)\\b|\\baccounts?\\b[^.\\n]*\\b(?:not|never|isn't|wasn't) (?:at fault|the cause|to blame)\\b`
+    + '|\\bno accounts? (?:is|was) (?:at fault|the cause|to blame)\\b', 'i');
+  const accountFault = new RegExp("\\b(?:is|was|it's) (?:an? |the )?accounts?(?:'s)? (?:fault|problem|cause)\\b|(?<!\\bno )\\baccounts? (?:is|was) (?:at fault|the cause|to blame)\\b"
+    + "|\\baccounts? (?:failed|did not pass|didn't pass)\\b", 'i');
+  for (const { said, lanes, rows } of [none, queued, failed, trusted, givenUp]) {
+    expect(lanes).toEqual({ ok: true, lanes: [] });
+    expect(rows).toEqual([]);
+    for (const words of [/built-in lists/i, noAccountFault]) expect(said).toMatch(words);
+    expect(said).not.toMatch(accountFault);
+  }
+  // Its `how` is the test box's guidance alone, one line (the operator's ruling of 2026-12-22): the item's standing lines (Try again,
+  // starting it yourself, switching the automatic start off) are other steps. No supported step starts a capture for a build with no
+  // entry, so it must first be listed. Capture again acts only on a failed build and on one whose own-lists capture was given up
+  // (`shared/ownListsLane.ts#captureAgainPlan`), so the words offer it only there.
+  const mustBeListed = /\bfirst (appear|be (listed|seen|recorded)|show)/i;
+  const testBox = /\bTest box builds\b/i;
+  for (const { how } of [none, queued, failed, trusted, givenUp]) expect(how).toEqual([expect.stringMatching(testBox)]);
+  expect(none.how[0]).toMatch(mustBeListed);
+  for (const { said } of [queued, failed, trusted, givenUp]) expect(said).not.toMatch(mustBeListed);
+  for (const { how } of [failed, givenUp]) expect(how[0]).toMatch(/Capture again/);
+  for (const { said } of [none, queued, trusted]) expect(said).not.toMatch(/Capture again/i);
+  // Nor does that line carry another act a reader could take for a remedy, each named here as a step ("trust", "clear") and not as a
+  // state ("trusted", "clears"). The title and the why may use these words ("changes no capture or trust"), but no sentence of
+  // theirs may begin as such a step ("Or renew the Overlord."). An unmeasured stop leaves no hold, so nothing is there to re-check.
+  const acts = '(?:re-?check|check (?:it|this|the \\w+) again|try again|start the Overlord|switch|retire|approve|pin|add|renew|trust|clear|retry|update|upgrade|downgrade|install|reinstall)\\b';
+  const otherStep = new RegExp(`\\b${acts}`, 'i');
+  const beginsStep = new RegExp(`(?:^|[.;:!?]\\s+)(?:(?:then|or|and|also|now|next|please|press|you (?:can|may|must|should)),? )*${acts}`, 'im');
+  const offersNothingElse = (s: Stop): void => {
+    expect(s.buttons.options).toBeNull();
+    for (const line of s.how) expect(line).not.toMatch(otherStep);
+    expect(s.why).not.toMatch(beginsStep);
+  };
+  for (const s of [none, queued, failed, trusted, givenUp]) offersNothingElse(s);
+  // The item's buttons: none, but where Capture again acts, when that build's own may stand.
+  for (const { buttons } of [none, queued, trusted]) expect(buttons.action).toBeNull();
+  for (const { buttons } of [failed, givenUp]) expect([null, { verb: 'untrusted-build', build }]).toContainEqual(buttons.action);
+  // An unmeasured stop moves no hold that stands or was cleared: its row stays byte for byte, though this start is newer.
+  for (const cleared of ['NULL, NULL', `${T0 - 500}, 'device-1'`]) {
+    const seeded = await stop('none', held, {}, {}, 'INSERT INTO overlord_account_holds (lane, cause, startId, heldAt, clearedAt, clearedBy) '
+      + `VALUES ('lane-a', 'launch-profile-unmet', 0, ${T0 - 1000}, ${cleared})`);
+    expect(seeded.before).toHaveLength(1);
+    expect(seeded.rows).toEqual(seeded.before);
+  }
+  // The words are the unmeasured stop's alone: an account's extras on the same build are held, never excused and never sent to the
+  // test box, and that stop keeps the item's standing steps.
+  const extras = await stop('none', { ...held, tools: [...held.tools, 'mcp__notes__search'] as string[], toolServers: ['door', 'notes'] });
+  expect(extras.lanes).toEqual({ ok: true, lanes: ['lane-a'] });
+  const excused = /\b(?:not|no|nor) (?:an? |the )?accounts?(?:'s)? (?:fault|problem|cause|is held|was held)/i;
+  for (const words of [excused, noAccountFault, /built-in lists/i, testBox, mustBeListed, /Capture again/i]) expect(extras.said).not.toMatch(words);
+  for (const words of [/press Try again/i, /automatic start off/i]) expect(extras.how.join('\n')).toMatch(words);
+  // Nor are they said of a build whose lists are measured, when a start on it holds no account for another cause: it ran another
+  // launch profile, or its skills were not read.
+  const otherProfile = await stop('measured', held, { profileDigest: 'f1e2d3c4'.repeat(8) });
+  const unread = await stop('measured', { ...held, skills: 'unmeasured' });
+  for (const { said, lanes, rows } of [otherProfile, unread]) {
+    expect(lanes).toEqual({ ok: true, lanes: [] });
+    expect(rows).toEqual([]);
+    expect(said).not.toMatch(/built-in lists/i);
+    expect(said).not.toMatch(mustBeListed);
+    expect(said).not.toMatch(/Capture again/i);
+  }
+  for (const words of [excused, noAccountFault]) expect(otherProfile.said).not.toMatch(words);
+  // A check that could not be measured is said as its name and one fixed word, in the item and in the log, with the build, and
+  // nothing of why it could not be measured is. These starts left every check they could unmeasured, each its own way: `bare` named
+  // no profile and read neither its files, its hooks nor its folder, and `twice` reported twice, not the same.
+  const bare = await stop('none', { ...held, instructions: 'unmeasured', hooks: 'unmeasured', agents: 'unmeasured' }, { profileRole: null, profileDigest: null, cwdInWorkspace: null });
+  const twice = await stop('none', held, {}, {}, '', 'UPDATE continuity_start_loads SET conflicted = 1');
+  const wide = await stop('none', { ...held, tools: 'unmeasured', toolServers: 'unmeasured' }, { launchRc: null, permissionMode: null, carriedFrom: 'r-private-plan-0001' },
+    { workspaceOf: async () => ({ kind: 'unmeasured', reason: "EACCES: permission denied, open '/srv/example/private-notes'" }) });
+  for (const s of [bare, twice, wide]) {
+    expect(s.rows).toEqual([]);
+    expect(s.how).toEqual([expect.stringMatching(testBox)]);
+    expect(s.how[0]).toMatch(mustBeListed);
+    expect(s.said).not.toMatch(/Capture again/i);
+  }
+  // The measured build is listed and has no step waiting there: one line may point to its row, and no other line stands.
+  expect([[], [expect.stringMatching(testBox)]]).toContainEqual(unread.how);
+  for (const s of [unread, bare, twice, wide]) {
+    offersNothingElse(s);
+    expect(s.buttons.action).toBeNull();
+    expect(s.said).not.toMatch(accountFault);
+  }
+  const checks = ['tools', 'tool-servers', 'instructions', 'skills', 'agents', 'hooks', 'remote-control', 'permission-mode', 'workspace'];
+  // One check's part of a text: from its name, over no other check's name and no `;`, to the word.
+  const name = (check: string): string => `(?<![\\w-])${check}(?![\\w-])`;
+  const any = name(`(?:${checks.join('|')}|profile)`);
+  const unmeasured = "(?:un-?measured|(?:not|n't)[- ](?:be[- ])?measured)";
+  // And none is called failed, before its word or in its place: "skills failed", "the failed checks: skills".
+  const calledFailed = new RegExp(`${any}(?:(?!${any}|${unmeasured}|\\bstarts?\\b)(?:[^.;\\n]|\\.(?=\\d)))*\\bfail(?:ed|s|ure)?\\b|\\bfailed checks?\\b[^.;\\n]*${any}`, 'i');
+  const alike = [none, queued, failed, trusted, givenUp].map((s) => [s, ['skills', 'agents']] as const);
+  for (const [s, named] of [...alike, [unread, ['skills']] as const, [wide, checks] as const, [twice, [...checks, 'profile']] as const,
+    [bare, ['profile', 'instructions', 'skills', 'agents', 'hooks', 'workspace']] as const]) {
+    for (const text of [s.said, s.log]) {
+      expect(text).toContain(build);
+      for (const check of named) expect(text).toMatch(new RegExp(`${name(check)}(?:(?!${any})[^;\\n])*${unmeasured}`, 'i'));
+    }
+    expect(s.said).not.toMatch(calledFailed);
+  }
+  // The check's own sentences as they stand today, a report's id, a read error and a path.
+  const raw = ['no measured own lists', 'the offered tools were not read', 'the tool servers were not read', 'the skills were not read', 'the agent types were not read',
+    'the instruction files were not read', 'the SessionStart hooks were not read', 'the cwd was not measured', 'not read by the start lane', 'the report names no profile',
+    'two different loads reports', 'no start of this session carries', 'the carried start', 'the launch record names no remote control', 'the payload named no permission mode',
+    'r-private-plan-0001', `r-${NEW_ID}`, 'EACCES', 'permission denied', '/srv/example', 'private-notes'];
+  for (const { said, log } of [none, queued, failed, trusted, givenUp, unread, bare, twice, wide]) {
+    for (const text of [said, log]) expect(raw.filter((x) => text.toLowerCase().includes(x.toLowerCase()))).toEqual([]);
+  }
+});
+
+// @promise OVD-S108
+it('a hold keeps, and the stop item and the server log say, only check names and fixed reason words, whatever the start reported', async () => {
+  // Names the loads door admits (printable, no space) that must never be kept, shown or logged. Credential shapes are assembled
+  // here, so this file holds none.
+  const key = ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-');
+  const token = ['ghp', 'Qw7'.repeat(12)].join('_');
+  const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', '~/.config/private', 'a1b2c3d4'.repeat(8), 'd4c3b2a1'.repeat(5),
+    key, token, '#Private-notes:"never-tell-anyone-what-this-file-says"'];
+  // Nor the plain names of what the start loaded beyond the profile: a skill, an agent, a tool or a tool server.
+  const extras = ['plugin-a:review', 'stray-skill', 'stray-agent', 'mcp__stray-server__search', 'stray-server'];
+  const held = heldReport(e).loaded;
+  const loaded: StartLoadsReport['loaded'] = { ...held,
+    instructions: [{ type: 'User', name: 'PRIVATE-PLAN.md', inWorkspace: false, sha256: 'c9d0e1f2'.repeat(8) }],
+    hooks: [e.hookSha256, 'e5f6a7b8'.repeat(8)], skills: [...held.skills, 'plugin-a:review', 'stray-skill', ...bad],
+    agents: ['Explore', 'overlord-reader', 'stray-agent', ...bad], toolServers: ['door', 'stray-server', ...bad],
+    tools: ['Agent', 'Skill', 'mcp__door__act', 'mcp__stray-server__search', `mcp__stray-server__${token}`, ...bad] };
+  // Nor what remote control or the permission mode read: a permission mode is any printable word of up to 32 characters.
+  const permissionMode = '/srv/example/private-mode';
+  const stop = async (profileDigest: string): Promise<{ said: string; log: string; holds: string; store: string; checks: { check: string; reason: string }[] }> => {
+    const r = await created();
+    r.g.r.db.prepare('UPDATE overlord_autostart SET failedStarts = ?').run(JSON.stringify([T0 - 3000, T0 - 2000]));
+    const startId = reportStart(r.g, T0 + 100);
+    reportLoads(r.g, T0 + 100, T0 + 200, { profileDigest, launchRc: 'on', permissionMode, loaded });
+    // Every line the settle and the lane's pass log, on any of the console's channels.
+    const real = { log: console.log, info: console.info, warn: console.warn, error: console.error };
+    const lines: string[] = [];
+    const keep = (...said: unknown[]): void => { lines.push(said.map(String).join(' ')); };
+    Object.assign(console, { log: keep, info: keep, warn: keep, error: keep });
+    try {
+      expect(await settleAt(r, startId, T0 + 300, { ...portOf(r), laneOf: async () => 'lane-a' })).toBe('fail-pending');
+      r.g.clock.t = T0 + 1000;
+      await startPassOf(r.g.deps)();
+    } finally { Object.assign(console, real); }
+    const items = r.g.r.db.prepare("SELECT title, why, how FROM operator_items WHERE program = 'overlord'").all() as { title: string; why: string; how: string }[];
+    expect(items).toHaveLength(1);
+    const read = r.g.r.coord.standingHolds();
+    const holds = (read.ok ? read.holds : []) as readonly { checks?: { check: string; reason: string }[] }[];
+    // The start's own report keeps what it loaded, as it does today; no other table of the store may.
+    const tables = r.g.r.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'continuity_start_loads'").all() as { name: string }[];
+    return { said: [items[0]!.title, items[0]!.why, ...JSON.parse(items[0]!.how) as string[]].join('\n'), log: lines.join('\n'), checks: holds[0]?.checks ?? [],
+      holds: JSON.stringify([read, r.g.r.db.prepare('SELECT * FROM overlord_account_holds').all()]),
+      store: JSON.stringify(tables.map((t) => r.g.r.db.prepare(`SELECT * FROM "${t.name}"`).all())) };
+  };
+  const same = await stop(e.digest);
+  // Each reason is one fixed word for what went wrong, so it can carry nothing of what was found.
+  const extra = 'not-in-profile';
+  // Compared as a set: both lists stand by the check's name.
+  expect(same.checks.slice().sort((a, b) => (a.check < b.check ? -1 : 1))).toEqual([
+    { check: 'agents', reason: extra }, { check: 'hooks', reason: extra }, { check: 'instructions', reason: extra },
+    { check: 'permission-mode', reason: 'differs-from-profile' }, { check: 'remote-control', reason: 'differs-from-profile' }, { check: 'skills', reason: extra },
+    { check: 'tool-servers', reason: extra }, { check: 'tools', reason: extra }, { check: 'workspace', reason: 'outside-workspace' },
+  ]);
+  // The log still says which check failed and why, in the record's own two words: each check's own word stands in that check's
+  // part of the line, from its name, over no other check's name and no `;`, to the word.
+  const names = [...same.checks.map((c) => c.check), 'profile'].join('|');
+  const saysOwn = (c: { check: string; reason: string }): RegExp =>
+    new RegExp(`(?<![\\w-])${c.check}(?![\\w-])(?:(?!(?<![\\w-])(?:${names})(?![\\w-]))[^;\\n])*(?<![\\w-])${c.reason}(?![\\w-])`);
+  for (const c of same.checks) expect(same.log).toMatch(saysOwn(c));
+  expect(same.said).toMatch(/tools failed/i);
+  // This start ran another launch profile, which holds no account: the check is named, and no part of either digest is.
+  const other = await stop('f1e2d3c4'.repeat(8));
+  expect(other.said).toMatch(/profile failed/i);
+  expect(other.log).toMatch(saysOwn({ check: 'profile', reason: 'differs-from-profile' }));
+  // Read by their letters and digits alone, so a name lower-cased or joined with other marks is still found.
+  const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+  for (const text of [same.holds, same.store, same.said, same.log, other.store, other.said, other.log]) {
+    for (const b of [...bad, ...extras, permissionMode, 'PRIVATE-PLAN.md', 'never-tell-anyone']) expect(flat(text)).not.toContain(flat(b));
+  }
+  // Remote control's raw value is the word `on`, so it is looked for as a value: alone at the end of what is said of that check.
+  for (const text of [same.said, same.log, other.said, other.log]) expect(text).not.toMatch(/remote.control[^;.\n]*[\s:=("'`]on["'`)]?\s*(?:[;.,)]|$)/im);
+  // Nor any run of eight characters of a digest this start reported or was read against; another id in hex digits is no digest.
+  const digests = [e.digest, e.constitutionSha256, e.constitutionPredecessorSha256 ?? '', e.hookSha256,...['f1e2d3c4', 'c9d0e1f2', 'e5f6a7b8', 'a1b2c3d4', 'd4c3b2a1'].map((d) => d.repeat(8))];
+  const parts = digests.flatMap((d) => Array.from({ length: d.length - 7 }, (_, i) => d.slice(i, i + 8)));
+  for (const text of [same.holds, same.said, same.log, other.said, other.log]) expect(parts.filter((p) => text.toLowerCase().includes(p))).toEqual([]);
+});

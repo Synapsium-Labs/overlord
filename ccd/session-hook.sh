@@ -5582,6 +5582,9 @@ CCD_DOOR_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \
 # drift. Asked of a child only, by THE CHILD'S WORKSPACE DENY below.
 CCD_WSADD_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+ws-add([[:space:];&|()<>]|$)'
 CCD_KITRUN_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?(ccd|ovd)[ \t]+kit-run([[:space:];&|()<>]|$)'   # Kit W3 PR B: the hand run, a child's never
+# CCD_KITPULL_RE (Kit wave 25): the same head grammar for `ccrc testbox-admin kit-pull` under either name, flags between
+# the words, and the direct script `ccrc-testbox-admin kit-pull` in any path; the twin of approvalguard.ts's `kitPullRow`.
+CCD_KITPULL_RE=${GH_MERGE_RE%%"$CCD_DOOR_CUT"*}$'([^[:space:];&|()]*/)?((ccrc|overlord)[ \t]+(-[^[:space:];&|()]+[ \t]+)*testbox-admin|ccrc-testbox-admin)[ \t]+(-[^[:space:];&|()]+[ \t]+)*kit-pull([[:space:];&|()<>]|$)'
 # GH_READY_RE (D-8998): the same head grammar and gh flags with `ready` for `merge`, DERIVED from GH_MERGE_RE's own text:
 # GH_READY_CUT (a blank class, then `merge(`, spelled with a real tab as GH_MERGE_RE spells it) occurs once in it, at its
 # verb tail, so cutting the shortest suffix there leaves the head, `gh` and `pr` with their flags. Asked of a worker only,
@@ -5678,7 +5681,8 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash && ( "$payload" == *ready* |
 fi
 if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
       && ( "$payload" == *merge* || "$payload" == *Merge* || "$payload" == *enqueuePullRequest* \
-           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" ) \
+           || ( -n "$wchild" && ( "$payload" == *ws-add* || "$payload" == *kit-run* ) ) || -n "$wready" \
+           || "$payload" == *kit-pull* ) \
       && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then
   mout=$(jq -r --arg q "'" --argjson cap "$MERGE_PARSE_CAP" --arg allow "$ALLOW_ADMIN_RE" "$MERGE_STRIP_JQ" <<<"$payload" 2>/dev/null) || mout=""
   mcmd="" mover="" mkinds="" mflags="" mmerge="" mbypass="" mapi="" madmin=""
@@ -5770,6 +5774,15 @@ if [[ "$event" == PreToolUse && "${tool:-}" == Bash \
   if [[ -n "$wchild" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITRUN_RE ]]; then
     _hook_names
     pre_json=$(_hook_deny_json "ccrc: this workspace carries the child marker — a dispatched child — and \`$HN_CCD kit-run\` is the person's own hand run with the plain kit (\`$HN_CCRC run\`), never a session's. Ask your coordinator if your task needs another session.") && deny_arm=kit-run deny_rule= || pre_json=""
+  fi
+  # THE KIT PULL DENY (Kit wave 25): `ccrc testbox-admin kit-pull` writes the package store under `~/.ccrc/kit/`, whose hooks
+  # run code, so no session runs it. Asked of EVERY session, top-level and child: a top-level session runs with permissions
+  # bypassed, so no classifier sees it and this hook is the layer that does (the deny file's rows are a child's only).
+  # AN ACCIDENT GUARD, as the account arm is, not a wall: `bash -c` with an assembled string, a script file, another
+  # interpreter and the residuals of CCD_KITRUN_RE's note above run past it. Other `testbox-admin` subs stay open.
+  if [[ -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* && "$mcmd" =~ $CCD_KITPULL_RE ]]; then
+    _hook_names
+    pre_json=$(_hook_deny_json "ccrc: \`$HN_CCRC testbox-admin kit-pull\` is the operator's, never a session's: a pull writes the package store under \`~/.ccrc/kit/\`, whose hooks run code. Ask the operator to run it from their own shell.") && deny_arm=kit-pull deny_rule= || pre_json=""
   fi
   # THE WORKER READY DENY (D-8998), asked last and only when nothing above set a deny.
   if [[ -n "$wready" && -n "$mcmd" && "$pre_json" != *'"permissionDecision":"deny"'* ]]; then
@@ -5997,6 +6010,9 @@ fi
 # as sizing's, with the same expansion arm (`settings $X`, `settings --from $R`: a safe-direction over-refusal of a read with
 # a variable operand); bare `settings` and its flags (`--json`, `--from timer`, and `--write`, which records
 # ~/.ccrc/box-settings.json and never ccrc.env) stay open, and so does `settings export` (S6's read; this build answers not yet).
+# The pairing row, `ccrc pair` (`PAIRV`, `PAIRANY`; host pairing, pair-step), is the same shape over all three sub-words,
+# `preflight`, `status` and `connect`: the step writes the pairing keys on both boxes, and its two checks run on the
+# operator's terminal too (spec D12). Bare `ccrc pair` (a usage refusal) and other words that hold `pair` stay open.
 # The cut is at a newline, `;`, `|`, `(`, `)`, a backtick, an `&` outside a redirection and a `find` action word (` -exec `,
 # ` -execdir `, ` -ok `, ` -okdir `); the lead takes up to four redirection words (`RREDIR`: `>/tmp/log`, `> out`, `2>&1`),
 # `elif` and `until` as keywords, and `eval`, `coproc` and `doas` are wrappers (`RWRAP`; the setup script's row, `SETUPRUN`,
@@ -6339,6 +6355,7 @@ def SETUPV: RLEAD + RWRAP + RPROG + "setup" + NW;
 def SIZEV: RLEAD + RWRAP + RPROG + "sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
 def SIZERUN: RLEAD + RWRAP + "(?:(?:source|\\.)" + SP + "+(?:--" + SP + "+)?)?(?:" + NS + "*/)?ccrc-sizing" + SP + "+" + RFLAGS + "(?:apply" + NW + "|\\$)";
 def SETV: RLEAD + RWRAP + RPROG + "settings" + SP + "+" + RFLAGS + "(?:(?:set|apply)" + NW + "|\\$)";
+def PAIRV: RLEAD + RWRAP + RPROG + "pair" + SP + "+" + RFLAGS + "(?:(?:preflight|status|connect)" + NW + "|\\$)";
 def SETUPRUN: RLEAD + RWRAP + "(?:" + NS + "*/)?ccrc-setup" + BT;
 def WBA: "(?:^|" + SP + "|[;&|()`" + $q + "\"=/<])";
 def SETUPANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGS + "setup" + NW;
@@ -6346,6 +6363,7 @@ def FLAGSB: "(?:-" + NS + "+" + SP + "+){0,32}";
 def SIZEANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
 def SIZERUNANY: WBA + "ccrc-sizing" + SP + "+" + FLAGSB + "(?:apply" + NW + "|\\$)";
 def SETANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)";
+def PAIRANY: WBA + "(?:ccrc|overlord)" + SP + "+" + FLAGSB + "pair" + SP + "+" + FLAGSB + "(?:(?:preflight|status|connect)" + NW + "|\\$)";
 def SETUPRUNANY: WBA + "ccrc-setup" + BT;
 def SHFED: "\\A(?:" + SP + "*#[^\n]*\n){0,8}" + RLEAD0 + RWRAP + "(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)(?:" + SP + "+(?:-" + NS + "*|" + RDW + ")){0,8}" + SP + "*(?=\\z|[\n;(`)]|(?<![<>])&(?!>)|" + SP + "-(?:exec|execdir|ok|okdir)" + SP + ")";
 def SHIN: "(?:^|" + SP + ")(?:(?:" + NS + "*/)?(?:bash|sh|dash|zsh|ksh)|source|\\.)(?:" + SP + "+(?:-[^" + WS + "<]*|[0-9]*(?:&>>?|>{1,2}&?)(?:[^" + WS + "&<>]" + NS + "*|" + SP + "+[^" + WS + "&<>]" + NS + "*)|[0-9]*<&(?:[0-9]+|-))){0,8}(?:" + SP + "*(?:<<<|<\\(|<" + SP + "*<\\()|" + SP + "+[0-9]+(?:<<<|<" + SP + "*<\\())";
@@ -6399,7 +6417,7 @@ def cutinfo($raw): . as $t
      f: (($raw | fedpipe) or any($m | split("\u0001")[]; feedsin))};
 def atcmd($n; $c; $w; $re; $any): $n != null and ($n | test($w)) and (any($c.p[]; contains($w) and test($re)) or ($c.f and ($n | test($any))));
 def fmatch($raw):
-  (if test(qi("setup")) or test(qi("sizing")) or test(qi("settings")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
+  (if test(qi("setup")) or test(qi("sizing")) or test(qi("settings")) or test(qi("pair")) then lnorm else null end) as $ln | ($ln | if . == null then null else cutinfo($raw) end) as $c | (
   (("ws-rm","ws-reap", "ws-archive", "ws-restore", "ws-reclaim", "ws-expire", "ws-collect", "ws-orphan", "scratch-rescue", "ws-shed-deps", "keep-awake", "ws-lease-mark", "delegation-adopt", "docs-folder", "roll", "claude") as $v
      | select(test(CCD + $v + NW)) | "verb\tccd \($v)"),
   (select(hbt("[;&|]"; CCD + "ws-gc(?=" + SP + "|$)"; SP + "--prune" + NW)) | "verb\tccd ws-gc --prune"),
@@ -6413,6 +6431,7 @@ def fmatch($raw):
   (select(atcmd($ln; $c; "sizing"; SIZEV; SIZEANY)) | "verb\tccrc sizing apply"),
   (select(atcmd($ln; $c; "ccrc-sizing"; SIZERUN; SIZERUNANY)) | "verb\ta direct run of the sizing script"),
   (select(atcmd($ln; $c; "settings"; SETV; SETANY)) | "verb\tccrc settings set or apply"),
+  (select(atcmd($ln; $c; "pair"; PAIRV; PAIRANY)) | "verb\tccrc pair"),
   (select(test(CCD + "account-pane" + NW)) | "account\tccd account-pane"),
   (select(test(AAUTH)) | "account\tccd-account-auth"),
   (select(test("(?:ccrc-api|overlord-api|\\$\\{?API\\}?)[" + $q + "\"]?" + SP + "+" + FLAGS + "approvals" + NW + "|/api/approvals" + NW + "|/api/questions/approval-|approval-signing|approval-verify\\.mjs")) | "surface\tthe approval surface"),
@@ -6519,6 +6538,7 @@ def xmatch:
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "setup" + NW)) | "account\tccrc setup"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "sizing" + SP + "+" + FLAGS + "(?:apply" + NW + "|\\$)")) | "verb\tccrc sizing apply"),
   (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "settings" + SP + "+" + FLAGSB + "(?:(?:set|apply)" + NW + "|\\$)")) | "verb\tccrc settings set or apply"),
+  (select(test(WB + "(?:ccrc|overlord)" + NW) and test(EXPV + "pair" + SP + "+" + FLAGSB + "(?:(?:preflight|status|connect)" + NW + "|\\$)")) | "verb\tccrc pair"),
   (select(test(WB + "(?:ccd|ovd)" + NW) and test(EXPV + "account-pane" + NW)) | "account\tccd account-pane");
 def QZV: "record", "confirm", "status";
 def QZP: "(?:" + WB + "(?:ccrc|overlord)-api[" + $q + "\"]?" + SP + "+" + FLAGS + "|" + EXPV + ")quiz" + SP + "+" + FLAGS;

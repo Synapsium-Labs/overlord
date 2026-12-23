@@ -71,6 +71,8 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
+    first.exec('DROP TABLE kit_gateway_calls;'); // 193, the gateway's cli call record (Kit wave 23; its index goes with it)
+    first.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)
     first.exec('DROP TABLE coord_unattended_resumption; ALTER TABLE coord_unattended_programmes DROP COLUMN watchDisabledAt;'); // 189, the resumption record (its indexes go with it) and the watch's disabled time
     first.exec('DROP INDEX runs_by_claimed;'); // 188, the run series' claimant index (D-9885)
     first.exec('DROP TABLE limit_samples');
@@ -104,9 +106,11 @@ describe('the migration (the plan\'s F15)', () => {
     // builds table's login-refused words (173, overlord wave 197) need no undo line: that entry rebuilds claude_builds from
     // its own rows, so it replays over the wider table as over the narrower one. The rows are deleted, as cap-adaptive's
     // is, and read back after the
-    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all sixty-four from the
+    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays every one of them from the
     // version before limit samples (190, the own-lists unread bound's two columns, needs no line of its own: they go with
-    // claude_build_own_lists below).
+    // claude_build_own_lists below; nor does an account hold's failed launch checks, 192, #5570: the column goes with
+    // overlord_account_holds).
+    first.exec('ALTER TABLE overlord_designation DROP COLUMN attemptFindings;'); // 192, a stopped attempt's findings (#5570)
     first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     first.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     first.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
@@ -173,7 +177,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 65);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 68);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

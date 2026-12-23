@@ -349,6 +349,32 @@ describe.each([{ width: 390 }, { width: 1440 }])('the Kit screen at $width px', 
     }
   }, 60_000);
 
+  it("the Atlassian CLI's row is drawn inside the page, with its Sign in held and nothing sideways (Kit wave 23)", async () => {
+    const twg = { release: '1.0.0', binary: 'unplaced', link: 'unproven', platform: 'linux-x64', signIn: 'twg-staging-unpassed', policy: 'refuse' };
+    const { ctx, page, errors } = await openKit(width, {
+      services: { status: 200, body: { ...SERVICES, twg } }, ready: ['[data-kit-twg]', '[data-kit-layer="role:worker"]'],
+    });
+    try {
+      const item = page.locator('[data-kit-twg]');
+      await item.scrollIntoViewIfNeeded();
+      expect(await item.locator('[data-kit-twg-link]').textContent()).toContain('(unproven)');
+      expect(await item.locator('button', { hasText: 'Sign in' }).isDisabled()).toBe(true);
+      const vw = await page.evaluate(() => document.documentElement.clientWidth);
+      for (const button of await item.locator('button').all()) {
+        const box = (await button.boundingBox())!;
+        expect(box.x, 'a button starts inside the page').toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, 'a button ends inside the page').toBeLessThanOrEqual(vw + 0.5);
+      }
+      expect(await page.evaluate(sideways), 'sideways scroll').toBe(0);
+      expect(await page.evaluate(overflowInside), 'overflow inside the place').toEqual([]);
+      const shots = process.env['CCRC_SHOTS'];
+      if (shots !== undefined && shots !== '') await page.screenshot({ path: `${shots}/kit-screen-${width}-twg.png`, fullPage: true });
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+
   it('a lane answer with no list of lanes (the shape the page threw on) draws the services and throws nothing (Kit W5 landing fix)', async () => {
     const { ctx, page, errors } = await openKit(width, { lanes: {}, ready: ['[data-kit-service]', '[data-kit-layer="role:worker"]'] });
     try {

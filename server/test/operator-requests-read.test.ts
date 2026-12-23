@@ -195,3 +195,19 @@ describe('GET /api/requests: the gate', () => {
     expect((res.json() as { error: string }).error).toBe('not-configured');
   });
 });
+
+// @promise OVD-S157
+it('exposes only current Overlord escalation evidence without private request text', async () => {
+  const rig = await makeOperatorRig();
+  openProgrammes(rig);
+  const id = openRequest(rig, { summary: PRIVATE_SENTENCE });
+  const { move } = moveRequest(rig, id, 'escalate');
+  const other = seedInProgress(rig);
+  moveRequest(rig, other, 'needs-you');
+  const list = await readOf(rig);
+  expect(rowFor(list, id)).toMatchObject({ escalation: { at: move.at, reason: 'needs-start', actId: null } });
+  expect(rowFor(list, other)).not.toHaveProperty('escalation');
+  expect(JSON.stringify(list)).not.toContain(PRIVATE_SENTENCE);
+  moveRequest(rig, id, 'withdraw', { actor: 'operator', set: { closeNote: 'Withdrawn' } });
+  expect(rowFor(await readOf(rig), id)).not.toHaveProperty('escalation');
+});

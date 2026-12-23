@@ -345,7 +345,7 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     const src = name === 'ccd' ? ccdSource() : readFileSync(path.join(ccdRoot, name), 'utf8');
     if (name === HOOK) return executableText(src.replace(HOOK_EPOCH_COPY, ''));
     if (name === 'ccrc-testbox-admin') return executableText(src.replace(BOX_SIDE, '').replace(BOX_LINE, ''));
-    if (name === 'testbox-build-copy' || name === 'testbox-user-write') return executableText(src.replace(BOX_SIDE, ''));
+    if (name === 'testbox-build-copy' || name === 'testbox-user-write' || name === 'testbox-kit-pull') return executableText(src.replace(BOX_SIDE, ''));
     return executableText(name === 'ccd' ? src.replace(COLLECT_MV, '').replace(LIB_LOAD, '').replace(LIB_HASH_TOOLS, '') : src);
   }
 
@@ -540,6 +540,18 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
   });
 
+  // The kit pull's two box programs (Kit wave 25, ccd/testbox-kit-pull) run on the test box too, in one marked region cut by the same
+  // BOX_SIDE expression: exactly its two programs and exactly one GNU spelling (the reader's hash of the tar it streams).
+  it('ccd/testbox-kit-pull\'s box-side region holds exactly its two programs and one GNU line, and the cut leaves none outside it', () => {
+    const src = readFileSync(path.join(ccdRoot, 'testbox-kit-pull'), 'utf8');
+    const region = BOX_SIDE.exec(src)?.[0] ?? '';
+    expect(region, 'the BOX-SIDE COMMANDS region is not in ccd/testbox-kit-pull').not.toBe('');
+    expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_KIT_PULL_SH', 'TBA_KIT_READ_SH']);
+    expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
+    expect(gnuHits(executableText(region)).map((h) => h.split(':')[0])).toEqual(['sha256sum']);
+    expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
+  });
+
   // The admin verb's box-side writes in a less privileged user's place (ccd/testbox-user-write) run on the test box too, in one
   // marked region cut by the same BOX_SIDE expression: exactly its seven strings (the privilege drop, the one writer, the token's
   // two programs, the access key file's two edits and the repair's copy) and exactly three GNU spellings (the writer's mode copy
@@ -652,6 +664,9 @@ describe('the Linux arms are the original GNU commands', () => {
     ['_plat_ppid', /sed -n 's\/\^PPid:\[\[:space:\]\]\*\/\/p' "\/proc\/\$\{1-\}\/status"/],
     ['_plat_cgroup', /sed -n 's\/\^0::\/\/p' "\/proc\/\$\$\/cgroup"/],
     ['_plat_mode', /else stat -c%a "\$@"; fi/],
+    // Host pairing (pair-step): the owner's uid, which the pairing code's ~/.ssh and control-socket checks read. New rather
+    // than ported, so the row binds the NAME and BOTH arms: a lost Darwin arm leaves the pairing's checks failing on macOS.
+    ['_plat_owner', /^_plat_owner\(\) \{ if \[ "\$CCD_OS" = darwin \]; then stat -f %u "\$@"; else stat -c %u "\$@"; fi; \}/m],
     // D-3524's ctime, the one timestamp a credential restore cannot backdate.
     // New rather than ported, so the row binds the NAME as well as the arm.
     ['_plat_ctime', /^_plat_ctime\(\) \{ if \[ "\$CCD_OS" = darwin \]; then stat -f %c "\$@"; else stat -c %Z "\$@"; fi; \}/m],

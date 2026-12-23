@@ -302,6 +302,11 @@ const duplicated = (m: Map<string, string[]>): string[] =>
  *  census rots. */
 const REGISTERED_BLOCKS: Record<string, string> = {
   // No NEXT. Every block below is argued, not deferred.
+  'div.kit-item-head(span.kit-name,span.kit-note,span.kit-note)':
+    'DIFFERENT THINGS. The Kit page\'s install part heads a checked package with its name, its commit and its size; the page\'s '
+    + 'role and drift lists head a row with an account, a project and a role, and a package with a source and a version. They '
+    + 'share the row class that lays a head out (`.kit-item-head`) and the span classes, and nothing else: each head says '
+    + 'different facts from a different record, so one component would take a record per case.',
   'div.ovs-actions(Button,Button)':
     'DIFFERENT THINGS. Settings › Overlord (home C) draws two action rows of two buttons: the Overlord card\'s link to the '
     + 'place and its Retire, and the account set\'s Save and Save again. They share the row class that lays a card\'s acts out '
@@ -380,6 +385,14 @@ const REGISTERED_LITERALS: Record<string, string> = {
  *  about the difference the signature cannot see. */
 const REGISTERED_LEAVES: Record<string, string> = {
   // No NEXT. Every leaf below is argued, not deferred.
+  'input.kit-paste-field[id,onChange,type,value]':
+    'DIFFERENT LISTS, one control: the Kit page\'s install form has a text field for the repository, the path, the plugin and the '
+    + 'branch, and the page\'s paste forms have their own, each with its own label, value and setter. A component taking the '
+    + 'label, the value and the setter would be the `<input>` with an extra layer, as for the Docs filter.',
+  'p.kit-note[data-kit-unread,role]':
+    'DIFFERENT THINGS. The Kit page\'s part reads (`KitScreen.tsx`\'s `UnreadNote`) and the install part\'s list read each say '
+    + 'why a list has no view, with its own words (`kitReadWords`, `installReadWords`) and the part\'s own marker; both are one '
+    + 'status line, and the words, which differ, are the part that carries the decision.',
   'Button.settings-check[disabled,onClick,variant]':
     'DIFFERENT THINGS, and this one arrived on a MERGE. Two sections\' primary '
     + 'action — *Check now* on Updates and *Rotate now* on the box-token card — '

@@ -1,0 +1,102 @@
+// L1 policy, context C12 (Kit): what arming the `kit-gateway-cli` row Live asks (Kit wave 23, Task 8; plan
+// docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Point 7, rulings A2 and A10 as amended by mail 68045). Pure: every fact
+// arrives measured; nothing reads a file, the link or the clock here.
+//
+// Live is refused while any cause stands, and the answer names every cause, in a fixed order: where sessions run, the platform,
+// the binary, the recorded contract, the update policy, then the staging acceptance. Two conditions are never one cause: a
+// fact that could not be measured has its own word, never the word of the fact it would have shown.
+
+/** The link's kernel reading, as the isolation word's `linkKernel` answers it, or `no-link` when no agent link is ready. Read
+ *  structurally so this policy imports no other context. */
+export type TwgLinkKernel = 'same' | 'forwarded' | 'unproven' | 'unmeasured' | 'no-link';
+
+/** Where the fleet's sessions run, as far as the twg row is concerned: on this host, measured not on it, or not measured. */
+export type TwgHost = 'here' | 'elsewhere' | 'unmeasured';
+
+/** Where sessions run (ruling A10, read from the link kernel by the coordinator's ruling, mail 68065, departure
+ *  twg-host-reads-link-kernel): local mode runs them here; a remote-mode link whose kernel is `same` runs them here; `unproven` (a
+ *  peer on an address that is not this box's) and `forwarded` (a local socket whose machine and boot digests both differ) are
+ *  `elsewhere`; anything else is not measured. `elsewhere` means exactly "the agent is not on this box's addresses". It is NOT a
+ *  proof of another host or a separate kernel: the isolation word proves no other kernel (its ruling F1), and this reads
+ *  `linkKernel` without changing it. */
+export function twgHostOf(mode: 'local' | 'remote', kernel: TwgLinkKernel): TwgHost {
+  if (mode === 'local' || kernel === 'same') return 'here';
+  if (kernel === 'unproven' || kernel === 'forwarded') return 'elsewhere';
+  return 'unmeasured';
+}
+
+/** The staging record the test box's acceptance writes (PR B is its one writer): its verdict for one manifest id. */
+export interface TwgStagingRecord { v: 1; manifest: string; verdict: 'passed' | 'failed'; at: number }
+
+/** True only for a record of this shape whose verdict is `passed` for the CURRENT manifest id (ruling A2). The sign-in door and
+ *  `twgArmOf` read this one fact; an absent, unreadable, older or failed record is not passed. */
+export function twgStagingPassed(record: unknown, manifestId: string): boolean {
+  if (typeof record !== 'object' || record === null || Array.isArray(record)) return false;
+  const r = record as Record<string, unknown>;
+  return r['v'] === 1 && r['manifest'] === manifestId && r['verdict'] === 'passed' && typeof r['at'] === 'number';
+}
+
+export type TwgArmCause =
+  | 'twg-sessions-here' | 'twg-host-unmeasured' | 'twg-platform-unsupported'
+  | 'twg-binary-unplaced' | 'twg-binary-mismatch' | 'twg-binary-unmeasured'
+  | 'twg-contract-missing' | 'twg-contract-unmeasured'
+  | 'twg-upgrade-required' | 'twg-policy-unmeasured'
+  | 'twg-staging-unpassed';
+
+export interface TwgArmFacts {
+  host: TwgHost;
+  /** The server process's own platform and architecture, read at run time (A8 as amended). */
+  platform: { platform: string; arch: string };
+  /** The pinned binary's state (`twgBinary.ts#readTwgBinary`, read structurally). */
+  binary: { kind: 'placed' | 'unplaced' | 'mismatch' | 'unmeasured' };
+  /** Whether the recorded contract holds every manifest path (`twgOutcome.ts#twgContractHolds`). */
+  contract: { holds: true } | { holds: false } | { holds: 'unmeasured' };
+  /** The release's update policy (`twgOutcome.ts#twgPolicyOf`). */
+  policy: { kind: 'unmeasured' | 'clear' | 'warn' | 'refuse' };
+  /** `twgStagingPassed` over the staging record. */
+  stagingPassed: boolean;
+}
+
+export type TwgArmVerdict = { kind: 'ok' } | { kind: 'refused'; causes: readonly TwgArmCause[] };
+
+/** The arm verdict: every cause that stands, in the order above, or ok. */
+export function twgArmOf(f: TwgArmFacts): TwgArmVerdict {
+  const causes: TwgArmCause[] = [];
+  if (f.host === 'here') causes.push('twg-sessions-here');
+  else if (f.host === 'unmeasured') causes.push('twg-host-unmeasured');
+  if (f.platform.platform !== 'linux' || f.platform.arch !== 'x64') causes.push('twg-platform-unsupported');
+  if (f.binary.kind === 'unplaced') causes.push('twg-binary-unplaced');
+  else if (f.binary.kind === 'mismatch') causes.push('twg-binary-mismatch');
+  else if (f.binary.kind === 'unmeasured') causes.push('twg-binary-unmeasured');
+  if (f.contract.holds === false) causes.push('twg-contract-missing');
+  else if (f.contract.holds === 'unmeasured') causes.push('twg-contract-unmeasured');
+  if (f.policy.kind === 'refuse') causes.push('twg-upgrade-required');
+  else if (f.policy.kind === 'unmeasured') causes.push('twg-policy-unmeasured');
+  if (!f.stagingPassed) causes.push('twg-staging-unpassed');
+  return causes.length === 0 ? { kind: 'ok' } : { kind: 'refused', causes };
+}
+
+/** What the sign-in door refuses before any process runs, or null: sessions on this host (A10; an unmeasured host does not refuse
+ *  it, mail 68045), then no passed staging for the current manifest (A2), then a platform the pinned build is not for. */
+export function twgSignInRefusalOf(f: Pick<TwgArmFacts, 'host' | 'platform' | 'stagingPassed'>):
+  'twg-sessions-here' | 'twg-staging-unpassed' | 'twg-platform-unsupported' | null {
+  if (f.host === 'here') return 'twg-sessions-here';
+  if (!f.stagingPassed) return 'twg-staging-unpassed';
+  if (f.platform.platform !== 'linux' || f.platform.arch !== 'x64') return 'twg-platform-unsupported';
+  return null;
+}
+
+/** The sentence each cause is shown with on the Shadow lanes card: what stands, and what clears it. */
+export const TWG_ARM_CAUSE_TEXT: Readonly<Record<TwgArmCause, string>> = {
+  'twg-sessions-here': 'sessions run on the server\'s own host, so the signed-in Atlassian files would be readable by them',
+  'twg-host-unmeasured': 'where the fleet\'s sessions run could not be measured from the agent link',
+  'twg-platform-unsupported': 'the pinned twg build is for Linux on x64 only, and this server is not',
+  'twg-binary-unplaced': 'the pinned twg build is not placed on the server yet',
+  'twg-binary-mismatch': 'the twg build on the server is not the pinned one',
+  'twg-binary-unmeasured': 'the twg build on the server could not be checked',
+  'twg-contract-missing': 'the pinned release no longer holds every allowed operation',
+  'twg-contract-unmeasured': 'the pinned release\'s commands have not been recorded on the test box',
+  'twg-upgrade-required': 'Atlassian\'s update policy refuses the pinned release',
+  'twg-policy-unmeasured': 'Atlassian\'s update policy could not be read',
+  'twg-staging-unpassed': 'the staging acceptance has not passed for this manifest',
+};

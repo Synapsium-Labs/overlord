@@ -125,7 +125,9 @@ export function boundedSpawn(host, file, args, opts) {
  * Run `file argv` as its own PROCESS GROUP (`detached`, no shell) with `stdin` (a secret or a code, D-5513: never
  * argv) written exactly, no newline added, then EOF (`null` is an empty stdin). `env` is the child's WHOLE environment,
  * as the wrapper built it. stdout is kept up to `maxOutputBytes`; one byte more answers `too-large`. stderr is drained
- * and dropped. At `timeoutMs` the whole group gets SIGTERM, then SIGKILL `killGraceMs` later, then one `drainMs`
+ * and dropped, unless the optional `maxStderrBytes` is given (Kit wave 23, Decision 6: the twg runner classifies a usage
+ * error by it): then an exited answer also carries `stderr`, its first `maxStderrBytes` bytes, and `stderrCut`, whether
+ * more came. Absent, every answer is exactly as before (`spawn-kernel.test.ts` characterizes it). At `timeoutMs` the whole group gets SIGTERM, then SIGKILL `killGraceMs` later, then one `drainMs`
  * deadline: the KILL is never cancelled once the TERM went (a member that ignores TERM and closed its stdio is still
  * running, D-5621). A group kill that throws ESRCH is a group already gone; anything else falls back to the child
  * alone. A child a signal not ours ended answers `128 + signo`; a launcher that cannot start answers `not-started`.
@@ -137,12 +139,15 @@ export function boundedSpawn(host, file, args, opts) {
  */
 export function boundedStdinSpawn(host, file, argv, stdin, opts) {
   const { spawn, signals } = host;
-  const { env, timeoutMs, killGraceMs, maxOutputBytes, drainMs } = opts;
+  const { env, timeoutMs, killGraceMs, maxOutputBytes, drainMs, maxStderrBytes } = opts;
   return new Promise((resolve) => {
     let settled = false;
     let stopped = null;
     const chunks = [];
     let bytes = 0;
+    const errChunks = [];
+    let errBytes = 0;
+    let errCut = false;
     let child;
     const settle = (r) => {
       if (settled) return;
@@ -181,15 +186,23 @@ export function boundedStdinSpawn(host, file, argv, stdin, opts) {
       if (bytes > maxOutputBytes) { chunks.length = 0; stop({ kind: 'too-large' }); return; }
       chunks.push(b);
     });
-    // Drained so a chatty verb cannot block on a full pipe; never kept, never logged.
-    child.stderr.on('data', () => {});
+    // Drained so a chatty verb cannot block on a full pipe; never logged, and kept only up to `maxStderrBytes` when given.
+    child.stderr.on('data', (b) => {
+      if (maxStderrBytes === undefined || errCut) return;
+      const room = maxStderrBytes - errBytes;
+      if (b.length > room) { errChunks.push(b.subarray(0, room)); errBytes = maxStderrBytes; errCut = true; return; }
+      errChunks.push(b);
+      errBytes += b.length;
+    });
     // A child that exits before reading its stdin makes the write fail with EPIPE; the exit is what answers.
     child.stdin.on('error', () => {});
     child.on('close', (code, signal) => {
       if (stopped !== null) { settle(stopped); return; }
       // A signal that was not ours reads as the shell's `128 + signo`, as the token-sync port does.
       const exit = code ?? (signal === null ? 1 : 128 + (signals[signal] ?? 0));
-      settle({ kind: 'exited', code: exit, stdout: Buffer.concat(chunks).toString('utf8') });
+      const stdout = Buffer.concat(chunks).toString('utf8');
+      settle(maxStderrBytes === undefined ? { kind: 'exited', code: exit, stdout }
+        : { kind: 'exited', code: exit, stdout, stderr: Buffer.concat(errChunks).toString('utf8'), stderrCut: errCut });
     });
     child.stdin.end(stdin ?? Buffer.alloc(0));
   });

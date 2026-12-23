@@ -186,6 +186,9 @@ describe('ccd cross-context references: the ratchet (D-6054)', () => {
       // The session temp root's decider and its tmpfs probe (D-9667): the spawn, the residue root, `ws-audit --session-tmp`
       // and the doctor's disk check all ask the one answer, so it is a platform helper of no one context.
       '_plat_tmp_is_ram', '_plat_session_tmpdir', '_plat_mode',
+      // A file's owner uid (host pairing's pair-step): the pairing code's checks of ~/.ssh and the pairing socket ask it,
+      // beside `_plat_mode`, and it is the platform block's stat, byte-identical in ccd/ccd and ccd/ccrc.
+      '_plat_owner',
       '_plat_date_to_epoch', '_plat_sha256', '_plat_sha256_check', '_plat_uuid', '_plat_ppid', '_plat_cgroup',
       // `_ccd_proved_name` and `_ccd_names` (rebrand phase 3 C1.1): the command names a remedy prints, asked by every
       // context's remedy beside its `die`, so they are kernel helpers as `die` is.

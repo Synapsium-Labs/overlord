@@ -1,0 +1,27 @@
+{
+  "base": "bc9c6ea9cf12fe42a035ca69840dbda5befe03a9",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "sidebar-legibility",
+      "id": "OSLG-1",
+      "tbd": "TBD-style"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S128",
+      "tbd": "TBD-scroll"
+    },
+    {
+      "id": "OVD-S129",
+      "tbd": "TBD-label"
+    },
+    {
+      "id": "OVD-S130",
+      "tbd": "TBD-phone"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-22-sidebar-legibility-design.md"
+}

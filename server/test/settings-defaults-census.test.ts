@@ -76,7 +76,7 @@ const CCRC: Record<string, Row> = {
   'ccrc.env': { cls: 'template', readers: 'ccrc.service (EnvironmentFile=), the launchd job, ccd/ccrc `_ccrc_knob`/`_box_env_value`/`_box_unit_env`, ccd/lib/ccrc-settings.sh, doctor `config`/`auth`/`box-settings`, ccd/history/lib.mjs secret reader', absent: 'every default (local fleet on loopback); doctor `config` FAILs', writer: 'install `_inst_env`, seed-once', installs: ['both', 'server'], roles: ['both', 'server', 'fleet'] },
   'accounts.json': { cls: 'template', readers: 'server/src/config.ts `loadConfig`, deploy/gen-accounts.mjs, ccd, agent', absent: 'the server refuses to boot', writer: 'install `_inst_roster`, seed-once', installs: ['both', 'server'], roles: ['both', 'server', 'fleet'] },
   'remote-control': { cls: 'template', readers: 'ccd `_rc_enabled`, doctor', absent: 'off', writer: 'install `_inst_rc`, seed-once (`off`)', installs: ['both', 'server'], roles: ['both', 'server', 'fleet'] },
-  'agent.env': { cls: 'template', readers: 'ccrc-agent.service (EnvironmentFile=), ccd-pool-sync, ccd-update-sync, ccrc, agent/src/server.ts', absent: 'a fleet box has no server address and no agent token: the agent cannot start', writer: 'install `_inst_agent_env`, fleet role, prompted on a terminal', installs: [], roles: ['fleet'] },
+  'agent.env': { cls: 'template', readers: 'ccrc-agent.service (EnvironmentFile=), ccd-pool-sync, ccd-update-sync, ccrc, agent/src/server.ts', absent: 'a fleet box not yet paired: the agent runs and refuses every connection, and doctor reads not-paired', writer: 'the pairing step on the server box (`ccrc pair connect`, over SSH, once, no-clobber); install writes none (host pairing D7) and keeps one that stands', installs: [], roles: ['fleet'] },
   'launchd-class': { cls: 'template', readers: 'ccd and ccrc `_launchd_class` (byte-identical platform layer)', absent: 'Background', writer: 'nobody; the operator, by hand', installs: [], roles: [], owed: 'macOS only; its reader takes the FIRST line, so a commented file says "names \'#\' … using Background" on stderr: the reader (in the pinned byte-identical region of ccd and ccrc) must skip comments first' },
   'project-origins': { cls: 'template', readers: 'ccd `_project_origins_dir`', absent: '$REG/origins', writer: 'nobody; the operator, by hand', installs: [], roles: ['both'], owed: 'its reader refuses a file whose first line is not an absolute path, so a commented template would refuse every `--empty` project: ccd must skip comment lines first' },
   'history-max-gb': { cls: 'template', readers: 'ccd/history/lib.mjs (`SWITCHES.maxGb`, the store cap)', absent: '50 GB', writer: 'nobody; the operator, by hand (D-4166)', installs: [], roles: ['both'], owed: 'its reader takes the file\'s integer; a commented file would read as a bad cap: the history reader must skip comments first (history files go through their own coordinator)' },
@@ -172,6 +172,14 @@ const CCRC: Record<string, Row> = {
   'notify-log.json': st('the server', 'the server'),
   'operator-model.db': st('the server', 'the server'),
   'operator-secrets': secret('the server, doctor', 'the server (secret slots)', 'no slot stored'),
+  // Host pairing (spec 2026-12-21, 2.2): the pairing step's private, transient record of a step in progress, and the token
+  // file it records the digest of, never a setting or a default. Both are 0600, on the server box, and gone once it pairs.
+  'pair.pending': st('ccd/ccrc `_pair_status` and `_pair_record` (`ccrc pair status` and `connect`)',
+    'the pairing step (`ccrc pair connect`, host pairing plan steps 3 and 4), which writes it before either commit and removes it once the status reads paired', [],
+    'no pairing step is in progress: the committed sides decide'),
+  'pair.token': st('ccd/ccrc, the pairing step (`ccrc pair connect`), which checks its digest against the pending record',
+    'the pairing step, which generates it privately before the record and removes it with the record', [],
+    'no pairing step is in progress'),
   'passkeys.json': secret('the server', 'the server (sign-in)', 'no passkey enrolled'),
   'pool-edges.log': st('the server', 'the server'),
   'previous': st('ccrc', 'install, update'),
@@ -185,6 +193,9 @@ const CCRC: Record<string, Row> = {
   'runtime': st('ccgpt-runtime, ccrc', 'ccgpt-runtime build'),
   'server-caps': st('ccd-update-sync, ccrc-api, doctor, the session hook', 'ccd-update-sync / the server'),
   'sessions.json': secret('the server, ccrc, deploy/gen-auth-hash.mjs', 'the server (sign-in sessions)', 'nobody is signed in'),
+  // settings-3b: the lines of an export the box-only apply leaves for the console, which the operator pastes into Edit as JSON.
+  'settings-console.json': st('the operator, into the console\'s Edit as JSON', 'the box-only apply (deploy/settings-op.mjs)', [],
+    'no line waits for the console'),
   'state-cache.json': st('the server', 'the server'),
   'testbox': st('ccd/testbox-knobs', 'the test box\'s tools'),
   'testbox-admin.key': secret('ccrc-testbox-admin', 'ccrc-testbox-admin', 'no test box is administered'),

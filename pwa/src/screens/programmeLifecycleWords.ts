@@ -138,14 +138,7 @@ const HAND_OVER: Readonly<Record<ProgrammeLifecycle, boolean>> = {
 };
 export const handOverOffered = (l: ProgrammeLifecycle | null): boolean => l !== null && Object.hasOwn(HAND_OVER, l) && HAND_OVER[l];
 
-/** The session a row says the programme is bound to, or null when it names none (no binding, or an older server). The
- *  stored binding (`boundSession`, D-9495) first, whatever the line reads: a renewed coordinator's line reads
- *  `no-coordinator`, and that is the programme the Hand over sheet mends; an older server's `coordinator` otherwise. */
-export function boundCoordinatorOf(row: unknown): string | null {
-  if (!isRecord(row)) return null;
-  if (typeof row.boundSession === 'string' && row.boundSession !== '') return row.boundSession;
-  return typeof row.coordinator === 'string' && row.coordinator !== '' ? row.coordinator : null;
-}
+export { boundCoordinatorOf } from '../lib/boundCoordinator';
 
 /** The sessions the Hand over sheet lists, by id: every session that is not dead (`presenceOf`), not archived
  *  (`isArchivedRow`) and, when the programme's project is known, in that project (the door refuses another project's

@@ -7,13 +7,14 @@
 // `laneArmLive`). Every other read (a token this build does not know, a lost row, a read that failed, a gated row) is
 // shadow, so doubt never arms a lane.
 import {
-  LANE_ARM_CONFIRM_MAX, LANE_ARM_LANES, LANE_ARM_MARKER, LANE_ARM_RECORD_MIN, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT, ROSTER_CARD_LANE, isLaneArmChoice, isLaneArmImport, isLaneArmLane,
+  KIT_GATEWAY_CLI_LANE, LANE_ARM_CONFIRM_MAX, LANE_ARM_LANES, LANE_ARM_MARKER, LANE_ARM_RECORD_MIN, LANE_ARM_SHADOW_LOGS, LANE_ARM_TEXT, ROSTER_CARD_LANE, isLaneArmChoice, isLaneArmImport, isLaneArmLane,
   kitLaunchRoleOfLane, laneArmGate, laneArmLive,
   type LaneArmChoice, type LaneArmConfirmRequired, type LaneArmImport, type LaneArmLane, type LaneArmQuizPending, type LaneArmQuizTick, type LaneArmQuizView,
   type LaneArmRequest, type LaneArmRowView, type LaneArmView,
 } from '../../../shared/lane-arm.js';
 import { isW1aArmRow } from '../continuity/quiz.js';
 import { kitArmWordsOf, type KitArmGap, type KitArmVerdict } from '../kit/kitArm.js';
+import { TWG_ARM_CAUSE_TEXT, type TwgArmVerdict } from '../kit/twgArm.js';
 
 /** One row as the store read it (`CoordStore.laneArmSetting`), declared here by its consumer: the raw stored token, its
  *  write time and the import's columns, a lost row, or a read that failed. */
@@ -123,7 +124,10 @@ export type LaneArmRecordCount =
  *  Live over `not-asked` is refused, so a door that forgot to measure arms nothing. */
 export type LaneArmKitRead =
   | { readonly kind: 'not-asked' }
-  | { readonly kind: 'read'; readonly verdict: KitArmVerdict };
+  | { readonly kind: 'read'; readonly verdict: KitArmVerdict }
+  /** What a Live request on the Atlassian CLI's row learned (Kit wave 23, `twgArm.ts#twgArmOf`): every cause that stands, or ok.
+   *  A row takes only the reading that is its own: the other kind refuses it as unreadable. */
+  | { readonly kind: 'twg'; readonly verdict: TwgArmVerdict };
 
 /** The POST's verdict, in the collector door's order, after one of its own: Live is refused while the row's gate stands
  *  (review 2003 F3: the lane cannot go live yet, whoever asks); Live is refused while sign-in is dark (arming needs a
@@ -156,13 +160,22 @@ export type LaneArmPostVerdict =
  *
  *  THE PACKAGE STORE (Kit W24, D-9906): Live on a Kit launch row (`KIT_ROLE_LANES`) is refused while the fleet box's package store
  *  lacks a package that row's launches compose, `kit-store` with each package and why. `kit` is REQUIRED too: `not-asked` on a Kit
- *  launch row refuses as unreadable, never as a pass. Last in the order, so every other fact of the row answers first. */
+ *  launch row refuses as unreadable, never as a pass. Last in the order, so every other fact of the row answers first.
+ *
+ *  THE ATLASSIAN CLI (Kit wave 23): Live on `kit-gateway-cli` is refused `lane-gated`, naming every cause, while `twgArmOf` refuses,
+ *  and as unreadable when it was not asked. Its Shadow never asks, so the way back always works. */
 export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: boolean, baseline: LaneArmBaseline, recorded: LaneArmRecordCount,
   kit: LaneArmKitRead): LaneArmRowRefusal | null {
   const base = laneArmBaseRefusal(lane, row, live, baseline, recorded);
   if (base !== null) return base;
-  if (!live || kitLaunchRoleOfLane(lane) === null) return null;
-  if (kit.kind === 'not-asked') return { kind: 'unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured };
+  if (!live) return null;
+  if (lane === KIT_GATEWAY_CLI_LANE) {
+    if (kit.kind !== 'twg') return { kind: 'unreadable', detail: LANE_ARM_TEXT.twgNotMeasured };
+    if (kit.verdict.kind === 'ok') return null;
+    return { kind: 'gated', reason: LANE_ARM_TEXT.twgRefused(kit.verdict.causes.map((c) => TWG_ARM_CAUSE_TEXT[c])) };
+  }
+  if (kitLaunchRoleOfLane(lane) === null) return null;
+  if (kit.kind !== 'read') return { kind: 'unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured };
   if (kit.verdict.kind === 'ok') return null;
   return { kind: 'kit-store', detail: kitArmWordsOf(kit.verdict), gaps: kit.verdict.kind === 'gaps' ? kit.verdict.gaps : [] };
 }
@@ -173,7 +186,7 @@ export type LaneArmKitStoreRefusal = { readonly kind: 'kit-store'; readonly deta
 type LaneArmBaseRefusal =
   | { readonly kind: 'unreadable'; readonly detail: string } | { readonly kind: 'baseline-missing' }
   | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string };
-export type LaneArmRowRefusal = LaneArmBaseRefusal | LaneArmKitStoreRefusal;
+export type LaneArmRowRefusal = LaneArmBaseRefusal | LaneArmKitStoreRefusal | { readonly kind: 'gated'; readonly reason: string };
 
 /** The shared rule's first three arms, which no Kit launch row reaches differently: the unreadable row, the W1a baseline and the
  *  record floor. The two doors that admit W1a rows only (the coordinator's Live, the Overlord's start lane) ask this directly,

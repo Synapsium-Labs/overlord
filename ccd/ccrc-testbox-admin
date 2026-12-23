@@ -62,6 +62,9 @@ TBA_HERE="$(cd "${TBA_HERE%/*}" && pwd)"
 # The build capture's copy sub, `build-copy` (capture runner spec 2026-11-22 §2.2): its own file, read here.
 # shellcheck source=testbox-build-copy
 . "$TBA_HERE/testbox-build-copy" || { echo "ccrc testbox-admin: cannot load $TBA_HERE/testbox-build-copy" >&2; exit 1; }
+# The kit install's delivery sub, `kit-pull` (Kit wave 25): its own file, read here.
+# shellcheck source=testbox-kit-pull
+. "$TBA_HERE/testbox-kit-pull" || { echo "ccrc testbox-admin: cannot load $TBA_HERE/testbox-kit-pull" >&2; exit 1; }
 PROG="ccrc testbox-admin"
 
 TBA_DIR="$HOME/.ccrc"
@@ -77,14 +80,15 @@ TBA_ROWS="$TBA_DIR/testbox-rows"
 
 # ── the closed vocabularies: shared/testbox-admin.ts, word for word ────────────────────────────────────────────
 TBA_SUBS=(status read key probe pin preflight connect settings-fleet settings-box cancel parity repair apply-release disconnect key-rotate key-revoke
-  tools-home build-copy)
+  tools-home build-copy kit-pull)
 TBA_CODES=(busy unsupported-os no-access-key foreign-key unreachable auth-refused host-key-unknown host-key-changed
   fingerprint-mismatch from-mismatch no-root no-sudo os-mismatch systemd-too-old no-nftables not-xfs-reflink
   address-not-ip no-egress other-release verify-failed copy-failed box-value-refused install-refused install-failed
   pair-failed status-not-ok pairing-keys-in-ccrc-env key-in-ccrc-env runs-in-progress idle-deadline cancelled
   gh-signed-out parity-differs not-connected box-side-skipped unpair-failed address-not-private box-already-set interrupted
   new-key-refused old-line-kept revoked-box-skipped revoked-unpair-failed tools-home-failed build-not-on-fleet build-not-regular
-  build-too-large build-hash-mismatch build-copy-failed build-store-refused)
+  build-too-large build-hash-mismatch build-copy-failed build-store-refused kit-tar-absent kit-hash-mismatch kit-listing-mismatch
+  kit-member-refused kit-store-differs kit-disk-low kit-disk-unmeasured kit-disk-full kit-place-failed kit-not-released in-session)
 # The long subs whose parent asks them for a precheck before it detaches (`settings-box` only with --when-idle).
 TBA_PRECHECK_SUBS=(connect settings-box repair apply-release parity)
 TBA_PHASES_ALL=(verify copy settings install pair check wait legs record)
@@ -262,6 +266,7 @@ _tba_parse() {
       fingerprint) _tba_word_ok "$val" && _tba_is_fingerprint "$val" || { TBA_BAD="$name"; return 1; } ;;
       true) [ "$val" = true ] || { TBA_BAD="$name"; return 1; }; [ "$name" != --when-idle ] || TBA_WHENIDLE=1 ;;
       version) _tba_word_ok "$val" && _tba_is_claude_version "$val" || { TBA_BAD="$name"; return 1; } ;;
+      install-id|sha256|commit) _tba_kit_hex_ok "$gram" "$val" || { TBA_BAD="$name"; return 1; } ;;
       pr)
         _tba_is_pr "$val" || { TBA_BAD="$name"; return 1; }
         [ -z "${keys[pr:$val]:-}" ] && [ "${cnt[$name]}" -le 20 ] || { TBA_BAD="$name"; return 1; }

@@ -1,0 +1,151 @@
+# Manual evidence for #5568. No checkout, repository scripts or credentials.
+name: Apple Silicon pairing socket measurement
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Verify the OpenSSH control socket boundary on loopback
+        shell: python3 -I {0}
+        run: |
+          import contextlib, os, platform, pwd, re, socket, subprocess, tempfile, time
+          from pathlib import Path
+
+          os.umask(0o077)
+          env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+          stage = "runner"
+
+          def require(ok):
+              if not ok:
+                  raise RuntimeError(stage)
+
+          def run(*args, check=True):
+              result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=8)
+              require(not check or result.returncode == 0)
+              return result
+
+          @contextlib.contextmanager
+          def child(*args):
+              with tempfile.TemporaryFile() as errors:
+                  proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=errors)
+                  try:
+                      yield proc, errors
+                  finally:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          try:
+                              proc.wait(timeout=3)
+                          except subprocess.TimeoutExpired:
+                              proc.kill()
+                              proc.wait(timeout=3)
+
+          def expanded(options, template):
+              data = run(*options, "-S", template, "-G", "127.0.0.1").stdout
+              paths = [line[12:] for line in data.splitlines() if line.startswith(b"controlpath ")]
+              require(len(paths) == 1 and re.fullmatch(rb"/.+/ccrc-pair-[a-f0-9]{40}", paths[0]))
+              return paths[0]
+
+          def attempt(root, options, length):
+              global stage
+              stage = f"expansion at {length} bytes"
+              suffix = "/.ssh/ccrc-pair-"
+              pad = length - len(os.fsencode(root)) - 1 - len(suffix) - 40
+              require(pad > 0)
+              home = root / ("x" * pad)
+              (home / ".ssh").mkdir(parents=True)
+              template = str(home) + suffix + "%C"
+              path = expanded(options, template)
+              require(len(path) == length and path.startswith(os.fsencode(str(home) + suffix)))
+              sock = Path(os.fsdecode(path))
+              ssh = [*options, "-S", template]
+              stage = f"master startup at {length} bytes"
+              with child(*ssh, "-M", "-N", "-T", "127.0.0.1") as (proc, errors):
+                  deadline = time.monotonic() + 8
+                  while proc.poll() is None and not sock.is_socket():
+                      require(time.monotonic() < deadline)
+                      time.sleep(0.05)
+                  if proc.poll() is not None:
+                      errors.seek(0)
+                      msg = errors.read()
+                      require(proc.returncode == 255 and b"unix_listener" in msg and
+                              b"too long" in msg and not sock.exists())
+                      return False
+                  stage = f"master verification at {length} bytes"
+                  run(*ssh, "-O", "check", "127.0.0.1")
+                  run(*ssh, "-O", "exit", "127.0.0.1")
+                  require(proc.wait(timeout=5) == 0 and not sock.exists())
+                  return True
+
+          def measure(root, sockets):
+              global stage
+              stage = "loopback setup"
+              with socket.socket() as s:
+                  s.bind(("127.0.0.1", 0))
+                  port = s.getsockname()[1]
+              for key in ("host", "client"):
+                  run("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / key)
+              public = (root / "host.pub").read_text().split()
+              (root / "known").write_text(f"[127.0.0.1]:{port} {public[0]} {public[1]}\n")
+              user = pwd.getpwuid(os.getuid())
+              config = root / "server"
+              config.write_text(f"""ListenAddress 127.0.0.1
+          Port {port}
+          PidFile {root}/pid
+          HostKey {root}/host
+          AuthorizedKeysFile {root}/client.pub
+          AllowUsers {user.pw_name}
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          DisableForwarding yes
+          MaxSessions 0
+          """)
+              options = ["/usr/bin/ssh", "-F", "/dev/null", "-p", str(port), "-i", root / "client",
+                         "-o", f"UserKnownHostsFile={root}/known", "-o", "GlobalKnownHostsFile=/dev/null",
+                         "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "BatchMode=yes",
+                         "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "ForwardAgent=no",
+                         "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=4"]
+              stage = "system home expansion"
+              actual = expanded(options, "~/.ssh/ccrc-pair-%C")
+              require(actual.startswith(os.fsencode(user.pw_dir + "/.ssh/ccrc-pair-")))
+              stage = "loopback server"
+              with child("/usr/sbin/sshd", "-D", "-e", "-f", config) as (server, _):
+                  deadline = time.monotonic() + 5
+                  while True:
+                      require(server.poll() is None and time.monotonic() < deadline)
+                      try:
+                          with socket.create_connection(("127.0.0.1", port), timeout=1):
+                              break
+                      except ConnectionRefusedError:
+                          time.sleep(0.05)
+                  outcomes = [attempt(sockets, options, n) for n in range(80, 105)]
+                  stage = "boundary validation"
+                  count = sum(outcomes)
+                  require(server.poll() is None and 0 < count < len(outcomes))
+                  require(outcomes == sorted(outcomes, reverse=True))
+                  return 79 + count, len(actual)
+
+          try:
+              require(platform.machine() == "arm64" and platform.system() == "Darwin" and os.getuid() != 0)
+              version = run("/usr/bin/ssh", "-V").stderr.decode().split(",")[0].strip()
+              require(re.fullmatch(r"OpenSSH_[\w.]+", version))
+              # Keep authorized keys below the runner home for sshd StrictModes.
+              # Only the socket fixtures need the shorter temporary root.
+              with tempfile.TemporaryDirectory(dir=Path.home()) as keys:
+                  with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="p") as folder:
+                      limit, actual_length = measure(Path(keys), Path(folder))
+              stage = "report"
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  print(f"macOS {platform.mac_ver()[0]} arm64, {version}. "
+                        f"Longest verified master path {limit} bytes. "
+                        f"First unix_listener path too long error at {limit+1} bytes. "
+                        f"System home expansion {actual_length} bytes.", file=out)
+          except Exception as error:
+              raise SystemExit(f"No measurement. Failed at {stage} ({type(error).__name__}).") from None

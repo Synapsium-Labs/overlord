@@ -401,7 +401,7 @@ describe('a status wrapped under the title takes its own taps on a phone (review
  *  plan's own figures. */
 const TRIGGER_390 = 43;
 const TRIGGER_900 = 44;
-const LONG_PROJECT = 'project-a-with-a-very-long-project-name-that-fills-the-line';
+const LONG_PROJECT = 'project-a-with-a-very-long-project-name-that-fills-the-line-even-in-a-wider-pane';
 const LETTERS = `${LONG_PROJECT}-${LONG_PROJECT}-${LONG_PROJECT}`;
 const crumbSession = (project: string, workspace: string, name: string) => fleetSession({
   ...WS, id: `${project}-${workspace}`, project, workdir: `/w/${project}/${workspace}`, workspace, name, branch: `ws/${name}`,
@@ -729,7 +729,7 @@ describe('the header, pictured at 390, 900 and 1440', () => {
 });
 
 // @promise OVD-S67, OVD-S68, OVD-S69, OVD-S70, OVD-S72
-it.fails('coordinator context follows the binding, preserves drafts and scopes waiting across widths', async () => {
+it('coordinator context follows the binding, preserves drafts and scopes waiting across widths', async () => {
   for (const skin of SKINS) for (const width of [390, 1280, 1920]) {
     const session = { ...MAIN, role: 'coordinator' };
     const row = { slug: 'current', title: LONG_NAME, boundSession: MAIN.id, claimedBy: MAIN.id, currentWave: null, waveOf: null,
@@ -787,7 +787,7 @@ it.fails('coordinator context follows the binding, preserves drafts and scopes w
 }, 90_000);
 
 // @promise OVD-S71
-it.fails('coordinator context retains a worker’s own bound programme in the overview', async () => {
+it('coordinator context retains a worker’s own bound programme in the overview', async () => {
   const worker = { ...WS_DESK, role: 'child', openRun: { id: 7, state: 'working', claimedBy: MAIN.id } };
   const run = { id: 7, program: 'worker-plan', programTitle: 'Worker plan', state: 'working', sessionId: worker.id,
     claimedBy: MAIN.id, kind: 'work', openedAt: NOW, closedAt: null, items: { done: 0, total: 1 }, project: worker.project };

@@ -16,7 +16,8 @@
 // screens and the toasts — is the same element in both skins, so a switch
 // remounts none of it (`skin-switch.test.tsx`).
 // ToastHost mounts here so stores/screens can fire toasts from anywhere.
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { getSessionStore } from './stores/session';
+import { Activity, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BlockScreen } from './components/BlockScreen';
 import { Splash } from './face/SplashScreen';
@@ -78,6 +79,21 @@ import './styles/shell.css';
 
 export { navigate } from './lib/router';
 
+/** Open the selected socket while the lazy screen loads. The route owns cleanup
+ * even if the operator switches again before the chunk arrives. */
+function SessionRoute({ id }: { id: string }): ReactNode {
+  useEffect(() => {
+    const store = getSessionStore(id);
+    store.getState().connect();
+    return () => store.getState().disconnect();
+  }, [id]);
+  return (
+    <Suspense fallback={<p className="shell-placeholder-copy" role="status">Opening conversation…</p>}>
+      <SessionScreen id={id} routeConnected />
+    </Suspense>
+  );
+}
+
 /** The command layer under the fleet chrome, so "New session" runs the fleet
  *  flows' own door (D-5468). */
 function ShellCommands(): ReactNode {
@@ -92,6 +108,7 @@ function ArchiveRoute(): ReactNode {
   return <ArchiveScreen sessions={sessions} delegation={delegation} onOpen={(id) => navigate(sessionPath(id))} />;
 }
 
+// @promise OSSB-1
 export function App(): ReactNode {
   const { path, search } = useLocation();
   // A DOCS TAB (desktop polish wave 174, `lib/docTab.ts`): it draws the reader alone and is quiet. It opens no fleet
@@ -165,6 +182,12 @@ export function App(): ReactNode {
   const digestDay = route === 'digest' ? new URLSearchParams(search).get('day') : null;
   const set = SKIN_SETS[useSkin()];
   const view = shellViewOf(path);
+  // A Settings visit suspends the chat's effects (including its connection)
+  // but preserves its in-memory composer, chips and selection until Back.
+  const chatKey = sessionId !== null ? 'session:' + sessionId : route === 'overlord' ? 'overlord' : null;
+  const [previousChat, setPreviousChat] = useState<string | null>(null);
+  const mountedChatKey = settings && !authLost && !blocked ? previousChat : chatKey;
+  if (mountedChatKey !== previousChat) setPreviousChat(mountedChatKey);
   // A ROUTE CHANGE PUTS THE DETAIL PANE BACK AT THE TOP (D-161).
   //
   // `.shell-detail` is ONE persistent DOM node (the frame's keyed `detail`
@@ -240,10 +263,10 @@ export function App(): ReactNode {
     <HomeRoute />
   ) : route === 'overlord' ? (
     <OverlordRoute />
-  ) : sessionId !== null ? loading(
+  ) : sessionId !== null ? (
     // key remounts per session so per-session UI state (terminal drawer,
     // pickers) never leaks across a sidebar switch.
-    <SessionScreen key={sessionId} id={sessionId} />
+    <SessionRoute key={sessionId} id={sessionId} />
   ) : route === 'setup' ? (
     <SetupRoute />
   ) : route === 'archive' ? (
@@ -336,12 +359,21 @@ export function App(): ReactNode {
       {authLost && <LoginScreen />}
       {blocked && <BlockScreen />}
       <ShellFrame set={set} view={view} detailRef={detail}
-                  {...(route === 'item' ? { nav: (fleet: ReactNode) => <ItemListColumn param={at!.param} fleet={fleet} /> } : {})}>
+                  {...(route === 'overlord' ? { nav: () => <div id="throne-nav" /> } : route === 'item' ? { nav: (fleet: ReactNode) => <ItemListColumn param={at!.param} fleet={fleet} /> } : {})}>
         {/* THE RESUME BANNER ON EVERY ROUTE (accounts plan Task A23, D-7871 (3); spec §6.2): a sign-in this session
             started that waits for its code. The fleet's banner stack shows it on a desk and on a phone's fleet view;
             here, the top of the detail pane, on a phone's other views, so one instance is on screen at a time. */}
         <AuthResumeInDetail view={view} />
-        <RenderBoundary where="detail" resetKey={path + search} fallback={(e) => <ScreenFallback error={e} />}>{ladder}</RenderBoundary>
+        <RenderBoundary where="detail" resetKey={path + search} fallback={(e) => <ScreenFallback error={e} />}>
+          {mountedChatKey !== null && (
+            <Activity key={mountedChatKey} mode={settings ? 'hidden' : 'visible'}>
+              {settings
+                ? mountedChatKey === 'overlord' ? <OverlordRoute /> : <SessionRoute key={mountedChatKey.slice(8)} id={mountedChatKey.slice(8)} />
+                : ladder}
+            </Activity>
+          )}
+          {chatKey === null && ladder}
+        </RenderBoundary>
       </ShellFrame>
       <FleetFlows />
       {/* The ⌘K palette, the shortcut sheet and the global keys (D-5103),

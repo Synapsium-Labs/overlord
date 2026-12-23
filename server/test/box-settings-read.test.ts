@@ -1082,3 +1082,149 @@ describe('version 2: the largest document, the view and the lane', () => {
     for (const k of isSet) expect(res.body).not.toMatch(new RegExp(`"key":"${k}"[^}]*"value"`));
   });
 });
+
+// @promise OVD-S101
+it('settings-3b: a box that answers and one that does not: Export reads each fresh over the agent link, the first box\'s values are current and its export pasted back plans no line, and the second shows as unreadable', async () => {
+  // A remote fleet with two live node rows. The fleet box answers the agent link's settings-write op, the one fleet-io method
+  // faked here; the server box's own read finds no ccrc launcher in this fixture home, so it does not answer.
+  const home = mkTmp('bsr-3b-fresh-');
+  seedRoster(home);
+  const cfg = loadConfig({ CCRC_HOME: home });
+  mkdirSync(cfg.ccrcDir, { recursive: true });
+  const coord = new CoordStore(openCoordDb(join(cfg.ccrcDir, 'coord.db')));
+  const fleetId = '5e77e000-0000-4000-8000-000000000001';
+  const serverId = '5e77e000-0000-4000-8000-000000000002';
+  for (const [nodeId, role, label] of [[fleetId, 'fleet', FLEET_LABEL], [serverId, 'server', SERVER_LABEL]] as const) {
+    expect(coord.upsertNodeMeasurement({
+      nodeId, role, label, currentVersion: null, currentSha: null, currentRef: null, currentBuiltAt: null, currentDirty: null,
+      stampRead: 'absent', installState: 'unknown', provenance: 'unknown', caps: [SETTINGS_CAP], agentOps: ['settings-write'],
+      highestVersion: null, previousVersion: null, floorRead: 'unmeasured', previousRead: 'unmeasured', os: 'linux',
+      measuredAt: 1000, report: null,
+    }).ok).toBe(true);
+  }
+  // The fleet box's ccrc.env, and the version-2 document its verb prints for `show`: every shown key once, a key ccrc.env names
+  // from `file` and any other value key at a built-in value.
+  const env = new Map<string, string>([['CCRC_SESSION_SLICE_MEMORY_MAX', '6G']]);
+  const showText = (): string => JSON.stringify({
+    v: 2, at: 1_700_000_000, reader: 'shell',
+    settings: BOX_SETTINGS_SHOWN.map((key) => {
+      const cls = BOX_SETTING_SPECS[key].cls;
+      const v = env.get(key);
+      if (cls === 'is-set') return { key, state: 'ok', from: 'default' };
+      if (cls === 'origin') return { key, state: 'ok', value: 'default', from: 'default' };
+      return { key, state: 'ok', value: v ?? '1', from: v === undefined ? 'default' : 'file' };
+    }),
+    deadline: { plainMs: 1, minMs: 1, maxMs: 1 }, backups: { state: 'unmeasured', why: 'none' }, disk: { state: 'unmeasured', why: 'none' },
+  });
+  const calls: { sub: string }[] = [];
+  const settingsWrite = async (call: { sub: string }) => {
+    calls.push(call);
+    return call.sub === 'show' ? { kind: 'exited', code: 0, stdout: showText() } : { kind: 'refused', why: 'bad-sub' };
+  };
+  const d: Deps = {
+    cfg: { ...cfg, fleetMode: 'remote' }, runCcd: ccdRunner(failingRunner, cfg), tmux: new Tmux(failingRunner),
+    io: Object.assign({}, localIO, { settingsWrite }), queue: new KeyedQueue(), time: fakeTime().ports, mailToken: 'f'.repeat(64), coord,
+  };
+  const app = await buildServer(d);
+  await app.ready();
+  opened.push({ app, coord });
+  const first = await app.inject({ method: 'GET', url: '/api/settings' });
+  expect(first.statusCode).toBe(200);
+  const document = (first.json() as { document: { boxes: Record<string, Record<string, unknown>> } }).document;
+  expect(calls.map((c) => c.sub), 'Export asks the fleet box show over the link').toEqual(['show']);
+  expect(document.boxes[fleetId]!['sessionSliceMemoryMax']).toBe('6G');
+  expect(document.boxes[serverId]!['sessionSliceMemoryMax']).toEqual({ unreadable: true });
+  // The export pasted back plans no line, and Check read the box fresh again to plan it.
+  const plan = await app.inject({ method: 'POST', url: '/api/settings/plan', payload: { text: JSON.stringify(document, null, 2) } });
+  expect(plan.statusCode).toBe(200);
+  expect((plan.json() as { plan: { lines: unknown[] } }).plan.lines).toEqual([]);
+  expect(calls.map((c) => c.sub)).toEqual(['show', 'show']);
+  // A value changed on the box since is what the next Export shows: no held or five-minute copy stands in for it.
+  env.set('CCRC_SESSION_SLICE_MEMORY_MAX', '7G');
+  const again = (await app.inject({ method: 'GET', url: '/api/settings' })).json() as { document: { boxes: Record<string, Record<string, unknown>> } };
+  expect(again.document.boxes[fleetId]!['sessionSliceMemoryMax']).toBe('7G');
+}, 60_000);
+
+// @promise OVD-S102
+it('settings-3b: a pasted change to a box key: Apply has the box verb write it guarded by the exported value, and a value changed since is reported moved and not written', async () => {
+  // Sign-in armed (Apply refuses while it is dark), a remote fleet whose one live node is the fleet box, reached through the
+  // agent link's settings-write op: the one fleet-io method, faked here as the box verb answers it.
+  const home = mkTmp('bsr-3b-write-');
+  seedRoster(home);
+  const cfg = loadConfig({ CCRC_HOME: home });
+  mkdirSync(cfg.ccrcDir, { recursive: true });
+  const passphrase = 'fixture passphrase for the box write case';
+  const hashed = spawnSync(REAL('node'), ['-e', 'const c = require("node:crypto"); const s = c.randomBytes(16);'
+    + ' const d = c.scryptSync(' + JSON.stringify(passphrase) + ', s, 32, { N: 1024, r: 8, p: 1 });'
+    + ' console.log("scrypt$N=1024,r=8,p=1$" + s.toString("base64") + "$" + d.toString("base64") + "$gen=1");'], { encoding: 'utf8' });
+  expect(hashed.status, hashed.stderr).toBe(0);
+  writeFileSync(cfg.authSecretPath, hashed.stdout, { mode: 0o600 });
+  const coord = new CoordStore(openCoordDb(join(cfg.ccrcDir, 'coord.db')));
+  const fleetId = '5e77e000-0000-4000-8000-000000000003';
+  expect(coord.upsertNodeMeasurement({
+    nodeId: fleetId, role: 'fleet', label: FLEET_LABEL, currentVersion: null, currentSha: null, currentRef: null, currentBuiltAt: null,
+    currentDirty: null, stampRead: 'absent', installState: 'unknown', provenance: 'unknown', caps: [SETTINGS_CAP],
+    agentOps: ['settings-write'], highestVersion: null, previousVersion: null, floorRead: 'unmeasured', previousRead: 'unmeasured',
+    os: 'linux', measuredAt: 1000, report: null,
+  }).ok).toBe(true);
+  // The box: its ccrc.env, the document `show` prints, and `set` as the verb answers it, comparing --expect with the value its
+  // own view gives the key. `movedTo` is another writer changing the key just before the console's write reaches the box.
+  const env = new Map<string, string>([['CCRC_SESSION_SLICE_MEMORY_MAX', '6G']]);
+  let movedTo: string | null = null;
+  const showText = (): string => JSON.stringify({
+    v: 2, at: 1_700_000_000, reader: 'shell',
+    settings: BOX_SETTINGS_SHOWN.map((key) => {
+      const cls = BOX_SETTING_SPECS[key].cls;
+      const v = env.get(key);
+      if (cls === 'is-set') return { key, state: 'ok', from: 'default' };
+      if (cls === 'origin') return { key, state: 'ok', value: 'default', from: 'default' };
+      return { key, state: 'ok', value: v ?? '1', from: v === undefined ? 'default' : 'file' };
+    }),
+    deadline: { plainMs: 1, minMs: 1, maxMs: 1 }, backups: { state: 'unmeasured', why: 'none' }, disk: { state: 'unmeasured', why: 'none' },
+  });
+  const sets: { sub: string; key?: string; value?: string; expect?: string }[] = [];
+  const settingsWrite = async (call: { sub: string; key?: string; value?: string; expect?: string }) => {
+    if (call.sub === 'show') return { kind: 'exited', code: 0, stdout: showText() };
+    sets.push(call);
+    const key = call.key ?? '';
+    if (movedTo !== null) { env.set(key, movedTo); movedTo = null; }
+    if ((env.get(key) ?? '1') !== call.expect) {
+      return { kind: 'exited', code: 1, stdout: 'moved: ' + key + ': the box\'s settings files no longer give the value --expect names; nothing was written\n' };
+    }
+    env.set(key, call.value ?? '');
+    return { kind: 'exited', code: 0, stdout: 'written: ' + key + ': ' + (call.value ?? '') + '\n' };
+  };
+  const d: Deps = {
+    cfg: { ...cfg, fleetMode: 'remote', authEnabled: true, cookieSecure: false }, runCcd: ccdRunner(failingRunner, cfg),
+    tmux: new Tmux(failingRunner), io: Object.assign({}, localIO, { settingsWrite }), queue: new KeyedQueue(), time: fakeTime().ports,
+    mailToken: 'f'.repeat(64), coord,
+  };
+  const app = await buildServer(d);
+  await app.ready();
+  opened.push({ app, coord });
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { passphrase } });
+  expect(login.statusCode, login.body).toBe(204);
+  const setCookie = login.headers['set-cookie'];
+  const line = Array.isArray(setCookie) ? setCookie[0]! : String(setCookie);
+  const cookie = line.slice(0, line.indexOf(';'));
+  const keyPath = 'boxes.' + fleetId + '.sessionSliceMemoryMax';
+  const applyOnce = async (to: string) => {
+    const exported = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } });
+    expect(exported.statusCode).toBe(200);
+    const paste = (exported.json() as { document: { boxes: Record<string, Record<string, unknown>> } }).document;
+    paste.boxes[fleetId]!['sessionSliceMemoryMax'] = to;
+    const res = await app.inject({ method: 'POST', url: '/api/settings/apply', headers: { cookie },
+      payload: { text: JSON.stringify(paste, null, 2) } });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { lines: { path: string; outcome: string }[] }).lines;
+  };
+  // The change is written by the box verb, guarded by the value the export showed.
+  expect(await applyOnce('8G')).toEqual([expect.objectContaining({ path: keyPath, outcome: 'applied' })]);
+  expect(sets).toEqual([{ sub: 'set', key: 'CCRC_SESSION_SLICE_MEMORY_MAX', value: '8G', expect: '6G' }]);
+  expect(env.get('CCRC_SESSION_SLICE_MEMORY_MAX')).toBe('8G');
+  // Another writer moves the key after the plan: the guard holds, the line is reported moved, and the pasted value is not written.
+  movedTo = '9G';
+  expect(await applyOnce('10G')).toEqual([expect.objectContaining({ path: keyPath, outcome: 'moved' })]);
+  expect(sets[1]).toEqual({ sub: 'set', key: 'CCRC_SESSION_SLICE_MEMORY_MAX', value: '10G', expect: '8G' });
+  expect(env.get('CCRC_SESSION_SLICE_MEMORY_MAX')).toBe('9G');
+}, 60_000);

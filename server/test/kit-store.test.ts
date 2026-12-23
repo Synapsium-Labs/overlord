@@ -322,7 +322,9 @@ describe('kitEvents', () => {
 describe('the one writer of the kit tables', () => {
   const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
   // `kit_service_sign_ins` (migration 153, Kit W5) has its own one writer, `kit/oauthStore.ts`, held by the census below.
-  const WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_(?!service_sign_ins\b)/i;
+  // `kit_gateway_calls` (Kit wave 23) has its own too, `kit/gatewayJournal.ts`.
+  const WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_(?!(?:service_sign_ins|gateway_calls)\b)/i;
+  const CALL_WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_gateway_calls\b/i;
   const SIGN_IN_WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_service_sign_ins\b/i;
   const tsFiles = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
     const p = path.join(dir, n);
@@ -334,6 +336,12 @@ describe('the one writer of the kit tables', () => {
 
   it('holds every INSERT INTO, UPDATE and DELETE FROM of a kit_ table in kit/kitStore.ts', () => {
     expect(holders((f) => readFileSync(f, 'utf8'))).toEqual(['kit/kitStore.ts']);
+  });
+
+  it('sees the install tables\' writes (Kit W25): kit_installs and kit_package_templates are held to kitStore.ts too', () => {
+    for (const sql of ['INSERT INTO kit_installs (id) VALUES (1)', 'UPDATE kit_installs SET state = 1', 'INSERT OR REPLACE INTO kit_package_templates (name) VALUES (1)',
+      'DELETE FROM kit_package_templates']) expect(WRITE.test(sql), sql).toBe(true);
+    // The census below holds every such write to kitStore.ts (the case after this one), so these tables need no source pin of their own.
   });
 
   it('is proven live: a planted write in another file is found', () => {
@@ -352,5 +360,13 @@ describe('the one writer of the kit tables', () => {
     const planted = (f: string): string =>
       (f.endsWith('kit/decideKit.ts') ? 'db.exec("delete from kit_service_sign_ins")' : readFileSync(f, 'utf8'));
     expect(holders(planted, SIGN_IN_WRITE)).toEqual(['kit/decideKit.ts', 'kit/oauthStore.ts']);
+  });
+
+  it('holds every write of kit_gateway_calls in kit/gatewayJournal.ts (Kit wave 23), proven live by a planted one', () => {
+    expect(holders((f) => readFileSync(f, 'utf8'), CALL_WRITE)).toEqual(['kit/gatewayJournal.ts']);
+    expect(WRITE.test('INSERT INTO kit_gateway_calls (at) VALUES (1)')).toBe(false);
+    expect(WRITE.test('INSERT INTO kit_gateway_calls_old (at) VALUES (1)')).toBe(true);
+    const planted = (f: string): string => (f.endsWith('kit/decideKit.ts') ? 'db.exec("delete from kit_gateway_calls")' : readFileSync(f, 'utf8'));
+    expect(holders(planted, CALL_WRITE)).toEqual(['kit/decideKit.ts', 'kit/gatewayJournal.ts']);
   });
 });

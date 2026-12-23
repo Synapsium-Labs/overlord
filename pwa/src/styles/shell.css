@@ -207,7 +207,7 @@
 @media (min-width: 900px) {
   .app-shell {
     display: grid;
-    grid-template-columns: clamp(300px, 25vw, 380px) minmax(0, 1fr);
+    grid-template-columns: clamp(210px, 17.5vw, 266px) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
@@ -425,6 +425,12 @@
 
   /* Fleet as a sidebar: drop the centered 640 cap + 100dvh min so it fills and
      scrolls within the nav pane. (Accounts now live in the top bar, not here.) */
+  /* Keep the session count beside Runs as the desktop column narrows. */
+  .shell-nav .fleet-runs-line > .fleet-count {
+    flex: 1 1 min-content;
+    line-height: var(--lh-normal);
+    text-wrap: balance;
+  }
   .shell-nav .fleet {
     max-width: none;
     min-height: 0;
@@ -439,6 +445,64 @@
      it on the sidebar line so the transition never captures a duplicate. */
   .shell-nav .sess-open {
     view-transition-name: none !important;
+  }
+
+  /* Waiting replaces the project list with decision controls. */
+  .app-shell:has(.shell-nav .wl-beside) { grid-template-columns: 280px minmax(0, 1fr); }
+  .shell-nav .bucket-bar { gap: 2px; }
+  .shell-nav .bucket-bar :is(.class-chooser, .bucket-head) {
+    padding-inline: 2px;
+    gap: 2px;
+  }
+  .shell-nav .fleet-archived-row {
+    font-family: var(--family-ui);
+    font-size: var(--fs-xs);
+    padding-inline: 0;
+  }
+  .shell-nav [data-banner="disk"] [role="status"] {
+    padding-inline: var(--sp-1);
+    font-size: var(--fs-xs);
+    font-family: var(--family-ui);
+  }
+  .shell-nav .sess-line:not(:has(.sess-meta--context, .sess-marker)) {
+    padding-inline: var(--sp-1);
+    column-gap: var(--sp-1);
+  }
+  .shell-nav .sess-line:not(:has(.sess-meta--context, .sess-marker)) .sess-label-fit {
+    word-break: break-all;
+  }
+  .shell-nav .sess-meta :is(.sess-child, .sess-pw-wave) { max-width: 100%; white-space: normal; }
+  .shell-nav .proj-card-toggle > :is(.proj-card-pin, .proj-card-stranded, .proj-card-last, .proj-card-count) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .shell-nav .fleet-list:has(.proj-card) { margin-inline: calc(-1 * var(--sp-2)); }
+  .shell-nav .proj-card { padding-inline: var(--sp-1); }
+  .shell-nav .proj-card .sess-line { padding-inline: var(--sp-1); }
+
+  /* Let long context and stall warnings use the full row below the lamp and action.
+     Reserve their hit areas on the title line in both skins. */
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) > * { grid-row: 1; }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) > :first-child { grid-column: 1; }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body {
+    grid-column: 1 / -1;
+    display: block;
+  }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body > .sess-open {
+    display: flex;
+    min-height: var(--tap-min);
+    align-items: center;
+    margin-inline: var(--sp-4) calc(var(--tap-min) + var(--sp-2));
+  }
+  .shell-nav .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-actions {
+    align-self: start;
+    margin-top: calc((var(--tap-min) - var(--sp-8)) / 2);
+  }
+  .shell-nav .ins-row .sess-line:has([data-marker="ctx"], [data-marker="stalled"]) .sess-body > .sess-meta:not(.sess-meta--context) {
+    float: none;
+    margin-inline: 0;
+    justify-content: flex-start;
   }
 
   /* Session fills the detail pane edge-to-edge — use the whole width (the
@@ -805,4 +869,62 @@
   @media (hover: hover) {
     .coord-entry:hover > svg { transform: translateX(var(--sp-1)); }
   }
+}
+
+/* A fixed-size open ring follows live work in the navigator and transcript. */
+.work-pulse {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  flex: none;
+  border: 2px solid var(--status-busy);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-pulse { animation: work-orbit 1.1s linear infinite; }
+}
+@keyframes work-orbit { to { transform: rotate(1turn); } }
+
+/* Reserve one touch target at the end of the existing phone header. */
+@media (max-width: 899.98px) {
+  .shell-detail > .phone-settings {
+    position: absolute;
+    z-index: calc(var(--z-header) + 1);
+    top: calc(var(--safe-top) + var(--sp-2));
+    inset-inline-end: calc(env(safe-area-inset-right, 0px) + var(--sp-2));
+    width: var(--tap-min);
+    height: var(--tap-min);
+    padding: 0;
+    justify-content: center;
+  }
+  .shell-detail:has(> .phone-settings) :is([data-page-scaffold] > header > div, .ph-context, .wl-head, .ep-head, .digest-head, .wi-nav) {
+    padding-inline-end: calc(var(--tap-min) + var(--sp-3) + env(safe-area-inset-right, 0px));
+  }
+  .shell-detail:has(> .phone-settings) .docs-screen > .docs-head > :is(.docs-head-bar, .docs-compact-bar) {
+    margin-inline-end: calc(var(--tap-min) + var(--sp-1));
+  }
+  .shell-detail:has(> .phone-settings) .docs-screen > .docs-full .docs-actions {
+    column-gap: var(--sp-1);
+  }
+  /* The resume prompt stays first and its Continue button remains clear. */
+  .shell-detail:has(> .phone-settings) > .auth-resume {
+    margin-inline-end: calc(var(--tap-min) + var(--sp-4) + env(safe-area-inset-right, 0px));
+  }
+  .shell-detail:has(> .phone-settings) .ref-session-head {
+    column-gap: var(--sp-1);
+    padding-inline: var(--sp-2);
+  }
+  /* Only the action row shares space with Settings. The title keeps
+     the full line when it wraps beneath the actions. */
+  .shell-detail:has(> .phone-settings) .chat-head > :is(.chat-head-actions, .keycap--esc):last-child {
+    margin-inline-end: calc(var(--tap-min) + var(--sp-2) + env(safe-area-inset-right, 0px));
+  }
+  /* Keep the gear with the sticky decision controls. Compact the labels,
+     keeping the full tap area and letting narrower phones wrap naturally. */
+  .shell-detail:has(.wi-nav) > .phone-settings { position: fixed; }
+  .shell-detail:has(> .phone-settings) :is(.wi-nav, .wi-steps-nav) { column-gap: var(--sp-1); }
+  .shell-detail:has(> .phone-settings) .wi-nav :is(.wi-back, .wi-step) { font-size: var(--fs-sm); }
 }

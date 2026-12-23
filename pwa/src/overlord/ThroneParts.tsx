@@ -159,7 +159,9 @@ export function ReportsPanel({ children }: { readonly children: ReactNode }): Re
         variant="ghost" size="fit" className="ov-reports-toggle" aria-expanded={open} aria-controls={bodyId}
         data-throne-reports-toggle="" onClick={flip}
       >
+        <Icon name="layout-list" size={16} />
         {THRONE_WORDS.reports}
+        <Icon name="chevron-down" size={16} />
       </Button>
       <div id={bodyId} className="ov-reports-body" data-throne-reports-body="">{children}</div>
     </section>

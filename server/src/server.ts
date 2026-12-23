@@ -66,7 +66,10 @@ import { measuredIdentity, measuredProjectOf, readRegistryMeasured, readSessionR
 import type { SessionRecord } from './registry.js';
 import { readHookState } from './hookstate.js';
 import { FLEET_ROWS_MAX_AGE_MS, fleetRowsUsable, listProjects, listProjectsWalked, ProjectWalkCache, type CcdResult } from './lifecycle.js';
-import { localIO } from './io.js';
+import { localIO, localSettingsWrite } from './io.js';
+import { FLEET_LABEL, SERVER_LABEL } from './update/inventory.js';
+import { FreshBoxSettings, askByLabel, type BoxSettingsNodes } from './update/boxSettingsFresh.js';
+import { boxSettingWriters } from './update/boxSettingWriter.js';
 import { registerSetupRoutes } from './setup/routes.js';
 import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
@@ -101,13 +104,14 @@ import { rollIdleWriters } from './coord/rollIdleAct.js';
 import { renewalSettingWriters } from './continuity/renewalSettings.js';
 import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
-import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { boxSourceOf, gatherReadings, type BoxSettingsSource } from './settings/readings.js';
 import { projectsListingVerdict } from './settings/projectsListing.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
+import { packageTemplateSourceOf } from './kit/templateSource.js';
 import { kitArmReadFor } from './kit/kitArmRead.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
@@ -152,6 +156,11 @@ import { readHomeCensus } from './kit/homeCensus.js';
 import { mcpRemote } from './kit/mcpRemote.js';
 import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
+import { GatewayJournal } from './kit/gatewayJournal.js';
+import { registerKitTwgRoutes } from './kit/twgRoutes.js';
+import { twgWiringOf } from './kit/twgWiring.js';
+import { createInstallLane } from './kit/installLane.js';
+import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
 import { OAuthStore, passthroughRowsOf } from './kit/oauthStore.js';
 import { GATEWAY_SERVICES } from '../../shared/gateway.js';
@@ -376,6 +385,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // The Flows list (Kit W25): the templates it lists now include a package's own `flows/<stem>.json` text, a third party's.
+  '/api/flows',
   // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
   '/api/programmes/:slug/mail',
   // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
@@ -439,12 +450,14 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   // is served; a text the masker would change is refused there, so this hook never changes a frame it passes.
   '/api/testbox/frames',
   // The kit's three reads (Kit W1 A8): a census `detail` is ccd's own words, and a name is what a home or an operator wrote.
-  '/api/kit', '/api/kit/drift', '/api/kit/seed',
+  '/api/kit', '/api/kit/drift', '/api/kit/seed', '/api/kit/installs',
   // The hand run's kit read (Kit W3 PR B): package names an operator wrote; a masked change fails `ccd kit-run`'s digest check.
   '/api/kit/route',
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
   // and no body. Neither holds a token, but the one hook masks them like every kit read.
   '/api/kit/services', '/api/kit/oauth/callback',
+  // The twg sign-in's state (Kit wave 23): a state word and a time, never the device address or code; masked as every kit read is.
+  '/api/kit/twg/sign-in',
   // Comments on a document section's destination read (spec 2026-11-30 §10, SC1): a programme slug and a session id.
   '/api/doc-comments/destination',
   // The console's list of its comments (SC2): the reader's words, a coordinator's answer and a label read from a document.
@@ -2348,7 +2361,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     hookStateOf: (id) => watcher?.currentHookStates().get(id) ?? null,
   };
   const operatorDoors = (): OperatorDoorWiring => ({ knownId, answerDeps: operatorDoorDeps, gate: accountGate });
-  const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf);
+  // The twg arm (Kit wave 23): the server's own Atlassian CLI, composed once (`kit/twgWiring.ts`) for the gateway's cli service, the
+  // five console doors, the Kit page's row and the `kit-gateway-cli` row's Live check, which the Shadow lanes door asks. Building it
+  // reads and starts nothing.
+  const twg = twgWiringOf({
+    ccrcDir: deps.cfg.ccrcDir, mode: deps.cfg.fleetMode, isolation: () => deps.isolation, fleetState: () => deps.fleetState,
+    now: () => deps.time.clock.wall(),
+  });
+  const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf, twg.arm);
   // The dead-coordinator lane (workspace lifecycle §5.4) ends a programme only on this same serialiser: the watcher is
   // handed the sweep's abandon here, and has no other way to close a run. Called optionally: a test's stand-in watcher
   // (a structural double, not a `FleetWatcher`) carries no such method, and has no lane to hand it to.
@@ -2484,6 +2504,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     random: (n) => new Uint8Array(randomBytes(n)), sha256: (s) => new Uint8Array(createHash('sha256').update(s).digest()),
     now: () => deps.time.clock.wall(),
   });
+  const gatewayJournal = deps.coord === undefined ? undefined : new GatewayJournal(deps.coord.db);
   // The credential gateway's two box-token doors (Kit W4, Task 5): the same attribution, the fleet box's reads, the Shadow lanes
   // row `kit-gateway` read at each call, and the Linear proxy's in-process entry over the SAME deps, so the proxy stays the one
   // owner of the key, the buckets, the policy point and the journal. Its budget and its record are built inside, one per server.
@@ -2504,7 +2525,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       // egress profile (review 4749 F3; the verdict's `gatewayPassthroughInput` composes the two).
       mask: (text) => (deps.masker ?? SHAPE_ONLY_MASKER).maskText(text),
     },
+    // Kit wave 23: the cli services, each decided by its own row (`kit-gateway-cli` for twg), with the durable record beside the ring.
+    cli: {
+      lane: (lane) => (deps.coord !== undefined && laneArmRowViewOf(lane, deps.coord.laneArmSetting(lane), laneArmGate(lane)).live ? 'live' : 'shadow'),
+      runner: () => twg.runner,
+      mask: (text) => (deps.masker ?? SHAPE_ONLY_MASKER).maskText(text),
+      ...(gatewayJournal === undefined ? {} : { journal: (row) => { gatewayJournal.append(row); } }),
+    },
   });
+  // The twg sign-in's five console doors (Kit wave 23): behind the account gate, the sign-in with a step-up, none the box token's.
+  registerKitTwgRoutes(app, { gate: accountGate, signIn: () => twg.signIn, runner: () => twg.runner, slot: twg.slot, host: twg.host,
+    staging: twg.staging, platform: twg.platform });
   // The caller identity port (Overlord W1 gates A, §3.6 H2): its one adapter, over the readers the continuity routes take.
   const identity = attributionIdentity({
     attribute: (id, uuid, field) => attributionVerdict(deps.io, deps.cfg, id, uuid, field),
@@ -2856,7 +2887,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerFaceRoutes(app, { coord: deps.coord, list: () => readPrivateNameList(deps.operatorModel, deps.cfg.ccrcDir) });
   // Kit wave 15 PR A: every Flows write asks the account gate first (`flows/routes.ts`'s header).
   // Kit wave 19: Publish, the default and a move ask the kit store whether it can serve a flow's packages (`needs-packages`).
-  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db) });
+  registerFlowsRoutes(app, { coord: deps.coord, gate: accountGate, needsOf: flowNeedsPortOf(() => deps.coord?.db),
+    packageTemplateFiles: packageTemplateSourceOf(() => deps.coord?.db), masker: deps.masker ?? SHAPE_ONLY_MASKER });
   // Comments on a document section's reader doors (spec 2026-11-30 §5, §6): the destination read (SC1), the send and the list
   // (SC2), behind the account gate, over the Docs index the server reads itself, the committed whole read, the store file's
   // functions (its one writer's transaction among them), bound here to the open store's handle, since binding is the
@@ -3368,8 +3400,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const settingsPoolsRead = () => readProjectPools(deps.io, deps.cfg,
     (timeoutMs, signal) => deps.io.readdirMeasured(deps.cfg.registryDir, timeoutMs, signal).then((r) => (r.ok ? r.entries : null)),
     PROJECT_POOLS_REQUEST_BUDGET_MS);
-  const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
-    box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+  // settings-3b: the fresh box read. The fleet node's row goes through the fleet io (the agent's `settings-write` op); the
+  // server's own row is read locally through its own launcher (in local mode `deps.io` is `localIOFor(home)`, so both
+  // reach this box).
+  const boxNodes: BoxSettingsNodes = {
+    list: () => deps.coord === undefined ? { ok: false, why: 'no coordination store' } : { ok: true, nodes: deps.coord.nodes() },
+    ask: askByLabel({ [FLEET_LABEL]: (call) => deps.io.settingsWrite(call), [SERVER_LABEL]: (call) => localSettingsWrite(deps.cfg.home, call) }),
+  };
+  const freshBoxSettings = new FreshBoxSettings(boxNodes);
+  const freshBox = async () => freshBoxSettings.sourceOf(await freshBoxSettings.read());
+  const settingsRead = (box?: BoxSettingsSource) => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+    box: box ?? boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
     // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
     capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
       watcher === undefined ? undefined : () => watcher.hostMachine(),
@@ -3386,7 +3427,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return { ok: true, projects: listed.projects.map((p) => ({ name: p.name, pool: poolFor(pools, p.name) })) };
     } } });
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
-    snapshots: settingsSnapshots, read: settingsRead });
+    snapshots: settingsSnapshots, read: settingsRead, freshBox });
   // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
   const settingWriters = new Map<string, SettingWriter>();
   if (deps.coord !== undefined) {
@@ -3408,7 +3449,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     runCcd: deps.runCcd, fleetState: () => deps.fleetState }));
   registerSettingWriters(settingWriters, linkingSettingWriters({ coord: deps.coord, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
     now: () => Date.now() }));
-  registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
+  registerSettingWriters(settingWriters, boxSettingWriters({ fresh: freshBoxSettings, nodes: boxNodes }));
+  registerSettingsApplyRoutes(app, { freshBox, read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
     // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
     authority: () => { const r = deps.overlordAuthority?.readVerified(); return authorityFold(r?.kind === 'records' ? r.records : []); },
@@ -3435,6 +3477,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const catalogFailed = kitOAuth?.catalogFailed() ?? {};
       return Object.keys(catalogFailed).length === 0 ? view : { ...view, catalogFailed };
     },
+    gatewayCli: () => gateway.cliRing.view(),
     mailToken: () => deps.mailToken ?? null });
   // The console sign-in doors (Kit W5, Task 6): every one behind the account gate (the sign-in with a step-up), none the box
   // token's. `origin` is `CCRC_ORIGIN` as set, never its localhost default: the callback mode refuses `origin-unset` without it.
@@ -3445,6 +3488,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       const c = await readHomeCensus(deps.runCcd, deps.fleetState);
       return c.kind === 'read' ? c.line.homes : null;
     },
+    twg: twg.view,
+  });
+  // The package install doors (Kit W25): behind the account gate, none the box token's. The lane runs the test box's fetch over the
+  // agent link and the delivery through the one `TestboxAdminOps` arm; the boot settle runs here, as the doors register.
+  const installLane = createInstallLane({ db: () => deps.coord?.db, io: () => deps.io, admin: () => deps.testboxAdmin, now: () => deps.time.clock.wall() });
+  registerKitInstallRoutes(app, {
+    gate: accountGate, db: () => deps.coord?.db, lane: () => installLane, fleetState: () => deps.fleetState, now: () => deps.time.clock.wall(),
+    flowReads: () => deps.coord,
   });
   registerDecisionModelRoutes(app, {
     store: () => deps.decisions?.store, ccrcDir: deps.cfg.ccrcDir, gate: accountGate, time: deps.time, notice,
@@ -3468,7 +3519,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     notice, build: deps.build?.version ?? null,
     // Kit W24: a switch item's Live on a Kit launch row asks the fleet box's package store, as the Shadow lanes door does.
     ...(deps.coord === undefined ? {} : {
-      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, live),
+      kitArm: (lane, live) => kitArmReadFor({ coord: deps.coord!, runCcd: deps.runCcd, fleetState: () => deps.fleetState, twgArm: twg.arm }, lane, live),
     }),
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },

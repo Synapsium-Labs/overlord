@@ -21,6 +21,7 @@ import { registerSettingsApplyRoutes } from '../src/settings/applyRoutes.js';
 import { composeDocument } from '../src/settings/compose.js';
 import { gatherReadings } from '../src/settings/readings.js';
 import { SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
+import { noFreshBox } from './settingsFixture.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const store = (): CoordStore => new CoordStore(openCoordDb(path.join(mkTmp('ccrc-roll-writer-'), '.ccrc', 'coord.db')));
@@ -79,9 +80,9 @@ describe('a paste applied through the real roll idle writer', () => {
     const read = () => readings(coord);
     const gate: AccountGate = () => ({ pass: true, actor: {} as AccountActor, sessionIdHash: 'h' });
     registerSettingsRoutes(a, { authEnabled: false, sessionAuth: () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }) as never,
-      mailToken: () => null, snapshots, read });
+      mailToken: () => null, snapshots, freshBox: noFreshBox, read });
     registerSettingsApplyRoutes(a, {
-      read, snapshots, writers: rollIdleWriters({ coord, notice, now: () => 7 }), gate,
+      freshBox: noFreshBox, read, snapshots, writers: rollIdleWriters({ coord, notice, now: () => 7 }), gate,
       operator: () => ({ kind: 'operator', subject: 'device-a 0123abcd' }) as unknown as RecordedActor,
       serial: (fn) => fn(), authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },
     });
@@ -108,9 +109,9 @@ describe('a paste applied through the real roll idle writer', () => {
     const snapshots = new SettingsSnapshots();
     const read = () => readings(coord);
     registerSettingsRoutes(a, { authEnabled: false, sessionAuth: () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }) as never,
-      mailToken: () => null, snapshots, read });
+      mailToken: () => null, snapshots, freshBox: noFreshBox, read });
     registerSettingsApplyRoutes(a, {
-      read, snapshots, writers: rollIdleWriters({ coord, notice: undefined, now: () => 7 }),
+      freshBox: noFreshBox, read, snapshots, writers: rollIdleWriters({ coord, notice: undefined, now: () => 7 }),
       gate: () => ({ pass: true, actor: {} as AccountActor, sessionIdHash: 'h' }),
       operator: () => ({ kind: 'operator', subject: 'device-a 0123abcd' }) as unknown as RecordedActor,
       serial: (fn) => fn(), authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },

@@ -495,12 +495,12 @@ const SANDBOX_VERDICT_SET: MutantSet<SandboxModule> = {
     { id: 'S16', old: "else if (!names(L.tools).some((t) => t.startsWith(door)))", new: 'else if (false)' },
     // W2r PR 2 (C89, plan question 4): the researcher's start-context property.
     { id: 'RA-ROLE-4 start-context read as held when unmeasured', old: "out.push(v('start-context', 'unmeasured', 'the start context was not read'))", new: "out.push(v('start-context', 'held', 'x'))" },
-    { id: 'RA-ROLE-4b printed context read as held', old: "else out.push(v('start-context', 'failed',", new: "else out.push(v('start-context', 'held'," },
+    { id: 'RA-ROLE-4b printed context read as held', old: "else out.push(failed('start-context', 'not-in-profile',", new: "else out.push(v('start-context', 'held'," },
     { id: 'RA-ROLE-4c start-context on every role\'s list', old: "if (expected.properties.includes('start-context')) {", new: 'if (true) {' },
     { id: 'RA-ROLE-4d every project is the Overlord\'s', old: 'else if (workspace.project !== expected.project)', new: "else if (workspace.project !== 'overlord')" },
     // renewal readings PR H: which failure is the account's (`fromAccount`)
-    { id: 'FA1 a missing skill is the account\'s', old: "if (missing.length > 0) return v(property, 'failed', `the profile's ${list(missing)} not loaded`);", new: "if (missing.length > 0) return v(property, 'failed', `the profile's ${list(missing)} not loaded`, true);" },
-    { id: 'FA2 an extra skill is not the account\'s', old: "if (extra.length > 0) return v(property, 'failed', `not in the profile: ${list(extra)}`, true);", new: "if (extra.length > 0) return v(property, 'failed', `not in the profile: ${list(extra)}`);" },
+    { id: 'FA1 a missing skill is the account\'s', old: "`the profile's ${list(missing)} not loaded`);", new: "`the profile's ${list(missing)} not loaded`, true);" },
+    { id: 'FA2 an extra skill is not the account\'s', old: "if (extra.length > 0) return failed(property, 'not-in-profile', `not in the profile: ${list(extra)}`, true);", new: "if (extra.length > 0) return failed(property, 'not-in-profile', `not in the profile: ${list(extra)}`);" },
     { id: 'FA3 any outside file is the account\'s', old: "f.type === 'User' && !f.inWorkspace", new: '!f.inWorkspace' },
     { id: 'FA4 a User file in the workspace is the account\'s', old: "f.type === 'User' && !f.inWorkspace", new: "f.type === 'User'" },
     { id: 'FA5 an extra tool is not the account\'s', old: "`not in the profile: ${list(extra)}`, true));\n    else if (!names", new: "`not in the profile: ${list(extra)}`));\n    else if (!names" },

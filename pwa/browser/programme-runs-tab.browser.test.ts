@@ -179,7 +179,7 @@ for (const width of WIDTHS) {
               return {
                 tap, vw: innerWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
                 boxes: [...fits('.prc-tab'), ...fits('[data-testid="programme-runs"]'), ...fits('[data-testid="programme-claims"]'), ...fits('li.prc-row'), ...fits('li.prc-claim')],
-                controls, headerShown: getComputedStyle(header).display !== 'none', panelWide: runs.getBoundingClientRect().width >= 64 * remPx,
+                controls, headerShown: getComputedStyle(header).display !== 'none', panelWide: runs.clientWidth - parseFloat(getComputedStyle(runs).paddingLeft) - parseFloat(getComputedStyle(runs).paddingRight) >= 64 * remPx,
                 path: { inside: path.getBoundingClientRect().right <= claim.right + 1, lines: Math.round(path.getBoundingClientRect().height / lineHeight), lineHeight, oneLine, room },
               };
             });

@@ -244,7 +244,17 @@ real values: `deploy/reference-fleet.md` (gitignored).
   the console read (D-9651, D-9652). Speed bumps, not walls. The classifier's forbidden row, the session hook's row and
   the child deny file and its bash twin name both verbs under both names. Bare `ccrc settings` and `ccrc settings --from
   timer`, which only read (`--write` records `~/.ccrc/box-settings.json`, never `ccrc.env`), stay open to every session;
-  so will `ccrc settings export` once wave S6 lands, and this build answers that it is not there yet.
+  so does `ccrc settings export` or `overlord settings export` (wave S6), which reads the console's settings document
+  through `ccrc-api settings show` (`overlord-api` where it is placed beside it; `GET /api/settings`, with the box token)
+  and prints it to stdout as JSON, writing no file. A box with no `ccrc-api` (a server-role box installs none) refuses
+  it and changes nothing.
+- **Host pairing, `ccrc pair preflight`, `ccrc pair status` and `ccrc pair connect` (and `overlord pair …`), is the
+  OPERATOR's, never a session's** (host pairing spec 2026-12-21, D12): `connect` is the pairing step between the server
+  box and the fleet box, over the server box's own SSH route, and `preflight` and `status` are its checks, run from the
+  operator's terminal too. Each refuses inside a Claude Code session with exit 2, before anything is read or run (a speed
+  bump, not a wall). The session hook's child deny arm refuses all three sub-words under both names, as an accident
+  guard that a script file or another interpreter runs past. Never run one against the live host from a shell or a
+  test: the suites run it in fixture HOMEs with a stand-in `ssh`.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
@@ -861,9 +871,21 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The package install doors (Kit W25), `POST /api/kit/installs`, `GET /api/kit/installs`, `POST /api/kit/installs/:id/confirm`
+  and `POST /api/kit/installs/:id/decline`, are session-gated when armed and consult no box token. Each asks the account gate,
+  so each refuses `auth-off` while sign-in is dark; Confirm takes the step-up when it trusts the source or when a layer or a
+  flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
+  which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
+  The console doors of the server's own Atlassian CLI sign-in (Kit wave 23), `POST /api/kit/twg/sign-in`,
+  `GET /api/kit/twg/sign-in`, `POST /api/kit/twg/sign-in/cancel`, `POST /api/kit/twg/check` and `POST /api/kit/twg/sign-out`,
+  are session-gated when armed and consult no box token. Each asks the account gate, the sign-in with a step-up and the others
+  without one, so each refuses `auth-off` while sign-in is dark. The device address and code go once to the console session that
+  started the sign-in, never to its state read, a log line, a feed row or a notice. None is EXEMPT. They register from
+  `server/src/kit/twgRoutes.ts`, which the census checks against a hand-kept `KIT_TWG_DOORS` in both directions, outside the
+  coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
-  settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
+  settings CLI's `overlord settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with
   sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
   hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   Check and Apply (wave S2), `POST /api/settings/plan` and `POST /api/settings/apply`, consult no box token and are

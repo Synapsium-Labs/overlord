@@ -1567,7 +1567,7 @@ _check_config() {
   [ -n "$token" ] || gaps+=("CCRC_AGENT_TOKEN is empty or absent")
   if [ "${#gaps[@]}" -gt 0 ]; then
     _dr_fail config "$BOX_ENV_FILE declares CCRC_FLEET=remote but $(_dr_join ${gaps[@]+"${gaps[@]}"}) — the server exits 1 at boot in exactly this state, before it listens on anything" \
-      "set both CCRC_AGENT_URL and CCRC_AGENT_TOKEN in ~/.ccrc/ccrc.env, or set CCRC_FLEET=local"
+      "run $NAME_CCRC pair connect <the fleet box's SSH destination> --agent-url <its agent's wss:// address> on this box, which writes both (host pairing), or set CCRC_FLEET=local"
     return 1
   fi
   _dr_pass config "$BOX_ENV_FILE present, fleet mode remote, and both CCRC_AGENT_URL and CCRC_AGENT_TOKEN are set (whether the agent ANSWERS is the 'fleet' check below)"
@@ -4620,6 +4620,15 @@ _check_pool-sync() {
     _dr_skip pool-sync "ccd-pool-sync.timer is not installed on this box — no control plane by configuration (--role both/--role server, the single-box default); this box places from the declared \$HOME/.ccrc/accounts.json tag instead, which is correct here"
     return 3
   fi
+  # NOT PAIRED YET (host pairing, call 7288): a fleet install writes no agent.env, and the service unit skips each run
+  # by `ConditionPathExists=%h/.ccrc/agent.env` until the pairing step writes it. `[ -e ]` is that condition's own
+  # test (it follows a link, so a dangling one is absent to both), and it reads nothing of the file. Only on a box with
+  # fleet evidence (`_dr_fleet_evidence`, the `fleet` check's own question, which reports the one not-paired WARN); a
+  # leftover timer on a server box, and a file that stands but cannot be read, go on to the arms below and FAIL.
+  if _dr_fleet_evidence && [ ! -e "$HOME/.ccrc/agent.env" ]; then
+    _dr_skip pool-sync "this fleet box is not paired yet: nothing to sync until '$DR_CCRC pair connect' runs on the server box"
+    return 3
+  fi
 
   # ABSENCE, on an INSTALLED box, is the false-PASS `_check_services` cannot
   # see: this node's own `ccd-pool-sync` oneshot has never once succeeded,
@@ -5128,6 +5137,12 @@ _check_update-sync() {
   local unit_path="$CCRC_UNIT_DIR/$(_dr_unit_file ccd-update-sync.timer)"
   if [ ! -f "$unit_path" ]; then
     _dr_skip update-sync "ccd-update-sync.timer is not installed on this box — no puller here (only a --role fleet install places it; a server/both box's own process writes ~/.ccrc/update-intent itself, and macOS ships no systemd timer)"
+    return 3
+  fi
+  # NOT PAIRED YET (host pairing, call 7288): as `_check_pool-sync`'s own arm, by the service unit's condition's test,
+  # on a box with fleet evidence only.
+  if _dr_fleet_evidence && [ ! -e "$HOME/.ccrc/agent.env" ]; then
+    _dr_skip update-sync "this fleet box is not paired yet: nothing to sync until '$DR_CCRC pair connect' runs on the server box"
     return 3
   fi
 
@@ -6338,6 +6353,14 @@ _check_sigstore-root() {
 # agent-first deploy that adds or changes pools — the roster lane lands on one
 # box before the other, the deploy output says so, and it clears when the
 # second lane runs.
+# Fleet evidence (host pairing): this box records CCRC_ROLE=fleet in a ccrc.env it can read, or has the agent's unit
+# without the server's. The one question `_check_fleet`'s not-paired WARN and the two sync checks' not-paired SKIP ask,
+# so the three agree on which boxes are fleet boxes.
+_dr_fleet_evidence() {
+  local role=""
+  [ -n "${BOX_ENV_FILE:-}" ] && [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ] && role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  [ "$role" = fleet ] || { [ -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc-agent.service)" ] && [ ! -f "$CCRC_UNIT_DIR/$(_dr_unit_file ccrc.service)" ]; }
+}
 _check_fleet() {
   # THE READERS LIVE IN `ccrc`, NOT HERE, and that is not an accident of where
   # the code was typed: `ccrc status` makes the same call, and a copy of an
@@ -6359,6 +6382,20 @@ _check_fleet() {
     # THE MEASURED STATE OF THE FLEET HOST: it has ~/.ccrc/agent.env (which
     # configures the agent) and no ccrc.env, so nothing on it knows where the
     # server is. Not a fault, and emphatically not an agreement.
+    # Host pairing (pair-step, spec 2026-12-21 2.1): a fleet box whose agent.env holds no token is not paired yet. Its
+    # agent runs and refuses every connection, and the step that pairs it runs on the server box. Read only on a box with
+    # fleet evidence (its recorded role, or the agent's unit without the server's), only from a file it can read, and
+    # only for a value's presence: the token itself is never printed.
+    local ae="$HOME/.ccrc/agent.env"
+    if _dr_fleet_evidence \
+      && { { [ ! -e "$ae" ] && [ ! -L "$ae" ]; } || { [ -f "$ae" ] && [ -r "$ae" ] && [ -z "$(_box_env_value "$ae" CCRC_AGENT_TOKEN)" ]; }; }; then
+      local how="on the server box, run $NAME_CCRC pair connect <this box's SSH destination> --agent-url <this agent's wss:// address>; $NAME_CCRC pair status there then reads paired"
+      # The step never replaces a file that stands (spec section 2, no clobber), so a file with no token would answer
+      # mismatch: the remedy says so rather than send the operator to a step that refuses.
+      [ ! -e "$ae" ] || how="the pairing step never replaces a file that stands, so first move $ae aside on this box (it holds no token), then $how"
+      _dr_warn fleet "not-paired — this fleet box holds no agent token yet (no CCRC_AGENT_TOKEN in $ae), so its agent runs and refuses every connection until the pairing step commits one" "$how"
+      return 2
+    fi
     _dr_skip fleet "this box has no server address (no CCRC_ADDR, and no CCRC_HOST/CCRC_PORT in $BOX_ENV_FILE), so there is no server to ask whether the two boxes are a matched set"
     return 3
   fi
@@ -13079,8 +13116,13 @@ _check_kit-store() {
 }
 _fix_kit-store() {
   _kit_store_create || { echo "FIX kit-store: refused — ~/.ccrc/kit could not be made a directory of mode 0700"; return 1; }
-  _kit_store_stage && echo "FIX kit-store: made ~/.ccrc/kit (mode 0700) and staged what the lanes' plugin caches prove, as install does" \
-    || echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging could not run, see its line above"
+  local rc=0
+  _kit_store_stage || rc=$?
+  case "$rc" in
+    0) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700) and staged what the lanes' plugin caches prove, as install does" ;;
+    4) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging stopped, see its line above" ;;   # a stop (disk-full, disk-low, disk-unmeasured)
+    *) echo "FIX kit-store: made ~/.ccrc/kit (mode 0700); staging could not run, see its line above" ;;
+  esac
 }
 
 # ── model-advance-held-back, model-held-behind, model-sessions-behind, model-advance-blocked ──

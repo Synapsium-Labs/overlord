@@ -28,6 +28,9 @@ import {
   reviveFlowDefaultNeedsView, reviveFlowNeedsView, type FlowDefaultNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation,
 } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
+import { readKitInstalls } from '../kit/kitInstallWords';
+import { readKitTwgFlow } from '../kit/kitTwgWords';
+import type { KitInstallSource } from '../../../shared/kitInstall';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
 import type { PaneScopeStopState } from '../fleet/paneScopeStopWords';
@@ -519,6 +522,23 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-in/code`, 'unreadable', { url }),
     kitServiceCheck: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/check`, 'unreadable'),
     kitServiceSignOut: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-out`, 'unreadable'),
+    /** The Atlassian CLI's doors (Kit wave 23; `server/src/kit/twgRoutes.ts`): four writes, each answering `unknown` and rejecting
+     *  with its `ApiError`, which `kit/kitTwgWords.ts#twgRefusalOf` reads; only the sign-in takes the step-up. Its answer carries
+     *  the one-time code and address: nothing here keeps, logs or echoes them. The state read is a `KitRead`. */
+    kitTwgSignIn: () => postJsonOr<unknown>('/api/kit/twg/sign-in', 'unreadable'),
+    kitTwgSignInState: (signal?: AbortSignal) => readAnswer('/api/kit/twg/sign-in', signal === undefined ? undefined : { signal }, readKitTwgFlow, KIT_NO_ANSWER),
+    kitTwgCancel: () => postJsonOr<unknown>('/api/kit/twg/sign-in/cancel', 'unreadable'),
+    kitTwgCheck: () => postJsonOr<unknown>('/api/kit/twg/check', 'unreadable'),
+    kitTwgSignOut: () => postJsonOr<unknown>('/api/kit/twg/sign-out', 'unreadable'),
+    /** The package install doors (Kit W25; `server/src/kit/installRoutes.ts`): the newest installs read as a `KitRead`, and three writes.
+     *  A write's refusal rejects with its `ApiError`, which `kitInstallWords.ts#installRefusalText` reads. Confirm and Decline run off
+     *  the request, so the screen reads their result by polling the list. */
+    kitInstalls: (signal?: AbortSignal) => readAnswer('/api/kit/installs', signal === undefined ? undefined : { signal }, readKitInstalls, KIT_NO_ANSWER),
+    startKitInstall: (source: KitInstallSource) => postJsonOr<unknown>('/api/kit/installs', 'unreadable', { source }),
+    confirmKitInstall: (id: string, revision: number, trustSource: boolean) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/confirm`, 'unreadable', { revision, trustSource }),
+    declineKitInstall: (id: string, revision: number) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/decline`, 'unreadable', { revision }),
     privateNameList: () => getJsonOrAbsent<unknown>('/api/overlord/private-names'),
     uploadPrivateNames: async (body: NameListUpload) =>
       (await request('/api/overlord/private-names', { ...jsonInit(body), method: 'PUT' })).json().catch(() => 'unreadable') as Promise<unknown>,

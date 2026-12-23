@@ -62,7 +62,7 @@ EVENTS.push({ kind: 'assistant', uuid: 'a1', ts: TS, text: 'Reading first, then 
 call('Read', { file_path: '/w/project-a/src/a.ts' });
 call('Bash', { command: LONG_COMMAND });
 call('Edit', { file_path: '/w/project-a/src/a.ts', old_string: 'a', new_string: 'b' });
-EVENTS.push({ kind: 'assistant', uuid: 'a2', ts: TS, text: 'Once more.' });
+EVENTS.push({ kind: 'user', uuid: 'q2', ts: TS, text: 'Once more.' });
 call('Bash', { command: LONG_COMMAND });
 
 let dist: string | undefined;

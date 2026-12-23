@@ -140,14 +140,8 @@ async function apply(plan, signal, key, bootstrap) {
       const info = await inventory(host, plan.version, signal, key);
       if (info.id !== host.id || !info.current) return { ok: false };
       await hostProcess(host, '"$HOME/.local/bin/ccrc" doctor\n', [], signal, key, 120000);
-      const response = await request(plan.address + '/health', signal);
-      if (!response.ok) return { ok: false };
-      const health = await response.json();
-      if (!health.ok || ![plan.version, 'v' + plan.version].includes(health.version)) return { ok: false };
-      if (host.transport === 'ssh') {
-        const status = await request(plan.address + '/api/auth/status', signal);
-        if (!status.ok || (await status.json()).authed !== false) return { ok: false };
-      }
+      const result = await probe(plan.address, signal, plan.version);
+      if (!result.ok) return result;
       return { ok: true, address: plan.address };
     },
     // One-shot processes with no connection sharing. Never retain an SSH session.
@@ -155,4 +149,76 @@ async function apply(plan, signal, key, bootstrap) {
   }, signal);
 }
 
-module.exports = { supportedLocal, preview, apply, SetupError };
+
+async function lookup(name, signal) {
+  const { Resolver } = require('node:dns').promises;
+  const resolver = new Resolver({ timeout: 3000, tries: 2 });
+  const cancel = () => resolver.cancel();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const groups = await Promise.all(['A', 'AAAA', 'CNAME'].map(async type => {
+      try {
+        return (await resolver.resolve(name, type)).map(value => ({ type, value }));
+      } catch (error) {
+        if (['ENODATA', 'ENOTFOUND'].includes(error.code)) return [];
+        throw error;
+      }
+    }));
+    return groups.flat();
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
+}
+
+async function probe(address, signal, version) {
+  try {
+    const response = await request(address + '/health', signal);
+    if (!response.ok) return { ok: false };
+    const health = await response.json();
+    if (health.ok !== true || typeof health.version !== 'string') return { ok: false };
+    if (version && ![version, 'v' + version].includes(health.version)) return { ok: false };
+    if (address.startsWith('https:')) {
+      const status = await request(address + '/api/auth/status', signal);
+      const auth = status.ok && await status.json();
+      if (auth.authed !== false || auth.mode !== 'passphrase') return { ok: false, step: 'authentication' };
+    }
+    return { ok: true };
+  } catch (error) {
+    const tls = /CERT|ISSUER|SELF_SIGNED|TLS/.test(error.cause?.code || '');
+    return { ok: false, step: tls ? 'certificate' : 'route' };
+  }
+}
+
+async function inspectAddress(choice, signal, key, verify) {
+  const { planAddress, checkAddress } = require('./console-address.cjs');
+  const { guideAccess } = require('./access-choice.cjs');
+  const { mode, ...fields } = choice.input;
+  const server = choice.host?.transport === 'local' ? 'local' : 'remote';
+  const plan = choice.audience || mode === 'tailscale'
+    ? guideAccess({ ...fields, server, audience: choice.audience || 'devices', choice: mode }).plan
+    : planAddress(choice.input);
+  let state;
+  if (plan.exposure) {
+    const host = destination(choice.host);
+    if (host.transport === 'local' && !supportedLocal) throw new SetupError('Select the Server host first.');
+    const output = await hostProcess(host, '"$HOME/.local/bin/ccrc" expose status\n', [], signal, key);
+    const match = /^expose: configured .* CCRC_ORIGIN=(https:\/\/[a-z0-9.-]+) /i.exec(output);
+    if (!match && !output.startsWith('expose: not configured ')) {
+      throw new SetupError('Check the existing exposure on Server before proceeding.');
+    }
+    state = { configured: !!match, address: match?.[1] };
+    if (!verify) return { plan, existing: state.address };
+    if (choice.confirmed !== true) throw new SetupError('Review public access first.');
+  }
+  const result = await checkAddress(plan, {
+    exposureStatus: async () => state,
+    lookup: name => lookup(name, signal),
+    probe: address => probe(address, signal),
+  });
+  signal.throwIfAborted();
+  return result;
+}
+
+module.exports = { inspectAddress, supportedLocal, preview, apply, SetupError };

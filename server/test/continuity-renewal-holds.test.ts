@@ -267,3 +267,100 @@ describe('the ladder\'s load line reads the holds (F4: the composed server\'s bu
     } finally { db.close(); }
   });
 });
+
+// Explain a failed Overlord start, slice `hold-reason` (issue #5570): a standing hold carries `checks`, each failed launch check as
+// `{ check, reason }` and no more, or null when none was recorded. The checks are a set: no case here reads their order.
+// @promise OVD-S105
+it('a hold records the checks its start failed, and a later failing start\'s hold carries its own', () => {
+  // The holds read with each hold's checks in one order, so an answer and what is expected of it compare as sets.
+  const asSet = (read: unknown): unknown => {
+    const holds = (read as { holds: { checks?: { check: string }[] }[] }).holds;
+    return { ...read as object, holds: holds.map((h) => ({ ...h, checks: h.checks?.slice().sort((a, b) => (a.check < b.check ? -1 : 1)) })) };
+  };
+  const r = rig();
+  const servers = [expected.toolServer, 'notes'];
+  r.s.insertStartLoads(BODY, report({ tools: [...expected.tools, `mcp__${expected.toolServer}__act`, 'mcp__notes__search'], toolServers: servers }), NOW);
+  holdOverlordStart(r.deps, [r.gen], NOW);
+  const hold = { lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: NOW };
+  const toolServers = { check: 'tool-servers', reason: 'not-in-profile' };
+  const first = { ok: true, holds: [{ ...hold, startId: r.startId, checks: [{ check: 'tools', reason: 'not-in-profile' }, toolServers] }] };
+  expect(asSet(r.s.standingHolds())).toEqual(asSet(first));
+  // The hold itself keeps them: with that start's report gone, they still read the same.
+  expect(r.s.db.prepare('DELETE FROM continuity_start_loads WHERE startId = ?').run(r.startId).changes).toBe(1);
+  expect(asSet(r.s.standingHolds())).toEqual(asSet(first));
+  // A hold names the newest failing start, so its checks are that start's; the date stays the first hold's.
+  const later = r.s.insertStart({ sessionId: BODY, reportId: 'r-0002', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
+    model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
+  const startId = later.ok ? later.id : -1;
+  r.s.insertStartLoads(BODY, { ...report({ toolServers: servers }), reportId: 'r-0002' }, NOW + 1);
+  holdOverlordStart(r.deps, [{ ...r.gen, startId } as GenRow], NOW + 2);
+  expect(r.s.standingHolds()).toEqual({ ok: true, holds: [{ ...hold, startId, checks: [toolServers] }] });
+  // An account held again after the operator's clear carries the new start's checks and date, and nothing of the cleared hold's.
+  expect(r.s.clearAccountHold({ lane: 'lane-a', by: 'device-1', at: NOW + 3 })).toEqual({ ok: true, changed: true });
+  const again = r.s.insertStart({ sessionId: BODY, reportId: 'r-0003', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
+    model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
+  const heldAgain = again.ok ? again.id : -1;
+  r.s.insertStartLoads(BODY, { ...report({ tools: [...expected.tools, 'mcp__notes__search'], toolServers: [], instructions: [], hooks: [] }), reportId: 'r-0003' }, NOW + 4);
+  holdOverlordStart(r.deps, [{ ...r.gen, startId: heldAgain } as GenRow], NOW + 5);
+  expect(asSet(r.s.standingHolds())).toEqual(asSet({ ok: true, holds: [{ ...hold, startId: heldAgain, heldAt: NOW + 5, checks: [
+    { check: 'tools', reason: 'not-in-profile' }, { check: 'tool-servers', reason: 'not-loaded' }, { check: 'instructions', reason: 'not-loaded' },
+    { check: 'hooks', reason: 'not-loaded' },
+  ] }] }));
+  // A newer start that failed nothing, its build's own lists not measured, moves no hold: the row stays byte for byte.
+  const row = r.s.db.prepare('SELECT * FROM overlord_account_holds').all();
+  const clean = r.s.insertStart({ sessionId: BODY, reportId: 'r-0004', uuid: '11111111-2222-3333-4444-555555555555', source: 'startup',
+    model: 'claude-opus-5-5', rowIncarnation: 'g1', reportedAt: NOW, receivedAt: NOW });
+  r.s.insertStartLoads(BODY, { ...report(), reportId: 'r-0004' }, NOW + 6);
+  holdOverlordStart(r.deps, [{ ...r.gen, startId: clean.ok ? clean.id : -1 } as GenRow], NOW + 7);
+  expect(r.s.db.prepare('SELECT * FROM overlord_account_holds').all()).toEqual(row);
+});
+
+// @promise OVD-S107
+it('a hold written before the record reads as not recorded, even when its own start\'s report could be checked again', () => {
+  const r = rig();
+  r.s.insertStartLoads(BODY, report({ toolServers: [expected.toolServer, 'notes'] }), NOW);
+  // The row as the server before this change wrote it: its four columns and nothing else.
+  r.s.db.prepare("INSERT INTO overlord_account_holds (lane, cause, startId, heldAt) VALUES ('lane-a', 'launch-profile-unmet', ?, ?)")
+    .run(r.startId, NOW - 86_400_000);
+  const older = { ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: r.startId, heldAt: NOW - 86_400_000, checks: null }] };
+  expect(r.s.standingHolds()).toEqual(older);
+  holdOverlordStart(r.deps, [r.gen], NOW);
+  expect(r.s.standingHolds()).toEqual(older);
+});
+
+// @promise OVD-S108
+it('a hold placed by the generations pass keeps, serves and logs only check names and fixed reason words, whatever the start reported', async () => {
+  // Names the loads door admits that must never be kept, served or logged, the plain name of an unexpected tool or tool server
+  // among them. Credential shapes are assembled here, so this file holds none.
+  const bad = ['/srv/example/.config/skills/private-notes', '../private/plan.md', 'private/plan.md', 'a1b2c3d4'.repeat(8),
+    ['sk', 'ant', 'api03', 'Zx9'.repeat(16)].join('-'), ['ghp', 'Qw7'.repeat(12)].join('_'), 'mcp__stray-server__search', 'stray-server'];
+  const r = rig();
+  expect(r.s.insertStartLoads(BODY, report({
+    instructions: [{ type: 'User', name: 'PRIVATE-PLAN.md', inWorkspace: false, sha256: 'c9d0e1f2'.repeat(8) }], hooks: [expected.hookSha256, 'e5f6a7b8'.repeat(8)],
+    tools: [...expected.tools, `mcp__${expected.toolServer}__act`, ...bad], toolServers: [expected.toolServer, ...bad],
+  }), NOW)).toMatchObject({ ok: true });
+  holdOverlordStart(r.deps, [r.gen], NOW);
+  const app = await buildServer({ ...testDeps(), coord: r.s }, new Bus());
+  try {
+    const res = await app.inject('/api/continuity/account-holds');
+    // Each reason is one fixed word for what went wrong, so it can carry nothing of what was found.
+    const extra = 'not-in-profile';
+    const checks = (res.json() as { holds: { checks?: { check: string }[] }[] }).holds[0]!.checks;
+    // Compared as a set: both lists stand by the check's name.
+    expect(checks?.slice().sort((a, b) => (a.check < b.check ? -1 : 1))).toEqual([
+      { check: 'hooks', reason: extra }, { check: 'instructions', reason: extra }, { check: 'tool-servers', reason: extra }, { check: 'tools', reason: extra },
+      { check: 'workspace', reason: 'outside-workspace' },
+    ]);
+    // The start's own report keeps what it loaded, as it does today; no other table of the store may.
+    const tables = r.s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'continuity_start_loads'").all() as { name: string }[];
+    const kept = JSON.stringify(tables.map((t) => r.s.db.prepare(`SELECT * FROM "${t.name}"`).all()));
+    const texts = [res.body, r.logs.join('\n'), JSON.stringify(r.s.db.prepare('SELECT * FROM overlord_account_holds').all())];
+    // Read by their letters and digits alone, so a name lower-cased or joined with other marks is still found.
+    const flat = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+    for (const text of [...texts, kept]) for (const b of [...bad, 'PRIVATE-PLAN.md']) expect(flat(text)).not.toContain(flat(b));
+    // Nor any run of eight characters of a digest this start reported or was read against; another id in hex digits is no digest.
+    const digests = [expected.digest, expected.constitutionSha256, expected.constitutionPredecessorSha256 ?? '', expected.hookSha256,'c9d0e1f2'.repeat(8), 'e5f6a7b8'.repeat(8), 'a1b2c3d4'.repeat(8)];
+    const parts = digests.flatMap((d) => Array.from({ length: d.length - 7 }, (_, i) => d.slice(i, i + 8)));
+    for (const text of texts) expect(parts.filter((p) => text.toLowerCase().includes(p))).toEqual([]);
+  } finally { await app.close(); }
+});

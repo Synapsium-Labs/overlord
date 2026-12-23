@@ -16,7 +16,8 @@ import type { KitStoreView } from '../src/kit/decideKit.js';
 import { applySeed, setLayer } from '../src/kit/kitStore.js';
 import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
 import { GATEWAY_SERVICE_PACKAGES } from '../../shared/gateway.js';
-import { KIT_ROLE_LANES, LANE_ARM_LANES, LANE_ARM_TEXT, kitLaunchRoleOfLane, type KitLaunchRole } from '../../shared/lane-arm.js';
+import { TWG_ARM_CAUSE_TEXT } from '../src/kit/twgArm.js';
+import { KIT_GATEWAY_CLI_LANE, KIT_ROLE_LANES, LANE_ARM_LANES, LANE_ARM_TEXT, kitLaunchRoleOfLane, type KitLaunchRole } from '../../shared/lane-arm.js';
 import type { CcrcPackageState, KitLayer, KitPackage, PackageStoreState, SeedPlan } from '../../shared/kit.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -235,8 +236,21 @@ describe('laneArmRowRefusal: the Kit arm', () => {
     for (const lane of LANE_ARM_LANES) {
       const refusal = (live: boolean, kit: LaneArmKitRead) => ask(lane, live, kit);
       expect(refusal(false, { kind: 'not-asked' }), `${lane} shadow`).toBeNull();
-      if (!(KIT_LANES as readonly string[]).includes(lane)) expect(refusal(true, { kind: 'not-asked' }), `${lane} live`).toBeNull();
+      if (!(KIT_LANES as readonly string[]).includes(lane) && lane !== KIT_GATEWAY_CLI_LANE) expect(refusal(true, { kind: 'not-asked' }), `${lane} live`).toBeNull();
     }
+  });
+
+  // Kit wave 23: the Atlassian CLI's row asks its own reading, `twgArm.ts#twgArmOf`.
+  it('the Atlassian CLI row\'s Live is refused, naming every cause, until its own reading is ok; the other kind of reading never passes it', () => {
+    const REFUSED: LaneArmKitRead = { kind: 'twg', verdict: { kind: 'refused', causes: ['twg-binary-unplaced', 'twg-staging-unpassed'] } };
+    const r = ask(KIT_GATEWAY_CLI_LANE, true, REFUSED);
+    expect(r).toEqual({ kind: 'gated', reason: LANE_ARM_TEXT.twgRefused([TWG_ARM_CAUSE_TEXT['twg-binary-unplaced'], TWG_ARM_CAUSE_TEXT['twg-staging-unpassed']]) });
+    expect(ask(KIT_GATEWAY_CLI_LANE, true, { kind: 'twg', verdict: { kind: 'ok' } })).toBeNull();
+    for (const other of [{ kind: 'not-asked' }, OK] as LaneArmKitRead[]) {
+      expect(ask(KIT_GATEWAY_CLI_LANE, true, other)).toEqual({ kind: 'unreadable', detail: LANE_ARM_TEXT.twgNotMeasured });
+    }
+    expect(ask(KIT_GATEWAY_CLI_LANE, false, REFUSED), 'the way back to Shadow').toBeNull();
+    for (const lane of KIT_LANES) expect(ask(lane, true, { kind: 'twg', verdict: { kind: 'ok' } }), lane).toEqual({ kind: 'unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured });
   });
 
   it('the refusal word is kit-store at 409 with the gaps beside the detail', () => {
@@ -277,6 +291,19 @@ describe('kitArmReadFor', () => {
       expect(await kitArmReadFor(depsOf(coord, run), lane, true), `${lane} live`).toEqual({ kind: 'not-asked' });
     }
     expect(seen).toEqual([]);
+  });
+
+  it('the Atlassian CLI row\'s Live measures its own arm once, never ccd; its Shadow and every other lane never measure it', async () => {
+    const coord = coordOf();
+    const { run, seen } = counting(ran(STAGED));
+    let asked = 0;
+    const verdict = { kind: 'refused' as const, causes: ['twg-staging-unpassed' as const] };
+    const deps: KitArmReadDeps = { ...depsOf(coord, run), twgArm: async () => { asked += 1; return verdict; } };
+    for (const lane of LANE_ARM_LANES) await kitArmReadFor(deps, lane, false);
+    for (const lane of LANE_ARM_LANES.filter((l) => kitLaunchRoleOfLane(l) === null && l !== KIT_GATEWAY_CLI_LANE)) await kitArmReadFor(deps, lane, true);
+    expect(asked).toBe(0);
+    expect(await kitArmReadFor(deps, KIT_GATEWAY_CLI_LANE, true)).toEqual({ kind: 'twg', verdict });
+    expect([asked, seen]).toEqual([1, []]);
   });
 
   it('a Live worker row over a store holding what its layers compose is ok, and asked ccd once for the census', async () => {
