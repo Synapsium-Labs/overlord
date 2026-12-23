@@ -6803,22 +6803,37 @@ PROTO_SSH_OPTS=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no
   -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardX11=no
   -o PermitLocalCommand=no -o ConnectTimeout=15)
 
+# _pair_private <file> — rc 0 for a regular file, no link, that this user owns and reads at mode 0600.
+_pair_private() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ "$(_plat_owner "$1" 2>/dev/null)" = "$(id -u)" ] && [ "$(_plat_mode "$1" 2>/dev/null)" = 600 ]
+}
+
+# The pending record is used only whole (review F2): a private file, each field once and nothing after `end`, the id 16
+# lowercase hex characters naming its own token file, and that file, where it stands, private and holding exactly 64
+# lowercase hex characters. Anything else is unmeasured (13). A token file that is gone leaves a readable record that
+# proves nothing (spec 2.2).
 _pair_record() {
-  local line k v n=0 ended=0
+  local line k v n=0 ended=0 seen=" " tok="" tf LC_ALL=C
   PR_STATE=absent; PR_ID=""; PR_DEST=""; PR_HOSTKEY=""; PR_AGENT=""; PR_ORIGIN=""; PR_DIGEST=""; PR_TOKENFILE=""
   if [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; then return 0; fi
   PR_STATE=unreadable
-  { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } || return 0
-  while IFS= read -r line; do
+  _pair_private "$PAIR_PENDING_FILE" || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     if [ "$n" -eq 1 ]; then [ "$line" = 'ccrc-pair-pending 1' ] || return 0; continue; fi
-    if [ "$line" = end ]; then ended=1; break; fi
+    [ "$ended" -eq 0 ] || return 0
+    if [ "$line" = end ]; then ended=1; continue; fi
     k="${line%% *}"; v="${line#* }"
+    case "$seen" in *" $k "*) return 0 ;; esac; seen="$seen$k "
     case "$k" in id) PR_ID="$v" ;; dest) PR_DEST="$v" ;; hostkey) PR_HOSTKEY="$v" ;; agent) PR_AGENT="$v" ;;
       origin) PR_ORIGIN="$v" ;; digest) PR_DIGEST="$v" ;; token) PR_TOKENFILE="$v" ;; *) return 0 ;; esac
   done < "$PAIR_PENDING_FILE"
-  [ "$ended" -eq 1 ] && [ -n "$PR_ID" ] && [ -n "$PR_DEST" ] && [ -n "$PR_HOSTKEY" ] && [ -n "$PR_AGENT" ] && [ -n "$PR_ORIGIN" ] \
-    && [[ "$PR_DIGEST" =~ ^[0-9a-f]{64}$ ]] && [[ "$PR_TOKENFILE" =~ ^pair\.token\.[0-9a-f]+$ ]] || return 0
+  [ "$ended" -eq 1 ] && [[ "$PR_ID" =~ ^[0-9a-f]{16}$ ]] && [ "$PR_TOKENFILE" = "pair.token.$PR_ID" ] && [ -n "$PR_DEST" ] \
+    && [ -n "$PR_HOSTKEY" ] && [ -n "$PR_AGENT" ] && [ -n "$PR_ORIGIN" ] && [[ "$PR_DIGEST" =~ ^[0-9a-f]{64}$ ]] || return 0
+  tf="$HOME/.ccrc/$PR_TOKENFILE"
+  if [ -e "$tf" ] || [ -L "$tf" ]; then
+    _pair_private "$tf" && { IFS= read -r -N 65 tok < "$tf" || [ -n "$tok" ]; } && [[ "$tok" =~ ^[0-9a-f]{64}$ ]] || return 0
+  fi
   PR_STATE=ok
 }
 
@@ -6872,15 +6887,17 @@ _pair_key_locked() {
   [ "$any" -eq 1 ]
 }
 
+# Both commands the hand-off prints turn off every configured forward and the agent (review F1); the first also joins no
+# shared connection, and the second makes the pairing's own master, which never joins one.
 _pair_handoff() {
-  local err
+  local err off='-o IdentityAgent=none -o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes -o PermitLocalCommand=no'
   err="$(_pair_ssh "$PAIR_DEST" true </dev/null 2>&1 >/dev/null)"
   case "$err" in
     *'IDENTIFICATION HAS CHANGED'*) return 0 ;;
     # Only a key ssh itself names unknown is handed to the terminal: a bare verification failure proves no new key, so it
     # stays an SSH failure (12), and a changed key never reads as one to accept.
     *'host key is known for'*)
-      printf "%s: pair connect: this box does not know the fleet box's host key yet. Check its fingerprint and accept it on your own terminal, then run this step again:\n  ssh %q true\n" "$PROG" "$PAIR_DEST" >&2
+      printf "%s: pair connect: this box does not know the fleet box's host key yet. Check its fingerprint and accept it on your own terminal, then run this step again:\n  ssh -o ControlMaster=no -o ControlPath=none %s %q true\n" "$PROG" "$off" "$PAIR_DEST" >&2
       exit 14 ;;
     *'Permission denied'*)
       if _pair_key_locked; then
@@ -6890,7 +6907,7 @@ _pair_handoff() {
           _pair_say 13 unmeasured; }
         _pair_ctl_band_warn
         local cmd
-        printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o IdentityAgent=none -o StrictHostKeyChecking=yes -o ForwardAgent=no -o ForwardX11=no -N -f %q" "$PAIR_DEST"
+        printf -v cmd "ssh -o ControlMaster=yes -o 'ControlPath=~/.ssh/ccrc-pair-%%C' -o ControlPersist=5m -o StrictHostKeyChecking=yes %s -N -f %q" "$off" "$PAIR_DEST"
         printf '%s: pair connect: this box'"'"'s SSH key is locked, and this step never uses an agent or changes the key. On your own terminal, run the command below and type the passphrase once. It opens one connection to the fleet box that waits in the background and closes itself after 5 minutes idle. While it stands, other processes running as this user can use that connection. Then run this step again: it uses that connection and closes it when it ends.\n  %s\n' "$PROG" "$cmd" >&2
         exit 14
       fi ;;
@@ -6917,8 +6934,20 @@ _pair_fresh() {
   _pair_resume
 }
 
+# _pair_addrs — each side that holds a token, its stored address against this run's (spec 2.2 and 3.4, steps 5 and 6;
+# review F3): 11 naming each key that differs, then 13 for any agent endpoint but wss. The status check, the resume
+# before either commit and the re-check before the hello or any cleanup all ask it.
+_pair_addrs() {
+  local keys=""
+  if [ -n "$PSS_TOKEN" ] && { ! _pair_url agent "$PSS_URL" || [ "$PURL" != "$PAIR_AGENT" ]; }; then keys='"CCRC_AGENT_URL"'; fi
+  if [ -n "$PFS_TOKEN" ] && { ! _pair_url origin "$PFS_URL" || [ "$PURL" != "$PAIR_ORIGIN" ]; }; then keys="${keys:+$keys,}\"CCRC_SERVER_URL\""; fi
+  [ -z "$keys" ] || _pair_say 11 mismatch "\"keys\":[$keys]"
+  case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
+}
+
 _pair_resume() {
   case "$PAIR_ORIGIN_STATE" in configured|given) ;; *) _pair_say 13 unmeasured ;; esac
+  _pair_addrs
   [ -n "$PFS_TOKEN" ] || _pair_commit_fleet
   [ -n "$PSS_TOKEN" ] || _pair_commit_server
   _pair_recheck
@@ -6936,7 +6965,7 @@ _pair_commit_fleet() {
   out="$( { printf 'set +x +a\numask 077\nLC_ALL=C\n'
     printf 'f="$HOME/.ccrc/agent.env"; in="$HOME/.ccrc/%s"; t="$HOME/.ccrc/.agent.env.%s"\n' "$inc" "$PR_ID"
     printf 'tok=""; IFS= read -r tok < "$in" || [ -n "$tok" ] || { rm -f "$in"; echo unreadable; exit 0; }\nrm -f "$in"\n'
-    printf "printf 'CCRC_SERVER_URL=%%s\\\\nCCRC_AGENT_TOKEN=%%s\\\\nCCRC_PAIR_ID=%%s\\\\n' %q \"\$tok\" %q > \"\$t\"\n" "$PAIR_ORIGIN" "$PR_ID"
+    printf "printf 'CCRC_SERVER_URL=%%s\\\\nCCRC_AGENT_TOKEN=%%s\\\\nCCRC_PAIR_ID=%%s\\\\n' %q \"\$tok\" %q > \"\$t\" || { rm -f \"\$t\"; echo unwritten; exit 0; }\n" "$PAIR_ORIGIN" "$PR_ID"
     printf 'if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$t"; echo clobber; exit 0; fi\n'
     printf 'mv -n "$t" "$f" 2>/dev/null\nif [ -e "$t" ]; then rm -f "$t"; echo clobber; exit 0; fi\necho committed\n'
   } | _pair_ssh "$PAIR_DEST" bash -s 2>/dev/null)"; rc=$?
@@ -6953,10 +6982,11 @@ _pair_commit_server() {
   _pair_server_side
   [ "$PSS_STATE" != unreadable ] || _pair_say 13 unmeasured
   [ -z "$PSS_TOKEN" ] || _pair_abandon
+  # grep's 1 is "no other line"; 2 or more is an error, never read as one (review F5), so the commit stops there.
   ( umask 077
-    { [ ! -e "$env" ] || grep -v -e '^CCRC_AGENT_URL=' -e '^CCRC_AGENT_TOKEN=' -e '^CCRC_PAIR_ID=' "$env"
+    { if [ -e "$env" ]; then grep -v -e '^CCRC_AGENT_URL=' -e '^CCRC_AGENT_TOKEN=' -e '^CCRC_PAIR_ID=' "$env"; [ $? -le 1 ] || exit 1; fi
       printf 'CCRC_AGENT_URL=%s\nCCRC_AGENT_TOKEN=%s\nCCRC_PAIR_ID=%s\n' "$PAIR_AGENT" "$tok" "$PR_ID"; } > "$t" ) \
-    && mv -f -- "$t" "$env" || _pair_say 13 unmeasured
+    && mv -f -- "$t" "$env" || { rm -f -- "$t"; _pair_say 13 unmeasured; }
 }
 
 _pair_recheck() {
@@ -6967,6 +6997,7 @@ _pair_recheck() {
   { [ "$PSS_STATE" = ok ] && [ "$PFS_STATE" = ok ]; } || _pair_say 13 unmeasured
   { [ -n "$PSS_TOKEN" ] && [ "$PSS_TOKEN" = "$PFS_TOKEN" ] && [ "$PSS_ID" = "$PR_ID" ] && [ "$PFS_ID" = "$PR_ID" ]; } \
     || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
+  _pair_addrs
   word="$(_pair_link hello)"
   case "$word" in
     accepted)
@@ -6982,7 +7013,7 @@ _pair_recheck() {
 }
 
 _pair_status() {
-  local keys="" word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
+  local word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
   _pair_fleet_side
   if [ "$PFS_STATE" = unreached ]; then
     [ "$PAIR_VERB" != connect ] || _pair_handoff
@@ -7009,11 +7040,8 @@ _pair_status() {
   # 5: the expected addresses, only now; missing or unreadable evidence answers before the token goes anywhere.
   { [ -n "$PAIR_AGENT" ] && { [ "$PAIR_ORIGIN_STATE" = configured ] || [ "$PAIR_ORIGIN_STATE" = given ]; }; } \
     || _pair_say 13 unmeasured
-  if ! _pair_url agent "$PSS_URL" || [ "$PURL" != "$PAIR_AGENT" ]; then keys='"CCRC_AGENT_URL"'; fi
-  if ! _pair_url origin "$PFS_URL" || [ "$PURL" != "$PAIR_ORIGIN" ]; then keys="${keys:+$keys,}\"CCRC_SERVER_URL\""; fi
-  [ -z "$keys" ] || _pair_say 11 mismatch "\"keys\":[$keys]"
-  # 6: any ws endpoint, loopback included, opens no connection at all.
-  case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
+  # 5 and 6: each address against its expected value, then any ws endpoint, loopback included, opens no connection at all.
+  _pair_addrs
   # 7: the agent, over the proven channel only, shown the token.
   word="$(_pair_link hello)"
   case "$word" in
