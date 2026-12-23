@@ -33,7 +33,8 @@
 // store's existing visibility beat tells the server the place is on display; the chat piece reuses that handle.
 //
 // It decides nothing: every part reads the store or its own read and asks its L1 words module.
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { ThroneScope } from './ThroneModes';
+import { useLayoutEffect, useState, useRef, type ReactNode, type RefObject } from 'react';
 import { PageScaffold, useNow } from '@overlord/ui';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
 import { useStepUp, type StepUpDeps } from '../accounts/useStepUp';
@@ -82,9 +83,11 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
   const doors = useLadderDoors(null);
   const placeRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
+  const [slugs, setSlugs] = useState<string[]>([]);
+  const [activity, setActivity] = useState<HTMLSpanElement | null>(null);
   useChatFill(placeRef, chatRef);
   return (
-    <PageScaffold title="Throne Room" wide>
+    <PageScaffold title="Throne Room" wide actions={<span ref={setActivity} />}>
       <div className="ov-place" data-overlord-place ref={placeRef}>
         <header className="ov-place-head" data-throne-head data-ready={ready || undefined} data-throne-slot="head">
           <FacePart scale={2} />
@@ -111,11 +114,13 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
         <div className="ov-throne-body" data-throne-slot="body">
           <ReportsPanel>
             <SincePart />
-            <PortfolioStrip />
+            <PortfolioStrip onProgrammes={setSlugs} />
             <CapacityLine />
           </ReportsPanel>
           <div className="ov-throne-chat" ref={chatRef}>
-            <ChatPart sessionId={state.kind === 'bound' ? state.sessionId : null} />
+            <ThroneScope value={{ slugs, activity }}>
+              <ChatPart sessionId={state.kind === 'bound' ? state.sessionId : null} />
+            </ThroneScope>
           </div>
         </div>
       </div>
