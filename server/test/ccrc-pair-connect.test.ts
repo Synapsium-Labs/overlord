@@ -507,7 +507,7 @@ describe('ccrc pair connect: the pending record is used only when its every fiel
     writeFileSync(join(home, '.ccrc', 'pair.pending'), rec, { mode: 0o600 });
     if (tok !== null) writeFileSync(join(home, '.ccrc', tokenName), tok, { mode: 0o600 });
     shape(home);
-    const r = cutRun(home, [PLATFORM, cut('_plat_mode'), oneLine('_plat_owner'), cut('_pair_private'), cut('_pair_record'),
+    const r = cutRun(home, [PLATFORM, cut('_plat_mode'), oneLine('_plat_owner'), cut('_box_env_has_nul'), cut('_pair_private'), cut('_pair_record'),
       'PAIR_PENDING_FILE="$HOME/.ccrc/pair.pending"', '_pair_record', 'printf "%s" "$PR_STATE"']);
     expect(r.code, r.stderr).toBe(0);
     return r.stdout;
@@ -557,6 +557,17 @@ describe('ccrc pair connect: the pending record is used only when its every fiel
     expect(state(record(), PTOK.toUpperCase()), 'upper case').toBe('unreadable');
     expect(state(record(), PTOK + 'ab'), '66 characters').toBe('unreadable');
   });
+
+  // Bash's read drops a NUL, so a record or token file read line by line cannot see one (the reviewer's measurement on
+  // a4f75e81e6): the bytes as stored decide, through ccrc's one NUL detector and the token file's exact length.
+  it('a token file of 64 lowercase hex characters followed by a NUL is unmeasured', () => {
+    expect(cut('_box_env_has_nul')).toContain("read -r -d ''");
+    expect(state(record(), PTOK + '\0')).toBe('unreadable');
+  });
+
+  it('a record with a NUL before its final newline is unmeasured', () => {
+    expect(state(record().replace(/end\n$/, 'end\0\n'), PTOK)).toBe('unreadable');
+  });
 });
 
 /** Removes one file this test wrote, by its literal path. */
@@ -576,6 +587,7 @@ describe('ccrc pair connect: a commit that cannot write its temporary file abort
     const r = cutRun(home, [cut('_pair_say'), cut('_pair_commit_server'),
       'BOX_ENV_FILE="$HOME/.ccrc/ccrc.env"; PAIR_VERB=connect; PAIR_JSON=0; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_AGENT=wss://agent-a.example.invalid:443/agent',
       '_pair_server_side() { PSS_STATE=ok; PSS_TOKEN=""; }', '_pair_abandon() { echo abandoned; exit 11; }',
+      '_ver_lock_try() { return 0; }', '_upd_unlock() { :; }',   // the lock is its own describe's subject (below)
       '_pair_commit_server', 'echo committed'], bin);
     return { ...r, env: read(join(home, '.ccrc', 'ccrc.env')), left: readdirSync(join(home, '.ccrc')).filter((n) => n.startsWith('.ccrc.env.pair')) };
   };
@@ -633,6 +645,88 @@ describe('ccrc pair connect: a commit that cannot write its temporary file abort
   });
 });
 
+// The server commit reads ccrc.env, checks it holds no token and replaces it whole. Two pairings at once lost one (the
+// reviewer's measurement: a complete pairing B written after the read, at the grep, and the commit answered 0 and left
+// A). ccrc.env's line writers (`ccrc settings set`, `ccrc auth`) hold ~/.ccrc/update.lock, so the commit takes the same
+// lock before its read and holds it across the check, the grep and the rename. Each lock refusal is 13 with nothing
+// written, its own word on the JSON line.
+describe('ccrc pair connect: the server commit holds ~/.ccrc/update.lock across its read, its check and its rename', () => {
+  const FLOCK = (process.env.PATH ?? '').split(':').map((d) => join(d, 'flock')).find((p) => p.startsWith('/') && existsSync(p));
+  /** These cases take the lock with the real `flock`, which `ccrc install` asks for on a Mac; a host without it skips them. */
+  const withFlock = it.skipIf(FLOCK === undefined);
+  const BASE = 'CCRC_ROLE=server\nCCRC_ORIGIN=' + ORIGIN + '\n';
+  const B = BASE + 'CCRC_AGENT_URL=wss://agent-b.example.invalid:443/agent\nCCRC_AGENT_TOKEN=' + 'cd'.repeat(32) + '\nCCRC_PAIR_ID=8899aabbccddeeff\n';
+  const WAIT = (f: string): string => 'i=0; while [ ! -e "$HOME/' + f + '" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i + 1)); done';
+  /** One server commit (JSON form) in a fixture home holding BASE. `holder`: another process holds the lock and, once
+   *  this commit has read or given up, writes pairing B whole (it models pairing B's own commit). `lock`: where the lock
+   *  is, or `dir` for a directory in its place; `flock`: false runs the commit with no flock on PATH. A grep stand-in
+   *  records that the grep ran and, under a holder, waits there for B to land, which is the reviewer's interleaving. */
+  const commit = (o: { holder?: boolean; lockDir?: boolean; flock?: boolean } = {}) => {
+    const home = mkTmp('pair-commit-lock-');
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'ccrc.env'), BASE, { mode: 0o600 });
+    writeFileSync(join(home, '.ccrc', 'pair.token.' + PID), PTOK, { mode: 0o600 });
+    writeFileSync(join(home, 'b.env'), B, { mode: 0o600 });
+    if (o.lockDir) mkdirSync(join(home, '.ccrc', 'update.lock'));
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    if (FLOCK !== undefined && o.flock !== false) symlinkSync(FLOCK, join(bin, 'flock'));
+    writeFileSync(join(bin, 'grep'), '#!/bin/sh\n: > "$HOME/grep-ran"\n: > "$HOME/readdone"\n'
+      + (o.holder ? WAIT('bwritten') + '\n' : '') + 'PATH=/usr/bin:/bin exec grep "$@"\n', { mode: 0o755 });
+    const r = cutRun(home, [cut('_pair_say'), cut('_ver_lock_try'), cut('_upd_unlock'), cut('_pair_commit_server'),
+      'BOX_ENV_FILE="$HOME/.ccrc/ccrc.env"; BOX_UPDATE_LOCK="$HOME/.ccrc/update.lock"; UPD_LOCK_FD=""',
+      'PAIR_VERB=connect; PAIR_JSON=1; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_AGENT=wss://agent-a.example.invalid:443/agent',
+      '_pair_server_side() { : > "$HOME/read-ran"; PSS_STATE=ok; PSS_TOKEN=""; }', '_pair_abandon() { echo abandoned; exit 11; }',
+      ...(o.holder ? [
+        '( exec 8>>"$BOX_UPDATE_LOCK"; flock -n 8 || exit 1; : > "$HOME/held"; ' + WAIT('readdone')
+          + '; cp "$HOME/b.env" "$HOME/.ccrc/.b" && mv -f "$HOME/.ccrc/.b" "$HOME/.ccrc/ccrc.env"; : > "$HOME/bwritten" ) >/dev/null 2>&1 &',
+        'h=$!', WAIT('held')] : []),
+      ...(o.flock === false ? ['PATH="$HOME/no-tools"'] : []),
+      'rc=0; ( _pair_commit_server; [ -z "$UPD_LOCK_FD" ] && echo released; echo committed ) || rc=$?',
+      'PATH=/usr/bin:/bin',
+      ...(o.holder ? [': > "$HOME/readdone"', 'wait "$h"'] : []),
+      'echo "rc=$rc"']);
+    const ran = (f: string): boolean => existsSync(join(home, f));
+    return { ...r, env: read(join(home, '.ccrc', 'ccrc.env')), left: readdirSync(join(home, '.ccrc')).filter((n) => n.startsWith('.ccrc.env.pair')),
+      read: ran('read-ran'), grep: ran('grep-ran') };
+  };
+  const A = BASE + 'CCRC_AGENT_URL=wss://agent-a.example.invalid:443/agent\nCCRC_AGENT_TOKEN=' + PTOK + '\nCCRC_PAIR_ID=' + PID + '\n';
+
+  it('the cuts are the functions', () => {
+    expect(cut('_ver_lock_try')).toContain('flock -n');
+    expect(cut('_upd_unlock')).toContain('UPD_LOCK_FD=""');
+  });
+
+  withFlock('CONTROL: with the lock free the commit writes pairing A, and gives the lock back', () => {
+    const r = commit();
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['released', 'committed', 'rc=0']);
+    expect(r.env).toBe(A);
+    expect(r.left).toEqual([]);
+  });
+
+  withFlock('a pairing B committed by a process holding the lock: the commit refuses busy before its read, writes nothing, and B stands whole', () => {
+    const r = commit({ holder: true });
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['{"status":"unmeasured","lock":"busy"}', 'rc=13']);
+    expect([r.read, r.grep], 'neither the read nor the grep ran').toEqual([false, false]);
+    expect(r.env, 'pairing B, whole').toBe(B);
+    expect(r.left).toEqual([]);
+  });
+
+  it('no flock on PATH: the commit refuses no-flock before its read and writes nothing', () => {
+    const r = commit({ flock: false });
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['{"status":"unmeasured","lock":"no-flock"}', 'rc=13']);
+    expect([r.read, r.grep]).toEqual([false, false]);
+    expect(r.env).toBe(BASE);
+  });
+
+  withFlock('a lock that cannot be opened (a directory in its place): the commit refuses unmeasured before its read and writes nothing', () => {
+    const r = commit({ lockDir: true });
+    expect(r.stdout.trim().split('\n'), r.stderr).toEqual(['{"status":"unmeasured","lock":"unmeasured"}', 'rc=13']);
+    expect([r.read, r.grep]).toEqual([false, false]);
+    expect(r.env).toBe(BASE);
+  });
+});
+
 describe('ccrc pair connect: both hand-off commands turn off every forward and the agent, and reuse no other connection (review F1)', () => {
   /** The words of the one command printed on stderr, as a shell reads them, and its -o options by lower-case key. */
   const handoff = (sshError: string, locked: boolean) => {
@@ -676,5 +770,25 @@ describe('ccrc pair connect: both hand-off commands turn off every forward and t
     for (const [k, v] of Object.entries(OFF)) expect(h.options.get(k), k).toBe(v);
     expect(h.options.get('controlmaster'), 'it makes a master, never joins one').toBe('yes');
     expect(h.options.get('controlpath'), 'at the pairing\'s own path').toMatch(/^~\/\.ssh\/ccrc-pair-%C$/);
+  });
+
+  // The master command the operator runs signs in for real, and ssh's default (UpdateHostKeys yes) then writes the fleet
+  // box's other host keys into known_hosts: the reviewer measured known_hosts going from one line to two on a fleet box
+  // with several keys, and unchanged with UpdateHostKeys=no. That option is this command's own; the command that accepts
+  // an unknown key is not changed by it.
+  it('a locked key: the master command asks ssh not to update known_hosts, and the real client resolves it so', () => {
+    const h = handoff('fleet-a: Permission denied (publickey).', true);
+    expect(h.code).toBe(14);
+    expect(h.options.get('updatehostkeys'), 'UpdateHostKeys=no').toBe('no');
+    // `ssh -G` resolves the printed options and connects nowhere; -F none reads no configuration file.
+    const g = spawnSync('ssh', ['-G', '-F', 'none', ...h.words.slice(1)], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', LC_ALL: 'C', HOME: mkTmp('pair-handoff-g-') } });
+    expect(g.status, 'ssh -G: ' + g.stderr).toBe(0);
+    expect(g.stdout.split('\n').filter((l) => l.startsWith('updatehostkeys ')), 'the effective option').toEqual(['updatehostkeys false']);
+  });
+
+  it('CONTROL: the command that accepts an unknown host key keeps its options, with no UpdateHostKeys of its own', () => {
+    const h = handoff('No ED25519 host key is known for fleet-a and you have requested strict checking.\nHost key verification failed.', false);
+    expect(h.code).toBe(14);
+    expect(h.options.has('updatehostkeys')).toBe(false);
   });
 });

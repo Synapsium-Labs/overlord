@@ -93,6 +93,18 @@ describe('the pairing step records the host key under the route ssh resolves, an
     expect(r.phk).toBe(r.fp);
   });
 
+  // `HostKeyAlias none` names an alias called none: ssh -G prints it, and ssh then verifies against that entry alone (the
+  // reviewer's measurement on OpenSSH 10.2). Only an absent field falls back to the HostName rule (the case above with
+  // another port and no alias keeps that).
+  it('a HostKeyAlias spelled none with a key under [HostName]:port only: unmeasured (13), nothing written', () => {
+    refused(run('fleet-a', ['[192.0.2.10]:42022'], 'hostname 192.0.2.10\nport 42022\nhostkeyalias none\n'), 'the alias none has no entry');
+  });
+
+  it('a HostKeyAlias spelled none with a key under the entry none: that key is found', () => {
+    const r = run('fleet-a', ['none'], 'hostname 192.0.2.10\nport 42022\nhostkeyalias none\n');
+    expect([r.code, r.phk], r.stderr).toEqual([0, r.fp]);
+  });
+
   it('ssh -G failing: unmeasured (13), nothing written, and no lookup under the raw name instead', () => {
     refused(run('fleet-a', ['fleet-a'], null), 'ssh -G exits 255');
   });
