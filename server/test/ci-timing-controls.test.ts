@@ -51,12 +51,12 @@ function writeJson(dir: string, name: string, value: unknown): string {
   return file;
 }
 
-/** The shard's split on `today`: its outputs, and the list its Test step is left with. */
-function split(files: string, today: string): { out: Record<string, string>; test: string[] } {
+/** The shard's split on `today`: its outputs, and the list its Test step is left with. `shard` is a plan's `i/n`. */
+function split(files: string, today: string, shard?: string): { out: Record<string, string>; test: string[] } {
   const dir = mkTmp('ccrc-ci-controls-split-');
   const runOut = path.join(dir, 'tests.txt');
   const r = run(tool('retry.mjs'), ['quarantine', '--package', 'server', '--files', files, '--run-out', runOut,
-    '--today', today, '--quarantine', writeJson(dir, 'list.json', [ENTRY])], SERVER);
+    '--today', today, '--quarantine', writeJson(dir, 'list.json', [ENTRY]), ...(shard ? ['--shard', shard] : [])], SERVER);
   expect(r.status, r.stderr).toBe(0);
   return { out: r.out, test: readFileSync(runOut, 'utf8').split('\n').filter(Boolean) };
 }
@@ -84,12 +84,16 @@ describe('the planner with no durations', () => {
     expect(planShards(FILES, null, PROFILE, SOLO).map((s) => [s.files, s.vitestShard])).toEqual([[FILES, '1/3'], [FILES, '2/3'], [FILES, '3/3']]);
   });
 
-  it('every shard\'s split names the quarantined file, and vitest\'s --shard is what partitions it', () => {
+  // The one thing the timing mechanism changes with no list: before it, every shard's split named the held file and the
+  // Quarantine step's own `--shard` partitioned it.
+  it('one shard\'s split names the quarantined file, and every shard keeps the whole Test list for vitest\'s --shard', () => {
     const rows = toMatrix(planShards(FILES, null, PROFILE, SOLO)).include;
     expect(rows.map((m) => m.vitest_shard)).toEqual(['1/3', '2/3', '3/3']);
     for (const m of rows) {
-      const r = split(m.files, '2026-12-23');
-      expect(r.out, `shard ${m.shard}`).toEqual({ files: 'test/fx-held.test.ts', exclude: '--exclude test/fx-held.test.ts' });
+      const r = split(m.files, '2026-12-23', m.vitest_shard);
+      expect(r.out, `shard ${m.shard}`).toEqual(m.shard === 1
+        ? { files: 'test/fx-held.test.ts', timing: '', exclude: '--exclude test/fx-held.test.ts' }
+        : { files: '', timing: '', exclude: '' });
       expect(r.test, `shard ${m.shard}`).toEqual(names('a', 'c', 'd', 'e', 'f', 'g', 'h').map((f) => f.replace('server/', '')));
     }
   });
@@ -112,10 +116,10 @@ describe('the quarantine split of a packed shard', () => {
 
   it('holds a file out of the Test list through its expiry day, and puts it back the day after', () => {
     expect(split(list, '2026-12-28')).toEqual({
-      out: { files: 'test/fx-held.test.ts', exclude: '--exclude test/fx-held.test.ts' },
+      out: { files: 'test/fx-held.test.ts', timing: '', exclude: '--exclude test/fx-held.test.ts' },
       test: ['test/fx-a.test.ts', 'test/fx-c.test.ts'],
     });
-    expect(split(list, '2026-12-29')).toEqual({ out: { files: '', exclude: '' }, test: list.split(' ') });
+    expect(split(list, '2026-12-29')).toEqual({ out: { files: '', timing: '', exclude: '' }, test: list.split(' ') });
   });
 
   it('the planners read the same list by the same rule, and throw on one that does not parse', () => {

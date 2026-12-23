@@ -1433,11 +1433,12 @@ describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23
     // shard records its own for the macOS plan (D-9360).
     const timed = `${list}CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs\n`;
     expect(runScript(step(macJob('test-macos'), 'Test'))).toBe(timed);
-    // A Linux shard (fast-merge plan PR 1): the quarantine list writes the list less this shard's quarantined files,
-    // and the Test step records vitest's exit for `Plan the retry`, which alone turns it into the shard's verdict
-    // (pinned in the flakes block below). Exact still: nothing else appended, nothing commented out.
+    // A Linux shard (fast-merge plan PR 1): the quarantine list writes the list less this shard's quarantined and timing
+    // files, on the plan's own day and, for a plan with no durations, by this shard's `i/n` (issue #3589), and the Test
+    // step records vitest's exit for `Plan the retry`, which alone turns it into the shard's verdict (pinned in the
+    // flakes block below). Exact still: nothing else appended, nothing commented out.
     expect(step(job('server-shard'), 'Quarantine list'))
-      .toContain('        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"\n');
+      .toContain('        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt" --today "$DAY" ${VITEST_SHARD:+--shard "$VITEST_SHARD"}\n');
     expect(runScript(step(job('server-shard'), 'Test'))).toBe('rc=0\nif [ -s "$RUNNER_TEMP/tests.txt" ]; then\n'
       + `  CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?\n`
       + 'fi\necho "exit=$rc" >> "$GITHUB_OUTPUT"\n');
