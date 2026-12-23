@@ -36,8 +36,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync,
-  rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync,
+  rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { Server } from 'node:net';
@@ -49,7 +49,7 @@ import {
   RUN_SUN_PATH_MAX, RUN_TMP, SHORT_BASE, SHORT_DIR_ENV, SHORT_NAME_RE, SHORT_PREFIX, SHORT_REFUSED_ENV, condemn, condemnOwned, openRun,
   probeRun, reapRuns, removeOwnedDir,
 } from './run-tmp.globalsetup.mjs';
-import { mkShortTmp, mkTmp, removeTmpFixturesSince, tmpMark } from './tmpHelpers.js';
+import { mkShortTmp, mkTmp, removeTmpFixtures, removeTmpFixturesSince, tmpMark } from './tmpHelpers.js';
 import { platformDeadline } from './timeScale.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -976,15 +976,15 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
   // The `globalSetup` contract without vitest: the child calls the default export under `TMPDIR=base`, does what
   // the case says between setup and teardown, runs the teardown, and prints what setup handed its workers.
   type Between = 'nothing' | 'vanish' | 'block-rename' | 'signal' | 'signal-only' | 'inspect-short'
-    | 'link-inside-short' | 'swap-short' | 'swap-short-signal';
-  const SIGNALLED: ReadonlySet<Between> = new Set<Between>(['signal', 'signal-only', 'swap-short-signal']);
+    | 'link-inside-short' | 'swap-short' | 'swap-short-signal' | 'replace-short' | 'replace-short-signal';
+  const SIGNALLED: ReadonlySet<Between> = new Set<Between>(['signal', 'signal-only', 'swap-short-signal', 'replace-short-signal']);
   interface ShortSeen { mode: number; uid: number; verdict: string }
   interface Seen { run?: string; refused?: string; short?: string; shortSeen?: ShortSeen; stderr: string }
 
   async function setupChild(base: string, between: Between, extra: { [k: string]: string } = {}): Promise<Seen> {
     const src = [
       `import setup, { DEAD_SUFFIX, RUN_DIR_ENV, RUN_REFUSED_ENV, SHORT_DIR_ENV, probeRun } from ${JSON.stringify(MOD_URL)};`,
-      "import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';",
+      "import { lstatSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';",
       "import path from 'node:path';",
       'const teardown = await setup();',
       'const run = process.env[RUN_DIR_ENV];',
@@ -1007,7 +1007,11 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
       between === 'swap-short' || between === 'swap-short-signal'
         ? "renameSync(short, short + '.moved'); symlinkSync(process.env.FX_VICTIM, short);"
         : '',
-      between === 'swap-short-signal'
+      // The short root moved aside and ANOTHER real directory of this uid made at its path, holding a file to keep.
+      between === 'replace-short' || between === 'replace-short-signal'
+        ? "renameSync(short, short + '.moved'); mkdirSync(short, { mode: 0o700 }); writeFileSync(path.join(short, 'keep'), 'not this run\\'s\\n');"
+        : '',
+      between === 'swap-short-signal' || between === 'replace-short-signal'
         ? "console.log(JSON.stringify({ run, refused, short })); process.kill(process.pid, 'SIGHUP'); await new Promise((r) => setTimeout(r, 30000));"
         : '',
       // A signal while the run idles, long before any teardown: only the arm can collect what the run made.
@@ -1317,6 +1321,174 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
       } finally {
         if (keep === undefined) delete process.env[SHORT_DIR_ENV]; else process.env[SHORT_DIR_ENV] = keep;
       }
+    });
+
+    // REPLACED, NOT LINKED. Another real directory of this uid put at the short root's path passes every lstat-shape
+    // check; only the identity the run recorded at `openRun` (device and inode) tells it is not the run's.
+    for (const [id, between] of [['T8n', 'replace-short'], ['T8o', 'replace-short-signal']] as const) {
+      it(`${id}: a short root replaced by another directory of this uid is refused ${between === 'replace-short' ? 'at teardown' : 'by the arm, on a signal'}: both directories are left`, async () => {
+        const seen = await setupChild(socketBase(), between);
+        try {
+          expect(readFileSync(path.join(seen.short!, 'keep'), 'utf8'), 'the directory put in the root\'s place was removed')
+            .toBe('not this run\'s\n');
+          expect(existsSync(seen.short! + '.moved'), 'the moved root was removed').toBe(true);
+          if (between === 'replace-short') {
+            expect(seen.stderr).toContain(`ccrc-test: ${seen.short} is no longer this run's directory (replaced); left as it is`);
+          }
+        } finally {
+          condemn(seen.short!);
+          condemn(seen.short! + '.moved');
+        }
+      });
+    }
+
+    it('T8p: condemnOwned with the recorded identity removes that directory and leaves another of this uid', () => {
+      const base = socketBase();
+      const dir = path.join(base, `${SHORT_PREFIX}ident1`);
+      mkdirSync(dir);
+      const st = lstatSync(dir, { bigint: true });
+      const id = { dev: st.dev, ino: st.ino };
+      renameSync(dir, dir + '.aside');
+      mkdirSync(dir);
+      writeFileSync(path.join(dir, 'keep'), 'x');
+      expect(condemnOwned(dir, undefined, id)).toBe('left:replaced');
+      expect(readdirSync(dir), 'a directory that is not the recorded one was touched').toEqual(['keep']);
+      rmSync(path.join(dir, 'keep'));
+      rmdirSync(dir);
+      renameSync(dir + '.aside', dir);
+      expect(condemnOwned(dir, undefined, id)).toBe('removed');
+      expect(existsSync(dir) || existsSync(dir + DEAD_SUFFIX)).toBe(false);
+    });
+
+    // WORKER CLEANUP. Each short fixture is bound at `mkShortTmp` to the directory it made (device, inode and real
+    // path, and its root's device and inode), and both cleanups re-measure it before the poison scan and before any
+    // removal. The root here is a stand-in (a socket base named in the env for the case), never the run's own short
+    // root, which the run's other files use at the same time. Its victim holds a directory of the fixture's own name,
+    // with a file to keep and a poison record: a removal through the root would take the first, and a scan through it
+    // would throw on the second instead of the refusal.
+    const standIn = (): { root: string; restore: () => void } => {
+      const keep = process.env[SHORT_DIR_ENV];
+      const root = socketBase();
+      process.env[SHORT_DIR_ENV] = root;
+      return { root, restore: () => { if (keep === undefined) delete process.env[SHORT_DIR_ENV]; else process.env[SHORT_DIR_ENV] = keep; } };
+    };
+    const lure = (name: string): string => {
+      const v = socketBase();
+      mkdirSync(path.join(v, name));
+      writeFileSync(path.join(v, name, 'keep'), 'not the cleanup\'s\n');
+      writeFileSync(path.join(v, name, 'gh-poison'), 'a record no scan of this fixture may read\n');
+      return v;
+    };
+    const lureIntact = (v: string, name: string): void => {
+      expect(readdirSync(path.join(v, name)).sort(), 'the cleanup removed through the root').toEqual(['gh-poison', 'keep']);
+    };
+    const REFUSED = 'short fixture(s) no longer the directory mkShortTmp made; nothing was scanned or removed through them';
+
+    for (const [id, how] of [['T9a', 'since'], ['T9b', 'all']] as const) {
+      it(`${id}: worker cleanup (${how === 'since' ? 'removeTmpFixturesSince' : 'removeTmpFixtures'}) refuses a short fixture whose root was swapped for a symbolic link`, () => {
+        const { root, restore } = standIn();
+        try {
+          const mark = tmpMark();
+          const other = mkTmp('ccrc-runtmp-other-');
+          const fx = mkShortTmp('w');
+          const name = path.basename(fx);
+          const v = lure(name);
+          renameSync(root, root + '.moved');
+          symlinkSync(v, root);
+          expect(() => (how === 'since' ? removeTmpFixturesSince(mark) : removeTmpFixtures()))
+            .toThrow(`${REFUSED}:\n  ${fx} (root is not a directory)`);
+          lureIntact(v, name);
+          expect(existsSync(path.join(root + '.moved', name)), 'the fixture itself was removed').toBe(true);
+          expect(lstatSync(root).isSymbolicLink(), 'the link was moved').toBe(true);
+          expect(existsSync(other), 'a fixture that still holds was not removed').toBe(false);
+          expect(tmpMark(), 'a refused fixture was kept for the afterAll').toBe(how === 'since' ? mark : 0);
+        } finally {
+          restore();
+          rmSync(root + '.moved', { recursive: true, force: true });
+        }
+      });
+    }
+
+    it('T9c: worker cleanup refuses a short fixture whose root was replaced by another directory of this uid', () => {
+      const { root, restore } = standIn();
+      try {
+        const fx = mkShortTmp('w');
+        const name = path.basename(fx);
+        renameSync(root, root + '.moved');
+        mkdirSync(root);
+        mkdirSync(fx);
+        writeFileSync(path.join(fx, 'keep'), 'x');
+        writeFileSync(path.join(fx, 'gh-poison'), 'x');
+        expect(() => removeTmpFixtures()).toThrow(`${REFUSED}:\n  ${fx} (root replaced)`);
+        lureIntact(root, name);
+        expect(existsSync(path.join(root + '.moved', name)), 'the fixture itself was removed').toBe(true);
+        expect(tmpMark(), 'a refused fixture was kept for the afterAll').toBe(0);
+      } finally {
+        restore();
+        rmSync(root + '.moved', { recursive: true, force: true });
+      }
+    });
+
+    it('T9d: worker cleanup refuses a short fixture replaced by another directory of this uid under its unchanged root', () => {
+      const { root, restore } = standIn();
+      try {
+        const mark = tmpMark();
+        const fx = mkShortTmp('w');
+        renameSync(fx, fx + '.moved');
+        mkdirSync(fx);
+        writeFileSync(path.join(fx, 'keep'), 'x');
+        writeFileSync(path.join(fx, 'gh-poison'), 'x');
+        expect(() => removeTmpFixturesSince(mark)).toThrow(`${REFUSED}:\n  ${fx} (replaced)`);
+        lureIntact(root, path.basename(fx));
+        expect(existsSync(fx + '.moved'), 'the fixture itself was removed').toBe(true);
+      } finally {
+        restore();
+      }
+    });
+
+    it('T9e: a short fixture that still holds is removed by both cleanups, and one the test removed itself is no refusal', () => {
+      const { restore } = standIn();
+      try {
+        const mark = tmpMark();
+        const a = mkShortTmp('w');
+        const gone = mkShortTmp('w');
+        rmdirSync(gone);
+        removeTmpFixturesSince(mark);
+        expect(existsSync(a)).toBe(false);
+        const b = mkShortTmp('w');
+        removeTmpFixtures();
+        expect(existsSync(b)).toBe(false);
+        expect(tmpMark()).toBe(0);
+      } finally {
+        restore();
+      }
+    });
+
+    it('T9f: mkShortTmp refuses a prefix holding a path separator, and makes nothing', () => {
+      const { root, restore } = standIn();
+      try {
+        mkdirSync(path.join(root, 'a'));
+        for (const p of ['a/b', '../x', 'a\\b']) {
+          expect(() => mkShortTmp(p), p).toThrow(`mkShortTmp takes a name prefix, not a path: ${JSON.stringify(p)} holds a separator`);
+        }
+        expect(readdirSync(root), 'a refused prefix made something').toEqual(['a']);
+        expect(readdirSync(path.join(root, 'a'))).toEqual([]);
+      } finally {
+        restore();
+      }
+    });
+
+    it('T9g: mkTmp is unchanged: a resolved mkdtemp under tmpdir(), a prefix with a separator still taken, removed by the mark', () => {
+      const mark = tmpMark();
+      const parent = mkTmp('ccrc-runtmp-sub-');
+      expect(path.dirname(parent)).toBe(realpathSync(tmpdir()));
+      const inner = mkTmp(`${path.basename(parent)}/x-`);
+      expect(path.dirname(inner)).toBe(parent);
+      expect(path.basename(inner)).toMatch(/^x-[A-Za-z0-9]{6}$/);
+      expect(tmpMark()).toBe(mark + 2);
+      removeTmpFixturesSince(mark);
+      expect(existsSync(parent)).toBe(false);
+      expect(tmpMark()).toBe(mark);
     });
   });
 });

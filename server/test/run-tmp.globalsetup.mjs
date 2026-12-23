@@ -162,14 +162,25 @@ export function condemn(dir) {
 
 /** `condemn`, for a real directory this uid owns and nothing else: `lstat`, never `stat`, so a symbolic link at the
  *  path (or a file, or another uid's directory) is left as it is, never renamed, followed or removed through: the
- *  reaper's own rule, for a path this run named itself. Absent is `gone`, as `condemn` answers it.
- *  @param {string} dir @param {number} [uid] @returns {'removed' | 'gone' | `left:${string}`} */
-export function condemnOwned(dir, uid = process.getuid?.() ?? -1) {
+ *  reaper's own rule, for a path this run named itself. Absent is `gone`, as `condemn` answers it. With `id` (the
+ *  identity `openRun` recorded), a directory of this uid that is not that same directory, one put in the place of the
+ *  run's, is left too: `left:replaced`.
+ *  @param {string} dir @param {number} [uid] @param {{ dev: bigint, ino: bigint }} [id]
+ *  @returns {'removed' | 'gone' | `left:${string}`} */
+export function condemnOwned(dir, uid = process.getuid?.() ?? -1, id = undefined) {
   let st;
-  try { st = lstatSync(dir); } catch (e) { return e.code === 'ENOENT' ? 'gone' : `left:${e.code ?? 'lstat'}`; }
+  try { st = lstatSync(dir, { bigint: true }); } catch (e) { return e.code === 'ENOENT' ? 'gone' : `left:${e.code ?? 'lstat'}`; }
   if (!st.isDirectory()) return 'left:not-a-directory';
-  if (st.uid !== uid) return 'left:foreign-uid';
+  if (st.uid !== BigInt(uid)) return 'left:foreign-uid';
+  if (id !== undefined && (st.dev !== id.dev || st.ino !== id.ino)) return 'left:replaced';
   return condemn(dir);
+}
+
+/** The identity `condemnOwned` checks: device and inode, by `lstat`, as bigints.
+ *  @param {string} dir @returns {{ dev: bigint, ino: bigint }} */
+export function dirIdentity(dir) {
+  const st = lstatSync(dir, { bigint: true });
+  return { dev: st.dev, ino: st.ino };
 }
 
 /** True when `sock` is too long to bind or connect without truncation. */
@@ -237,14 +248,17 @@ function unmake(run) {
 /** Make this run's directory under `base` and start listening on its socket: `mkdtemp`, `mkdir tmp`, the
  *  length check, `listen` (unref'd, so it never holds vitest open), then `owner.json` (`wx`, 0600). Any failure
  *  removes what was made and answers `{ refused: <code> }` — a TMPDIR too long for `sun_path` answers `EINVAL`.
- *  `prefix` is `RUN_PREFIX`, or `SHORT_PREFIX` for the short root.
+ *  `prefix` is `RUN_PREFIX`, or `SHORT_PREFIX` for the short root. `id` is the directory's identity (`dirIdentity`),
+ *  taken right after the `mkdtemp`, which the arm and the short root's teardown check before they remove it.
  *  @param {string} base @param {string} [prefix]
- *  @returns {Promise<{ run: string, server: import('node:net').Server } | { refused: string }>} */
+ *  @returns {Promise<{ run: string, id: { dev: bigint, ino: bigint }, server: import('node:net').Server } | { refused: string }>} */
 export function openRun(base, prefix = RUN_PREFIX) {
   let run;
   try { run = mkdtempSync(path.join(base, prefix)); } catch (e) { return Promise.resolve({ refused: e.code ?? 'mkdtemp' }); }
   /** Every refusal after the `mkdtemp` goes through here, so none of them can leave the directory behind. */
   const refused = (code) => { unmake(run); return { refused: code }; };
+  let id;
+  try { id = dirIdentity(run); } catch (e) { return Promise.resolve(refused(`id-${e.code ?? 'lstat'}`)); }
   try { mkdirSync(path.join(run, RUN_TMP)); } catch (e) { return Promise.resolve(refused(e.code ?? 'mkdir')); }
   const sock = path.join(run, RUN_SOCKET);
   if (tooLong(sock)) return Promise.resolve(refused('EINVAL'));
@@ -271,7 +285,7 @@ export function openRun(base, prefix = RUN_PREFIX) {
         resolve(refused(`owner-${e.code ?? 'write'}`));
         return;
       }
-      resolve({ run, server });
+      resolve({ run, id, server });
     });
   });
 }
@@ -293,11 +307,13 @@ export function removeOwnedDir(dir, uid = process.getuid?.() ?? -1) {
  *  run. `extra` are further directories (vitest's own `tmpDir`, D-6623) removed by `removeOwnedDir` after the run.
  *  Returns the disarm, which teardown calls last. `run` may name several runs (the run parent and its short root),
  *  all condemned by the one arm: a second arm's listener would never run, because the first exits the process. Each
- *  goes through `condemnOwned`, so a run whose path is no longer this uid's real directory is left untouched.
- *  @param {string | string[]} run @param {string[]} [extra] @returns {() => void} */
+ *  goes through `condemnOwned`, so a run whose path is no longer this uid's real directory is left untouched, and a run
+ *  given as `{ run, id }` (what `openRun` answers) also when another directory has been put in its place.
+ *  @typedef {string | { run: string, id: { dev: bigint, ino: bigint } }} Armed
+ *  @param {Armed | Armed[]} run @param {string[]} [extra] @returns {() => void} */
 export function armSignals(run, extra = []) {
-  const runs = [run].flat();
-  const collect = () => { for (const r of runs) condemnOwned(r); for (const d of extra) removeOwnedDir(d); };
+  const runs = [run].flat().map((r) => (typeof r === 'string' ? { run: r, id: undefined } : r));
+  const collect = () => { for (const r of runs) condemnOwned(r.run, undefined, r.id); for (const d of extra) removeOwnedDir(d); };
   const onSignal = (sig) => {
     collect();
     process.exit(128 + RUN_SIGNALS[sig]);
@@ -444,8 +460,8 @@ async function closeShort(short, quietS) {
   delete process.env[SHORT_DIR_ENV];
   delete process.env[SHORT_REFUSED_ENV];
   if (!short.opened) return;
-  const r = condemnOwned(short.opened.run);
-  if (r === 'left:not-a-directory' || r === 'left:foreign-uid') {
+  const r = condemnOwned(short.opened.run, undefined, short.opened.id);
+  if (r === 'left:not-a-directory' || r === 'left:foreign-uid' || r === 'left:replaced') {
     warn(`${short.opened.run} is no longer this run's directory (${r.slice(5)}); left as it is`);
   } else if (r.startsWith('left:')) {
     warn(`could not remove ${short.opened.run} (${r}); the next run retries`);
@@ -475,7 +491,7 @@ export default async function setup(project) {
   process.env.TMPDIR = path.join(opened.run, RUN_TMP);
   const vitestTmp = typeof project?.tmpDir === 'string' && path.isAbsolute(project.tmpDir) ? [project.tmpDir] : [];
   const short = await openShort(quietS);
-  const disarm = armSignals(short.opened ? [opened.run, short.opened.run] : opened.run, vitestTmp);
+  const disarm = armSignals(short.opened ? [opened, short.opened] : opened, vitestTmp);
   return async () => {
     if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
     delete process.env[RUN_DIR_ENV];
