@@ -203,7 +203,13 @@ real values: `deploy/reference-fleet.md` (gitignored).
 - **In tests, use FIXTURE HOMEs only — never run `ccd` or `ovd` against the live `$HOME`.** `HOME` is the single isolation
   boundary the whole ccd suite relies on. Harness: `makeCcdHarness(prefix)` (`server/test/ccdWsHelpers.ts`);
   cleanup in `tmpHelpers.ts`, inside one per-run `$TMPDIR/ccrc-testrun-*` parent that teardown or a signal removes at once and a later run under
-  the same TMPDIR removes, once quiet, after a SIGKILL (`server/test/run-tmp.globalsetup.mjs`, #316; the agent suite wires the same module). Second boundary: `ghContainedEnv()` plants
+  the same TMPDIR removes, once quiet, after a SIGKILL (`server/test/run-tmp.globalsetup.mjs`, #316; the agent suite wires the same module).
+  A case whose subject is a path's length (a socket path) takes its home from `mkShortTmp` instead: each run also opens
+  one short root, `/tmp/ccrcs-XXXXXX` at mode 0700 (`openShort`, `SHORT_PREFIX`), which its teardown and its signal arm
+  remove only while it is still the directory the run made (`condemnOwned` with `openRun`'s recorded identity), and a
+  later run sweeps a quiet dead one of its own uid by that exact name only (`reapRuns` with `SHORT_NAME_RE`). Each short
+  fixture is bound to its directory identity, so the cleanup refuses one whose root or self was replaced, rather than
+  removing through it (#5724). Second boundary: `ghContainedEnv()` plants
   a poisoned `gh` on PATH so a stray real `gh` (which carries a `gho_` repo-WRITE token) can't fire — containment is per-test, not structural.
 - **NEVER print secret file CONTENTS.** The box/mail token is one shared secret per box
   (`~/.cc-secrets/ccrc-mail.token` on fleet host, `~/.ccrc/mail.token` on server), minted and rotated by
