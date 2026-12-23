@@ -310,6 +310,7 @@ describe('a browser timing check runs alone', () => {
     const terms = (name: string): string[] => conditionOf(browserSteps.find((s) => s.name === name));
     expect(terms('Timing')).toEqual(expect.arrayContaining([...terms('Test'), '!cancelled()']));
 
+    const listed = (timingList() ?? []).map((e) => e.file.replace('pwa/', '')).sort();
     const inTiming = (calls: Call[]): string[] => calls.filter((c) => c.step === 'Timing').flatMap((c) => c.ran);
     for (const total of [1, 2, 5, 7]) {
       const jobs = Array.from({ length: total }, (_, k) => runJob({ shard: `${k + 1}/${total}`, event: 'merge_group' }));
@@ -325,13 +326,13 @@ describe('a browser timing check runs alone', () => {
           expect(c.opts['--config'], 'the config of the Test step').toEqual(calls.at(0)?.opts['--config']);
         }
       }
-      const listed = (timingList() ?? []).map((e) => e.file.replace('pwa/', '')).sort();
       expect(runs.flatMap((calls) => calls.filter((c) => c.step === 'Test').flatMap((c) => c.ran)).filter((f) => listed.includes(f)), 'no Test step has a listed file').toEqual([]);
       expect(timed, 'the Timing steps have the listed files, each once, and nothing beside them').toEqual(listed);
     }
 
     // On every event the job runs on, also when an ordinary file fails, and past its retry where it gets one.
-    const results = { 'browser/run-tally.browser.test.ts': [failed] };
+    const ordinary = browserTests().find((f) => !listed.includes(f)) ?? '';
+    const results = { [ordinary]: [failed] };
     for (const event of ['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch'] as const) {
       expect(inTiming(runJob({ shard: '1/1', event, results }).calls), `${event}: Timing still runs`).toContain(runsTab.file);
     }
@@ -393,7 +394,7 @@ describe('a browser timing check runs alone', () => {
     }
 
     // Nor would the queue's retry plan name it, were it to fail beside other files; and its failure is not lost.
-    expect(planRetry({ event: 'merge_group', failed: [file] })).toMatchObject({ red: true, retry: [] });
+    expect(planRetry({ event: 'merge_group', failed: [file, ordinary] })).toMatchObject({ red: true, retry: [] });
   }, TEST_MS);
 
   // @promise OVD-S169
@@ -421,6 +422,18 @@ describe('a browser timing check runs alone', () => {
       expect(red({ state: 'skipped', cases: { [wide]: 'skipped', [narrow]: 'skipped' } }), `${event}: the whole file was skipped`).toBe(true);
       expect(red(whole, 'Timing'), `${event}: the Timing step did not run`).toBe(true);
     }
+
+    // The judge answers beside another file's trouble too: one that failed and passed its retry, and a quarantined one that failed.
+    const listed = (timingList() ?? []).map((e) => e.file.replace('pwa/', ''));
+    const ordinary = browserTests().find((f) => !listed.includes(f)) ?? '';
+    const skipped: Attempt = { ...whole, cases: { ...whole.cases, [wide]: 'skipped' } };
+    const beside = (attempts: Attempt[], held: string[]): JobRun => runJob({ shard: '1/1', event: 'merge_group', held, results: { [ordinary]: attempts, [file]: [skipped] } });
+    const retried = beside([failed, passed], []);
+    expect(stepsOf(retried.calls, ordinary)).toEqual(['Test', 'Retry failed files once']);
+    expect(retried.red, 'a skipped timing case, after another file passed its retry').toBe(true);
+    const quarantined = beside([failed], [ordinary]);
+    expect(stepsOf(quarantined.calls, ordinary)).toEqual(['Quarantined files']);
+    expect(quarantined.red, 'a skipped timing case, beside a quarantined file').toBe(true);
   }, TEST_MS);
 
   // @promise OVD-S170
@@ -430,9 +443,9 @@ describe('a browser timing check runs alone', () => {
     expect(list.length, 'entries in pwa/browser/timing-files.json').toBeGreaterThan(0);
     const file = `pwa/${runsTab.file}`;
     const timing = [runsTab.wide, runsTab.narrow];
-    // Both are still the file's own names for them: its 200-run block, once for each width, and the case in it.
+    // Both are still the file's own names for them: its 200-run block, which its width names, and the case in it.
     const [block = '', title = ''] = runsTab.wide.split('1280px > ');
-    for (const text of ['of [1280, 390] as const', `describe(\`${block}\${width}px\``, `it('${title}'`]) expect(repoText(file)).toContain(text);
+    for (const text of [`describe(\`${block}\${width}px\``, `it('${title}'`]) expect(repoText(file)).toContain(text);
     const faults = (entries: Entry[]): string[] => [
       ...timing.filter((name) => !entries.some((e) => e.file === file && e.cases.some((c) => new RegExp(c.pattern).test(name)))).map((name) => `not listed: ${name}`),
       ...entries.filter((e) => repoText(e.file) === null).map((e) => `no such file: ${e.file}`),
@@ -448,6 +461,7 @@ describe('a browser timing check runs alone', () => {
       expect(faults([...rest, ...without]), 'one timing case left out').toEqual([`not listed: ${name}`]);
     }
     expect(faults([...list, { file: 'pwa/browser/gone.browser.test.ts', cases: [{ pattern: 'x' }] }])).toEqual(['no such file: pwa/browser/gone.browser.test.ts']);
-    expect(faults([...list, { file: 'pwa/browser/run-tally.browser.test.ts', cases: [] }])).toEqual(['names no case: pwa/browser/run-tally.browser.test.ts']);
+    const unlisted = `pwa/${browserTests().find((f) => !list.some((e) => e.file === `pwa/${f}`))}`;
+    expect(faults([...list, { file: unlisted, cases: [] }])).toEqual([`names no case: ${unlisted}`]);
   });
 });
