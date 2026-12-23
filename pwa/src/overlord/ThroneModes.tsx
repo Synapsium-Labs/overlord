@@ -324,7 +324,7 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
         {!scope.waiting && <p>Checking fleet…</p>}
         {scope.waiting?.state === 'failed' && <p>Fleet items unavailable</p>}
         {scope.waiting?.state === 'answered' && scope.waiting.value.approvals === undefined && <p>Permissions unavailable</p>}
-        {inbox.failed && <p>Overlord flags unavailable</p>}
+        {inbox.failed && <p>Flagged requests unavailable</p>}
         {inbox.ready && inbox.rows.length > 0 && <p>{inbox.rows.length} flagged by the Overlord{measured ? ' · ' + (entries.length - inbox.rows.length) + ' fleet' : ''}</p>}
         {count === 0 && <p>No open items</p>}
         {entries.map(row => <Button variant="ghost" size="fit" key={row.key} className="tm-row tm-decision"
@@ -332,7 +332,7 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
           onClick={() => choose(row)}>
           <span className="tm-glyph"><Icon name={row.approval ? 'shield' : row.request ? 'bot' : 'mail'} /></span>
           <span className="tm-summary" dir="auto">{row.title}</span>
-          <span className="tm-meta">{row.request ? 'Overlord flag · ' : ''}{row.owner} · #{row.request?.id ?? row.item?.id ?? row.approval?.id}</span>
+          <span className="tm-meta">{row.request ? 'Flagged · ' : ''}{row.owner} · #{row.request?.id ?? row.item?.id ?? row.approval?.id}</span>
         </Button>)}
       </div>
       <a className="tm-all" href="/waiting">All fleet requests</a>

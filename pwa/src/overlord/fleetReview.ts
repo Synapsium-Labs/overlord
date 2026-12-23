@@ -19,7 +19,7 @@ export interface ReviewEntry {
 export function reviewEntries(fleet: FleetRead, flags: readonly Decision[]): ReviewEntry[] {
   const entries: ReviewEntry[] = flags.map(request => ({
     key: 'request:' + request.id, title: request.news?.trim() || 'Request #' + request.id,
-    owner: request.owner || 'Unassigned', at: request.escalation.at, reason: '', request, source: 'Overlord flag',
+    owner: request.owner || 'Unassigned', at: request.escalation.at, reason: '', request, source: 'Flagged by the Overlord',
   }));
   if (fleet?.state !== 'answered') return entries;
   for (const item of orderItems(fleet.value.items.filter(i => i.state === 'open'))) {
