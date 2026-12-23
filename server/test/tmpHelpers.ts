@@ -63,7 +63,7 @@ function shortDrift(dir: string, id: ShortIdentity): string | null {
 }
 
 /** Split `dirs` into those a cleanup may scan and remove, and the short fixtures it must refuse. A refused fixture's
- *  identity is forgotten with it; one that passes keeps its identity until it is removed (`removed`), so a fixture
+ *  identity is forgotten with it; one that passes keeps its identity until the cleanup has removed it, so a fixture
  *  whose removal throws and is kept for the `afterAll` is judged again there. */
 function judge(dirs: readonly string[]): { ok: string[]; refused: string[] } {
   const ok: string[] = [];
@@ -76,12 +76,6 @@ function judge(dirs: readonly string[]): { ok: string[]; refused: string[] } {
     refused.push(`${dir} (${why})`);
   }
   return { ok, refused };
-}
-
-/** `removeDir`, then forget the short identity of what it removed. */
-function removeAndForget(dir: string): void {
-  removeDir(dir);
-  shortMade.delete(dir);
 }
 
 const refusal = (refused: readonly string[]): Error => new Error(
@@ -180,7 +174,8 @@ export function removeTmpFixtures(): void {
   try { assertNoPoisonLeft(dirs); } catch (e) { leak = e; }
   let rmErr: unknown = null;
   for (const dir of dirs) {
-    try { removeAndForget(dir); } catch (e) { shortMade.delete(dir); rmErr ??= e; }
+    try { removeDir(dir); } catch (e) { rmErr ??= e; }
+    shortMade.delete(dir);
   }
   if (leak !== null) throw leak;
   if (refused.length > 0) throw refusal(refused);
@@ -204,7 +199,7 @@ export function removeTmpFixturesSince(mark: number): void {
   let leak: unknown = null;
   try { assertNoPoisonLeft(dirs); } catch (e) { leak = e; }
   for (const dir of dirs) {
-    try { removeAndForget(dir); } catch { kept.push(dir); }
+    try { removeDir(dir); shortMade.delete(dir); } catch { kept.push(dir); }
   }
   made.push(...kept);
   if (leak !== null) throw leak;
