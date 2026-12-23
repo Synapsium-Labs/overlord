@@ -100,7 +100,9 @@ describe('the deny files name every command by both its names', () => {
       const ccrcTwins = twin(rules, CCRC, OVERLORD);
       expect(ccdTwins.length).toBe(FORBIDDEN_CCD_VERBS.length + 2);   // the SAFETY verbs, ws-add and kit-run (Kit W3 PR B)
       expect(ccrcTwins).toEqual([`Bash(${OVERLORD} update:*)`, `Bash(${OVERLORD} rollback:*)`, `Bash(${OVERLORD} rollout:*)`, `Bash(${OVERLORD} setup:*)`,
-        `Bash(${OVERLORD} sizing apply:*)`]);   // the operator's sizing adopt (effortless install wave 3)
+        `Bash(${OVERLORD} sizing apply:*)`,   // the operator's sizing adopt (effortless install wave 3)
+        `Bash(${OVERLORD} settings set:*)`, `Bash(${OVERLORD} settings apply:*)`,   // the operator's settings writes (settings S5)
+        `Bash(${OVERLORD} testbox-admin kit-pull:*)`]);   // the operator's package delivery (Kit wave 25, D-9959)
       for (const r of [...ccdTwins, ...ccrcTwins]) expect(rules, r).toContain(r);
     }
   });

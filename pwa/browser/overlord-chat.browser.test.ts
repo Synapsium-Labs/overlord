@@ -504,3 +504,56 @@ describe.each(SKINS)('a long thread in %s', (skin) => {
     }, 60_000);
   }
 });
+
+// @promise OVD-S109
+it('Throne Room shows one healthy status in a compact character header', async () => {
+  for (const skin of SKINS) {
+    const { ctx, page } = await open(skin, PHOSPHOR, 360);
+    try {
+      const head = page.locator('[data-throne-head]');
+      await head.locator('[data-readiness-word]').waitFor();
+      expect(await head.locator('[data-overlord-name]').isVisible()).toBe(true);
+      expect(await head.locator('[data-throne-settings]').isVisible()).toBe(true);
+      expect(await head.getByRole('button', { name: 'Pause', exact: true }).isVisible()).toBe(true);
+      expect((await head.innerText()).match(/\bready\b/gi)).toHaveLength(1);
+      expect(await head.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(140);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S110
+it('Throne Room phone input gets a full line above the privacy and send controls', async () => {
+  for (const skin of SKINS) for (const width of [360, 390]) {
+    const { ctx, page } = await open(skin, PHOSPHOR, width);
+    try {
+      const composer = page.locator('.oc-composer');
+      const input = await composer.locator('textarea').boundingBox();
+      const privacy = await composer.locator('[aria-pressed]').boundingBox();
+      const send = await composer.locator('.send-btn').boundingBox();
+      expect(input!.width).toBeGreaterThanOrEqual(width - 100);
+      expect(input!.y + input!.height).toBeLessThanOrEqual(Math.min(privacy!.y, send!.y) + 1);
+      expect(Math.abs(privacy!.y + privacy!.height / 2 - send!.y - send!.height / 2)).toBeLessThan(1);
+      expect(await page.locator('.oc-thread').evaluate(el =>
+        el.lastElementChild!.getBoundingClientRect().bottom <= document.querySelector('.oc-composer')!.getBoundingClientRect().top - 8
+      )).toBe(true);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S111
+it('Throne Room bounds the reading column beside reports and aligns it with the composer', async () => {
+  for (const skin of SKINS) for (const width of [1920, 1440, 1280]) {
+    const { ctx, page, errors } = await open(skin, PHOSPHOR, width);
+    try {
+      const thread = await page.locator('.oc-thread').boundingBox();
+      const composer = await page.locator('.oc-composer').boundingBox();
+      const reports = await page.locator('[data-throne-reports-body]').boundingBox();
+      expect(thread!.width).toBeLessThanOrEqual(840);
+      expect(thread!.width).toBeGreaterThan(540);
+      expect(thread!.x).toBeCloseTo(composer!.x, 0);
+      expect(thread!.width).toBeCloseTo(composer!.width, 0);
+      expect(thread!.x + thread!.width).toBeLessThan(reports!.x);
+      await check(page, PHOSPHOR, width, errors);
+    } finally { await ctx.close(); }
+  }
+});

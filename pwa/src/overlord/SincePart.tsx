@@ -59,7 +59,8 @@ export function SincePart({ now = Date.now }: { readonly now?: () => number }): 
         <ul className="ov-since-lines">
           {lines.map((l) => (
             <li key={l.key} className="ov-since-line" data-since-line={l.key} data-measured={l.measured}>
-              <span className="ov-since-label">{l.label}</span>
+              <span className="ov-since-label">{l.key === 'closed' ? 'Closed runs'
+                : l.key === 'stalled' ? 'Stalled programmes' : l.label}</span>
               <span className="ov-since-text">{l.text}</span>
             </li>
           ))}

@@ -235,6 +235,7 @@ const VAR_KEY_BODIES: Record<string, string> = {
   _auth_fits_here: 'its `for k in CCRC_RP_ID CCRC_ORIGIN CCRC_COOKIE_INSECURE` loop over the keys `ccrc auth on` writes for an address (desktop polish wave 201)',
   _auth_job_loaded: 'its compare of what the launchd job inherits, over the verb\'s own keys (`AUTH_SOURCE_KEYS`) as the job print names them (desktop polish wave 201)',
   _ccrc_knob: 'the one reader of a setting',
+  _pair_fleet_script: 'the pairing check\'s script for the FLEET box (host pairing, pair-status slice): its `for k in CCRC_SERVER_URL CCRC_AGENT_TOKEN` loop reads the fleet box\'s agent.env over SSH, never a server file',
 };
 
 /** The bodies that may source the box env file, each with how many times, where and why. Counted per body, so a second sourcing
@@ -416,7 +417,7 @@ describe('W24: every ccrc setting is read through _ccrc_knob, and every environm
     expect(hits).toEqual([]);
   });
 
-  it('C4: _ccrc_knob and _keep_knob take a setting by its literal name, every setting is taken somewhere, and only four calls pass a name in a variable', () => {
+  it('C4: _ccrc_knob and _keep_knob take a setting by its literal name, every setting is taken somewhere, and only five calls pass a name in a variable', () => {
     const literal = new Set<string>();
     const variable: string[] = [];
     for (const code of KNOB_CODE()) for (const m of code.matchAll(/\b(?:_ccrc_knob|_keep_knob) (CCRC_[A-Z0-9_]+)/g)) literal.add(m[1]);
@@ -430,7 +431,10 @@ describe('W24: every ccrc setting is read through _ccrc_knob, and every environm
     // for a key it was already handed by its literal name and that is one of the sixteen in TB_OVERLAY_KEYS.
     // The fourth is the same read of the sized file (effortless install wave 2): `_ccrc_knob` calls itself with `sized.env` as the file, for a key
     // it was already handed by its literal name and that is one of the eleven in SIZED_KEYS.
-    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob']);
+    // The fifth is the settings writer's measure (settings S5, `ccrc settings set`, `_settings_measured`): it reads the file's line
+    // for the one key the writer was handed, a key `_settings_settable` has admitted from BOX_SETTINGS_TABLE's value rows, before
+    // it rewrites that line and again from the rewritten temp file before the rename (review 6418 F1, F4).
+    expect(variable.sort()).toEqual(['_ccrc_knob $1 in _keep_knob', '_ccrc_knob $2 in _settings_measured', '_ccrc_knob $k in _check_box-settings', '_ccrc_knob $key in _ccrc_knob', '_ccrc_knob $key in _ccrc_knob']);
   });
 
   it('C5: every name read from the environment outside the reader is a reasoned exception, and every exception is still read', () => {

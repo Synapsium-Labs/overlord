@@ -830,7 +830,7 @@ on the first argument, before the existing flag loop, which keeps `--from timer`
 call functions of their own, and add no `s_`, `f_` or `r_` assignment to the body `box-settings-read.test.ts` reads. `--from console` is a second word
 for `--from`, accepted after `set` only.
 
-- [ ] **Task 1: the verb, red first.** `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]`, and
+- [x] **Task 1: the verb, red first.** `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]`, and
   `ccrc settings set <KEY> --unset [--expect <old>] [--from console]`, which removes the key's line so the layer below
   it (the sized layer, or the built-in default) answers again: the box writer's act for a `null` on an `auto` box key.
   In `server/test/ccrc-settings-set.test.ts` on a fixture HOME. Cases:
@@ -847,12 +847,12 @@ for `--from`, accepted after `set` only.
   - bare `ccrc settings --from timer` still runs, and `--from console` with no `set` is refused.
 
   The closed list is `BOX_SETTINGS_TABLE`'s `value` rows less family `testbox`, read from the table, never a second list.
-- [ ] **Task 2: the guards.** The classifier's forbidden row (`FORBIDDEN_PATTERNS`, `server/src/coord/approvalguard.ts`),
+- [x] **Task 2: the guards.** The classifier's forbidden row (`FORBIDDEN_PATTERNS`, `server/src/coord/approvalguard.ts`),
   the child deny file (`childDenyRules`, `shared/api.ts`) and the hook's verb row (`ccd/session-hook.sh`, the sizing rows'
   pattern and their command-position reading) all name `settings set` and `settings apply` (its `--box-only` form
   included) under both names, `ccrc` and `overlord`. Bare `ccrc settings` and `settings export` stay open. Guard corpus
   rows for each form, with must-allow rows for the reads. Mutation: deleting each row reds its own test.
-- [ ] **Task 3: SAFETY.** One CLAUDE.md bullet in the shape of the sizing-apply bullet, plus the manual's verb list, for
+- [x] **Task 3: SAFETY.** One CLAUDE.md bullet in the shape of the sizing-apply bullet, plus the manual's verb list, for
   both verbs. A session never runs `ccrc settings set`, `ccrc settings apply` or their `overlord` forms. The console
   reaches `settings set` through the `settings-write` agent op (S6) only.
 
@@ -896,23 +896,30 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   does not answer composes as `{"unreadable":true}`. Each round trip runs outside the coordination serialiser. Tests: an
   Apply of a box key followed by a re-read shows the new value, and a paste of that answer is not refused `stale`; an
   export taken right after a box write, pasted back unchanged, plans no line and refuses nothing.
-- [ ] **Task 3: the box writer.** The writer's `check` asks `show` fresh, never the five-minute file. Its `write` runs
+- [ ] **Task 3: the box writer.** The writer's `check` asks `show` fresh, never the five-minute file. `show` runs with
+  `{HOME, PATH, LANG}` only, so it reads the file layer, the view `_settings_file_json` gives (`ccrc.env`, else the sized
+  file, else the default), which the verb's `--expect` compares (D-9962). Its `write` runs
   `set` with `expect` set to the change's `from` (`unset` for a resolved `{clear:true}`), then asks `show` again for
   the answer. `restart` comes from
   `restartOf`: `update` reads "takes effect at the next update". It registers every `boxes.<node>.*` and
   `retiring.<node>.*` writable key, which arm (f) keeps free of the test box's keys. Test: `moved` becomes a plan line
   the browser shows (Review Focus 5).
-- [ ] **Task 4: the command line.**
+- [x] **Task 4: the command line.**
   - `ccrc settings export` prints `GET /api/settings` through a new `ccrc-api` row (`settings show`), and only reads.
   - `ccrc settings apply <file> --box-only` is operator only: it calls `_ccrc_operator_only` (S5's guards), then the one
     box-settings write function, `_settings_box_apply <file> [<box>]`, which S9's install step calls too (the
     `_sizing_write` precedent). That function runs the built catalogue's `checkDocumentText`, `changesOf` and
-    `resolveChange` with the private Node on the placed tree's `server/dist/shared/` modules, against this box's own
-    `ccrc settings --json`. A file with no `revision` is refused `revision-missing` before any change, and the message
+    `resolveChange` with the private Node on the placed tree's `server/dist/shared/` modules, against this box's file
+    layer, `_settings_file_json` (the bare view read with `KNOB_FILE_ONLY=1`: the operator's shell may carry a `CCRC_*`
+    variable, and each `--expect` is compared with the file layer, D-9962; review 6428's F7). A file with no `revision`
+    is refused `revision-missing` before any change, and the message
     says to take the file from an export, or Check it in the console, first. It picks this box's entry by G18's rule,
     runs `settings set` for that entry's box keys (each `--expect` the value it just read), and writes the rest as a
     `SettingsChanges` file to apply in the console. The box compares no whole-document revision: it holds none, and each
     key is guarded by its `--expect`.
+  - Check (the console's and `--box-only`'s) reports a box key whose value the view calls `refused` as needing a hand
+    repair, and writes nothing for it: `--expect` cannot compare a refused value (D-9962, the coordinator's call 6658), so
+    the line says to set it with the plain form, `ccrc settings set <KEY> <VALUE>`, on the box's own terminal.
 
   Tests: export prints a document the checker accepts; `--box-only` writes only the selected entry's keys; two entries
   of the same role refuse, naming both; a file with no `revision` is refused and writes nothing.
@@ -920,7 +927,10 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   **Open for this wave (review 5989's F8, D-9690).** The box-only path runs `checkDocumentText` with no `live`: it reads
   only this box's settings, not the console's document. So a project or account key that looks like a secret (`npm_…`,
   `sk-…`) still fails `secret-shape` there. This wave decides: pass the box's own keys as a partial `live`, or refuse
-  those sections in a box-only file with a sentence that points to the console.
+  those sections in a box-only file with a sentence that points to the console. **Decided** (the coordinator's call
+  6733): refuse. A box-only file whose sections outside this box's own keys hold a name or value that looks like a secret
+  is refused whole, with a sentence that points to the console's Check. No partial `live` is passed, the check is not
+  skipped, and the same file without that value is applied.
 
 ### S7. The Overlord's authority writers (`settings-4a`)
 
@@ -1203,8 +1213,10 @@ writes its file, and the pinned list moves with it.
     `_ccrc_operator_only`, and requires `--expect`. `account`, `models` and `update --from pwa` carry no in-verb session
     refusal at all, so this form is stricter than they are.
   - `--from` names the caller, as `ccrc update --from pwa` names the console.
-  - The classifier, the child deny file and the hook still refuse `settings set` and `settings apply` in every form to
-    every session. Like every operator-only check, this is a speed bump, not a wall.
+  - The classifier's row, the child deny file and the hook's verb row name `settings set` and `settings apply` in every
+    form under both names. A dispatched child is refused them by its deny file and the hook. A top-level session runs with
+    permissions bypassed, so neither fires for it: it is held by the verb's own operator-only checks and by convention
+    (review 6418's F3). Like every operator-only check, these are speed bumps, not walls.
 - **D-9653** (the spec's Table 8, its decision-gate examples: "a decision gate back to shadow" narrowing, "a gate armed"
   widening). `main`'s `server/src/coord/decisionLines.ts#decisionRowDirection` governs, all six rules, through
   `authorityDirection`: arming a gate from `shadow` narrows what passes; a row leaving `off` widens, so `off` to
@@ -1514,6 +1526,90 @@ writes its file, and the pinned list moves with it.
     falls back to the declared one, so the document can never read `null`. Each Apply would write the pool journal and
     move the epoch to no end, and over a different central pool would move the account to the declared one, which is
     neither the line's `from` nor its `to`. Writing the declared pool's own name stays a write.
+- **D-9961** (S5's claim list). S5 also changes five files the list leaves out:
+  - `ccd/install-session-hooks.sh`: the bash twin of `childDenyRules`, which writes the child deny file on a box and is held
+    equal to it by iteration, so naming both verbs in the deny file needs both copies;
+  - `server/test/rebrand-command-names.test.ts`: it pins the `overlord` twins of the `ccrc` deny rules as a literal list;
+  - `server/test/session-hook-atcmd-linear.test.ts`: its cost payloads name each command-position literal, so the hook's
+    settings row is run by its linearity cases only once `settings` is among them;
+  - `server/test/ccrc-settings-census.test.ts`: its C4 pins every `_ccrc_knob` call that passes a key in a variable, and
+    the verb's measure of the one key it was handed (`_settings_measured`, before the write and on the read-back) is a
+    fifth;
+  - `server/test/raw-spawn-census.test.ts`: it places every program a script-naming spawn uses, and the verb's busy case
+    runs it under `flock`, a runner.
+- **D-9962** (S5 Task 1, the verb's contract). Five readings S6's op relies on, and one the guards add:
+  - `--expect` compares the value the FILE LAYER gives the key, not the raw line of the file: the box's own view read with
+    `KNOB_FILE_ONLY=1` (`_settings_file_json`), so `ccrc.env`, else the layers below it (the sized file, the built-in
+    default), never the process environment. The write rewrites the file, so its compare reads the same layer: a hand
+    edit of `ccrc.env` answers `moved` for the six `updates`-family keys too, which the bare view reads environment first
+    (the coordinator's call 6623 on review 6418's F2). A layer that shows the key `refused` or `unmeasured` answers
+    `unmeasured`. A refused value stays uncomparable, because comparing its raw text would put that text on the wire, and
+    it may be a secret pasted into a non-secret key; the plain form on the box's terminal (`ccrc settings set <KEY>
+    <VALUE>`, no `--expect`) is its repair (the coordinator's call 6658 on review 6428's F3). The op passes a change's
+    `from`, which is the document's value, so a key the file does not name is compared against its sized or built-in
+    value. S6's Check reads the same file layer;
+  - the write measures the key in `ccrc.env` alone (`_settings_measured`), before it and again from the temp file before
+    the rename: a line of the sized file it cannot read refuses no write, and a key that does not read back as the value
+    written (an appended line a backslash or an open quote above it would swallow) answers `unmeasured` with the file
+    unchanged (review 6418's F1 and F4). A line the rewrite would replace or drop that ends in a backslash, with a line
+    after it, answers `unmeasured` with the file unchanged, since systemd reads that next line as part of it and the
+    rewrite would bring it to life (review 6428's F1); so does a `ccrc.env` with no write bit for its owner when a write
+    would replace it (F5);
+  - the answer is one line on stdout, `<word>: <sentence>`, because the op reads stdout only. `written`, `removed` and
+    `unchanged` exit 0; `not-settable`, `bad-value`, `moved`, `busy` and `unmeasured` exit 1; a usage refusal exits 2 on
+    stderr. A byte-equal file answers `unchanged` and rewrites nothing; a rewrite that only normalises the file (a final
+    newline added, a quoted value made plain) answers `written` (the coordinator's call 6659 on review 6428's F2).
+    `removed` says the layer below answers again, or, when that layer cannot be measured for the key, that the view will
+    read the key unmeasured (review 6428's F4);
+  - a value passes the box settings view's envelope (`_set_fits`) as well as the table's own check, so the line reads back
+    whole;
+  - `settings export` and `settings apply` are dispatched on the first argument and refused "not in this build of ccrc
+    yet" until S6 builds them; `--from console` with no `set`, and `settings set … --from timer`, are refused;
+  - the guards' expansion arm, sizing's, refuses `ccrc settings --from $R`, a read with a variable operand (a safe-direction
+    over-refusal). `--from timer` written out stays open.
+- **D-9963** (S5, the growth waiver). `ccd/ccrc` grows +127 net code lines, measured armed against the merge-base:
+  +110 for the verb's functions beside `cmd_settings` and its dispatch, +7 for the usage text, +6 in fix round 1
+  (review 6418): `_settings_file_json` and `_settings_measured`, one line each, and the five lines of the read-back
+  before the rename, less one line where the answer word is set beside the act's name, and +4 in fix round 2 (review
+  6428): the awk's backslash rule (F1), the line that keeps the layer below's refusal and the unset sentence's own arm
+  (F4), and the read-only refusal (F5). The waiver was 117 at the wave's hand-off, 123 after fix round 1, and is raised
+  to 127 for fix round 2's four lines. The waiver is `server/test/growth-waivers/D-9963-ccd-ccrc.json`.
+- **D-9990** (S6, the planner reads a box key's writer first). S6 adds a field to the planner's `OwnerCheck` and changes
+  `server/src/settings/planner.ts`, which S6's claim list leaves out:
+  - `OwnerCheck` gains an optional `place`. A writer that cannot write the key from the console names where a person sets
+    it, and the line plans "Do it there" there. The box writer answers it for a box whose agent predates the
+    `settings-write` op, at the box's own terminal. Task 1's "the planner reads `unsupported` as `do-it-there`" needs this
+    field.
+  - A key whose live value the export could not read (`{"unreadable":true}`) now asks its writer's check before it is
+    refused `unmeasured`. The check's `place` plans "Do it there". Its refusal is the line, in the writer's words. The box
+    writer refuses a key the box's own check calls `refused` with the hand-repair sentence (the coordinator's call
+    6658). With neither, the line is `unmeasured` as before. An unread section above the key still wins.
+- **D-9991** (S6, the op's words in a file of their own, and the claims beyond the list). The op's request, its argv
+  builder, its bounds, the reader of its answer and the reader of the verb's one-line `set` answer live in
+  `shared/settings-write.ts` (the `shared/account-argv.ts` shape), not in `shared/agent-protocol.ts`. This let the op be
+  built before another wave's change to that file landed. `agent-protocol.ts` only adds the request to its union, its
+  check and the ready ops. S6 also changes:
+  - `server/src/settings/planner.ts` (D-9990);
+  - `server/src/settings/applyRoutes.ts`, for Check's and Apply's fresh read;
+  - the settings test fixtures (`settingsFixture.ts`, `settingsApplyFixture.ts`, the new `settingsFakeBox.ts`) and the
+    route and writer tests built on them;
+  - `deploy/settings-op.mjs`, new: the Node helper `ccrc settings export` and `_settings_box_apply` run on the placed
+    tree's built modules.
+- **D-9992** (S6 Task 4, the growth waiver). `ccd/ccrc` grows +65 net code lines, measured armed against the
+  merge-base:
+  - `_settings_export`;
+  - `_settings_apply` and its usage line;
+  - `_settings_box_apply`, the one box-settings write function S9's install step calls with no terminal, so it holds no
+    guard of its own.
+
+  `_settings_set` is split, with no change of behaviour, into its guards and `_settings_set_core`, so the box write never
+  reaches `_ccrc_operator_only`. The decisions (G18's pick, the checker, F8's refusal, the resolver) live in
+  `deploy/settings-op.mjs`, on the built shared modules. The waiver is `server/test/growth-waivers/D-9992-ccd-ccrc.json`.
+- **D-9993** (S6 Task 3, the check reads the newest fresh read). Task 3 says the box writer's `check` asks `show` fresh.
+  Apply runs every check inside its re-plan, under the coordination serialiser, and plan section 3 keeps every box round
+  trip out of a hold. So Apply (and Check) take one fresh read of every box before the hold
+  (`FreshBoxSettings.read()`). The check reads the newest read taken (`latest()`): that Apply's own read or a newer one.
+  It is never the five-minute file. A write's answer is a new fresh read, after the write and outside the hold.
 
 ## Where things stand
 

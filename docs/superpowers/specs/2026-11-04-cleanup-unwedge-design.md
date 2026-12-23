@@ -105,13 +105,19 @@ cannot be read is a failure, never a pass.
 | A1 | `$REG/<id>.archived` is a regular file (not a link) holding a whole number | the archive stands: no restore since | new |
 | A2 | `$REG/<id>.archivemanifest` is a regular file (not a link) that parses as JSON (python3, its one reader; none means fail) | the record can be read | crumb arm's tombstone read |
 | A3 | the manifest's `id` is the row id, its `uuid` is the row's `.uuid`, and its `branch` is the row's `.branch` | it is this row's record, this incarnation | crumb arm's uuid check |
-| A4 | the manifest's `workdir` equals `<workdir>` literally, and its `workdirReal` equals it too | the spelling was the physical path git recorded at archive time | git arm's "parent resolves complete to its literal spelling" |
-| A5 | the parent of `<workdir>` resolves `complete` to its own literal spelling now | no link on the standing part of the path | git arm, verbatim |
-| A6 | git keeps no record of `<workdir>` now (`_ws_reclaim_record` rc 1) and no admin entry names `<workdir>/.git` (`_ws_reclaim_log_of`) | a standing record is the git arm's to judge; an unreadable one is never "none" | crumb arm, verbatim |
+| A4 | the manifest's `workdir` equals `<workdir>` literally, and its `workdirReal` is one plain path | `workdirReal` is the physical path git recorded at archive time | new |
+| A5 | the parent of `<workdir>` resolves `complete` now, and the leaf under it is `workdirReal` | the spelling still lands where the archive recorded it; a link re-pointed since does not | new |
+| A6 | git keeps no record of `workdirReal` now (`_ws_reclaim_record` rc 1) and no admin entry names `<workdirReal>/.git` (`_ws_reclaim_log_of`) | a standing record is the git arm's to judge; an unreadable one is never "none" | crumb arm, verbatim |
 | A7 | (already asked by `_ws_reclaim_recorded`) a plain path with no control character, and the leaf proven absent | the tree is gone, not a dangling link | unchanged |
 
 A manifest without `workdir`, `workdirReal` or `uuid` (one written before this change) fails A3 or A4 and places
 nothing (D3).
+
+**Amended 2026-12-22.** A4 and A5 first required the spelling itself to be physical, so on a box whose worktree root is
+reached through a link the arm could never place a row, and each gone archived row held every child. The row is now
+placed at `workdirReal`, never at its spelling: a row that lies inside the child through a link would be missed by a
+compare of its spelling. The git arm keeps its literal-parent rule. Git's record says where a tree was, not where this
+row's spelling led then, so a re-pointed link could land on another tree's prunable record.
 
 ```mermaid
 flowchart TD
@@ -125,9 +131,9 @@ flowchart TD
   A1 -- "no" --> H
   A1 -- "yes" --> A3{"id, uuid, branch agree?"}
   A3 -- "no" --> H
-  A3 -- "yes" --> A4{"workdir and workdirReal equal the spelling?"}
+  A3 -- "yes" --> A4{"workdir is the spelling, workdirReal one plain path?"}
   A4 -- "no" --> H
-  A4 -- "yes" --> A5{"Parent resolves complete to itself?"}
+  A4 -- "yes" --> A5{"Spelling lands at workdirReal now?"}
   A5 -- "no" --> H
   A5 -- "yes" --> A6{"git keeps no record and no admin entry names it?"}
   A6 -- "no" --> H
@@ -139,8 +145,8 @@ flowchart TD
 ### 3.3 Why this does not weaken the rung
 
 - **The same facts, from another durable record.** The git arm reads git's record of a tree at the spelling; the
-  archive arm reads ccd's record of git's record, taken when the tree stood, plus the proof that the spelling was
-  physical then (A4) and has no link now (A5). A record that disagrees in any field holds.
+  archive arm reads ccd's record of git's record, taken when the tree stood, plus the proof that the
+  spelling lands now where it landed then (A4, A5). A record that disagrees in any field holds.
 - **Placing is not releasing.** A placed row is compared with the child exactly as a `complete` row is: a row at,
   inside or through the child still refuses `containment-unproven` (`ccd/ccd:33084-33089`).
 - **A moved tree still holds.** The arm records no admin directory, but a moved archived tree inside the child keeps a

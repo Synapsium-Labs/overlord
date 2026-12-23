@@ -304,13 +304,13 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
     // The Flows screen (flows design 2026-11-19 §9) adds `go-flows` the same way; its own place is below.
     const rankedBefore = (q: string): string[] => ranked(q).filter((id) => id !== 'go-waiting' && id !== 'go-flows');
     for (const [q, ids] of BEFORE) expect(rankedBefore(q), JSON.stringify(q)).toEqual(ids);
-    // Programme console C1: Projects is the first place, so its Go to leads the empty list, and the palette's two pages follow
-    // the places' Go to rows; "project" finds Projects, the project page and Settings › Projects.
+    // Programmes is the first place, so its Go to leads the empty list, and the palette's two pages follow
+    // the places' Go to rows; "project" finds project management and the project page.
     const first = rankCommands('', baseCommands()).map((c) => c.id);
     expect(first[0]).toBe('go-projects');
     expect(baseCommands().find((c) => c.id === 'go-projects')?.keys).toEqual(['g', 'p']);
-    expect(rankCommands('project', baseCommands()).map((c) => c.id)).toEqual(['go-projects', 'go-settings-projects', 'go-project']);
-    expect(rankCommands('programme', baseCommands()).map((c) => c.id)).toEqual(['go-programme']);
+    expect(rankCommands('project', baseCommands()).map((c) => c.id)).toEqual(['go-settings-projects', 'go-project']);
+    expect(rankCommands('programme', baseCommands()).map((c) => c.id)).toEqual(['go-projects', 'go-programme']);
     // The command's own rank row: the one command whose title holds "flows", right after Go to Runs.
     expect(rankCommands('flows', baseCommands()).map((c) => c.id)).toEqual(['go-flows']);
     // The command's own rank row: the one command whose title holds "overview", and nothing answers "inspector" any more.

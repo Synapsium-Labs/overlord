@@ -21,6 +21,8 @@ const PORT: OverlordChatPort = {
 
 function BoundChat({ sessionId, port }: { readonly sessionId: string; readonly port: OverlordChatPort }): ReactNode {
   const store = getSessionStore(sessionId);
+  const working = store((s) => s.conn === 'open' && s.streamConfirmed && s.status === 'busy'
+    && s.dialog === null && s.ask === null);
   const events = store((s) => s.events);
   const live = useMemo(() => buildChatItems(events, []), [events]);
   const subscribe = useCallback((onFrame: (msg: SessionStreamMsg) => void) => store.subscribe((next, prev) => {
@@ -31,7 +33,7 @@ function BoundChat({ sessionId, port }: { readonly sessionId: string; readonly p
     }
     if (next.status !== prev.status && next.status !== null) onFrame({ type: 'status', status: next.status, statusUpdatedAt: next.statusUpdatedAt });
   }), [store]);
-  return <OverlordChat port={port} live={live} subscribe={subscribe} />;
+  return <OverlordChat port={port} live={live} subscribe={subscribe} working={working} />;
 }
 
 /** Part 7. With no bound session the thread still reads (it answers `none` after a retire), with no live rows. */

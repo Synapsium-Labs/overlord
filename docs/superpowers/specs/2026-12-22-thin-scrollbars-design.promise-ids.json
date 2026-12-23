@@ -1,0 +1,27 @@
+{
+  "base": "934280b915a8ab16df6471447d8ef7102cb75840",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "thin-scrollbars",
+      "id": "OTSC-1",
+      "tbd": "TBD-style"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S143",
+      "tbd": "TBD-scroll"
+    },
+    {
+      "id": "OVD-S144",
+      "tbd": "TBD-launcher"
+    },
+    {
+      "id": "OVD-S145",
+      "tbd": "TBD-access"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-22-thin-scrollbars-design.md"
+}

@@ -23,7 +23,7 @@ import { attributionIdentity } from '../src/auth/attributionIdentity.js';
 import type { BoxSettingsHeld } from '../src/update/boxSettings.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { DatabaseSync } from 'node:sqlite';
-import { example1 } from './settingsFixture.js';
+import { example1, noFreshBox } from './settingsFixture.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { buildServer } from '../src/server.js';
 import { testDeps } from './helpers.js';
@@ -42,7 +42,7 @@ const open = (authEnabled: boolean): { app: FastifyInstance; snapshots: Settings
   const a = Fastify({ logger: false });
   const snapshots = new SettingsSnapshots();
   let reads = 0;
-  registerSettingsRoutes(a, { authEnabled, sessionAuth, mailToken: () => TOKEN, snapshots,
+  registerSettingsRoutes(a, { authEnabled, sessionAuth, mailToken: () => TOKEN, snapshots, freshBox: noFreshBox,
     read: async () => { reads += 1; return example1(); } });
   app = a;
   return { app: a, snapshots, reads: () => reads };
@@ -225,6 +225,7 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     const a = Fastify({ logger: false });
     app = a;
     registerSettingsRoutes(a, { authEnabled: false, sessionAuth, mailToken: () => TOKEN, snapshots: new SettingsSnapshots(),
+      freshBox: async () => boxSourceOf(undefined, () => undefined),
       read: () => gatherReadings({
         cfg: { roster: { accounts: [] } as never, authEnabled: false, registryDir: '/nonexistent/registry', ccrcDir: '/nonexistent/ccrc' },
         io: { readdirMeasured: async () => ({ ok: false }) as never, statMeasured: async () => ({ ok: false, reason: 'absent' }) as never },

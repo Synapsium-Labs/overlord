@@ -40,7 +40,7 @@ import type {
 import {
   ACCOUNT_OP, TESTBOX_ADMIN_OP, CCRC_DIR_NAME, NODE_FILE_BASENAMES, NODE_FILES, parseCcdCaps, parseObservedEpochDoc, POOL_EPOCH_FILE_NAME, TOKEN_SYNC_OP, DISK_OP, PRESSURE_OP, BACKUP_OP, READDIR_MTIMES_OP,
   WITNESS_OP, type WitnessReq, type BoxNames,
-  TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_CAPTURE_OP, type TestboxReq, type TestboxToolsSyncReq, type TestboxCaptureReq,
+  TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, readTestboxKitReq, type TestboxReq, type TestboxToolsSyncReq, type TestboxCaptureReq, type TestboxKitOpReq,
   TOKEN_SYNC_SPAWN_TIMEOUT_MS, UPDATE_OP, UPDATE_SPAWN_DRAIN_MS, UPDATE_SPAWN_TIMEOUT_MS, decideKilledSpawn, firstStderrLine,
   inFlightBusyDetail, isClaimCode, isReadFromRange, isUpdateLockHeldLine, lockHeldBusyDetail, tokenSyncSpawnArgv, updateLauncherPath,
   updateSpawnArgv, updateWriterMayLive,
@@ -52,6 +52,7 @@ import { measurePressure, measureSessions, type PressureSeams } from './pressure
 import { measureTestQueue } from './testQueue.js';
 import { measureBackup, type BackupSeams } from './backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools, type TestboxCaptureSeams, type TestboxOpSeams } from './testboxOp.js';
+import { kitTestbox, type TestboxKitSeams } from './testboxKitOp.js';
 import { isClaudeVersion } from '../../shared/claudeVersion.js';
 import { isDeliveryPart } from '../../shared/deliveryResult.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
@@ -96,6 +97,10 @@ import {
   buildTestboxAdminArgv, makeTestboxAdminSpawn, testboxAdminSpawnArgv, testboxAdminSpawnBounds, type TestboxAdminSpawn,
 } from './testboxAdminOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp, type ModelsOpSpawn } from './modelsop.js';
+import { makeSettingsWriteSpawn, runSettingsWriteOp, type SettingsWriteOpSpawn } from './settingsOp.js';
+import {
+  SETTINGS_WRITE_OP, buildSettingsWriteArgv, type SettingsWriteArgvRefusal, type SettingsWriteOpAnswer, type SettingsWriteReq,
+} from '../../shared/settings-write.js';
 import type { ModelClass } from '../../shared/models.js';
 import type { TestboxAdminArgvRefusal } from '../../shared/testbox-admin.js';
 import type { AccountArgvRefusal } from '../../shared/account-argv.js';
@@ -121,10 +126,11 @@ export interface AgentOpts {
   spawnAccount?: AccountOpSpawn; // default makeAccountOpSpawn(tokenSyncEnv(home)) — tests inject a recorder; the `account` op's ONLY spawn
   spawnTestboxAdmin?: TestboxAdminSpawn; // default makeTestboxAdminSpawn(tokenSyncEnv(home)) — tests inject a recorder; the `testbox-admin` op's ONLY spawn
   spawnModels?: ModelsOpSpawn; // default makeModelsSpawn(modelsEnv(home)) — tests inject a recorder; the `models` op's ONLY spawn
+  spawnSettingsWrite?: SettingsWriteOpSpawn; // default makeSettingsWriteSpawn(modelsEnv(home)) — tests inject a recorder; the `settings-write` op's ONLY spawn
   diskSeams?: Partial<DiskSeams>; // default realDiskSeams() — tests inject the statfs/stat/mountinfo reads; the `disk` op's ONLY disk reads
   pressureSeams?: Partial<PressureSeams>; // default: the two /proc/pressure files — tests inject the text (#1170)
   backupSeams?: Partial<BackupSeams>; // default: this process's environment — tests inject CCRC_BACKUP_STATE_DIR (D-7858)
-  testboxSeams?: Partial<TestboxOpSeams & TestboxCaptureSeams>; // default realTestboxSeams() — tests inject the agent's PATH and the clock (D-7411)
+  testboxSeams?: Partial<TestboxOpSeams & TestboxCaptureSeams & TestboxKitSeams>; // default realTestboxSeams() — tests inject the agent's PATH and the clock (D-7411)
   historySeams?: Partial<HistoryOpSeams>; // default realHistoryOpSeams() — tests inject the worker resolver, the deadline and the platform (Overlord W1)
   boxNames?: () => BoxNames | 'unmeasured'; // default readBoxNames (this box's host name and interface addresses) — tests inject an answer; the ready frame's `boxNames` (Overlord W2r PR 4)
   hostRoots?: Partial<HostRoots>; // default the real /proc, /etc and platform — tests inject synthetic trees; the host report's ONLY id reads (Overlord W1, the isolation word)
@@ -491,6 +497,11 @@ interface TokenSyncGate { spawning: boolean }
  *  op, on this connection or another, answers `busy` while one verb runs. */
 interface ModelsGate { spawning: boolean }
 
+/** ONE per agent PROCESS as well, for the `settings-write` op (settings-3b), for ModelsGate's reason and a gate of its
+ *  own (never the models gate: a settings write must not answer `busy` for a models verb): a second op, on this
+ *  connection or another, answers `busy` while one verb runs. */
+interface SettingsWriteGate { spawning: boolean }
+
 /** ONE per agent PROCESS as well, for the `testbox-capture` op (build capture runner §2.5), for ModelsGate's reason: a
  *  second op, on this connection or another, answers `busy` while one capture waits on the box. */
 interface TestboxCaptureGate { spawning: boolean }
@@ -516,11 +527,13 @@ interface ConnCtx {
   spawnTestboxAdmin: TestboxAdminSpawn;
   spawnModels: ModelsOpSpawn;
   modelsGate: ModelsGate;
+  spawnSettingsWrite: SettingsWriteOpSpawn;
+  settingsWriteGate: SettingsWriteGate;
   testboxCaptureGate: TestboxCaptureGate;
   diskSeams: Partial<DiskSeams>;
   pressureSeams: Partial<PressureSeams>;
   backupSeams: Partial<BackupSeams>;
-  testboxSeams: Partial<TestboxOpSeams & TestboxCaptureSeams>;
+  testboxSeams: Partial<TestboxOpSeams & TestboxCaptureSeams & TestboxKitSeams>;
   /** The `overlord-history` op and its ONE slot, per agent PROCESS (Overlord W1): shared by every connection. */
   historyOp: HistoryOp;
 }
@@ -690,7 +703,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
     }
     case 'update': {
       // Design 2026-09-20 §10. One of the FOUR wire-triggered spawn classes outside the
-      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s and `testbox`'s). `validateReq` has already refused a tag
+      // exec whitelist (agent/CLAUDE.md; the others are `token-sync`'s, `account`'s, `testbox`'s and `testbox-kit`'s). `validateReq` has already refused a tag
       // that fails `isReleaseTag` and a kind outside `RequestKind`, so this body
       // never sees an unvalidated argument. `updateSpawnArgv` checks both AGAIN
       // and throws on a caller bug, so an edit that lets one through reaches
@@ -831,6 +844,16 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       send(ws, ok(req.id, { ...reply }));
       return;
     }
+    case 'testbox-kit': {
+      // Kit W25 (D-9954). `validateReq` has already read the request body through `readTestboxKitReq`; the source, the install
+      // id and the hash are used only inside the one `kit.submit` or `kit.act` frame and reach no spawn, path, argv or
+      // environment. The only spawn is the fixed settings printer. No gate: each call is its own connection, and the box queues.
+      const { t: _t, id: _id, op: _op, ...body } = req;
+      const answer = await kitTestbox(body, { ...realTestboxSeams(), ...ctx.testboxSeams }, ctx.cfg.home);
+      console.warn(`ccrc-agent: testbox-kit ${body.act} -> ${'reply' in answer ? 'answered' : answer.reason}`);
+      send(ws, ok(req.id, { ...answer }));
+      return;
+    }
     case 'token-sync': {
       // Box-token lifecycle spec 4.4. The second wire-triggered spawn outside the exec whitelist (agent/CLAUDE.md).
       // `validateReq` has already refused a code that fails `isClaimCode`; it is checked AGAIN here, and a caller bug
@@ -925,6 +948,31 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       send(ws, ok(req.id, { ...outcome, fleetIdentity: readFleetIdentity(ctx.cfg.home) } satisfies ModelsOpAnswer));
       return;
     }
+    case 'settings-write': {
+      // Settings plan 2026-12-13, wave S6 (D-9991). The EIGHTH wire-triggered spawn outside the exec whitelist
+      // (agent/CLAUDE.md), the `models` op's shape. `validateReq` has already built the argv once; `runSettingsWriteOp`
+      // builds it AGAIN from the typed frame, so a caller bug that lets a bad one through answers the builder's refusal,
+      // never a spawn. The launcher is absolute, there is NO stdin, and the port hands the child an explicit
+      // {HOME, PATH, LANG}. Nothing here consults the exec whitelist, and nothing may. The log line names the op, the
+      // sub and the key only: a value may be a secret pasted into the wrong key, and `expect` is the box's old value.
+      //
+      // No `await` before the busy decision: the gate is checked and taken in one synchronous stretch.
+      if (ctx.settingsWriteGate.spawning) {
+        send(ws, ok(req.id, { kind: 'busy', fleetIdentity: readFleetIdentity(ctx.cfg.home) } satisfies SettingsWriteOpAnswer));
+        return;
+      }
+      ctx.settingsWriteGate.spawning = true;
+      const fields = req.sub === 'show' ? {} : { key: req.key, value: 'value' in req ? req.value : undefined, unset: 'unset' in req ? req.unset : undefined, expect: req.expect };
+      let outcome: Awaited<ReturnType<typeof runSettingsWriteOp>>;
+      try {
+        outcome = await runSettingsWriteOp(ctx.spawnSettingsWrite, ctx.cfg.home, req.sub, fields);
+      } finally {
+        ctx.settingsWriteGate.spawning = false;
+      }
+      console.warn(`ccrc-agent: settings-write ${req.sub}${req.sub === 'set' ? ` ${req.key}` : ''} -> ${outcome.kind}`);
+      send(ws, ok(req.id, { ...outcome, fleetIdentity: readFleetIdentity(ctx.cfg.home) } satisfies SettingsWriteOpAnswer));
+      return;
+    }
     case 'witness': {
       // Overlord W1 Task 6: keep the higher epoch in the node's own file and answer what it holds (agent/src/witness.ts).
       send(ws, ok(req.id, answerWitness(ctx.cfg.home, req.offer)));
@@ -987,6 +1035,9 @@ export interface TestboxAdminReqRefusal { testboxAdminRefused: TestboxAdminArgvR
 /** A `models` frame the builder refused (auto-advance W4, D-8692): answered `ok: true` with `kind: 'refused'` and the
  *  node's `fleetIdentity`; `bad-request` keeps meaning "this agent predates the op". Nothing was spawned. */
 export interface ModelsReqRefusal { modelsRefused: ModelsArgvRefusal; id: number }
+/** A `settings-write` frame the builder refused (settings-3b): answered `ok: true` with `kind: 'refused'` and the node's
+ *  `fleetIdentity`; `bad-request` keeps meaning "this agent predates the op". Nothing was spawned. */
+export interface SettingsWriteReqRefusal { settingsWriteRefused: SettingsWriteArgvRefusal; id: number }
 /** An `overlord-history` frame its reader refused (Overlord W1): answered `ok: true` as `request-refused` with the word, so
  *  `bad-request` keeps meaning "this agent predates the op" (the `account` and `testbox-admin` pattern). */
 export interface HistoryReqRefusal { historyRefused: OverlordHistoryRequestRefusal; id: number }
@@ -1013,7 +1064,7 @@ function accountRefusal(home: string, why: AccountArgvRefusal): AccountOpAnswer 
  * the actual gate: every op's required fields are checked here, by type,
  * before the frame is ever allowed to reach a handler.
  */
-function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | AccountReqRefusal | TestboxAdminReqRefusal | ModelsReqRefusal | HistoryReqRefusal | null {
+function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | AccountReqRefusal | TestboxAdminReqRefusal | ModelsReqRefusal | SettingsWriteReqRefusal | HistoryReqRefusal | null {
   if (typeof msg.id !== 'number') return null;
   const id = msg.id;
   switch (msg.op) {
@@ -1148,6 +1199,15 @@ function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | Acco
       if (msg.recipe === 'own-lists') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'own-lists', role: msg.role as FleetRole } satisfies TestboxCaptureReq;
       return { t: 'req', id, op: 'testbox-capture', build: msg.build } satisfies TestboxCaptureReq;
     }
+    case 'testbox-kit': {
+      // Kit W25 (D-9954). The ONE reader (`readTestboxKitReq`, never a regex here), handed the request's body: the frame less
+      // its envelope keys. A body it refuses (an extra field, a bad install id, a source or hash off its grammar, a release
+      // with no hash) is malformed: `null`, `bad-request`, and nothing connects.
+      const { t: _t, id: _id, op: _op, ...body } = msg;
+      const read = readTestboxKitReq(body);
+      if (read === null) return null;
+      return { t: 'req', id, op: 'testbox-kit', ...read } satisfies TestboxKitOpReq;
+    }
     case 'token-sync': {
       // The ONE code guard (`isClaimCode`, never a regex here). A missing, non-string or malformed code is a
       // `ReqRefusal` carrying `bad-code`; `bad-request` from this op keeps meaning "this agent predates it".
@@ -1196,6 +1256,19 @@ function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | Acco
       return {
         t: 'req', id, op: 'models', lane, action: msg.action as Exclude<ModelsReq['action'], 'show'>, class: msg.class as ModelClass,
       } satisfies ModelsReq;
+    }
+    case 'settings-write': {
+      // The ONE builder (`buildSettingsWriteArgv`, never a regex here). Every failure is a `SettingsWriteReqRefusal`
+      // carrying the builder's word; a frame with a key beyond `t`, `id`, `op`, `sub`, `key`, `value`, `unset`, `expect`
+      // is malformed (`bad-request`); a frame that passes is retyped, so nothing past this point sees an unvalidated value.
+      if (Object.keys(msg).some((k) => !['t', 'id', 'op', 'sub', 'key', 'value', 'unset', 'expect'].includes(k))) return null;
+      const built = buildSettingsWriteArgv(msg.sub, { key: msg.key, value: msg.value, unset: msg.unset, expect: msg.expect });
+      if (!built.ok) return { settingsWriteRefused: built.why, id };
+      if (msg.sub === 'show') return { t: 'req', id, op: 'settings-write', sub: 'show' } satisfies SettingsWriteReq;
+      const key = msg.key as string;
+      const expect = msg.expect as string;
+      if (msg.unset === true) return { t: 'req', id, op: 'settings-write', sub: 'set', key, unset: true, expect } satisfies SettingsWriteReq;
+      return { t: 'req', id, op: 'settings-write', sub: 'set', key, value: msg.value as string, expect } satisfies SettingsWriteReq;
     }
     case 'witness': {
       // The offer must be a tuple `parseWitnessTuple` accepts, and the frame carries no other key; anything else is
@@ -1501,6 +1574,7 @@ async function refreshVerbs(cache: VerbCache, home: string): Promise<string[]> {
 function handleConnection(
   ws: WebSocket, opts: Required<Omit<AgentOpts, 'helloTimeoutMs'>>, helloTimeoutMs: number, verbCache: VerbCache,
   updateGate: UpdateGate, tokenSyncGate: TokenSyncGate, modelsGate: ModelsGate, testboxCaptureGate: TestboxCaptureGate, historyOp: HistoryOp,
+  settingsWriteGate: SettingsWriteGate,
 ): void {
   let authed = false;
   const ctx: ConnCtx = {
@@ -1518,6 +1592,8 @@ function handleConnection(
     spawnTestboxAdmin: opts.spawnTestboxAdmin,
     spawnModels: opts.spawnModels,
     modelsGate,
+    spawnSettingsWrite: opts.spawnSettingsWrite,
+    settingsWriteGate,
     testboxCaptureGate,
     diskSeams: opts.diskSeams,
     pressureSeams: opts.pressureSeams,
@@ -1574,7 +1650,7 @@ function handleConnection(
       // only when it is listed here), and `testbox-capture` (build capture runner spec 2026-11-22 §2.5: one field, the
       // build). It is required in `ReadyFrame`, so it cannot be dropped silently.
       const frame: ReadyFrame = {
-        t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, WITNESS_OP],
+        t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, WITNESS_OP, SETTINGS_WRITE_OP],
         // `host` (Overlord W1, the isolation word, §7.4): this process's uid and its host ids digested under the bearer this
         // connection just proved, measured on every ready; the raw ids never leave this process.
         host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), opts.token),
@@ -1632,6 +1708,13 @@ function handleConnection(
       if ('modelsRefused' in req) {
         console.warn(`ccrc-agent: models refused -> ${req.modelsRefused}`);
         send(ws, ok(req.id, { kind: 'refused', why: req.modelsRefused, fleetIdentity: readFleetIdentity(opts.home) } satisfies ModelsOpAnswer));
+        return;
+      }
+      // A `settings-write` frame the builder refused (settings-3b): answered with the identity, nothing spawned. The log
+      // line names the op and the word only.
+      if ('settingsWriteRefused' in req) {
+        console.warn(`ccrc-agent: settings-write refused -> ${req.settingsWriteRefused}`);
+        send(ws, ok(req.id, { kind: 'refused', why: req.settingsWriteRefused, fleetIdentity: readFleetIdentity(opts.home) } satisfies SettingsWriteOpAnswer));
         return;
       }
       // An `overlord-history` frame its reader refused (Overlord W1): the word on ResOk, nothing started.
@@ -1718,6 +1801,8 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
     spawnTestboxAdmin: rawOpts.spawnTestboxAdmin ?? makeTestboxAdminSpawn(tokenSyncEnv(rawOpts.home ?? os.homedir())),
     // The `models` op's port: the child's environment comes from the CONFIGURED home, its PATH led by this node (D-5227).
     spawnModels: rawOpts.spawnModels ?? makeModelsSpawn(modelsEnv(rawOpts.home ?? os.homedir())),
+    // The `settings-write` op's port: the models op's own three-name environment from the CONFIGURED home (settings-3b).
+    spawnSettingsWrite: rawOpts.spawnSettingsWrite ?? makeSettingsWriteSpawn(modelsEnv(rawOpts.home ?? os.homedir())),
     diskSeams: rawOpts.diskSeams ?? {},
     pressureSeams: rawOpts.pressureSeams ?? {},
     backupSeams: rawOpts.backupSeams ?? {},
@@ -1746,11 +1831,13 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
   const tokenSyncGate: TokenSyncGate = { spawning: false };
   // ONE models gate per agent process, shared by every connection (D-8692).
   const modelsGate: ModelsGate = { spawning: false };
+  // ONE settings-write gate per agent process, shared by every connection (settings-3b).
+  const settingsWriteGate: SettingsWriteGate = { spawning: false };
   // ONE testbox-capture gate per agent process, shared by every connection (build capture runner §2.5).
   const testboxCaptureGate: TestboxCaptureGate = { spawning: false };
   // ONE overlord-history op per agent process, its one slot shared by every connection (Overlord W1).
   const historyOp = createHistoryOp({ ...realHistoryOpSeams(), ...opts.historySeams });
-  wss.on('connection', (ws) => handleConnection(ws, opts, helloTimeoutMs, verbCache, updateGate, tokenSyncGate, modelsGate, testboxCaptureGate, historyOp));
+  wss.on('connection', (ws) => handleConnection(ws, opts, helloTimeoutMs, verbCache, updateGate, tokenSyncGate, modelsGate, testboxCaptureGate, historyOp, settingsWriteGate));
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);

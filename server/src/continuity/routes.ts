@@ -51,6 +51,8 @@ import { roundVerdict } from './probes.js';
 import { REPORT_ID_RE, startLoadsOf } from './startLoads.js';
 import { sandboxSettle, sandboxVerdict, settleEvidenceStands, type ExpectedSurface, type WorkspaceFact } from './sandboxCheck.js';
 import { holdOfStart } from './renewalReadings.js';
+import { GO_LIVE_PROMPT_GAP_MS, goLivePromptAgain, goLivePromptOwed } from './renewalFeed.js';
+import type { DeliverResult } from './sessionHost.js';
 import type { DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import {
   NOTE_LIST_LIMIT, handoverAsked, handoverVerdict, noteKeyFact, noteListBytes, notesPage, noteVerdict, revisedNoteFact, type NoteInput,
@@ -102,9 +104,18 @@ export interface SandboxSettlePort {
   read(): DesignationRead;
   /** The pending attempt becomes the binding; `ok: false` names why (the authority journal refused it, a row it cannot read).
    *  `previous` is the old body a rebind's go-live unbound (designation B), which the settle drains next. `failed: 'consent-off'`:
-   *  a lane attempt the go-live ended instead, its stop owed (auto-start PR 3, D-9342), which the settle drains next. */
+   *  a lane attempt the go-live ended instead, its stop owed (auto-start PR 3, D-9342), which the settle drains next. `recarded`
+   *  (Overlord wave 405): the walk whose `carded` clock the go-live restarted, or null; absent (an older wiring) reads as null. */
   goLive(sessionId: string, generation: string, at: number):
-    { readonly ok: boolean; readonly detail?: string; readonly previous?: string | null; readonly failed?: 'consent-off' };
+    { readonly ok: boolean; readonly detail?: string; readonly previous?: string | null; readonly failed?: 'consent-off';
+      readonly recarded?: 'live' | 'shadow' | null };
+  /** Types the Overlord's first prompt into the body (wave 405): the renewal host itself, never through the doors' record of their
+   *  own first prompts (`overlordStartSteps.ts#recordFirstPrompts`), so the go-live's line never covers a later generation's. Absent
+   *  (a test of another door, an older wiring): nothing is typed at go-live, and the restarted clock's re-nudge asks the card. */
+  firstPrompt?(sessionId: string): Promise<DeliverResult>;
+  /** The wait between two tries of that prompt, through the server's scheduler (this file reads no ambient timer). Absent: the
+   *  prompt is tried once. */
+  pause?(ms: number): Promise<void>;
   /** The pending attempt ends `overlord-sandbox-unmet`, its stop owed; `changed` is false when it was no longer pending. `hold`,
    *  when given, is written by the one hold writer in the failure's own transaction, and `held` answers it. */
   failPending(sessionId: string, at: number, hold?: { readonly lane: string; readonly startId: number }):
@@ -1425,22 +1436,47 @@ function noRoundFactsOf(coord: Pick<CoordStore, 'liveGenerations' | 'probeRows' 
  *  check runs again inside the serialiser on each call, so a call for a report that is no longer the newest start's, for a
  *  start with no stored report, or for another session or generation, acts on nothing. It is the one settle path: the loads
  *  door calls it after its answer, and designation B's deadline sweep re-runs it from the stored report (ruled in fix
- *  round 1), with these same ports and writers. A rebind's go-live drains the old body it unbound. */
-export function settleLoads(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
+ *  round 1), with these same ports and writers. A rebind's go-live drains the old body it unbound. A go-live that restarted the
+ *  body's live `carded` clock then types its first prompt, after the serialiser is released (Overlord wave 405). */
+export async function settleLoads(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
   wall: () => number): Promise<SettleOutcome> {
-  return port.serial(async () => {
+  const live: GoLiveNote = { recarded: null };
+  const outcome = await port.serial(async () => {
     let act: SettleOutcome['act'] = 'threw';
     try {
-      act = await settleOnce(port, coord, id, startId, wall);
+      act = await settleOnce(port, coord, id, startId, wall, live);
     } catch (e) {
       console.warn(`ccrc-server: the sandbox settle for ${id} threw: ${e instanceof Error ? e.message : String(e)}`);
     }
     // A settle that decided nothing on evidence it could not trust says so (review 3366 F5); it still acts on nothing.
     if (act === 'stale' || act === 'unread') console.warn(`ccrc-server: the sandbox settle for ${id} (start ${startId}) decided nothing: ${SETTLE_IDLE_WHY[act]}`);
-    const outcome = { sessionId: id, startId, act };
-    port.settled?.(outcome);
-    return outcome;
+    const settled = { sessionId: id, startId, act };
+    port.settled?.(settled);
+    return settled;
   });
+  // Overlord wave 405: the go-live restarted the body's `carded` clock, so its first prompt is typed now, outside the serialiser.
+  if (outcome.act === 'go-live' && goLivePromptOwed(live.recarded)) await firstPromptAtGoLive(port, id);
+  return outcome;
+}
+
+/** What the go-live arm of one settle tells `settleLoads`: the walk whose `carded` clock it restarted (wave 405). */
+interface GoLiveNote { recarded: 'live' | 'shadow' | null }
+
+/** The first prompt at go-live (wave 405), tried again by `goLivePromptAgain`'s rule while the pane shows the turn whose Stop hook
+ *  sent the loads report. One that is never typed is logged, and the restarted clock's re-nudge asks the card. */
+async function firstPromptAtGoLive(port: SandboxSettlePort, id: string): Promise<void> {
+  if (port.firstPrompt === undefined) return;
+  for (let tries = 1; ; tries += 1) {
+    let answer: DeliverResult;
+    try { answer = await port.firstPrompt(id); } catch (e) { answer = { kind: 'unreachable', detail: e instanceof Error ? e.message : String(e) }; }
+    if (answer.kind === 'sent') return;
+    if (port.pause === undefined || !goLivePromptAgain(answer, tries)) {
+      const why = answer.kind === 'refused' ? answer.reason : answer.detail;
+      console.warn(`ccrc-server: the Overlord's first prompt at go-live was not typed into ${id} after ${tries} tr${tries === 1 ? 'y' : 'ies'} (${why}); its card re-nudge stands`);
+      return;
+    }
+    await port.pause(GO_LIVE_PROMPT_GAP_MS);
+  }
 }
 
 /** What a settle of `id` would read, for the deadline sweep's decider (`overlordDesignation.ts#pendingDeadlineOf`, designation B):
@@ -1465,7 +1501,7 @@ const SETTLE_IDLE_WHY = {
 } as const;
 
 async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'startLoadsOfNewestStart'>, id: string, startId: number,
-  wall: () => number): Promise<SettleOutcome['act']> {
+  wall: () => number, live: GoLiveNote): Promise<SettleOutcome['act']> {
   const expected = port.expected();
   const read = port.read();
   const newest = coord.startLoadsOfNewestStart(id);
@@ -1495,7 +1531,7 @@ async function settleOnce(port: SandboxSettlePort, coord: Pick<CoordStore, 'star
     // A rebind's go-live put the old body on `stopsOwed` in its own transaction; it is drained here, on the serialiser (plan
     // Task 6, review F4): markers off, its set and digest cleared, then the stop. A stop that fails stays owed for the sweep.
     if (g.ok && typeof g.previous === 'string') await port.drain(g.previous, false);
-    if (g.ok) return 'go-live';
+    if (g.ok) { live.recarded = g.recarded ?? null; return 'go-live'; }
     console.warn(`ccrc-server: the sandbox check held for ${act.sessionId}, but it could not go live: ${g.detail ?? 'refused'}`);
     return 'refused';
   }

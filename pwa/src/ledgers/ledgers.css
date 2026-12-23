@@ -731,80 +731,214 @@
    (`SidePanelList.tsx`), the project page (`ProjectScreen.tsx`), the landing (`ProjectsLandingRoute.tsx`), the portfolio bar
    (`PortfolioBar.tsx`) and the picker's groups (`ProgrammeHeader.tsx`). Every rule that sets a colour sits under a rule that
    gives its ground, so the contrast gate measures it. */
-.pt-tree { display: flex; flex-direction: column; gap: var(--sp-2); border-radius: var(--r-lg); background: var(--bg-surface); color: var(--ink-primary); }
-.pt-tree .pt-project { border-bottom: 1px solid var(--edge-subtle); padding-bottom: var(--sp-2); }
+/* Navigation geometry stays local to the console. Reader exports share the base palette. */
+.pt-tree, .ph-workspace { --nav-target: var(--tap-min); }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .pt-tree, .ph-workspace { --nav-target: 36px; }
+}
+.pt-tree { background: var(--bg-surface); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: var(--sp-2); color: var(--ink-primary); }
 /* `tree-row`, never `pt-row` (D-9902): Tailwind reads `pt-row` in the source as padding-top: var(--row-h) and emits it. */
-.pt-tree .tree-row { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-min); padding-right: var(--sp-2); }
+.pt-tree .tree-row { display: flex; align-items: center; gap: 0; min-height: var(--nav-target); padding-right: var(--sp-2); }
 .pt-tree .pt-chevron {
-  min-width: var(--tap-min); min-height: var(--tap-min); display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--nav-target); min-height: var(--nav-target); display: inline-flex; align-items: center; justify-content: center;
   color: var(--ink-secondary);
 }
-.pt-tree .pt-name { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
-.pt-tree .pt-project-name { font-weight: var(--weight-semibold); font-size: var(--fs-base); gap: var(--sp-2); }
-.pt-tree .pt-project:last-child { border-bottom: none; }
-.pt-tree .pt-name { flex: 1; min-width: 0; }
-.pt-tree .pt-flag { margin-inline-start: auto; }
-.pt-tree .pt-programme > .tree-row .pt-name { font-weight: var(--weight-semibold); font-size: var(--fs-sm); }
-.pt-tree .pt-runs { margin-inline-start: auto; }
+.pt-tree :is(.pt-name, .pt-coordinator) { justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; padding-inline: var(--sp-1); }
+.pt-tree .pt-project-name { align-content: center; font-weight: var(--weight-medium); font-size: var(--fs-base); color: var(--ink-secondary); }
+.pt-tree :is(.pt-name, .pt-coordinator) { flex: 1; min-width: 0; }
+.pt-tree .pt-project-head .pt-flag { margin-inline-start: auto; }
+.pt-tree .pt-programme > .tree-row :is(.pt-name, .pt-coordinator) { font-weight: var(--weight-regular); font-size: var(--fs-base); }
 .pt-tree .pt-sessions {
   border-inline-start: 1px solid var(--edge-subtle);
-  margin-inline-start: calc(var(--tap-min) / 2);
+  margin: 0 0 0 calc(var(--nav-target) / 2 + var(--sp-1));
 }
 .pt-tree .pt-fold-toggle { display: flex; align-items: center; gap: var(--sp-2); }
 .pt-tree .pt-chevron, .pt-tree .pt-fold-toggle { border-radius: var(--r-md); }
 @media (hover: hover) {
-  .pt-tree .tree-row:hover .pt-name { text-decoration: underline; text-underline-offset: .2em; }
+  .pt-tree .pt-project-head:hover :is(.pt-name, .pt-coordinator) { text-decoration: underline; text-underline-offset: .2em; }
 }
 
-.pt-tree .pt-flag { font-family: var(--family-mono); font-size: var(--fs-meta); color: var(--status-attention-text); }
 .pt-tree .pt-flag[data-tone='danger'] { color: var(--status-dead-text); }
-.pt-tree .pt-runs { font-size: var(--fs-meta); color: var(--ink-secondary); white-space: nowrap; }
-.pt-tree .pt-sources, .pt-tree .pt-none, .pt-tree .pt-also {
-  margin: 0; padding-left: calc(var(--tap-min) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
+.pt-tree .pt-none {
+  margin: 0; padding-left: calc(var(--nav-target) + var(--sp-2)); font-size: var(--fs-meta); color: var(--ink-secondary);
 }
-.pt-tree .pt-also { padding-left: var(--sp-4); }
 .pt-tree .pt-programmes, .pt-tree .pt-sessions { list-style: none; padding: 0; }
-.pt-tree .pt-programmes { margin: 0 0 0 var(--sp-2); }
+.pt-tree .pt-programmes, .pt-tree .pt-fold {
+  margin: 0 0 0 calc(var(--nav-target) / 2);
+  border-inline-start: 1px solid var(--edge-subtle);
+}
+.pt-tree .pt-programme > .tree-row, .pt-tree .pt-fold-toggle { margin-inline-start: var(--sp-1); }
+.pt-tree .pt-fold-toggle > svg { width: var(--nav-target); }
+.pt-tree .pt-fold .pt-fold-toggle { gap: var(--sp-1); padding-inline-start: 0; }
 .pt-tree .pt-sessions { padding-inline-start: var(--sp-1); }
-.pt-tree .pt-fold-toggle { min-height: var(--tap-min); padding-left: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
-.pt-tree .pt-assign { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-left: calc(var(--tap-min) + var(--sp-2)); }
+.pt-tree .pt-fold-toggle { min-height: var(--nav-target); padding-left: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pt-tree .pt-assign { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-left: calc(var(--nav-target) + var(--sp-2)); }
 .pt-tree .pt-said { font-size: var(--fs-meta); color: var(--ink-secondary); }
-.panel-view {
+.pt-toolbar { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.pt-toolbar strong { margin-inline-end: auto; font-size: var(--fs-base); }
+.pt-toolbar > a, .pt-tree .pt-overview, .pt-tree .pt-actions {
+  flex: none; min-width: var(--nav-target); width: var(--nav-target); min-height: var(--nav-target); padding: 0; border-color: transparent;
+}
+.pt-tree .pt-spacer { flex: none; width: var(--nav-target); }
+.pt-tree .pt-programme > .tree-row { gap: 0; padding-inline-end: 0; }
+.pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) {
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+  padding-block: 0; min-height: var(--nav-target); line-height: 1.35;
+}
+
+.pt-tree .pt-session, .pt-tree .pt-open { display: flex; min-width: 0; align-items: center; gap: var(--sp-1); }
+.pt-tree .pt-open {
+  display: grid; grid-template-columns: var(--nav-target) minmax(0, 1fr);
+  padding: 0; font-size: var(--fs-sm); min-height: var(--nav-target); text-align: start;
+}
+.pt-tree .pt-open > :first-child { justify-self: center; }
+
+
+.pt-tree .pt-flag {
+  font-size: var(--fs-meta); color: var(--status-attention-text);
+  display: inline-grid; place-items: center; min-width: 1.6em; padding-inline: var(--sp-1);
+  border-radius: var(--r-lg); background: var(--bg-surface); border: 1px solid var(--edge-subtle); font-family: inherit; font-weight: var(--weight-semibold);
+}
+.pt-tree :is(.pt-lead, .pt-coordinator) > .truncate { text-align: start; }
+.pt-tree .pt-overview { display: inline-flex; align-items: center; justify-content: center; }
+.pv-card .pp-repos { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--ink-secondary); font-size: var(--fs-sm); }
+.pp-repos > span { display: inline-flex; align-items: center; gap: var(--sp-1); overflow-wrap: anywhere; min-width: 0; }
+.pp-repos svg { flex: none; }
+.pt-tree .pt-open { flex: 1; }
+.pt-tree .pt-project-head .pt-chevron[aria-expanded="true"] { color: var(--ink-primary); }
+.pt-tree .pt-project-head .pt-chevron svg { width: 1.25em; height: 1.25em; }
+.pt-tree .pt-programme .pt-chevron svg { width: 1em; height: 1em; }
+.pt-tree .pt-project-head, .pt-tree .tree-row, .pt-tree .pt-session { border-radius: var(--r-md); }
+.pt-tree .tree-row:focus-within, .pt-tree .pt-session:focus-within { background: var(--bg-raised); }
+.pt-tree [data-selected] > .tree-row, .pt-tree .pt-session[data-selected] {
+  background: var(--accent-tint); box-shadow: inset 0 0 0 1px var(--edge-subtle);
+}
+.pt-toolbar > button { border-color: transparent; }
+
+/* Keep the action targets square and borrow space from the tree margins. */
+@media (min-width: 900px) {
+  .shell-nav .pt-tree { margin-inline: calc(-1 * var(--sp-2)); }
+  .shell-nav .pt-tree :is(.pt-programmes, .pt-fold) { margin-inline-start: var(--sp-2); }
+  .shell-nav .pt-tree .pt-programme :is(.pt-lead, .pt-coordinator) { padding-inline: 0; }
+}
+/* One shared icon column keeps the full hit area without charging each
+   programme another indent. Weight and the guide distinguish the group. */
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .shell-nav .pt-tree :is(.pt-programmes, .pt-fold) {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+    box-shadow: inset 1px 0 var(--edge-subtle);
+  }
+  .shell-nav .pt-tree .pt-project-name,
+  .shell-nav .pt-tree .pt-programme > .tree-row :is(.pt-name, .pt-coordinator) {
+    padding-inline-start: 0;
+    font-size: var(--fs-md);
+  }
+  .shell-nav .pt-tree .pt-fold-toggle { margin-inline-start: 0; gap: 0; width: 100%; }
+}
+.pt-tree .pt-fold-toggle { width: calc(100% - var(--sp-1)); }
+.pt-tree .pt-programmes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-1);
-  padding: var(--sp-1);
-  border-radius: var(--r-lg);
-  background: var(--bg-raised);
+  grid-template-columns: var(--nav-target) minmax(0, 1fr) minmax(var(--nav-target), max-content) minmax(var(--nav-target), max-content);
+  padding-inline-start: var(--sp-1);
 }
-.panel-view:has(> :nth-child(3)) { grid-template-columns: 1fr 1.2fr 1.5fr; }
-.panel-view [data-panel-view] {
-  padding-inline: var(--sp-1);
-  border-color: transparent;
-  border-radius: var(--r-md);
-  font-size: var(--fs-sm);
+.pt-tree .pt-programme, .pt-tree .pt-programme > .tree-row {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; min-width: 0; margin-inline-start: 0;
 }
-@media (min-width: 900px) and (pointer: fine) {
-  .panel-view [data-panel-view] { min-height: var(--row-h); }
+.pt-tree .pt-programme > :is(.pt-assign, .pt-sessions) { grid-column: 1 / -1; }
+.pt-tree .pt-programme .pt-overview, .pt-tree .pt-status, .pt-tree .pt-tail {
+  display: grid; place-items: center; width: auto; min-width: var(--nav-target); min-height: var(--nav-target);
 }
+.pt-tree .pt-tail > *, .pt-tree .pt-overview > * { grid-area: 1 / 1; }
+.pt-tree .pt-tail time { display: grid; place-items: center; font-size: var(--fs-meta); font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.pt-tree .pt-tail:has(button) > :is(time, .work-pulse), .pt-tree .pt-overview > svg { visibility: hidden; }
+/* Touch has no hover swap. Ring the always-available menu in the same cell. */
+@media (hover: none), (any-pointer: coarse) {
+  .pt-tree .pt-tail:has(button) .work-pulse {
+    visibility: visible;
+    pointer-events: none;
+    width: var(--sp-8);
+    height: var(--sp-8);
+  }
+}
+.pt-tree .pt-flag { line-height: 1.4; font-variant-numeric: tabular-nums; }
+.pt-tree .pt-chevron, .pt-tree .pt-project-name, .pt-tree .pt-fold-toggle, .pt-tree .pt-actions {
+  min-height: var(--nav-target); height: auto; padding-block: 0;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) :is(.pt-lead, .pt-coordinator) > .truncate {
+    text-overflow: clip;
+    mask-image: linear-gradient(to right, currentColor calc(100% - var(--sp-2)), transparent);
+    padding-inline-end: var(--sp-2);
+  }
+  .pt-tree .pt-actions { opacity: 0; pointer-events: none; }
+  .pt-tree .pt-tail:has(button) > :is(time, .work-pulse) { visibility: visible; }
+  .pt-tree :is(.tree-row, .pt-session):is(:hover, :focus-within, [data-menu]) .pt-actions { opacity: 1; pointer-events: auto; }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-tail:has(button) > :is(time, .work-pulse) { visibility: hidden; }
+  .pt-tree :is(.tree-row, .pt-session):hover { background: var(--bg-raised); }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview > :not(.pt-flag) { visibility: hidden; }
+  .pt-tree .tree-row:is(:hover, :focus-within, [data-menu]) .pt-overview:not(:has(.pt-flag)) > svg { visibility: visible; }
+}
+.pt-create { display: grid; gap: var(--sp-3); }
+.pt-create label { display: grid; gap: var(--sp-2); }
 .pp-cards, .pp-sessions, .pp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.pv-card .pp-card { border-inline-start: 2px solid var(--edge-subtle); padding-inline: var(--sp-3); }
-.pv-card .pp-cards { gap: var(--sp-4); }
-.pv-card .pp-card .pp-card-facts { font-size: var(--fs-sm); margin: 0; }
-.pv-card .pp-card[data-blocking] { border-color: var(--status-dead); }
-.pv-card .pp-card-title { font-weight: var(--weight-semibold); padding-inline: 0; }
-.pv-card .pp-card-goal { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+/* Project overview. Let the available column, including a docked sidebar, determine when rows fold. */
+.pv-card.pp-overview { gap: var(--sp-3); }
+.pv-card .pp-metrics, .pv-card .pp-metrics span, .pv-card .pp-progress {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+}
+.pv-card .pp-metrics { column-gap: var(--sp-4); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pv-card .pp-metrics span { flex-wrap: nowrap; }
+.pv-card .pp-metrics svg { color: var(--ink-secondary); }
+.pv-card .pp-metrics [data-pending] svg { color: var(--status-attention-text); }
+.pv-card .pp-decision, .pv-card .pp-card-title, .pv-card .pp-session-name, .pv-card .pp-lead, .pp-details summary {
+  height: auto; min-height: max(44px, var(--tap-min)); gap: var(--sp-2);
+  min-width: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.pv-card .pp-decision {
+  display: flex; justify-content: space-between; text-align: start; padding: var(--sp-3);
+  background: var(--status-attention-tint); color: var(--status-attention-text); border-radius: var(--r-md);
+}
+.pv-card .pp-priority { display: block; font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
+.pv-card .pp-decision strong { font-size: var(--fs-md); font-weight: var(--weight-semibold); }
+.pv-card .pp-cards { gap: 0; container-type: inline-size; }
+.pv-card .pp-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--sp-1); min-width: 0; }
+@container (min-width: 42rem) {
+  .pv-card .pp-card { grid-template-columns: minmax(0, 1fr) 17rem 10rem; gap: var(--sp-4); }
+  .pv-card .pp-lead { width: fit-content; justify-self: end; }
+}
+.pv-card .pp-card + .pp-card { border-top: 1px solid var(--edge-subtle); margin-top: var(--sp-3); padding-top: var(--sp-2); }
+.pv-card .pp-work, .pv-card .pp-status { min-width: 0; overflow-wrap: anywhere; }
+.pv-card .pp-card-title { font-weight: var(--weight-semibold); font-size: var(--fs-md); }
+.pv-card .pp-card-title svg { color: var(--ink-secondary); }
+.pv-card .pp-card-goal { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
+.pv-card .pp-progress { color: var(--ink-secondary); font-size: var(--fs-sm); margin-block: var(--sp-1); }
+.pv-card .pp-progress progress { width: min(8rem, 100%); height: 6px; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--edge-subtle); appearance: none; }
+.pv-card .pp-progress progress::-webkit-progress-bar { background: var(--edge-subtle); }
+.pv-card .pp-progress progress::-webkit-progress-value { background: var(--status-busy); border-radius: var(--r-md); }
+.pv-card .pp-progress progress::-moz-progress-bar { background: var(--status-busy); }
+.pv-card .pp-lead { background: var(--bg-raised); border-color: var(--edge-subtle); }
+.pv-card .pp-lead svg { color: var(--status-busy-text); }
+.pv-card.pp-details { display: block; padding-block: var(--sp-1); }
+.pp-details summary { display: flex; align-items: center; cursor: pointer; font-weight: var(--weight-semibold); }
+.pp-details summary::-webkit-details-marker { display: none; }
+.pp-details summary svg:last-child { margin-inline-start: auto; }
+.pp-details[open] summary svg:last-child { transform: rotate(180deg); }
+@media (hover: hover) {
+  .pv-card .pp-decision:hover { border-color: var(--status-attention); }
+  .pv-card .pp-lead:hover, .pp-details summary:hover { background: var(--bg-hover); }
+}
+
 /* D-9902: a name in the tree or on the project page is a link that stands alone, so it wears GHOST_ANCHOR for its tap floor and
    its lift, but it reads as a row's name, not a button: no hairline, its text at the start, and on the page only as wide as its
    words (a centred title in a full-width box sat off-screen in a narrow column). The chevron is a tap square: BareRow's
    `w-full` made it share the row with the name. */
-.pt-tree .pt-chevron { width: var(--tap-min); flex: none; }
-.pt-tree .pt-name, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
+.pt-tree .pt-chevron { width: var(--nav-target); flex: none; }
+.pt-tree .pt-name, .pt-tree .pt-coordinator, .pv-card .pp-card-title, .pv-card .pp-session-name { border-color: transparent; justify-content: flex-start; text-align: start; }
 .pv-card .pp-card-title, .pv-card .pp-session-name { width: fit-content; max-width: 100%; padding-inline: 0; }
-/* The side panel's chosen view reads at a glance, as the Work map's segments do. */
-.panel-view [aria-pressed='true'] { background: var(--bg-surface); border-color: var(--edge-subtle); color: var(--ink-primary); font-weight: var(--weight-semibold); }
-.pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-secondary); }
-.pv-card .pp-sources { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: 0; }
+.pv-card .pp-card-facts { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--ink-secondary); }
+.pv-card .pp-sources { display: grid; grid-template-columns: minmax(0, 35%) minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0 var(--sp-3); overflow-wrap: anywhere; }
 .pv-card .pp-sources dt { color: var(--ink-secondary); }
 .pv-card .pp-sources dd { margin: 0; overflow-wrap: anywhere; }
 .pb-bar {

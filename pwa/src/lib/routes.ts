@@ -64,7 +64,7 @@ export const ROUTES: readonly Route[] = [
   { id: 'home', pattern: /^\/$/, title: 'Home', top: false, path: '/' },
   // Projects (programme console C1; design 2026-12-15 §5.1): the console's top level, first in every bar. Its path is the landing
   // choice (`ProjectsLanding`): the programme last opened on this device, else the project that most needs the operator.
-  { id: 'projects', pattern: /^\/projects\/?$/, title: 'Projects', top: true, path: '/projects' },
+  { id: 'projects', pattern: /^\/projects\/?$/, title: 'Programmes', top: true, path: '/projects' },
   // One project's page (§5.1), by the project's id: a canonical positive safe integer (`isRunId`'s grammar, the one grammar of a
   // positive row id), so `/projects/0` and `/projects/007` are outside the table and send no read. Not `top`: reached from the
   // side panel, the picker and the palette, and `topRouteOf` places it under Projects.

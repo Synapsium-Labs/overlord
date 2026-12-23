@@ -157,6 +157,7 @@ export function ChatReply({ entry }: { entry: ReplyEntry }): ReactNode {
   useReplySeen(row.id, ref, replyReceiptWatched(response));
   return (
     <div className="oc-reply" role="group" aria-label={savedName === null ? `Overlord reply ${row.id}` : `${isolatedName(savedName)} reply ${row.id}`} ref={ref}>
+      <span className="oc-caret" aria-hidden="true">❯</span>
       <p className="oc-reply-text">{row.text}</p>
       {(row.cut || row.offRecord) && (
         <p className="oc-reply-marks">

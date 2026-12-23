@@ -71,7 +71,7 @@
 // (the settings theme grid's pattern), and the tabs control the tabpanel that holds the groups.
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { BareRow, Button, CountBadge } from '@ccrc/ui';
+import { BareRow, Button, CountBadge, Icon } from '@ccrc/ui';
 import type { FleetSession, RunSummary } from '../../../../shared/api';
 import { BucketBar } from '../../fleet/BucketBar';
 import { ClassChooser } from '../../fleet/ClassChooser';
@@ -197,7 +197,7 @@ export function FleetTable(): ReactNode {
             </Button>
           ))}
         </div>
-        {desk && <NewProjectDoor inline onNewProject={flows.openAddProject} />}
+        {desk && <NewProjectDoor inline icon onNewProject={flows.openAddProject} />}
       </div>
       {/* Project mode's class chooser is not on the head row (desktop polish wave 182, the coordinator's ruling A): the
           switch, the chooser and New project do not fit the column's one line, and the head row stays the same box in both
@@ -392,10 +392,11 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
               variant="ghost"
               size="fit"
               className="ins-group-seen shrink-0"
+              title={phoneTab === null ? markAllSeenLabel(g.id) : undefined}
               aria-label={markAllSeenLabel(g.id)}
               onClick={() => markSeen(g.id, g.seen, g.unseen)}
             >
-              Mark all seen
+              {phoneTab === null ? <Icon name="list-checks" size={16} /> : <>Mark all seen</>}
             </Button>
           )}
         </div>

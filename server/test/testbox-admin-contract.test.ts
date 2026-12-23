@@ -47,6 +47,7 @@ const MIN: Record<TestboxAdminSub, Record<string, unknown>> = {
   'settings-fleet': { settings: { CCRC_TESTBOX_POLL: '1m' } }, 'settings-box': { settings: { CCRC_TESTBOX_WORKERS: '3' } },
   'cancel': {}, 'parity': {}, 'repair': {}, 'apply-release': {}, 'disconnect': {}, 'key-rotate': {}, 'key-revoke': {},
   'tools-home': {}, 'build-copy': { version: '2.1.330' },
+  'kit-pull': { install: 'a'.repeat(32), sha256: 'b'.repeat(64), listingSha256: 'c'.repeat(64), commit: 'd'.repeat(40) },
 };
 
 const build = (sub: unknown, fields: unknown) => buildTestboxAdminArgv(sub, fields);
@@ -63,9 +64,9 @@ const ip = (s: string): string => s.replace(/_/g, '.');
 describe('the sub table', () => {
   it('every sub has a spec and every spec a sub', () => {
     expect(Object.keys(TESTBOX_ADMIN_SUBS).sort()).toEqual([...SUBS].sort());
-    expect(SUBS).toHaveLength(18);
+    expect(SUBS).toHaveLength(19);
     expect(SUBS.sort()).toEqual([
-      'apply-release', 'build-copy', 'cancel', 'connect', 'disconnect', 'key', 'key-revoke', 'key-rotate', 'parity', 'pin', 'preflight',
+      'apply-release', 'build-copy', 'cancel', 'connect', 'disconnect', 'key', 'key-revoke', 'key-rotate', 'kit-pull', 'parity', 'pin', 'preflight',
       'probe', 'read', 'repair', 'settings-box', 'settings-fleet', 'status', 'tools-home',
     ]);
     for (const s of SUBS) expect(MIN[s], s).toBeDefined();
@@ -108,7 +109,7 @@ describe('the sub table', () => {
       const act = TESTBOX_ADMIN_SUBS[s].act;
       if (act !== null) expect(TESTBOX_ACTS, s).toContain(act);
     }
-    expect(SUBS.filter((s) => TESTBOX_ADMIN_SUBS[s].act === null).sort()).toEqual(['build-copy', 'preflight', 'probe', 'read', 'status']);
+    expect(SUBS.filter((s) => TESTBOX_ADMIN_SUBS[s].act === null).sort()).toEqual(['build-copy', 'kit-pull', 'preflight', 'probe', 'read', 'status']);
   });
   it('the acts and outcomes are the ledger\'s closed vocabularies', () => {
     expect([...TESTBOX_ACTS]).toEqual([
@@ -195,7 +196,7 @@ describe('the argv builder', () => {
       if (!r.ok) continue;
       for (const w of r.argv.slice(2)) {
         expect(w).not.toBe('--force'); expect(w).not.toBe('--replace');
-        expect(w).toMatch(/^--[a-z-]+=.+$/);
+        expect(w).toMatch(/^--[a-z0-9-]+=.+$/);
       }
     }
     expect(build('disconnect', { replace: true })).toEqual({ ok: true, argv: ['testbox-admin', 'disconnect', '--replace=true'] });
@@ -264,6 +265,7 @@ describe('the argv builder', () => {
       'settings-box': { settings: { CCRC_TESTBOX_RUNS: '2' }, whenIdle: true },
       'cancel': {}, 'parity': { prs: [1, '2'] }, 'repair': {}, 'apply-release': {}, 'disconnect': { replace: true },
       'key-rotate': {}, 'key-revoke': {}, 'tools-home': {}, 'build-copy': { version: '2.1.330' },
+      'kit-pull': { install: 'a'.repeat(32), sha256: 'b'.repeat(64), listingSha256: 'c'.repeat(64), commit: 'd'.repeat(40) },
     };
     for (const s of SUBS) expect(build(s, wire[s]).ok, s).toBe(true);
     // a list of K=V strings is not a settings map

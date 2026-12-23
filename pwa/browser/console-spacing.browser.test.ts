@@ -411,8 +411,10 @@ describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on
           expect(need(s, 'fleetPad')[0] - s.nav!.left, 'the list column keeps its 16 (--sp-4)').toBeCloseTo(16, 0);
           const pages = Object.entries(lefts).filter(([, v]) => v.kind === 'page');
           for (const [name, v] of pages) expect(v.left, `${name} against Accounts`).toBeCloseTo(lefts['Accounts']!.left, 0);
-          // Both wide columns are wider than the pane here, so each starts at the gutter.
-          for (const name of ['Runs', 'Waiting on you']) expect(lefts[name]!.left, `${name} at --gutter`).toBeCloseTo(gutter, 0);
+          // Once the detail pane exceeds the wide cap the centred column gains equal side margins.
+          const cap = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-max-wide')));
+          const inset = gutter + Math.max(0, (s.detail!.right - s.detail!.left - cap) / 2);
+          for (const name of ['Runs', 'Waiting on you']) expect(lefts[name]!.left, name).toBeCloseTo(inset, 0);
           expect(errors).toEqual([]);
         } finally {
           await ctx.close();
@@ -1325,17 +1327,34 @@ it('groups coordinators on Fleet, filters by programme and opens the chosen sess
 });
 
 for (const skin of [REFINED, INSTRUMENT]) {
-  it(`opens the mobile coordinator directory and a blocking item at 320px in ${skin}`, async () => {
-    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, BUSY);
+  it(`opens the project coordinator directly at 320px in ${skin}`, async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 320 }, {
+      ...BUSY, api: { ...BUSY.api, '/api/products': {
+        ok: true, unassigned: [], products: [{
+          id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+          counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+          programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+        }],
+      } },
+    });
     try {
       await page.goto(server!.origin + '/fleet');
-      await page.getByRole('button', { name: 'Coordinators', exact: true }).click();
-      const directory = page.getByRole('region', { name: 'Coordinator directory' });
-      await directory.getByRole('searchbox').fill('prog-b');
-      expect(await directory.getByRole('button', { name: /^Open / }).count()).toBe(1);
+      const lead = page.getByRole('button', { name: /Open Programme B coordinator/ });
+      await lead.waitFor();
+      expect(await page.locator('.pt-tree').getByText('project-a').count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-      await directory.getByText('Blocking · Choose the order').click();
-      await page.waitForURL('**/waiting/1');
+      const group = page.locator('.pt-project').filter({ has: lead });
+      await group.locator('.pt-programme .pt-chevron').click();
+      const starts = await group.evaluate(root => [
+        '.pt-project-name .truncate', '.pt-coordinator .truncate', '.pt-session .truncate',
+      ].map(selector => root.querySelector(selector)!.getBoundingClientRect().left));
+      expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(16);
+      expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(16);
+      await page.getByRole('button', { name: 'New project', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Project name' }).fill('New release');
+      await page.getByRole('button', {name:'Cancel',exact:true}).click();
+      await lead.click();
+      await page.waitForURL('**/s/prog-b-coord');
       expect(errors).toEqual([]);
     } finally {
       await ctx.close();
@@ -1365,12 +1384,14 @@ it('floats only on request and opens a task in the owning console', async () => 
     const trigger = page.getByRole('button', { name: 'Ongoing tasks' });
     await trigger.click();
     expect(ctx.pages()).toHaveLength(1);
+    await page.getByRole('button', { name: 'Copy server address' }).waitFor();
+    expect(await page.getByRole('dialog', { name: 'Ongoing tasks' }).getByText(server!.origin, { exact: true }).count()).toBe(1);
     if (!await page.evaluate(() => 'documentPictureInPicture' in window)) {
       await page.getByText(/unavailable in this browser/).waitFor();
       return;
     }
     const popup = ctx.waitForEvent('page');
-    await page.getByRole('button', { name: 'Float on desktop' }).click();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).click();
     const pip = await popup;
     await pip.setViewportSize({ width: 360, height: 420 });
     const avatar = pip.getByRole('button', { name: /Hide activity/ });
@@ -1383,9 +1404,275 @@ it('floats only on request and opens a task in the owning console', async () => 
     await page.waitForURL('**/s/prog-b-coord');
     await pip.close();
     await trigger.click();
-    await page.getByRole('button', { name: 'Float on desktop' }).waitFor();
+    await page.getByRole('button', { name: 'Picture-in-picture' }).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await ctx.close();
+  }
+});
+
+// @promise OVD-S14
+it('dashboard counts member work only, even with shared repositories', async () => {
+  const project = (id: number, slug: string) => ({
+    id, name: 'Project ' + id, createdAt: 1, repositories: ['shared'], poolOf: null, trackerOf: null,
+    programmes: [{ slug, title: slug, state: 'active', homeProject: 'shared' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 0 },
+  });
+  const api = { ...BUSY.api, '/api/products': {
+    ok: true, products: [project(1, 'prog-b'), project(2, 'prog-a')], unassigned: [],
+  } };
+  const { ctx, page, events } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, { ...BUSY, api });
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const activity = page.getByRole('region', { name: 'Project activity' });
+    await expect.poll(() => activity.allTextContents()).toEqual([expect.stringMatching(/1 programme\b.*1 open run\b.*1 waiting on you/)]);
+    expect(await page.locator('.pp-card-title').allTextContents()).toEqual(['prog-b']);
+    expect(events.filter(e => e.kind === 'intercept' && e.path === '/api/products')).toHaveLength(1);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S15
+it('dashboard opens the original blocking item once and does not answer it on read', async () => {
+  const product = { id: 1, name: 'Project A', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+    programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'active', homeProject: 'project-a' }],
+    counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 } };
+  const waiting = { ...WAITING, items: [
+    item(12, 'prog-a', { neededBy: 'blocking', title: 'Unrelated' }), WAITING.items[0], WAITING.items[0],
+  ] };
+  const api = { ...BUSY.api, '/api/products': { ok: true, products: [product], unassigned: [] }, '/api/waiting': { ok: true, waiting } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 390 }, {
+    api, fleetFrames: [...BUSY.fleetFrames.slice(0, 3), { type: 'waiting', waiting }],
+  });
+  try {
+    const writes: string[] = [];
+    page.on('request', r => { if (r.method() !== 'GET' && r.url().includes('/api/items')) writes.push(r.url()); });
+    await page.goto(server!.origin + '/projects/1');
+    await page.locator('.pp-card-title').first().waitFor();
+    const decision = page.getByRole('link', { name: /Choose the order/ });
+    await expect.poll(() => decision.count()).toBe(1);
+    expect(await decision.getAttribute('href')).toBe('/waiting/1');
+    expect(await page.locator('[data-page-scaffold][data-project="1"]').innerText()).not.toContain('Unrelated');
+    expect(await page.getByRole('region', { name: 'Project activity' }).innerText()).toContain('1 waiting on you');
+    expect(writes).toEqual([]);
+    await decision.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe('/waiting/1');
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S50
+it('workspace aligns compact project controls across both skins', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  for (const skin of [INSTRUMENT, REFINED]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      await row.locator('.pt-actions').waitFor({ state: 'attached' });
+      await row.hover();
+      const bounds = await row.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const left = el.querySelector('.pt-chevron')!.getBoundingClientRect();
+        const right = el.querySelector('.pt-actions')!.getBoundingClientRect();
+        return [box.height, left.left + left.width / 2 - box.left, box.right - right.left - right.width / 2];
+      });
+      expect(bounds).toEqual([36, 18, 18]);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S51
+it('workspace swaps time for the menu without shifting the count', async () => {
+  const workspaceTree: AppFixture = { ...BUSY, api: {
+    ...BUSY.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  const { ctx, page } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, workspaceTree);
+  try {
+    await page.goto(server!.origin + '/projects/1');
+    const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+    const badge = row.locator('.pt-flag');
+    await badge.waitFor();
+    const time = row.locator('time');
+    expect(await time.count()).toBe(1);
+    const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+    const x = await time.evaluate(centre);
+    const count = await badge.evaluate(centre);
+    await row.hover();
+    expect(await time.isVisible()).toBe(false);
+    expect(Math.abs(await row.locator('.pt-actions').evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+    expect(await badge.evaluate(centre)).toBe(count);
+    await page.mouse.move(0, 0);
+    await time.waitFor();
+    await row.locator('.pt-coordinator').focus();
+    await page.keyboard.press('Tab');
+    expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await time.isVisible()).toBe(false);
+  } finally { await ctx.close(); }
+});
+
+// @promise OVD-S83, OVD-S84
+it('live chat matches sidebar motion to the session, respects reduced motion and stops on disconnect', async () => {
+  const activeTree: AppFixture = { ...WITH_TRANSCRIPTS, api: {
+    ...WITH_TRANSCRIPTS.api,
+    '/api/products': { ok: true, unassigned: [], products: [{
+      id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+      counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+      programmes: [{ slug: 'prog-b', title: 'Programme B', state: 'open', homeProject: 'project-a' }],
+    }] },
+    '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+      slug: 'prog-b', title: 'Programme B', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord', boundSession: 'prog-b-coord',
+      waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+    }] },
+  } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const app = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1920 }, activeTree);
+    const { page, ctx } = app;
+    try {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto(server!.origin + '/s/prog-b-w1');
+      await page.locator('.chat-item').first().waitFor();
+      await page.locator('.pt-programme[data-programme="prog-b"]').waitFor({ timeout: 5000 });
+      const sidebar = page.locator('.pt-programme[data-programme="prog-b"] .work-pulse:visible').first();
+      const chat = page.locator('.chat .work-pulse:visible').first();
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const mark of [sidebar, chat]) {
+        expect(await mark.isVisible()).toBe(true);
+        expect(await mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+      }
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      app.cut();
+      await expect.poll(() => page.locator('.work-pulse:visible').count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S98, OVD-S99, OVD-S100
+it('compact sidebar preserves phone width and aligned controls while freeing desktop space', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const nav = page.locator('.shell-nav');
+      await nav.waitFor();
+      expect(await nav.evaluate(el => el.getBoundingClientRect().width)).toBe(390);
+      expect(await page.locator('.shell-detail').isVisible()).toBe(false);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 900 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const row = page.locator('.pt-programme[data-programme="prog-b"] > .tree-row').first();
+      const name = row.locator('.pt-coordinator');
+      await name.waitFor();
+      expect(await name.getAttribute('aria-label')).toContain('Service reliability and platform operations');
+      const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect());
+      const centre = (el: Element) => { const r = el.getBoundingClientRect(); return r.x + r.width / 2; };
+      const x = await row.locator('time').evaluate(centre);
+      await row.hover();
+      const actions = row.locator('.pt-actions');
+      expect(Math.abs(await actions.evaluate(centre) - x)).toBeLessThanOrEqual(0.5);
+      expect(await actions.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(nav.right);
+      await page.mouse.move(0, 0);
+      await name.focus();
+      await page.keyboard.press('Tab');
+      expect(await row.locator('.pt-overview').evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await name.locator('.truncate').evaluate(el => el.clientWidth)).toBeGreaterThan(30);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(900);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      await page.locator('.pt-programme .pt-coordinator').first().waitFor();
+      for (const [width, target] of [[900, 210], [1280, 224], [1440, 252], [1920, 266]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        const nav = await page.locator('.shell-nav').evaluate(el => el.getBoundingClientRect().width);
+        const detail = await page.locator('.shell-detail').evaluate(el => el.getBoundingClientRect());
+        expect(nav).toBe(target);
+        expect(detail.x).toBe(target);
+        expect(detail.width).toBe(width - target);
+      }
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S128, OVD-S129, OVD-S130
+it('sidebar legibility gives long names room beside a thin native scrollbar', async () => {
+  const slimTree: AppFixture = { ...BUSY, api: {
+      ...BUSY.api,
+      '/api/products': { ok: true, unassigned: [], products: [{
+        id: 1, name: 'Release', createdAt: 1, repositories: ['project-a'], poolOf: null, trackerOf: null,
+        counts: { repositories: 1, programmes: 1, liveProgrammes: 1, openRuns: 1 },
+        programmes: [{ slug: 'prog-b', title: 'Service reliability and platform operations', state: 'open', homeProject: 'project-a' }],
+      }] },
+      '/api/programmes': { ok: true, closedToday: { operator: 0, sweep: 0, coordinator: 0 }, programmes: [{
+        slug: 'prog-b', title: 'Service reliability and platform operations', currentWave: 2, waveOf: 5, claimedBy: 'prog-b-coord',
+        waves: { working: 1, waiting: 0, queued: 1, done: 1, failed: 1 }, lastMoveAt: Date.now() - 21 * 60_000, ending: null,
+      }] },
+    } };
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390, touch: true }, slimTree);
+    try {
+      await page.goto(server!.origin + '/fleet');
+      const folder = page.locator('.shell-nav .pt-project-head').first();
+      await folder.waitFor({ timeout: 5000 });
+      expect(await folder.locator('.pt-project-name').evaluate(el => getComputedStyle(el).fontSize)).toBe('15px');
+      expect(await folder.locator('.pt-chevron').evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    } finally { await ctx.close(); }
+  }
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const { ctx, page } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1280 }, slimTree);
+    try {
+      await page.goto(server!.origin + '/projects/1');
+      const nav = page.locator('.shell-nav');
+      const label = nav.locator('.pt-programme[data-programme="prog-b"] .pt-coordinator .truncate').first();
+      await label.waitFor({ timeout: 5000 });
+      await nav.locator('.pt-tree').evaluate(el => { el.style.minHeight = '1800px'; });
+      const pane = await nav.evaluate(el => ({
+        left: el.getBoundingClientRect().left, overflow: el.scrollHeight > el.clientHeight,
+        width: getComputedStyle(el).scrollbarWidth, gutter: getComputedStyle(el).scrollbarGutter,
+      }));
+      expect(pane).toMatchObject({ overflow: true, width: 'thin', gutter: 'auto' });
+      expect(await label.evaluate(el => el.getBoundingClientRect().left) - pane.left).toBeLessThanOrEqual(44);
+      expect(await label.evaluate(el => getComputedStyle(el).fontSize)).toBe('14px');
+    } finally { await ctx.close(); }
   }
 });

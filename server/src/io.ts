@@ -2,7 +2,7 @@ import { constants as fsConstants, createReadStream, watch, type FSWatcher } fro
 import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
+import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxKitReply, TestboxKitReq, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../shared/testbox-admin.js';
 import type { DiskMeasured } from '../../shared/disk.js';
 import { measureDisk } from '../../agent/src/disk.js';
@@ -13,6 +13,8 @@ import { readIdentOf, writePrivateFile } from '../../agent/src/fileops.js';
 import type { BackupRead } from '../../shared/backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools } from '../../agent/src/testboxOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelsop.js';
+import { makeSettingsWriteSpawn, runSettingsWriteOp } from '../../agent/src/settingsOp.js';
+import { settingsWriteFieldsOf, type SettingsWriteAsked, type SettingsWriteCall } from '../../shared/settings-write.js';
 import type { ModelClass } from '../../shared/models.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import type { OverlordHistoryRequest } from '../../shared/overlordHistory.js';
@@ -307,6 +309,17 @@ export interface FleetIO {
    *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. `recipe: 'own-lists'` with
    *  its `role` (Overlord own lists W2) asks one surfaced role's lists capture the same way, the role in the part's place. */
   testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number] | [build: string, recipe: 'own-lists', role: FleetRole]): Promise<CaptureAsked>;
+  /** The `testbox-kit` op (Kit W25, plan 2026-12-18-kit-w25-install, D-9954): fetch and check one package source on the test
+   *  box (`act: 'fetch'`, answered by its terminal `kit.state`, `refused` or `ended`), or release or drop a checked install's
+   *  tar (answered by `kit.acted`). The adapter does not read the frame's meaning: `shared/kitInstall.ts` words it.
+   *  Failure contract: never rejects. `no-op` is an agent too old to list the op (never sent it; a local fleet, which has no
+   *  agent link, answers it too); `timeout` is no answer within the wait; `transport` is a box the agent could not reach, a
+   *  link that failed, ANY close of the box's connection with no `kit.state` yet (a restart, a network fault or a proxy
+   *  timeout among them: the box may have acted), or a wire answer this side's `readTestboxKitReply` refuses for this request;
+   *  `box-unsupported` is only a box that closed on the frame with the policy code 1008 (it predates the kit frames), or one
+   *  whose answer the AGENT's own frame reader refuses (an older box's check, which lacks a field this side requires: the box
+   *  has already packed and kept its tar). None is ever `ok`. */
+  testboxKit(req: TestboxKitReq): Promise<TestboxKitReply>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is
    *  `refused` (nothing sent), an agent that does not list the op is `unsupported` (never sent it), a frame that never left
@@ -321,6 +334,14 @@ export interface FleetIO {
    *  a frame that never left, or a launcher that could not start, is `not-started`; a held agent gate is `busy`; a fault
    *  after the send, the deadline, or a reply off `readModelsOpAnswer`'s grammar is `lost` (UNKNOWN). */
   models(lane: string, action: ModelsAction, cls?: ModelClass): Promise<ModelsAsked>;
+  /** The `settings-write` op (settings plan 2026-12-13, wave S6): runs `ccrc settings --json` (`show`) or
+   *  `ccrc settings set <KEY> <VALUE>|--unset --expect <old> --from console` (`set`) on ITS box, and answers how it ended.
+   *  Failure contract: never rejects. The builder's refusal is `refused` (nothing ran or was sent); an agent that does not
+   *  list the op, an older agent answering `bad-request`, and the bare `localIO` (no configured home) are `unsupported`;
+   *  a frame that never left, the link before its first ready frame, or a launcher that could not start, is `not-started`;
+   *  a held agent gate is `busy`; a fault after the send, the deadline, or a reply off `readSettingsWriteAnswer`'s grammar
+   *  is `lost` (UNKNOWN). The call's value and expect never reach a log line. */
+  settingsWrite(call: SettingsWriteCall): Promise<SettingsWriteAsked>;
   /** The `overlord-history` op (Overlord W1, PR B1; plan w1-board-history.md Task 5): one read of `ccrc history`'s read
    *  verbs over every project, answered by the agent's worker thread. Failure contract: never rejects; `OverlordHistoryAsked`
    *  (`coord/overlordHistory.ts`, the door's port) is the whole of it: `unsupported` (an agent that does not list the op, an
@@ -644,11 +665,15 @@ export const localIO: FleetIO = {
   testboxMeasured: () => localTestbox(os.homedir()),
   testboxToolsSync: () => localTestboxSync(os.homedir()),
   testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, os.homedir(), recipe, third),
+  // Local mode has no agent link, so no `testbox-kit` op to ask (Kit W25): the install lane reads `no-op` as "update the fleet box".
+  testboxKit: async () => ({ ok: false, reason: 'no-op' }),
   // The server's local arm spawns the verb itself (`testboxAdmin.ts#localTestboxAdminOps`); this seam is the agent arm's.
   testboxAdmin: async () => ({ kind: 'unsupported' }),
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against
   // the process home.
   models: async () => ({ kind: 'unsupported' }),
+  // The same for the `settings-write` op: `localIOFor(home)` runs the local arm.
+  settingsWrite: async () => ({ kind: 'unsupported' }),
   // A local fleet has no agent link, so no Overlord history in W1 (question 10): a stated re-check the door never reaches,
   // because `historyAgentFor` reads local mode's fleet state, which carries no agent ops, and answers `no-agent` first.
   overlordHistory: async () => ({ kind: 'unsupported' }),
@@ -683,6 +708,14 @@ export async function localModels(home: string, lane: string, action: ModelsActi
   try { return await runModelsOp(makeModelsSpawn(modelsEnv(home)), home, lane, action, cls); } catch { return { kind: 'not-started' }; }
 }
 
+/** The `settings-write` op's local arm on `home` (settings-3b): the agent's own body (`runSettingsWriteOp`, the builder
+ *  again, the absolute `<home>/.local/bin/ccrc`, the bounded port with `{HOME, PATH, LANG}` and no stdin), as
+ *  `localModels` runs the `models` op's. No gate here: the verb's own update lock is a try, never a wait (`busy`).
+ *  Never rejects: a throw answers `not-started`. */
+export async function localSettingsWrite(home: string, call: SettingsWriteCall): Promise<SettingsWriteAsked> {
+  try { return await runSettingsWriteOp(makeSettingsWriteSpawn(modelsEnv(home)), home, call.sub, settingsWriteFieldsOf(call)); } catch { return { kind: 'not-started' }; }
+}
+
 /** The agent's own measurer on `home`: the one implementation of the `disk` op's arithmetic, so the two adapters
  *  cannot disagree about a root (D-6615). It never throws for a disk fault (a fault is a `missing` row). */
 export async function measureLocalDisk(home: string): Promise<MeasuredDisk> {
@@ -698,5 +731,6 @@ export function localIOFor(home: string): FleetIO {
     testboxMeasured: () => localTestbox(home), testboxToolsSync: () => localTestboxSync(home),
     testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, home, recipe, third),
     models: (lane, action, cls) => localModels(home, lane, action, cls),
+    settingsWrite: (call) => localSettingsWrite(home, call),
   };
 }

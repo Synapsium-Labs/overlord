@@ -275,6 +275,34 @@ const textOf = (a: Answer): string => a.frames
   .filter((f) => f.event === 'content_block_delta' && f.data.delta.type === 'text_delta').map((f) => f.data.delta.text).join('');
 
 describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge spec §2.4)', () => {
+  it('identical replies in a parent and its subagents retain their own reasoning and phase', async () => {
+    const parent = { 'x-claude-code-session-id': 'same-session' };
+    const child = { ...parent, 'x-claude-code-agent-id': 'child' };
+    const sibling = { ...parent, 'x-claude-code-agent-id': 'sibling' };
+    const answer = (id: string, phase: string) => ({
+      status: 200, sse: created()
+        + done(0, { type: 'reasoning', id: 'rs_' + id, summary: [], encrypted_content: 'ENC-' + id })
+        + done(1, { ...msgItem('msg_' + id, 'Ready'), phase }) + completed(),
+    });
+    await withBridge([answer('main', 'final_answer'), answer('agent', 'commentary'),
+      ...[1, 2, 3].map(() => ({ status: 200, sse: textReply('next') }))], async ({ bridge, up }) => {
+      for (const headers of [parent, child]) {
+        const a = await call(bridge, '/v1/messages', { headers, body: messages() });
+        expect(textOf(a)).toBe('Ready');
+      }
+      const body = messages();
+      body.messages.push({ role: 'assistant', content: 'Ready' }, { role: 'user', content: 'continue' });
+      for (const headers of [parent, child, sibling]) {
+        const a = await call(bridge, '/v1/messages', { headers, body });
+        expect(a.status, a.text).toBe(200);
+      }
+      expect(up.requests.slice(2).map(({ body }) => [
+        body!.input.find((item: Json) => item.type === 'reasoning')?.id,
+        body!.input.find((item: Json) => item.role === 'assistant')?.phase,
+      ])).toEqual([['rs_main', 'final_answer'], ['rs_agent', 'commentary'], [undefined, undefined]]);
+    });
+  });
+
   it('a text reply streams as an Anthropic message, usage in message_delta only', async () => {
     const sse = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'Hel') + delta(0, 'msg_fx1', 'lo')
       + done(0, msgItem('msg_fx1', 'Hello')) + completed({ input: 120, cached: 20, output: 7 });
@@ -294,6 +322,122 @@ describe.skipIf(!PY)('the direct-mode server: one streamed reply (codex-bridge s
       expect(up.requests).toHaveLength(1);
       expect(up.requests[0].values.originator).toBe('ccrc');
       expect(up.requests[0].body).not.toHaveProperty('instructions');
+    });
+  });
+
+  it('uses the completed tool input once per call ID even across slots, preserving distinct parallel calls', async () => {
+    const pending = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'in_progress', arguments: '{"file_path":"partial"}' };
+    const final = { ...pending, status: 'completed', arguments: '{"file_path":"final"}' };
+    const second = { ...final, id: 'fc_b', call_id: 'call_b' };
+    const duplicate = { type: 'custom_tool_call', id: 'fc_c', call_id: 'call_a', name: 'Read', input: 'duplicate' };
+    const sse = created() + done(0, pending) + done(1, second)
+      + completed({}, { output: [final, second, duplicate] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      const starts = streamed.frames.filter((f) => f.event === 'content_block_start');
+      expect(starts.map((f) => f.data.content_block.id)).toEqual(['call_a', 'call_b']);
+      const deltas = streamed.frames.filter((f) => f.event === 'content_block_delta');
+      expect(deltas.map((f) => f.data.delta.partial_json)).toEqual([final.arguments, final.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content).toEqual(['call_a', 'call_b'].map((id) =>
+        ({ type: 'tool_use', name: 'Read', id, input: { file_path: 'final' } })));
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.duplicateToolCall).toBe(2);
+    });
+  });
+
+  it('recovers a malformed done payload from the matching terminal call before releasing later calls', async () => {
+    const first = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{"file_path":' };
+    const repaired = { ...first, status: 'completed', arguments: '{"file_path": "a"}' };
+    const second = { ...first, id: 'fc_b', call_id: 'call_b', arguments: '{"file_path":"b"}' };
+    const sse = created() + done(0, first) + done(1, second)
+      + completed({}, { output: [repaired, { ...second, arguments: '{"file_path":"changed"}' }] });
+    await withBridge([{ status: 200, sse }, { status: 200, sse }], async ({ bridge, lane }) => {
+      const streamed = await call(bridge, '/v1/messages', { body: messages() });
+      expect(streamed.frames.filter((f) => f.event === 'content_block_delta').map((f) => f.data.delta.partial_json))
+        .toEqual([repaired.arguments, second.arguments]);
+      const buffered = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+      expect(buffered.json?.content.map((b: Json) => b.input)).toEqual([{ file_path: 'a' }, { file_path: 'b' }]);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 2);
+      expect(stats.outcomes.recoveredArguments).toBe(2);
+      expect(stats.outcomes.invalidArguments).toBeUndefined();
+    });
+  });
+
+  it('rejects ambiguous or overflowing inputs in both modes unless the same terminal call repairs them', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional' };
+    const invalid = ['{"options":{"limit":2,"\\u006cimit":99}}', '{"values":[1e999]}', `{"limit":${'9'.repeat(310)}}`];
+    const valid = '{"options":[{"limit":2},{"limit":3}],"scale":1e-3,"label":"1e999"}';
+    const answers = invalid.flatMap((args) => [false, true].flatMap((repair) => [false, true].map((stream) => ({
+      stream, repair, status: 200, sse: created() + done(0, { ...tool, arguments: args })
+        + completed({}, { output: [{ ...tool, arguments: repair ? valid : args }] }),
+    }))));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      for (const { stream, repair } of answers) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ stream }) });
+        if (!repair) {
+          expect(reply.status).toBe(502);
+          expect(reply.headers['x-should-retry']).toBe('false');
+          expect(reply.text).not.toMatch(/tool_use|limit|Infinity/);
+        } else if (stream) {
+          expect(reply.frames.find((f) => f.event === 'content_block_delta')?.data.delta.partial_json).toBe(valid);
+        } else expect(reply.json?.content[0].input).toEqual(JSON.parse(valid));
+      }
+      expect(up.requests).toHaveLength(12);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 6);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 6, recoveredArguments: 6, '5xx': 6 });
+    });
+  });
+
+  it('never turns broken arguments into an executable default, but keeps explicit empty objects', async () => {
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Optional', arguments: '{"limit":"private' };
+    const valid = { ...tool, id: 'fc_b', call_id: 'call_b', arguments: '{}' };
+    const answers = [done(0, tool), done(0, msgItem('msg_a', 'starting')) + done(1, tool), done(0, tool) + done(1, valid)]
+      .map((items) => ({ status: 200, sse: created() + items + completed() }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ stream }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      expect(empty.text).not.toMatch(/private|tool_use/);
+      const started = await ask(true);
+      expect(events(started).at(-1)).toBe('error');
+      expect(started.text).not.toMatch(/private|tool_use|message_stop/);
+      const mixed = await ask(false);
+      expect(mixed.json?.content).toEqual([{ type: 'tool_use', id: 'call_b', name: 'Optional', input: {} }]);
+      expect(up.requests).toHaveLength(3);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 1);
+      expect(stats.outcomes).toMatchObject({ invalidArguments: 3, '5xx': 2 });
+    });
+  });
+
+  it('rejects a tool without a usable identity instead of returning an empty success or unnamed call', async () => {
+    const tool = { type: 'function_call', call_id: 'call_a', name: 'Read', arguments: '{"path":"private"}' };
+    const answers = [{ ...tool, call_id: ' ' }, { ...tool, name: null }].map((item) => ({
+      status: 200, sse: created() + done(0, item) + completed(),
+    }));
+    await withBridge(answers, async ({ bridge, up, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }) });
+        expect(answer.status).toBe(502);
+        expect(answer.headers['x-should-retry']).toBe('false');
+        expect(answer.text).not.toMatch(/private|tool_use|end_turn/);
+      }
+      expect(up.requests).toHaveLength(2);
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 2);
+      expect(stats.outcomes.invalidToolIdentity).toBe(2);
+    });
+  });
+
+  it('rejects a completed response containing only a failed tool instead of issuing that call or claiming success', async () => {
+    const tool = { type: 'custom_tool_call', id: 'fc_a', call_id: 'call_a', name: 'Read', status: 'failed', input: 'private-body' };
+    const sse = created() + done(0, tool) + completed({}, { output: [tool] });
+    await withBridge([{ status: 200, sse }], async ({ bridge, up }) => {
+      const answer = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+      expect(answer.status).toBe(502);
+      expect(answer.headers['x-should-retry']).toBe('false');
+      expect(answer.text).not.toMatch(/private-body|tool_use|end_turn/);
+      expect(up.requests).toHaveLength(1);
     });
   });
 
@@ -732,6 +876,98 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     });
   });
 
+  it('continues from exactly the text released before interruption, even without a finished message', async () => {
+    const rs = { type: 'reasoning', id: 'rs_fx1', summary: [], encrypted_content: 'ENC-1' };
+    const unfinished = { ...msgItem('msg_fx1', 'visible-hidden'), status: 'incomplete', phase: 'commentary' };
+    const partial = created() + done(0, rs) + added(1, 'msg_fx1') + delta(1, 'msg_fx1', 'visible');
+    const interrupt = (output: Json[]) => ev('response.incomplete', { response: {
+      id: 'resp_fx1', status: 'incomplete', incomplete_details: { reason: 'interrupted' }, output, usage: usage(),
+    } });
+    const cases = [
+      partial + interrupt([]),
+      partial + interrupt([rs, unfinished]),
+      partial + done(1, msgItem('msg_fx1', 'different')) + interrupt([]),
+      created() + done(0, rs) + done(1, unfinished) + interrupt([]),
+      partial + done(2, { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read',
+        arguments: '{"file_path":', status: 'incomplete' }) + interrupt([]),
+    ];
+    const answers = cases.flatMap((sse) => [{ status: 200, sse }, { status: 200, sse: textReply('next') }]);
+    await withBridge(answers, async ({ bridge, up }) => {
+      for (const [i] of cases.entries()) {
+        const stream = i % 2 === 0;
+        const reply = await call(bridge, '/v1/messages', { body: messages({ stream }) });
+        expect(reply.status, reply.text).toBe(200);
+        const visible = i === 3 ? '' : 'visible';
+        expect(stream ? textOf(reply) : reply.json?.content.map((b: Json) => b.text).join('')).toBe(visible + 'next');
+        const input = up.requests[i * 2].body!.input;
+        const prefix = { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: visible }],
+          ...(i === 1 ? { phase: 'commentary' } : {}) };
+        expect(up.requests[i * 2 + 1].body!.input).toEqual([...input, rs, ...(visible ? [prefix] : [])]);
+      }
+    });
+  });
+
+  it('retains the announced message phase only for matching interrupted deltas', async () => {
+    const cases = [
+      ['msg_fx1', 'commentary', 'commentary'],
+      ['msg_fx1', 'final_answer', 'final_answer'],
+      ['msg_other', 'final_answer', undefined],
+      ['msg_fx1', 'unknown', undefined],
+    ] as const;
+    const answers = cases.flatMap(([id, phase]) => [
+      { status: 200, sse: created() + ev('response.output_item.added', {
+        output_index: 0, item: { type: 'message', id, role: 'assistant', phase, content: [] },
+      }) + delta(0, 'msg_fx1', 'visible') + ev('response.incomplete', { response: {
+        id: 'resp_fx1', status: 'incomplete', incomplete_details: { reason: 'interrupted' }, output: [], usage: usage(),
+      } }) },
+      { status: 200, sse: textReply('next') },
+      { status: 200, sse: textReply('after') },
+    ]);
+    await withBridge(answers, async ({ bridge, up }) => {
+      for (const [i, [, , expected]] of cases.entries()) {
+        const headers = { 'x-claude-code-session-id': 'interrupted-' + i };
+        const reply = await call(bridge, '/v1/messages', { headers, body: messages({ stream: true }) });
+        expect(textOf(reply)).toBe('visiblenext');
+        expect(up.requests[i * 3 + 1].body!.input.at(-1).phase).toBe(expected);
+        const body = messages();
+        body.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'visible' }, { type: 'text', text: 'next' }] },
+          { role: 'user', content: 'continue' });
+        const follow = await call(bridge, '/v1/messages', { headers, body });
+        expect(textOf(follow)).toBe('after');
+        expect(up.requests[i * 3 + 2].body!.input.find((item: Json) => item.role === 'assistant').phase).toBe(expected);
+      }
+    });
+  });
+
+  it('replays reasoning that crossed continuation boundaries before the first visible tool call', async () => {
+    const rs = (n: number) => ({ type: 'reasoning', id: 'rs_' + n, summary: [], encrypted_content: 'ENC-' + n });
+    const tool = { type: 'function_call', id: 'fc_a', call_id: 'call_a', name: 'Read', arguments: '{"file_path":"a"}' };
+    const answers = [
+      created() + done(0, rs(1)) + done(1, msgItem('msg_a', 'checking')) + done(2, rs(2))
+        + completed({}, { end_turn: false }),
+      created() + done(0, rs(3)) + ev('response.incomplete', { response: { id: 'resp_b', status: 'incomplete',
+        incomplete_details: { reason: 'interrupted' }, output: [], usage: usage() } }),
+      created() + done(0, rs(4)) + done(1, tool) + completed(),
+      textReply('finished'),
+    ].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, up }) => {
+      const headers = { 'x-claude-code-session-id': 'continuation-history' };
+      const body: Json = { ...messages({ stream: false }), tools: [READ_TOOL] };
+      const first = await call(bridge, '/v1/messages', { headers, body });
+      expect(first.json?.stop_reason).toBe('tool_use');
+      expect(first.text).not.toContain('ENC-');
+      const follow = { ...body, messages: [...body.messages,
+        { role: 'assistant', content: first.json?.content },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_a', content: 'ok' }] }] };
+      const second = await call(bridge, '/v1/messages', { headers, body: follow });
+      expect(second.json?.stop_reason).toBe('end_turn');
+      const sequence = (i: number) => (up.requests[i].body!.input as Json[]).map((item) => item.type === 'reasoning'
+        ? item.id : item.type === 'message' ? item.role : item.type);
+      expect(sequence(2).slice(-4)).toEqual(['rs_1', 'assistant', 'rs_2', 'rs_3']);
+      expect(sequence(3).slice(-7)).toEqual(['rs_1', 'assistant', 'rs_2', 'rs_3', 'rs_4', 'function_call', 'function_call_output']);
+    });
+  });
+
   it('a continued message pings while it waits for the next head', async () => {
     const first: ResponsesAnswer = { status: 200, sse: created(1) + done(0, msgItem('msg_fx1', 'part 1')) + completed({}, { end_turn: false }) };
     const second: ResponsesAnswer = { status: 200, sse: textReply('part 2'), holdHeadMs: 1000 };
@@ -818,10 +1054,151 @@ describe.skipIf(!PY)('the continuation and the fold (D-6410, D-6431, Review Focu
     await withBridge([{ status: 200, sse: created() + failed('server_is_overloaded') }, { status: 200, sse: textReply('summary') }], async ({ bridge, lane }) => {
       const a = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(a.status).toBe(529);
-      expect((await statsWhen(lane, (d) => d.outcomes['5xx'] === 1)).outcomes.compactionRequests).toBeUndefined();
+      const failedStats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 1);
+      expect(failedStats.outcomes.compactionRequests).toBeUndefined();
+      expect(failedStats.outcomes['compact-failure:before-output']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:unmatched']).toBe(1);
+      expect(failedStats.outcomes['compact-guide:applied']).toBeUndefined();
       const b = await call(bridge, '/v1/messages', { body: messages({ text: compact }) });
       expect(b.status, b.text).toBe(200);
       expect((await statsWhen(lane, (d) => d.outcomes['2xx'] === 1)).outcomes.compactionRequests).toBe(1);
+    });
+  });
+
+  it('distinguishes a lost partial summary from a failed start and preserves the summary on retry', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'partial');
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    await withBridge([{ status: 200, sse: partial }, { status: 200, sse: textReply('complete') }], async ({ bridge, lane, up }) => {
+      const first = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+      expect(events(first).at(-1)).toBe('error');
+      expect(events(first)).not.toContain('message_stop');
+      const retry = await call(bridge, '/v1/messages', { body: messages({ text, stream: false }), headers });
+      expect(retry.status).toBe(200);
+      expect(retry.text).toContain('complete');
+      expect(up.requests).toHaveLength(2);
+      for (const request of up.requests) {
+        expect(JSON.stringify(request.body).split('28,000 characters')).toHaveLength(2);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 1);
+      expect(stats.outcomes).toMatchObject({ '5xx': 1, 'compact-failure:after-output': 1, compactionRequests: 1 });
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:applied': 2, 'compact-guide:within-target': 1 });
+      expect(stats.outcomes['compact-failure:before-output']).toBeUndefined();
+    });
+  });
+
+  it('distinguishes a compact stream ending early from an explicit failure or the bridge idle bound', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const partial = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', 'visible');
+    const answers = [partial, partial + failed('server_error'), { chunks: [partial], holdOpenMs: 3000 }, partial]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      for (let i = 0; i < answers.length; i++) {
+        const reply = await call(bridge, '/v1/messages', { body: i === 3 ? messages() : messages({ text }),
+          headers: { 'anthropic-beta': CLAUDE_CODE_BETA } });
+        expect(events(reply).at(-1)).toBe('error');
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes['5xx'] === 4);
+      expect(stats.outcomes).toMatchObject({ 'compact-failure:after-output': 3, 'compact-stream:eof': 1,
+        'compact-stream:terminal-error': 1, 'compact-stream:idle': 1 });
+      expect(Object.keys(stats.outcomes).filter((key) => key.startsWith('compact-stream:'))).toHaveLength(3);
+    }, { consts: { 'backend.IDLE_TIMEOUT_S': 0.5 } });
+  });
+
+  it('counts actual compaction text across continuations including capped turns', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const more = created() + completed({}, { end_turn: false });
+    const started = created() + done(0, msgItem('msg_a', 'draft')) + completed({}, { end_turn: false });
+    const answers = [more, created(), more, more, more, more, started, more, more, more]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      expect(events(await ask(true)).at(-1)).toBe('error');
+      const buffered = await ask(false);
+      expect(buffered.status).toBe(502);
+      expect(buffered.json?.error.message).toContain('continuation-cap');
+      const partial = await ask(true);
+      expect(textOf(partial)).toBe('draft');
+      expect(events(partial).at(-1)).toBe('error');
+      expect(up.requests).toHaveLength(10);
+      await bridge.stop();
+      expect(readStats(lane).outcomes).toMatchObject({ '5xx': 3, 'continuation-cap': 2,
+        'compact-failure:before-output': 2, 'compact-failure:after-output': 1, 'compact-stream:eof': 1 });
+    });
+  });
+
+  it('measures guidance coverage and character target without clipping a long streamed handoff', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const exact = '界'.repeat(28000);
+    await withBridge([exact, exact + '!'].map((s) => ({ status: 200, sse: textReply(s) })), async ({ bridge, lane }) => {
+      for (const expected of [exact, exact + '!']) {
+        const reply = await call(bridge, '/v1/messages', { body: messages({ text }), headers });
+        expect(reply.text).toContain(expected);
+      }
+      const stats = await statsWhen(lane, (d) => d.outcomes.compactionRequests === 2);
+      expect(stats.outcomes).toMatchObject({
+        'compact-guide:applied': 2, 'compact-guide:within-target': 1, 'compact-guide:over-target': 1,
+      });
+      expect(JSON.stringify(stats)).not.toContain('界');
+    });
+  });
+
+  it('does not settle an empty guided handoff as successful or treat a refusal or limit as a short summary', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const incomplete = (reason: string) => created() + done(0, msgItem('msg_a', 'partial')) +
+      ev('response.incomplete', { response: { id: 'resp_fx1', status: 'incomplete', usage: usage(),
+        incomplete_details: { reason }, output: [] } });
+    const skipped = created() + completed({}, { output: [{ ...msgItem('msg_a', 'discarded'), status: 'incomplete' }] });
+    const answers = [skipped, textReply(' \n\t'), incomplete('max_output_tokens'), incomplete('content_filter'),
+      created() + completed()].map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane, up }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const empty = await ask(false);
+      expect(empty.status).toBe(502);
+      expect(empty.headers['x-should-retry']).toBe('false');
+      const blank = await ask(true);
+      expect(events(blank).at(-1)).toBe('error');
+      expect(events(blank)).not.toContain('message_stop');
+      expect((await ask(false)).json?.stop_reason).toBe('max_tokens');
+      expect((await ask(false)).json?.stop_reason).toBe('refusal');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages({ stream: false }), headers });
+      expect(ordinary.json?.stop_reason).toBe('end_turn');
+      expect(up.requests).toHaveLength(5);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 2, 'compact-guide:max_tokens': 1,
+        'compact-guide:refusal': 1, '5xx': 2 });
+      expect(stats.outcomes['compact-guide:within-target']).toBeUndefined();
+    });
+  });
+
+  it('requires usable handoff text after Claude Code removes the analysis section', async () => {
+    const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nSummarize the conversation in <summary> tags.';
+    const headers = { 'anthropic-beta': CLAUDE_CODE_BETA };
+    const analysis = '<analysis>draft</analysis>';
+    const split = created() + added(0, 'msg_fx1') + delta(0, 'msg_fx1', '<anal')
+      + delta(0, 'msg_fx1', 'ysis>draft</ana') + delta(0, 'msg_fx1', 'lysis>') + completed();
+    const first = created() + done(0, msgItem('msg_a', '<analysis>draft</ana')) + completed({}, { end_turn: false });
+    const answers = [split, textReply(analysis + '\n<summary>  </summary>'), textReply('<summary></summary>'),
+      textReply('<analysis>draft'), first, textReply('lysis><summary>Keep this</summary>'),
+      textReply(analysis + 'Keep this'), textReply(analysis)]
+      .map((sse) => ({ status: 200, sse }));
+    await withBridge(answers, async ({ bridge, lane }) => {
+      const ask = (stream: boolean) => call(bridge, '/v1/messages', { body: messages({ text, stream }), headers });
+      const streamed = await ask(true);
+      expect(events(streamed).at(-1)).toBe('error');
+      expect(events(streamed)).not.toContain('message_stop');
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect((await ask(false)).status).toBe(502);
+      expect(textOf(await ask(true))).toBe(analysis + '<summary>Keep this</summary>');
+      expect((await ask(false)).json?.content[0].text).toBe(analysis + 'Keep this');
+      const ordinary = await call(bridge, '/v1/messages', { body: messages(), headers });
+      expect(textOf(ordinary)).toBe(analysis);
+      const stats = await statsWhen(lane, (d) => d.outcomes['2xx'] === 3);
+      expect(stats.outcomes).toMatchObject({ 'compact-guide:empty': 4, compactionRequests: 2, continuations: 1 });
     });
   });
 
@@ -1648,7 +2025,9 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
       + done(1, msgItem('msg_fx1', 'Hello')) + completed();
     const changed = created() + done(0, msgItem('msg_fx2', 'Later'))
       + completed({}, { input_transformations: [removed('prefix_mismatch')] });
-    const answers = [first, changed, changed, changed, changed, changed, changed].map((sse) => ({ status: 200, sse }));
+    const retained = created() + done(0, msgItem('msg_fx3', 'Summary')) + completed({}, { input_transformations: [] });
+    const answers = [first, changed, changed, changed, changed, changed, changed, retained, changed]
+      .map((sse) => ({ status: 200, sse }));
     await withBridge(answers, async ({ bridge, lane, up }) => {
       const marker = join(lane.laneDir, 'bridge-prefix-probe');
       writeFileSync(marker, '');
@@ -1665,14 +2044,24 @@ describe.skipIf(!PY)('the parity section, measured per response (D-8618)', () =>
       await send({ ...follow, tools: [READ_TOOL] });
       await send({ ...follow, messages: [{ role: 'user', content: 'different history' }, ...follow.messages.slice(1)] });
       await send(base);
+      const compact = { ...follow, messages: [...follow.messages.slice(0, -1),
+        { role: 'user', content: 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.' }] };
+      await send(compact);
+      await send(compact);
       rmSync(marker);
       await send(follow);
-      expect(up.requests[1].body).toEqual(up.requests[6].body);
+      expect(up.requests[1].body).toEqual(up.requests[8].body);
       await bridge.stop();
       const doc = readStats(lane);
-      for (const reason of ['stable', 'instructions', 'tools', 'history', 'unlinked']) {
+      for (const reason of ['instructions', 'tools', 'history', 'unlinked']) {
         expect(doc.outcomes['prefix-probe:' + reason], reason).toBe(1);
       }
+      expect(doc.outcomes).toMatchObject({
+        'prefix-probe:stable': 2, 'prefix-control:stable': 1,
+        'prefix-loss:responses': 6, 'prefix-loss:first': 1, 'prefix-loss:repeat': 4,
+        'prefix-replay:compact': 2, 'prefix-replay:compact:affected': 1,
+        'prefix-replay:ordinary': 4, 'prefix-replay:ordinary:affected': 4,
+      });
       expect(JSON.stringify(doc)).not.toMatch(/rs_fx9|ENC-PRIVATE|different history/);
     });
   });
@@ -3131,4 +3520,181 @@ describe.skipIf(!PY)('a short upstream failure is absorbed before the commit poi
       expect([row.fallbacks['bridge-service-tier-fast'], row.absorbed, readStats(lane).routes[KEY].requests]).toEqual([1, counts({ overloaded: 1 }), 1]);
     }, { consts: QUICK });
   });
+});
+
+// @promise OVD-S34
+it('replay evidence suppresses only a repeatedly rejected prefix and keeps compatible history', async () => {
+  const headers = { 'x-claude-code-session-id': 'sess-replay' };
+  const item = { type: 'reasoning', id: 'rs_fx9', summary: [], encrypted_content: 'opaque-fixture' };
+  const first = created() + done(0, item) + done(1, msgItem('msg_fx1', 'Hello')) + completed();
+  const loss = { type: 'reasoning', id: item.id, action: 'removed', reason: 'prefix_mismatch' };
+  const reply = (changes: Json[]) => created() + done(0, msgItem('msg_fx2', 'Later'))
+    + completed({}, { input_transformations: changes });
+  const answers = [first, reply([loss, loss]), reply([loss]), reply([]), reply([]), reply([]), reply([])]
+    .map(sse => ({ status: 200, sse }));
+  await withBridge(answers, async ({ bridge, up, lane }) => {
+    const send = async (body: Json) => {
+      const res = await call(bridge, '/v1/messages', { body, headers });
+      expect(res.status, res.text).toBe(200);
+    };
+    const prior = messages();
+    await send(prior);
+    const follow = (start: Json, question: string) => ({ ...start, messages: [...start.messages,
+      { role: 'assistant', content: 'Hello' }, { role: 'user', content: question }] });
+    const changed = messages({ text: 'condensed earlier history' });
+    await send(follow(changed, 'one'));
+    await send(follow(changed, 'two'));
+    await send(follow(changed, 'three'));
+    await send(follow(prior, 'three'));
+    await send({ ...follow(changed, 'three'), tools: [READ_TOOL] });
+    await send({ ...follow(changed, 'three'), model: BRIDGE_MODELS[1] });
+    const inputs = up.requests.map(r => r.body!.input as Json[]);
+    expect(inputs.map(xs => xs.some(x => x.type === 'reasoning'))).toEqual([false, true, true, false, true, true, true]);
+    expect(inputs[3]).toEqual(inputs[5].filter(x => x.type !== 'reasoning'));
+    await bridge.stop();
+    expect(readStats(lane).outcomes['prefix-replay:omitted']).toBe(1);
+  });
+});
+
+// @promise OVD-S35
+it('replay evidence keeps unknown reports separate by model and session', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+out=[]
+r=dict(type="reasoning", id="rs_fx9", encrypted_content="opaque-fixture")
+b=dict(input=[r], tools=[], parallel_tool_calls=True, tool_choice="auto")
+loss=dict(type="reasoning", id=r["id"], action="removed", reason="prefix_mismatch")
+for model,key in [("a","one"),("a","one"),("b","one"),("a","two")]:
+    p.observe(dict(b,model=model,prompt_cache_key=key), [], dict(input_transformations=[loss]), out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+  expect(out.filter(s => s === 'prefix-probe:unknown')).toHaveLength(4);
+  expect(out).not.toContain('prefix-loss:first');
+  expect(JSON.stringify(out)).not.toMatch(/rs_fx9|opaque-fixture/);
+});
+
+// @promise OVD-S36
+it('replay evidence bounds unknown observations and ignores missing or duplicate reports', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+p.LIMIT=1
+out=[]
+for i,n in [("a",2),("b",0),("a",1),("b",1),("a",1)]:
+    r=dict(type="reasoning", id=i, encrypted_content="opaque-fixture")
+    b=dict(input=[r], model="a", prompt_cache_key="one", tools=[], parallel_tool_calls=True, tool_choice="auto")
+    loss=dict(type="reasoning", id=i, action="removed", reason="prefix_mismatch")
+    p.observe(b, [], dict(input_transformations=[loss]*n) if n else {}, out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:responses')).toHaveLength(4);
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+});
+
+// @promise OVD-S39
+it('tool handoff counts one bounded identity miss without recording the prompt', async () => {
+  const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nSummarize the conversation in <summary> tags. private-fixture';
+  await withBridge([{ status: 200, sse: textReply('answer') }], async ({ bridge, lane }) => {
+    const response = await call(bridge, '/v1/messages', { body: messages({ text }) });
+    expect(response.status).toBe(200);
+    await bridge.stop();
+    const doc = readStats(lane);
+    expect(doc.outcomes).toMatchObject({ 'compact-guide:unmatched': 1, 'compact-guide-miss:identity': 1 });
+    expect(JSON.stringify(doc)).not.toContain('private-fixture');
+  });
+});
+
+// @promise OVD-S42
+it('batch replay omits all 44 rejected items together and preserves visible history', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+start=dict(role="user",content="fixture")
+end=dict(type="function_call_output",call_id="call",output="result")
+xs=[start]+[item(i) for i in range(44)]+[end]
+rows=[send(xs,range(44)) for _ in range(5)]
+print(json.dumps([[len(ids(row)) for row in rows],all(row==[start,end] for row in rows[2:])]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[44, 44, 0, 0, 0], true]);
+});
+
+// @promise OVD-S43
+it('batch replay attributes later evidence to the actual sent prefix and keeps accepted items', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b,c,d=map(item,range(4))
+xs=[a,b,c,d]
+send(xs,[0,2,3])
+send(xs,[0,2])
+rows=[ids(send(xs,[3])),ids(send(xs,[3])),ids(send(xs)),ids(send([b,d])),ids(send([a,d]))]
+print(json.dumps(rows))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[1, 3], [1, 3], [1], [1], [3]]);
+});
+
+// @promise OVD-S44
+it('batch replay isolates edited history and settings from the original rejection evidence', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b=map(item,range(2))
+xs=[a,dict(role="user",content="one"),b]
+send(xs,[0,1])
+send(xs,[0,1])
+variants=[dict(account="other"),dict(model="other"),dict(prompt_cache_key="other"),
+          dict(tools=[dict(type="function",name="new")]),dict(compact=True)]
+print(json.dumps([ids(send(xs,**v)) for v in variants]+[
+    ids(send([a,dict(role="user",content="two"),b])),ids(send(xs+[item(2)])),ids(send(xs))]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [1], [2], []]);
 });

@@ -81,7 +81,7 @@ import { useProgrammeKeyDocs, type KeyDocsReader } from './useProgrammeKeyDocs';
 import { NO_FRAME, programmeCounters, programmePicker, type CounterTab } from './programmeHeadWords';
 import { rememberProgramme } from './lastProgramme';
 import { PortfolioBar } from './PortfolioBar';
-import { useConsoleIndex } from '../stores/projects';
+import { useConsoleIndex, useProjectsStore, readValue } from '../stores/projects';
 import { HeadResumeSheet, ProgrammeHeadFacts, useProgrammeRuns, type ProgrammeRunsReaders } from './ProgrammeRuns';
 import { RunsClaimsTab, type RunsClaimsReaders } from './RunsClaimsTab';
 import { ProgrammeHistoryTab, type ReadHistory } from './ProgrammeHistoryTab';
@@ -245,11 +245,45 @@ function Tabs({ tab, onTab, counts, ids }: {
   ids: (t: ProgrammeTab) => { tab: string; panel: string };
 }): ReactNode {
   const refs = useRef(new Map<ProgrammeTab, HTMLButtonElement>());
-  // On a phone the five tabs scroll sideways inside their row (programmeWork.css, spec 2026-12-15 §5.5), so the selected tab is
-  // brought into view on the first paint (the path may name the last tab) and whenever it changes, as the fleet's phone tabs do
-  // (`FleetTable`). `nearest` on both axes: at a desk, where the row does not scroll, and with the row in view, nothing moves.
+  // Counts and fonts can change the selected tab's position after navigation.
+  // Adjust this strip only. Once the operator scrolls it, leave it alone until selection changes.
   useEffect(() => {
-    refs.current.get(tab)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const selected = refs.current.get(tab);
+    const list = selected?.parentElement;
+    if (!selected || !list) return;
+    selected.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    let left = list.scrollLeft;
+    let width = list.scrollWidth;
+    const reveal = () => {
+      const item = selected.getBoundingClientRect();
+      const strip = list.getBoundingClientRect();
+      list.scrollLeft += Math.min(0, item.left - strip.left) + Math.max(0, item.right - strip.right);
+      left = list.scrollLeft;
+      width = list.scrollWidth;
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    for (const button of list.children) observer.observe(button, { box: 'border-box' });
+    // A layout change can dispatch scroll *before* ResizeObserver. Do not mistake
+    // that adjustment (or native focus scrolling) for the operator leaving the tab.
+    const stop = () => observer.disconnect();
+    const manual = () => {
+      if (width !== list.scrollWidth || Math.abs(list.scrollLeft - left) <= 1) return;
+      const item = selected.getBoundingClientRect();
+      const strip = list.getBoundingClientRect();
+      if (item.left < strip.left - 1 || item.right > strip.right + 1) stop();
+    };
+    list.addEventListener('scroll', manual);
+    list.addEventListener('touchmove', stop, { passive: true });
+    list.addEventListener('wheel', stop, { passive: true });
+    return () => {
+      stop();
+      list.removeEventListener('scroll', manual);
+      list.removeEventListener('touchmove', stop);
+      list.removeEventListener('wheel', stop);
+    };
   }, [tab]);
   const move = (ev: KeyboardEvent<HTMLDivElement>): void => {
     const at = PROGRAMME_TABS.indexOf(tab);
@@ -285,6 +319,7 @@ function Tabs({ tab, onTab, counts, ids }: {
 /** `/programmes/<slug>`. Keyed by the slug where it is mounted, so one programme's Goals never show under another's name.
  *  `secrets` replaces the stored-secrets read, the Remove call and the step-up's injectables (a test's); `caps` the cap read;
  *  `state` the lifecycle door's call; `keyDocs` the key documents panel's read. */
+// @promise OPWS-1
 export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs, call = null, decisions = decisionsReaders, history, mail }: {
   slug: string;
   /** The tab the URL names (`programmeTabOf`, programme console C1); `work` on the programme's own path. */
@@ -381,6 +416,9 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   // Projects lands here next time (design §6 call 1): the programme last opened on this device.
   useEffect(() => { rememberProgramme(slug); }, [slug]);
   const index = useConsoleIndex();
+  const products = readValue(useProjectsStore((s) => s.products));
+  const parent = products?.products.find((p) => p.programmes.some((member) => member.slug === slug))
+    ?? (products?.unassigned.some((member) => member.slug === slug) ? null : undefined);
   const picker = programmePicker({
     index: index.programmes, rows: runsView.rows, current: slug,
     waitingOf: (s) => programmeWaitingCount(view, sessions, runs, s),
@@ -394,9 +432,9 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   const openTab = (t: CounterTab): void => setTab(t);
   return (
     <DocsDrawerOpenerContext value={docs.opener}>
-      <div className="wl pv" data-program={slug} data-hue={hue}>
+      <div className="wl pv ph-workspace" data-program={slug} data-hue={hue}>
         <PortfolioBar store={store} />
-        <ProgrammeHeader slug={slug} title={title} hue={hue} counters={counters} picker={picker}
+        <ProgrammeHeader parent={parent} slug={slug} title={title} hue={hue} counters={counters} picker={picker}
           lifecycle={lifecycle} coordinator={boundCoordinatorOf(row)} sessions={fleetSessions} project={home} onOpenTab={openTab} onRefresh={refresh} onChanged={refresh}
           back={<Back to={FLEET_PATH} label="Back to Fleet" />}
           {...(state === undefined ? {} : { call: state })}
@@ -418,35 +456,51 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             history: null,
           }} />
         </div>
-        <div className="ph-panel" role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} data-panel={tab}>
-          {tab === 'work' && (
-            <WorkMapTab slug={slug} read={work} runs={runFacts} runHref={(id) => runPath(id)} itemHref={itemHref}
-              epicHref={(key) => epicPath(slug, key)}
-              documents={<ProgrammeDocsPanel slug={slug} read={keyDocsRead} />}
-              chips={chips} onOpenRun={(runId, ticket, act) => setRunDrawer({ runId, ticket, abandon: act === 'abandon' })} onOpenBrief={setBrief}
-              goals={(figures, source) => (
-                <ProgrammeGoals slug={slug} title={title} read={read} held={held} reread={reread} homeProject={home}
-                  stateWord={lifecycle === null ? null : lifecycleWord(lifecycle)} itemHref={itemHref} figures={figures} doneWhenSource={source} />
-              )} />
+        <div className="ph-body">
+          <div className="ph-panel" role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} data-panel={tab}>
+            {tab === 'work' && (
+              <WorkMapTab slug={slug} read={work} runs={runFacts} runHref={(id) => runPath(id)} itemHref={itemHref}
+                epicHref={(key) => epicPath(slug, key)}
+                documents={<ProgrammeDocsPanel slug={slug} read={keyDocsRead} />}
+                chips={chips} onOpenRun={(runId, ticket, act) => setRunDrawer({ runId, ticket, abandon: act === 'abandon' })} onOpenBrief={setBrief}
+                goals={(figures, source) => (
+                  <ProgrammeGoals slug={slug} title={title} read={read} held={held} reread={reread} homeProject={home}
+                    stateWord={lifecycle === null ? null : lifecycleWord(lifecycle)} itemHref={itemHref} figures={figures} doneWhenSource={source} />
+                )} />
+            )}
+            {tab === 'runs' && (
+              <RunsClaimsTab view={runsView} work={work} sessions={fleetSessions} fleetFrameSeen={fleetFrameSeen} runsHeard={runs !== null}
+                quietMs={stallQuietMs} epicHref={epicHrefOf} epoch={epoch} {...(tabReaders === undefined ? {} : { readers: tabReaders })}>
+                <StoredSecretsSection slug={slug} secrets={stored.secrets} now={now} onRemoved={stored.reread}
+                  removeSecret={secrets?.remove ?? removeStoredSecret}
+                  {...(secrets?.stepUpDeps === undefined ? {} : { stepUpDeps: secrets.stepUpDeps })} />
+                <ProgrammeMailSection slug={slug} epoch={epoch} {...(mail === undefined ? {} : { read: mail })} />
+              </RunsClaimsTab>
+            )}
+            {tab === 'waiting' && (
+              // What the programme waits on, over ALL its runs (`programmeWaitsOn` leaves the finished ones out itself), once heard.
+              <WaitingList store={store} scope={slug} emptyWords={waitsOnSentence(runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug)))} />
+            )}
+            {tab === 'decisions' && (
+              <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
+                onSeen={decisions.seen} onOverturn={decisions.overturn} />
+            )}
+            {tab === 'history' && <ProgrammeHistoryTab slug={slug} epoch={epoch} links={historyLinks} {...(history === undefined ? {} : { read: history })} />}
+          </div>
+          {tab !== 'runs' && tab !== 'work' && runs !== null && open.length > 0 && (
+            <aside className="ph-current" aria-label="Open runs">
+              <h2>Open runs <span>{open.length}</span></h2>
+              {open.slice(0, 6).map((run) => (
+                <Button key={run.id} variant="ghost" size="fit"
+                  onClick={() => setRunDrawer({ runId: run.id, ticket: null, abandon: false })}>
+                  <strong>#{run.id}</strong>
+                  <span>{run.kind}</span>
+                  <span>{run.state}</span>
+                </Button>
+              ))}
+              <Button variant="ghost" size="fit" onClick={() => setTab('runs')}>Runs &amp; claims</Button>
+            </aside>
           )}
-          {tab === 'runs' && (
-            <RunsClaimsTab view={runsView} work={work} sessions={fleetSessions} fleetFrameSeen={fleetFrameSeen} runsHeard={runs !== null}
-              quietMs={stallQuietMs} epicHref={epicHrefOf} epoch={epoch} {...(tabReaders === undefined ? {} : { readers: tabReaders })}>
-              <StoredSecretsSection slug={slug} secrets={stored.secrets} now={now} onRemoved={stored.reread}
-                removeSecret={secrets?.remove ?? removeStoredSecret}
-                {...(secrets?.stepUpDeps === undefined ? {} : { stepUpDeps: secrets.stepUpDeps })} />
-              <ProgrammeMailSection slug={slug} epoch={epoch} {...(mail === undefined ? {} : { read: mail })} />
-            </RunsClaimsTab>
-          )}
-          {tab === 'waiting' && (
-            // What the programme waits on, over ALL its runs (`programmeWaitsOn` leaves the finished ones out itself), once heard.
-            <WaitingList store={store} scope={slug} emptyWords={waitsOnSentence(runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug)))} />
-          )}
-          {tab === 'decisions' && (
-            <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
-              onSeen={decisions.seen} onOverturn={decisions.overturn} />
-          )}
-          {tab === 'history' && <ProgrammeHistoryTab slug={slug} epoch={epoch} links={historyLinks} {...(history === undefined ? {} : { read: history })} />}
         </div>
       </div>
       <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}

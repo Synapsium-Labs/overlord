@@ -29,4 +29,46 @@ function inputShape(rects) {
   return result;
 }
 
-module.exports = { size, positionFor, inputShape };
+function serverAddress(value) {
+  const url = new URL(value);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.username || url.password || !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
+    throw new Error('Use HTTPS or a local Overlord address, without credentials.');
+  }
+  return url;
+}
+
+// Keep the connected renderer (and its authorized companion) alive across
+// ordinary closes. Setup and startup errors retain their normal exit path.
+function consoleLifecycle(app, owner, onHide = () => {}) {
+  let exiting = false;
+  function show() {
+    if (exiting || owner.isDestroyed()) return;
+    if (owner.isMinimized()) owner.restore();
+    owner.show();
+    owner.focus();
+  }
+  function beginExit() { exiting = true; }
+  function quit() {
+    beginExit();
+    app.quit();
+  }
+  app.on('before-quit', beginExit);
+  app.on('activate', show);
+  app.on('second-instance', show);
+  owner.on('session-end', beginExit);
+  owner.on('close', event => {
+    if (exiting) return;
+    event.preventDefault();
+    owner.hide();
+    onHide();
+  });
+  owner.once('closed', () => {
+    app.off('before-quit', beginExit);
+    app.off('activate', show);
+    app.off('second-instance', show);
+  });
+  return { show, quit };
+}
+
+module.exports = { consoleLifecycle, size, positionFor, inputShape, serverAddress };

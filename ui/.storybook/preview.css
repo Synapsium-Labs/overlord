@@ -29,3 +29,8 @@ html {
   accent-color: var(--accent);
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
+
+/* Width does not inherit. Let each strip that hides its bar win by specificity. */
+@media (forced-colors: none) {
+  :where(*) { scrollbar-width: thin; }
+}

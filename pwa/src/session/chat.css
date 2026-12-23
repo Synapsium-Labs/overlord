@@ -2097,7 +2097,6 @@ button.metachip:active {
   padding: 2px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: thin;
 }
 .ask-tab {
   flex: none;
@@ -2468,6 +2467,32 @@ button.metachip:active {
   text-overflow: ellipsis;
   color: var(--ink-tertiary);
 }
+
+.chat-load-status {
+  margin: 0;
+  font-size: var(--fs-meta);
+  padding-inline: var(--sp-2);
+}
+/* Only routine activity stays on one line. Decision and mail labels need the
+   wrapping layout above so the action stays visible on narrow phones. */
+.chat .tool-activity-row[data-compact] {
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-sm);
+}
+.chat .tool-activity-title { font-family: var(--family-ui); }
+.chat .work-pulse + .tool-activity-state { font-family: var(--family-ui); text-transform: capitalize; }
+.chat .tool-activity-chev { display: inline-flex; }
+@media (hover: hover) {
+  .chat .tool-activity-row:hover { background: var(--bg-surface); }
+}
+.chat .tool-activity-row .work-pulse { margin-inline-end: var(--sp-1); }
+.chat .tool-activity-row[data-compact] .tool-activity-calls,
+.chat .tool-activity-row[data-compact] .tool-activity-state { flex: none; }
+
 /* The first entry that wants the reader, drawn under the collapsed line, and the opened stretch: one column held to the
    reading column, as Refined's opened group is (a long command never widens the scroller). */
 .tool-activity-first,
@@ -2498,4 +2523,57 @@ button.metachip:active {
   color: var(--ink-primary);
   font: inherit;
   cursor: pointer;
+}
+
+/* Programme navigation shares the conversation title's leading edge. */
+.conversation-trail {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--sp-1);
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.chat-title-wrap > .conversation-trail { flex-basis: 100%; }
+.chat-title-wrap:has(> .conversation-trail) { flex-wrap: wrap; }
+.conversation-trail > a {
+  display: flex;
+  justify-content: flex-start;
+  width: auto;
+  flex: 0 1 auto;
+  text-align: start;
+  padding: 0 3px;
+  min-height: var(--tap-min);
+  line-height: 1.35;
+  font-size: inherit;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 4px;
+}
+.conversation-trail .conversation-project { max-width: 36%; color: var(--ink-secondary); }
+.conversation-trail .conversation-programme { color: var(--ink-primary); font-weight: 550; }
+.conversation-trail a:focus-visible { text-decoration: underline; }
+@media (hover: hover) {
+  .conversation-trail a:hover { text-decoration: underline; }
+}
+.conversation-trail .conversation-waiting { padding: 0; line-height: 1.25; flex: 0 0 var(--tap-min); justify-content: center; width: var(--tap-min); display: grid; place-items: center; }
+.conversation-waiting span {
+  border-radius: 1em;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--status-attention-text);
+  background: var(--status-attention-tint);
+}
+.conversation-handover { margin: 0; padding: var(--sp-2) var(--chat-inset); color: var(--ink-secondary); font-size: .875rem; }
+@media (max-width: 700px) {
+  .chat-head .conversation-trail .conversation-project, .chat-head .conversation-project + span { display: none; }
 }

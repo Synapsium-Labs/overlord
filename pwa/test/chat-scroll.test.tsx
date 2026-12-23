@@ -370,7 +370,7 @@ describe('the list learns from heights its rows MEASURED, never from estimates',
     const first: ChatEvent[] = [{ kind: 'user', uuid: 'go', ts: at(0), text: 'Go.' }, ...fetch('f1', 'first?', 0)];
     const list = (events: ChatEvent[]) => <SkinSetProvider set={REFINED_SET}><ChatList id="s" events={events} pending={[]} /></SkinSetProvider>;
     const { rerender, getByRole } = render(list(first));
-    rerender(list([...first, { kind: 'assistant', uuid: 'r', ts: at(1), text: 'Asking.' }, ...fetch('f2', 'second?', 1)]));
+    rerender(list([...first, { kind: 'user', uuid: 'r', ts: at(1), text: 'Fetch the next question.' }, ...fetch('f2', 'second?', 1)]));
     const head = getByRole('button', { name: /^Mail from coordinator: first\?/ });
     expect(head).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(head);

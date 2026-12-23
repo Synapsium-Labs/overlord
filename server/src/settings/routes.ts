@@ -1,6 +1,7 @@
 // `GET /api/settings`, the settings document (settings plan 2026-12-13, wave S1, Task 4; spec 2026-12-08 §2.1). L4, context K:
 // it asks the credential, gathers the readings (`readings.ts`, L3), composes the document (`compose.ts`, L1) and answers it.
-// It decides nothing.
+// It decides nothing. The box arm comes from a fresh `show` per box (`update/boxSettingsFresh.ts`, settings-3b), never the
+// five-minute file, so the export carries the same box values and revision that Check and Apply use.
 //
 // EXEMPT-BUT-AUTHENTICATED, the dual-credential shape of `GET /api/landing`: the console reads it with a session and the
 // settings CLI will read it cookieless through `ccrc-api` with the box token once S6 adds its row. With sign-in armed, a caller holding neither
@@ -16,6 +17,7 @@ import type { GateDecision } from '../auth/gate.js';
 import { MAIL_TOKEN_HEADER, checkMailToken, type BoxTokenHolder } from '../coord/token.js';
 import { refuseRoute } from '../refuse.js';
 import { composeDocument, type SettingsReadings } from './compose.js';
+import type { BoxSettingsSource } from './readings.js';
 
 /** How many documents are held by revision. */
 export const SETTINGS_HELD_MAX = 16;
@@ -39,8 +41,11 @@ export interface SettingsRouteDeps {
   readonly sessionAuth: (req: FastifyRequest) => GateDecision;
   /** The box token as the server holds it, or null when it was never given one. */
   readonly mailToken: () => string | BoxTokenHolder | null;
-  /** Every reading Export composes (`readings.ts#gatherReadings`, bound in `server.ts`). Never rejects. */
-  readonly read: () => Promise<SettingsReadings>;
+  /** One fresh read of every box's settings (`update/boxSettingsFresh.ts`), as the port the readings take. Never rejects. */
+  readonly freshBox: () => Promise<BoxSettingsSource>;
+  /** Every reading Export composes (`readings.ts#gatherReadings`, bound in `server.ts`), over the box source a fresh read filled.
+   *  Never rejects. */
+  readonly read: (box: BoxSettingsSource) => Promise<SettingsReadings>;
   readonly snapshots: SettingsSnapshots;
 }
 
@@ -54,7 +59,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
           `the box token (${MAIL_TOKEN_HEADER})` });
       }
     }
-    const document = composeDocument(await deps.read());
+    const document = composeDocument(await deps.read(await deps.freshBox()));
     deps.snapshots.hold(document);
     return reply.code(200).header('cache-control', 'no-store').send({ ok: true, document });
   });

@@ -2515,19 +2515,11 @@ BOX_MIGRATION_FILE="$HOME/.ccrc/migrating-to"
 # derived `…/releases` prefix — the same test seam and mirror escape hatch
 # install.sh documents. Stage 5 de-brands the pair in both files at once.
 #
-# THE REPOSITORY'S OTHER NAME (overlord wave 308, the rename made safe): the
-# repository is to be renamed within the same owner, and a rename changes the
-# identity a release workflow signs under, so `_upd_fetch` passes the
-# verifier this name as well (`--also-owner`/`--also-repo`) and a release
-# signed under either name verifies. The download keeps the current name
-# (GitHub redirects it after the rename). The post-rename flip swaps the two:
-# the release source becomes the new name and this line the old one, so an
-# older release still verifies. One variable, not a second owner: the owner is
-# spelled once (the single-definition pin on the org). install.sh spells the
-# same line, held equal by the same source pin.
+# Downloads use the current repository. Keep the former name as a second
+# signing identity for releases built before the rename. The owner stays fixed.
 CCRC_RELEASE_OWNER="Synapsium-Labs"
-CCRC_RELEASE_REPO="ccrc-pwa"
-CCRC_RELEASE_ALSO_REPO="overlord"
+CCRC_RELEASE_REPO="overlord"
+CCRC_RELEASE_ALSO_REPO="ccrc-pwa"
 
 # How long a call to this box's server (`GET /api/fleet/health`; the update gate's `GET /health`) may take.
 # Overridable for the reason `deploy/verify-service.sh:56-62` makes its
@@ -2871,7 +2863,7 @@ MODELS_SUBAGENT_CLASSES="haiku sonnet"
 usage() {
   _ccrc_ask_names   # the models and codex paragraphs name the proved command; a verb that asked first keeps its answer
   cat <<EOF
-usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|setup|sizing}
+usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|pair|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|setup|sizing}
 
 The lifecycle CLI for a Claude Code fleet box — installs, updates and
 diagnoses a box, as a sibling to ccd (which drives sessions once one is
@@ -3121,7 +3113,14 @@ already running).
             prints one JSON document; [--write] records it as
             ~/.ccrc/box-settings.json (mode 0600, temp and rename) and prints
             nothing; [--from timer] marks the timer's own run. Read-only: it never
-            prunes and never takes ~/.ccrc/update.lock
+            prunes and never takes ~/.ccrc/update.lock.
+            settings set <KEY> <VALUE> | settings set <KEY> --unset   the
+            operator's, typed in their own terminal: write (or remove) one
+            setting's line in the box's ccrc.env under ~/.ccrc/update.lock, by temp
+            and rename. Only the value settings outside the test box's are
+            written, each judged by its own check. [--expect <old>] refuses
+            'moved' unless the box's view shows <old> now; [--from console] is
+            the console's own form, which needs --expect
   logs      this box's service journal: journalctl --user -u ccrc.service
             (or ccrc-agent.service when ccrc.env records CCRC_ROLE=fleet).
             Exit 3: the install completed but the trailing doctor failed
@@ -3170,6 +3169,14 @@ already running).
             proves it with one call. "ccrc token probe --file <path>
             [--url <base>]" presents a file's value once and prints only the
             HTTP status and accepted, refused or unmeasured
+  pair      host pairing, read-only in this build. "ccrc pair preflight
+            <ssh-destination> [--json]" proves this box's own SSH route:
+            reachable (0) or unreachable (12). "ccrc pair status
+            <ssh-destination> [--agent-url <wss-url>] [--server-url <url>]
+            [--json]" answers paired (0), not-paired (10), mismatch (11),
+            unreachable (12) or unmeasured (13; any ws:// address). "ccrc pair
+            connect" checks the same way and does not pair yet. None of the
+            three writes anything on either box
   restamp   re-stamp one file ccrc generated (a "ccrc:generated" marker, as
             on the session hook's generated region) after its body changed. A file
             with no marker is refused, never adopted; so is ccd/ccd, which is
@@ -6460,6 +6467,316 @@ cmd_token() {
   [[ -f "$body" ]] \
     || _ccrc_die "unknown argument: token — its script is missing: $body; is this a complete ccrc install?"
   exec "$BASH" "$body" "$@"
+}
+
+# ── cmd_pair — host pairing's read-only half (spec 2026-12-21, slice pair-status) ──
+# `ccrc pair preflight <dest>` proves the server box's own SSH route to the fleet box; `ccrc pair status <dest>` reports
+# the pairing in one of five words (spec section 3). Neither writes anything on either box, in any outcome. Every
+# classified answer is exactly the word and a newline, or exactly one JSON object (`--json`), with stderr empty (section
+# 3.1); a bad form exits 2 before anything is read and never echoes its value (section 3.3).
+#
+# THE SSH ROUTE IS THE SERVER BOX'S OWN. `_pair_ssh` puts strict host-key checking against this box's own known hosts,
+# batch mode and agent forwarding off on its own command line, where ssh takes the first value it is given, so no SSH
+# configuration relaxes them. An unknown or a changed host key is refused with no prompt and known_hosts untouched, and
+# no agent, connection sharing or forward stands in for this box's own identity.
+#
+# THE TOKEN IS PRESENTED ONLY OVER A VERIFIED wss LINK (section 3.5). A `ws` endpoint, loopback included, answers
+# unmeasured (13) here, in bash, before node is started: nothing looks a name up or connects. A `wss` endpoint is reached
+# by `deploy/pair-op.mjs`, which connects directly (no proxy, no redirect followed) with TLS verification on, and sends the
+# hello only after the handshake has verified. The token reaches it on file descriptor 3 from a builtin, never as an
+# argument, in the environment or on standard input; the fleet box's token reaches this shell as the output of the SSH read.
+#
+# The order (section 3.4), stopping at the first answer: 1 the arguments; 2 the SSH route, also the fleet side's read;
+# 3 the server side, the fleet side and the pending record, read; 4 the files; 5 the expected addresses, once both sides
+# are complete and agree; 6 the transport; 7 the agent.
+#
+# `ccrc pair connect` (the pairing step, plan step 3) decides 1 to 7 the same way and, in this build, writes nothing:
+# where it would write, it fails closed with 13 (`_pair_write_point`). The pairing step replaces that interim answer.
+#
+# All three refuse inside a Claude Code session or a fleet session's pane (spec 3.3, D5): the session half of
+# `_ccrc_operator_only`, before anything is read or run, as exit 2. Not its terminal half: the status check is read by
+# programs. The classifier, hook and child-deny rows come with the pairing step (plan step 6).
+PAIR_PENDING_FILE="$HOME/.ccrc/pair.pending"   # the pairing step's pending record (spec 2.2); this slice only asks if it reads
+PAIR_VERB=""; PAIR_DEST=""; PAIR_JSON=0; PAIR_AGENT=""; PAIR_SERVER=""   # _pair_args
+PURL=""                                                                   # _pair_url: the normalised URL
+PAIR_ORIGIN=""; PAIR_ORIGIN_STATE=""                                      # _pair_origin: the expected server origin
+PSS_STATE=""; PSS_TOKEN=""; PSS_URL=""                                    # _pair_server_side
+PFS_STATE=""; PFS_TOKEN=""; PFS_URL=""                                    # _pair_fleet_side
+
+cmd_pair() {
+  local sub="${1:-}"; [ $# -eq 0 ] || shift
+  case "$sub" in preflight|status|connect) ;; *) _pair_usage ;; esac
+  ( _ccrc_session_refuse "pair $sub" ) || exit 2
+  # No token reaches a child's environment or a trace (fix round 1, F1). A name that arrived exported keeps that attribute
+  # through an assignment, and a later `local` of the name inherits it; allexport exports every assignment, and xtrace
+  # prints it. So, before the first read of either env file (the argument check's origin read already passes the token
+  # line, since the reader checks the whole file): the attribute comes off every name that holds a token here or in the
+  # readers (`BUE_VAL` and its buffer `v`, and `out`, `rest` and `line` for the fleet side's answer), and allexport and
+  # xtrace are off until this function returns (`local -`).
+  local -; set +x +a
+  export -n PSS_TOKEN PFS_TOKEN BUE_VAL v out rest line
+  _pair_args "$sub" "$@"
+  if [ "$sub" = preflight ]; then _pair_preflight; fi
+  _pair_status
+}
+
+_pair_preflight() {   # the server box's own SSH route (spec 2.1): one command that runs nothing on the fleet box
+  if _pair_ssh "$PAIR_DEST" true </dev/null >/dev/null 2>&1; then _pair_say 0 reachable; fi
+  _pair_say 12 unreachable
+}
+
+_pair_usage() {   # never names the argument that was refused
+  echo "$PROG: usage: $PROG pair preflight <ssh-destination> [--json] | $PROG pair status <ssh-destination> [--agent-url <url>] [--server-url <url>] [--json] | $PROG pair connect <ssh-destination> --agent-url <url> [--server-url <url>]" >&2
+  exit 2
+}
+
+# _pair_say <exit> <word> [<detail>] — the answer and the exit; <detail> is the JSON object's second member, verbatim.
+_pair_say() {
+  local field=status
+  [ "$PAIR_VERB" = preflight ] && field=preflight
+  if [ "$PAIR_JSON" -eq 1 ]; then printf '{"%s":"%s"%s}\n' "$field" "$2" "${3:+,$3}"; else printf '%s\n' "$2"; fi
+  exit "$1"
+}
+
+_pair_args() {   # <preflight|status|connect> [args...] -> PAIR_* ; exit 2 on any bad form (section 3.3)
+  local a dests=0 agents=0 servers=0 LC_ALL=C
+  PAIR_VERB="$1"; shift; PAIR_DEST=""; PAIR_JSON=0; PAIR_AGENT=""; PAIR_SERVER=""
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    case "$a" in
+      --json) { [ "$PAIR_VERB" != connect ] && [ "$PAIR_JSON" -eq 0 ]; } || _pair_usage; PAIR_JSON=1 ;;
+      --agent-url)
+        { [ "$PAIR_VERB" != preflight ] && [ $# -gt 0 ] && [ "$agents" -eq 0 ]; } || _pair_usage
+        _pair_url agent "$1" || _pair_usage; PAIR_AGENT="$PURL"; agents=1; shift ;;
+      --server-url)
+        { [ "$PAIR_VERB" != preflight ] && [ $# -gt 0 ] && [ "$servers" -eq 0 ]; } || _pair_usage
+        _pair_url server "$1" || _pair_usage; PAIR_SERVER="$PURL"; servers=1; shift ;;
+      -*) _pair_usage ;;
+      *) [ "$dests" -eq 0 ] || _pair_usage; PAIR_DEST="$a"; dests=1 ;;
+    esac
+  done
+  { [ "$dests" -eq 1 ] && [ -n "$PAIR_DEST" ] && [ "${#PAIR_DEST}" -le 255 ]; } || _pair_usage
+  case "$PAIR_DEST" in *[[:space:][:cntrl:]]*) _pair_usage ;; esac
+  [ "$PAIR_VERB" != connect ] || [ "$agents" -eq 1 ] || _pair_usage
+  [ "$PAIR_VERB" = preflight ] && return 0
+  # `--server-url` must equal an origin the box configures, or the run stops here, before anything is read (section 3.2).
+  _pair_origin
+  if [ -n "$PAIR_SERVER" ] && [ "$PAIR_ORIGIN_STATE" = configured ] && [ "$PAIR_ORIGIN" != "$PAIR_SERVER" ]; then _pair_usage; fi
+}
+
+# _pair_url <agent|server|origin> <url> — rc 0 and PURL normalised, or rc 1 when <url> is not that form (section 3.3).
+# The scheme and host in lower case and the scheme's default port filled in (section 3.2). `agent` is ws or wss with an
+# optional path, PURL the whole URL; `server` is http or https with no path but `/`, and `origin` any http or https URL,
+# PURL the origin alone. No user information, query or fragment; at most 255 bytes; the host a DNS name, an IPv4 address
+# or a bracketed IPv6 address.
+_pair_url() {
+  local kind="$1" u="$2" scheme auth path host port="" LC_ALL=C
+  PURL=""
+  [ "${#u}" -le 255 ] || return 1
+  case "$u" in *[[:space:][:cntrl:]]*|*[?#]*) return 1 ;; esac   # user information fails every host form below
+  [[ "$u" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(/.*)?$ ]] || return 1
+  scheme="${BASH_REMATCH[1],,}"; auth="${BASH_REMATCH[2]}"; path="${BASH_REMATCH[3]}"
+  case "$kind:$scheme" in agent:ws|agent:wss|server:http|server:https|origin:http|origin:https) ;; *) return 1 ;; esac
+  # Each host form exactly as written (fix round 1, F2): a URL parser reads a name that ends in a number, and an IPv4
+  # octet with a leading zero, as another address (`127.1`, `2130706433`, `0x7f.1`, `10.0.0.010`), so those are refused.
+  if [[ "$auth" =~ ^\[([0-9A-Fa-f:.]+)\](:([0-9]{1,5}))?$ ]]; then
+    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[3]}"   # taken before the check, whose own matches reset these
+    _pair_ipv6 "$host" || return 1; host="[$host]"
+  elif [[ "$auth" =~ ^([0-9]{1,3}(\.[0-9]{1,3}){3})(:([0-9]{1,5}))?$ ]]; then
+    host="${BASH_REMATCH[1]}"; port="${BASH_REMATCH[4]}"; _pair_ipv4 "$host" || return 1
+  elif [[ "$auth" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)(:([0-9]{1,5}))?$ ]]; then
+    host="${BASH_REMATCH[1],,}"; port="${BASH_REMATCH[6]}"; [[ ! "${host##*.}" =~ ^([0-9]+|0x[0-9a-f]*)$ ]] || return 1
+  else
+    return 1
+  fi
+  case "$port:$scheme" in
+    :ws|:http) port=80 ;;
+    :*) port=443 ;;
+    *) port=$((10#$port)); { [ "$port" -ge 1 ] && [ "$port" -le 65535 ]; } || return 1 ;;
+  esac
+  case "$kind" in   # its status is the answer: 0, or 1 for a server URL with a path
+    agent) PURL="$scheme://$host:$port${path:-/}" ;;
+    server) case "$path" in ''|/) PURL="$scheme://$host:$port" ;; *) return 1 ;; esac ;;
+    *) PURL="$scheme://$host:$port" ;;
+  esac
+}
+
+# _pair_ipv4 <a.b.c.d> — rc 0 when every octet is 0 to 255 with no leading zero.
+_pair_ipv4() {
+  local o
+  for o in ${1//./ }; do [[ "$o" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "$o" -le 255 ] || return 1; done
+}
+
+# _pair_ipv6 <text inside the brackets> — rc 0 for an address as RFC 4291 writes one: eight groups of one to four hex
+# digits, or fewer around one `::`, the last two of them optionally a dotted IPv4 address. No zone.
+_pair_ipv6() {
+  local a="$1" v4 h t c n=0 re='^([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?$'
+  if [[ "$a" == *.* ]]; then   # a trailing dotted IPv4 address stands for the last two groups
+    v4="${a##*:}"
+    [[ "$v4" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && _pair_ipv4 "$v4" || return 1
+    a="${a%:*}:0:0"
+  fi
+  h="${a%%::*}"; t=""; [[ "$a" != *::* ]] || t="${a#*::}"   # the groups before and after one `::`
+  [[ "$t" != *::* ]] && [[ "$h" =~ $re ]] && [[ "$t" =~ $re ]] || return 1   # so a third colon, or a group of five digits, fails here
+  for c in "$h" "$t"; do [ -z "$c" ] || { c="${c//[^:]/}"; n=$((n + ${#c} + 1)); }; done
+  if [[ "$a" == *::* ]]; then [ "$n" -le 7 ]; else [ "$n" -eq 8 ]; fi
+}
+
+# _pair_origin — the expected server origin (section 3.2, D11): the effective CCRC_ORIGIN as ccrc.service receives it,
+# through `_box_unit_env` (the one resolver of that precedence), else `--server-url`. PAIR_ORIGIN_STATE: configured
+# (PAIR_ORIGIN the box's), given (PAIR_ORIGIN the flag's), missing, or unmeasured (the resolver's rc 2 or 3, or a
+# configured value that is not an origin).
+_pair_origin() {
+  local rc
+  PAIR_ORIGIN=""; PAIR_ORIGIN_STATE=missing
+  _box_unit_env CCRC_ORIGIN; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    PAIR_ORIGIN_STATE=unmeasured
+  elif [ -n "$BUE_VAL" ]; then
+    if _pair_url origin "$BUE_VAL"; then PAIR_ORIGIN="$PURL"; PAIR_ORIGIN_STATE=configured; else PAIR_ORIGIN_STATE=unmeasured; fi
+  elif [ -n "$PAIR_SERVER" ]; then
+    PAIR_ORIGIN="$PAIR_SERVER"; PAIR_ORIGIN_STATE=given
+  fi
+}
+
+# _pair_ssh <destination> <remote command...> — the server box's own SSH route, its protections on its own command line.
+# Standard input passes through. ControlPath=none keeps a shared connection another identity opened from standing in.
+_pair_ssh() {
+  ssh -T -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no -o IdentityAgent=none \
+    -o "UserKnownHostsFile=$HOME/.ssh/known_hosts" -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardX11=no \
+    -o ControlMaster=no -o ControlPath=none -o PermitLocalCommand=no -o ConnectTimeout=15 \
+    -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -- "$@"
+}
+
+# _pair_server_side — this box's committed side: CCRC_AGENT_TOKEN and CCRC_AGENT_URL in ccrc.env alone (the exposure
+# file is the origin's, not the pairing's). PSS_STATE ok | absent | unreadable (a shape the reader does not decide too).
+# The exposure file is set aside by the tree's one spelling, a path that is no regular file: emptied, the reader would
+# skip its refusal of an undecidable ccrc.env and read the token as unset.
+_pair_server_side() {
+  local rc
+  PSS_STATE=ok; PSS_TOKEN=""; PSS_URL=""
+  CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_TOKEN; rc=$?
+  case "$BUE_ENV" in absent) PSS_STATE=absent; return 0 ;; unreadable) PSS_STATE=unreadable; return 0 ;; esac
+  [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
+  PSS_TOKEN="$BUE_VAL"
+  CCRC_EXPOSURE_FILE="$CCRC_EXPOSURE_FILE/." _box_unit_env CCRC_AGENT_URL; rc=$?
+  [ "$rc" -eq 0 ] || { PSS_STATE=unreadable; return 0; }
+  PSS_URL="$BUE_VAL"
+}
+
+# The fleet side, read on the fleet box by THIS file's own reader: `_pair_fleet_side` sends `_box_env_value` and the three
+# functions its `unit` mode calls (declare -f), then this script, as standard input to `bash -s`. It prints a header, the
+# side's state, and each key's reader answer (rc 0 named, 1 not named, 2 not decided) with its value.
+_pair_fleet_script() {
+  # The fleet side's own guard (fix round 1, F1): xtrace and allexport off before the read, so the value reaches no trace
+  # on that box. Its reads are bash alone and it starts no program after them, so no child is there to inherit a name.
+  cat <<'EOF'
+set +x +a
+LC_ALL=C
+f="$HOME/.ccrc/agent.env"
+printf 'ccrc-pair-read 1\n'
+if [ ! -e "$f" ] && [ ! -L "$f" ]; then printf 'side absent\n'; exit 0; fi
+if [ ! -f "$f" ] || [ ! -r "$f" ]; then printf 'side unreadable\n'; exit 0; fi
+printf 'side ok\n'
+for k in CCRC_SERVER_URL CCRC_AGENT_TOKEN; do
+  v="$(_box_env_value "$f" "$k" unit)"; r=$?
+  printf 'key %s %s %s\n' "$k" "$r" "$v"
+done
+printf 'end\n'
+EOF
+}
+
+# _pair_fleet_side — PFS_STATE ok | absent | unreadable | unreached (the SSH route) ; PFS_TOKEN and PFS_URL when ok. A read
+# that stops before its `end` line is unreadable: a side cut short is never taken for a side with no token.
+_pair_fleet_side() {
+  local out rc line rest k r ok=0
+  PFS_STATE=unreadable; PFS_TOKEN=""; PFS_URL=""
+  out="$( { declare -f _box_env_value _box_env_unit_whole _box_env_qopen _box_env_has_nul; _pair_fleet_script; } \
+    | _pair_ssh "$PAIR_DEST" bash -s 2>/dev/null)"; rc=$?
+  case "$out" in 'ccrc-pair-read 1'$'\n'*) ;; *) [ "$rc" -eq 255 ] && PFS_STATE=unreached; return 0 ;; esac
+  rest="${out#*$'\n'}"
+  while [ -n "$rest" ]; do
+    line="${rest%%$'\n'*}"
+    case "$rest" in *$'\n'*) rest="${rest#*$'\n'}" ;; *) rest="" ;; esac
+    case "$line" in
+      'side absent') PFS_STATE=absent; return 0 ;;
+      'side unreadable') PFS_STATE=unreadable; return 0 ;;
+      'side ok') ok=1 ;;
+      end) [ "$ok" -eq 1 ] && PFS_STATE=ok; return 0 ;;
+      'key '*)
+        line="${line#key }"; k="${line%% *}"; line="${line#* }"; r="${line%% *}"; line="${line#"$r"}"; line="${line# }"
+        case "$r" in 0|1) ;; *) PFS_STATE=unreadable; return 0 ;; esac
+        case "$k" in CCRC_AGENT_TOKEN) PFS_TOKEN="$line" ;; CCRC_SERVER_URL) PFS_URL="$line" ;; esac ;;
+    esac
+  done
+  return 0
+}
+
+# _pair_write_point <why> — where the pairing step would write, once SSH and the reads have succeeded: generate the token
+# and commit the sides, or remove a leftover pending record. This build cannot complete or verify a new pairing, so it
+# fails closed: unmeasured (13), with one line on stderr, and nothing written or sent. The pairing step (plan step 3)
+# replaces this interim answer.
+_pair_write_point() {
+  echo "$PROG: pair connect: $1; this build checks a pairing but does not write one yet, so nothing was written." >&2
+  _pair_say 13 unmeasured
+}
+
+# _pair_link <hello|handshake> — the transport (section 3.5) and, for `hello`, the agent (section 2.3): one word from
+# deploy/pair-op.mjs, or `unclassified` when it could not be run. Only `wss` reaches it; `ws` is refused before.
+_pair_link() {
+  local word
+  command -v "$CCRC_NODE" >/dev/null 2>&1 || { printf 'unclassified\n'; return 0; }
+  if [ "$1" = hello ]; then
+    word="$("$CCRC_NODE" "$CCRC_HERE/../deploy/pair-op.mjs" hello "$PAIR_AGENT" 2>/dev/null 3< <(printf '%s' "$PSS_TOKEN"))"
+  else
+    word="$("$CCRC_NODE" "$CCRC_HERE/../deploy/pair-op.mjs" handshake "$PAIR_AGENT" 2>/dev/null </dev/null)"
+  fi
+  printf '%s\n' "${word:-unclassified}"
+}
+
+_pair_status() {
+  local keys="" word   # cmd_pair has taken off export, allexport and xtrace before this (F1)
+  # 2 and 3: the SSH route, which is also the fleet side's read, then the server side and the pending record.
+  # An unknown, a changed or a locked key is a failure of the SSH route, never a write point: 12 on all three sub-words
+  # (call 7190), until the pairing step brings its terminal hand-off (exit 14, spec 3.3).
+  _pair_fleet_side
+  [ "$PFS_STATE" != unreached ] || _pair_say 12 unreachable '"route":"ssh"'
+  _pair_server_side
+  { [ ! -e "$PAIR_PENDING_FILE" ] && [ ! -L "$PAIR_PENDING_FILE" ]; } || { [ -f "$PAIR_PENDING_FILE" ] && [ -r "$PAIR_PENDING_FILE" ]; } \
+    || _pair_say 13 unmeasured
+  { [ "$PSS_STATE" != unreadable ] && [ "$PFS_STATE" != unreadable ]; } || _pair_say 13 unmeasured
+  # A readable pending record is the pairing step's to prove, resume or remove (spec 2.2): the step stops at it.
+  [ "$PAIR_VERB" != connect ] || [ ! -e "$PAIR_PENDING_FILE" ] || _pair_write_point "a pending record from an earlier pairing step stands"
+  # 4: the files alone. A readable pending record proves nothing in this slice: the proof of an interrupted step is the
+  # pairing step's (spec 2.2), so the committed sides decide, as for any unproven record.
+  if [ -z "$PSS_TOKEN" ] && [ -z "$PFS_TOKEN" ]; then
+    [ "$PAIR_VERB" = connect ] || _pair_say 10 not-paired
+    # The step proves the transport for its --agent-url before it would make a token (section 3.4, last paragraph).
+    case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
+    word="$(_pair_link handshake)"
+    case "$word" in
+      proven) _pair_write_point "neither box holds a pairing and the agent link is proven, so the step would pair them" ;;
+      no-answer) _pair_say 12 unreachable '"route":"agent"' ;;
+      *) _pair_say 13 unmeasured ;;
+    esac
+  fi
+  { [ -n "$PSS_TOKEN" ] && [ "$PSS_TOKEN" = "$PFS_TOKEN" ]; } || _pair_say 11 mismatch '"keys":["CCRC_AGENT_TOKEN"]'
+  # 5: the expected addresses, only now; missing or unreadable evidence answers before the token goes anywhere.
+  { [ -n "$PAIR_AGENT" ] && { [ "$PAIR_ORIGIN_STATE" = configured ] || [ "$PAIR_ORIGIN_STATE" = given ]; }; } \
+    || _pair_say 13 unmeasured
+  if ! _pair_url agent "$PSS_URL" || [ "$PURL" != "$PAIR_AGENT" ]; then keys='"CCRC_AGENT_URL"'; fi
+  if ! _pair_url origin "$PFS_URL" || [ "$PURL" != "$PAIR_ORIGIN" ]; then keys="${keys:+$keys,}\"CCRC_SERVER_URL\""; fi
+  [ -z "$keys" ] || _pair_say 11 mismatch "\"keys\":[$keys]"
+  # 6: any ws endpoint, loopback included, opens no connection at all.
+  case "$PAIR_AGENT" in wss://*) ;; *) _pair_say 13 unmeasured ;; esac
+  # 7: the agent, over the proven channel only, shown the token.
+  word="$(_pair_link hello)"
+  case "$word" in
+    accepted) _pair_say 0 paired ;;
+    refused) _pair_say 11 mismatch '"by":"agent"' ;;
+    no-answer) _pair_say 12 unreachable '"route":"agent"' ;;
+    *) _pair_say 13 unmeasured ;;
+  esac
 }
 
 # ── cmd_passwd — THE ONE WRITER OF ~/.ccrc/auth.scrypt ────────────────────
@@ -18793,7 +19110,10 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   # never sourced and never overwritten by tooling.
   #
   # THROUGH `$BOX_ENV_FILE`, never the literal path (D-88): this verb is the
-  # file's only WRITER and `status`/`doctor` are its readers, which is exactly
+  # file's only WHOLE-FILE writer (it seeds the file once), `ccrc settings set`
+  # (one setting's line, settings plan S5) and `ccrc auth on|off` (its marked
+  # lines) the writers of their own lines (review 6418 F6), and `status`/`doctor`
+  # are its readers, which is exactly
   # the arrangement `BOX_ENV_FILE`'s own comment (:91-101) exists to protect —
   # "three copies of a path is how two of them end up reading a file the third
   # does not write". The live lines below are LITERALS; every other key follows
@@ -18806,7 +19126,7 @@ _inst_env() {   # seed-once, exactly like the roster: the env file is the box's
   fi
   local tmp="$dest.tmp.$$"
   {
-    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely, ccrc never rewrites it."
+    printf '%s\n' "# ccrc box config - written once by ccrc install; edit freely. Only 'ccrc settings set' and 'ccrc auth' rewrite lines of it, each its own."
     printf '%s\n' "# Keys and defaults: deploy/ccrc.env.example in the shipped tree."
     printf '%s\n' "CCRC_HOST=127.0.0.1"
     printf '%s\n' "CCRC_PORT=7788"
@@ -29921,7 +30241,272 @@ _set_reads() {
   _ccrc_knob CCRC_ADMIN_MERGE auto file; _set_got CCRC_ADMIN_MERGE $?
 }
 
+# ── ccrc settings set — the one writer of a ccrc setting's line in ccrc.env (settings plan S5, D-9651, D-9652) ──
+# `ccrc settings set <KEY> <VALUE> [--expect <old>] [--from console]` writes `<KEY>=<VALUE>` into ~/.ccrc/ccrc.env, and
+# `ccrc settings set <KEY> --unset [--expect <old>] [--from console]` removes the key's line, so the layer below it (sized.env,
+# or the built-in default) answers again. THE CLOSED LIST is `_settings_settable`: BOX_SETTINGS_TABLE's `value` rows less family
+# `testbox`, read from the table, never a second list (an `origin`, `is-set` or `omit` row, and every test box key, D-9654, is
+# refused by name, `not-settable`). A value is judged by the check the table already names (`_set_check`) and refused in
+# `_set_says`'s words, never echoing the value (`bad-value`); an empty value is a usage refusal (`--unset` is that act). A value
+# that passes its check is also held to the view's own envelope (`_set_fits`): one the box's view could not record it would
+# never read back, and the envelope keeps the line one line (no blank, quote, backslash or control byte reaches the file).
+# THE GUARDS run first. The plain form is `_ccrc_operator_only`'s; `--from console` (the console's `settings-write` agent op,
+# settings plan S6) keeps both session refusals (`_ccrc_session_refuse`), skips only the terminal test, and is refused without
+# `--expect` (D-9652). `--from` takes `console` alone, and only after `set`: the bare form's `--from timer` is cmd_settings' own.
+# SPEED BUMPS, NOT WALLS, as every operator-only check (`_ccrc_operator_only`'s header). A dispatched child is also refused
+# `settings set` and `settings apply` by its deny file and the session hook's deny mode. A top-level session runs with
+# permissions bypassed, so the classifier's row never fires for it and the hook's verb row is a child's: it is held by these
+# checks and by convention (review 6418 F3; CLAUDE.md's bullet).
+# THE WRITE is one act under ~/.ccrc/update.lock (`_ver_lock_try`, held to the end: `busy` when another run holds it): the
+# key is measured in ccrc.env alone first (`_settings_measured`: a ccrc.env that cannot be read, or a line naming the key that
+# the reader does not take, refuses `unmeasured`, while a line of sized.env below it, which the write never touches, refuses
+# nothing; a symlink refuses too, since a rename would replace the link), then `--expect`, when given, is compared with the
+# value the FILE LAYER gives the key now: the box's own view read with KNOB_FILE_ONLY=1 (`_settings_file_json`), so ccrc.env,
+# else sized.env, else the built-in default, never the process environment, since the write rewrites the file (D-9962, the
+# coordinator's call 6623); anything else refuses `moved`, and a layer that shows the key `refused` or `unmeasured` answers
+# `unmeasured`, writing nothing (D-9651: a compare-and-set, the value Check read). A refused value stays uncomparable, since
+# comparing its raw text would put that text on the wire and it may be a secret pasted into a non-secret key: the plain form,
+# on a terminal, repairs it (the coordinator's call 6658). Then one awk pass in bytes replaces the first `<KEY>=` line in place
+# (after leading blanks, as the reader reads it) and drops any later one, so one line answers, every other line copied as
+# read, a comment always kept; with no such line it appends one. `--unset` drops every `<KEY>=` line. A line it would replace
+# or drop that ends in a backslash, with a line after it, refuses `unmeasured`: systemd carries it on into that next line,
+# which the rewrite would bring to life as a line of its own (review 6428 F1). The temp file (`_tmp_guard`) is READ BACK by
+# the same measure before the rename: a line above that carries on across lines (a backslash at its end, an open quote) would
+# swallow an appended line, so a key that does not read as the value written (or, unset, as no line) refuses `unmeasured` and
+# the file is left as it was (review 6418 F1). A byte-equal result writes nothing (`unchanged`; a rewrite that only
+# normalises the file, a final newline or a quoted value made plain, answers `written`: the coordinator's call 6659). A file
+# with no write bit for its owner refuses `unmeasured`, since a rename would replace it all the same (review 6428 F5); else
+# the mode is kept (0600 for a new file) and the temp file renamed over it. `--unset` answers that the layer below answers
+# again, or, when that layer cannot be measured for the key, that the view will read it unmeasured (review 6428 F4).
+# THE ANSWER, for the op that drops stderr: one line on stdout, `<word>: <sentence>`. rc 0 with `written`, `removed` or
+# `unchanged`; rc 1 with `moved`, `not-settable`, `bad-value`, `unmeasured` or `busy`. A guard's or a usage refusal is a
+# sentence on stderr alone (rc 1 or 2), so the op reads an empty stdout as refused before the verb looked at anything.
+_settings_settable() {   # <KEY> -> rc 0 iff `settings set` writes it (sets SET_CLASS, SET_FAMILY, SET_APPLIES)
+  _set_spec "${1:-}" && [ "$SET_CLASS" = value ] && [ "$SET_FAMILY" != testbox ]
+}
+_settings_answer() {   # <word> <sentence>: the one stdout line, then the verb's end: exit 0 for an outcome, 1 for a refusal
+  printf '%s: %s\n' "$1" "$(_set_text "$2")"
+  case "$1" in written|removed|unchanged) exit 0 ;; esac
+  exit 1
+}
+_settings_usage() { echo "$PROG: settings set: $1. Usage: $NAME_CCRC settings set <KEY> <VALUE> [--expect <old>] [--from console], or $NAME_CCRC settings set <KEY> --unset [--expect <old>] [--from console]" >&2; exit 2; }
+# `_settings_file_json` — the box's own view (`ccrc settings --json`, the bare form) read from the FILE LAYER alone: KNOB_FILE_ONLY=1
+# in a subshell, so every key reads ccrc.env, else sized.env, else its default, never the process environment (D-8390's reader, as
+# the detached update's child reads). `--expect` is compared with it, and S6's Check reads the same layer (D-9962, call 6623).
+_settings_file_json() { ( KNOB_FILE_ONLY=1; cmd_settings --json ); }
+# `_settings_measured <file> <KEY>` — rc 0 unless the one reader (`_ccrc_knob`, file mode) refuses the key in <file> itself; a
+# refusal that names the layer below it, sized.env, is not <file>'s (review 6418 F4: the write touches ccrc.env alone). KNOB and
+# KNOB_FROM are the reader's answer; after a refusal of the layer below they are empty, as when no line of <file> names the key.
+_settings_measured() { BOX_ENV_FILE="$1" _ccrc_knob "$2" '' file || { [ -n "$KNOB_REFUSER" ] && [ "$KNOB_REFUSER" != "$1" ]; }; }
+# `_settings_now <KEY>` — the value the file layer shows for the key now (SETTINGS_NOW); rc 1 when the view did not answer, or
+# shows the key refused or unmeasured (no value to compare).
+_settings_now() {
+  local doc re
+  SETTINGS_NOW=""
+  doc="$(_settings_file_json 2>/dev/null)" || return 1
+  re="\\{\"key\":\"$1\",\"state\":\"ok\",\"value\":\"([^\"\\\\]*)\""
+  [[ "$doc" =~ $re ]] || return 1
+  SETTINGS_NOW="${BASH_REMATCH[1]}"
+}
+_settings_set() {
+  local key="" val="" have_key=0 have_val=0 unset=0 expect="" have_expect=0 console=0
+  _ccrc_ask_names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --unset) unset=1 ;;
+      --expect) [ $# -ge 2 ] || _settings_usage "--expect needs the value the box's view shows now"; expect="$2"; have_expect=1; shift ;;
+      --from) [ "${2:-}" = console ] || _settings_usage "--from takes console alone here"; console=1; shift ;;
+      -*) _settings_usage "unknown flag $(_set_text "$1" 40)" ;;
+      *)
+        if [ "$have_key" = 0 ]; then key="$1"; have_key=1
+        elif [ "$have_val" = 0 ]; then val="$1"; have_val=1
+        else _settings_usage "one key and one value"; fi ;;
+    esac
+    shift
+  done
+  [ "$have_key" = 1 ] || _settings_usage "no key"
+  [ "$have_val" = 1 ] || [ "$unset" = 1 ] || _settings_usage "give a value, or --unset"
+  [ "$have_val" = 0 ] || [ "$unset" = 0 ] || _settings_usage "a value and --unset together"
+  [ "$have_val" = 0 ] || [ -n "$val" ] || _settings_usage "an empty value; to return the key to the layer below, use --unset"
+  # The guards, before anything is read.
+  if [ "$console" = 1 ]; then
+    [ "$have_expect" = 1 ] || _ccrc_die "'$NAME_CCRC settings set --from console' needs --expect <the value the box's view shows now> (D-9652): the console writes only over the value it read. Nothing was changed."
+    _ccrc_session_refuse "settings set"
+  else
+    _ccrc_operator_only "settings set"
+  fi
+  _settings_set_core "$key" "$val" "$unset" "$expect" "$have_expect"
+}
+# `_settings_set_core <KEY> <VALUE> <unset 0|1> <EXPECT> <have_expect 0|1>` — everything `settings set` does after its guards, from the
+# closed list to the answer, which exits. It holds no guard of its own: `_settings_set` calls it after its guards, and
+# `_settings_box_apply` calls it once per key in a subshell (S9's install step has no terminal). `unset` is its own word here, so
+# a value that spells `--unset` is a value.
+_settings_set_core() {
+  local key="$1" val="$2" unset="$3" expect="$4" have_expect="$5" f="$BOX_ENV_FILE" shown="${BOX_ENV_FILE/#"$HOME"/\~}" tmp mode lrc=0 arc=0 what word below=""
+  # The closed list.
+  if ! _settings_settable "$key"; then
+    if ! _set_spec "$key"; then _settings_answer not-settable "$(_set_text "$key" 64) is not one of ccrc's settings; nothing was written"
+    elif [ "$SET_FAMILY" = testbox ]; then _settings_answer not-settable "$key is a test box setting, which its own card sets, never this verb; nothing was written"
+    else _settings_answer not-settable "$key is an $SET_CLASS setting, and this verb writes the value settings only; edit ccrc.env by hand for it; nothing was written"; fi
+  fi
+  # The value, by the table's own check.
+  if [ "$unset" = 0 ]; then
+    _set_libs
+    _set_check "$key" "$val"
+    case $? in
+      0) ;;
+      1) _settings_answer bad-value "$key: $(_set_says "$key"); nothing was written" ;;
+      *) _settings_answer unmeasured "$key: ${SET_CHECK_WHY:-its check could not run}; nothing was written" ;;
+    esac
+    _set_fits "$key" value "$val" \
+      || _settings_answer bad-value "$key: the value passes its check but is wider than the box's settings view records (at most 32 digits and one unit, or one of its words), so the console could not read it back; nothing was written"
+  fi
+  # The write, under the lock.
+  _ver_lock_try || lrc=$?
+  case "$lrc" in
+    0) _exit_add '_upd_unlock' ;;
+    1) _settings_answer busy "another ccrc run holds ~/.ccrc/update.lock; wait for it to finish, then re-run; nothing was written" ;;
+    *) _settings_answer unmeasured "the update lock ~/.ccrc/update.lock could not be taken or measured; nothing was written" ;;
+  esac
+  [ ! -L "$f" ] || _settings_answer unmeasured "the settings file $shown is a symlink, and a rename would replace the link with a file; set the key by hand; nothing was written"
+  _settings_measured "$f" "$key" || _settings_answer unmeasured "${KNOB_WHY:-$key cannot be measured}; nothing was written"
+  if [ "$have_expect" = 1 ]; then
+    _settings_now "$key" || _settings_answer unmeasured "$key: the box's settings files give it no value now (refused or unmeasured), so --expect cannot be compared (a refused value is repaired by the plain form, on a terminal); nothing was written"
+    [ "$SETTINGS_NOW" = "$expect" ] || _settings_answer moved "$key: the box's settings files no longer give the value --expect names; nothing was written"
+  fi
+  if [ ! -e "$f" ]; then
+    [ "$unset" = 0 ] || _settings_answer unchanged "$key: $shown does not exist, so no line names it"
+  fi
+  { [ -d "${f%/*}" ] || mkdir -p "${f%/*}"; } 2>/dev/null || _settings_answer unmeasured "the folder ~/.ccrc could not be made; nothing was written"
+  tmp="$f.tmp.$$"
+  _tmp_guard "$tmp"
+  what='set'; word=written; [ "$unset" = 0 ] || { what='unset'; word=removed; }
+  # The awk exits 3 when a line it replaces or drops ends in a backslash and a line follows it (review 6428 F1): systemd carries
+  # that line on into the next, so the next is no line of its own now, and the rewrite would bring it to life.
+  { ( umask 077
+           if [ -e "$f" ]; then
+             LC_ALL=C awk -v k="$key" -v v="$val" -v m="$what" '
+               c { j = 1 }
+               { t = $0; sub(/^[ \t\r]+/, "", t); c = 0 }
+               index(t, k "=") == 1 { c = t ~ /\\\r*$/; if (m == "set" && !d) { print k "=" v; d = 1 }; next }
+               { print }
+               END { if (m == "set" && !d) print k "=" v; exit (j ? 3 : 0) }' "$f"
+           else
+             printf '%s=%s\n' "$key" "$val"
+           fi > "$tmp" ); } 2>/dev/null || arc=$?
+  [ "$arc" = 0 ] || rm -f -- "$tmp" 2>/dev/null
+  [ "$arc" != 3 ] || _settings_answer unmeasured "a line naming $key in $shown ends in a backslash, which carries it on into the line below, so the rewrite would bring that line to life as a line of its own; fix the line by hand; nothing was written"
+  [ "$arc" = 0 ] || _settings_answer unmeasured "the settings file $shown could not be read and rewritten; nothing was written"
+  # The read-back (review 6418 F1): the key must read from the temp file as the value written, or, unset, as no line.
+  if ! _settings_measured "$tmp" "$key" || { [ "$unset" = 0 ] && [ "$KNOB_FROM:$KNOB" != "file:$val" ]; } \
+     || { [ "$unset" = 1 ] && { [ "$KNOB_FROM" = file ] || [ "$KNOB_FROM" = empty ]; }; }; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "$key would not read back from the rewritten $shown as $word (a line before it may carry on across lines: a backslash at its end, or an open quote); fix that line by hand; nothing was written"
+  fi
+  # Unset, a refusal of the layer below (sized.env) is what the view will answer for the key (review 6428 F4).
+  [ "$unset" = 0 ] || [ -z "$KNOB_REFUSER" ] || below="$KNOB_WHY"
+  if [ -e "$f" ] && cmp -s -- "$f" "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unchanged "$key: $shown already says so"
+  fi
+  mode=600
+  if [ -e "$f" ]; then mode="$(_plat_mode "$f" 2>/dev/null)" || mode=600; [[ "$mode" =~ ^[0-7]{1,4}$ ]] || mode=600; fi
+  [ $((8#$mode & 8#200)) != 0 ] || { rm -f -- "$tmp" 2>/dev/null; _settings_answer unmeasured "the settings file $shown is read-only (no write bit for its owner), and a rename would replace it all the same; make it writable first if the change is meant; nothing was written"; }
+  if ! { chmod "$mode" "$tmp" && mv -f -- "$tmp" "$f"; } 2>/dev/null; then
+    rm -f -- "$tmp" 2>/dev/null
+    _settings_answer unmeasured "the settings file $shown could not be replaced; the last good file is unchanged"
+  fi
+  local when="read the next time its act runs"; [ "$SET_APPLIES" != update ] || when="takes effect at the next ccrc update"
+  if [ "$unset" = 0 ]; then _settings_answer "$word" "$key=$val in $shown ($when)"
+  elif [ -n "$below" ]; then _settings_answer "$word" "$key from $shown, but the layer below it cannot answer ($below), so the box's view will read the key unmeasured until that is fixed ($when)"
+  else _settings_answer "$word" "$key from $shown: the layer below it answers again ($when)"; fi
+}
+
+# ── ccrc settings export, and ccrc settings apply <file> --box-only (settings plan S6, Task 4) ──
+# `export` prints the console's settings document (`GET /api/settings`, read through `ccrc-api settings show`, which holds the box
+# token) as JSON and only reads: no guard, open to every session. It needs `ccrc-api`, which a server-role box does not install.
+# `apply <file> --box-only [--box <key>]` is the operator's (`_ccrc_operator_only`, as `settings set`'s plain form): it applies the
+# keys of THIS box's entry of an export through `_settings_box_apply`, and leaves the rest of the file in `~/.ccrc/settings-console.json`
+# for the console. The whole file is applied in the console's Edit as JSON (Check, then Apply), never here.
+# The decisions are `deploy/settings-op.mjs`'s, run with the box's node on the placed tree's built shared modules (no second checker).
+_settings_export() {
+  local api="$HOME/.local/bin/ccrc-api" out="" rc=0
+  _ccrc_ask_names
+  [ $# -eq 0 ] || { echo "$PROG: settings export: takes no argument. Usage: $NAME_CCRC settings export" >&2; exit 2; }
+  [ -x "$api" ] || _ccrc_die "settings export: $api is not on this box (a server-role box installs none), so the console's settings document cannot be read here. Nothing was changed."
+  command -v "$CCRC_NODE" >/dev/null 2>&1 || _ccrc_die "settings export: node is not on PATH, and it runs ${CCRC_HERE%/*}/deploy/settings-op.mjs. Nothing was changed."
+  out="$("$api" settings show 2>/dev/null)" || rc=$?
+  [ -n "$out" ] || _ccrc_die "settings export: ccrc-api gave no answer (exit $rc), so the console's settings document was not read. Nothing was changed."
+  "$CCRC_NODE" "$CCRC_HERE/../deploy/settings-op.mjs" document <<< "$out"
+  exit $?
+}
+_settings_apply() {
+  local file="" box="" only=0
+  _ccrc_ask_names
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --box-only) only=1 ;;
+      --box) [ $# -ge 2 ] && [ -n "$2" ] || _settings_apply_usage "--box needs the key of this box's entry"; box="$2"; shift ;;
+      -*) _settings_apply_usage "unknown flag $(_set_text "$1" 40)" ;;
+      *) [ -z "$file" ] || _settings_apply_usage "one file"; file="$1" ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] || _settings_apply_usage "no file"
+  [ "$only" = 1 ] || { echo "$PROG: settings apply: the whole file is applied in the console's Edit as JSON (Check, then Apply); this box applies its own keys with --box-only. Nothing was changed." >&2; exit 2; }
+  _ccrc_operator_only "settings apply"
+  _settings_box_apply "$file" "$box"
+  exit $?
+}
+_settings_apply_usage() { echo "$PROG: settings apply: $1. Usage: $NAME_CCRC settings apply <file> --box-only [--box <key>]" >&2; exit 2; }
+# `_settings_box_apply <file> [<box>]` — the ONE box-settings write function: `settings apply --box-only` calls it after its guard, and
+# S9's install step calls it from its own spine with no terminal, so it holds no operator guard itself and never calls
+# `_settings_set` (whose plain form does). It reads this box's FILE-LAYER view (`_settings_file_json`: the operator's shell may carry
+# a CCRC_* variable, D-9962), its node id and its recorded role, hands them to `settings-op.mjs box-plan` (G18's pick, the checker
+# with no live document, F8's refusal), and reads back the helper's tab-separated lines: `refuse` stops with nothing written; `set`
+# and `unset` each run `_settings_set_core` in a subshell (its answer EXITS) over `--expect` the value the plan read, so each key is
+# guarded by its own compare and a failed line never undoes an earlier one; `repair` and `skip` print their sentence and write
+# nothing; `console` counts the lines left in ~/.ccrc/settings-console.json. rc 1 when the plan refused or any core answer was a
+# refusal word, after every line ran; rc 0 otherwise. The box compares no whole-document revision: it holds none.
+_settings_box_apply() {
+  local file="${1:-}" box="${2:-}" view nodeid="" role="" plan="" settings_action a b c ans rc=0 bad=0 consoled=0
+  _ccrc_ask_names
+  [ -n "$file" ] || { echo "$PROG: settings apply: no file. Nothing was changed." >&2; return 2; }
+  command -v "$CCRC_NODE" >/dev/null 2>&1 || { echo "$PROG: settings apply: node is not on PATH, and it runs ${CCRC_HERE%/*}/deploy/settings-op.mjs. Nothing was changed." >&2; return 1; }
+  view="$(_settings_file_json 2>/dev/null)" || { echo "$PROG: settings apply: this box's own settings view could not be read. Nothing was changed." >&2; return 1; }
+  if [ -f "$BOX_NODE_ID_FILE" ] && [ -r "$BOX_NODE_ID_FILE" ]; then IFS= read -r nodeid < "$BOX_NODE_ID_FILE" || :; fi
+  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)" || role=""; fi
+  plan="$("$CCRC_NODE" "$CCRC_HERE/../deploy/settings-op.mjs" box-plan "$file" "$nodeid" "$role" ${box:+"$box"} <<< "$view")" || rc=$?
+  [ "$rc" -eq 0 ] || { echo "$PROG: settings apply: the settings helper failed (exit $rc). Nothing was changed." >&2; return 1; }
+  if [[ "$plan" == refuse$'\t'* ]]; then echo "$PROG: settings apply: ${plan#refuse$'\t'}" >&2; return 1; fi
+  while IFS=$'\t' read -r settings_action a b c; do
+    case "$settings_action" in
+      set|unset)
+        if [ "$settings_action" = set ]; then ans="$( _settings_set_core "$a" "$b" 0 "$c" 1 </dev/null )" || :
+        else ans="$( _settings_set_core "$a" "" 1 "$b" 1 </dev/null )" || :; fi
+        case "$ans" in
+          written:\ *|removed:\ *|unchanged:\ *) ;;
+          *) bad=1; [ -n "$ans" ] || ans="no answer: nothing was written" ;;
+        esac
+        printf '%s: %s\n' "$a" "$ans" ;;
+      repair|skip) printf '%s: %s\n' "$a" "$b" ;;
+      console) consoled="$a" ;;
+    esac
+  done <<< "$plan"
+  if [ "$consoled" != 0 ]; then
+    echo "$consoled line(s) of the file are not this box's own settings: they wait in ~/.ccrc/settings-console.json. Apply them in the console (Edit as JSON, then Check, then Apply)."
+  fi
+  return "$bad"
+}
+
 cmd_settings() {
+  # The sub-words (settings plan S5, S6), before the bare form's flag loop, each in a function of its own: the body below is the bare
+  # form's alone (box-settings-read.test.ts reads its words).
+  case "${1:-}" in
+    set) shift; _settings_set "$@"; return ;;
+    export) shift; _settings_export "$@"; return ;;
+    apply) shift; _settings_apply "$@"; return ;;
+  esac
   local json=0 write=0 k rc val st from why now sj="" tx="" sep="" dl_plain dl_min dl_max o fw cls ap slot
   local s_ok=ok s_refused=refused s_unmeasured=unmeasured f_env=environment f_file=file f_sized=sized f_empty=empty f_default=default
   local r_timer=timer r_shell=shell reader
@@ -32797,6 +33382,7 @@ case "$VERB" in
   run)     cmd_run "$@" ;;
   expose)  cmd_expose "$@" ;;
   token)   cmd_token "$@" ;;
+  pair)    cmd_pair "$@" ;;
   restamp) cmd_restamp "$@" ;;
   watchdog) cmd_watchdog "$@" ;;
   history) exec "$CCRC_NODE" --no-warnings "$CCRC_HERE/history/cli.mjs" "$@" ;;

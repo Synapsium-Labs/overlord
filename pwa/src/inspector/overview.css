@@ -256,6 +256,15 @@
 .overview .insp-goals-all {
   justify-self: start;
 }
+/* A linked programme gains a navigation row. Tighten only the surrounding
+   whitespace on phones so all four goals retain full-size touch targets. */
+.overview--sheet .insp-section[data-section="programme"]:has(.conversation-trail) {
+  padding-block: var(--sp-1);
+  gap: 0;
+}
+.overview--sheet [data-section="programme"] .insp-body:has(.conversation-trail) {
+  gap: var(--sp-1);
+}
 /* Programme goals (wave 233): the title takes only the remaining space; the bar and percentage stay aligned.
    The hidden name on an unlinked row is positioned within that row, not relative to the sheet. */
 .overview .insp-goals {

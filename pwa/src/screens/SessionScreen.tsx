@@ -64,7 +64,8 @@ import { sessionFacts } from '../fleet/sessionFacts';
 import { coordinatorPresence } from '../fleet/presence';
 import { orphanGuidance } from '../fleet/orphanWords';
 import { placementOfRow, poolOfPlacement } from '../fleet/placementWords';
-import { isRunClosed, programmeTitle, sessionProgramme } from '../fleet/runWords';
+import { useConversationProgramme } from '../session/ConversationProgramme';
+import { isRunClosed, sessionProgramme } from '../fleet/runWords';
 import { HistoryTab } from '../session/HistoryTab';
 import { SessionTimersProvider } from '../session/sessionTimers';
 import { TerminalDrawer } from '../session/TerminalDrawer';
@@ -177,12 +178,15 @@ const idSet = (key: string): ReadonlySet<number> => new Set(key === '' ? [] : ke
 /** The session pane's width as measured: `overviewPlacement` reads the number itself. */
 const paneWidthOf = (width: number): number => width;
 
+// @promise OCCT-1
 export function SessionScreen({
+  routeConnected = false,
   id,
   store,
   fleet,
 }: {
   id: string;
+  routeConnected?: boolean;
   store?: SessionStore; // injectable for tests
   fleet?: FleetStore; // injectable for tests
 }): ReactNode {
@@ -194,6 +198,7 @@ export function SessionScreen({
   const statusUpdatedAt = useStore((s) => s.statusUpdatedAt);
   const uuid = useStore((s) => s.uuid);
   const conn = useStore((s) => s.conn);
+  const streamLive = useStore(s => s.conn === 'open' && s.streamConfirmed);
   const missingFile = useStore((s) => s.missingFile);
   const strandedAccount = useStore((s) => s.strandedAccount);
   const searchComplete = useStore((s) => s.searchComplete);
@@ -321,9 +326,10 @@ export function SessionScreen({
 
   useEffect(() => {
     // Session sockets live with the screen: resume rides `?since=` on return.
+    if (routeConnected) return;
     useStore.getState().connect();
     return () => useStore.getState().disconnect();
-  }, [useStore]);
+  }, [useStore, routeConnected]);
 
   // Opening a session IS the ack — the honest signal that a human looked.
   // Keyed on `id`, not fired only once: navigating from one session straight
@@ -670,6 +676,7 @@ export function SessionScreen({
     ro.observe(head);
     return () => ro.disconnect();
   }, [frameSet]);
+  const { programme, notice } = useConversationProgramme(useFleet, live, fleetRuns);
   const programmeSlug = live === null ? null : sessionProgramme(live, fleetRuns);
   // The card's Docs section asks its programme's documents in the programme's home project, else this session's own row's
   // project (wave 242, `sessionDocsProject`): both measured, from the row and the runs this screen holds.
@@ -685,9 +692,7 @@ export function SessionScreen({
     onInterrupt: (source) => void interrupt(source),
     onBack: () => navigate(FLEET_PATH),
     queuedField,
-    // PL11 (D-7986; spec §2, D30): the card's Programme section uses the session's programme, read off its row and the runs
-    // it already holds, and named by the programme's title (review 1537 A10).
-    programme: programmeSlug === null ? null : { slug: programmeSlug, title: programmeTitle(programmeSlug, fleetRuns) },
+    programme,
     fallback: deepLinkFallback(id, roster, projects, { title: project, wrapper }),
     ...(marks === undefined ? {} : { marks }),
   };
@@ -723,11 +728,6 @@ export function SessionScreen({
         {SkinChrome !== null ? <SkinChrome /> : <SessionHeader {...chromeInputs} />}
       </SessionChromeInputs>
 
-      {conn === 'down' && (
-        <div className={`chat-banner chat-banner--offline ${ATTENTION_DOT}`} role="status">
-          Reconnecting…
-        </div>
-      )}
 
       {/* Rung 6 landed (§5.1, §5.2): the transcript being tailed lives under
           ANOTHER account's config dir — history a pre-fix swap left frozen
@@ -798,9 +798,18 @@ export function SessionScreen({
         </div>
       )}
 
+      {notice && <p key="handover" className="conversation-handover" role="status">{notice}</p>}
       <div key="body" className="chat-body">
+        {!loading && !streamLive && (
+          <div className={`chat-banner chat-banner--offline ${ATTENTION_DOT}`} role="status">
+            Reconnecting… Showing the last received messages.
+          </div>
+        )}
         {loading ? (
           <div className="chat-skel">
+            <p className="chat-load-status" role="status">
+              {conn === 'down' ? 'Reconnecting…' : conn === 'open' ? 'Loading messages…' : 'Connecting…'}
+            </p>
             <Skeleton lines={1} className="skel--user" />
             <Skeleton lines={3} className="skel--assist" />
             <Skeleton lines={1} className="skel--user" />
@@ -823,7 +832,7 @@ export function SessionScreen({
               id={id}
               events={events}
               pending={pending}
-              busy={pulsing}
+              busy={pulsing && streamLive}
               onRetry={onRetry}
               onDiscard={onDiscard}
               askPending={askPending}

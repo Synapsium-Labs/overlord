@@ -17,18 +17,24 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       there, or a live message with any other unfinished status (`in_progress`), is skipped like any other, and the
       terminal closes the live block with what was sent.
 - R6  items are released in `output_index` order; a gap holds the later items until the terminal.
-- R7  a repeated `output_index` is dropped.
+- R7  a repeated finished `output_index` is dropped. A call ID can be released only once per response,
+      even across positions and tool types. A done event with an unfinished tool leaves its position
+      open for a completed replacement. An otherwise empty completion with only unfinished tools fails.
 - R8  `function_call` -> `tool_use{id: call_id, name: name_map.get(n, n), input: {}}` and ONE `input_json_delta`
-      carrying the arguments verbatim when they parse as a JSON object; `''`, invalid JSON or a non-object is `{}`,
-      counted `invalidArguments` (the raw text is never counted or kept); an emitted `{}` for a tool in
+      carrying the arguments verbatim when they parse as a JSON object. For malformed arguments first check
+      the same completed call in terminal output. Unrecovered `''`, invalid JSON, duplicate object fields,
+      numbers outside the client's finite range or a non-object are skipped,
+      counted `invalidArguments` and never substituted with defaults. An emitted `{}` for a tool in
       `tools_required` is counted `emptyArguments`. `custom_tool_call` -> `{"input": <raw>}`.
+      A missing or non-string custom input gets the same terminal repair check as malformed JSON.
 - R9  an `incomplete` item not yet released (a call, a message never streamed live) is skipped with a warning; a
       message already streaming live keeps its block, closed with what was sent, and that text is what is keyed.
 - R10 a message's consecutive `output_text` parts merge into one text block; a `refusal` part is a text block of its
       own and sets the refusal flag; an empty text gives no block; the `phase` is kept (`phases`), and the whole item
       is kept in `output_items`.
 - R11 a reasoning item with `encrypted_content` is recorded (`reasoning`) with the first call or message released
-      after it, never emitted as a block; one without it is counted and not recorded.
+      after it, never emitted as a block; one without it is counted and not recorded. When the response continues,
+      reasoning still waiting for a key follows the same client message into the next reducer.
 - R12 an unmapped item (`web_search_call`, `image_generation_call`, `compaction`, unknown) is skipped and its type
       counted `itemType:<type>`; an unknown event type is counted `eventType:<type>`.
 - R14 live text: an `output_text.delta` of the item at the release cursor is forwarded as a `text_delta` at once
@@ -61,11 +67,12 @@ THE RULES (each is a case or a mutation row in codex-bridge-replay.test.ts):
       grew, which is when the last reasoning item before the first output finished. The reducer reads no clock.
 
 NOTHING HERE HOLDS CONTENT IN A COUNT OR A NAME. Names go to the NameSink by family (`itemType`, `eventType`,
-`incompleteReason`); counts are integers; warnings name what was wrong, never a value. Encrypted reasoning leaves this
-module only through `reasoning` and `output_items` (for the reasoning store and a continuation), never in a block.
+`incompleteReason`); counts are integers; warnings name what was wrong, never a value. Encrypted reasoning stays
+in the replay and continuation paths, never in a client block.
 """
 
 import json
+import math
 import re
 import time
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
@@ -80,7 +87,7 @@ INCOMPLETE_CONTINUE = frozenset({"interrupted"})
 KNOWN_INCOMPLETE = frozenset(INCOMPLETE_STOP) | INCOMPLETE_CONTINUE
 
 # The item types that become blocks or reasoning records; every other finished item is R12's.
-TOOL_ITEMS = frozenset({"function_call", "custom_tool_call"})
+TOOL_ITEMS = ("function_call", "custom_tool_call")  # malformed item types need not be hashable
 
 # The event types read for nothing (R4): known, so never counted as drift.
 IGNORED_EVENTS = frozenset({
@@ -96,9 +103,11 @@ IGNORED_EVENTS = frozenset({
 })
 
 W_REPEAT = "a repeated output_index was dropped"
+W_DUPLICATE_CALL = "a repeated call_id was dropped"
 W_FILLED = "an item was filled from the final output"
 W_UNFINISHED = "an unfinished item was skipped"
 W_NO_CALL_ID = "a tool call with no call_id was skipped"
+W_NO_TOOL_NAME = "a tool call with no name was skipped"
 W_NOT_OBJECT = "a finished item that is not an object was skipped"
 
 UNREADABLE_REASONING = "reasoning-without-encrypted-content"
@@ -205,15 +214,42 @@ def _reject_constant(name: str) -> object:
     raise ValueError("not JSON: " + name)
 
 
+def _unique_fields(pairs: List[Tuple[str, object]]) -> dict:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate tool argument field")
+    return obj
+
+
+def _finite_number(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError("tool argument outside finite number range")
+    return value
+
+
+def _finite_integer(raw: str) -> int:
+    if len(raw) >= 309:  # shorter decimal integers always fit the client's finite number range
+        _finite_number(raw)
+    return int(raw)
+
+
 def _json_object(raw: object) -> Optional[dict]:
-    """`raw` parsed as a JSON object, else None. NaN and Infinity are not JSON, though Python's parser takes them."""
+    """Reject duplicate fields and numbers that would turn into Infinity in the client or buffered fold."""
     if not isinstance(raw, str):
         return None
     try:
-        parsed = json.loads(raw, parse_constant=_reject_constant)
+        parsed = json.loads(raw, parse_constant=_reject_constant, parse_float=_finite_number,
+                            parse_int=_finite_integer, object_pairs_hook=_unique_fields)
     except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _valid_tool_input(item: dict) -> bool:
+    if item.get("type") == "custom_tool_call":
+        return isinstance(item.get("input"), str)
+    return _json_object(item.get("arguments")) is not None
 
 
 def _index(value: object) -> Optional[int]:
@@ -227,7 +263,7 @@ class Reducer:
     what it returns; stop reading upstream the moment `terminal` is set; call `finish()` at EOF or then."""
 
     def __init__(self, *, name_map: Dict[str, str], names: NameSink, tools_required: FrozenSet[str] = frozenset(),
-                 live_text: bool = True) -> None:
+                 live_text: bool = True, pending_reasoning: Tuple[dict, ...] = ()) -> None:
         self.name_map = dict(name_map)
         self.names = names
         self.tools_required = frozenset(tools_required)
@@ -249,11 +285,17 @@ class Reducer:
         self._cursor = 0  # every output_index below it is released or skipped
         self._held = {}  # type: Dict[int, dict]  (finished items waiting for the cursor)
         self._seen = set()  # type: set  (every output_index that got a finished item)
+        self._pending_tools = set()  # type: set  (positions awaiting a finished tool)
+        self._bad_args = set()  # type: set  (hold these slots for a matching terminal correction)
+        self._call_ids = set()  # type: set  (released calls, in output order)
         self._finished = {}  # type: Dict[int, dict]
         self._added = {}  # type: Dict[str, int]  (item id -> output_index, from output_item.added)
+        self._announced = {}  # type: Dict[int, Tuple[str, str]]  (message id, phase)
         self._live = None  # type: Optional[dict]  ({"oi", "block", "sent"})
-        self._reasoning = []  # type: List[list]  ([item, key])
-        self._unkeyed = []  # type: List[int]  (indexes into _reasoning still waiting for their key)
+        # These items already went upstream as continuation input. Carry only their
+        # store association forward, without adding them to output or lead timing.
+        self._reasoning = [[item, None] for item in pending_reasoning]  # type: List[list]
+        self._unkeyed = list(range(len(pending_reasoning)))  # indexes still waiting for their key
 
     # ── what the server reads ──
     @property
@@ -265,8 +307,41 @@ class Reducer:
         return [(item, key) for item, key in self._reasoning]
 
     @property
+    def pending_reasoning(self) -> Tuple[dict, ...]:
+        """Only items waiting for a visible block, excluding discarded associations."""
+        return tuple(self._reasoning[i][0] for i in self._unkeyed)
+
+    @property
     def output_items(self) -> List[dict]:
         return [self._finished[k] for k in sorted(self._finished)]
+
+    @property
+    def continuation_items(self) -> List[dict]:
+        """Continue the visible answer. A live delta can survive an interruption without a done item,
+        or its item can carry text the client never received. Keep complete matching items verbatim."""
+        items = []  # type: List[dict]
+        for oi in sorted(self._finished.keys() | self.emitted_text.keys()):
+            item = self._finished.get(oi)
+            sent = self.emitted_text.get(oi)
+            if item is not None and item.get("type") == "message":
+                if not sent:
+                    continue
+                parts = item.get("content")
+                text = "".join(p["text"] for p in parts if isinstance(p, dict) and p.get("type") == "output_text"
+                               and isinstance(p.get("text"), str)) if isinstance(parts, list) else ""
+                if item.get("status") in (None, "completed") and text == sent:
+                    items.append(item)
+                    continue
+            if sent:
+                msg = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": sent}]}
+                if item and item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer"):
+                    msg["phase"] = item["phase"]
+                elif item is None and oi in self._announced:
+                    msg["phase"] = self._announced[oi][1]
+                items.append(msg)
+            if item is not None and item.get("type") not in ("message", "function_call", "custom_tool_call"):
+                items.append(item)
+        return items
 
     def release(self) -> List[Tuple[str, dict]]:
         out, self._out = self._out, []
@@ -295,6 +370,14 @@ class Reducer:
             oi = _index(d.get("output_index"))
             if isinstance(item, dict) and isinstance(item.get("id"), str) and oi is not None:
                 self._added[item["id"]] = oi
+                # A terminal interruption can leave only this announcement and live deltas.
+                # Never attribute a late or conflicting announcement to already emitted text.
+                if oi < self._cursor or oi in self._seen:
+                    return
+                self._announced.pop(oi, None)
+                if (item.get("type") == "message" and item.get("phase") in ("commentary", "final_answer")
+                        and item["id"] and (self._live is None or self._live["oi"] != oi)):
+                    self._announced[oi] = (item["id"], item["phase"])
         elif etype == "response.output_text.delta":
             self._live_delta(d)
         elif etype == "response.output_item.done":
@@ -361,6 +444,8 @@ class Reducer:
             return
         if self._live is None:
             self._live = {"oi": oi, "block": self._open({"type": "text", "text": ""}), "sent": ""}
+        if oi in self._announced and self._announced[oi][0] != d.get("item_id"):
+            del self._announced[oi]
         self._delta(self._live["block"], {"type": "text_delta", "text": delta})
         self._live["sent"] += delta
 
@@ -373,6 +458,8 @@ class Reducer:
         self.emitted_text[live["oi"]] = live["sent"]
         self._key(("text", live["sent"]))
         phase = item.get("phase") if isinstance(item, dict) else None
+        if item is None and live["oi"] not in self._finished and live["oi"] in self._announced:
+            phase = self._announced[live["oi"]][1]
         if isinstance(phase, str) and phase:
             self.phases[live["sent"]] = phase
         return live["sent"]
@@ -391,10 +478,18 @@ class Reducer:
         if oi in self._seen or oi < self._cursor:  # R7
             self._warn(W_REPEAT)
             return
+        if item.get("type") in TOOL_ITEMS and item.get("status") not in (None, "completed"):
+            # A done envelope does not make partial arguments safe to execute.
+            # Leave a gap so a subsequent done or the terminal can supply them.
+            self._pending_tools.add(oi)
+            return
+        self._pending_tools.discard(oi)
         self._seen.add(oi)
         self._finished[oi] = item
         self._held[oi] = item
-        while self._cursor in self._held:  # R6
+        if item.get("type") in TOOL_ITEMS and not _valid_tool_input(item):
+            self._bad_args.add(oi)
+        while self._cursor in self._held and self._cursor not in self._bad_args:  # R6
             self._release(self._cursor, self._held.pop(self._cursor))
             self._cursor += 1
 
@@ -468,28 +563,36 @@ class Reducer:
                 self.phases[text] = phase
 
     def _tool(self, item: dict) -> None:
-        if item.get("status") == "incomplete":  # R9
-            self._warn(W_UNFINISHED)
-            return
         call_id = item.get("call_id")
-        if not isinstance(call_id, str) or not call_id:
-            self._warn(W_NO_CALL_ID)
-            return
         upstream = item.get("name")
-        upstream = upstream if isinstance(upstream, str) else ""
+        missing_id = not isinstance(call_id, str) or not call_id.strip()
+        if missing_id or not isinstance(upstream, str) or not upstream.strip():
+            self._warn(W_NO_CALL_ID if missing_id else W_NO_TOOL_NAME)
+            self.counts["invalidToolIdentity"] = self.counts.get("invalidToolIdentity", 0) + 1
+            self._unkeyed = []
+            return
+        if call_id in self._call_ids:
+            self._warn(W_DUPLICATE_CALL)
+            self.counts["duplicateToolCall"] = self.counts.get("duplicateToolCall", 0) + 1
+            self._unkeyed = []
+            return
+        self._call_ids.add(call_id)
         if item.get("type") == "custom_tool_call":
             raw = item.get("input")
-            partial = json.dumps({"input": raw if isinstance(raw, str) else ""}, ensure_ascii=False,
-                                 separators=(",", ":"))
+            if not isinstance(raw, str):
+                self.counts["invalidArguments"] += 1
+                self._unkeyed = []
+                return
+            partial = json.dumps({"input": raw}, ensure_ascii=False, separators=(",", ":"))
             empty = False
         else:
             raw = item.get("arguments")
             obj = _json_object(raw)
             if obj is None:
                 self.counts["invalidArguments"] += 1
-                partial, obj = "{}", {}
-            else:
-                partial = raw
+                self._unkeyed = []  # its reasoning does not belong to the next parallel call
+                return
+            partial = raw
             empty = not obj
         if empty and upstream in self.tools_required:
             self.counts["emptyArguments"] += 1
@@ -520,26 +623,57 @@ class Reducer:
                 return
         output = resp.get("output")
         for pos, it in enumerate(output if isinstance(output, list) else []):  # R5
+            if pos in self._bad_args and isinstance(it, dict):
+                # A valid done payload always wins. A damaged one may be repaired only by
+                # the same call in this slot, never by a delta or another parallel call.
+                prior = self._held[pos]
+                if (it.get("status") in (None, "completed")
+                        and all(isinstance(it.get(k), str) and it[k] and it[k] == prior.get(k)
+                                for k in ("type", "id", "call_id", "name"))
+                        and _valid_tool_input(it)):
+                    self._held[pos] = self._finished[pos] = it
+                    self.counts["recoveredArguments"] = self.counts.get("recoveredArguments", 0) + 1
+                continue
             if pos in self._seen or pos < self._cursor or not isinstance(it, dict):
                 continue
             status = it.get("status")
             live = (status == "incomplete" and it.get("type") == "message" and self._live is not None
                     and self._live["oi"] == pos)
             if status not in (None, "completed") and not live:  # R9's incomplete live message only, never a call
-                self._warn(W_UNFINISHED)
+                if it.get("type") in TOOL_ITEMS:
+                    self._pending_tools.add(pos)
+                else:
+                    self._warn(W_UNFINISHED)
                 continue
+            self._pending_tools.discard(pos)
             self._warn(W_FILLED)
             self._seen.add(pos)
             self._finished[pos] = it
             self._held[pos] = it
-        for oi in sorted(self._held):  # R6: the terminal releases every held item, past any gap
+        for oi in sorted(self._held.keys() | self._pending_tools):  # R6: release past gaps in output order
             if self._live is not None and self._live["oi"] != oi:
                 self._close_live(None)
+            if oi in self._pending_tools:
+                # A skipped tool still separates its reasoning from the next parallel call.
+                self._close_live(None)
+                self._unkeyed = []
+                self._warn(W_UNFINISHED)
+                continue
             self._cursor = oi
             self._release(oi, self._held.pop(oi))
         self._cursor += 1
         self._close_live(None)
         end_turn = resp.get("end_turn")
+        invalid = self.counts["invalidArguments"] or self.counts.get("invalidToolIdentity")
+        if invalid and not self.emitted_tool_use and not self.refusal and kind == "completed":
+            message = ("no valid tool arguments in the response" if self.counts["invalidArguments"]
+                       else "no identifiable tool call in the response")
+            self._fail(errors.BridgeError(502, errors.API_ERROR, message, dict(errors.NO_RETRY)), resp, "failed", None)
+            return
+        if self._pending_tools and not self._released_any and kind == "completed" and end_turn is not False:
+            self._fail(errors.BridgeError(502, errors.API_ERROR, "no completed tool call in the response",
+                                          dict(errors.NO_RETRY)), resp, "failed", None)
+            return
         self.terminal = Terminal(kind, reason, None, _usage(resp), end_turn if isinstance(end_turn, bool) else None)
 
     def _fail(self, err: errors.BridgeError, response: object, kind: str, reason: Optional[str]) -> None:

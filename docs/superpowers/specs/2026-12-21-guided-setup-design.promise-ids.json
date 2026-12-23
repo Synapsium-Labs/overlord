@@ -1,0 +1,35 @@
+{
+  "base": "6c1e6dd1b158f4b120291e32bf425606a6db1dda",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "guided-setup",
+      "id": "OGST-1",
+      "tbd": "TBD-setup"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S85",
+      "tbd": "TBD-place"
+    },
+    {
+      "id": "OVD-S86",
+      "tbd": "TBD-trust"
+    },
+    {
+      "id": "OVD-S87",
+      "tbd": "TBD-apply"
+    },
+    {
+      "id": "OVD-S88",
+      "tbd": "TBD-resume"
+    },
+    {
+      "id": "OVD-S89",
+      "tbd": "TBD-isolate"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-guided-setup-design.md"
+}

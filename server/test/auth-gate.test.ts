@@ -199,6 +199,8 @@ const ROUTES: ScannedRoute[] = [
   ...scanRoutes('kit/gatewayRoutes.ts'),
   // The console sign-in doors (Kit W5): six routes behind the account gate, NOT EXEMPT, registered from `server.ts`.
   ...scanRoutes('kit/oauthRoutes.ts'),
+  // The package install doors (Kit W25): four routes behind the account gate, NOT EXEMPT, registered from `server.ts`.
+  ...scanRoutes('kit/installRoutes.ts'),
   // The Overlord's reader doors (W2r PR 1, C94): five box-token lanes IN EXEMPT, registered from `server.ts`.
   ...scanRoutes('coord/overlordReaderRoutes.ts'),
   // The name pool's two doors (delegated rulings PR 13): box-token lanes IN EXEMPT, registered from `server.ts`.
@@ -1082,8 +1084,13 @@ describe('the scanner is looking at something', () => {
     // 438 with programme console C7's `GET /api/products/:id/keryx/tickets/:key`, the eighth project door, session-gated and
     // NOT EXEMPT, no box token: the HTTP half 434 -> 435, the gated count 286 -> 287 (435 - 148), the
     // exempt-HTTP count stays 148.
-    expect(ROUTES.length).toBe(438);
-    expect(scanRoutes('coord/productsRoutes.ts').length).toBe(8);
+    // 442 with the package install doors (Kit W25): `POST` and `GET /api/kit/installs`, `POST /api/kit/installs/:id/confirm` and
+    // `POST /api/kit/installs/:id/decline` in `kit/installRoutes.ts`, a routes file of its own: session-gated and NOT EXEMPT, behind
+    // the account gate, no box token. The HTTP half 435 -> 439, the gated count 287 -> 291 (439 - 148), the exempt-HTTP count stays 148.
+    // Project deletion is session-gated, with no box-token exemption: with both, 443, the HTTP half 440, the gated count 292.
+    expect(ROUTES.length).toBe(443);
+    expect(scanRoutes('kit/installRoutes.ts').length).toBe(4);
+    expect(scanRoutes('coord/productsRoutes.ts').length).toBe(9);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1286,7 +1293,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 438 scanned + the static wildcard when the bundle is built.
+    // 443 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2128,6 +2135,9 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     'POST /api/flows/:id/programmes/:slug/move',
     // Kit wave 18's hide or show of a template asks the account gate first too (`cap: null`, no step-up), so dark it answers `auth-off`.
     'PUT /api/flows/templates/hidden',
+    // The package install doors (Kit W25): each asks the account gate with `cap: null` first, so dark each answers `auth-off` (501)
+    // before it reads a body or the store; armed with a session each reaches its handler (400 or 503 here): BY DESIGN.
+    'POST /api/kit/installs', 'GET /api/kit/installs', 'POST /api/kit/installs/:id/confirm', 'POST /api/kit/installs/:id/decline',
   ]);
 
   it('FLAG_AWARE is exactly the listed routes — joining it is how a route leaves the sweep', () => {
@@ -2155,6 +2165,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'GET /api/auth/passkeys',
       'GET /api/doc-comments',
       'GET /api/doc-comments/destination',
+      'GET /api/kit/installs',
       'GET /api/kit/services',
       'GET /api/labels',
       'GET /api/overlord/chat',
@@ -2181,6 +2192,9 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/flows',
       'POST /api/flows/:id/programmes/:slug/move',
       'POST /api/flows/:id/publish',
+      'POST /api/kit/installs',
+      'POST /api/kit/installs/:id/confirm',
+      'POST /api/kit/installs/:id/decline',
       'POST /api/kit/services/:service/check',
       'POST /api/kit/services/:service/sign-in',
       'POST /api/kit/services/:service/sign-in/code',
@@ -2217,7 +2231,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 435 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 440 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2281,7 +2295,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 435 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 440 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

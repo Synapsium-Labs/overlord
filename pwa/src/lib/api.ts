@@ -28,6 +28,8 @@ import {
   reviveFlowDefaultNeedsView, reviveFlowNeedsView, type FlowDefaultNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation,
 } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
+import { readKitInstalls } from '../kit/kitInstallWords';
+import type { KitInstallSource } from '../../../shared/kitInstall';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
 import type { PaneScopeStopState } from '../fleet/paneScopeStopWords';
@@ -519,6 +521,15 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-in/code`, 'unreadable', { url }),
     kitServiceCheck: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/check`, 'unreadable'),
     kitServiceSignOut: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-out`, 'unreadable'),
+    /** The package install doors (Kit W25; `server/src/kit/installRoutes.ts`): the newest installs read as a `KitRead`, and three writes.
+     *  A write's refusal rejects with its `ApiError`, which `kitInstallWords.ts#installRefusalText` reads. Confirm and Decline run off
+     *  the request, so the screen reads their result by polling the list. */
+    kitInstalls: (signal?: AbortSignal) => readAnswer('/api/kit/installs', signal === undefined ? undefined : { signal }, readKitInstalls, KIT_NO_ANSWER),
+    startKitInstall: (source: KitInstallSource) => postJsonOr<unknown>('/api/kit/installs', 'unreadable', { source }),
+    confirmKitInstall: (id: string, revision: number, trustSource: boolean) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/confirm`, 'unreadable', { revision, trustSource }),
+    declineKitInstall: (id: string, revision: number) =>
+      postJsonOr<unknown>(`/api/kit/installs/${encodeURIComponent(id)}/decline`, 'unreadable', { revision }),
     privateNameList: () => getJsonOrAbsent<unknown>('/api/overlord/private-names'),
     uploadPrivateNames: async (body: NameListUpload) =>
       (await request('/api/overlord/private-names', { ...jsonInit(body), method: 'PUT' })).json().catch(() => 'unreadable') as Promise<unknown>,
@@ -778,6 +789,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     renameProduct: (id: number, name: string) => postJson<ProductAnswer>(`/api/products/${id}/name`, { name }),
     setProductRepository: (id: number, repository: string, member: boolean) =>
       postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
+    deleteProduct: (id: number, name: string) => postJson<{ ok: true }>(`/api/products/${id}/delete`, { name }),
     mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
     setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
     /** Programme console C7: one Keryx ticket of a project, for the Keryx drawer; the answer always carries the link out it can. */

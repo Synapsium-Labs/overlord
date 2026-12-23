@@ -50,7 +50,6 @@ export const SPAWN_GROUP_ALLOWLIST: readonly AllowedTimedSpawn[] = [
   { file: 'ccrc-models-lock.test.ts', command: 'BASH', count: 2 },
   { file: 'ccrc-rollout.test.ts', command: 'BASH', count: 1 },
   { file: 'ccrc-test-wrapper.test.ts', command: "'bash'", count: 4 },
-  { file: 'ccrc-token-sync.test.ts', command: "'bash'", count: 1 },
   { file: 'ccrc-update-fetch.test.ts', command: 'BASH', count: 2 },
   { file: 'ccrc-update-flip-backups.test.ts', command: 'BASH', count: 1 },
   { file: 'ccrc-update-kept.test.ts', command: 'BASH', count: 1 },
