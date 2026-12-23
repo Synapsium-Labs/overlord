@@ -521,6 +521,7 @@ _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
     return $_rc
   else stat -c%a "$@"; fi
 }
+_plat_owner() { if [ "$CCD_OS" = darwin ]; then stat -f %u "$@"; else stat -c %u "$@"; fi; }   # <file> -> its owner's uid (host pairing's ~/.ssh and socket checks)
 
 # `date -d <string>` PARSES an arbitrary date; BSD's `date` has no such flag
 # and needs the input format spelled out. The one string ccrc parses this way

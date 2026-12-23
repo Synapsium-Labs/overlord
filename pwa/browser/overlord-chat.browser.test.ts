@@ -554,7 +554,6 @@ it('Throne Room bounds the reading column beside reports and aligns it with the 
       expect(widths.length).toBeGreaterThan(0);
       expect(Math.max(...widths)).toBeLessThanOrEqual(840);
       expect(reports!.x - thread!.x - thread!.width).toBeLessThanOrEqual(32);
-      expect(thread!.x - (await page.locator('.shell-nav').boundingBox())!.width).toBeLessThanOrEqual(48);
       expect(thread!.width).toBeGreaterThan(540);
       expect(thread!.x).toBeCloseTo(composer!.x, 0);
       expect(thread!.width).toBeCloseTo(composer!.width, 0);
@@ -721,6 +720,8 @@ it('Live fleet review works without routing, shares the report count and fills w
       if (width === 2560) {
         const box = await page.locator('[data-overlord-place]').boundingBox();
         expect(box!.width).toBeGreaterThan(2050);
+        const thread = await page.locator('.oc-thread').boundingBox();
+        expect(thread!.x - (await page.locator('.shell-nav').boundingBox())!.width).toBeLessThanOrEqual(48);
         await page.getByText('44 items waiting on you', { exact: true }).first().waitFor({ timeout: 3500 });
       }
       await open();

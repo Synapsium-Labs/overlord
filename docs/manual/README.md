@@ -201,7 +201,7 @@ having changed nothing.
   All three packages declare the same floor and a test pins it.
 - **git**, **tmux**, **bash**, **curl**, **rsync**, **diff** — `overlord install` refuses by
   name without `rsync` (it places the tree) or `diff` (every skill installer compares
-  with it). **`openssl`** only mints the agent token by hand (`openssl rand -hex 32`).
+  with it). The agent token is made by the pairing step (`overlord pair connect`), so no token is minted by hand.
 - **`gh`** (the GitHub CLI, authenticated with `repo` scope: `gh auth login --scopes repo`)
   — PR state, opening a PR and the merges your sessions make go through it. Doctor's `gh`
   check FAILs without it, so the install then exits 3; a `gh` that is not signed in, or whose
@@ -891,10 +891,12 @@ here. Checkout mode (`bash install.sh` from a clone, as in "Install" above) is u
 
 **Roles.** `overlord install --role server|fleet|both` (default `both` = the single-box shape above;
 the role is recorded as `CCRC_ROLE` in `ccrc.env`'s first write). `--role fleet` is the fleet
-box's installer path: it prompts — tty-only, the token is never echoed — for the server's WS URL
-and the agent bearer token, writes `~/.ccrc/agent.env` (0600, seed-once), and installs and enables
-`ccrc-agent.service` instead of `ccrc.service`. Wiring the server box to it (`CCRC_FLEET=remote`,
-`CCRC_AGENT_URL`, `CCRC_AGENT_TOKEN`) is "Remote fleet mode" below. `--role server` installs `ccrc.service`
+box's installer path: it installs and enables `ccrc-agent.service` instead of `ccrc.service`, and it asks for
+nothing, so it runs from a pipe as well as a terminal. It writes no `~/.ccrc/agent.env`: the box is unpaired,
+and its agent runs and refuses every connection, until the pairing step (`overlord pair connect`, "Pairing the
+two boxes", below), run on the server box, writes the token and the server's address on both boxes. A fleet box
+that already holds an `agent.env` keeps it, byte for byte. The rest of the server box's wiring
+(`CCRC_FLEET=remote`) is "Remote fleet mode" below. `--role server` installs `ccrc.service`
 and the update watchdog and converges nothing per account — no wrappers, account config dirs, hooks, skills,
 session files, graph engine or Codex runtime, and none of the fleet's timers except `ccd-cap-scopes.timer`,
 which runs on every role (Linux; "What the install leaves running", above) — because a server box hosts no
@@ -905,22 +907,19 @@ by hand (below). The role is recorded only on that first write, so re-running `o
 
 **Two boxes from releases, end to end.** On the server box,
 `bash install.sh --release [vX.Y.Z] --role server`. On the fleet box, from a terminal,
-`bash install.sh --release [vX.Y.Z] --role fleet`, answering with a server URL the fleet box can reach — the
-server's exposed origin ("Exposure", above), or a private address once the server box's `CCRC_HOST` names it
-(`ccrc.service` binds loopback by default, and doctor's `update-exposure` check then wants the session gate
-armed) — and a fresh agent token (`openssl rand -hex 32`). Then set `CCRC_AGENT_HOST` in the fleet box's
-`~/.ccrc/agent.env` and restart `ccrc-agent.service` ("Config", under "Remote fleet mode", below);
-`ccrc-api` needs no hand step, because the install placed it on the fleet box, and the box token needs
-none, because the server hands the fleet box its copy over the agent link once the link is up.
-Finally set `CCRC_FLEET=remote`,
-`CCRC_AGENT_URL=wss://<fleet agent address>/agent` (the fleet box's agent behind a TLS-terminating proxy whose
-certificate the server box's system trust store accepts, as the exposure's Caddy serves the console) and the same
-`CCRC_AGENT_TOKEN` in the server box's `~/.ccrc/ccrc.env`, restart `ccrc.service`, and check the link as "Verifying
-a remote-mode deploy" (below) shows, and with the pairing check below.
+`bash install.sh --release [vX.Y.Z] --role fleet`, which asks for nothing. Put the fleet box's agent behind a
+TLS-terminating proxy whose certificate the server box's system trust store accepts, as the exposure's Caddy serves the
+console. Set `CCRC_FLEET=remote` in the server box's `~/.ccrc/ccrc.env`, with `CCRC_ORIGIN` naming an address the fleet
+box can reach (the server's exposed origin, "Exposure", above). Then, on the server box, run the pairing step
+(`overlord pair connect <the fleet box's SSH destination> --agent-url wss://<fleet agent address>/agent`, "Pairing the two
+boxes", below), restart `ccrc.service`, and check the link as "Verifying a remote-mode deploy" (below) shows. No token is
+typed, pasted or minted by hand on either box. `ccrc-api` needs no hand step, because the install placed it on the fleet
+box, and the box token needs none, because the server hands the fleet box its copy over the agent link once the link is up.
 
-**Checking the pairing.** Two read-only verbs, run on the server box from the operator's own terminal (each refuses
-inside a Claude Code session or a fleet session's pane, with exit 2). Neither writes anything on either box, whatever it
-answers.
+**Pairing the two boxes.** Three verbs, run on the server box from the operator's own terminal. Each refuses inside a
+Claude Code session or a fleet session's pane, with exit 2, and so does a session's tool call (the classifier, the session
+hook and a child's deny file name all three, under both names). `preflight` and `status` write nothing on either box,
+whatever they answer.
 - `overlord pair preflight <ssh-destination> [--json]` proves the server box's own SSH route to the fleet box: strict
   host-key checking against the server box's own `~/.ssh/known_hosts`, batch mode, and agent forwarding off, set on the
   command line so no SSH configuration relaxes them. It answers `reachable` (exit 0) or `unreachable` (12). An unknown or
@@ -946,8 +945,48 @@ answers.
   **`unmeasured` for a `ws://` address,
   loopback included, or for a `wss` one whose certificate does not verify**, means the token was not sent. The remedy is
   to move the agent link to `wss` behind TLS, as above, and point `CCRC_AGENT_URL` at that address.
-- `overlord pair connect`, the pairing step, is not finished in this build: it checks as the status check does, writes
-  nothing, and answers `unmeasured` where it would pair.
+- `overlord pair connect <ssh-destination> --agent-url <url> [--server-url <url>]` is the pairing step, the one writer of
+  the pairing keys on both boxes. It checks as the status check does. Where neither box holds a token, it pairs them, in
+  this order: it proves the route, the host key and the agent's `wss` link; it makes the token on the server box in a
+  private 0600 file, and nowhere else; it writes a pending record (`~/.ccrc/pair.pending`) by a rename; it moves the token
+  once to the fleet box by `scp`, as a 0600 file over the route it proved; it commits the fleet side (`CCRC_SERVER_URL`,
+  `CCRC_AGENT_TOKEN` and `CCRC_PAIR_ID` in its `~/.ccrc/agent.env`, by a rename that never replaces a file that stands),
+  then the server side (`CCRC_AGENT_URL`, `CCRC_AGENT_TOKEN` and `CCRC_PAIR_ID` in `~/.ccrc/ccrc.env`, by a rename that
+  keeps the file's other lines and is refused when a token stands there); and it checks the status again, then removes
+  the record. The token is never typed, printed, logged, passed as an
+  argument, put in an environment or sent on standard input. Its answers: `paired` (0, on standard output, with one line
+  on standard error: the pairing is committed on both boxes, and the console picks it up at the server's next restart),
+  `mismatch` (11: a box already holds another token or address, or a file the step would have to replace; nothing is
+  replaced, and an existing pairing is never rewritten), `unreachable` (12), `unmeasured` (13, with one line on standard
+  error where it can say why), 2 for a bad form, and 14 for a hand-off (below). It takes no `--json`.
+- **It restarts nothing.** It runs no `systemctl` on either box. The fleet box's agent, started unpaired, reads its
+  `agent.env` once at each new connection until it finds the committed token; it then holds that token for the life of
+  its process, never reads the file again, and never logs it. A file it cannot read, or whose token line it cannot
+  decide, keeps it unpaired: it answers no frame and closes. The server reads `ccrc.env` only when it starts, so the
+  console uses the pairing after `ccrc.service` restarts; until then the status check reads `paired` while the console
+  still has no link. A pairing that already agrees answers `paired` (0) and writes nothing.
+- **An interrupted step is resumed, never repeated.** A run that stopped after its pending record was written leaves the
+  record, and `status --json` then reads `{"status":"not-paired","interrupted":"record-only"}` (neither side committed)
+  or `"interrupted":"one-side"`. Running `connect` again with the same destination, host key and addresses commits only
+  the side still missing; a record made for another destination, host key or address answers `mismatch` (11), and one it
+  cannot read `unmeasured` (13).
+- **A hand-off (14) writes nothing and makes nothing**, not even a directory; the step prints one command for the
+  operator's own terminal and asks to be run again. An unknown host key: the command is `ssh <destination> true`, to check
+  the fingerprint and accept it there (a changed key is never offered; it stays `unreachable`, 12). A locked SSH key (the
+  step never uses an agent or changes the key): the command opens one pairing connection that waits in the background and
+  closes itself after 5 minutes idle, with strict host key checking, no agent and no forwarding; while it stands, other
+  processes running as the same user can use it. The next run uses that connection and closes it, whatever it answers.
+  It does so only when `~/.ssh`, the directory ssh itself names, is this user's own at mode 0700 with no link on its path
+  and the entry is this user's socket; anything else there answers `unmeasured` (13) and is left as it was.
+- **The pairing connection's path length.** It lives at `~/.ssh/ccrc-pair-<40 hex>`, and ssh first listens on that path
+  plus a 17-byte temporary suffix. So the connection opens only for a path of 90 bytes or fewer, which is a home path of
+  34 bytes or fewer under the standard `~/.ssh` layout (measured on Linux; macOS is measured separately). For a path of
+  91 to 107 bytes the hand-off says so on one line before its command, and that command then stops with ssh's own
+  `path too long` error: no connection stands and nothing was written, so a re-run answers 14 again. Pair from a shorter
+  home path. A path over 107 bytes is refused with `unmeasured` (13) and no command. The lengths are counted in bytes.
+- On the fleet box, `overlord doctor` reads a box with no agent token (no `agent.env`, or one with no `CCRC_AGENT_TOKEN`)
+  as `WARN fleet: not-paired`, never as a failure, and names the pairing step as the remedy. The step never replaces a file
+  that stands, so for an `agent.env` that holds no token the remedy says to move it aside first.
 
 **Update and rollout.** `ccrc update [--to vX.Y.Z] [--check] [--force] [--allow-unsigned] [--downgrade]` (with `--channel`, `--no-gate`, `--detach`
 and `--from`, below) — per box, explicit; unattended only under `auto` (below). `--check` prints where this box stands against its target (`--to`, the control plane's projection on a managed box, or stable) (a fixed-shape
@@ -4486,8 +4525,8 @@ see "Fleet coordination" below.
 | `CCRC_RESCUE_SOLO_JITTER_S` | fleet | Whole seconds from 0 to 120, default 15: the most a rescue waits (a random 0 to this) before it runs when no other session's swap was dispatched in the last `SWAP_JITTER` + 60 seconds. With another dispatch in flight the full 0 to 120 second spread stays, so a fleet-wide event is still not a herd. 0 sends a lone rescue at once; `swap.log`'s dispatch line ends ` max=<n>` with the spread that applied (D-8123). |
 | `CCRC_LIMIT_WATCHDOG_MIN` | fleet | Whole minutes from 0 to 1440, default 5, 0 off: how long a live session may show a limit sign with no swap before the fleet limit watchdog forces the rescue past the cooldown, draft and stale-press holds. It never sends a key to Claude Code's rate-limit menu (D-8123). |
 | `CCRC_ADMIN_MERGE` | fleet box, read by `ccd pr-admin-merge` at each call | `auto` (default) or `off`: whether a coordinator may land an approval-missing PR through the admin-merge door in a repository the fleet's GitHub identity administers and that has no merge queue (D-8124; "The admin-merge door", below). A refused or unreadable value reads as `off`. |
-| `CCRC_AGENT_URL` | server | `ws://`/`wss://` URL of `ccrc-agent` on the fleet host, including its path, e.g. `wss://<fleet agent address>/agent`. `overlord pair status` answers `unmeasured` for any `ws://` address ("Checking the pairing"). |
-| `CCRC_AGENT_TOKEN` | server + agent | Bearer token; must match on both sides. Generate with `openssl rand -hex 32`. |
+| `CCRC_AGENT_URL` | server | `ws://`/`wss://` URL of `ccrc-agent` on the fleet host, including its path, e.g. `wss://<fleet agent address>/agent`. `overlord pair status` answers `unmeasured` for any `ws://` address ("Pairing the two boxes"). The pairing step writes it. |
+| `CCRC_AGENT_TOKEN` | server + agent | Bearer token; must match on both sides. The pairing step makes it and writes it on both boxes (`overlord pair connect`, "Pairing the two boxes"); it is never typed or minted by hand. An agent started with none is unpaired and refuses every connection until the step commits one, which it then adopts with no restart. |
 | `CCRC_HETZNER_TOKEN` | server | Hetzner Cloud API token — only used by the degraded-mode reboot action. Unset leaves that route disabled (`501`), and the unreachable banner says so before the tap, with **Reboot** disabled (D-8382). |
 | `CCRC_FLEET_SERVER_ID` | server | Hetzner Cloud server ID of the fleet host — only used by the reboot action. |
 | `CCRC_AGENT_HOST` | agent | Bind interface, default `127.0.0.1`. Never `0.0.0.0` (the agent refuses it, and `::`, at boot) — name the private-network address the server reaches it on, explicitly. |
@@ -4498,9 +4537,10 @@ see "Fleet coordination" below.
 | `CCRC_BROWSER_MCP_SERVERS` | fleet box (`~/.ccrc/ccrc.env`), read by `ccd` at every spawn | The Claude Code server names the `off` default denies, comma-separated; default `plugin:playwright:playwright,plugin:chrome-devtools-mcp:chrome-devtools`. |
 
 Server keys live in `~/.ccrc/ccrc.env`, agent keys in `~/.ccrc/agent.env` (the agent unit's
-`EnvironmentFile`); `overlord install --role fleet` seeds only the agent token and `CCRC_SERVER_URL`,
-once, so a two-box fleet must also set `CCRC_AGENT_HOST` ("Two boxes from releases, end to end",
-above).
+`EnvironmentFile`); `overlord install --role fleet` writes none of them, and the pairing step writes the agent token,
+`CCRC_SERVER_URL` and `CCRC_PAIR_ID` there, once, into a file it never replaces ("Two boxes from releases, end to end",
+above). `CCRC_AGENT_HOST` is needed only when the TLS proxy in front of the agent reaches it from another host; add it
+after the pairing, since the step refuses to replace a file that stands.
 
 **Both boxes must agree on `$HOME`.** The server addresses the fleet box's files by the absolute
 paths it derives from its own home — `~/.cc-sessions`, `~/.cc-limits`, `~/.cc-clips`, `~/.claude*`,

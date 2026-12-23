@@ -9,11 +9,11 @@ process.on('unhandledRejection', (reason) => {
   console.error('ccrc-agent: unhandled rejection (ignored, process stays up):', reason);
 });
 
-const token = process.env.CCRC_AGENT_TOKEN;
-if (!token) {
-  console.error('ccrc-agent: CCRC_AGENT_TOKEN is required');
-  process.exit(1);
-}
+// A fleet box installed before its pairing (host pairing, pair-step) has no token yet: the agent stays up, unpaired, and
+// refuses every connection until the pairing step commits one. It then adopts that token at the next connection, with
+// no restart, and holds it for the life of the process (pairing.ts, call 7215).
+const token = process.env.CCRC_AGENT_TOKEN || null;
+if (token === null) console.error('ccrc-agent: not paired (no CCRC_AGENT_TOKEN): every connection is refused until a pairing is committed');
 
 const agent = await startAgent({
   host: process.env.CCRC_AGENT_HOST,

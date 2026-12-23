@@ -3,7 +3,7 @@ Description=ccrc-agent — whitelisted exec/file/tail/pty surface for the ccrc f
 After=network-online.target
 
 [Service]
-EnvironmentFile=%h/.ccrc/agent.env
+EnvironmentFile=-%h/.ccrc/agent.env
 # The shim runs the private Node the current tree names, else `env node` (effortless install wave 5; ccd/ccrc-node).
 ExecStart=%h/.local/libexec/ccrc/ccrc-node %h/ccrc/agent/dist/agent/src/index.js
 Restart=always
