@@ -950,7 +950,7 @@ describe('end to end: a nested real vitest under the real globalSetup (T5)', () 
 describe('setup() and its teardown, in a bare node child (T6)', () => {
   // The `globalSetup` contract without vitest: the child calls the default export under `TMPDIR=base`, does what
   // the case says between setup and teardown, runs the teardown, and prints what setup handed its workers.
-  type Between = 'nothing' | 'vanish' | 'block-rename' | 'signal' | 'inspect-short';
+  type Between = 'nothing' | 'vanish' | 'block-rename' | 'signal' | 'signal-only' | 'inspect-short';
   interface ShortSeen { mode: number; uid: number; verdict: string }
   interface Seen { run?: string; refused?: string; short?: string; shortSeen?: ShortSeen; stderr: string }
 
@@ -974,6 +974,10 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
       between === 'block-rename' ? "mkdirSync(path.join(run + DEAD_SUFFIX, 'x'), { recursive: true });" : '',
       // A signal caught just before teardown: libuv has it, this loop has not read it yet. Printed first: it never returns.
       between === 'signal' ? "console.log(JSON.stringify({ run, refused, short })); process.kill(process.pid, 'SIGHUP');" : '',
+      // A signal while the run idles, long before any teardown: only the arm can collect what the run made.
+      between === 'signal-only'
+        ? "console.log(JSON.stringify({ run, refused, short })); process.kill(process.pid, 'SIGHUP'); await new Promise((r) => setTimeout(r, 30000));"
+        : '',
       'await teardown();',
       'console.log(JSON.stringify({ run, refused, short, shortSeen }));',
     ].join('\n');
@@ -987,7 +991,7 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
     c.stdout!.setEncoding('utf8').on('data', (d: string) => { out += d; });
     c.stderr!.setEncoding('utf8').on('data', (d: string) => { stderr += d; });
     const exit = await new Promise<Exit>((r) => c.once('close', (code, signal) => r({ code, signal })));
-    expect(exit, stderr).toEqual({ code: between === 'signal' ? 129 : 0, signal: null });
+    expect(exit, stderr).toEqual({ code: between === 'signal' || between === 'signal-only' ? 129 : 0, signal: null });
     return { ...(JSON.parse(out.trim().split('\n').pop()!) as Omit<Seen, 'stderr'>), stderr };
   }
 
@@ -1102,8 +1106,8 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
       expect(seen.stderr).not.toContain('ccrc-test:');
     });
 
-    it('T8b: a signal collects the short root with the run, through the one arm', async () => {
-      const seen = await setupChild(socketBase(), 'signal');
+    it('T8b: a signal while the run idles collects the short root with the run, through the one arm (no teardown runs)', async () => {
+      const seen = await setupChild(socketBase(), 'signal-only');
       expect(seen.short).toBeTruthy();
       expect(existsSync(seen.short!), 'the arm left the short root').toBe(false);
       expect(existsSync(seen.run!)).toBe(false);
