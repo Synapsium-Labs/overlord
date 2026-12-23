@@ -688,3 +688,54 @@ it('Throne modes preserve evidence, drafts and confirmed decisions across the re
     }
   }
 }, 150000);
+
+// @promise OVD-S155, OVD-S157, OVD-S158, OVD-S160
+it.fails('Live fleet review works without routing, shares the report count and fills widescreen', async () => {
+  for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, fixtureFor(5));
+    const writes: string[] = [];
+    const item = { program: 'Desktop Polish', kind: 'decide', title: 'Choose the pilot group', why: 'The upgrade needs verification',
+      id: 41, revision: 3, state: 'open', raisedAt: NOW - 10000, neededBy: 'blocking', options: ['Pilot', 'All'], how: [], stale: false };
+    const approval = { id: 41, childId: 'child', parentId: 'parent', agentId: 'agent', runId: 8, tool: 'Publish',
+      class: 'write', askAt: NOW, input: 'sensitive arguments', ruled: null, holder: 'coordinator', horizon: null, denyCurrent: false };
+    try {
+      await ctx.route('**/api/requests', route => route.fulfill({ status: 503, json: { ok: false } }));
+      await ctx.route('**/api/waiting', route => route.fulfill({ json: { ok: true, waiting: {
+        items: [item, { ...item, id: 1, state: 'checking', title: 'Already checking' },
+          ...Array.from({ length: 42 }, (_, i) => ({ ...item, id: 100 + i, title: 'Follow up ' + i, neededBy: 'later' }))],
+        approvals: [approval],
+      } } }));
+      page.on('request', r => { if (r.method() === 'POST' && /\/(items|requests|approvals|prompt)(\/|$)/.test(r.url())) writes.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+      const rail = page.locator('[data-throne-rail]');
+      const open = async () => {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      };
+      if (width === 2560) {
+        const box = await page.locator('[data-overlord-place]').boundingBox();
+        expect(box!.width).toBeGreaterThan(2050);
+        await page.getByText('44 items waiting on you', { exact: true }).first().waitFor({ timeout: 3500 });
+      }
+      await open();
+      await page.getByRole('tab', { name: /Waiting on you.*44/ }).click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByRole('heading', { name: 'Choose the pilot group' }).waitFor({ timeout: 3500 });
+      expect(await review.locator('a[href="/waiting/41"]').count()).toBe(1);
+      expect(await review.textContent()).toContain('The upgrade needs verification');
+      await review.locator('textarea').fill('Which group?');
+      await open();
+      expect(await rail.textContent()).not.toContain('Already checking');
+      await rail.getByRole('button', { name: /Publish/ }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('');
+      expect(await review.textContent()).toContain('Publish');
+      await review.locator('textarea').fill('Permission question');
+      await open();
+      await rail.getByRole('button', { name: /Choose the pilot group/ }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('Which group?');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await review.locator('textarea').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+}, 150000);
