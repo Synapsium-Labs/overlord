@@ -37,7 +37,7 @@ import type { AttributionRead, AttributionRefusal } from '../coord/openRun.js';
 import { redactShapedCount } from '../coord/redact.js';
 import { LINEAR_OPS } from '../linear/ops.js';
 import { budgetAfter, gatewayBudgetTake, type BudgetState, type BudgetVerdict } from './gatewayBudget.js';
-import { twgCallOf, twgGrantOf, type TwgCall } from './twgPolicy.js';
+import { twgCallOf, twgGrantOf, twgInputsFit, type TwgCall } from './twgPolicy.js';
 
 /** A read as the gateway's reads answer it (`gatewayReads.ts`): the value, a proven absence, or why it could not be measured. */
 export type Measured<T> = { kind: 'read'; value: T } | { kind: 'absent' } | { kind: 'unmeasured'; detail: string };
@@ -328,6 +328,14 @@ export function gatewayPassthroughInput(input: Record<string, unknown>, mask: (t
   } catch {
     return { ok: false };
   }
+}
+
+/** A `twg` run's typed inputs as they leave the server (Kit wave 23, D-9989): masked by the same composition as a passthrough
+ *  call's, then checked against their input types again. Null when a masked value no longer fits its type (an issue key, a page
+ *  token) or the input could not be masked: nothing is run. */
+export function gatewayCliInputs(call: Extract<TwgCall, { kind: 'op' }>, mask: (text: string) => string): Readonly<Record<string, string>> | null {
+  const masked = gatewayPassthroughInput(call.inputs, mask);
+  return masked.ok && twgInputsFit(call.op, masked.input) ? masked.input : null;
 }
 
 /** A passthrough call's failure as the caller is answered: the composition's word (its one retry already turned a second refused

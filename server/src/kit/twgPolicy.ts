@@ -161,6 +161,24 @@ export function twgCallOf(argv: unknown): TwgCall {
   return { kind: 'op', op: name, inputs };
 }
 
+/** Whether an operation's typed inputs still pass the parse's own checks once masking may have changed a value (D-9989): each one
+ *  declared and of its type, and every required one there. */
+export function twgInputsFit(op: TwgOpName, inputs: Readonly<Record<string, unknown>>): inputs is Readonly<Record<string, string>> {
+  const declared = new Map(opOf(op).inputs.map((i) => [i.name, i]));
+  return opOf(op).inputs.every((i) => !i.required || Object.hasOwn(inputs, i.name)) && Object.entries(inputs).every(([name, v]) => {
+    const input = declared.get(name);
+    return input !== undefined && typeof v === 'string' && valueRefusal(input, v) === null;
+  });
+}
+
+/** What the durable record may say of a call's words (`gatewayJournal.ts`): the operation they parsed to and the names of the inputs
+ *  they gave, or neither for a refused parse. Never a value or a word of the call. */
+export function twgCallFactsOf(argv: unknown): { op: TwgOpName | null; inputs: string[] } {
+  const call = twgCallOf(argv);
+  if (call.kind === 'refused') return { op: null, inputs: [] };
+  return { op: call.op, inputs: call.kind === 'op' ? Object.keys(call.inputs) : [] };
+}
+
 // ─── The grant ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Whether a launch may run an operation: null is granted. A hand launch reads and never writes; a fleet launch is granted

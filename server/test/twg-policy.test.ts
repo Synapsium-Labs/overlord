@@ -8,7 +8,20 @@ import {
   TWG_SERVER_ARGS, type TwgInputType, type TwgOp, type TwgOpName, type TwgServerAct,
 } from '../../shared/twgManifest.js';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
-import { twgArgvOf, twgCallOf, twgEnvOf, twgExecOf, twgGrantOf, twgHelpOf, type TwgCall } from '../src/kit/twgPolicy.js';
+import { twgArgvOf, twgCallOf, twgEnvOf, twgExecOf, twgGrantOf, twgHelpOf, twgInputsFit, type TwgCall } from '../src/kit/twgPolicy.js';
+
+describe('twgInputsFit: the parse\'s own checks over typed inputs a mask may have changed (D-9989)', () => {
+  it('holds for a parse\'s own inputs, and for a masked text', () => {
+    expect(twgInputsFit('jira.workitem.comment.add', { key: 'ZZQ-1', body: 'words' })).toBe(true);
+    expect(twgInputsFit('jira.workitem.comment.add', { key: 'ZZQ-1', body: '[MASKED]' })).toBe(true);
+    expect(twgInputsFit('jira.project.list', {})).toBe(true);
+  });
+  it('fails for a value off its type, a missing required input, an undeclared one, a value that is no text and a file reference', () => {
+    for (const bad of [{ key: '[MASKED]', body: 'w' }, { key: 'ZZQ-1' }, { key: 'ZZQ-1', body: 'w', other: 'w' }, { key: 'ZZQ-1', body: 7 }, { key: 'ZZQ-1', body: '@file' }]) {
+      expect(twgInputsFit('jira.workitem.comment.add', bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
 
 const op = (name: TwgOpName): TwgOp => TWG_OPS[name] as TwgOp;
 const refusedWith = (argv: unknown, word: string): void => {

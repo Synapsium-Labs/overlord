@@ -1,4 +1,4 @@
-// L3 adapter with its own small state machine, context C12 (Kit): the twg sign-in (Kit wave 23, Task 6; plan
+// L4 delivery, context C12 (Kit), by the timers a flow keeps on its record: the twg sign-in's small state machine (Kit wave 23, Task 6; plan
 // docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Point 4, ruling A1, Review Focus 4). One `twg login` under the server's one
 // pty spawner (`../pty.ts`), reached through the system env program so the binary sees exactly the seven names. What the
 // transcript means is `twgSignInStepOf`'s (L1); what a finished run means is `twgOutcomeOf`'s and `twgAnswerOf`'s. This module

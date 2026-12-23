@@ -15,7 +15,8 @@ This run, 6455, is PR A (the server and the console). PR B (test box) and PR C (
 - Deviations defined: D-9982 (the server parses argv), D-9983 (the cli service's package is a store package), D-9984 (no
   credential where sessions run: local mode, or an agent link measured `same-host`), D-9985 (the server checks the reviewed
   pin; the test box checks the release), D-9986 (the forwarding command's `PATH` is measured first), D-9987 (staging on the
-  test box, not server-side). The block's last two numbers, 9988 and 9989, are unused so far.
+  test box, not server-side), D-9988 (the `twg` Services row is a field of its own, not a `SignInService`), D-9989 (a
+  run's inputs are masked before they leave the server, as the sibling services' are). The block is used whole.
 - Named departures, ruled by the coordinator, no number: `twg-host-reads-link-kernel` (mail 68065) and
   `twg-release-address-in-pr-b` (mail 68059). Both are written out in the plan's Deviations section.
 - A8 is amended (mail 68045): the platform is measured at run time (`process.platform` and `process.arch`), with no box read
@@ -54,32 +55,67 @@ Measured on 2026-12-19 on the committed tree (0558d01494). Each mutant was appli
 - `if (false && fileOptions.includes(flag))` was mutant P1, applied for one run and restored. The invariant the background
   security review suggested, that no manifest input flag is a file option, is already pinned by `twg-vocab.test.ts`.
 
+A second pass on 2026-12-23, over what Tasks 7 to 9 added since: 48 mutants, all killed. `mutation-run.py` takes Python only,
+so each mutant replaced one exact text in memory as vitest loaded the file, and nothing in the tree changed.
+- Killed, server (34): the journal (undeclared operation and input names, the retention's edge and its prune, a failed write that
+  throws), the record point (no row, no exit status, a made-up role), the arm at the doors (unasked, causes ignored, another
+  row's reading, Shadow asking), the arm's read, the wiring (a link that is not ready, the local word, the host, staging taken
+  as passed), the Services answer (a throw, the field left out), `server.ts` (each door's arm, the journal, the record line, the
+  row's lane, the runner, the masked state read, the doors themselves), and D-9989's masking (the raw inputs sent, no record of
+  the refusal, no second check, and that check's two halves).
+- Killed, console (14): the address's origin and path, the code's length, the poll's cadence, Sign in's hold, an unknown refusal
+  word, the code dropped on cancel and at the end, a failed poll said, an unreadable `twg` costing the services, the record
+  line, and the re-read after an act.
+- P9 (Cancel drops a state read already out) survived until a case was written for it.
+- The first run of this pass was void and is not counted: vitest keeps transformed modules on disk, so a mutant ran an earlier
+  one's code. The cache was turned off, every mutant given a name of its own, and all of them run again.
+
 ## Slips
 
 - Two tree edits went around the file tools: this run's own edit of `continuity-generations-store.test.ts`' pinned lane
   list (a python rewrite), and a subagent's edit of two JSON literals in `twg-routes.test.ts` (`sed`). Both were reviewed in
   the diff and are tested.
+- One more on 2026-12-23: the merge conflict in `shared/refusal.ts` was resolved by a script, not the file tools. Reviewed in
+  the diff.
+- A wrong report: this run told the coordinator that the server tests' typecheck was clean while `gateway-vocab.test.ts` had a
+  type error of this branch's own (its table of refusal words lacked the new ones). It is fixed, and both server typechecks and
+  the console's pass on the finished tree.
+- The console part's tests were written after its code, not before it. Its mutants, below the server's, are the check on them.
 
 ## Gaps named for the Live switch item
 
 - `unproven` arms Live: the agent is not on this box's addresses, but no separate kernel is proven (ruling F1 stands).
+- Live is judged when the row is set, not at each call. A Live row stays Live if sessions later run on the server's host, or if
+  the pin and manifest move before their own staging has passed. Nothing can be Live before PR B, so nothing is
+  exposed now. Ruled for PR B (mail 70219): each live call also refuses `twg-sessions-here` and `twg-staging-unpassed` (for the
+  current manifest id); an unmeasured host still refuses no call, as ruling 68045 says.
 - The real `twg login` without `TERM`, and the release address, are staging's and PR B's to measure.
 
 ## Where things stand
 
-**Done in PR A (committed)**
+**Done in PR A**
 - Task 1: the vocabulary (`shared/twgManifest.ts`, the `twg` gateway row, `TWG_REFUSALS`, the `kit-gateway-cli` lane row).
 - Tasks 2 and 3: the parse, grant, argv, environment, exec form and help (`twgPolicy.ts`); the outcome classes, the answer,
   the projection and mask, the update policy and the contract check (`twgOutcome.ts`).
 - Task 4: the stdin spawner keeps stderr up to an optional cap; the runner (`twgRunner.ts`).
 - Task 5: the slot, the binary's check and the placement (`twgBinary.ts`), with the address left to PR B.
 - Task 6: the sign-in step decider and the sign-in under the pty (`twgSession.ts`), through the one pty spawner.
-- Task 7 (in part): the gateway verdict's cli order, the call door's cli arm and its own ring, a run spending the budget.
-- Task 8 (in part): the arm decider (`twgArm.ts`), the sign-in door's pre-check, Check's reading, and the doors file.
+- Task 7: the gateway verdict's cli order, the call door's cli arm and its own ring, a run spending the budget; the journal
+  (`gatewayJournal.ts`, the one writer of `kit_gateway_calls`, migration 192), handed every cli call that reached the verdict by
+  the door's one record point. It keeps a row 90 days, pruned as it writes; the figure is chosen, not measured.
+- Task 8: the arm decider (`twgArm.ts`), the sign-in door's pre-check, Check's reading, the five doors registered in
+  `server.ts` with their census set `KIT_TWG_DOORS`; and Live on `kit-gateway-cli` refused `lane-gated`, naming every cause, at
+  the Shadow lanes door and at a switch item's act alike. The settings document's writer measures no Live, so it refuses that
+  row's Live as unmeasured. One composition, `twgWiring.ts`, builds the runner, the sign-in and the facts.
+- Task 9: the Services row (`KitTwgPart.tsx`, `kitTwgWords.ts`), naming the link kernel's word, and the CLI's record line.
+- Every act stays refused on a real server until PR B: no binary is placed, no staging record, contract or update policy is
+  written, and each of those is a cause the arm and the sign-in door name.
 
-**Waiting on wave 25 (#5318, claim 11498; A7, mail 68066)**
-- The journal's migration and `GatewayJournal` (Task 7), the doors' registration in `server.ts` and their census set
-  `KIT_TWG_DOORS` (Task 8), the Services row (`shared/kit.ts`, Task 9), and `kitWords.ts` (wave 25's claim 11499, Task 9).
+**Resumed on 2026-12-23** by mail 70181, after wave 25 (#5318) landed: `origin/main` was merged once (fa05360f26), and the
+files that wave held were free or lent by their holders.
+
+**Horkos** (mail 70181): its hosted check is not required, no Horkos step was run and no text was changed for it. Its state on
+the pushed head is read on the pull request, not recorded here as a pass.
 
 **Later**
 - PR B's and PR C's tasks are expanded in their own runs once PR A lands (A9).

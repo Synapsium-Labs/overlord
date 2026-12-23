@@ -315,10 +315,32 @@ export interface SignInService {
   homes: { n: number; m: number; unmeasured: number } | null;
 }
 
+/** The Atlassian CLI's row on the Kit page (Kit wave 23): what stands between the operator and a signed-in `twg`, as the server
+ *  measured it for this answer. It is no `SignInService`: that row's doors, tools and homes do not exist for it, and a console
+ *  older than this field would draw those doors on it (D-9988). Whether the slot is signed in is NOT here: only Check, which runs
+ *  the pinned binary, can say. */
+export interface TwgServiceView {
+  /** The pinned release's version. */
+  release: string;
+  /** The pinned binary's state on the server. */
+  binary: 'placed' | 'unplaced' | 'mismatch' | 'unmeasured';
+  /** The link word the host reading came from (`local`: this server runs its sessions itself; `no-link`: no agent link is ready).
+   *  Shown to the operator before Live (coordinator's mail 68065). */
+  link: 'local' | 'same' | 'forwarded' | 'unproven' | 'unmeasured' | 'no-link';
+  /** The server process's own platform and architecture. */
+  platform: string;
+  /** Why the sign-in door would refuse now, or null. */
+  signIn: 'twg-sessions-here' | 'twg-staging-unpassed' | 'twg-platform-unsupported' | null;
+  /** The release's update policy as last read. */
+  policy: 'unmeasured' | 'clear' | 'warn' | 'refuse';
+}
+
 /** The answer of `GET /api/kit/services`. */
 export interface KitServicesAnswer {
   v: 1;
   services: SignInService[];
+  /** The Atlassian CLI's row (Kit wave 23). Absent from an older server and from one that does not wire the twg arm: no row. */
+  twg?: TwgServiceView;
 }
 
 /** The ccrc package the fleet box's install spine staged (Kit W2, K7): its content version and the skills it holds, or why
@@ -615,6 +637,9 @@ export interface KitStoreAnswer {
    *  call's (`pass`, `tool-error` when the tool answered its own error, or the refusal word) and, with an empty `tool`, a failed
    *  catalog fetch's, kept as `catalog:<word>` so it never counts as a call's outcome. */
   gatewayOAuth?: GatewayRecordView;
+  /** The Atlassian CLI's record (Kit wave 23): the `kit-gateway-cli` row's line, the shadow record its Live confirm names, kept
+   *  apart from the other two for the same reason. Absent from a server older than the field: no line. */
+  gatewayCli?: GatewayRecordView;
   /** The flow layers the pinned flows add (Kit wave 19): one row per pinned flow version, or `unreadable` with the reason when the
    *  flows could not be read. Absent from a server older than wave 19, which the console reads as "no reading". */
   flowLayers?: readonly KitFlowLayerRow[] | { unreadable: string };

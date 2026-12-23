@@ -29,11 +29,12 @@ import {
   sourceNameWords,
   kitRefusalText, layerNoticesOf, layerRowsOf, layerSavedWords, partsLine, roleRowWords, seedAppliedWords, seedCountsLine, seedEmptyMajorityWords,
   seedLeftOutLines, seedPartOf, seedRoleLayersHeldLine, sortDriftRows, sourceSavedWords, trustNoticeOf, unmeasuredWords, type KitRead, type LayerRow,
-  KIT_PART_NAMES, gatewayLineOf, gatewayOAuthLineOf, gatewayCatalogFailedLines, oauthLaneOf, type OauthLane,
+  KIT_PART_NAMES, gatewayLineOf, gatewayOAuthLineOf, gatewayCliLineOf, gatewayCatalogFailedLines, oauthLaneOf, type OauthLane,
   SERVICE_WORDS as SW, authorizeUrlOf, checkWords, pasteFinishWords, serviceHomesLine, serviceStateLine, signInNoticeOf, signInRefusalOf, signOutWords, takeSignInParam,
 } from './kitWords';
 import { SECRET_INPUT } from '../lib/secretInput';
 import { KitInstallPart } from './KitInstallPart';
+import { KitTwgPart, useSettling } from './KitTwgPart';
 import { INSTALL_WORDS as IW } from './kitInstallWords';
 import './kit.css';
 
@@ -67,18 +68,6 @@ function useKitRead<T>(call: () => Promise<KitRead<T>>): { readonly read: KitRea
   };
   useEffect(() => { mounted.current = true; void reread(); return () => { mounted.current = false; }; }, []);
   return { read, reading, reread };
-}
-
-/** F3: a write's row stays held from the press until the re-read after it has landed (the shared card hook frees `busy` before its
- *  `after` runs, and the Overlord cards keep that), so no second act is sent from the list as it stood before the write. */
-function useSettling(): { readonly settling: boolean; readonly hold: () => void; readonly settle: (read: () => Promise<unknown>) => Promise<void> } {
-  const [settling, setSettling] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const settle = async (read: () => Promise<unknown>): Promise<void> => {
-    try { await read(); } finally { if (mounted.current) setSettling(false); }
-  };
-  return { settling, hold: () => setSettling(true), settle };
 }
 
 /** What a part says when its read has no view: loading, or which read failed and why, in words. */
@@ -438,6 +427,7 @@ function ServicesPart({ ctx, read, reading, reread }: {
 }): ReactNode {
   const lane = useOauthLane();
   const rows = read?.kind === 'view' ? read.view.services : null;
+  const twg = read?.kind === 'view' ? read.view.twg : undefined;
   return (
     <div className="kit-part" data-kit-services>
       <h3 className="kit-subtitle">{SW.title}</h3>
@@ -445,6 +435,7 @@ function ServicesPart({ ctx, read, reading, reread }: {
       {rows !== null && (
         <ul className="kit-list">
           {rows.map((s) => <ServiceItem key={s.service} ctx={ctx} svc={s} lane={lane} reading={reading} reread={reread} />)}
+          {twg !== undefined && <KitTwgPart ctx={ctx} view={twg} reading={reading} reread={reread} />}
         </ul>
       )}
     </div>
@@ -485,6 +476,8 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
   const gatewayLine = kit === null ? null : gatewayLineOf(kit.gateway);
   // Kit W5 (final review I1): the OAuth services' own record, the shadow record the `kit-gateway-oauth` row's Live confirm names.
   const gatewayOAuthLine = kit === null ? null : gatewayOAuthLineOf(kit.gatewayOAuth);
+  // Kit wave 23: the Atlassian CLI's record, the shadow record the `kit-gateway-cli` row's Live confirm names.
+  const gatewayCliLine = kit === null ? null : gatewayCliLineOf(kit.gatewayCli);
   // Review 4749 F9b: a failed tool-list fetch's word, for a service the Services part reads as signed in.
   const catalogFailedLines = kit === null ? [] : gatewayCatalogFailedLines(kit.gatewayOAuth, services.read?.kind === 'view' ? services.read.view.services : null);
   const driftV = drift.read?.kind === 'view' ? drift.read.view : null;
@@ -553,6 +546,7 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
                 {gatewayLine !== null && <p className="kit-note" data-kit-gateway>{gatewayLine}</p>}
                 {gatewayOAuthLine !== null && <p className="kit-note" data-kit-gateway-oauth>{gatewayOAuthLine}</p>}
                 {catalogFailedLines.map((l) => <p key={l} className="kit-note" data-kit-gateway-oauth-failed>{l}</p>)}
+                {gatewayCliLine !== null && <p className="kit-note" data-kit-gateway-cli>{gatewayCliLine}</p>}
                 <ServicesPart ctx={ctx} read={services.read} reading={services.reading} reread={services.reread} />
                 {kit.packages.length === 0 ? <p className="kit-note">{W.noPackages}</p> : (
                   <ul className="kit-list">{kit.packages.map((p) => <PackageItem key={p.name} pkg={p} sources={kit.sources} />)}</ul>

@@ -38,6 +38,8 @@ const recordLine = (): string => `v=1 digest=${CRED_DIGEST} at=1764633600\n`;
 // Fixture words that must never reach a record: an issue key and a body text.
 const KEY = 'ZZQ-4242';
 const BODY = 'fixture-body-text-kjh3498';
+/** Stands for a value the operator registered: only the masker handed to the door knows it. It is of an issue key's own form. */
+const REGISTERED = 'QQW-7';
 
 const json = (res: LightMyRequestResponse): Record<string, any> => res.json() as Record<string, any>;
 
@@ -78,7 +80,7 @@ async function rig(o: { cli?: { lane: 'live' | 'shadow'; runner: () => TwgRunner
     attribute: async (id, uuid) => (uuid === `u-${id}` ? { ok: true } : { ok: false, error: 'stale-uuid', detail: 'stale' }),
     io: { readFileMeasured: async (p) => files.get(p) ?? { ok: false, reason: 'absent' } },
     registryDir: REG, lane, linear, now: () => NOW,
-    ...(o.cli === undefined ? {} : { cli: { lane: () => o.cli!.lane, runner: o.cli.runner } }),
+    ...(o.cli === undefined ? {} : { cli: { lane: () => o.cli!.lane, runner: o.cli.runner, mask: (t: string) => t.split(REGISTERED).join('[MASKED]') } }),
   };
   const rings = registerGatewayRoutes(app, deps);
   await app.ready();
@@ -134,6 +136,26 @@ describe('twg through the call door: the live lane', () => {
     expect(json(res)).toEqual({ ok: true, twg: { exit: 0, stdout: OK_STDOUT } });
     expect(runner.calls).toEqual([{ kind: 'op', op: 'jira.project.list', inputs: {} }]);
     expect(r.linear).not.toHaveBeenCalled();
+  });
+
+  it('what a run sends is masked before the runner is asked: by the masker handed in, then the egress profile (D-9989)', async () => {
+    const runner = fakeRunner();
+    const r = await rig({ cli: liveWith(runner) });
+    const res = await send(r, twgBody(['jira', 'workitem', 'comment', 'add', 'ZZQ-1', `--body=${BODY} ${REGISTERED} Authorization: Bearer fixtureHdrTok7`]));
+    expect(res.statusCode, res.body).toBe(200);
+    expect(runner.calls).toHaveLength(1);
+    const sent = runner.calls[0] as { inputs: Record<string, string> };
+    expect(sent.inputs['key']).toBe('ZZQ-1');
+    expect(sent.inputs['body']).toContain(`${BODY} [MASKED]`);
+    expect(sent.inputs['body']).not.toContain('fixtureHdrTok7');
+  });
+
+  it('a value whose masked form no longer fits its type is twg-input-refused, with no run (D-9989)', async () => {
+    const runner = fakeRunner();
+    const r = await rig({ cli: liveWith(runner) });
+    expectWord(await send(r, twgBody(['jira', 'workitem', 'get', REGISTERED])), 'twg-input-refused', REFUSAL_STATUS['twg-input-refused']);
+    expect(runner.calls).toEqual([]);
+    expect(r.rings.cliRing.view().counts.live).toEqual({ 'twg-input-refused': 1 });
   });
 
   it('a hand launch reads through it too', async () => {

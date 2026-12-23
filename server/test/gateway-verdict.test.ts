@@ -11,7 +11,7 @@ import { KIT_LANE_WORDS, type KitEntry, type KitPin } from '../../shared/kit.js'
 import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
 import { emptyBudgetState } from '../src/kit/gatewayBudget.js';
 import {
-  PASSTHROUGH_CATALOG_MAX_AGE_MS, gatewayAnswerOutcome, gatewayCallBodyOf, gatewayCallVerdict, gatewayCallerOf, gatewayLinearParts,
+  PASSTHROUGH_CATALOG_MAX_AGE_MS, gatewayAnswerOutcome, gatewayCliInputs, gatewayCallBodyOf, gatewayCallVerdict, gatewayCallerOf, gatewayLinearParts,
   gatewayPassthroughInput, gatewayToolsServices, gatewayToolsVerdict, gatewayVerdict, passthroughCatalogAwaited, passthroughCatalogDue, passthroughRefusal,
   passthroughSignInOf, type GatewayFacts, type Measured, type PassthroughToolsFacts,
 } from '../src/kit/gatewayVerdict.js';
@@ -459,6 +459,19 @@ describe('the passthrough verdict (Kit W5 Task 7): service, sign-in, tool from t
     expect(out.ok).toBe(true);
     if (out.ok) expect(Object.hasOwn(out.input, '__proto__')).toBe(true);
     expect(gatewayPassthroughInput({ a: 1, b: 2 }, () => 'same')).toEqual({ ok: false });
+  });
+
+  it("a twg run's inputs are masked by the same composition, and one whose masked form no longer fits its type is null (D-9989)", () => {
+    const shaped = `sk-${'A1b2C3d4E5f6G7h8'.repeat(3)}`;
+    const registered = 'fixture-registered-value-Wq3Er5';
+    const mask = (t: string): string => SHAPE_ONLY_MASKER.maskText(t).split(registered).join('[MASKED]').split('QQW-7').join('[MASKED]');
+    const call = (key: string, body: string) => ({ kind: 'op' as const, op: 'jira.workitem.comment.add' as const, inputs: { key, body } });
+    const out = gatewayCliInputs(call('ZZQ-1', `see ${shaped} and ${registered}; Authorization: Bearer fixtureHdrTok7`), mask);
+    expect(out).toMatchObject({ key: 'ZZQ-1', body: expect.stringMatching(/^see /) });
+    for (const secret of [shaped, registered, 'fixtureHdrTok7']) expect(out!['body']).not.toContain(secret);
+    expect(gatewayCliInputs(call('ZZQ-1', 'plain words'), mask)).toEqual({ key: 'ZZQ-1', body: 'plain words' });
+    expect(gatewayCliInputs(call('QQW-7', 'plain words'), mask), 'a masked key is no issue key').toBeNull();
+    expect(gatewayCliInputs(call('ZZQ-1', 'plain words'), () => 'same'), 'two keys masked to one text').toBeNull();
   });
 
   it('an input nested too deep to walk is refused, never sent', () => {

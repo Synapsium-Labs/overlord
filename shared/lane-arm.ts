@@ -627,6 +627,10 @@ export const LANE_ARM_TEXT = {
   recordUnreadable: 'The server could not count this lane\'s shadow record',
   /** A Kit launch row's Live asked with no measurement of the fleet box's package store (Kit W24): refused as unreadable. */
   kitStoreNotMeasured: 'The kit package store was not measured, so this lane stays in shadow',
+  /** The Atlassian CLI row's Live asked with no reading of what it needs (Kit wave 23): refused as unreadable. */
+  twgNotMeasured: 'What the Atlassian CLI needs before Live was not measured, so this lane stays in shadow',
+  /** The Atlassian CLI row's Live refused: every cause that stands (`twgArm.ts#TWG_ARM_CAUSE_TEXT`), in its order. */
+  twgRefused: (causes: readonly string[]): string => `The Atlassian CLI cannot go live yet: ${causes.join('; ')}.`,
   quizBaseline: {
     recorded: (date: string): string => `Replay quiz baseline: recorded ${date}`,
     notYet: 'Replay quiz baseline: not yet',
