@@ -28,15 +28,17 @@
 //     [--shard i/n]
 //     $GITHUB_OUTPUT: files=<this shard's quarantined files>, timing=<its timing files>, exclude=<--exclude <file> …>;
 //     with --files, the list less every quarantined and timing file goes to --run-out, one per line (empty when nothing
-//     is left to run). --shard is for a plan made with no durations, whose list is every shard's (timing.mjs
-//     `splitShard`): `files` and `timing` are then this shard's share.
+//     is left to run). --shard is then for a plan made with no durations, whose list is every shard's (timing.mjs
+//     `splitShard`): `files` and `timing` are this shard's share.
+//     Without --files (the pwa and browser shards, whose vitest finds the files itself), `files` is every quarantined
+//     file on every shard, `timing` is --shard's share, and `exclude` names all of both lists (`splitFound`).
 //   node ../.github/ci/retry.mjs plan --package P --event E --exit N --results <reporter json>
 //     $GITHUB_OUTPUT: verdict=green|retry|red, retry=<files>. Exits 1 on red.
 //   node ../.github/ci/retry.mjs verdict --package P --files "<retried>" --results <retry reporter json>
 //     --job <check name> --out <flakes dir>. Writes <dir>/retry.json, an annotation and a summary; exits 1 on red.
 //   node ../.github/ci/retry.mjs quarantine-report --package P --results <reporter json> --job <check name>
 //     --out <flakes dir>. Writes <dir>/quarantine.json and a summary line; always exits 0.
-//   node ../.github/ci/retry.mjs timing --package server --files "<the Timing step's>" --results <its reporter json>
+//   node ../.github/ci/retry.mjs timing --package server|browser --files "<the Timing step's>" --results <its report>
 //     Judges the Timing step (timing.mjs `judgeTiming`): exits 1, naming each file at fault on stderr, unless every
 //     file passed with every case the list names. Run it with the Timing step's environment: a recorded allowed skip
 //     is weighed against it.
@@ -51,7 +53,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { activeQuarantine, listDay } from './quarantine.mjs';
-import { judgeTiming, readTimingList, splitShard, TIMING_LIST } from './timing.mjs';
+import { judgeTiming, readTimingList, splitFound, splitShard, TIMING_LISTS } from './timing.mjs';
 
 process.exitCode = 1;
 
@@ -231,8 +233,11 @@ function loadQuarantine(o) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-/** The timing list, which names server tests only: another package has none. @param {{ dir: string }} p */
-const loadTiming = (p) => (p.dir === 'server' ? readTimingList(fileURLToPath(new URL(`../../${TIMING_LIST}`, import.meta.url))) : []);
+/** The package's timing list; empty for a package that may have none. @param {{ name: string }} p */
+function loadTiming({ name }) {
+  if (name !== 'server' && name !== 'browser') return [];
+  return readTimingList(fileURLToPath(new URL(`../../${TIMING_LISTS[name].list}`, import.meta.url)), name);
+}
 
 /** @param {Record<string, string>} o */
 const todayOf = (o) => listDay(o.today);
@@ -288,10 +293,18 @@ function run(cmd, o) {
     const p = pkgOf(o);
     const held = new Set(activeQuarantine(loadQuarantine(o), todayOf(o)).map((e) => e.file).filter(p.has).map((f) => rel(p.dir, f)));
     const timing = new Set(loadTiming(p).map((e) => rel(p.dir, e.file)));
-    const mine = splitShard({ files: o.files === undefined ? [...held] : words(o.files), held, timing, shard: o.shard ?? null });
-    if (o.files !== undefined) writeFileSync(need(o, 'run-out'), mine.test.map((f) => `${f}\n`).join(''));
+    const shard = o.shard ?? null;
+    /** @param {string[]} files @param {string[]} timed @param {string[]} exclude */
+    const say = (files, timed, exclude) => output({ files: files.join(' '), timing: timed.join(' '), exclude: exclude.map((f) => `--exclude ${f}`).join(' ') });
+    if (o.files === undefined) {
+      const mine = splitFound({ held: [...held], timing: [...timing], shard });
+      say(mine.held, mine.timing, mine.exclude);
+      return 0;
+    }
+    const mine = splitShard({ files: words(o.files), held, timing, shard });
+    writeFileSync(need(o, 'run-out'), mine.test.map((f) => `${f}\n`).join(''));
     const files = [...held].filter((f) => mine.held.includes(f)); // in the list's order
-    output({ files: files.join(' '), timing: mine.timing.join(' '), exclude: files.map((f) => `--exclude ${f}`).join(' ') });
+    say(files, mine.timing, files);
     return 0;
   }
   if (cmd === 'plan') {

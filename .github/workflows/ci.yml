@@ -1929,10 +1929,12 @@ jobs:
       # and fails nothing itself; `Plan the retry` judges it (.github/ci/retry.mjs), and a failed file is retried
       # once, alone, off a pull request. A retry or a quarantined run is a vitest run of its own, so its global
       # setup builds the PWA once more.
+      # Timing files (issues #3589 and #4660; .github/ci/timing.mjs, pwa/browser/timing-files.json) leave every shard's
+      # Test the same way. The split deals each one to one shard, whose Timing step runs it.
       - name: Quarantine list
         id: quarantine
         if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true'
-        run: node .github/ci/retry.mjs quarantine --package browser
+        run: node .github/ci/retry.mjs quarantine --package browser --shard ${{ matrix.shard }}/${{ matrix.total }}
 
       # Local binary, never npx (see the test matrix above).
       - name: Test
@@ -1974,6 +1976,27 @@ jobs:
           RETRY: ${{ steps.retry-plan.outputs.retry }}
           JOB: browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}
         run: node ../.github/ci/retry.mjs verdict --package browser --files "$RETRY" --results "$RUNNER_TEMP/retry.json" --job "$JOB" --out "$RUNNER_TEMP/flakes"
+
+      # The shard's timing files (issue #4660, pwa/browser/timing-files.json): each holds what a screen does to a fixed
+      # time limit, and beside other files a correct change fails it. So they run after Test, one at a time, once, with
+      # no retry, whatever Test and its retry did. No `--shard`: the split dealt them. The judge then refuses the shard
+      # unless each file passed with every case the list names.
+      - name: Timing
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.quarantine.outputs.timing != '' && !cancelled()
+        working-directory: pwa
+        env:
+          TIMING: ${{ steps.quarantine.outputs.timing }}
+        run: |
+          # Word-split on purpose: one pwa-relative path per word.
+          # shellcheck disable=SC2086
+          CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/timing.json" CCRC_CASE_STATES=1 ./node_modules/.bin/vitest run --config vitest.browser.config.ts --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=../.github/ci/file-times-reporter.mjs $TIMING
+
+      - name: Judge the timing files
+        if: env.CCRC_LEG == 'run' && steps.reach.outputs.skip != 'true' && steps.queue-reach.outputs.skip != 'true' && steps.quarantine.outputs.timing != '' && !cancelled()
+        working-directory: pwa
+        env:
+          TIMING: ${{ steps.quarantine.outputs.timing }}
+        run: node ../.github/ci/retry.mjs timing --package browser --files "$TIMING" --results "$RUNNER_TEMP/timing.json"
 
       # The only step of a shard that cannot fail its job (see server-shard's).
       - name: Quarantined files

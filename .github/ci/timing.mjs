@@ -5,8 +5,11 @@
 // their own, after Test, one at a time (ci.yml's `Timing`), and a judge refuses the shard unless every named case ran
 // and passed. This module is the list's one reader and holds the three decisions; `retry.mjs` is their command line
 // (its `quarantine` split and its `timing` judge), and the planners (`select.mjs`, `fast-plan.mjs`) cost with it.
+// The browser shards do the same with a list of their own (issue #4660;
+// docs/superpowers/specs/2026-12-23-ci-browser-timing-design.md), whose checks hold a cost to a fixed limit.
 //
-// The list is `server/test/timing-files.json`, beside the tests it names:
+// The lists are `server/test/timing-files.json` and `pwa/browser/timing-files.json` (`TIMING_LISTS`), beside the tests
+// they name, in one format:
 //
 //   [{ "file": "server/test/x.test.ts",
 //      "cases": [{ "pattern": "> a case's name$",
@@ -24,14 +27,23 @@ import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { quarantinedFiles } from './quarantine.mjs';
 
-/** Where the list lives, repo-relative. */
-export const TIMING_LIST = 'server/test/timing-files.json';
+/**
+ * The packages that may have a timing list, by `retry.mjs`'s package name: where each list lives, repo-relative, and the
+ * files it may name. The pwa and browser shards share a directory, so the name decides, never the directory.
+ */
+export const TIMING_LISTS = Object.freeze({
+  server: { list: 'server/test/timing-files.json', names: /^server\/test\/\S+\.test\.ts$/, shape: 'server/test/….test.ts' },
+  browser: { list: 'pwa/browser/timing-files.json', names: /^pwa\/browser\/\S+\.browser\.test\.tsx?$/, shape: 'pwa/browser/….browser.test.ts(x)' },
+});
+/** The server's list, which the shard planners cost with. */
+export const TIMING_LIST = TIMING_LISTS.server.list;
 
 /**
  * @typedef {{ when: { env: string, isNot: string }, reason: string }} AllowedSkip
  * @typedef {{ pattern: string, allowedSkip?: AllowedSkip }} TimingCase
  * @typedef {{ file: string, cases: TimingCase[] }} TimingEntry
  * @typedef {{ name: string, state?: string, cases?: Array<{ name: string, state: string }> }} TimedResult
+ * @typedef {keyof typeof TIMING_LISTS} TimingPackage
  */
 
 /** @param {unknown} v @returns {v is Record<string, unknown>} */
@@ -55,16 +67,20 @@ function caseProblem(c) {
   return null;
 }
 
-/** Every rule the list breaks, one line each; empty when it holds. @param {unknown} list @returns {string[]} */
-export function timingListProblems(list) {
+/**
+ * Every rule `pkg`'s list breaks, one line each; empty when it holds.
+ * @param {unknown} list @param {TimingPackage} [pkg] @returns {string[]}
+ */
+export function timingListProblems(list, pkg = 'server') {
+  const { names, shape } = TIMING_LISTS[pkg];
   if (!Array.isArray(list)) return ['not a JSON array'];
   /** @type {string[]} */
   const problems = [];
   const seen = new Set();
   list.forEach((e, i) => {
     const at = `entry ${i + 1}`;
-    if (!isObject(e) || typeof e.file !== 'string' || !/^server\/test\/\S+\.test\.ts$/.test(e.file)) {
-      problems.push(`${at}: file is not a server/test/….test.ts path`);
+    if (!isObject(e) || typeof e.file !== 'string' || !names.test(e.file)) {
+      problems.push(`${at}: file is not a ${shape} path`);
       return;
     }
     if (seen.has(e.file)) problems.push(`${at}: ${e.file} is listed twice`);
@@ -79,17 +95,17 @@ export function timingListProblems(list) {
 }
 
 /**
- * The list in `file`. Only a path that is not there reads as empty (above); a link to nothing is there, and throws.
- * @param {string} file @returns {TimingEntry[]}
+ * `pkg`'s list, in `file`. Only a path that is not there reads as empty (above); a link to nothing is there, and throws.
+ * @param {string} file @param {TimingPackage} [pkg] @returns {TimingEntry[]}
  */
-export function readTimingList(file) {
+export function readTimingList(file, pkg = 'server') {
   if (lstatSync(file, { throwIfNoEntry: false }) === undefined) return [];
   /** @type {unknown} */
   let list;
   try { list = JSON.parse(readFileSync(file, 'utf8')); } catch (e) {
     throw new Error(`the timing list ${file} could not be read: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const problems = timingListProblems(list);
+  const problems = timingListProblems(list, pkg);
   if (problems.length > 0) throw new Error(`the timing list ${file} is malformed: ${problems.join('; ')}`);
   return /** @type {TimingEntry[]} */ (list);
 }
@@ -129,6 +145,24 @@ export function splitShard({ files, held, timing, shard }) {
     test: files.filter((f) => !aloneSet.has(f)),
     timing: mine.filter((f) => !held.has(f)),
     held: mine.filter((f) => held.has(f)),
+  };
+}
+
+/**
+ * The same for a shard whose vitest finds its own files (the pwa and browser shards), so Test is told what to leave out
+ * instead of what to run: every held and every timing file, on every shard, or another shard's Test would run it too.
+ * The held files stay whole on every shard, because their step passes vitest `--shard`; the Timing step does not, so the
+ * timing files that are not held are dealt here, by `splitShard`'s rule.
+ *
+ * @param {{ held: string[], timing: string[], shard: string | null }} o
+ * @returns {{ held: string[], timing: string[], exclude: string[] }}
+ */
+export function splitFound({ held, timing, shard }) {
+  const due = timing.filter((f) => !held.includes(f));
+  return {
+    held,
+    timing: splitShard({ files: due, held: new Set(), timing: new Set(due), shard }).timing,
+    exclude: [...held, ...due],
   };
 }
 

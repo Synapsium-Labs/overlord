@@ -227,7 +227,8 @@ describe('the CLI the shard steps call', () => {
     // the pwa suite takes its own package's entries, as excludes
     const p = cli(['quarantine', '--package', 'pwa', '--quarantine', quarantine, '--today', TODAY], pkg);
     expect(p.out).toEqual({ files: 'test/ui.test.tsx', timing: '', exclude: '--exclude test/ui.test.tsx' });
-    expect(cli(['quarantine', '--package', 'browser', '--quarantine', quarantine, '--today', TODAY], pkg).out).toEqual({ files: '', timing: '', exclude: '' });
+    // the browser suite has no entry here; what its own timing list adds is held in ci-browser-timing.test.ts
+    expect(cli(['quarantine', '--package', 'browser', '--quarantine', quarantine, '--today', TODAY], pkg).out.files).toBe('');
   });
 
   it('plan: a merge-queue run retries its failed files; a pull request is red and exits 1', () => {

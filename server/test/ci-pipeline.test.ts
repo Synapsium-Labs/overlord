@@ -1924,8 +1924,9 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
   it('checks out, sets up Node 22, installs pwa with npm ci, and runs the browser config with the local vitest', () => {
     const s = steps(job('browser-pwa'));
     // Seven, and the six flake steps of fast-merge plan PR 1 (the quarantine list, the plan, the retry, its judge, the
-    // quarantined files and their record), pinned in the flakes block.
-    expect(s, 'the browser leg has exactly thirteen steps (the two asks are the second and third)').toHaveLength(13);
+    // quarantined files and their record), pinned in the flakes block; and the timing files' step and its judge
+    // (issue #4660), pinned in ci-browser-timing.test.ts.
+    expect(s, 'the browser leg has exactly fifteen steps (the two asks are the second and third)').toHaveLength(15);
     // A version pin is a deliberate edit, so a future bump reds it again
     // (D-6739: the pins name the majors #364 moved to).
     expect(s[0]).toMatch(/^ {6}- uses: actions\/checkout@v7\n/);
@@ -2823,7 +2824,8 @@ describe('ci.yml: flakes are retried once off a pull request, and quarantined fi
       expect(list, id).toMatch(/^ {8}id: quarantine$/m);
       expect(list, id).toContain(pkg === 'server'
         ? 'retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"'
-        : `        run: node .github/ci/retry.mjs quarantine --package ${pkg}\n`);
+        // Only the browser split is told its shard: it alone has a timing list to deal (issue #4660).
+        : `        run: node .github/ci/retry.mjs quarantine --package ${pkg}${pkg === 'browser' ? ' --shard ${{ matrix.shard }}/${{ matrix.total }}' : ''}\n`);
       if (pkg !== 'server') {
         expect(step(job(id), 'Test'), id).toContain('          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}\n');
         expect(runScript(step(job(id), 'Test')).match(/\$EXCLUDE/g)?.length, `${id}: every vitest run of Test excludes the quarantined files`)
