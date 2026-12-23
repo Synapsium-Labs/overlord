@@ -45,8 +45,8 @@ export const TWG_INPUT_TYPES = {
   'space-key': { kind: 'pattern', re: /^[A-Za-z0-9~]{1,255}$/ },
   limit: { kind: 'integer', min: 1, max: 100 },
   // An opaque page token: base64-like, at most 512 bytes, never beginning with a path or option character. Staging (§4.4)
-  // checks the real tokens against it; a narrower grammar than the service's refuses `twg-input-refused`, never runs. No `://`, so
-  // an address is never a token.
+  // checks the real tokens against it; a narrower grammar than the service's refuses `twg-input-refused`, never runs. A value
+  // that holds `://` is refused; a scheme without it (`https:/x`) is not (plan, Task 12b).
   cursor: { kind: 'pattern', re: /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9+/=_.:~-]{0,511}$/ },
   query: { kind: 'text', maxBytes: 2000, newlines: false },
   text: { kind: 'text', maxBytes: 32 * 1024, newlines: true },

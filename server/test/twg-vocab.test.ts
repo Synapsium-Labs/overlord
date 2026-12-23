@@ -77,7 +77,7 @@ describe('the twg manifest (Kit wave 23 Task 1)', () => {
     ]);
   });
 
-  it('a page token is opaque text and never an address (review 6539 m5)', () => {
+  it('a page token is opaque text and never holds :// (review 6539 m5)', () => {
     const cursor = TWG_INPUT_TYPES.cursor;
     for (const v of ['abc123', 'eyJhIjoxfQ==', 'a:b', 'a/b', 'a//b', 'a:/b']) expect(matches(cursor, v), v).toBe(true);
     for (const v of ['https://example.com/x', 'http://127.0.0.1', 'a://b', 'x=y://z']) expect(matches(cursor, v), v).toBe(false);

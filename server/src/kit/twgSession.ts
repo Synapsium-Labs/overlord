@@ -59,9 +59,11 @@ export interface TwgSignIn {
   state(owner: string): TwgSignInState;
   /** True when a flow of that owner was running and is now stopped; the owner then reads `none`. */
   cancel(owner: string): boolean;
-  /** Runs `act` while no sign-in runs and none can begin (sign-out's hold): every flow is ended whoever began it, a start still
-   *  being prepared is refused `twg-busy`, and `act` waits until each process group is gone. `busy`: one could not be shown gone
-   *  in time, and `act` did not run. */
+  /** Runs `act` while no sign-in runs and none can begin (sign-out's hold): every flow still running is ended whoever began it,
+   *  its whole group signalled, a start still being prepared is refused `twg-busy`, and `act` waits until each sign-in counts as
+   *  gone: its leader has exited and no SIGKILL is still owed to its group. One that ended by itself counts as gone at its leader's
+   *  exit, its group neither signalled nor probed (PR B, Task 12b). `busy`: one did not count as gone in time, and `act` did not
+   *  run. */
   withNone<T>(act: () => Promise<T>): Promise<{ kind: 'done'; value: T } | { kind: 'busy' }>;
 }
 
@@ -88,7 +90,7 @@ interface Flow {
   device: boolean;
   nSent: boolean;
   ended: boolean;
-  /** The leader has exited. With no SIGKILL still owed to its group, the flow's processes are gone. */
+  /** The leader has exited. With no SIGKILL still owed to its group, the flow counts as gone; its group is not probed. */
   exited: boolean;
   gone: Promise<void>;
   setGone: () => void;
@@ -120,7 +122,7 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
    *  never began. A start frees only its own hold. */
   let occupied: symbol | null = null;
   let active: Flow | null = null;
-  /** Every flow whose processes are not yet known to be gone, an ended one's included. */
+  /** Every flow that does not yet count as gone (`goneIfDone`), an ended one included. */
   const live = new Set<Flow>();
   /** `withNone` calls running now, and how many there have been: a start prepared across one never spawns. */
   let holds = 0;

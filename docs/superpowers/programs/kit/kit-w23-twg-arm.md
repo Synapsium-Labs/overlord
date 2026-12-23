@@ -93,8 +93,8 @@ A third pass on 2026-12-23, over fix round 1's guards: 36 mutants, all killed, i
 What the earlier passes claimed and did not show:
 - The second pass lists `server.ts` as covered. It held no mutant for the masker that file hands the cli door, and none was red for it
   before this round (F5).
-- The first pass counted the runner's `invalidate` as killed. Its guard against a check begun before it was never mutated, and nothing
-  called it, so both have left PR A (F7).
+- The first pass counted the runner's `invalidate` as killed. Its guard against a check begun before it was never mutated and had no
+  case. Production code never called `invalidate`, so both have left PR A (F7).
 - The first pass's "cancel stops the group" showed the leader stopped and no more (F6).
 
 ## Slips
@@ -131,8 +131,13 @@ Its two items on sign-out:
 - A busy runner skips `logout`, and the files are removed all the same.
 
 And from this round: the update policy (D-10045); Check's unmeasured word (D-10046); forgetting the runner's binary check after a
-placement (the guard and `invalidate` left PR A, where nothing called them and no case held them, F7); and mail 70219's two refusals
-on each live call.
+placement (F7: its generation guard and `invalidate` left PR A, where production code called neither. The guard had no case.
+`invalidate` had one, "remembers a placed answer until invalidate, then answers mismatch for changed bytes" in
+`twg-runner.test.ts`, which was rewritten when it was removed); and mail 70219's two refusals on each live call.
+
+From review 6547, both measured in staging first:
+- A sign-in that ends by itself counts as gone when its leader exits; its process group is neither signalled nor probed.
+- The cursor refuses `://` only, so a leading scheme without it (`https:/x`) still passes.
 
 ## Where things stand
 
@@ -161,6 +166,10 @@ files that wave held were free or lent by their holders.
 
 **Fix round 1 on 2026-12-23** (mail 70346, review run 6539 on 8fb06758d8, not pass): `origin/main` was merged once more (d245b41bd5),
 the nine findings and minors m3 and m5 to m8 were fixed, and the documents were corrected against the code.
+
+**Fix round 2 on 2026-12-23** (mail 70429, review run 6547 on 4dd0c1391a, not pass on one sentence of this note): text only. This
+note, the comments on what the sign-out hold and the cursor do, one test title, and two more items for PR B. The test comment that
+said only the hold's own SIGKILL could end the child that soon is dropped: no case times it.
 
 **Horkos** (mail 70181): its hosted check is not required, no Horkos step was run and no text was changed for it. On 8fb06758d8 the
 review read it as failed. Its state on a later head is read on the pull request.

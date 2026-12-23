@@ -221,7 +221,8 @@ describe('the device code\'s window', () => {
   });
 });
 
-// Review 6539 F2: sign-out's hold. No sign-in process is left when the files go, whoever began it, and none starts meanwhile.
+// Review 6539 F2: sign-out's hold. Every sign-in still running is ended before the files go, whoever began it, and none starts
+// meanwhile.
 describe('withNone', () => {
   it('ends another session\'s sign-in, and acts only once its whole group is gone', async () => {
     const rig = await rigOf({ scenario: 'stubborn' });
@@ -248,7 +249,6 @@ describe('withNone', () => {
     s.cancel('owner-a');
     await until(() => pidGone(rec.pid), 1500, 'the leader to be gone');
     expect(pidGone(child)).toBe(false);
-    // Within the 2 s grace, so only the hold's own SIGKILL ends it this soon.
     expect(await s.withNone(async () => { await until(() => pidGone(child), 800, 'the child to be gone'); return 'acted'; }))
       .toEqual({ kind: 'done', value: 'acted' });
   }, 30_000);
