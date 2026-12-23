@@ -102,4 +102,6 @@ Two known limits of reading a request from frames:
 - **A press the door recorded live, where the row is lowered before the lane reads it.** A shadow pass reads the request
   and makes no due of it, so nothing renews. The request keeps Requested until the generation moves or the page is
   reloaded: the door's answer outranks a frame's `lane` (review 6537 G1), and a frame cannot tell this lowering from a frame
-  older than the press.
+  older than the press. The coordinator accepted it as a known limit, with no new wire field in this PR. The fact that would
+  close it is the sample's wall time on the frame: with it, the console could tell a lane pass after the press from one
+  before it.
