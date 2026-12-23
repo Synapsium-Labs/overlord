@@ -915,7 +915,7 @@
   }
   .shell-detail:has(> .phone-settings) .ref-session-head {
     column-gap: var(--sp-1);
-    padding-inline: var(--sp-1);
+    padding-inline: var(--sp-2);
   }
   /* Only the action row shares space with Settings. The title keeps
      the full line when it wraps beneath the actions. */
