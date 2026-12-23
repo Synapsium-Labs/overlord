@@ -620,6 +620,102 @@ describe('fresh Server SSH transcripts', () => {
   });
 });
 
+describe('install.sh --pair-preflight: check the route before either install', () => {
+  // @promise OVD-S163
+  it.fails('keeps an offered key untrusted and requires a fresh verified answer after handoff', () => {
+    const { route, check, offered, trusted, reply, identity, account, hostKey } = routeFixture();
+    const m = route(offered + 'No ED25519 host key is known for fleet-key and you have requested strict checking.\r\n'
+      + 'Host key verification failed.\r\n');
+    check(m, runPipe, 14, { preflight: 'needs-terminal', reason: 'first-contact', offeredKey: hostKey });
+    Object.assign(m.env, { ROUTE_ERR: trusted, ROUTE_OUT: reply, ROUTE_RC: '0' });
+    check(m, runPipe, 0, { preflight: 'reachable', identity, account, hostKey });
+  });
+
+  // @promise OVD-S161
+  it.fails('reads the actual remote identity and negotiated key on a clean Server, from file and pipe', () => {
+    const { route, check, trusted, identity, account, hostKey } = routeFixture();
+    for (const run of [runFile, runPipe]) {
+      for (const opts of [{}, { os: 'macos', arch: 'arm64' }] as const) {
+        for (const id of [identity, 'fedcba9876543210'.repeat(2), '01234567-89AB-CDEF-0123-456789ABCDEF']) {
+          const m = route(trusted, id + '\n' + account + '\n', 0, opts);
+          check(m, run, 0, { preflight: 'reachable', identity: id, account, hostKey });
+        }
+      }
+    }
+  });
+
+  // @promise OVD-S162
+  it.fails('refuses changed and revoked keys, transport failures and unproven denials without terminal advice', () => {
+    const { route, check, offered, trusted } = routeFixture();
+    check(route('interrupted\n', '', 130), runPipe, 12, { preflight: 'unreachable' });
+    for (const diagnostic of [
+      offered + '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+      offered + '@       WARNING: REVOKED HOST KEY DETECTED!               @',
+      'Connection timed out', 'Connection refused', 'Host key verification failed.',
+      trusted + 'Permission denied (publickey).', 'Permission denied (publickey).',
+    ]) {
+      check(route(diagnostic + '\r\n'), runPipe, 12, { preflight: 'unreachable' });
+    }
+  });
+
+  // @promise OVD-S164
+  it.fails('requires one complete identity answer and positive verification of a single negotiated key', () => {
+    const { overlongRoute, route, check, identity, reply, offered, trusted, hostKey } = routeFixture();
+    check(overlongRoute(), runPipe, 13, { preflight: 'unmeasured' });
+    for (const output of ['', reply + reply, 'bad\nuser-a\n', identity + '\nother\n', reply + 'extra\n']) {
+      check(route(trusted, output, 0), runPipe, 13, { preflight: 'unmeasured' });
+    }
+    for (const diagnostic of [offered, '', offered.replace(hostKey, 'SHA256:' + 'B'.repeat(43)) + trusted]) {
+      check(route(diagnostic, reply, 0), runFile, 13, { preflight: 'unmeasured' });
+    }
+    const missing = route('', '', 255);
+    rmSync(join(missing.bin, 'ssh'));
+    check(missing, runPipe, 13, { preflight: 'unmeasured' });
+  });
+
+  // @promise OVD-S165
+  it.fails('validates before external calls and isolates direct probes from configured sharing and forwarding', () => {
+    const { route, check, trusted, reply, identity, account, hostKey } = routeFixture();
+    const invalid = routeMachine();
+    traceStubs(invalid);
+    const before = trees(invalid);
+    for (const bad of [
+      [], ['--json'], ['fleet-a'], ['fleet-a', '--json', '--yes'], ['fleet-a', '--json', '--json'],
+      ['fleet-a', '--json', '--pair-preflight', 'fleet-b'],
+      ...['', '-o', '@host', 'a b', 'host:22', 'user@/path', 'a;false', 'a..b', 'x'.repeat(256)].map(dest => [dest, '--json']),
+    ]) {
+      expect(runFile(invalid, ['--pair-preflight', ...bad]).code).toBe(2);
+    }
+    expect(trees(invalid)).toEqual(before);
+    expect(readdirSync(invalid.rec)).toEqual([]);
+    const m = route(trusted, reply, 0);
+    writeFileSync(join(m.home, '.ssh', 'config'), 'Host *\n ControlMaster auto\n ControlPath shared\n ForwardAgent yes\n ForwardX11 yes\n');
+    check(m, runPipe, 0, { preflight: 'reachable', identity, account, hostKey });
+    const calls = readFileSync(join(m.rec, 'ssh-argv'), 'utf8').split('\0\0').filter(Boolean)
+      .map(call => call.split('\0')).filter(argv => !argv.includes('-G'));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const argv of calls) {
+      const dest = argv.indexOf('user-a@fleet-a');
+      expect(dest).toBeGreaterThan(0);
+      const options: string[] = [];
+      for (let i = 0; i < dest; i++) {
+        if (argv[i] === '-o') options.push(argv[++i]);
+        else if (argv[i].startsWith('-o')) options.push(argv[i].slice(2));
+      }
+      // A later duplicate cannot repair an unsafe first value.
+      for (const option of ['StrictHostKeyChecking=yes', 'BatchMode=yes', 'ControlMaster=no', 'ControlPath=none',
+        'IdentityAgent=none', 'ForwardAgent=no', 'ClearAllForwardings=yes', 'ForwardX11=no',
+        'PermitLocalCommand=no', 'UpdateHostKeys=no']) {
+        const key = option.split('=')[0].toLowerCase();
+        expect(options.filter(value => value.split('=')[0].toLowerCase() === key)).toEqual([option]);
+      }
+      for (const key of ['UserKnownHostsFile', 'GlobalKnownHostsFile']) {
+        expect(options.filter(value => value.startsWith(key + '='))).toHaveLength(1);
+      }
+    }
+  });
+});
+
 describe('install.sh bootstrap: the pipe, closed stdin and the terminal', () => {
   it('cat install.sh | bash with no terminal: prints the plan, asks nothing, exits 2, changes nothing', () => {
     const m = machine();
