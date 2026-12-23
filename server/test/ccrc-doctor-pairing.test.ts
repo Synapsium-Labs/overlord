@@ -3,10 +3,11 @@
 // agent refuses every connection. Doctor reads that as not-paired, with the step that pairs it, never as a fault of the
 // box and never as a crash. The `fleet` check owns it: on a fleet box it otherwise SKIPs (no server address here).
 import { describe, it, expect } from 'vitest';
-import { writeFileSync, rmSync, chmodSync, mkdirSync } from 'node:fs';
+import { writeFileSync, rmSync, chmodSync, mkdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { removeTmpFixturesEachTest } from './tmpHelpers.js';
-import { installDoctorHooks, writeUnitFile, removeUnitFile, writeCcrcEnv, runDoctor, healthy, anyVerdictFor } from './ccrc-doctorFixture.js';
+import { installDoctorHooks, writeUnitFile, removeUnitFile, writeCcrcEnv, runDoctor, healthy, anyVerdictFor, unitDirOf, unitFileOf } from './ccrc-doctorFixture.js';
+import { itLinux } from './platformFixtures.js';
 
 removeTmpFixturesEachTest();
 installDoctorHooks();
@@ -72,5 +73,48 @@ describe('ccrc doctor: a fleet box with no pairing yet reads not-paired', () => 
     const home = healthy('ccrc-doctor-server-not-fleet-');
     const r = runDoctor(home);
     expect(r.stdout).not.toMatch(/not-paired/);
+  });
+});
+
+// The two sync checks on an unpaired fleet box (call 7288). Their service units skip each run while agent.env is absent
+// (ConditionPathExists), so neither projection is ever written before the pairing: each check SKIPs not paired yet, and
+// the `fleet` check's not-paired WARN is the one signal. A file that stands but cannot be read still FAILs, and a paired
+// box with no projection keeps today's WARN inside the grace and FAIL past it (systemd timers: Linux only).
+describe.each([
+  { check: 'pool-sync', timer: 'ccd-pool-sync.timer' },
+  { check: 'update-sync', timer: 'ccd-update-sync.timer' },
+])('ccrc doctor: $check on a fleet box with its timer installed', ({ check, timer }) => {
+  const withTimer = (home: string, installedAgo: number): string => {
+    writeUnitFile(home, timer);
+    writeFileSync(join(home, 'fixture-unit-' + timer), 'active\n');
+    const at = Date.now() / 1000 - installedAgo;
+    utimesSync(join(unitDirOf(home), unitFileOf(timer)), at, at);
+    return home;
+  };
+  const verdict = (stdout: string): string => anyVerdictFor(stdout, check) ?? '';
+
+  itLinux('no agent.env: SKIPs not paired yet, beside the fleet check\'s one not-paired WARN, with no FAIL', () => {
+    const r = runDoctor(withTimer(unpairedFleet('ccrc-doctor-unpaired-' + check + '-'), 3600));
+    expect(verdict(r.stdout), r.stdout).toBe(`SKIP ${check}: this fleet box is not paired yet: nothing to sync until 'ccrc pair connect' runs on the server box`);
+    expect(r.stdout).toMatch(NOT_PAIRED);
+    expect(r.stdout.split('\n').filter((l) => l.startsWith('FAIL ')), r.stdout).toEqual([]);
+  });
+
+  itLinux('an agent.env that stands but cannot be read (mode 000, or a directory) still FAILs past the grace', () => {
+    const unreadable = withTimer(unpairedFleet('ccrc-doctor-unreadable-' + check + '-'), 3600);
+    agentEnv(unreadable, 'CCRC_AGENT_TOKEN=' + TOKEN + '\n', 0o000);
+    expect(verdict(runDoctor(unreadable).stdout)).toMatch(new RegExp(`^FAIL ${check}: `));
+    const directory = withTimer(unpairedFleet('ccrc-doctor-dir-' + check + '-'), 3600);
+    mkdirSync(join(directory, '.ccrc', 'agent.env'));
+    expect(verdict(runDoctor(directory).stdout)).toMatch(new RegExp(`^FAIL ${check}: `));
+  });
+
+  itLinux('CONTROL: a paired box with no projection WARNs not yet synced inside the grace, and FAILs past it, as before', () => {
+    const fresh = withTimer(unpairedFleet('ccrc-doctor-paired-fresh-' + check + '-'), 1);
+    agentEnv(fresh, 'CCRC_AGENT_TOKEN=' + TOKEN + '\n');
+    expect(verdict(runDoctor(fresh).stdout)).toMatch(new RegExp(`^WARN ${check}: ${check}-not-yet-synced: `));
+    const old = withTimer(unpairedFleet('ccrc-doctor-paired-old-' + check + '-'), 3600);
+    agentEnv(old, 'CCRC_AGENT_TOKEN=' + TOKEN + '\n');
+    expect(verdict(runDoctor(old).stdout)).toMatch(new RegExp(`^FAIL ${check}: `));
   });
 });
