@@ -186,8 +186,8 @@ export function App(): ReactNode {
   // but preserves its in-memory composer, chips and selection until Back.
   const chatKey = sessionId !== null ? 'session:' + sessionId : route === 'overlord' ? 'overlord' : null;
   const [previousChat, setPreviousChat] = useState<string | null>(null);
-  const retainedChat = settings && !authLost && !blocked ? previousChat : chatKey;
-  if (retainedChat !== previousChat) setPreviousChat(retainedChat);
+  const mountedChatKey = settings && !authLost && !blocked ? previousChat : chatKey;
+  if (mountedChatKey !== previousChat) setPreviousChat(mountedChatKey);
   // A ROUTE CHANGE PUTS THE DETAIL PANE BACK AT THE TOP (D-161).
   //
   // `.shell-detail` is ONE persistent DOM node (the frame's keyed `detail`
@@ -365,10 +365,10 @@ export function App(): ReactNode {
             here, the top of the detail pane, on a phone's other views, so one instance is on screen at a time. */}
         <AuthResumeInDetail view={view} />
         <RenderBoundary where="detail" resetKey={path + search} fallback={(e) => <ScreenFallback error={e} />}>
-          {retainedChat !== null && (
-            <Activity key={retainedChat} mode={settings ? 'hidden' : 'visible'}>
+          {mountedChatKey !== null && (
+            <Activity key={mountedChatKey} mode={settings ? 'hidden' : 'visible'}>
               {settings
-                ? retainedChat === 'overlord' ? <OverlordRoute /> : <SessionRoute key={retainedChat.slice(8)} id={retainedChat.slice(8)} />
+                ? mountedChatKey === 'overlord' ? <OverlordRoute /> : <SessionRoute key={mountedChatKey.slice(8)} id={mountedChatKey.slice(8)} />
                 : ladder}
             </Activity>
           )}
