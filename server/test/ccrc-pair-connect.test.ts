@@ -13,7 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './tmpHelpers.js';
@@ -473,4 +473,204 @@ describe('ccrc pair status: a token goes only over one exact upgrade, with nothi
       }
     }, 120_000);
   }
+});
+
+// Review of the pair-step code, fix round 1: the pending record's reader, the two commits and the hand-off's printed
+// commands. Each function is cut from ccd/ccrc and run alone in a fixture home, its collaborators stubbed.
+const SOURCE = readFileSync(CCRC, 'utf8');
+const cut = (name: string): string => new RegExp('^' + name + '\\(\\) \\{[^\\n]*\\n[\\s\\S]*?\\n\\}\\n', 'm').exec(SOURCE)?.[0] ?? '';
+const oneLine = (name: string): string => new RegExp('^' + name + '\\(\\) \\{ .* \\}.*$', 'm').exec(SOURCE)?.[0] ?? '';
+const PLATFORM = 'case "$(uname -s)" in Darwin) CCD_OS=darwin ;; *) CCD_OS=linux ;; esac';
+const PID = '0011223344556677';
+const PTOK = 'ab'.repeat(32);
+
+/** Runs `lines` as one bash script in `home`, with `bin` first on PATH. */
+function cutRun(home: string, lines: string[], bin?: string): { code: number | null; stdout: string; stderr: string } {
+  const script = join(home, 'run.sh');
+  writeFileSync(script, lines.join('\n') + '\n');
+  const r = spawnSyncGroup('bash', [script], { encoding: 'utf8', timeout: 30_000,
+    env: { HOME: home, PATH: (bin ? bin + ':' : '') + '/usr/bin:/bin', LANG: 'C' } });
+  return { code: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+describe('ccrc pair connect: the pending record is used only when its every field is well formed and its files are private (review F2)', () => {
+  const record = (o: { id?: string; token?: string; extra?: string; tail?: string } = {}): string => [
+    'ccrc-pair-pending 1', 'id ' + (o.id ?? PID), 'dest fleet-a', 'hostkey SHA256:fixture', 'agent wss://agent-a.example.invalid:443/agent',
+    'origin https://server-a.example.invalid:443', 'digest ' + createHash('sha256').update(PTOK).digest('hex'),
+    'token ' + (o.token ?? 'pair.token.' + PID), ...(o.extra === undefined ? [] : [o.extra]), 'end'].join('\n') + '\n' + (o.tail ?? '');
+  /** A server box holding `rec` as its pending record and `tok` (or nothing) as the record's token file; the reader's answer. */
+  const state = (rec: string, tok: string | null, shape: (h: string) => void = () => {}, tokenName = 'pair.token.' + PID): string => {
+    const home = mkTmp('pair-record-');
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'pair.pending'), rec, { mode: 0o600 });
+    if (tok !== null) writeFileSync(join(home, '.ccrc', tokenName), tok, { mode: 0o600 });
+    shape(home);
+    const r = cutRun(home, [PLATFORM, cut('_plat_mode'), oneLine('_plat_owner'), cut('_pair_private'), cut('_pair_record'),
+      'PAIR_PENDING_FILE="$HOME/.ccrc/pair.pending"', '_pair_record', 'printf "%s" "$PR_STATE"']);
+    expect(r.code, r.stderr).toBe(0);
+    return r.stdout;
+  };
+
+  it('the cuts are the functions', () => {
+    expect(cut('_pair_record')).toContain('ccrc-pair-pending 1');
+    expect(cut('_plat_mode')).not.toBe('');
+    expect(oneLine('_plat_owner')).toContain('stat');
+  });
+
+  it('CONTROL: a well-formed record with its private token file is ok, and one whose token file is gone is still a readable record', () => {
+    expect(state(record(), PTOK)).toBe('ok');
+    expect(state(record(), null)).toBe('ok');
+  });
+
+  it('an id that is not exactly 16 lowercase hex characters, or not the token file\'s own suffix, is unmeasured', () => {
+    expect(state(record({ id: PID.slice(1), token: 'pair.token.' + PID.slice(1) }), PTOK, () => {}, 'pair.token.' + PID.slice(1)), 'fifteen').toBe('unreadable');
+    expect(state(record({ id: PID.toUpperCase().replace(/[0-9]/g, 'A'), token: 'pair.token.aaaaaaaaaaaaaaaa' }), PTOK, () => {}, 'pair.token.aaaaaaaaaaaaaaaa'), 'upper case').toBe('unreadable');
+    expect(state(record({ id: "x';touch pwned;'" }), PTOK), 'shell text').toBe('unreadable');
+    expect(state(record({ token: 'pair.token.ffffffffffffffff' }), PTOK, () => {}, 'pair.token.ffffffffffffffff'), 'another token file').toBe('unreadable');
+  });
+
+  it('a field given twice, or anything after the record\'s end, is unmeasured', () => {
+    expect(state(record({ extra: 'agent wss://elsewhere.example.invalid:443/agent' }), PTOK), 'a second agent').toBe('unreadable');
+    expect(state(record({ extra: 'id ' + PID }), PTOK), 'a second id').toBe('unreadable');
+    expect(state(record({ tail: 'more\n' }), PTOK), 'a line after end').toBe('unreadable');
+    expect(state(record({ tail: 'more' }), PTOK), 'bytes after end with no newline').toBe('unreadable');
+  });
+
+  it('a pending record or token file that is a link, or readable by others, is unmeasured', () => {
+    const elsewhere = (h: string, name: string): void => {
+      const real = join(h, 'real-' + name);
+      writeFileSync(real, readFileSync(join(h, '.ccrc', name)), { mode: 0o600 });
+      execRm(join(h, '.ccrc', name));
+      symlinkSync(real, join(h, '.ccrc', name));
+    };
+    expect(state(record(), PTOK, (h) => elsewhere(h, 'pair.pending')), 'the record a link').toBe('unreadable');
+    expect(state(record(), PTOK, (h) => elsewhere(h, 'pair.token.' + PID)), 'the token file a link').toBe('unreadable');
+    expect(state(record(), PTOK, (h) => chmodSync(join(h, '.ccrc', 'pair.pending'), 0o644)), 'the record 0644').toBe('unreadable');
+    expect(state(record(), PTOK, (h) => chmodSync(join(h, '.ccrc', 'pair.token.' + PID), 0o640)), 'the token file 0640').toBe('unreadable');
+  });
+
+  it('a token file that holds anything but exactly 64 lowercase hex characters is unmeasured', () => {
+    expect(state(record(), PTOK + '\n'), 'a newline after it').toBe('unreadable');
+    expect(state(record(), PTOK.slice(1)), '63 characters').toBe('unreadable');
+    expect(state(record(), PTOK.toUpperCase()), 'upper case').toBe('unreadable');
+    expect(state(record(), PTOK + 'ab'), '66 characters').toBe('unreadable');
+  });
+});
+
+/** Removes one file this test wrote, by its literal path. */
+function execRm(p: string): void {
+  expect(spawnSync('rm', ['-f', '--', p]).status).toBe(0);
+}
+
+describe('ccrc pair connect: a commit that cannot write its temporary file aborts with 13 and replaces nothing (review F5)', () => {
+  const serverCommit = (grepExit: number | null, env: string) => {
+    const home = mkTmp('pair-commit-server-');
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'ccrc.env'), env, { mode: 0o600 });
+    writeFileSync(join(home, '.ccrc', 'pair.token.' + PID), PTOK, { mode: 0o600 });
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    if (grepExit !== null) writeFileSync(join(bin, 'grep'), '#!/bin/sh\necho "grep: read error" >&2\nexit ' + String(grepExit) + '\n', { mode: 0o755 });
+    const r = cutRun(home, [cut('_pair_say'), cut('_pair_commit_server'),
+      'PAIR_VERB=connect; PAIR_JSON=0; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_AGENT=wss://agent-a.example.invalid:443/agent',
+      '_pair_server_side() { PSS_STATE=ok; PSS_TOKEN=""; }', '_pair_abandon() { echo abandoned; exit 11; }',
+      '_pair_commit_server', 'echo committed'], bin);
+    return { ...r, env: read(join(home, '.ccrc', 'ccrc.env')), left: readdirSync(join(home, '.ccrc')).filter((n) => n.startsWith('.ccrc.env.pair')) };
+  };
+
+  it('the cuts are the functions', () => {
+    expect(cut('_pair_commit_server')).toContain('CCRC_AGENT_TOKEN=');
+    expect(cut('_pair_commit_fleet')).toContain('agent.env');
+  });
+
+  it('CONTROL: the server side keeps every other line and adds the three pairing lines; a ccrc.env with no other line commits too', () => {
+    const r = serverCommit(null, 'CCRC_ROLE=server\nCCRC_ORIGIN=' + ORIGIN + '\n');
+    expect([r.code, r.stdout.trim()], r.stderr).toEqual([0, 'committed']);
+    expect(r.env).toBe('CCRC_ROLE=server\nCCRC_ORIGIN=' + ORIGIN + '\nCCRC_AGENT_URL=wss://agent-a.example.invalid:443/agent\nCCRC_AGENT_TOKEN=' + PTOK + '\nCCRC_PAIR_ID=' + PID + '\n');
+    const only = serverCommit(null, 'CCRC_PAIR_ID=' + PID + '\n');
+    expect([only.code, only.stdout.trim()], 'grep selecting no line (exit 1) is not an error: ' + only.stderr).toEqual([0, 'committed']);
+  });
+
+  it('the server side: grep failing with an error (exit 2 or more) is not "no match": 13, ccrc.env byte for byte, no temporary file left', () => {
+    for (const code of [2, 3]) {
+      const env = 'CCRC_ROLE=server\nCCRC_ORIGIN=' + ORIGIN + '\n';
+      const r = serverCommit(code, env);
+      expect([r.code, r.stdout.trim()], 'grep exit ' + String(code) + ': ' + r.stderr).toEqual([13, 'unmeasured']);
+      expect(r.env, 'ccrc.env untouched').toBe(env);
+      expect(r.left, 'no temporary file left').toEqual([]);
+    }
+  });
+
+  const fleetCommit = (blockTemp: boolean) => {
+    const home = mkTmp('pair-commit-fleet-');
+    const fleet = mkTmp('pair-commit-fleet-box-');
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    mkdirSync(join(fleet, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'pair.token.' + PID), PTOK, { mode: 0o600 });
+    if (blockTemp) mkdirSync(join(fleet, '.ccrc', '.agent.env.' + PID));   // the temporary name cannot take a write
+    const r = cutRun(home, [cut('_pair_say'), cut('_pair_commit_fleet'),
+      'PAIR_VERB=connect; PAIR_JSON=0; PAIR_DEST=fleet-a; PR_ID=' + PID + '; PR_TOKENFILE=pair.token.' + PID + '; PAIR_ORIGIN=' + ORIGIN + ':443',
+      'PROTO_SSH_OPTS=(); PAIR_CP=()', 'FLEET=' + JSON.stringify(fleet),
+      'scp() { local a; for a in "$@"; do :; done; cp -- "${@: -2:1}" "$FLEET/${a#*:}"; }',
+      '_pair_ssh() { env -i HOME="$FLEET" PATH="$PATH" bash -s; }', '_pair_abandon() { echo abandoned; exit 11; }',
+      '_pair_commit_fleet', 'echo committed']);
+    const env = join(fleet, '.ccrc', 'agent.env');
+    return { ...r, agentEnv: existsSync(env) ? (lstatSync(env).isFile() ? read(env) : 'not a file') : null };
+  };
+
+  it('CONTROL: the fleet side commits agent.env with the origin, the token and the id', () => {
+    const r = fleetCommit(false);
+    expect([r.code, r.stdout.trim()], r.stderr).toEqual([0, 'committed']);
+    expect(r.agentEnv).toBe('CCRC_SERVER_URL=' + ORIGIN + ':443\nCCRC_AGENT_TOKEN=' + PTOK + '\nCCRC_PAIR_ID=' + PID + '\n');
+  });
+
+  it('the fleet side: a write to the temporary name that fails stops before the rename: 13, and no agent.env', () => {
+    const r = fleetCommit(true);
+    expect([r.code, r.stdout.trim()], r.stderr).toEqual([13, 'unmeasured']);
+    expect(r.agentEnv, 'nothing moved into agent.env').toBeNull();
+  });
+});
+
+describe('ccrc pair connect: both hand-off commands turn off every forward and the agent, and reuse no other connection (review F1)', () => {
+  /** The words of the one command printed on stderr, as a shell reads them, and its -o options by lower-case key. */
+  const handoff = (sshError: string, locked: boolean) => {
+    const home = mkTmp('pair-handoff-');
+    mkdirSync(join(home, '.ssh'), { recursive: true, mode: 0o700 });
+    chmodSync(join(home, '.ssh'), 0o700);
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', locked ? 'pass-a' : '', '-C', 'fixture', '-f', join(home, '.ssh', 'id_ed25519')]).status).toBe(0);
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ssh'), '#!/usr/bin/env bash\nprintf "hostname fleet-a\\nport 22\\ncontrolpath %s\\n" "$HOME/.ssh/ccrc-pair-' + 'c'.repeat(40) + '"\n', { mode: 0o755 });
+    const r = cutRun(home, [PLATFORM, cut('_plat_mode'), oneLine('_plat_owner'), cut('_pair_say'), cut('_pair_key_locked'), cut('_pair_ctl_path'),
+      cut('_pair_ssh_dir_ok'), cut('_pair_ctl_band_warn'), cut('_pair_handoff'),
+      'PROG=ccrc; PAIR_VERB=connect; PAIR_JSON=0; PAIR_DEST=fleet-a; PAIR_CP_MAX=4096; PAIR_CP_SUPPORTED=4096; PAIR_HOME_SUPPORTED=34',
+      '_pair_ssh() { echo ' + JSON.stringify(sshError) + ' >&2; return 255; }', '_pair_handoff', 'echo returned'], join(home, 'bin'));
+    const lines = r.stderr.split('\n').filter((l) => /^\s*ssh\s/.test(l));
+    expect(lines.length, 'one command printed: ' + r.stderr).toBe(1);
+    const words = spawnSync('bash', ['-c', 'eval "set -- $1"; printf "%s\\n" "$@"', '_', lines[0]], { encoding: 'utf8' }).stdout.split('\n').filter((w) => w !== '');
+    const options = new Map<string, string>();
+    for (let i = 0; i < words.length; i++) if (words[i] === '-o') { const kv = words[++i] ?? ''; options.set(kv.slice(0, kv.indexOf('=')).toLowerCase(), kv.slice(kv.indexOf('=') + 1)); }
+    return { code: r.code, words, options };
+  };
+  const OFF = { identityagent: 'none', forwardagent: 'no', forwardx11: 'no', clearallforwardings: 'yes', permitlocalcommand: 'no' };
+
+  it('the cut is the function', () => {
+    expect(cut('_pair_handoff')).toContain('exit 14');
+  });
+
+  it('an unknown host key: the command to accept it turns every forward and the agent off and uses no shared connection', () => {
+    const h = handoff('No ED25519 host key is known for fleet-a and you have requested strict checking.\nHost key verification failed.', false);
+    expect(h.code).toBe(14);
+    expect(h.words.slice(-2), 'an ssh to the destination as given, running true').toEqual(['fleet-a', 'true']);
+    for (const [k, v] of Object.entries(OFF)) expect(h.options.get(k), k).toBe(v);
+    expect([h.options.get('controlmaster'), h.options.get('controlpath')], 'no master, made or used').toEqual(['no', 'none']);
+  });
+
+  it('a locked key: the master command turns every forward and the agent off, and its master is the pairing\'s own', () => {
+    const h = handoff('fleet-a: Permission denied (publickey).', true);
+    expect(h.code).toBe(14);
+    for (const [k, v] of Object.entries(OFF)) expect(h.options.get(k), k).toBe(v);
+    expect(h.options.get('controlmaster'), 'it makes a master, never joins one').toBe('yes');
+    expect(h.options.get('controlpath'), 'at the pairing\'s own path').toMatch(/^~\/\.ssh\/ccrc-pair-%C$/);
+  });
 });
