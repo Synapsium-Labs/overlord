@@ -197,7 +197,7 @@ describe('GET /api/requests: the gate', () => {
 });
 
 // @promise OVD-S157
-it.fails('exposes only current Overlord escalation evidence without private request text', async () => {
+it('exposes only current Overlord escalation evidence without private request text', async () => {
   const rig = await makeOperatorRig();
   openProgrammes(rig);
   const id = openRequest(rig, { summary: PRIVATE_SENTENCE });

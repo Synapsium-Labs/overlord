@@ -59,6 +59,7 @@ export type EarlierState =
 /** Whether an older page is being read, or the last one could not be. */
 export type OlderLoad = 'idle' | 'loading' | 'failed';
 
+interface ReviewSend { id: number; recorded: (messageId: number) => void }
 export interface OverlordChat {
   /** The last NEWEST page read, or null before the first. */
   readonly thread: ChatThread | null;
@@ -75,7 +76,7 @@ export interface OverlordChat {
   readonly notice: string | null;
   readonly showEarlier: (gen: GenerationKey) => void;
   /** The composer's `onRecord`. */
-  readonly send: (text: string, offRecord: boolean) => Promise<'clear' | 'keep'>;
+  readonly send: (text: string, offRecord: boolean, review?: ReviewSend) => Promise<'clear' | 'keep'>;
   /** Every frame of the Overlord's session stream; the allow-list decides which read. */
   readonly noteFrame: (msg: SessionStreamMsg) => void;
 }
@@ -120,7 +121,7 @@ export function useOverlordChat(port: OverlordChatPort): OverlordChat {
   const again = useRef(false);
   const stale = useRef(false);
   const status = useRef<SessionStatus | null>(null);
-  const binding = useRef<{ text: string; key: string; term: number; sessionId: string } | null>(null);
+  const bindings = useRef(new Map<number, { text: string; key: string; term: number; sessionId: string }>());
   const earlierNow = useRef<Map<string, EarlierState>>(new Map());
 
   const commitPaging = (paged: ChatPaged | null, load: OlderLoad): void => {
@@ -203,16 +204,17 @@ export function useOverlordChat(port: OverlordChatPort): OverlordChat {
     if (chatReadTrigger(msg, was)) ask.current();
   }, []);
 
-  const send = useCallback(async (text: string, offRecord: boolean): Promise<'clear' | 'keep'> => {
+  const send = useCallback(async (text: string, offRecord: boolean, review?: ReviewSend): Promise<'clear' | 'keep'> => {
     const t = threadNow.current;
-    let b = binding.current;
+    const channel = review?.id ?? 0;
+    let b = bindings.current.get(channel) ?? null;
     if (b === null || b.text !== text) {
       if (t === null || t.designation !== 'designated' || t.sessionId === null || t.term === null) {
         setNotice(NOBODY_TO_SEND_WORDS);
         return 'keep';
       }
       b = { text, key: newSendKey(), term: t.term, sessionId: t.sessionId };
-      binding.current = b;
+      bindings.current.set(channel, b);
     }
     let a: ChatSendAnswer;
     try { a = await portRef.current.send(b.sessionId, text, { offRecord, sendKey: b.key, overlordTerm: b.term }); } catch {
@@ -220,7 +222,8 @@ export function useOverlordChat(port: OverlordChatPort): OverlordChat {
     }
     if (!alive.current) return draftAfterSend(a);
     const moved = a.kind === 'refused' && chatRefusalRole(a.error) === 'moved';
-    if (a.kind === 'recorded' || moved) binding.current = null;
+    if ((a.kind === 'recorded' || moved) && bindings.current.get(channel) === b) bindings.current.delete(channel);
+    if (a.kind === 'recorded') review?.recorded(a.messageId);
     setNotice(sendNotice(a, offRecord) ?? (a.kind === 'refused' ? refusalWords(a.error) : null));
     if (a.kind !== 'no-answer') ask.current({ soon: moved });
     return draftAfterSend(a);

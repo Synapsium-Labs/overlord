@@ -692,6 +692,9 @@ const CONTROLS: Record<string, string> = {
   'ledgers/AnswerMarkBox.tsx <input> (none)':
     'SELECTOR .wl-mark-hit. One of the operator\'s two answer marks on a Waiting on you question: a checkbox inside its '
     + 'label, whose rule carries the floor, so the whole label line toggles it.',
+  'overlord/ThroneModes.tsx <a> tm-all': 'TOKEN. Open the full fleet queue from either review surface.',
+  'overlord/ThroneModes.tsx <dialog> tm-drawer': 'TOKEN. Full-height phone activity drawer.',
+  'overlord/ThroneModes.tsx <textarea> (none)': 'SELECTOR .tm-compose textarea. Ask about the selected request.',
   // Overlord W1 home B and C: the Overlord's account set (Start's and Settings › Overlord's one fieldset), each box inside its
   // own label, the hit area.
   'overlord/AccountSetFieldset.tsx <input> (none)':
