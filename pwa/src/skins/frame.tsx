@@ -20,6 +20,8 @@
 // skin's parts without branching on the skin (D-5469).
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import type { MouseEvent, ReactNode, Ref } from 'react';
+import { Door, Icon } from '@overlord/ui';
+import { commandDoor } from '../command/door';
 import { phoneBarShown } from '../lib/places';
 import { useLocation } from '../lib/router';
 import { DESK_QUERY, useMediaQuery } from '../lib/useMediaQuery';
@@ -162,6 +164,11 @@ export function ShellFrame({ set, view, detailRef, children, nav, alone }: Shell
           </div>
         )}
         <main key="detail" id={CONTENT_ID} className="shell-detail" ref={detailRef} tabIndex={-1}>
+          {!desk && view === 'session' && alone === undefined && (
+            <Door {...commandDoor('go-settings')} glyph={<Icon name="settings" size={20} />} aria-label="Settings" className="phone-settings">
+              {null}
+            </Door>
+          )}
           {children}
         </main>
         {StatusBar !== null && desk && (

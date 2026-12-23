@@ -17,7 +17,7 @@
 // remounts none of it (`skin-switch.test.tsx`).
 // ToastHost mounts here so stores/screens can fire toasts from anywhere.
 import { getSessionStore } from './stores/session';
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Activity, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { BlockScreen } from './components/BlockScreen';
 import { Splash } from './face/SplashScreen';
@@ -182,6 +182,12 @@ export function App(): ReactNode {
   const digestDay = route === 'digest' ? new URLSearchParams(search).get('day') : null;
   const set = SKIN_SETS[useSkin()];
   const view = shellViewOf(path);
+  // A Settings visit suspends the chat's effects (including its connection)
+  // but preserves its in-memory composer, chips and selection until Back.
+  const chatKey = sessionId !== null ? 'session:' + sessionId : route === 'overlord' ? 'overlord' : null;
+  const [previousChat, setPreviousChat] = useState<string | null>(null);
+  const retainedChat = settings && !authLost && !blocked ? previousChat : chatKey;
+  if (retainedChat !== previousChat) setPreviousChat(retainedChat);
   // A ROUTE CHANGE PUTS THE DETAIL PANE BACK AT THE TOP (D-161).
   //
   // `.shell-detail` is ONE persistent DOM node (the frame's keyed `detail`
@@ -358,7 +364,16 @@ export function App(): ReactNode {
             started that waits for its code. The fleet's banner stack shows it on a desk and on a phone's fleet view;
             here, the top of the detail pane, on a phone's other views, so one instance is on screen at a time. */}
         <AuthResumeInDetail view={view} />
-        <RenderBoundary where="detail" resetKey={path + search} fallback={(e) => <ScreenFallback error={e} />}>{ladder}</RenderBoundary>
+        <RenderBoundary where="detail" resetKey={path + search} fallback={(e) => <ScreenFallback error={e} />}>
+          {retainedChat !== null && (
+            <Activity key={retainedChat} mode={settings ? 'hidden' : 'visible'}>
+              {settings
+                ? retainedChat === 'overlord' ? <OverlordRoute /> : <SessionRoute key={retainedChat.slice(8)} id={retainedChat.slice(8)} />
+                : ladder}
+            </Activity>
+          )}
+          {chatKey === null && ladder}
+        </RenderBoundary>
       </ShellFrame>
       <FleetFlows />
       {/* The ⌘K palette, the shortcut sheet and the global keys (D-5103),
