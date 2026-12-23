@@ -15,6 +15,7 @@ import { makeCcdHarness, ghContainedEnv, type CcdHarness, toolAdjToken as adj, s
 import { paneFragment } from './worktreeIdentityFixture.js';   // path-identity W3 (R8): the pane's entry-identity writer, read from ccd's composer
 import { CHILD_DENY_RULES, CHILD_DENY_PATH_QUALIFIED, childDenyRules } from '../../shared/api.js';
 import { FORBIDDEN_CCD_VERBS } from '../src/coord/approvalguard.js';
+import { expectedChildDeny } from './childDenyNext.js';   // temporary: the pair-step's code change removes it
 import { childShellOf, denySettingsOf, readSessionRecord } from '../src/registry.js';
 import { loadConfig } from '../src/config.js';
 import { localIO } from '../src/io.js';
@@ -204,7 +205,7 @@ describe('_spawn_start of a .child row passes the deny file and the shell pin, a
       expect(m, l).not.toBeNull();
       const merged = JSON.parse(m![1] ?? m![2]!);
       expect(merged.enableWorkflows).toBe(true);
-      expect(merged.permissions.deny).toEqual([...CHILD_DENY_RULES]);
+      expect(merged.permissions.deny).toEqual([...expectedChildDeny(INSTALLER, null)]);
     }
     expect(h.reg(CHILD, 'deny-settings')).toBe(sha(denyFile()));
   });
