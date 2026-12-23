@@ -559,7 +559,7 @@ it('Throne Room bounds the reading column beside reports and aligns it with the 
 });
 
 // @promise OVD-S155, OVD-S156, OVD-S157, OVD-S158, OVD-S159, OVD-S160
-it.fails('Throne modes preserve evidence, drafts and confirmed decisions across the review journey', async () => {
+it('Throne modes preserve evidence, drafts and confirmed decisions across the review journey', async () => {
   // The fixture never asks a real coordinator or applies a live decision.
   async function reviewRoom(skin: string, width: number) {
     const base = fixtureFor(12);
