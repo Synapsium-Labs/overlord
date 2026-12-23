@@ -1360,8 +1360,8 @@ describe('setup() and its teardown, in a bare node child (T6)', () => {
       expect(existsSync(dir) || existsSync(dir + DEAD_SUFFIX)).toBe(false);
     });
 
-    // WORKER CLEANUP. Each short fixture is bound at `mkShortTmp` to the directory it made (device, inode and real
-    // path, and its root's device and inode), and both cleanups re-measure it before the poison scan and before any
+    // WORKER CLEANUP. Each short fixture is bound at `mkShortTmp` to the directory it made (its device and inode at the
+    // real path it handed out, and its root's device and inode), and both cleanups re-measure it before the scan and any
     // removal. The root here is a stand-in (a socket base named in the env for the case), never the run's own short
     // root, which the run's other files use at the same time. Its victim holds a directory of the fixture's own name,
     // with a file to keep and a poison record: a removal through the root would take the first, and a scan through it

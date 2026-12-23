@@ -43,8 +43,10 @@ const shortMade = new Map<string, ShortIdentity>();
 
 /** Why a short fixture is no longer the directory `mkShortTmp` made, or null while it still is (absent, under an
  *  unchanged root, is still it: a test that removed its own fixture is the normal case). Re-measured before any scan
- *  and any removal: the root by `lstat` (a link or another directory at its path refuses), then the fixture by `lstat`
- *  (another directory at its path refuses), then its real path. */
+ *  and any removal, at the real path recorded: the root by `lstat` (a link or another directory at its path refuses),
+ *  then the fixture by `lstat` (another directory at its path refuses). No `realpath` comparison follows: with the
+ *  root's identity and the fixture's both unchanged, the recorded path cannot resolve anywhere else short of a
+ *  directory hard link or a bind mount, so a third check could never refuse. */
 function shortDrift(dir: string, id: ShortIdentity): string | null {
   let root;
   try { root = lstatSync(id.root, { bigint: true }); } catch (e) { return `root ${(e as NodeJS.ErrnoException).code ?? 'lstat'}`; }
@@ -57,7 +59,6 @@ function shortDrift(dir: string, id: ShortIdentity): string | null {
   }
   if (!st.isDirectory()) return 'not a directory';
   if (st.dev !== id.dev || st.ino !== id.ino) return 'replaced';
-  try { if (realpathSync(dir) !== dir) return 'moved'; } catch (e) { return `${(e as NodeJS.ErrnoException).code ?? 'realpath'}`; }
   return null;
 }
 
