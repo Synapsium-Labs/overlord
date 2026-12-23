@@ -21,7 +21,15 @@
 // A REQUEST THE SERVER DOES NOT HOLD (fix round 1 of review 6536, F2 and F3). The request ends with no outcome, and Renew now is
 // offered again, when a walk was seen after the press (or the press was made mid-walk) and the frame then reads live on the
 // same number with no operator due: that walk was not this press's (the lane passes a request made mid-walk over), and none
-// is waiting. It also ends on a frame that says the lane is in shadow, where a press is recorded only and never becomes a due.
+// is waiting.
+//
+// THE DOOR'S ANSWER IS THE AUTHORITY FOR A PRESS (fix round 2 of review 6537, G1 and G2). A frame's `lane` is the mode at the
+// lane's last pass, up to a period old, while the door reads the row when it is pressed. So the request keeps what the door
+// said (`door`): an answer of shadow ends it at once (the store), an answer of live keeps it whatever a frame's `lane` says,
+// and only a `renew-pending` answer, which names no mode, leaves the frame's `lane` to decide: it ends on a shadow frame, where
+// the request the server holds is recorded only and never becomes a due. Before the door answers (`sent`) no frame ends it on
+// its `lane` either. A degraded or advanced generation is this request's outcome whatever the frame's `lane`, so it is
+// decided first.
 import type { GenerationStopStep, SessionGenerationView } from '../../../shared/sessionGeneration';
 import type { LadderWire } from '../../../shared/overlord-ladder';
 import type { RenewalTrigger } from '../../../shared/continuity';
@@ -38,10 +46,16 @@ export interface RenewPressed {
   readonly renewing: boolean;
 }
 
+/** What the renew door said of a waiting request: `sent`, no answer yet; `live`, recorded while the continuity row was live;
+ *  `pending`, refused `renew-pending` (a request of the session already waits; the answer names no mode). An answer of
+ *  shadow is not kept: it ends the request. */
+export type RenewDoor = 'sent' | 'live' | 'pending';
+
 /**
  * One session's request:
- *   - `waiting`: sent and not yet decided; `walked` once a frame showed a walk of a request pressed on a degraded generation;
- *     `inFlight` once a frame showed a walk in flight after the press (or the press was made mid-walk);
+ *   - `waiting`: sent and not yet decided; `door`, what the renew door said of it; `walked` once a frame showed a walk of a
+ *     request pressed on a degraded generation; `inFlight` once a frame showed a walk in flight after the press (or the press
+ *     was made mid-walk);
  *   - `verifying`: the Overlord's generation advanced to `n` and reads live; the newest ladder answer to a read numbered above
  *     `mark` decides;
  *   - `renewed`: a session that is not the Overlord advanced to `n` and reads live;
@@ -49,7 +63,8 @@ export interface RenewPressed {
  * `press` numbers the press, so an answer of an earlier press never moves a later one.
  */
 export type RenewRequest =
-  | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly walked: boolean; readonly inFlight: boolean }
+  | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly door: RenewDoor; readonly walked: boolean;
+      readonly inFlight: boolean }
   | { readonly kind: 'verifying'; readonly press: number; readonly term: number; readonly n: number; readonly mark: number }
   | { readonly kind: 'renewed'; readonly press: number; readonly term: number; readonly n: number }
   | { readonly kind: 'stopped'; readonly press: number };
@@ -84,15 +99,18 @@ export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord
   if (g.kind !== 'live') return keep;
   switch (r.kind) {
     case 'waiting': {
-      if (renewsInShadow(g)) return { next: null, readLadder: false };
       const walked = r.walked || (r.pressed.degraded && walkSeen(r.pressed, g));
       const inFlight = r.inFlight || g.phase === 'renewing';
+      // The outcome first, whatever the frame's `lane` (G2): lowering the row mid-walk degrades the generation on the same pass
+      // that samples shadow.
       if (g.phase === 'degraded' && (!r.pressed.degraded || walked)) return { next: { kind: 'stopped', press: r.press }, readLadder: false };
       if (g.phase === null && advancedPast(g, r.pressed)) {
         return overlord
           ? { next: { kind: 'verifying', press: r.press, term: g.term, n: g.n, mark: ladderIssued }, readLadder: true }
           : { next: { kind: 'renewed', press: r.press, term: g.term, n: g.n }, readLadder: false };
       }
+      // Only where the door named no mode does the frame's `lane` end the request (G1).
+      if (r.door === 'pending' && renewsInShadow(g)) return { next: null, readLadder: false };
       // A walk was seen (or pressed mid-walk) and is over on the same number, with nothing due: the server holds no request.
       if ((r.pressed.renewing || inFlight) && g.phase === null && sameGeneration(g, r.pressed) && !serverHoldsRenew(g)) {
         return { next: null, readLadder: false };

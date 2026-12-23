@@ -14,7 +14,7 @@ import type { FleetSession } from '../../../shared/api';
 import { sessionGenerationOf } from '../../../shared/sessionGeneration';
 import { overlordRole } from '../fleet/sessionFacts';
 import {
-  RENEW_ROW_NONE, observeRenew, renewPressedOf, renewRowOf, type LadderAnswer, type RenewRequest, type RenewRow,
+  RENEW_ROW_NONE, observeRenew, renewPressedOf, renewRowOf, type LadderAnswer, type RenewDoor, type RenewRequest, type RenewRow,
 } from './renewRequest';
 import { useOverlordStore, type OverlordState } from '../stores/overlord';
 
@@ -48,17 +48,19 @@ export function beginRenew(session: FleetSession): number | null {
   const pressed = renewPressedOf(sessionGenerationOf(session));
   if (pressed === null) return null;
   presses += 1;
-  put(session.id, { kind: 'waiting', press: presses, pressed, walked: false, inFlight: false });
+  put(session.id, { kind: 'waiting', press: presses, pressed, door: 'sent', walked: false, inFlight: false });
   return presses;
 }
 
-/** The renew door's answer to press `press`: `recorded` (a request waits, this one or one the server already held: the request
- *  stays as it is), or `ended` (answered as shadow, or refused for another reason: nothing waits). An answer of an earlier press
- *  moves nothing. */
-export function settleRenew(id: string, press: number, answer: 'recorded' | 'ended'): void {
+/** The renew door's answer to press `press` (review 6537 G1: the door is the authority for a press): `live` (recorded while
+ *  the continuity row was live) or `pending` (refused `renew-pending`: the server already holds one, and the answer names no
+ *  mode), each kept on a request still waiting; or `ended` (answered as shadow, or refused for another reason: nothing waits).
+ *  An answer of an earlier press moves nothing. */
+export function settleRenew(id: string, press: number, answer: Exclude<RenewDoor, 'sent'> | 'ended'): void {
   const now = requestOf(id);
   if (now === null || now.press !== press) return;
   if (answer === 'ended') put(id, null);
+  else if (now.kind === 'waiting' && now.door !== answer) put(id, { ...now, door: answer });
 }
 
 /** What the row says for `session` now, read outside React (the command gate, at the moment it runs). */

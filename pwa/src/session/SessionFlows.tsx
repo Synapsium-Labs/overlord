@@ -28,12 +28,10 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { FleetSession } from '../../../shared/api';
-import { sessionGenerationOf } from '../../../shared/sessionGeneration';
 import { toast } from '@overlord/ui';
 import { ApiError, api, failedTo } from '../lib/api';
 import { RENEW_NOW_RECORDED_TEXT, RENEW_NOW_SHADOW_TEXT, renewNowText, renewStillWaits } from '../lib/refusalWords';
 import { beginRenew, renewRowNow, settleRenew, useRenewWatch } from './renewRequestStore';
-import { renewsInShadow } from './renewRequest';
 import { createTargetSlot } from '../command/targetSlot';
 import type { SessionCommandTarget } from '../command/registry';
 import { useFollowLink } from '../lib/useTabLink';
@@ -195,25 +193,23 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
         case 'session-swap': act.moveAccount(); break;
         // No confirm: the act only queues one request (wave 410: one per session while it waits, `renewRequestStore.ts`). The
         // server refuses a second while one waits (`renew-pending`): that answer is the request it already holds, so the row
-        // reads Requested and nothing is toasted as an error. While the lane is in shadow the request it holds is recorded only
-        // (review 6536 F3): the toast says so, and Renew now is offered again.
+        // reads Requested and nothing is toasted. The door's answer is the authority for a press (review 6537 G1): its mode is
+        // kept on the request, and a `renew-pending` answer, which names no mode, is never read as shadow from a frame here.
         case 'session-renew': {
           const target = latest.current.session;
           const press = target === null ? null : beginRenew(target);
           if (target !== null && press !== null) {
             api.renewNow(target.id).then(
               // A press while continuity is shadow is recorded and renews nothing (review 2312 F1): the toast says so, and
-              // Renew now is offered again.
+              // Renew now is offered again. An answer whose body cannot be read names no mode either.
               (r) => {
                 const shadow = r !== 'unreadable' && r.shadow === true;
-                settleRenew(target.id, press, shadow ? 'ended' : 'recorded');
+                settleRenew(target.id, press, shadow ? 'ended' : r === 'unreadable' ? 'pending' : 'live');
                 toast(shadow ? RENEW_NOW_SHADOW_TEXT : RENEW_NOW_RECORDED_TEXT);
               },
               (err: unknown) => {
                 if (renewStillWaits(err)) {
-                  const shadow = renewsInShadow(sessionGenerationOf(target));
-                  settleRenew(target.id, press, shadow ? 'ended' : 'recorded');
-                  if (shadow) toast(RENEW_NOW_SHADOW_TEXT);
+                  settleRenew(target.id, press, 'pending');
                   return;
                 }
                 settleRenew(target.id, press, 'ended');

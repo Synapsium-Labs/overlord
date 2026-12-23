@@ -373,7 +373,9 @@ describe('the wire reader of the two new fields', () => {
   });
 });
 
-// Fix round 1 of review 6536. Each case below was red on b2eaf0a4 (the wave-done lists how) and is green here.
+// Fix round 1 of review 6536. On b2eaf0a4 the F2 and F3 cases, the F7 case and the F12 and F6 word cases below were red; the
+// F8 guards and the hold-off title case were green there (they pin mutants the first build's cases let survive, not a change).
+// Fix round 2 of review 6537 changed two F3 cases where its G1 ruling reverses them (the door, not a frame, decides a press).
 describe('a request the server does not hold ends, and Renew now is offered again (F2, F3)', () => {
   it('a press mid-walk that then reads live on the same number, with nothing due, ends with no outcome', async () => {
     const door = recorded();
@@ -429,7 +431,7 @@ describe('a request the server does not hold ends, and Renew now is offered agai
     expect(renewRow()).not.toBeDisabled();
   });
 
-  it('a second press in shadow answered renew-pending ends too, and says it is recorded in shadow', async () => {
+  it('a second press in shadow answered renew-pending ends on the shadow frame, and says no shadow sentence (G1)', async () => {
     const shadow = vi.fn<typeof api.renewNow>(() => Promise.resolve({ ok: true, id: 3, shadow: true }));
     api.renewNow = shadow;
     const c = 'lane-a-project-a-shadow-twice';
@@ -445,41 +447,118 @@ describe('a request the server does not hold ends, and Renew now is offered agai
     expect(rowWords()).not.toMatch(/Requested/);
     expect(renewRow()).not.toBeDisabled();
     noErrorToast();
-    // The second answer says it too: the press was recorded in shadow, not left unanswered.
-    expect(screen.getAllByText(RENEW_NOW_SHADOW_TEXT).length).toBe(toastsBefore + 1);
+    // A renew-pending answer names no mode: only the door's own shadow answer says that nothing renews (review 6537 G1).
+    expect(screen.getAllByText(RENEW_NOW_SHADOW_TEXT).length).toBe(toastsBefore);
   });
 
-  it('a waiting request ends on a frame whose lane is in shadow, and a stored operator due there is no request held', async () => {
+  it('in shadow a stored operator due is no request held: Renew now stays offered and the due says it is recorded', async () => {
     const door = recorded();
     api.renewNow = door;
     const c = 'lane-a-project-a-to-shadow';
-    const view = render(page(row(c, 'coordinator', { n: 5 })));
-    await press();
-    expect(rowWords()).toMatch(/Requested/);
-    // The lane went to shadow before it took the press: nothing will start, so the request ends.
-    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
-    await settle();
-    expect(rowWords()).not.toMatch(/Requested/);
-    expect(renewRow()).not.toBeDisabled();
     // In shadow an operator due is recorded only: no request is held, and Renew now stays offered.
-    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow', due: { kind: 'due', why: 'operator', cls: 'hard' } })));
+    render(page(row(c, 'coordinator', { n: 5, lane: 'shadow', due: { kind: 'due', why: 'operator', cls: 'hard' } })));
     await settle();
     expect(rowWords()).not.toMatch(/Requested/);
     expect(rowWords()).toMatch(/recorded in shadow/);
     expect(renewRow()).not.toBeDisabled();
     await press();
-    expect(door).toHaveBeenCalledTimes(2);
+    expect(door).toHaveBeenCalledTimes(1);
   });
 
   it('a request pressed on a renewing frame ends on a live frame of the same number, even unseen in between', () => {
     const pressedOn = sessionGenerationOf(row('lane-a-project-a-pure', 'coordinator', { n: 5, phase: 'renewing' }));
     const pressed = renewPressedOf(pressedOn)!;
-    const waiting: RenewRequest = { kind: 'waiting', press: 1, pressed, walked: false, inFlight: false };
+    const waiting: RenewRequest = { kind: 'waiting', press: 1, pressed, door: 'live', walked: false, inFlight: false };
     const live = sessionGenerationOf(row('lane-a-project-a-pure', 'coordinator', { n: 5 }));
     expect(observeRenew(waiting, live, false, 0).next).toBeNull();
     // Pressed on a live frame with no walk seen, the same frame keeps it: the lane has not answered yet.
     const onLive: RenewRequest = { ...waiting, pressed: renewPressedOf(live)! };
     expect(observeRenew(onLive, live, false, 0).next).toBe(onLive);
+  });
+});
+
+// Fix round 2 of review 6537. A frame's `lane` is the mode at the lane's last pass (up to a period old); the renew door reads
+// the row when it is pressed. Each case below is red on e6c4df6bc7.
+describe('the door\'s answer, not a frame\'s lane, is the authority for a press (G1)', () => {
+  it('a press answered live on a frame still from the shadow pass reads Requested and stays so, through the walk', async () => {
+    const door = recorded();
+    api.renewNow = door;
+    const c = 'lane-a-project-a-just-armed';
+    // The row was armed after the lane's last pass: the frame still says shadow, the door records the press live.
+    const view = render(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
+    await press();
+    expect(door).toHaveBeenCalledTimes(1);
+    expect(rowWords()).toMatch(/Requested/);
+    expect(renewRow()).toBeDisabled();
+    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
+    await settle();
+    expect(rowWords()).toMatch(/Requested/);
+    expect(renewRow()).toBeDisabled();
+    // The next pass reads the request: the walk starts.
+    view.rerender(page(row(c, 'coordinator', { n: 5, phase: 'renewing', lane: 'live' })));
+    await settle();
+    expect(rowWords()).toMatch(/Requested/);
+    expect(renewRow()).toBeDisabled();
+    await press();
+    await pressFromPalette();
+    expect(door).toHaveBeenCalledTimes(1);
+    // And its outcome is this press's own.
+    view.rerender(page(row(c, 'coordinator', { n: 6, lane: 'live' })));
+    await settle();
+    expect(rowWords()).toMatch(/Renewed/);
+  });
+
+  it('a renew-pending answer while the frame still reads shadow says no shadow sentence', async () => {
+    const pending = vi.fn<typeof api.renewNow>(() => Promise.reject(new ApiError(409, { ok: false, error: 'renew-pending' })));
+    api.renewNow = pending;
+    render(page(row('lane-a-project-a-pending-stale', 'coordinator', { n: 5, lane: 'shadow' })));
+    await press();
+    expect(pending).toHaveBeenCalledTimes(1);
+    noErrorToast();
+    expect(screen.queryByText(RENEW_NOW_SHADOW_TEXT)).toBeNull();
+  });
+
+  it('the frame\'s lane ends only a request whose door named no mode: not one unanswered, not one answered live', () => {
+    const live = sessionGenerationOf(row('lane-a-project-a-door', 'coordinator', { n: 5 }));
+    const shadowFrame = sessionGenerationOf(row('lane-a-project-a-door', 'coordinator', { n: 5, lane: 'shadow' }));
+    const base: RenewRequest = { kind: 'waiting', press: 1, pressed: renewPressedOf(live)!, door: 'sent', walked: false, inFlight: false };
+    expect(observeRenew(base, shadowFrame, false, 0).next).toBe(base);
+    const answeredLive: RenewRequest = { ...base, door: 'live' };
+    expect(observeRenew(answeredLive, shadowFrame, false, 0).next).toBe(answeredLive);
+    expect(observeRenew({ ...base, door: 'pending' }, shadowFrame, false, 0).next).toBeNull();
+  });
+});
+
+describe('degraded and advanced are decided before the lane\'s mode (G2)', () => {
+  it('a degraded generation first seen on a shadow frame reads Not restored', async () => {
+    api.renewNow = recorded();
+    const c = 'lane-a-project-a-lowered';
+    const view = render(page(row(c, 'coordinator', { n: 5 })));
+    await press();
+    expect(rowWords()).toMatch(/Requested/);
+    // The row was lowered mid-walk: the old conversation had ended, so the pass degrades the generation and samples shadow.
+    view.rerender(page(row(c, 'coordinator', { n: 5, phase: 'degraded', lane: 'shadow' })));
+    await settle();
+    expect(rowWords()).toMatch(/Not restored/);
+  });
+
+  it('an advanced, live generation first seen on a shadow frame reads Renewed', async () => {
+    api.renewNow = recorded();
+    const c = 'lane-a-project-a-advanced-shadow';
+    const view = render(page(row(c, 'coordinator', { n: 5 })));
+    await press();
+    view.rerender(page(row(c, 'coordinator', { n: 6, lane: 'shadow' })));
+    await settle();
+    expect(rowWords()).toMatch(/Renewed/);
+  });
+
+  it('the order holds where the frame decides: a request the door named no mode for is decided before it is ended', () => {
+    const live = sessionGenerationOf(row('lane-a-project-a-order', 'coordinator', { n: 5 }));
+    const waiting: RenewRequest = { kind: 'waiting', press: 1, pressed: renewPressedOf(live)!, door: 'pending', walked: false, inFlight: false };
+    const degraded = sessionGenerationOf(row('lane-a-project-a-order', 'coordinator', { n: 5, phase: 'degraded', lane: 'shadow' }));
+    expect(observeRenew(waiting, degraded, false, 0).next).toEqual({ kind: 'stopped', press: 1 });
+    const advanced = sessionGenerationOf(row('lane-a-project-a-order', 'coordinator', { n: 6, lane: 'shadow' }));
+    expect(observeRenew(waiting, advanced, false, 0).next).toEqual({ kind: 'renewed', press: 1, term: 1, n: 6 });
   });
 });
 
