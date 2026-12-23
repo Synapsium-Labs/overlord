@@ -506,6 +506,7 @@ function routeMachine(o: MachineOpts = {}): Machine {
     'for arg do',
     '  if [ "$arg" = -G ]; then',
     '    printf "%s\\n" "hostname fleet-a.example.invalid" "port 2222" "user user-a" "hostkeyalias fleet-key"',
+    '    if [ -n "$ROUTE_SOCKET" ]; then printf "controlpath %s\\n" "$ROUTE_SOCKET"; fi',
     '    exit 0',
     '  fi',
     'done',
@@ -541,6 +542,81 @@ describe('install.sh bootstrap: fresh Server fixture', () => {
       code: 255, stdout: '', stderr: 'Permission denied (publickey).\r\n',
     });
     expect(readFileSync(join(m.rec, 'ssh-argv'), 'utf8')).toBe('-G\0fleet-a\0\0fleet-a\0id -un\0\0');
+  });
+});
+
+// OpenSSH transcripts for the fresh Server checks. The private key is made under
+// the fixture HOME and used only by ssh-keygen. The SSH stand-in never reads it.
+function routeFixture() {
+  const args = ['--pair-preflight', 'user-a@fleet-a', '--json'];
+  const hostKey = 'SHA256:' + 'A'.repeat(43);
+  const offered = 'debug1: Server host key: ssh-ed25519 ' + hostKey + '\r\n';
+  const trusted = offered + "debug1: Host 'fleet-key' is known and matches the ED25519 host key.\r\n";
+  const identity = '0123456789abcdef'.repeat(2);
+  const account = 'user-a';
+  const reply = identity + '\n' + account + '\n';
+
+  function check(m: Machine, run: typeof runPipe, code: number, answer: object): void {
+    const before = trees(m);
+    const result = run(m, args);
+    // Compare privately so a failed assertion never prints the disposable key.
+    expect(JSON.stringify(trees(m)) === JSON.stringify(before), 'HOME or TMPDIR changed').toBe(true);
+    expect(readdirSync(m.rec).filter(name => name !== 'ssh-argv')).toEqual([]);
+    expect(result.code).toBe(code);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/^\{[^\n\r]*\}\n$/);
+    expect(JSON.parse(result.stdout)).toEqual(answer);
+  }
+
+  function route(stderr: string, stdout = '', status = 255, opts: MachineOpts = {}): Machine {
+    const m = routeMachine({ ...opts, missing: ['timeout'] });
+    for (const tool of ['awk', 'cat', 'id', 'stat', 'ssh-keygen', 'wc']) {
+      if (!existsSync(join(m.bin, tool))) symlinkSync(realPath(tool), join(m.bin, tool));
+    }
+    Object.assign(m.env, { ROUTE_ERR: stderr, ROUTE_OUT: stdout, ROUTE_RC: String(status) });
+    return m;
+  }
+
+  function overlongRoute(): Machine {
+    const m = route('', '', 255);
+    const suffix = '/.ssh/ccrc-pair-' + 'c'.repeat(40);
+    m.home = join(m.base, 'long-home-' + 'a'.repeat(40));
+    m.env.HOME = m.home;
+    mkdirSync(join(m.home, '.ssh'), { recursive: true, mode: 0o700 });
+    const file = join(m.home, '.ssh', 'id_ed25519');
+    const key = runShell(m, 'ssh-keygen -qt ed25519 -N fixture -C user-a -f "$HOME/.ssh/id_ed25519"');
+    if (key.code !== 0) throw new Error('could not generate disposable identity');
+    const fingerprint = runShell(m, 'ssh-keygen -lf "$HOME/.ssh/id_ed25519.pub"').stdout.split(' ')[1];
+    if (!fingerprint) throw new Error('missing disposable identity fingerprint');
+    m.env.ROUTE_ERR = trusted + 'debug1: Server accepts key: ' + file + ' ED25519 ' + fingerprint
+      + '\r\nuser-a@fleet-a: Permission denied (publickey).\r\n';
+    m.env.ROUTE_SOCKET = m.home + suffix;
+    if (Buffer.byteLength(m.env.ROUTE_SOCKET) <= 90) throw new Error('expected an overlong socket');
+    return m;
+  }
+
+  return { route, overlongRoute, check, offered, trusted, reply, identity, account, hostKey };
+}
+
+describe('fresh Server SSH transcripts', () => {
+  it('keeps remote identity output and verified host diagnostics on separate streams', () => {
+    const { route, trusted, reply } = routeFixture();
+    const m = route(trusted, reply, 0);
+    expect(runShell(m, 'ssh user-a@fleet-a')).toEqual({ code: 0, stdout: reply, stderr: trusted });
+  });
+
+  it('reports the expanded path and a locked identity without exposing its contents', () => {
+    const { overlongRoute } = routeFixture();
+    const m = overlongRoute();
+    const config = runShell(m, 'ssh -G user-a@fleet-a');
+    expect(config.code).toBe(0);
+    expect(config.stdout).toContain('controlpath ' + m.env.ROUTE_SOCKET + '\n');
+    const auth = runShell(m, 'ssh user-a@fleet-a');
+    expect(auth.code).toBe(255);
+    expect(auth.stdout).toBe('');
+    expect(auth.stderr).toContain('Server accepts key: ');
+    expect(auth.stderr).toContain('Permission denied (publickey).');
+    expect(auth.stderr.includes('PRIVATE KEY')).toBe(false);
   });
 });
 
