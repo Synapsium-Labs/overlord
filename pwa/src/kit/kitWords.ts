@@ -16,7 +16,7 @@ import { KIT_GATEWAY_OAUTH_LANE } from '../../../shared/lane-arm';
 import {
   CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, SEED_LEFT_OUT_REASONS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
   type KitLaunchView, type KitLaunchWord, type KitPackage, type KitPackageParts, type KitPinCheck, type KitPinView, type KitRefusal, type KitSeedAnswer, type KitSource, type KitSourceKind,
-  type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService,
+  type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService, type TwgServiceView,
 } from '../../../shared/kit';
 import { flowNeedWords } from '../flows/flowWords';
 import { resetClock } from '../lib/clock';
@@ -162,7 +162,7 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
 };
 
 /** The refusal word a body carries, or null. */
-function bodyWordOf(body: unknown): string | null {
+export function bodyWordOf(body: unknown): string | null {
   if (!isRecord(body)) return null;
   const w = body['error'];
   return typeof w === 'string' ? w : null;
@@ -558,6 +558,12 @@ export function gatewayOAuthLineOf(gateway: GatewayRecordView | undefined, now: 
   return gateway === undefined ? null : recordLineOf('Gateway, Kit OAuth services', { live: 'answered', shadow: 'would pass' }, gateway, now);
 }
 
+/** The third gateway line (Kit wave 23): the Atlassian CLI's record (the `kit-gateway-cli` row's, answered as `gatewayCli`), the
+ *  shadow record its Live confirm points at; null when the server has none. */
+export function gatewayCliLineOf(gateway: GatewayRecordView | undefined, now: Date = new Date()): string | null {
+  return gateway === undefined ? null : recordLineOf('Gateway, the Atlassian CLI', { live: 'answered', shadow: 'would pass' }, gateway, now);
+}
+
 /** The lines under the second gateway line (review 4749 F9b): one per service whose last tool-list fetch failed, naming the
  *  service, the refusal word (shown as the record shows its refusals, the word itself) and when. The record keys a failure by the
  *  gateway service, which is a Services row's `adapter`, not its `service` key (review 4749 m3); a row with no adapter has none.
@@ -661,10 +667,13 @@ export function kitAnswerOf(body: unknown): KitStoreAnswer | null {
   const gateway = body['gateway'] === undefined ? null : gatewayOf(body['gateway']);
   // Kit W5 (final review I1): the OAuth services' record, read by the same reader, apart from Linear's.
   const gatewayOAuth = body['gatewayOAuth'] === undefined ? null : gatewayOf(body['gatewayOAuth']);
+  // Kit wave 23: the Atlassian CLI's record, read by the same reader, apart from the other two.
+  const gatewayCli = body['gatewayCli'] === undefined ? null : gatewayOf(body['gatewayCli']);
   const flowLayers = flowLayersOf(body['flowLayers']);
   return {
     ok: true, seeded: body['seeded'], seededAt, packages, sources, layers,
-    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }), ...(flowLayers === null ? {} : { flowLayers }),
+    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }), ...(gatewayCli === null ? {} : { gatewayCli }),
+    ...(flowLayers === null ? {} : { flowLayers }),
   };
 }
 
@@ -758,7 +767,7 @@ export type KitRead<T> =
 
 export const KIT_NO_ANSWER = { kind: 'no-answer' } as const;
 
-function readKit<T>(status: number, body: unknown, of: (b: unknown) => T | null): KitRead<T> {
+export function readKit<T>(status: number, body: unknown, of: (b: unknown) => T | null): KitRead<T> {
   if (status >= 200 && status < 300) {
     const view = of(body);
     return view === null ? { kind: 'unreadable' } : { kind: 'view', view };
@@ -967,11 +976,26 @@ function serviceOf(v: unknown): SignInService | null {
   return out;
 }
 
-/** `GET /api/kit/services`, or null for an answer this console cannot read (whole or not at all). */
+const TWG_BINARY: readonly TwgServiceView['binary'][] = ['placed', 'unplaced', 'mismatch', 'unmeasured'];
+const TWG_LINK: readonly TwgServiceView['link'][] = ['local', 'same', 'forwarded', 'unproven', 'unmeasured', 'no-link'];
+const TWG_SIGN_IN: readonly NonNullable<TwgServiceView['signIn']>[] = ['twg-sessions-here', 'twg-staging-unpassed', 'twg-platform-unsupported'];
+const TWG_POLICY: readonly TwgServiceView['policy'][] = ['unmeasured', 'clear', 'warn', 'refuse'];
+
+/** The Atlassian CLI's row (Kit wave 23), whole or null. */
+function twgViewOf(v: unknown): TwgServiceView | null {
+  if (!isRecord(v) || !isStr(v['release']) || !isStr(v['platform']) || !isOneOf(TWG_BINARY, v['binary']) || !isOneOf(TWG_LINK, v['link'])
+    || !isOneOf(TWG_POLICY, v['policy']) || !(v['signIn'] === null || isOneOf(TWG_SIGN_IN, v['signIn']))) return null;
+  return { release: v['release'], binary: v['binary'], link: v['link'], platform: v['platform'], signIn: v['signIn'], policy: v['policy'] };
+}
+
+/** `GET /api/kit/services`, or null for an answer this console cannot read (whole or not at all). The optional `twg` row is read
+ *  whole or left out: one this console cannot read never costs the OAuth services. */
 export function servicesAnswerOf(body: unknown): KitServicesAnswer | null {
   if (!isRecord(body) || body['v'] !== 1) return null;
   const services = listOf(body['services'], serviceOf);
-  return services === null ? null : { v: 1, services };
+  if (services === null) return null;
+  const twg = body['twg'] === undefined ? null : twgViewOf(body['twg']);
+  return { v: 1, services, ...(twg === null ? {} : { twg }) };
 }
 
 export const readKitServices = (status: number, body: unknown): KitRead<KitServicesAnswer> => readKit(status, body, servicesAnswerOf);

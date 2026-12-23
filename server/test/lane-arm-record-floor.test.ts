@@ -25,7 +25,7 @@ import {
 import { decideSwitchItemAct } from '../src/coord/switchItem.js';
 import { decideLaneArmStartLane } from '../src/coord/overlordAutoStart.js';
 import {
-  FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, STALL_UNATTENDED_LANE, WORK_STATE_LANE, type LaneArmLane,
+  FLOWS_ENGINE_LANE, KIT_GATEWAY_CLI_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, STALL_UNATTENDED_LANE, WORK_STATE_LANE, type LaneArmLane,
 } from '../../shared/lane-arm.js';
 import { W1A_ARM_ROWS } from '../src/continuity/quiz.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
@@ -83,7 +83,9 @@ describe('laneArmRowRefusal: the record floor', () => {
   });
   it('a row without a floor ignores the count, whatever it is', () => {
     for (const lane of LANE_ARM_LANES.filter((l) => LANE_ARM_RECORD_MIN[l] === undefined && !(W1A_ARM_ROWS as readonly LaneArmLane[]).includes(l))) {
-      for (const r of [counted(0), UNCOUNTED]) expect(laneArmRowRefusal(lane, view(lane), true, EXISTS, r, KIT), lane).toBeNull();
+      // The Atlassian CLI's row takes a reading of its own (Kit wave 23), never the package store's.
+      const kit: LaneArmKitRead = lane === KIT_GATEWAY_CLI_LANE ? { kind: 'twg', verdict: { kind: 'ok' } } : KIT;
+      for (const r of [counted(0), UNCOUNTED]) expect(laneArmRowRefusal(lane, view(lane), true, EXISTS, r, kit), lane).toBeNull();
     }
   });
   it('an unreadable ROW outranks the count, and the baseline is not asked of this row', () => {

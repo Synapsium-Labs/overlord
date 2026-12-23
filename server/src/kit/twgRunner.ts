@@ -1,0 +1,101 @@
+// L3 adapter, context C12 (Kit): the gateway's twg runner (Kit wave 23, Task 4; plan
+// docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Point 2 and Decision 6). One run is one process of the pinned binary,
+// started through the system env program with a call-scoped directory and exactly the seven environment names, under the one
+// bounded stdin spawner, which stops the whole process group at the bound and caps stdout and stderr. It decides nothing about
+// what the run means: it answers the evidence (`TwgRun`) and the mask, and the classifier (`twgOutcome.ts`) reads them.
+//
+// Every outcome stays apart: busy (no slot free), the binary's own state when it is not placed, not-started (nothing ran) and
+// ran. The call directory is removed on every path, and a server log line, if any, names a reason word only.
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { boundedStdinSpawn } from '../../../shared/spawn.mjs';
+import type { StdinSpawnHost } from '../../../shared/spawn.mjs';
+import { readTwgBinary, type TwgBinaryState } from './twgBinary.js';
+import { PASSTHROUGH_ANSWER_BUDGET_MS } from './oauthSession.js';
+import type { TwgMask, TwgRun } from './twgOutcome.js';
+import { twgArgvOf, twgEnvOf, twgExecOf } from './twgPolicy.js';
+
+/** SIGTERM to SIGKILL once the bound is reached. */
+export const TWG_KILL_GRACE_MS = 2000;
+/** The most stdout a run may write: one byte more answers `tooLarge`. */
+export const TWG_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+/** The drain deadline after the kill. */
+export const TWG_DRAIN_MS = 1000;
+/** The most stderr kept of a run. */
+export const TWG_MAX_STDERR_BYTES = 64 * 1024;
+
+const DEFAULT_MAX_CONCURRENT = 4;
+
+export interface TwgRunnerDeps {
+  /** Made by `ensureTwgSlot`. */
+  slot: string;
+  pin: { version: string; sha256: string };
+  /** The real host in production (`{ spawn, signals }`); the tests pass the real one too. */
+  host: StdinSpawnHost;
+  /** The run's bound: `PASSTHROUGH_ANSWER_BUDGET_MS` when absent. */
+  boundMs?: number;
+  /** Runs in flight at once: 4 when absent. */
+  maxConcurrent?: number;
+}
+
+export type TwgRunResult =
+  | { kind: 'busy' }
+  | { kind: 'binary'; state: Exclude<TwgBinaryState, { kind: 'placed' }> }
+  | { kind: 'not-started' }
+  | { kind: 'ran'; run: TwgRun; mask: TwgMask };
+
+export interface TwgRunner {
+  run(x: Parameters<typeof twgArgvOf>[0]): Promise<TwgRunResult>;
+}
+
+export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
+  const { slot, pin, host } = deps;
+  const boundMs = deps.boundMs ?? PASSTHROUGH_ANSWER_BUDGET_MS;
+  const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
+  let inFlight = 0;
+  /** The binary's path once measured placed; null until then. Held for the runner's life: nothing in the server replaces a placed
+   *  binary yet, and PR B's placement door brings the way to forget it. */
+  let placedPath: string | null = null;
+
+  async function binaryOf(): Promise<{ path: string } | { state: Exclude<TwgBinaryState, { kind: 'placed' }> }> {
+    if (placedPath !== null) return { path: placedPath };
+    const state = await readTwgBinary(slot, pin);
+    if (state.kind !== 'placed') return { state };
+    placedPath = state.path;
+    return { path: state.path };
+  }
+
+  async function runOne(x: Parameters<typeof twgArgvOf>[0]): Promise<TwgRunResult> {
+    const bin = await binaryOf();
+    if (!('path' in bin)) return { kind: 'binary', state: bin.state };
+    // A call directory that cannot be made means nothing ran: answered, never thrown.
+    let callDir: string;
+    try { callDir = await mkdtemp(path.join(slot, 'tmp', 'call-')); } catch { return { kind: 'not-started' }; }
+    try {
+      await chmod(callDir, 0o700);
+      const env = twgEnvOf(slot, callDir);
+      const exec = twgExecOf(bin.path, env, callDir, twgArgvOf(x));
+      const out = await boundedStdinSpawn(host, exec.file, exec.argv, null, {
+        env, timeoutMs: boundMs, killGraceMs: TWG_KILL_GRACE_MS, maxOutputBytes: TWG_MAX_STDOUT_BYTES, drainMs: TWG_DRAIN_MS,
+        maxStderrBytes: TWG_MAX_STDERR_BYTES,
+      });
+      if (out.kind === 'not-started') return { kind: 'not-started' };
+      const act: TwgRun['act'] = x.kind === 'op' ? 'op' : x.act;
+      const mask: TwgMask = { paths: [slot, path.join(slot, 'home'), bin.path, callDir] };
+      const run: TwgRun = out.kind === 'exited'
+        ? { act, exit: out.code, stdout: out.stdout, stderr: out.stderr, timedOut: false, tooLarge: false }
+        : { act, exit: null, stdout: '', stderr: '', timedOut: out.kind === 'timeout', tooLarge: out.kind === 'too-large' };
+      return { kind: 'ran', run, mask };
+    } finally {
+      await rm(callDir, { recursive: true, force: true });
+    }
+  }
+
+  return {
+    async run(x) {
+      if (inFlight >= maxConcurrent) return { kind: 'busy' };
+      inFlight++;
+      try { return await runOne(x); } finally { inFlight--; }
+    },
+  };
+}

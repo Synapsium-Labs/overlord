@@ -61,8 +61,9 @@ import { DOCS_PAGE_PREFIX } from '../../shared/docs.js';
 import { ccdSource } from './ccdWsHelpers.js';
 import { HELPER_ROUTES } from './boxTokenHelperRoutes.js';
 import { MANUAL_PATH } from './manualText.js';
+import { KIT_TWG_DOOR_KEYS } from '../src/kit/twgRoutes.js';
 import {
-  REPO, read, COORD_SRC, SERVER_SRC, UPDATE_SRC, TOKEN_SRC, LEDGER_SRC, LINEAR_PROXY_SRC, LINKING_SRC, CALLS_SRC, REMAINING_SRC, REQUEST_SRC, FLOW_OUTCOME_SRC, GATEWAY_SRC, KIT_OAUTH_SRC, KIT_INSTALL_SRC, PLAN_SRC, CONTINUITY_SRC, GATE_PATTERNS, registrationsIn, lanesIn, handlerBody, UNGATED_DOORS, SESSION_ONLY_DOORS,
+  REPO, read, COORD_SRC, SERVER_SRC, UPDATE_SRC, TOKEN_SRC, LEDGER_SRC, LINEAR_PROXY_SRC, LINKING_SRC, CALLS_SRC, REMAINING_SRC, REQUEST_SRC, FLOW_OUTCOME_SRC, GATEWAY_SRC, KIT_OAUTH_SRC, KIT_INSTALL_SRC, KIT_TWG_SRC, PLAN_SRC, CONTINUITY_SRC, GATE_PATTERNS, registrationsIn, lanesIn, handlerBody, UNGATED_DOORS, SESSION_ONLY_DOORS,
 } from './routeRegistrations.js';
 
 /** The Overlord's designation doors' file (Overlord W1 designation A): three session-gated routes and no box-token lane, so no lane source. */
@@ -2215,9 +2216,11 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
     // below holds `KIT_OAUTH_DOORS` to `kit/oauthRoutes.ts`, so the union here is of two sets each checked against its file.
     // The package install doors (Kit W25) join the union the same way, held to `kit/installRoutes.ts` by their own describe.
     const oauthDoors = registrationsIn(KIT_OAUTH_SRC).map((r) => r.key);
+    // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs.
     const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
+    const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
     expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:[\/][^`]+)?`/g)?.sort())
-      .toEqual([...REGISTERED, ...oauthDoors, ...installDoors].map((key) => `\`${key}\``).sort());
+      .toEqual([...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors].map((key) => `\`${key}\``).sort());
   });
   /** The other kit file that consults the box token by design: the credential gateway's two doors (Kit W4), box-token lanes
    *  counted in `GATEWAY_LANES` above, not operator Kit doors. It may hold those two lanes and nothing else. */
@@ -2355,6 +2358,55 @@ describe('the package install doors: four session-only doors, no box token (Kit 
     for (const k of KIT_INSTALL_DOORS) expect(bullet, k).toContain(`\`${k}\``);
     expect(bullet).toContain('`server/src/kit/installRoutes.ts`');
     expect(bullet).toContain('`KIT_INSTALL_DOORS`');
+  });
+});
+
+// ── the twg sign-in doors (Kit wave 23, Task 8) ──────────────────────────────────────────────────────────────────────
+//
+// `server/src/kit/twgRoutes.ts` registers five doors: the operator's sign-in of the server's own Atlassian CLI, its state, Cancel, Check
+// and sign-out. All five ask the account gate (the sign-in with the step-up), none consults the box token and none is EXEMPT, so the
+// census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions; it holds no box-token lane; a planted
+// call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
+describe('the twg sign-in doors: five session-only doors, no box token (Kit wave 23)', () => {
+  const KIT_TWG_DOORS = ['POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
+    'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
+  const REGISTERED = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
+  const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
+  const CHECK_LINE = "app.post('/api/kit/twg/check', async (req, reply) => {";
+
+  it('kit/twgRoutes.ts registers exactly KIT_TWG_DOORS, once each, in both directions, and its own list agrees', () => {
+    expect(REGISTERED.length, 'the twg scan collapsed: this describe is over nothing').toBe(KIT_TWG_DOORS.length);
+    expect(new Set(REGISTERED).size, 'a twg route is registered twice').toBe(REGISTERED.length);
+    expect([...REGISTERED].sort(), 'kit/twgRoutes.ts and KIT_TWG_DOORS disagree: a route was added or removed on one side only')
+      .toEqual([...KIT_TWG_DOORS].sort());
+    expect([...KIT_TWG_DOOR_KEYS].sort()).toEqual([...KIT_TWG_DOORS].sort());
+  });
+
+  it('no door consults the box token, and none is EXEMPT (gate.ts, read as text)', () => {
+    for (const re of GATE_PATTERNS) expect(re.test(KIT_TWG_SRC), `kit/twgRoutes.ts consults the box token (${re.source})`).toBe(false);
+    expect(lanesIn(KIT_TWG_SRC)).toEqual([]);
+    for (const k of KIT_TWG_DOORS) expect(GATE_SRC, `${k} became EXEMPT`).not.toContain(`  ['${k}',`);
+  });
+
+  it('a box-token call planted after the check registration is SEEN: the lane source is live', () => {
+    expect(KIT_TWG_SRC, 'the check registration line moved: re-point this control at it').toContain(CHECK_LINE);
+    expect(lanesIn(KIT_TWG_SRC.replace(CHECK_LINE, `${CHECK_LINE}\n    requireMailToken(req, reply);`)), 'a planted lane went unseen by the lane slicer')
+      .toEqual(['POST /api/kit/twg/check']);
+  });
+
+  it('KIT_TWG_DOORS joins neither the session-only coordination writes nor the box-token lanes', () => {
+    for (const door of KIT_TWG_DOORS.map(pathOf)) {
+      expect(SESSION_ONLY_ALL, `${door} was counted as a coordination write`).not.toContain(door);
+      expect(ALL_LANES.map(pathOf), `${door} was counted as a box-token lane`).not.toContain(door);
+    }
+  });
+
+  it("CLAUDE.md's box-token bullet names every twg door by method and path, and the file and the census by name", () => {
+    const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
+      '- **Box token gates every coordination WRITE**', '\n- **');
+    for (const k of KIT_TWG_DOORS) expect(bullet, k).toContain(`\`${k}\``);
+    expect(bullet).toContain('`server/src/kit/twgRoutes.ts`');
+    expect(bullet).toContain('`KIT_TWG_DOORS`');
   });
 });
 
