@@ -56,7 +56,7 @@ flowchart TD
 | Which shard runs a listed file | The split deals the listed files in sorted order: file k goes to shard ((k - 1) mod n) + 1. | The browser job has no planner of its own, and this is the server design's rule for a run with no durations. |
 | The Test step | Every shard leaves out every listed file, not only the one dealt to it. | Otherwise the other shards would run the file beside its neighbours as well. |
 | The Timing step | After Test, with one worker and no file parallelism. It names the file and passes vitest no `--shard`. | The queue's retry of a failed file already runs this way, and both such runs passed. |
-| When it runs | Under the same conditions as the Test step, and only when a file was dealt to the shard. | A change that cannot reach the browser tests still skips them all. |
+| When it runs | Under the Test step's conditions, when a file was dealt to the shard and the run was not cancelled, also when Test or its retry failed. The judge runs on the same terms. | A change that cannot reach the browser tests still skips them all, and an ordinary failure must not read as a timing file that did not run. |
 | The judge | The server design's judge, given the browser list. | One set of rules for both lists. |
 | Retries | A listed file is never retried. | Vision: a browser timing check that fails on its own is a real failure. |
 
@@ -82,7 +82,7 @@ The whole file moves, all 22 cases. Its other 20 cases also lose the second atte
 
 ### 2.4 Quarantine
 
-No browser timing file is quarantined today. If an entry for one is ever ruled in, the file runs in the Quarantined step only, once, while the entry stands. Such an entry needs its own ruling, as for the server list.
+No browser timing file is quarantined today. If an entry for one is ever ruled in, the file runs in the Quarantined step only, once, while the entry stands. The split deals only timing files that are not quarantined, and every shard still gets the whole quarantined list, which the Quarantined step shards itself. Such an entry needs its own ruling, as for the server list.
 
 Out of scope:
 - the limits, the test file and the console;
@@ -108,7 +108,7 @@ The pinned kit refuses a pull request that mixes rules paths, such as `.github/*
 
 The scenario tests read the real list, never one they inject, so they keep failing through step 3 and pass only at step 4.
 
-Step 3 is switched off, so its own hosted run still has the file beside its neighbours, and can be red on it. Step 4 changes no console code, and a fast pull request would skip the browser tests for it. It carries the `full-ci` label before its push, so that its hosted run measures the file alone.
+Step 3 is switched off, so its own hosted run still has the file beside its neighbours, and can be red on it. Step 4 changes no console code, and a fast pull request would skip the browser tests for it. So its draft is opened, given the `full-ci` label, then closed and reopened: the reopening starts a run that carries the label and measures the file alone.
 
 ## Promise delta
 
@@ -133,9 +133,9 @@ manual: none - A continuous integration change with no operator step.
 | Scenario | Given | When | Then |
 |---|---|---|---|
 | TBD-browser-alone | A browser timing list, and any number of shards | Each shard's split is made | Each listed file is in exactly one shard's Timing step, after Test, with one worker and no file parallelism, and in no shard's Test step |
-| TBD-browser-coverage | The browser suite's files, with the list | Every shard's steps are put together | Each browser file has exactly one place across the Test, Timing and Quarantined steps; a retry is not counted |
-| TBD-browser-fail | A listed file reports a failure | The shard finishes, on a pull request or in the queue | The browser job is red, and no retry of that file is planned or run |
-| TBD-browser-skip | A shard that was dealt a listed file | The file reports a skip or no result, the Timing step does not run, or a named timing case is skipped or matches nothing | The browser job is red, also when the file's other cases passed |
+| TBD-browser-coverage | The browser suite's files, with the list | Every shard's steps are put together | Each browser file has exactly one place across the Test, Timing and Quarantined steps, and each listed file's place is the Timing step; a retry is not counted |
+| TBD-browser-fail | A listed file reports a failure | The shard finishes, on a pull request or in the queue | The browser job is red, and no retry of that file is planned or run, in the queue as well, where an ordinary failed file gets one |
+| TBD-browser-skip | A shard that was dealt a listed file | The file reports a skip or no result, the Timing step does not run, or a named timing case is skipped or matches nothing | The browser job is red, also when the file's other cases passed. It is green when the file and both named cases passed |
 | TBD-browser-listed | The browser timing list | The list leaves out the Runs & claims file or either of its two timing cases, names a file that does not exist, or has an entry with no case | The check of the list fails |
 
 ## Where things stand
