@@ -298,3 +298,156 @@ export default class {
     expect(existsSync(dir)).toBe(false);
   }, TEST_MS);
 });
+
+describe('a browser timing check runs alone', () => {
+  // @promise OVD-S166
+  it.fails('a listed browser file runs in one shard\'s Timing step after Test, alone, and in no Test step, for any number of shards', () => {
+    const { runJob } = browserJobs();
+    const names = browserSteps.map((s) => s.name ?? '');
+    expect(names, 'the browser job has a Timing step').toContain('Timing');
+    expect(names.indexOf('Timing')).toBeGreaterThan(names.indexOf('Test'));
+    // Test's own conditions, so a change that cannot reach the browser tests runs neither; and never in a cancelled run.
+    const terms = (name: string): string[] => conditionOf(browserSteps.find((s) => s.name === name));
+    expect(terms('Timing')).toEqual(expect.arrayContaining([...terms('Test'), '!cancelled()']));
+
+    const inTiming = (calls: Call[]): string[] => calls.filter((c) => c.step === 'Timing').flatMap((c) => c.ran);
+    for (const total of [1, 2, 5, 7]) {
+      const jobs = Array.from({ length: total }, (_, k) => runJob({ shard: `${k + 1}/${total}`, event: 'merge_group' }));
+      expect(jobs.filter((j) => j.red), `of ${total} shards, none is red, with a listed file or without one`).toEqual([]);
+      const runs = jobs.map((j) => j.calls);
+      const timed = runs.flatMap(inTiming).sort();
+      expect(timed.filter((f) => f === runsTab.file), `of ${total} shards, one Timing step has the file`).toEqual([runsTab.file]);
+      for (const calls of runs) {
+        expect(calls.map((c) => c.step), 'Test, then Timing on the shard that was dealt a file').toEqual(inTiming(calls).length > 0 ? ['Test', 'Timing'] : ['Test']);
+        for (const c of calls.filter((x) => x.step === 'Timing')) {
+          expect(Object.keys(c.opts).sort(), 'no vitest shard, and nothing that leaves out a case').toEqual(['--config', '--maxWorkers', '--no-file-parallelism', '--reporter']);
+          expect(c.opts['--maxWorkers'], 'one worker').toEqual(['1']);
+          expect(c.opts['--config'], 'the config of the Test step').toEqual(calls.at(0)?.opts['--config']);
+        }
+      }
+      const listed = (timingList() ?? []).map((e) => e.file.replace('pwa/', '')).sort();
+      expect(runs.flatMap((calls) => calls.filter((c) => c.step === 'Test').flatMap((c) => c.ran)).filter((f) => listed.includes(f)), 'no Test step has a listed file').toEqual([]);
+      expect(timed, 'the Timing steps have the listed files, each once, and nothing beside them').toEqual(listed);
+    }
+
+    // On every event the job runs on, also when an ordinary file fails, and past its retry where it gets one.
+    const results = { 'browser/run-tally.browser.test.ts': [failed] };
+    for (const event of ['pull_request', 'merge_group', 'push', 'schedule', 'workflow_dispatch'] as const) {
+      expect(inTiming(runJob({ shard: '1/1', event, results }).calls), `${event}: Timing still runs`).toContain(runsTab.file);
+    }
+    expect(runJob({ shard: '1/1', event: 'pull_request', reach: 'true' }), 'a change that cannot reach the browser tests').toMatchObject({ red: false, calls: [] });
+  }, TEST_MS);
+
+  // @promise OVD-S167
+  it.fails('each browser file has one place across the Test, Timing and Quarantined steps, and a listed file\'s place is Timing', () => {
+    const { runJob } = browserJobs();
+    const suite = browserTests();
+    expect(browserMatrix.shard, 'the job runs shards 1/n to n/n').toEqual(Array.from({ length: browserMatrix.total.at(0) ?? 0 }, (_, k) => k + 1));
+    // Every shard's steps put together: which step runs which file.
+    const places = (held: string[]): { step: string; file: string }[] => shards.flatMap((shard) => {
+      const { red, calls } = runJob({ shard, event: 'merge_group', held });
+      expect(red, `shard ${shard}, with every file passing`).toBe(false);
+      return calls.flatMap((c) => c.ran.map((f) => ({ step: c.step, file: f })));
+    });
+    const at = (placed: { step: string; file: string }[], step: string): string[] => placed.filter((p) => p.step === step).map((p) => p.file).sort();
+
+    const plain = places([]);
+    expect(plain.map((p) => p.file).sort(), 'each browser file has one place').toEqual(suite);
+    expect(plain.filter((p) => p.file === runsTab.file).map((p) => p.step), 'and the Runs & claims file has it in the Timing step').toEqual(['Timing']);
+    const listed = (timingList() ?? []).map((e) => e.file.replace('pwa/', '')).sort();
+    expect(at(plain, 'Timing')).toEqual(listed);
+
+    // Quarantined files, more than one so that a second deal would lose some; then a listed file among them.
+    const ordinary = suite.filter((f) => !listed.includes(f)).slice(0, 3);
+    for (const held of [ordinary, [...ordinary, runsTab.file].sort()]) {
+      const placed = places(held);
+      expect(placed.map((p) => p.file).sort(), 'each browser file still has one place').toEqual(suite);
+      expect(at(placed, 'Quarantined files'), 'a quarantined file has it in the Quarantined step').toEqual(held);
+      expect(at(placed, 'Timing')).toEqual(listed.filter((f) => !held.includes(f)));
+    }
+  }, TEST_MS);
+
+  // @promise OVD-S168
+  it.fails('a listed browser file that fails reds its job and is not retried, on a pull request or in the queue', () => {
+    const { runJob, planRetry } = browserJobs();
+    const { file, wide, narrow } = runsTab;
+    const other = 'Show more with the keyboard, past the page boundaries > keeps the focus on Show more while a page reads, says what each press added, and ends on the first new row';
+    const passing = { [wide]: 'passed', [narrow]: 'passed', [other]: 'passed' } as const;
+    // The shard that runs the file.
+    const shard = shards.find((s) => stepsOf(runJob({ shard: s, event: 'merge_group' }).calls, file).length > 0) ?? '';
+
+    // Control: an ordinary file of that shard that fails once is retried in the queue, where its second attempt clears the job.
+    const ordinary = runJob({ shard, event: 'merge_group' }).calls.at(0)?.ran.find((f) => f !== file) ?? '';
+    const retried = runJob({ shard, event: 'merge_group', results: { [ordinary]: [failed, passed] } });
+    expect(retried.red, 'an ordinary failure that passes on its retry').toBe(false);
+    expect(stepsOf(retried.calls, ordinary)).toEqual(['Test', 'Retry failed files once']);
+
+    // The listed file fails, in a timing case or in another of its cases. A second attempt would pass, and there is none.
+    for (const event of ['merge_group', 'pull_request'] as const) {
+      for (const failing of [narrow, other]) {
+        const attempts: Attempt[] = [{ state: 'failed', cases: { ...passing, [failing]: 'failed' } }, { state: 'passed', cases: passing }];
+        const { red, calls } = runJob({ shard, event, results: { [file]: attempts } });
+        expect(red, `${event}: the job is red when this case fails: ${failing}`).toBe(true);
+        expect(stepsOf(calls, file), `${event}: the file ran once, in the Timing step`).toEqual(['Timing']);
+      }
+    }
+
+    // Nor would the queue's retry plan name it, were it to fail beside other files; and its failure is not lost.
+    expect(planRetry({ event: 'merge_group', failed: [file] })).toMatchObject({ red: true, retry: [] });
+  }, TEST_MS);
+
+  // @promise OVD-S169
+  it.fails('a browser job whose listed file or named timing case did not run is red, and it is green when all of them passed', () => {
+    const { runJob } = browserJobs();
+    const { file, wide, narrow } = runsTab;
+    const other = { 'Show more with the keyboard, past the page boundaries > keeps the focus on Show more while a page reads, says what each press added, and ends on the first new row': 'passed' } as const;
+    const whole: Attempt = { state: 'passed', cases: { [wide]: 'passed', [narrow]: 'passed', ...other } };
+    // The shard that runs the file.
+    const shard = shards.find((s) => stepsOf(runJob({ shard: s, event: 'merge_group' }).calls, file).length > 0) ?? '';
+    // The judge would still answer for a Timing step that may fail, so no result below shows it.
+    const own = browserSteps.filter((s) => s.name === 'Timing' || s.run?.includes('retry.mjs timing '));
+    expect(own.filter((s) => s['continue-on-error'] !== undefined).map((s) => s.name), 'neither Timing nor its judge may fail quietly').toEqual([]);
+    for (const event of ['merge_group', 'pull_request', 'push', 'schedule', 'workflow_dispatch'] as const) {
+      const red = (attempt: Attempt, unrun?: string): boolean => runJob({ shard, event, results: { [file]: [attempt] }, unrun }).red;
+      expect(red(whole), `${event}: the file and both timing cases passed`).toBe(false);
+      expect(red({ state: 'none' }), `${event}: the file reports no result`).toBe(true);
+      // The rest is the judge's own answer, the same on every event it runs on.
+      if (event !== 'merge_group' && event !== 'pull_request') continue;
+      // vitest exits 0 on each of these, so nothing but the judge can say no.
+      for (const name of [wide, narrow]) {
+        expect(red({ ...whole, cases: { ...whole.cases, [name]: 'skipped' } }), `${event}: skipped: ${name}`).toBe(true);
+        expect(red({ ...whole, cases: { [name]: 'passed', ...other } }), `${event}: the only timing case reported: ${name}`).toBe(true);
+      }
+      expect(red({ state: 'skipped', cases: { [wide]: 'skipped', [narrow]: 'skipped' } }), `${event}: the whole file was skipped`).toBe(true);
+      expect(red(whole, 'Timing'), `${event}: the Timing step did not run`).toBe(true);
+    }
+  }, TEST_MS);
+
+  // @promise OVD-S170
+  it.fails('the browser timing list names the Runs & claims file with both of its timing cases, and only files that exist', () => {
+    type Entry = { file: string; cases: { pattern: string }[] };
+    const list: Entry[] = timingList() ?? [];
+    expect(list.length, 'entries in pwa/browser/timing-files.json').toBeGreaterThan(0);
+    const file = `pwa/${runsTab.file}`;
+    const timing = [runsTab.wide, runsTab.narrow];
+    // Both are still the file's own names for them: its 200-run block, once for each width, and the case in it.
+    const [block = '', title = ''] = runsTab.wide.split('1280px > ');
+    for (const text of ['of [1280, 390] as const', `describe(\`${block}\${width}px\``, `it('${title}'`]) expect(repoText(file)).toContain(text);
+    const faults = (entries: Entry[]): string[] => [
+      ...timing.filter((name) => !entries.some((e) => e.file === file && e.cases.some((c) => new RegExp(c.pattern).test(name)))).map((name) => `not listed: ${name}`),
+      ...entries.filter((e) => repoText(e.file) === null).map((e) => `no such file: ${e.file}`),
+      ...entries.filter((e) => e.cases.length === 0 || e.cases.some((c) => !c.pattern)).map((e) => `names no case: ${e.file}`),
+    ];
+    expect(faults(list)).toEqual([]);
+    // The check can fail, in each of its ways, over the real list.
+    const own = list.filter((e) => e.file === file);
+    const rest = list.filter((e) => e.file !== file);
+    expect(faults(rest), 'the file left out').toEqual(timing.map((name) => `not listed: ${name}`));
+    for (const name of timing) {
+      const without = own.map((e) => ({ ...e, cases: e.cases.filter((c) => !new RegExp(c.pattern).test(name)) }));
+      expect(faults([...rest, ...without]), 'one timing case left out').toEqual([`not listed: ${name}`]);
+    }
+    expect(faults([...list, { file: 'pwa/browser/gone.browser.test.ts', cases: [{ pattern: 'x' }] }])).toEqual(['no such file: pwa/browser/gone.browser.test.ts']);
+    expect(faults([...list, { file: 'pwa/browser/run-tally.browser.test.ts', cases: [] }])).toEqual(['names no case: pwa/browser/run-tally.browser.test.ts']);
+  });
+});

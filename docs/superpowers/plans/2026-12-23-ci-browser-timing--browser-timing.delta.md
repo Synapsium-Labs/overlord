@@ -14,7 +14,7 @@ manual: none - A continuous integration change with no operator step.
 ### Requirements to add
 - TBD-browser-isolate - Run each listed browser file alone, once
   Body: The browser job SHALL run each listed browser file that is not quarantined in one shard's Timing step, after that shard's Test step, with one worker and no file parallelism, SHALL leave every listed file out of every Test step, and SHALL give each browser file exactly one place across the shards' Test, Timing and Quarantined steps.
-  code: `pwa/browser/slowFirst.ts#balancedShard`
+  code: `.github/ci/retry.mjs#run`
   Scenario: TBD-browser-alone - A browser timing list, and any number of shards
     - WHEN Each shard's split is made
     - THEN Each listed file that is not quarantined is in exactly one shard's Timing step, after Test, with one worker and no file parallelism, and in no shard's Test step
