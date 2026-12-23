@@ -17,6 +17,7 @@ import { SessionHeader, useSessionHeaderView, type SessionHeaderProps } from '..
 import { OverviewSections } from '../src/inspector/OverviewSections';
 import { useOverlordStore } from '../src/stores/overlord';
 import { beginRenew, renewRowNow, settleRenew, useRenewRequests } from '../src/session/renewRequestStore';
+import { observeRenew, renewPressedOf, type RenewRequest } from '../src/session/renewRequest';
 import { generationLine } from '../src/session/generationWords';
 import { clockOf } from '../src/overlord/readinessWords';
 import { RENEW_NOW_SHADOW_TEXT } from '../src/lib/refusalWords';
@@ -438,12 +439,47 @@ describe('a request the server does not hold ends, and Renew now is offered agai
     const pending = vi.fn<typeof api.renewNow>(() => Promise.reject(new ApiError(409, { ok: false, error: 'renew-pending' })));
     api.renewNow = pending;
     view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
+    const toastsBefore = screen.getAllByText(RENEW_NOW_SHADOW_TEXT).length;
     await press();
     expect(pending).toHaveBeenCalledTimes(1);
     expect(rowWords()).not.toMatch(/Requested/);
     expect(renewRow()).not.toBeDisabled();
     noErrorToast();
-    expect(screen.getAllByText(RENEW_NOW_SHADOW_TEXT).length).toBeGreaterThan(0);
+    // The second answer says it too: the press was recorded in shadow, not left unanswered.
+    expect(screen.getAllByText(RENEW_NOW_SHADOW_TEXT).length).toBe(toastsBefore + 1);
+  });
+
+  it('a waiting request ends on a frame whose lane is in shadow, and a stored operator due there is no request held', async () => {
+    const door = recorded();
+    api.renewNow = door;
+    const c = 'lane-a-project-a-to-shadow';
+    const view = render(page(row(c, 'coordinator', { n: 5 })));
+    await press();
+    expect(rowWords()).toMatch(/Requested/);
+    // The lane went to shadow before it took the press: nothing will start, so the request ends.
+    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow' })));
+    await settle();
+    expect(rowWords()).not.toMatch(/Requested/);
+    expect(renewRow()).not.toBeDisabled();
+    // In shadow an operator due is recorded only: no request is held, and Renew now stays offered.
+    view.rerender(page(row(c, 'coordinator', { n: 5, lane: 'shadow', due: { kind: 'due', why: 'operator', cls: 'hard' } })));
+    await settle();
+    expect(rowWords()).not.toMatch(/Requested/);
+    expect(rowWords()).toMatch(/recorded in shadow/);
+    expect(renewRow()).not.toBeDisabled();
+    await press();
+    expect(door).toHaveBeenCalledTimes(2);
+  });
+
+  it('a request pressed on a renewing frame ends on a live frame of the same number, even unseen in between', () => {
+    const pressedOn = sessionGenerationOf(row('lane-a-project-a-pure', 'coordinator', { n: 5, phase: 'renewing' }));
+    const pressed = renewPressedOf(pressedOn)!;
+    const waiting: RenewRequest = { kind: 'waiting', press: 1, pressed, walked: false, inFlight: false };
+    const live = sessionGenerationOf(row('lane-a-project-a-pure', 'coordinator', { n: 5 }));
+    expect(observeRenew(waiting, live, false, 0).next).toBeNull();
+    // Pressed on a live frame with no walk seen, the same frame keeps it: the lane has not answered yet.
+    const onLive: RenewRequest = { ...waiting, pressed: renewPressedOf(live)! };
+    expect(observeRenew(onLive, live, false, 0).next).toBe(onLive);
   });
 });
 

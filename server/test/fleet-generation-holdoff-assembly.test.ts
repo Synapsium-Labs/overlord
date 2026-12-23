@@ -92,8 +92,9 @@ describe('the hold-off reaches the console through the assembly (F1, F4)', { tim
       const g = sessionGenerationOf(rowOf(await assemble(home, coord, w, Math.floor((NOW + FRACTION_MS) / 1000))));
       expect(g.kind).toBe('live');
       if (g.kind !== 'live') return;
-      // The pass's mode rides with it: this fixture's continuity row is not armed, so the lane is in shadow.
-      expect(g.lane).toBe(sample!.live ? 'live' : 'shadow');
+      // The pass's mode rides with it: this fixture's continuity row is not armed, so the pass, and the frame, are in shadow.
+      expect(sample!.live).toBe(false);
+      expect(g.lane).toBe('shadow');
       expect(g.holdOff).not.toBeNull();
       expect(Number.isSafeInteger(g.holdOff!.until)).toBe(true);
       // Observed 30 000.4183 ms at wall NOW + 30 000.4183, and the store set the end at the whole 30 000 + HOLD_OFF_MS.
