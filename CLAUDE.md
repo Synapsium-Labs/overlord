@@ -249,13 +249,12 @@ real values: `deploy/reference-fleet.md` (gitignored).
   and prints it to stdout as JSON, writing no file. A box with no `ccrc-api` (a server-role box installs none) refuses
   it and changes nothing.
 - **Host pairing, `ccrc pair preflight`, `ccrc pair status` and `ccrc pair connect` (and `overlord pair …`), is the
-  OPERATOR's, never a session's** (host pairing spec 2026-12-21, D12): `connect` is the one writer of the pairing keys on
-  both boxes (`CCRC_AGENT_URL` and `CCRC_AGENT_TOKEN` in the server box's `ccrc.env`, `CCRC_SERVER_URL` and
-  `CCRC_AGENT_TOKEN` in the fleet box's `agent.env`), over the server box's own SSH route, and its two checks run on the
-  operator's terminal too. All three refuse inside a Claude Code session or a `cc-*` pane with exit 2, before anything is
-  read or run. Speed bumps, not walls. The classifier's forbidden row, the session hook's row and the child deny file and
-  its bash twin name all three sub-words under both names. Never run one against the live host from a shell or a test:
-  the suites run it in fixture HOMEs with a stand-in `ssh`.
+  OPERATOR's, never a session's** (host pairing spec 2026-12-21, D12): `connect` is the pairing step between the server
+  box and the fleet box, over the server box's own SSH route, and `preflight` and `status` are its checks, run from the
+  operator's terminal too. Each refuses inside a Claude Code session with exit 2, before anything is read or run (a speed
+  bump, not a wall). The session hook's child deny arm refuses all three sub-words under both names, as an accident
+  guard that a script file or another interpreter runs past. Never run one against the live host from a shell or a
+  test: the suites run it in fixture HOMEs with a stand-in `ssh`.
 
 ## Build / test / deploy
 **No root `package.json`, no root runner.** FIVE packages, each `"type":"module"`, run cd'd in:
