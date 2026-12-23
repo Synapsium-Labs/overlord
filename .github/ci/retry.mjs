@@ -42,7 +42,8 @@
 //     is weighed against it.
 //
 // `--today YYYY-MM-DD` is the day the lists are read on (UTC today by default; the server shards' split is handed the
-// day `select.mjs` planned on), and `--quarantine <file>` (this directory's quarantine.json) is for tests. FAILS CLOSED: the exit code is 1 from the moment this module loads, and only a command that finished
+// day `select.mjs` planned on), and `--quarantine <file>` (this directory's quarantine.json) is for tests.
+// FAILS CLOSED: the exit code is 1 from the moment this module loads, and only a command that finished
 // without a red verdict sets 0, as verdict.mjs does — a plan step that stopped early must not read as green, because
 // the Test step before it no longer fails on its own.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

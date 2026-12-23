@@ -13,7 +13,6 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, r
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planShards, toMatrix } from '../../.github/ci/shards.mjs';
-import { planShard } from '../../.github/ci/retry.mjs';
 import { judgeTiming, readTimingList, soloFiles, splitShard, timingListProblems, TIMING_LIST } from '../../.github/ci/timing.mjs';
 import type { TimingEntry } from '../../.github/ci/timing.mjs';
 import { mkTmp } from './tmpHelpers.js';
@@ -494,12 +493,20 @@ describe('the judge', () => {
   });
 
   it('the retry plan never plans a timing file, on any event, and its failure stays red', () => {
-    const results = [...Array.from({ length: 9 }, (_, i) => ({ file: `server/test/p${i}.test.ts`, state: 'pass' as const })), { file: `server/${T1}`, state: 'fail' as const }];
-    const o = { exitCode: 1, results, quarantine: [], today: '2026-12-23' };
+    /** `retry.mjs plan` over nine passing files and a failed T1. */
+    const plan = (root: string, event: string): [number | null, string[]] => {
+      const report = path.join(root, 'times.json');
+      const names = [...Array.from({ length: 9 }, (_, i) => `test/p${i}.test.ts`), T1];
+      writeFileSync(report, JSON.stringify({ testResults: names.map((f) => ({ name: path.join(root, 'server', f), state: f === T1 ? 'fail' : 'pass' })) }));
+      const r = spawnSync(process.execPath, ['../.github/ci/retry.mjs', 'plan', '--package', 'server', '--event', event, '--exit', '1', '--results', report],
+        { cwd: path.join(root, 'server'), encoding: 'utf8', env: { PATH: process.env.PATH ?? '' } });
+      return [r.status, r.stdout.trim().split('\n')];
+    };
+    const listed = tree({ timing: list });
     for (const event of ['merge_group', 'push', 'schedule', 'workflow_dispatch', 'pull_request']) {
-      expect(planShard({ ...o, event, timing: new Set([`server/${T1}`]) }), event).toMatchObject({ verdict: 'red', retry: [] });
+      expect(plan(listed, event), event).toEqual([1, ['verdict=red', 'retry=']]);
     }
-    expect(planShard({ ...o, event: 'merge_group' }), 'an ordinary file is retried as before').toMatchObject({ verdict: 'retry', retry: [`server/${T1}`] });
+    expect(plan(tree({}), 'merge_group'), 'an ordinary file is retried as before').toEqual([0, ['verdict=retry', `retry=${T1}`]]);
   });
 });
 
