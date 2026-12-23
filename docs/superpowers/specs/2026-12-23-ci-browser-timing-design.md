@@ -132,8 +132,8 @@ manual: none - A continuous integration change with no operator step.
 
 | Scenario | Given | When | Then |
 |---|---|---|---|
-| TBD-browser-alone | A browser timing list, and any number of shards | Each shard's split is made | Each listed file is in exactly one shard's Timing step, after Test, with one worker and no file parallelism, and in no shard's Test step |
-| TBD-browser-coverage | The browser suite's files, with the list | Every shard's steps are put together | Each browser file has exactly one place across the Test, Timing and Quarantined steps, and each listed file's place is the Timing step; a retry is not counted |
+| TBD-browser-alone | A browser timing list, and any number of shards | Each shard's split is made | Each listed file that is not quarantined is in exactly one shard's Timing step, after Test, with one worker and no file parallelism, and in no shard's Test step |
+| TBD-browser-coverage | The browser suite's files, with the list | Every shard's steps are put together | Each browser file has exactly one place across the Test, Timing and Quarantined steps, and the place of each listed file that is not quarantined is the Timing step; a retry is not counted |
 | TBD-browser-fail | A listed file reports a failure | The shard finishes, on a pull request or in the queue | The browser job is red, and no retry of that file is planned or run, in the queue as well, where an ordinary failed file gets one |
 | TBD-browser-skip | A shard that was dealt a listed file | The file reports a skip or no result, the Timing step does not run, or a named timing case is skipped or matches nothing | The browser job is red, also when the file's other cases passed. It is green when the file and both named cases passed |
 | TBD-browser-listed | The browser timing list | The list leaves out the Runs & claims file or either of its two timing cases, names a file that does not exist, or has an entry with no case | The check of the list fails |
