@@ -16,6 +16,8 @@ import { Door, Lockup, SETTINGS_GLYPH } from '@overlord/ui';
 import { WaitingBell } from '../fleet/WaitingBell';
 import { PoolLag } from './poolLag';
 import { navigate } from '../lib/router';
+import { useFrameSet } from '../skins/frame';
+import { commandDoor } from '../command/door';
 import { FaceMark } from '../face/FaceMark';
 import '../fleet/fleet.css';
 
@@ -33,6 +35,7 @@ export function FleetHead(
     chrome?: boolean;
   },
 ): ReactNode {
+  const framed = useFrameSet() !== null;
   // Nothing to draw: no header, so no empty box keeping its padding and the column's gap (both skins, T2g, D-6715).
   if (!chrome && countLine === null && poolLag === null) return null;
   return (
@@ -64,15 +67,15 @@ export function FleetHead(
                   item does not fit this group's measured width budget on a
                   phone, so the group now wraps rather than overflowing
                   (fleet.css, D-3303). */}
+              <WaitingBell />
               <Door
                 className="settings-door"
                 glyph={SETTINGS_GLYPH}
                 aria-label="Settings — updates and notifications"
-                onClick={() => navigate('/settings')}
+                {...(framed ? commandDoor('go-settings') : { onClick: () => navigate('/settings') })}
               >
                 Settings
               </Door>
-              <WaitingBell />
             </>
           )}
         </div>

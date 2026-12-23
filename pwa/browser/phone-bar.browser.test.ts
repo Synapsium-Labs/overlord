@@ -533,7 +533,7 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
 });
 
 // @promise OVD-S146
-it.fails('mobile Settings opens in one tap from the console pages in both skins', async () => {
+it('mobile Settings opens in one tap from the console pages in both skins', async () => {
   for (const skin of SKINS) {
     for (const [path, ready] of [...PAGES, ['/overlord', '[data-page-scaffold]'] as const, ['/archive', 'h1'] as const]) {
       const { ctx, page } = await open(skin, 390, path, ready, undefined, path === '/overlord' ? FIXTURE_OVERLORD : FIXTURE);
@@ -554,7 +554,7 @@ it.fails('mobile Settings opens in one tap from the console pages in both skins'
 }, 120_000);
 
 // @promise OVD-S147
-it.fails('mobile Settings keeps Back and the session draft in the same header layout', async () => {
+it('mobile Settings keeps Back and the session draft in the same header layout', async () => {
   for (const skin of SKINS) {
     const { ctx, page } = await open(skin, 360, '/s/prog-a-w1', '.composer');
     try {
@@ -574,7 +574,7 @@ it.fails('mobile Settings keeps Back and the session draft in the same header la
 });
 
 // @promise OVD-S148
-it.fails('mobile Settings stays reachable at narrow widths and leaves desktop navigation unique', async () => {
+it('mobile Settings stays reachable at narrow widths and leaves desktop navigation unique', async () => {
   for (const skin of SKINS) {
     const { ctx, page } = await open(skin, 320, '/waiting', '.wl-group', NOTCHED);
     try {
