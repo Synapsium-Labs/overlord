@@ -4,13 +4,6 @@ cause: delivery
 summary: Signing out of the Atlassian CLI waits for the calls in flight, leaves no process behind, and removes nothing while one will not end.
 
 capability: kit-twg
-title: Atlassian through its own CLI
-id prefix: KTWG
-workspaces: agent, server, shared, pwa, deploy, ccd
-purpose: Let sessions use Jira and Confluence through a pinned Atlassian CLI that only the server signs in to, after the test box has checked the release and a staging run has passed.
-out of scope:
- - Arming the gateway row, the forwarding command on the fleet box, and files in or out of a call.
-manual: none - The Kit page carries the steps in its own words, and the manual's Kit section is updated by the slice that ships each one.
 ### Requirements to add
 - TBD-signout-order - Sign out only once every call has ended
   Body: Sign-out SHALL refuse new calls with `twg-busy`, SHALL let the calls in flight finish or stop them with their whole process group at the run bound, and only then SHALL run `logout` and remove the slot's `config` and `cache`; while a process will not end it SHALL answer `twg-busy`, run no `logout` and remove no file, and it SHALL be possible to press it again.
