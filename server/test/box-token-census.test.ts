@@ -2363,13 +2363,13 @@ describe('the package install doors: four session-only doors, no box token (Kit 
 
 // ── the twg sign-in doors (Kit wave 23, Task 8) ──────────────────────────────────────────────────────────────────────
 //
-// `server/src/kit/twgRoutes.ts` registers five doors: the operator's sign-in of the server's own Atlassian CLI, its state, Cancel, Check
-// and sign-out. All five ask the account gate (the sign-in with the step-up), none consults the box token and none is EXEMPT, so the
-// census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions; it holds no box-token lane; a planted
-// call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
-describe('the twg sign-in doors: five session-only doors, no box token (Kit wave 23)', () => {
-  const KIT_TWG_DOORS = ['POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
-    'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
+// `server/src/kit/twgRoutes.ts` registers six doors: the placement of the server's own Atlassian CLI (PR B), the operator's sign-in of it,
+// its state, Cancel, Check and sign-out. All six ask the account gate (the placement and the sign-in with the step-up), none consults
+// the box token and none is EXEMPT, so the census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions;
+// it holds no box-token lane; a planted call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
+describe('the twg doors: six session-only doors, no box token (Kit wave 23)', () => {
+  const KIT_TWG_DOORS = ['POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in',
+    'POST /api/kit/twg/sign-in/cancel', 'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
   const REGISTERED = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
   const CHECK_LINE = "app.post('/api/kit/twg/check', async (req, reply) => {";

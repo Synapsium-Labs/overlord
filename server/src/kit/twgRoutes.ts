@@ -1,8 +1,9 @@
-// L4 delivery, context C12 (Kit): the console doors of the twg sign-in (Kit wave 23; plan 2026-12-19-kit-w23-twg-arm, Point 4,
-// ruling A2). Every door asks the account gate first with `cap: null`, so each refuses `auth-off` while sign-in is dark and
-// `unauthenticated` without a session; none consults the box token. Only the sign-in takes the step-up (a sign-out is a
-// narrowing, one tap).
+// L4 delivery, context C12 (Kit): the console doors of the server's own Atlassian CLI: its binary and its sign-in (Kit wave 23; plan
+// 2026-12-19-kit-w23-twg-arm, Point 4, ruling A2; PR B, spec 2026-12-23-kit-twg-test-box-design.md, section 3.3). Every door asks the
+// account gate first with `cap: null`, so each refuses `auth-off` while sign-in is dark and `unauthenticated` without a session;
+// none consults the box token. Placing the binary and the sign-in take the step-up (a sign-out is a narrowing, one tap).
 //
+//   POST /api/kit/twg/binary           STEP-UP: fetches the pinned build from its pinned address and places it; the body is not read
 //   POST /api/kit/twg/sign-in          STEP-UP: the device prompt (address and code), once, to the caller alone
 //   GET  /api/kit/twg/sign-in          the flow's state for this console session; never the address or code
 //   POST /api/kit/twg/sign-in/cancel   stops this console session's flow
@@ -19,12 +20,13 @@ import { TWG_MANIFEST } from '../../../shared/twgManifest.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import { twgSignInRefusalOf, twgStagingPassed, type TwgHost } from './twgArm.js';
+import type { TwgPlaceResult } from './twgBinary.js';
 import { twgCheckOf } from './twgOutcome.js';
 import type { TwgRunner } from './twgRunner.js';
 import type { TwgSignIn } from './twgSession.js';
 
 export const KIT_TWG_DOOR_KEYS = [
-  'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
+  'POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
   'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out',
 ] as const;
 
@@ -39,6 +41,10 @@ export interface KitTwgRouteDeps {
   host: () => TwgHost;
   /** The staging record as read (undefined until it is written). */
   staging: () => unknown;
+  /** The run rules the staging pass must name. Absent: no pass counts, so the sign-in is refused `twg-staging-unpassed`. */
+  runDigest?: string;
+  /** Fetches and places the pinned build. Absent: not wired on this server. */
+  place?: () => Promise<TwgPlaceResult>;
   /** process.platform and process.arch in production. */
   platform: () => { platform: string; arch: string };
 }
@@ -50,12 +56,25 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
     return refuseRoute(reply, 'internal');
   };
 
+  // Not refused for sessions on this host: a placed binary holds no sign-in, and the sign-in and each call ask that for themselves.
+  app.post('/api/kit/twg/binary', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: true });
+    if (!gate.pass) return reply;
+    try {
+      if (deps.place === undefined) return refuseRoute(reply, 'twg-unreadable');
+      const r = await deps.place();
+      return r.kind === 'placed' ? { ok: true, binary: 'placed' } : refuseRoute(reply, r.word, { detail: r.why });
+    } catch {
+      return threw(reply, 'place');
+    }
+  });
+
   app.post('/api/kit/twg/sign-in', async (req, reply) => {
     const gate = deps.gate(req, reply, { cap: null, stepUp: true });
     if (!gate.pass) return reply;
     try {
       const refusal = twgSignInRefusalOf({
-        host: deps.host(), platform: deps.platform(), stagingPassed: twgStagingPassed(deps.staging(), TWG_MANIFEST.id),
+        host: deps.host(), platform: deps.platform(), stagingPassed: twgStagingPassed(deps.staging(), TWG_MANIFEST.id, deps.runDigest),
       });
       if (refusal !== null) return refuseRoute(reply, refusal);
       const signIn = deps.signIn();

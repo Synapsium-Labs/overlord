@@ -6,7 +6,7 @@
 // under `-o json` the answer is JSON on stdout and prose on stderr; 77 is unsigned-in; a usage error is plain stderr with no JSON.
 // STDERR IS NEVER PART OF ANY ANSWER: it names the binary's absolute path and tells the reader to run the login command.
 import type { KitGatewayRefusal, TwgRefusal } from '../../../shared/refusal.js';
-import type { TWG_OPS } from '../../../shared/twgManifest.js';
+import { TWG_MANIFEST, type TWG_OPS } from '../../../shared/twgManifest.js';
 
 // ─── Classification ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -216,6 +216,67 @@ export function twgPolicyOf(manifest: unknown, pinned: string): TwgPolicy {
   return { kind: 'refuse', minimum, mode };
 }
 
+/** How long a policy that was read stands before the next read, and how long after a read that failed. */
+export const TWG_POLICY_EVERY_MS = 24 * 60 * 60 * 1000;
+export const TWG_POLICY_RETRY_MS = 60 * 60 * 1000;
+/** The longest `mode` or `minimumVersion` kept: a longer one is no policy this server reads. */
+const POLICY_WORD_MAX = 64;
+
+/** The last read of the update policy as the server keeps it (`twgRecords.ts`, kind `policy`). It holds the policy's own two words
+ *  and no verdict, so a server that pins another release judges the same reading against its own pin (`twgPolicyOf` takes this
+ *  record as it takes the manifest). `updatePolicy` is null after a read that failed: the reading before it is not kept. */
+export interface TwgPolicyRecord {
+  v: 1;
+  /** When the read began. */
+  at: number;
+  updatePolicy: { mode: string; minimumVersion: string } | null;
+  /** The last minimum the operator was told of, kept through failed reads and clear policies; null until there is one. */
+  notified: string | null;
+}
+
+/** A kept record, or null for a value of any other shape. */
+export function twgPolicyRecordOf(value: unknown): TwgPolicyRecord | null {
+  if (!isRecord(value) || value['v'] !== 1 || typeof value['at'] !== 'number') return null;
+  const { at, notified, updatePolicy } = value;
+  if (notified !== null && typeof notified !== 'string') return null;
+  if (updatePolicy === null) return { v: 1, at, updatePolicy, notified };
+  if (!isRecord(updatePolicy) || typeof updatePolicy['mode'] !== 'string' || typeof updatePolicy['minimumVersion'] !== 'string') return null;
+  return { v: 1, at, updatePolicy: { mode: updatePolicy['mode'], minimumVersion: updatePolicy['minimumVersion'] }, notified };
+}
+
+/** Whether the policy is to be read now: never read yet, a day after a read, an hour after one that failed. A record from later than
+ *  now (the clock was set back) is due too, or it would hold the read off until that time came. */
+export function twgPolicyDue(last: TwgPolicyRecord | null, now: number): boolean {
+  if (last === null) return true;
+  const age = now - last.at;
+  return age < 0 || age >= (last.updatePolicy === null ? TWG_POLICY_RETRY_MS : TWG_POLICY_EVERY_MS);
+}
+
+/** What one read leaves: the record to keep, and the minimum the operator is to be told of, or null. `manifest` is the file as
+ *  parsed, or undefined when it could not be read; one whose policy cannot be judged is a failed read too. */
+export function twgPolicyRead(last: TwgPolicyRecord | null, manifest: unknown, pinned: string, now: number):
+  { record: TwgPolicyRecord; tell: Extract<TwgPolicy, { kind: 'warn' | 'refuse' }> | null } {
+  const before = last?.notified ?? null;
+  const read = isRecord(manifest) ? twgPolicyRecordOf({ v: 1, at: now, updatePolicy: manifest['updatePolicy'] ?? null, notified: before }) : null;
+  const words = read?.updatePolicy ?? null;
+  const policy = twgPolicyOf(read, pinned);
+  if (words === null || policy.kind === 'unmeasured' || words.mode.length > POLICY_WORD_MAX || words.minimumVersion.length > POLICY_WORD_MAX) {
+    return { record: { v: 1, at: now, updatePolicy: null, notified: before }, tell: null };
+  }
+  const tell = (policy.kind === 'warn' || policy.kind === 'refuse') && policy.minimum !== before ? policy : null;
+  return { record: { v: 1, at: now, updatePolicy: words, notified: tell?.minimum ?? before }, tell };
+}
+
+/** The operator's one notice of a minimum above the pin. Its key is the minimum's own, so each is told of once. */
+export function twgPolicyNotice(p: Extract<TwgPolicy, { kind: 'warn' | 'refuse' }>, pinned: string): { dedupeKey: string; title: string; body: string } {
+  const effect = p.kind === 'warn' ? 'Calls still run.' : 'Every live call is refused until a newer version is pinned.';
+  return {
+    dedupeKey: `twg-policy-minimum:${p.minimum}`,
+    title: `Atlassian asks for its CLI ${p.minimum} or newer`,
+    body: `This server pins ${pinned}. ${effect}`,
+  };
+}
+
 // ─── The sign-in's prompts ───────────────────────────────────────────────────────────────────────────────────────
 
 /** The device grant's measured prompts (wave 22, 4b and 4c): a "Visit:" line whose address is Atlassian's activation page with
@@ -283,10 +344,16 @@ export function twgSignInStepOf(transcript: string): TwgSignInStep {
 
 export type TwgContractVerdict = { holds: true } | { holds: false; missing: string[] } | { holds: 'unmeasured' };
 
+/** What a recorded contract must name to count: the pinned build and the manifest it was recorded for. */
+export interface TwgContractPin { readonly version: string; readonly sha256: string; readonly manifest: string }
+const CONTRACT_PIN: TwgContractPin = { version: TWG_MANIFEST.release.version, sha256: TWG_MANIFEST.release.sha256, manifest: TWG_MANIFEST.id };
+
 /** Whether the recorded contract (ccrc's own normalised record of `help describe`) holds every operation: its path a leaf, each
- *  option flag among the leaf's options, and at least its positional count. */
-export function twgContractHolds(contract: unknown, ops: typeof TWG_OPS): TwgContractVerdict {
-  if (!isRecord(contract) || contract['v'] !== 1 || typeof contract['version'] !== 'string' || !isRecord(contract['leaves'])) {
+ *  option flag among the leaf's options, and at least its positional count. A contract of another build or another manifest, or
+ *  one that does not say which, says nothing about the pinned release: `unmeasured`, never `missing`. */
+export function twgContractHolds(contract: unknown, ops: typeof TWG_OPS, pin: TwgContractPin = CONTRACT_PIN): TwgContractVerdict {
+  if (!isRecord(contract) || contract['v'] !== 1 || !isRecord(contract['leaves'])) return { holds: 'unmeasured' };
+  if (contract['version'] !== pin.version || contract['sha256'] !== pin.sha256 || contract['manifest'] !== pin.manifest) {
     return { holds: 'unmeasured' };
   }
   const table = new Map<string, { options: string[]; positionals: number }>();

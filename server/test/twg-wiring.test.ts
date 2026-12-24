@@ -8,7 +8,7 @@ import { TWG_RELEASE } from '../../shared/twgManifest.js';
 import type { IsolationReader } from '../src/isolationFacts.js';
 import type { LinkFacts } from '../src/isolationWord.js';
 import { twgBinaryPathOf, twgSlotOf } from '../src/kit/twgBinary.js';
-import { twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
+import { twgNoticeOf, twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -23,17 +23,34 @@ const STATE = { connected: true, hostReport: 'absent', peer: undefined, readySer
 const readerOf = (link: LinkFacts): IsolationReader => ({
   linkOf: () => link, read: () => { throw new Error('not asked'); }, relationOf: () => { throw new Error('not asked'); }, wakingHostKey: () => 'unmeasured',
 });
-function wiring(o: { mode?: 'local' | 'remote'; link?: LinkFacts | null; platform?: { platform: string; arch: string }; dir?: string } = {}) {
+/** No case here reaches a network: an address nobody expected is a failure, never a request. */
+const NO_FETCH = (async (at: unknown) => { throw new Error(`unexpected address ${String(at)}`); }) as unknown as typeof globalThis.fetch;
+function wiring(o: { mode?: 'local' | 'remote'; link?: LinkFacts | null; platform?: { platform: string; arch: string }; dir?: string; over?: Partial<TwgWiringDeps> } = {}) {
   const dir = o.dir ?? mkTmp('ccrc-twg-wiring-');
   const link = o.link === undefined ? ready('not-local') : o.link;
   return {
     dir,
     w: twgWiringOf({
       ccrcDir: dir, mode: o.mode ?? 'remote', isolation: () => (link === null ? undefined : readerOf(link)), fleetState: () => STATE,
-      now: () => 1, platform: () => o.platform ?? LINUX,
+      now: () => 1, platform: () => o.platform ?? LINUX, fetch: NO_FETCH, ...o.over,
     }),
   };
 }
+
+describe('twgNoticeOf', () => {
+  const n = { dedupeKey: 'twg-policy-minimum:9.9.9', title: 'a title', body: 'a body' };
+  it('sends a push that opens the Kit page, once per key, and sends it when the store cannot say', () => {
+    const sent: unknown[][] = [];
+    const tell = (hasNotice: () => boolean) => { twgNoticeOf({ hasNotice }, ((...a: unknown[]) => { sent.push(a); }) as never)(n); };
+    tell(() => false);
+    expect(sent).toEqual([[{ kind: 'coord', sessionId: '', runId: null, title: 'a title', body: 'a body' }, 'push',
+      { tag: 'twg-policy', dedupeKey: n.dedupeKey, url: '/kit', lane: 'twg' }]]);
+    tell(() => true);
+    expect(sent).toHaveLength(1);
+    tell(() => { throw new Error('fixture'); });
+    expect(sent).toHaveLength(2);
+  });
+});
 
 describe('twgWiringOf', () => {
   it('building it makes nothing on disk, and a call against an unplaced binary answers that and starts nothing', async () => {
@@ -65,6 +82,56 @@ describe('twgWiringOf', () => {
     writeFileSync(bin, 'not the pinned build', { mode: 0o700 });
     expect((await w.view()).binary).toBe('mismatch');
     expect(await w.arm()).toEqual({ kind: 'refused', causes: ['twg-binary-mismatch', ...PR_B_CAUSES] });
+  });
+
+  // PR B, slice 1. The nine scenarios hold the daily read and the placement; these hold what keeps both cheap and unlosable.
+  it('two ticks at once read the policy once, and the row names the minimum the read found', async () => {
+    const asked: string[] = [];
+    let open: () => void = () => {};
+    const gate = new Promise<void>((r) => { open = r; });
+    const { w } = wiring({ over: {
+      readBinary: async () => ({ kind: 'placed', path: '/srv/fixture/twg' }),
+      fetch: (async (at: unknown) => { asked.push(String(at)); await gate; return Response.json({ updatePolicy: { mode: 'warn', minimumVersion: '99.0.0' } }); }) as unknown as typeof globalThis.fetch,
+    } });
+    const both = Promise.all([w.policyTick(), w.policyTick()]);
+    open();
+    await both;
+    expect(asked).toEqual([TWG_RELEASE.addresses.policy]);
+    expect(await w.view()).toMatchObject({ policy: 'warn', minimum: '99.0.0' });
+  });
+
+  it('a file that is not the pin\'s is hashed for the policy read once an hour, and a missing one is asked for at each tick', async () => {
+    for (const [kind, reads] of [['mismatch', 2], ['unmeasured', 2], ['unplaced', 4]] as const) {
+      let at = 1;
+      let checked = 0;
+      const { w } = wiring({ over: { now: () => at, readBinary: async () => { checked++; return { kind }; }, fetch: NO_FETCH } });
+      for (at of [1, 2, 60 * 60 * 1000, 60 * 60 * 1000 + 1]) await w.policyTick();
+      expect(checked, kind).toBe(reads);
+    }
+  });
+
+  it('a read whose record cannot be kept is not repeated at the next tick', async () => {
+    let asked = 0;
+    const { w } = wiring({ over: {
+      readBinary: async () => ({ kind: 'placed', path: '/srv/fixture/twg' }),
+      records: { read: () => ({ kind: 'unmeasured', detail: 'fixture' }), write: () => false },
+      fetch: (async () => { asked++; return Response.json({ updatePolicy: { mode: 'none', minimumVersion: '1.0.0' } }); }) as unknown as typeof globalThis.fetch,
+    } });
+    await w.policyTick();
+    await w.policyTick();
+    expect(asked).toBe(1);
+    expect(w.callFacts().policy).toEqual({ kind: 'clear' });
+  });
+
+  it('two askers get one placement, and the next one asks again', async () => {
+    let asked = 0;
+    const { w } = wiring({ over: { fetch: (async () => { asked++; return new Response(null, { status: 503 }); }) as unknown as typeof globalThis.fetch } });
+    const [a, b] = await Promise.all([w.place(), w.place()]);
+    expect(a).toEqual({ kind: 'refused', word: 'twg-unreadable', why: 'status-503' });
+    expect(b).toBe(a);
+    expect(asked).toBe(1);
+    await w.place();
+    expect(asked).toBe(2);
   });
 
   it('another platform is refused for Live, and shown', async () => {

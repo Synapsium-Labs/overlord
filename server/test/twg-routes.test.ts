@@ -1,5 +1,5 @@
 // Kit wave 23, the twg console doors (`server/src/kit/twgRoutes.ts`): every door asks the account gate first (dark: `auth-off`,
-// no session: `unauthenticated`), only the sign-in takes the step-up, and every refusal is an L1 word at its one status. All
+// no session: `unauthenticated`), only the binary's and the sign-in take the step-up, and every refusal is an L1 word at its one status. All
 // fakes: no real twg runs, nothing reaches a network or signs in to anything.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { createAccountGate } from '../src/accounts/gate.js';
 import { parseCookies, SESSION_COOKIE } from '../src/auth/cookie.js';
 import { KIT_TWG_DOOR_KEYS, registerKitTwgRoutes, type KitTwgRouteDeps } from '../src/kit/twgRoutes.js';
 import type { TwgHost } from '../src/kit/twgArm.js';
+import type { TwgPlaceResult } from '../src/kit/twgBinary.js';
 import type { TwgRunner, TwgRunResult } from '../src/kit/twgRunner.js';
 import type { TwgSignIn, TwgSignInStart, TwgSignInState } from '../src/kit/twgSession.js';
 import { refuseRoute } from '../src/refuse.js';
@@ -21,7 +22,8 @@ const COOKIE = `${SESSION_COOKIE}=session-token-a`;
 const TOKEN = 'session-token-a';
 const URL_SECRET = 'https://login.example.invalid/device/abc';
 const CODE_SECRET = 'ABCD-1234';
-const PASSED = { v: 1, manifest: TWG_MANIFEST.id, verdict: 'passed', at: 1 };
+const DIGEST = 'd'.repeat(64);
+const PASSED = { v: 1, manifest: TWG_MANIFEST.id, runDigest: DIGEST, verdict: 'passed', at: 1 };
 const LINUX = { platform: 'linux', arch: 'x64' };
 
 let apps: FastifyInstance[] = [];
@@ -34,7 +36,7 @@ const ran = (act: 'refresh' | 'logout', exit: number | null, stdout = ''): TwgRu
 
 interface Rig {
   app: FastifyInstance; slot: string; steppedUp: Set<string>;
-  asked: boolean[]; started: string[]; ownersSeen: string[]; cancelled: string[]; runs: unknown[]; holds: string[];
+  asked: boolean[]; started: string[]; ownersSeen: string[]; cancelled: string[]; runs: unknown[]; holds: string[]; placed: string[];
   call(method: 'GET' | 'POST', url: string, o?: { cookie?: string | null }): Promise<{ status: number; json: Record<string, unknown>; body: string }>;
 }
 
@@ -42,6 +44,8 @@ function rig(o: {
   enabled?: boolean; host?: TwgHost; staging?: unknown; platform?: { platform: string; arch: string };
   start?: TwgSignInStart; state?: TwgSignInState; runResult?: TwgRunResult; runnerWired?: boolean; signInWired?: boolean;
   throwInStaging?: boolean; slot?: string; runThrows?: boolean; signInStands?: boolean;
+  /** What the placement answers; null: not wired. */
+  place?: TwgPlaceResult | 'throws' | null; digestWired?: boolean;
 } = {}): Rig {
   const slot = o.slot ?? mkTmp('ccrc-twg-routes-');
   const steppedUp = new Set<string>();
@@ -67,6 +71,7 @@ function rig(o: {
   const cancelled: string[] = [];
   const runs: unknown[] = [];
   const holds: string[] = [];
+  const placed: string[] = [];
   const signIn: TwgSignIn = {
     start: async (owner) => { started.push(owner); return o.start ?? { kind: 'device', url: URL_SECRET, code: CODE_SECRET, expiresAt: 99 }; },
     state: (owner) => { ownersSeen.push(owner); return o.state ?? { state: 'waiting', expiresAt: 99 }; },
@@ -87,12 +92,18 @@ function rig(o: {
     host: () => o.host ?? 'elsewhere',
     staging: () => { if (o.throwInStaging === true) throw new Error('boom'); return 'staging' in o ? o.staging : PASSED; },
     platform: () => o.platform ?? LINUX,
+    ...(o.digestWired === false ? {} : { runDigest: DIGEST }),
+    ...(o.place === null ? {} : { place: async () => {
+      placed.push('asked');
+      if (o.place === 'throws') throw new Error('boom');
+      return o.place ?? { kind: 'placed', path: '/srv/fixture/slot/bin/9.9.9/twg' };
+    } }),
   };
   const app = Fastify({ logger: false });
   registerKitTwgRoutes(app, deps);
   apps.push(app);
   return {
-    app, slot, steppedUp, asked, started, ownersSeen, cancelled, runs, holds,
+    app, slot, steppedUp, asked, started, ownersSeen, cancelled, runs, holds, placed,
     async call(method, url, c = {}) {
       const cookie = c.cookie === undefined ? COOKIE : c.cookie;
       const res = await app.inject({ method, url, headers: cookie === null ? {} : { cookie } });
@@ -126,7 +137,39 @@ describe('the gate, on every door', () => {
       expect(r.runs).toEqual([]);
     });
   }
-  it('names exactly the five doors', () => { expect(DOORS).toHaveLength(5); });
+  it('names exactly the six doors', () => { expect(DOORS).toHaveLength(6); });
+});
+
+describe('POST binary (PR B, slice 1)', () => {
+  const BINARY = '/api/kit/twg/binary';
+  it('asks the step-up and places nothing without it', async () => {
+    const r = rig();
+    refusedAs(await r.call('POST', BINARY), 'step-up-required');
+    expect(r.placed).toEqual([]);
+  });
+  it('answers placed and no path of the server; sessions on this host do not refuse it', async () => {
+    const r = rig({ host: 'here' }); r.steppedUp.add(TOKEN);
+    const res = await r.call('POST', BINARY);
+    expect(res).toMatchObject({ status: 200, json: { ok: true, binary: 'placed' } });
+    expect(Object.keys(res.json).sort()).toEqual(['binary', 'ok']);
+    expect(r.placed).toHaveLength(1);
+  });
+  it('a refused placement answers its word and why', async () => {
+    for (const [word, why] of [['twg-platform-unsupported', 'platform'], ['twg-release-mismatch', 'sha256'], ['twg-unreadable', 'deadline']] as const) {
+      const r = rig({ place: { kind: 'refused', word, why } }); r.steppedUp.add(TOKEN);
+      const res = await r.call('POST', BINARY);
+      refusedAs(res, word);
+      expect(res.json['detail']).toBe(why);
+    }
+  });
+  it('a server that wires no placement answers twg-unreadable, and a throw answers internal', async () => {
+    const none = rig({ place: null }); none.steppedUp.add(TOKEN);
+    refusedAs(await none.call('POST', BINARY), 'twg-unreadable');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const bad = rig({ place: 'throws' }); bad.steppedUp.add(TOKEN);
+    refusedAs(await bad.call('POST', BINARY), 'internal');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('boom');
+  });
 });
 
 describe('POST sign-in', () => {
@@ -136,10 +179,18 @@ describe('POST sign-in', () => {
     expect(r.asked.length).toBeGreaterThan(0);
     expect(r.started).toEqual([]);
   });
-  it('no other door asks the step-up', async () => {
+  it('no door but this one and the binary\'s asks the step-up', async () => {
     const r = rig();
-    for (const d of DOORS.filter((x) => x.key !== 'POST /api/kit/twg/sign-in')) await r.call(d.method, d.url);
+    const stepped = ['POST /api/kit/twg/sign-in', 'POST /api/kit/twg/binary'];
+    for (const d of DOORS.filter((x) => !stepped.includes(x.key))) await r.call(d.method, d.url);
     expect(r.asked).toEqual([]);
+  });
+  it('refuses twg-staging-unpassed for a pass made under other run rules, and on a server that has none of its own to compare', async () => {
+    for (const o of [{ staging: { ...PASSED, runDigest: 'e'.repeat(64) } }, { digestWired: false }]) {
+      const r = rig(o); r.steppedUp.add(TOKEN);
+      refusedAs(await r.call('POST', '/api/kit/twg/sign-in'), 'twg-staging-unpassed');
+      expect(r.started).toEqual([]);
+    }
   });
   it('refuses twg-staging-unpassed with no staging record (A2)', async () => {
     const r = rig({ staging: undefined }); r.steppedUp.add(TOKEN);

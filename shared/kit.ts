@@ -333,6 +333,8 @@ export interface TwgServiceView {
   signIn: 'twg-sessions-here' | 'twg-staging-unpassed' | 'twg-platform-unsupported' | null;
   /** The release's update policy as last read. */
   policy: 'unmeasured' | 'clear' | 'warn' | 'refuse';
+  /** The version the update policy asks for, beside `warn` and `refuse` only. Absent from an older server. */
+  minimum?: string;
 }
 
 /** The answer of `GET /api/kit/services`. */
