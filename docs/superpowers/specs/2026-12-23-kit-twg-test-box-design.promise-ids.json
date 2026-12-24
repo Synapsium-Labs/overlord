@@ -1,5 +1,5 @@
 {
-  "base": "2d1d07c64c67fea14f22d972cd5b4ca8f7cc433f",
+  "base": "c25798c3a4d400fa480836f2903fa939243eae23",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -26,6 +26,31 @@
       "capability": "kit-twg",
       "id": "KTWG-5",
       "tbd": "TBD-twg-cursor"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-6",
+      "tbd": "TBD-twg-capture"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-7",
+      "tbd": "TBD-twg-unit"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-8",
+      "tbd": "TBD-twg-package"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-9",
+      "tbd": "TBD-twg-egress"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-10",
+      "tbd": "TBD-twg-terminal"
     }
   ],
   "item": null,
@@ -65,6 +90,58 @@
     {
       "id": "OVD-S184",
       "tbd": "TBD-cursor-scheme"
+    },
+    {
+      "id": "OVD-S185",
+      "tbd": "TBD-capture-check"
+    },
+    {
+      "id": "OVD-S186",
+      "tbd": "TBD-capture-older"
+    },
+    {
+      "id": "OVD-S187",
+      "tbd": "TBD-capture-applied"
+    },
+    {
+      "id": "OVD-S188",
+      "tbd": "TBD-capture-isolated"
+    },
+    {
+      "id": "OVD-S189",
+      "tbd": "TBD-capture-record"
+    },
+    {
+      "id": "OVD-S190",
+      "tbd": "TBD-capture-package"
+    },
+    {
+      "id": "OVD-S191",
+      "tbd": "TBD-capture-confirm"
+    },
+    {
+      "id": "OVD-S192",
+      "tbd": "TBD-capture-name"
+    },
+    {
+      "id": "OVD-S193",
+      "tbd": "TBD-egress-waiting"
+    },
+    {
+      "id": "OVD-S194",
+      "tbd": "TBD-egress-fault"
+    },
+    {
+      "id": "OVD-S195",
+      "tbd": "TBD-pty-build"
+    },
+    {
+      "id": "OVD-S196",
+      "tbd": "TBD-pty-load"
+    },
+    {
+      "id": "OVD-S197",
+      "tbd": "TBD-pty-links"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"
