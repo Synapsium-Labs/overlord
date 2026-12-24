@@ -24,11 +24,11 @@ manual: none - The existing command menu and launch configuration stay unchanged
 
 ## Contract
 
-The host owns the existing route, authentication, session check, one registry read after that check, configured account lookup and built-in commands. An unknown ID still returns 404. An absent or unreadable row after that check, or an unmapped wrapper, still yields built-ins and no skills. No reader is called on those paths. A configured session receives its own skills in the reader's order. A reader may return no entries. Never try a different engine or account after an empty answer or exception. Preserve the existing route error handling.
+The host owns the existing route, authentication, membership check, one call to `readSessionRecord` after that check (including any internal retry), configured account lookup and built-in commands. An unknown ID still returns 404. Any non-found session result after that check, or an unmapped wrapper, still yields built-ins and no skills. No reader is called on those paths. A configured session receives its own skills in the reader's order. A reader may return no entries. Never try a different engine or account after an empty answer or exception. Preserve the existing route error handling.
 
-Bind the reader in server code. Give it the session ID, configured account directory, registry workdir and exact UUID for that request. Keep these coordinates local. The reader receives no launch, send, installation or credential capability through this contract. Skill names and descriptions remain display data. Listing a skill cannot run it, change permissions, or prove it is safe. No added provider call, mount, subscription check, background refresh or credential read.
+Bind the reader in server code. Give it the session ID, configured account directory, registry workdir and UUID exactly as returned for that request. A found row may have a listed but unreadable field. Preserve its empty placeholder, including when a live cwd can still supply skills for a valid UUID. A missing field and an unreadable listed field can have different outcomes. Keep these coordinates local. The reader receives no launch, send, installation or credential capability through this contract. Skill names and descriptions remain display data. Listing a skill cannot run it, change permissions, or prove it is safe. No added provider call, mount, subscription check, background refresh or credential read.
 
-The Claude Code reader retains the live pane lookup only for a mapped session. Prefer the live cwd when available. Preserve the registry workdir separately, resolve once with the existing ladder and never search other accounts. Preserve bounded reads, whole UTF-8 lines, full listings followed by deltas, bare names and plugin-qualified names. An incomplete listing alone cannot invent a command. Keep parser compatibility for existing callers. Preserve all seven built-ins and their ordering.
+The Claude Code reader retains the live pane lookup only for a mapped session. Prefer the live cwd when available. Preserve the registry workdir separately, resolve once with the existing ladder and never search other accounts. Preserve continuation handling, four bounded listing chunks and the optional head read, whole UTF-8 lines, full listings followed by deltas, bare names and plugin-qualified names. An incomplete listing alone cannot invent a command. Keep parser compatibility for existing callers. Preserve all seven built-ins and their ordering.
 
 ## Acceptance examples
 
@@ -39,6 +39,7 @@ The Claude Code reader retains the live pane lookup only for a mapped session. P
 | Reader failure | Original failure reaches the existing handler once. No retry or reference read |
 | Two local sessions with the same UUID under different accounts | Separate request coordinates and results, with no shared memo or foreign lookup |
 | Unknown session, disappearing row or unmapped wrapper | Preserve the established response for each case without invoking either reader |
+| Mapped row with a listed but unreadable workdir or UUID | Pass the existing placeholder through. Use live cwd when applicable. No new rejection or search across accounts |
 | Default installation | Existing menu, moved cwd, registry fallback, bounded reads and malformed input fixtures pass unchanged |
 
 ## Limits and rollback
