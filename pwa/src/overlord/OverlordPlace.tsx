@@ -116,7 +116,7 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
         <div className="ov-throne-body" data-throne-slot="body">
           <ReportsPanel>
             <div ref={setContext} className="tm-context" />
-            <SincePart fleet={fleet.waiting} />
+            <SincePart fleet={fleet.waiting} total={fleet.total} />
             <PortfolioStrip onProgrammes={setSlugs} />
             <CapacityLine />
           </ReportsPanel>
