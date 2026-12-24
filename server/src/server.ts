@@ -158,7 +158,8 @@ import { oauthHttp } from './kit/oauthHttp.js';
 import { registerKitOAuthRoutes } from './kit/oauthRoutes.js';
 import { GatewayJournal } from './kit/gatewayJournal.js';
 import { registerKitTwgRoutes } from './kit/twgRoutes.js';
-import { twgWiringOf } from './kit/twgWiring.js';
+import { twgRecordsOf } from './kit/twgRecords.js';
+import { twgNoticeOf, twgWiringOf } from './kit/twgWiring.js';
 import { createInstallLane } from './kit/installLane.js';
 import { registerKitInstallRoutes } from './kit/installRoutes.js';
 import { oauthSession } from './kit/oauthSession.js';
@@ -2362,12 +2363,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   };
   const operatorDoors = (): OperatorDoorWiring => ({ knownId, answerDeps: operatorDoorDeps, gate: accountGate });
   // The twg arm (Kit wave 23): the server's own Atlassian CLI, composed once (`kit/twgWiring.ts`) for the gateway's cli service, the
-  // five console doors, the Kit page's row and the `kit-gateway-cli` row's Live check, which the Shadow lanes door asks. Building it
-  // reads and starts nothing.
+  // console doors, the Kit page's row, the watcher's daily read of the release's update policy and the `kit-gateway-cli` row's Live
+  // check, which the Shadow lanes door asks. Building it reads and starts nothing.
   const twg = twgWiringOf({
     ccrcDir: deps.cfg.ccrcDir, mode: deps.cfg.fleetMode, isolation: () => deps.isolation, fleetState: () => deps.fleetState,
-    now: () => deps.time.clock.wall(),
+    now: () => deps.time.clock.wall(), notice: twgNoticeOf(deps.coord, notice),
+    ...(deps.coord === undefined ? {} : { records: twgRecordsOf(deps.coord.db) }),
   });
+  watcher?.useTwgPolicy?.(twg.policyTick);
   const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf, twg.arm);
   // The dead-coordinator lane (workspace lifecycle §5.4) ends a programme only on this same serialiser: the watcher is
   // handed the sweep's abandon here, and has no other way to close a run. Called optionally: a test's stand-in watcher
@@ -2528,14 +2531,15 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // Kit wave 23: the cli services, each decided by its own row (`kit-gateway-cli` for twg), with the durable record beside the ring.
     cli: {
       lane: (lane) => (deps.coord !== undefined && laneArmRowViewOf(lane, deps.coord.laneArmSetting(lane), laneArmGate(lane)).live ? 'live' : 'shadow'),
-      runner: () => twg.runner,
+      runner: () => twg.runner, facts: twg.callFacts,
       mask: (text) => (deps.masker ?? SHAPE_ONLY_MASKER).maskText(text),
       ...(gatewayJournal === undefined ? {} : { journal: (row) => { gatewayJournal.append(row); } }),
     },
   });
-  // The twg sign-in's five console doors (Kit wave 23): behind the account gate, the sign-in with a step-up, none the box token's.
+  // The Atlassian CLI's six console doors (Kit wave 23): behind the account gate, its placement and sign-in with a step-up, none the
+  // box token's.
   registerKitTwgRoutes(app, { gate: accountGate, signIn: () => twg.signIn, runner: () => twg.runner, slot: twg.slot, host: twg.host,
-    staging: twg.staging, platform: twg.platform });
+    staging: twg.staging, platform: twg.platform, runDigest: twg.runDigest, place: twg.place });
   // The caller identity port (Overlord W1 gates A, §3.6 H2): its one adapter, over the readers the continuity routes take.
   const identity = attributionIdentity({
     attribute: (id, uuid, field) => attributionVerdict(deps.io, deps.cfg, id, uuid, field),

@@ -87,6 +87,7 @@ import type { LiveCatalogFetch, OAuthSession } from './oauthSession.js';
 import { twgRunAnswerOf } from './twgOutcome.js';
 import { twgCallFactsOf, twgHelpOf } from './twgPolicy.js';
 import type { GatewayJournalRow } from './gatewayJournal.js';
+import type { TwgCallFacts } from './twgArm.js';
 import type { TwgRunner, TwgRunResult } from './twgRunner.js';
 import type { RemoteMcpResult } from './mcpRemote.js';
 
@@ -128,6 +129,9 @@ export interface GatewayDeps {
     /** The server's one answer masker, as `passthrough.mask`: a run's inputs go through it, then the egress profile, before the
      *  runner is asked (D-9989; `gatewayVerdict.ts#gatewayCliInputs`). Required, so no server serves a cli service without one. */
     mask: (text: string) => string;
+    /** What stands at the moment of a call: the host, the staging pass and the update policy (`twgWiring.ts#callFacts`). Absent: no
+     *  pass is measured, so every operation is refused `twg-staging-unpassed`. */
+    facts?: () => TwgCallFacts;
     /** The durable record (`gatewayJournal.ts`), handed every cli call that reached the verdict by the one record point below.
      *  Absent (no coordination store): the in-memory record alone. It never throws, and its failure never changes an answer. */
     journal?: (row: GatewayJournalRow) => void;
@@ -368,7 +372,8 @@ export function registerGatewayRoutes(app: FastifyInstance, deps: GatewayDeps):
     const now = deps.now();
     const facts = ptFacts === null ? {} : { signIn: ptFacts.signIn, catalog: ptFacts.catalog };
     // A cli call's words ride its input's `argv`, parsed by the verdict against the pinned manifest (never read here).
-    const cliFacts = cli === null ? {} : { argv: input['argv'] };
+    const standing = cli === null ? undefined : deps.cli?.facts?.();
+    const cliFacts = cli === null ? {} : { argv: input['argv'], ...(standing === undefined ? {} : { cli: standing }) };
     const decided = gatewayCallVerdict({ ...launch, service, tool, lane, ...facts, ...cliFacts }, budget, now, digestOf, same);
     budget = decided.budget;
     const v = decided.verdict;

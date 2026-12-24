@@ -709,7 +709,8 @@ export type KitInstallRefusal = keyof typeof KIT_INSTALL_REFUSALS;
  *  (no binary placed, a release Atlassian refuses, a flow already running, a box where sessions run, a platform the pin is not
  *  for, a staging acceptance not yet passed for this manifest); 502 for what `twg` answered that the server cannot use (its
  *  usage error, a device prompt it could not read, an answer it could not classify); 503 for a binary whose bytes are no longer
- *  the pin's. `twg-release-mismatch` is the test box's check's (PR B). */
+ *  the pin's. `twg-release-mismatch` is a release that is not the pinned one: the Place binary door answers it for bytes that are
+ *  not the pin's, and the test box's check (PR B) for a release that fails one of its checks. */
 export const TWG_REFUSALS = {
   'twg-input-refused': 400,
   'twg-op-refused': 403, 'twg-file-refused': 403, 'twg-role-refused': 403,

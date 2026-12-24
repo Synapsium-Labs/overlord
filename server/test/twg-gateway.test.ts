@@ -12,6 +12,7 @@ import type { MeasuredRead } from '../src/io.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
 import { GatewayShadowRing, registerGatewayRoutes, type GatewayDeps } from '../src/kit/gatewayRoutes.js';
 import type { LinearProxyAnswer } from '../src/linear/proxyRoutes.js';
+import type { TwgCallFacts } from '../src/kit/twgArm.js';
 import { twgHelpOf } from '../src/kit/twgPolicy.js';
 import { twgOutcomeOf, twgProjectionOf, type TwgRun } from '../src/kit/twgOutcome.js';
 import type { TwgRunResult, TwgRunner } from '../src/kit/twgRunner.js';
@@ -64,9 +65,13 @@ interface Rig {
   lane: ReturnType<typeof vi.fn>;
 }
 
-/** The doors alone. `cli: undefined` is a server with no cli wiring; otherwise `lane` is the `kit-gateway-cli` row's word and
- *  `runner` is what the door reaches. A fleet launch with the given pin role and a hand launch both hold a good record. */
-async function rig(o: { cli?: { lane: 'live' | 'shadow'; runner: () => TwgRunner | undefined }; role?: string } = {}): Promise<Rig> {
+/** What stands at a call when nothing refuses it. */
+const CLEAR: TwgCallFacts = { host: 'elsewhere', stagingPassed: true, policy: { kind: 'clear' } };
+
+/** The doors alone. `cli: undefined` is a server with no cli wiring; otherwise `lane` is the `kit-gateway-cli` row's word, `runner`
+ *  is what the door reaches and `facts` what stands at the call (clear when absent, not handed over when null). A fleet launch with
+ *  the given pin role and a hand launch both hold a good record. */
+async function rig(o: { cli?: { lane: 'live' | 'shadow'; runner: () => TwgRunner | undefined; facts?: TwgCallFacts | null }; role?: string } = {}): Promise<Rig> {
   const app = Fastify({ logger: false });
   const files = new Map<string, MeasuredRead>([
     [FLEET_PATH, { ok: true, content: recordLine() }],
@@ -80,7 +85,10 @@ async function rig(o: { cli?: { lane: 'live' | 'shadow'; runner: () => TwgRunner
     attribute: async (id, uuid) => (uuid === `u-${id}` ? { ok: true } : { ok: false, error: 'stale-uuid', detail: 'stale' }),
     io: { readFileMeasured: async (p) => files.get(p) ?? { ok: false, reason: 'absent' } },
     registryDir: REG, lane, linear, now: () => NOW,
-    ...(o.cli === undefined ? {} : { cli: { lane: () => o.cli!.lane, runner: o.cli.runner, mask: (t: string) => t.split(REGISTERED).join('[MASKED]') } }),
+    ...(o.cli === undefined ? {} : { cli: {
+      lane: () => o.cli!.lane, runner: o.cli.runner, mask: (t: string) => t.split(REGISTERED).join('[MASKED]'),
+      ...(o.cli.facts === null ? {} : { facts: () => o.cli!.facts ?? CLEAR }),
+    } }),
   };
   const rings = registerGatewayRoutes(app, deps);
   await app.ready();
@@ -103,18 +111,18 @@ const expectWord = (res: LightMyRequestResponse, word: keyof typeof TWG_REFUSALS
 const READ_ARGV = ['jira', 'project', 'list'];
 
 describe('twg through the call door: the shadow lane', () => {
-  it('a server with no cli wiring answers shadow: a granted call would pass, a refused parse would be refused, and nothing runs', async () => {
+  it('a server with no cli wiring answers shadow: with no measured pass a granted call would be refused, and nothing runs', async () => {
     const r = await rig();
     const ok = await send(r, twgBody(READ_ARGV));
     expectWord(ok, 'gateway-shadow', REFUSAL_STATUS['gateway-shadow']);
-    expect(json(ok)['would']).toBe('pass');
+    expect(json(ok)['would']).toBe('twg-staging-unpassed');
     const bad = await send(r, twgBody(['login']));
     expectWord(bad, 'gateway-shadow', REFUSAL_STATUS['gateway-shadow']);
     expect(json(bad)['would']).toBe('twg-op-refused');
-    expect(r.rings.cliRing.view().counts).toEqual({ live: {}, shadow: { pass: 1, 'twg-op-refused': 1 } });
+    expect(r.rings.cliRing.view().counts).toEqual({ live: {}, shadow: { 'twg-staging-unpassed': 1, 'twg-op-refused': 1 } });
   });
 
-  it('cli.lane answering shadow is the same, and the runner is never asked for', async () => {
+  it('cli.lane answering shadow would pass a granted call that nothing refuses, and the runner is never asked for', async () => {
     const runner = fakeRunner();
     const getRunner = vi.fn(() => runner as TwgRunner | undefined);
     const r = await rig({ cli: { lane: 'shadow', runner: getRunner } });
@@ -124,6 +132,23 @@ describe('twg through the call door: the shadow lane', () => {
     expect(json(bad)).toMatchObject({ error: 'gateway-shadow', would: 'twg-op-refused' });
     expect(runner.calls).toEqual([]);
     expect(getRunner).not.toHaveBeenCalled();
+  });
+});
+
+describe('twg through the call door: what stands at the call (PR B, slice 1)', () => {
+  it('a live call with no facts handed over is refused as unpassed, and asks for no runner', async () => {
+    const getRunner = vi.fn((): TwgRunner | undefined => fakeRunner());
+    const r = await rig({ cli: { lane: 'live', runner: getRunner, facts: null } });
+    expectWord(await send(r, twgBody(READ_ARGV)), 'twg-staging-unpassed', 409);
+    expect(getRunner).not.toHaveBeenCalled();
+  });
+
+  it('help is answered whatever stands: it runs nothing', async () => {
+    const runner = fakeRunner();
+    const r = await rig({ cli: { lane: 'live', runner: () => runner, facts: { host: 'here', stagingPassed: false, policy: { kind: 'refuse' } } } });
+    expect((await send(r, twgBody(['--help']))).statusCode).toBe(200);
+    expectWord(await send(r, twgBody(READ_ARGV)), 'twg-sessions-here', 409);
+    expect(runner.calls).toEqual([]);
   });
 });
 

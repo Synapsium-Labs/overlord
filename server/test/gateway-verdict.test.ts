@@ -509,13 +509,25 @@ describe('gatewayAnswerOutcome (fix round 1, review 4650 m1): what the record ke
 // the role grant (a hand launch reads only); then the lane; last the budget. A pass is a `run` of the parsed call.
 describe('the cli verdict (Kit wave 23 Task 7): service, tool, the manifest parse, the launch, kit, grant, lane, budget', () => {
   const TWG: KitEntry = { name: GATEWAY_SERVICES.twg.package, version: 'builtin', builtin: false };
+  const CLEAR: NonNullable<GatewayFacts['cli']> = { host: 'elsewhere', stagingPassed: true, policy: { kind: 'clear' } };
   const READ_ARGV = ['jira', 'project', 'list'];
   const WRITE_ARGV = ['jira', 'workitem', 'comment', 'add', 'ABC-1', '--body', 'fixture text'];
   const roleUp = (role: KitPin['role']): Measured<KitPin> => read({ ...pin([CCRC, TWG]), role });
   const cli = (over: Partial<GatewayFacts> = {}): GatewayFacts =>
-    fleet({ service: 'twg', tool: 'twg', argv: READ_ARGV, pin: read(pin([CCRC, TWG])), ...over });
+    fleet({ service: 'twg', tool: 'twg', argv: READ_ARGV, pin: read(pin([CCRC, TWG])), cli: CLEAR, ...over });
   const handCli = (over: Partial<GatewayFacts> = {}): GatewayFacts =>
-    hand({ service: 'twg', tool: 'twg', argv: READ_ARGV, record: read(record({ entries: [CCRC, TWG] })), ...over });
+    hand({ service: 'twg', tool: 'twg', argv: READ_ARGV, record: read(record({ entries: [CCRC, TWG] })), cli: CLEAR, ...over });
+
+  // PR B, slice 1: what stands at the call is asked last of the checks, so a refusal of the call itself is never hidden by it.
+  it('asks the host, the staging pass and the policy after the grant and before the lane, for an operation only', () => {
+    const all = { host: 'here', stagingPassed: false, policy: { kind: 'refuse' } } as const;
+    expect(verdict(cli({ cli: all }))).toEqual({ kind: 'refused', word: 'twg-sessions-here' });
+    expect(verdict(cli({ cli: all, lane: 'shadow' }))).toEqual({ kind: 'shadow', would: 'twg-sessions-here' });
+    expect(verdict(cli({ cli: all, argv: WRITE_ARGV, pin: roleUp('reviewer') }))).toEqual({ kind: 'refused', word: 'twg-role-refused' });
+    expect(verdict(handCli({ cli: all, argv: WRITE_ARGV }))).toEqual({ kind: 'refused', word: 'hand-write-refused' });
+    expect(verdict(cli({ cli: all, argv: ['--help'] }))).toMatchObject({ kind: 'run', call: { kind: 'help' } });
+    expect(verdict(cli({ cli: undefined }))).toEqual({ kind: 'refused', word: 'twg-staging-unpassed' });
+  });
 
   it('runs a granted operation in live, with its parsed inputs', () => {
     expect(verdict(cli())).toEqual({ kind: 'run', call: { kind: 'op', op: 'jira.project.list', inputs: {} } });

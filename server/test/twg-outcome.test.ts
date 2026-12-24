@@ -5,10 +5,10 @@
 // Pure: no binary runs and nothing reaches the network.
 import { describe, expect, it } from 'vitest';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
-import { TWG_OPS, type TwgOpName } from '../../shared/twgManifest.js';
+import { TWG_MANIFEST, TWG_OPS, type TwgOpName } from '../../shared/twgManifest.js';
 import {
-  twgAnswerOf, twgCheckOf, twgContractHolds, twgOutcomeOf, twgPolicyOf, twgProjectionOf, twgRunAnswerOf, twgSignInStepOf, type TwgAnswerWord, type TwgMask,
-  type TwgOutcome, type TwgRunEvidence,
+  twgAnswerOf, twgCheckOf, twgContractHolds, twgOutcomeOf, twgPolicyDue, twgPolicyNotice, twgPolicyOf, twgPolicyRead, twgPolicyRecordOf,
+  twgProjectionOf, twgRunAnswerOf, twgSignInStepOf, type TwgAnswerWord, type TwgMask, type TwgOutcome, type TwgPolicyRecord, type TwgRunEvidence,
 } from '../src/kit/twgOutcome.js';
 
 type Run = Parameters<typeof twgOutcomeOf>[0];
@@ -189,8 +189,56 @@ describe('twgPolicyOf', () => {
   });
 });
 
+describe('the policy record (PR B, slice 1)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const HOUR = 60 * 60 * 1000;
+  const file = (mode: unknown, minimumVersion: unknown) => ({ version: '9.9.20', updatePolicy: { mode, minimumVersion } });
+  const good: TwgPolicyRecord = { v: 1, at: 1000, updatePolicy: { mode: 'warn', minimumVersion: '1.6.0' }, notified: '1.6.0' };
+  const failed: TwgPolicyRecord = { v: 1, at: 1000, updatePolicy: null, notified: '1.6.0' };
+
+  it('is due with no record, a day after a read, an hour after a failed one, and when the clock was set back', () => {
+    expect(twgPolicyDue(null, 0)).toBe(true);
+    expect([twgPolicyDue(good, 1000), twgPolicyDue(good, 1000 + DAY - 1), twgPolicyDue(good, 1000 + DAY)]).toEqual([false, false, true]);
+    expect([twgPolicyDue(failed, 1000 + HOUR - 1), twgPolicyDue(failed, 1000 + HOUR)]).toEqual([false, true]);
+    expect(twgPolicyDue(good, 999)).toBe(true);
+  });
+
+  it('a read keeps the policy\'s own two words, so another pin judges the same reading for itself', () => {
+    const { record, tell } = twgPolicyRead(null, file('block', '1.6.0'), '1.5.0', 7);
+    expect(record).toEqual({ v: 1, at: 7, updatePolicy: { mode: 'block', minimumVersion: '1.6.0' }, notified: '1.6.0' });
+    expect(tell).toEqual({ kind: 'refuse', minimum: '1.6.0', mode: 'block' });
+    expect(twgPolicyOf(record, '1.5.0').kind).toBe('refuse');
+    expect(twgPolicyOf(record, '1.6.0').kind).toBe('clear');
+  });
+
+  it('tells of a minimum once, and of the next one', () => {
+    expect(twgPolicyRead(good, file('warn', '1.6.0'), '1.5.0', 9).tell).toBeNull();
+    expect(twgPolicyRead(good, file('warn', '1.7.0'), '1.5.0', 9)).toMatchObject({ tell: { minimum: '1.7.0' }, record: { notified: '1.7.0' } });
+    expect(twgPolicyRead(good, file('none', '1.8.0'), '1.5.0', 9)).toMatchObject({ tell: null, record: { notified: '1.6.0' } });
+  });
+
+  it('anything it cannot judge is a failed read: nothing kept of it, nobody told, and the last minimum told of stands', () => {
+    for (const bad of [undefined, null, 'x', {}, { updatePolicy: null }, file('warn', '1.6'), file(3, '1.6.0'), file('', '1.6.0'), file('w'.repeat(65), '1.6.0')]) {
+      expect(twgPolicyRead(good, bad, '1.5.0', 9), JSON.stringify(bad)).toEqual({ record: { v: 1, at: 9, updatePolicy: null, notified: '1.6.0' }, tell: null });
+    }
+  });
+
+  it('a kept value of another shape is no record', () => {
+    expect(twgPolicyRecordOf(good)).toEqual(good);
+    expect(twgPolicyRecordOf(failed)).toEqual(failed);
+    for (const bad of [undefined, null, [], { ...good, v: 2 }, { ...good, at: '1' }, { ...good, notified: 3 }, { ...good, updatePolicy: 'warn' },
+      { ...good, updatePolicy: { mode: 'warn' } }]) expect(twgPolicyRecordOf(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it('the notice names the minimum and the pin, with a key of its own, and says whether calls still run', () => {
+    const warn = twgPolicyNotice({ kind: 'warn', minimum: '1.6.0' }, '1.5.0');
+    expect(warn).toEqual({ dedupeKey: 'twg-policy-minimum:1.6.0', title: 'Atlassian asks for its CLI 1.6.0 or newer', body: 'This server pins 1.5.0. Calls still run.' });
+    expect(twgPolicyNotice({ kind: 'refuse', minimum: '1.6.0', mode: 'block' }, '1.5.0').body).toContain('refused');
+  });
+});
+
 describe('twgContractHolds', () => {
-  const build = (): { v: 1; version: string; leaves: Record<string, { options: string[]; positionals: number }> } => {
+  const build = (): { v: 1; version: string; sha256: string; manifest: string; leaves: Record<string, { options: string[]; positionals: number }> } => {
     const leaves: Record<string, { options: string[]; positionals: number }> = {};
     for (const op of Object.values(TWG_OPS)) {
       leaves[op.path.join(' ')] = {
@@ -198,8 +246,15 @@ describe('twgContractHolds', () => {
         positionals: op.inputs.filter((i) => i.flag === null).length,
       };
     }
-    return { v: 1, version: '1.5.0', leaves };
+    return { v: 1, version: '1.5.0', sha256: TWG_MANIFEST.release.sha256, manifest: TWG_MANIFEST.id, leaves };
   };
+  it('a contract of another build is unmeasured, not missing: it says nothing about the pinned one', () => {
+    const c = build();
+    delete c.leaves['jira workitem get'];
+    expect(twgContractHolds({ ...c, sha256: '0'.repeat(64) }, TWG_OPS)).toEqual({ holds: 'unmeasured' });
+    const other = { version: '9.9.9', sha256: '1'.repeat(64), manifest: 'twg-manifest-fixture' };
+    expect(twgContractHolds({ ...build(), ...other }, TWG_OPS, other), 'held to the release it is handed').toEqual({ holds: true });
+  });
   it('holds over a contract built from the table', () => {
     expect(twgContractHolds(build(), TWG_OPS)).toEqual({ holds: true });
   });
