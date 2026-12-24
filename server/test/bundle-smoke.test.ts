@@ -23,8 +23,6 @@ import { scaled } from './timeScale.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(here, '..', '..');
 const SMOKE = join(REPO, '.github', 'ci', 'bundle-smoke.sh');
-// #5727: tests and release rules must land separately. Remove after stage 5 migrates.
-const legacy = readFileSync(SMOKE, 'utf8').includes('the agent refuses its missing config by name');
 
 const realPath = (name: string): string => {
   const p = spawnSync('bash', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
@@ -97,10 +95,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 fs.writeFileSync(path.join(${JSON.stringify(rec)}, 'agent-env.json'), JSON.stringify(process.env));
 const mode = ${JSON.stringify(mode)};
-if (${legacy} && (mode === 'unpaired' || mode === 'silent')) {
-  console.error(mode === 'unpaired' ? 'ccrc-agent: CCRC_AGENT_TOKEN is required' : 'ccrc-agent: something is missing');
-  process.exit(1);
-}
 if (mode === 'hangs') setInterval(() => {}, 1000);
 else if (mode === 'exits-0') process.exit(0);
 else if (mode === 'exits-1') { console.error('CCRC_AGENT_TOKEN is required'); process.exit(1); }
@@ -181,7 +175,7 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
     expect(r.status).toBe(0);
     for (const n of [1, 2, 3, 4, 5, 6]) expect(r.stdout, `stage ${n}`).toContain(`bundle-smoke: stage ${n} ok`);
     expect(r.stdout).toContain('bundle-smoke: ok linux-amd64');
-    expect(r.stdout).toContain(legacy ? 'agent exit 1, names CCRC_AGENT_TOKEN' : 'unpaired agent listening on loopback, clean shutdown');
+    expect(r.stdout).toContain('unpaired agent listening on loopback, clean shutdown');
   });
 
   it('the usage error: no argument, or a file that is not there, exits 2', () => {
@@ -290,11 +284,11 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
   it('an agent that listens without naming CCRC_AGENT_TOKEN fails at stage 5', () => {
     const r = run({ agent: 'silent' });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain(legacy ? "the agent's refusal does not name CCRC_AGENT_TOKEN" : "missing unpaired CCRC_AGENT_TOKEN diagnostic");
+    expect(r.stderr).toContain("missing unpaired CCRC_AGENT_TOKEN diagnostic");
     expect(r.stdout).not.toContain('stage 5 ok');
   });
 
-  it.skipIf(legacy)('the old missing-token refusal fails before readiness', () => {
+  it('the old missing-token refusal fails before readiness', () => {
     const r = run({ agent: 'exits-1' });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('the agent exited before unpaired readiness');
@@ -303,13 +297,13 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
   it('an agent that exits 0 with no token fails at stage 5', () => {
     const r = run({ agent: 'exits-0' });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain(legacy ? 'the agent exited 0 with no token' : 'the agent exited before unpaired readiness');
+    expect(r.stderr).toContain('the agent exited before unpaired readiness');
   });
 
   it('an agent that never listens fails at stage 5 as a hang, after its wait', () => {
     const r = run({ agent: 'hangs' }, { health: 3, agent: 2 });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain(legacy ? 'the agent did not exit within 2s with no token (a hang)' : 'the agent did not report its loopback port within 2s');
+    expect(r.stderr).toContain('the agent did not report its loopback port within 2s');
   });
 
   it('the server and the agent run under `env -i`: only the named variables, TMUX_TMPDIR inside the script\'s scratch (F9)', () => {
@@ -320,8 +314,8 @@ describe.skipIf(SKIP)('.github/ci/bundle-smoke.sh on a fake bundle', { timeout: 
     // macOS adds __CF_USER_TEXT_ENCODING to a node started under `env -i`; that is the platform's, not the script's.
     const keys = (env: Record<string, string>): string[] => Object.keys(env).filter((k) => !k.startsWith('__CF')).sort();
     expect(keys(server)).toEqual(['CCRC_FLEET', 'CCRC_PORT', 'HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
-    if (!legacy) expect(agent.CCRC_AGENT_PORT).toBe('0');
-    expect(keys(agent)).toEqual([...(legacy ? [] : ['CCRC_AGENT_PORT']), 'HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
+    expect(agent.CCRC_AGENT_PORT).toBe('0');
+    expect(keys(agent)).toEqual(['CCRC_AGENT_PORT', 'HOME', 'PATH', 'TMPDIR', 'TMUX_TMPDIR']);
     for (const [who, env] of [['server', server], ['agent', agent]] as const) {
       expect(env.TMUX_TMPDIR, `${who}: TMUX_TMPDIR is its scratch TMPDIR`).toBe(env.TMPDIR);
       expect(env.TMPDIR.startsWith(`${r.tmp}/bundle-smoke.`), `${who}: the scratch is under the caller's TMPDIR`).toBe(true);
