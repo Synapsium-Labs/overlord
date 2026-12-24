@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { LAUNCH_CREDENTIAL_HEADER } from '../../shared/gateway.js';
+import { GATEWAY_SERVICES, LAUNCH_CREDENTIAL_HEADER } from '../../shared/gateway.js';
 import { TWG_MANIFEST, TWG_OPS, TWG_OP_NAMES, TWG_SERVER_ACTS, type TwgOp } from '../../shared/twgManifest.js';
 import { createAccountGate } from '../src/accounts/gate.js';
 import { SESSION_COOKIE, parseCookies } from '../src/auth/cookie.js';
@@ -47,7 +47,16 @@ describe('the pinned release on the server', () => {
         const w = twgWiringOf({
           ccrcDir: dir, mode: 'local', isolation: () => undefined, fleetState: () => undefined, now: () => 1,
           platform: () => ({ platform: 'linux', arch: 'x64' }),
-          fetch: async (at: unknown) => { asked.push(String(at)); return o.serve(); },
+          // As the real fetch does: a redirect is followed, so its address is asked too, unless the caller says otherwise.
+          fetch: async (at: unknown, init?: { redirect?: string }) => {
+            asked.push(String(at));
+            const res = o.serve();
+            const to = res.headers.get('location');
+            if (to === null || init?.redirect === 'manual') return res;
+            if (init?.redirect === 'error') throw new TypeError('fetch failed');
+            asked.push(to);
+            return new Response('what the other origin serves');
+          },
           ...(o.release === undefined ? {} : { release: o.release }),
         } as unknown as TwgWiringDeps);
         const gate = createAccountGate({
@@ -141,10 +150,16 @@ describe('the pinned release on the server', () => {
         mkdirSync(path.dirname(bin), { recursive: true, mode: 0o700 });
         const put = (text: string): void => { writeFileSync(`${bin}.new`, text, { mode: 0o700 }); renameSync(`${bin}.new`, bin); };
         put(pinned);
-        const state: { checks: number; hold: Promise<void> | null } = { checks: 0, hold: null };
+        const state: { checks: number; hold: Promise<void> | null; fetches: number; wire: Promise<void> | null } = { checks: 0, hold: null, fetches: 0, wire: null };
         const w = twgWiringOf({
           ccrcDir: dir, mode: 'remote', isolation: () => undefined, fleetState: () => undefined, now: () => 1,
-          platform: () => ({ platform: 'linux', arch: 'x64' }), release, fetch: async () => new Response(pinned),
+          platform: () => ({ platform: 'linux', arch: 'x64' }), release,
+          // A download that can be held open.
+          fetch: async () => {
+            state.fetches += 1;
+            if (state.wire !== null) await state.wire;
+            return new Response(pinned);
+          },
           // The real check, whose answer can be held back: a check that is still under way when a placement ends.
           readBinary: async (at: string, pin: { version: string; sha256: string }) => {
             const read = await readTwgBinary(at, pin);
@@ -178,6 +193,21 @@ describe('the pinned release on the server', () => {
       letGo();
       await older;
       expect(await slow.run(), 'the older check is answered to its own caller and not kept').toEqual({ kind: 'binary', state: { kind: 'mismatch' } });
+
+      // A check that starts and ends while the download is still open began before the placement ended, so it is not kept either.
+      const during = await box();
+      let deliver: () => void = () => undefined;
+      during.state.wire = new Promise<void>((done) => { deliver = done; });
+      const placing = during.place();
+      for (let i = 0; i < 400 && during.state.fetches === 0; i += 1) await new Promise((done) => setTimeout(done, 25));
+      expect(during.state.fetches, 'the download is under way').toBe(1);
+      const before = during.state.checks;
+      expect(await during.run(), 'a run during the download').toMatchObject({ kind: 'ran' });
+      expect(during.state.checks - before, 'it checked the file itself').toBe(1);
+      deliver();
+      expect(await placing).toMatchObject({ kind: 'placed' });
+      during.put(changed);
+      expect(await during.run(), 'a check made during the download is not kept past the placement').toEqual({ kind: 'binary', state: { kind: 'mismatch' } });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -189,7 +219,8 @@ describe('the update policy the server reads', () => {
   it.fails('one read a day while the binary is placed, an hour after a failed one, and one notice for each new minimum', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-policy-'));
     try {
-      const hour = 60 * 60_000;
+      const minute = 60_000;
+      const hour = 60 * minute;
       const day = 24 * hour;
       const step = 10 * 60_000;
       const pinned = "#!/bin/sh\necho '{}'\n";
@@ -212,18 +243,28 @@ describe('the update policy the server reads', () => {
       let serve = (): Response => new Response('');
       const asks = (mode: string, minimumVersion: string) => (): Response => Response.json({ version: '9.9.20', updatePolicy: { mode, minimumVersion } });
       const kept = new Map<string, string>();
-      const notices = new Map<string, string>();
+      // Every call, a repeated one included: the real funnel does not hold a repeat back, so raising it once is the caller's work.
+      const notices: { key: string; text: string }[] = [];
       /** The composition over one store and one notice funnel: made again, it is the server after a restart. */
       const made = () => {
         const w = twgWiringOf({
           ccrcDir: root, mode: 'remote', isolation: () => undefined, fleetState: () => undefined, now: () => now,
           platform: () => ({ platform: 'linux', arch: 'x64' }), release,
-          fetch: async (at: unknown) => { asked.push(String(at)); return serve(); },
+          // As the real fetch does: a redirect is followed, so its address is asked too, unless the caller says otherwise.
+          fetch: async (at: unknown, init?: { redirect?: string }) => {
+            asked.push(String(at));
+            const res = serve();
+            const to = res.headers.get('location');
+            if (to === null || init?.redirect === 'manual') return res;
+            if (init?.redirect === 'error') throw new TypeError('fetch failed');
+            asked.push(to);
+            return Response.json({ updatePolicy: { mode: 'warn', minimumVersion: '9.9.40' } });
+          },
           records: {
             read: (kind: string) => { const v = kept.get(kind); return v === undefined ? { kind: 'absent' } : { kind: 'read', value: JSON.parse(v) as unknown }; },
             write: (kind: string, value: unknown) => { kept.set(kind, JSON.stringify(value)); },
           },
-          notice: (n: { dedupeKey: string; title: string; body: string }) => { notices.set(n.dedupeKey, `${n.title} ${n.body}`); },
+          notice: (n: { dedupeKey: string; title: string; body: string }) => { notices.push({ key: n.dedupeKey, text: `${n.title} ${n.body}` }); },
         } as unknown as TwgWiringDeps);
         return { view: w.view, tick: async () => (w as unknown as { policyTick?: () => Promise<void> }).policyTick?.() };
       };
@@ -234,37 +275,62 @@ describe('the update policy the server reads', () => {
       await pass(day);
       expect(asked, 'a day of ticks reads the pinned address once').toEqual([release.addresses.policy]);
       expect(await server.view()).toMatchObject({ policy: 'warn', minimum: '9.9.10' });
-      expect([...notices.values()]).toEqual([expect.stringContaining('9.9.10')]);
+      expect(notices.map((n) => n.text)).toEqual([expect.stringContaining('9.9.10')]);
 
       await pass(hour);
       expect(asked, 'the next day reads once more').toHaveLength(2);
+      expect(notices, 'the same minimum, read again, gives no second notice').toHaveLength(1);
       server = made();
       await pass(day - hour);
       expect(asked, 'a restart does not read again within the day').toHaveLength(2);
-      expect(notices.size, 'the same minimum gives no second notice').toBe(1);
+      await pass(day);
+      expect(asked, 'the restarted server reads the same minimum on its next day').toHaveLength(3);
+      expect(notices, 'and gives no second notice for it').toHaveLength(1);
 
       serve = asks('warn', '9.9.11');
       await pass(day);
-      expect(asked).toHaveLength(3);
-      expect([...notices.values()], 'a new minimum gives one more').toEqual([expect.stringContaining('9.9.10'), expect.stringContaining('9.9.11')]);
+      expect(asked).toHaveLength(4);
+      expect(notices.map((n) => n.text), 'a new minimum gives one more').toEqual([expect.stringContaining('9.9.10'), expect.stringContaining('9.9.11')]);
+      expect(new Set(notices.map((n) => n.key)).size, 'each minimum has a key of its own').toBe(2);
+
+      // Nothing to tell: the pin already meets the minimum, or no policy is in force.
+      for (const [mode, minimum] of [['warn', '9.9.9'], ['block', '9.9.8'], ['none', '9.9.30']] as const) {
+        serve = asks(mode, minimum);
+        asked = [];
+        await pass(day);
+        expect(asked, `${mode} ${minimum}`).toHaveLength(1);
+        expect(await server.view(), `${mode} ${minimum}`).toMatchObject({ policy: 'clear' });
+        expect(notices, `${mode} ${minimum} gives no notice`).toHaveLength(2);
+      }
 
       asked = [];
       serve = () => new Response('unavailable', { status: 503 });
+      let failed = now;
       await pass(hour);
       expect(asked, 'a failed read is not tried again within the hour').toHaveLength(1);
       expect(await server.view(), 'a read that failed is not measured').toMatchObject({ policy: 'unmeasured' });
+      now = failed + hour - minute;
+      await server.tick();
+      expect(asked, 'nor in its last minute').toHaveLength(1);
       serve = () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example.invalid/cli/manifest.json' } });
-      await pass(hour);
-      expect(asked, 'it is tried again after the hour, and another origin is never followed').toEqual([release.addresses.policy, release.addresses.policy]);
+      now = failed + hour + minute;
+      await server.tick();
+      expect(asked, 'it is tried again as the hour ends, and another origin is never followed').toEqual([release.addresses.policy, release.addresses.policy]);
       expect(await server.view()).toMatchObject({ policy: 'unmeasured' });
-      expect(notices.size, 'a failed read raises none').toBe(2);
+      failed = now;
+      serve = asks('warn', '9.9.11');
+      now = failed + hour + minute;
+      await server.tick();
+      expect(asked).toHaveLength(3);
+      expect(await server.view()).toMatchObject({ policy: 'warn', minimum: '9.9.11' });
+      expect(notices, 'a failed read raises none, and the minimum known before it is not new after it').toHaveLength(2);
 
       rmSync(bin);
       asked = [];
       serve = asks('warn', '9.9.12');
       await pass(2 * day);
       expect(asked, 'with no binary placed nothing is read').toEqual([]);
-      expect(notices.size).toBe(2);
+      expect(notices).toHaveLength(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -292,10 +358,10 @@ describe('the update policy the server reads', () => {
 
       let now = 1_764_633_600_000;
       let serve = (): Response => new Response('');
-      const link: LinkFacts = {
-        link: 'ready', report: 'absent', peer: { locality: 'not-local', uid: 'unmeasured' },
-        serverDigests: { machine: 'unmeasured', boot: 'unmeasured' }, readySerial: 1,
-      };
+      const ready = (locality: 'local' | 'not-local'): LinkFacts => ({
+        link: 'ready', report: 'absent', peer: { locality, uid: 'unmeasured' }, serverDigests: { machine: 'unmeasured', boot: 'unmeasured' }, readySerial: 1,
+      });
+      let link: LinkFacts = ready('not-local');
       const kept = new Map<string, string>();
       const w = twgWiringOf({
         ccrcDir: root, mode: 'remote', isolation: () => ({ linkOf: () => link }) as unknown as IsolationReader, fleetState: () => ({}),
@@ -306,42 +372,73 @@ describe('the update policy the server reads', () => {
         },
       } as unknown as TwgWiringDeps);
       const arm = w as unknown as { callFacts?: () => unknown; runDigest?: string; policyTick?: () => Promise<void> };
-      kept.set('staging', JSON.stringify({ v: 1, manifest: TWG_MANIFEST.id, runDigest: arm.runDigest, verdict: 'passed', at: 1 }));
+      const passed = JSON.stringify({ v: 1, manifest: TWG_MANIFEST.id, runDigest: arm.runDigest, verdict: 'passed', at: 1 });
+      const unpassed = JSON.stringify({ v: 1, manifest: TWG_MANIFEST.id, runDigest: arm.runDigest, verdict: 'failed', at: 1 });
+      kept.set('staging', passed);
 
       const credential = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
-      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,ccrc-twg=builtin\n`;
+      const kit = `ccrc=builtin,${GATEWAY_SERVICES.twg.package}=builtin`;
+      let entries = kit;
+      let lane: 'live' | 'shadow' = 'live';
       const ran: unknown[] = [];
-      registerGatewayRoutes(app, {
+      const doors = registerGatewayRoutes(app, {
         mailToken: () => 'fixture-box-token-0000', attribute: async () => ({ ok: true }), registryDir: '/fixture-home/.cc-sessions',
-        io: { readFileMeasured: async () => ({ ok: true, content: record }) }, lane: () => 'live', now: () => now,
+        io: { readFileMeasured: async () => ({ ok: true, content: `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=${entries}\n` }) },
+        lane: () => 'live', now: () => now,
         linear: async () => ({ status: 200, payload: { ok: true }, headers: {} }),
         cli: {
-          lane: () => 'live', mask: (text: string) => text, facts: arm.callFacts,
+          lane: () => lane, mask: (text: string) => text, facts: arm.callFacts,
           runner: () => ({ run: async (x: unknown) => {
             ran.push(x);
             return { kind: 'ran', mask: { paths: [] }, run: { act: 'op', exit: 0, stdout: '{"ok":true,"data":[]}', stderr: '', timedOut: false, tooLarge: false } };
           } }),
         },
       } as unknown as GatewayDeps);
-      const call = async () => {
+      const call = async (o: { presents?: string; argv?: string[] } = {}) => {
         const res = await app.inject({
           method: 'POST', url: '/api/gateway/call',
-          headers: { 'x-ccrc-mail-token': 'fixture-box-token-0000', [LAUNCH_CREDENTIAL_HEADER]: credential },
-          payload: { byId: 'hand-0123456789ab', service: 'twg', tool: 'twg', input: { argv: ['jira', 'project', 'list'] } },
+          headers: { 'x-ccrc-mail-token': 'fixture-box-token-0000', [LAUNCH_CREDENTIAL_HEADER]: o.presents ?? credential },
+          payload: { byId: 'hand-0123456789ab', service: 'twg', tool: 'twg', input: { argv: o.argv ?? ['jira', 'project', 'list'] } },
         });
-        return { status: res.statusCode, error: (res.json() as { error?: string }).error };
+        const { error, would } = res.json() as { error?: string; would?: string };
+        return { status: res.statusCode, error, would };
       };
 
       serve = () => Response.json({ updatePolicy: { mode: 'block', minimumVersion: '9.9.10' } });
       await arm.policyTick?.();
       expect(await call(), 'the policy refuses the pin').toEqual({ status: 409, error: 'twg-upgrade-required' });
       expect(await call(), 'each call').toEqual({ status: 409, error: 'twg-upgrade-required' });
+
+      // With all three standing at once, the launch, the kit and the role still answer before any of them.
+      link = ready('local');
+      kept.set('staging', unpassed);
+      expect(await call({ presents: 'another-launch-cred-QzX7Wv3Kp9Lm' }), 'the launch').toMatchObject({ error: 'launch-credential-mismatch' });
+      entries = 'ccrc=builtin';
+      expect(await call(), 'the kit').toMatchObject({ error: 'kit-lacks-service' });
+      entries = kit;
+      expect(await call({ argv: ['jira', 'workitem', 'comment', 'add', 'ZZQ-1', '--body=x'] }), 'the role').toMatchObject({ error: 'hand-write-refused' });
+      // Then the host, the staging pass and the policy, in that order. Shadow records the word Live answers.
+      for (const [word, locality, staging] of [
+        ['twg-sessions-here', 'local', unpassed], ['twg-staging-unpassed', 'not-local', unpassed], ['twg-upgrade-required', 'not-local', passed],
+      ] as const) {
+        link = ready(locality);
+        kept.set('staging', staging);
+        lane = 'live';
+        expect(await call(), word).toEqual({ status: 409, error: word });
+        lane = 'shadow';
+        expect(await call(), `${word}, in Shadow`).toEqual({ status: 409, error: 'gateway-shadow', would: word });
+        expect(doors.cliRing.view().last[0], `${word}, as recorded`).toMatchObject({ lane: 'shadow', outcome: word });
+      }
+      lane = 'live';
       expect(ran, 'nothing ran').toEqual([]);
 
       now += 25 * 60 * 60_000;
       serve = () => new Response('not a policy');
       await arm.policyTick?.();
       expect(await call(), 'an unreadable policy refuses no call').toEqual({ status: 200, error: undefined });
+      lane = 'shadow';
+      expect(await call(), 'nor would it in Live').toEqual({ status: 409, error: 'gateway-shadow', would: 'pass' });
+      lane = 'live';
 
       now += 25 * 60 * 60_000;
       serve = () => Response.json({ updatePolicy: { mode: 'warn', minimumVersion: '9.9.10' } });
@@ -378,7 +475,7 @@ describe('what each live call is checked for when it runs', () => {
       kept.set('staging', { v: 1, manifest: TWG_MANIFEST.id, runDigest: arm.runDigest, verdict: 'passed', at: 1 });
 
       const credential = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
-      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,ccrc-twg=builtin\n`;
+      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,${GATEWAY_SERVICES.twg.package}=builtin\n`;
       const ran: unknown[] = [];
       registerGatewayRoutes(app, {
         mailToken: () => 'fixture-box-token-0000', attribute: async () => ({ ok: true }), registryDir: '/fixture-home/.cc-sessions',
@@ -435,7 +532,7 @@ describe('what each live call is checked for when it runs', () => {
       const arm = w as unknown as { callFacts?: () => unknown; runDigest?: string };
 
       const credential = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
-      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,ccrc-twg=builtin\n`;
+      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,${GATEWAY_SERVICES.twg.package}=builtin\n`;
       const ran: unknown[] = [];
       registerGatewayRoutes(app, {
         mailToken: () => 'fixture-box-token-0000', attribute: async () => ({ ok: true }), registryDir: '/fixture-home/.cc-sessions',
@@ -458,6 +555,21 @@ describe('what each live call is checked for when it runs', () => {
         return { status: res.statusCode, error: (res.json() as { error?: string }).error };
       };
 
+      // The sign-in door over the same composition, for a signed-in caller who has stepped up. The sign-in itself is a stand-in.
+      const started: string[] = [];
+      registerKitTwgRoutes(app, {
+        gate: () => ({ pass: true, sessionIdHash: 'session-a' }), host: w.host, platform: w.platform, slot: w.slot, runner: () => w.runner,
+        staging: w.staging, runDigest: arm.runDigest,
+        signIn: () => ({ start: async (owner: string) => {
+          started.push(owner);
+          return { kind: 'device', url: 'https://login.example.invalid/device', code: 'ABCD-1234', expiresAt: 99 };
+        } }),
+      } as unknown as KitTwgRouteDeps);
+      const signIn = async () => {
+        const res = await app.inject({ method: 'POST', url: '/api/kit/twg/sign-in' });
+        return { status: res.statusCode, error: (res.json() as { error?: string }).error };
+      };
+
       const pass = { v: 1, manifest: TWG_MANIFEST.id, runDigest: arm.runDigest, verdict: 'passed', at: 1 };
       const { runDigest: _dropped, ...undigested } = pass;
       const refused = [
@@ -471,12 +583,16 @@ describe('what each live call is checked for when it runs', () => {
       for (const [what, held] of refused) {
         staging = held;
         expect(await call(), what).toEqual({ status: 409, error: 'twg-staging-unpassed' });
+        expect(await signIn(), `${what}, at the sign-in door`).toEqual({ status: 409, error: 'twg-staging-unpassed' });
+        expect(await w.arm(), `${what}, when Live is asked for`).toMatchObject({ kind: 'refused', causes: expect.arrayContaining(['twg-staging-unpassed']) as unknown });
       }
-      expect(ran, 'nothing ran').toEqual([]);
+      expect({ ran, started }, 'nothing ran and no sign-in started').toEqual({ ran: [], started: [] });
 
       staging = { kind: 'read', value: pass };
       expect(await call(), 'a pass for this manifest id and run digest').toEqual({ status: 200, error: undefined });
-      expect(ran).toHaveLength(1);
+      expect(await signIn(), 'the sign-in door under that pass').toEqual({ status: 200, error: undefined });
+      expect(await w.arm(), 'Live is not refused for staging under that pass').not.toMatchObject({ causes: expect.arrayContaining(['twg-staging-unpassed']) as unknown });
+      expect({ ran: ran.length, started: started.length }).toEqual({ ran: 1, started: 1 });
     } finally {
       await app.close();
       rmSync(root, { recursive: true, force: true });
@@ -522,6 +638,15 @@ describe('what a staging pass and a recorded contract are held to', () => {
       });
       expect(inherits.digest, '-i is dropped').not.toBe(live.digest);
       expect(await inherits.counts()).toBe(false);
+      const elsewhere = server((binary, env, dir, argv) => {
+        const x = twgExecOf(binary, env, dir, argv);
+        return { ...x, argv: x.argv.filter((word, i) => word !== '-C' && x.argv[i - 1] !== '-C') };
+      });
+      expect(elsewhere.digest, '-C and its directory are dropped').not.toBe(live.digest);
+      expect(await elsewhere.counts()).toBe(false);
+      const program = server((binary, env, dir, argv) => ({ ...twgExecOf(binary, env, dir, argv), file: '/opt/other/env' }) as unknown as ReturnType<Exec>);
+      expect(program.digest, 'another program starts the command').not.toBe(live.digest);
+      expect(await program.counts()).toBe(false);
 
       // Every operation and every server act is in the digest: one more word on that command alone moves it.
       const paths: string[] = [...TWG_OP_NAMES.map((name) => (TWG_OPS[name] as TwgOp).path.join(' ')), ...Object.values(TWG_SERVER_ACTS).map((act) => act.join(' '))];
@@ -588,7 +713,7 @@ describe('the page token a session may send', () => {
     const app = Fastify({ logger: false });
     try {
       const credential = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
-      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,ccrc-twg=builtin\n`;
+      const record = `v=1 digest=${createHash('sha256').update(credential).digest('hex')} at=1764633600 entries=ccrc=builtin,${GATEWAY_SERVICES.twg.package}=builtin\n`;
       const ran: unknown[] = [];
       registerGatewayRoutes(app, {
         mailToken: () => 'fixture-box-token-0000', attribute: async () => ({ ok: true }), registryDir: '/fixture-home/.cc-sessions',
