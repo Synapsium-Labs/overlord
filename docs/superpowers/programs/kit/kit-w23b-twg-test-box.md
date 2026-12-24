@@ -156,6 +156,13 @@ and a stand-in `fetch`. Its first four cases failed, all four, against main's `s
 wiring was in. The fifth, the server's own masker, moved here from `gateway-journal.test.ts`: that rig runs its sessions on its
 own host, so its calls are now refused before a value reaches the runner.
 
+### The watcher waits for the policy read
+
+The watcher starts the policy read and moves on, and the read logs when it fails. `FleetWatcher.settled()`, which a test awaits
+before it ends, did not wait for it, so the log could come after its test file had ended. Now the watcher keeps the running read,
+starts no second one beside it, and `settled()` waits for it. A sixth case in the wiring test holds a read open through later ticks.
+It fails without the change, with `settled()` not told of the read, and with a later tick's pass put in the read's place.
+
 ### The mutants against the real code
 
 39 defects, one at a time, in the shipped files. The tests caught all 39.

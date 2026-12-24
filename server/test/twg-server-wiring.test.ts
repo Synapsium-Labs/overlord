@@ -28,7 +28,7 @@ import { buildServer, type Deps } from '../src/server.js';
 import { FleetWatcher } from '../src/watch.js';
 import { testDeps } from './helpers.js';
 import { ID_GATE_TOKEN, seedRow } from './idGateFixture.js';
-import { quietAtTestEnd } from './laneQuiet.js';
+import { drainTick, lanesInFlight, quietAtTestEnd } from './laneQuiet.js';
 import { mkTmp } from './tmpHelpers.js';
 import { until } from './twgFixture.js';
 
@@ -77,11 +77,11 @@ async function rig(over: Partial<Deps> = {}) {
     `v=1 mode=live role=worker digest=${kitDigestOf(ENTRIES)} entries=${ENTRIES.map((e) => `${e.name}=${e.version}`).join(',')} ccrc=- at=1764633600 record=ok\n`);
 
   const asked: string[] = [];
-  const served = { binary: PIN.bytes, policy: '' };
+  const served = { binary: PIN.bytes, policy: '', holdPolicy: null as Promise<void> | null };
   vi.stubGlobal('fetch', async (at: unknown) => {
     asked.push(String(at));
     if (String(at) === PIN.release.addresses.binary) return new Response(served.binary);
-    if (String(at) === PIN.release.addresses.policy) return new Response(served.policy);
+    if (String(at) === PIN.release.addresses.policy) { await served.holdPolicy; return new Response(served.policy); }
     throw new TypeError('fetch failed');
   });
 
@@ -194,5 +194,32 @@ describe('the fleet watcher reads the update policy', () => {
     await r.watcher.tick();
     expect(r.asked, 'not read again within the day').toHaveLength(1);
     expect(told()).toBe(1);
+  });
+
+  // The read logs when it fails, and a log after a test file has ended is the teardown flake `laneQuiet.ts` names, so whatever waits for
+  // the watcher waits for it. The later ticks are the other half: each finds the read running and must not take its place.
+  it('settled() waits for a read that is still running, through later ticks, until it has logged', async () => {
+    const r = await rig();
+    await drainTick(r.watcher);
+    expect((await r.post('/api/kit/twg/binary')).status).toBe(200);
+    r.asked.length = 0;
+    let release = (): void => {};
+    r.served.holdPolicy = new Promise<void>((done) => { release = done; });
+    closing.push(() => release());
+    r.served.policy = 'no manifest';
+
+    await r.watcher.tick();
+    await until(() => r.asked.length === 1, 8000, 'the policy read');
+    await r.watcher.tick();
+    await until(() => lanesInFlight(r.watcher).length === 0, 8000, 'every row to settle');
+    const logged = () => vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes('twg: the update policy was not read')).length;
+    let settled = false;
+    const waiting = r.watcher.settled().then(() => { settled = true; });
+    await new Promise((done) => setTimeout(done, 100));
+    expect({ settled, logged: logged() }, 'while the read is held').toEqual({ settled: false, logged: 0 });
+    release();
+    await waiting;
+    expect(logged(), 'logged before settled() answered').toBe(1);
+    expect(r.asked, 'one read').toEqual([PIN.release.addresses.policy]);
   });
 });
