@@ -38,6 +38,8 @@ export interface TwgSignInDeps {
   flowMs?: number;
   /** Stops a process group: `process.kill(-pid, sig)` when absent. */
   killGroup?: (pid: number, sig: NodeJS.Signals) => void;
+  /** The command's builder, the runner's own: `twgExecOf` when absent. */
+  exec?: typeof twgExecOf;
 }
 
 export type TwgSignInStart =
@@ -113,6 +115,7 @@ function wordOfRun(exit: number | null, transcript: string): TwgSignInWord {
 export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
   const { slot, pin } = deps;
   const spawnPty = deps.spawnPty ?? ((f, a, o) => ptySpawn(f, a, o));
+  const execOf = deps.exec ?? twgExecOf;
   const now = deps.now ?? Date.now;
   const promptMs = deps.promptMs ?? 15_000;
   const flowMs = deps.flowMs ?? 330_000;
@@ -249,7 +252,7 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
         return { kind: 'refused', word: 'twg-busy' };
       }
       const env = twgEnvOf(slot, callDir);
-      const exec = twgExecOf(bin.path, env, callDir, twgArgvOf({ kind: 'act', act: 'login' }));
+      const exec = execOf(bin.path, env, callDir, twgArgvOf({ kind: 'act', act: 'login' }));
       pty = spawnPty(exec.file, exec.argv, { name: 'xterm-256color', cols: 100, rows: 30, env });
     } catch {
       await rm(callDir, { recursive: true, force: true }).catch(() => undefined);

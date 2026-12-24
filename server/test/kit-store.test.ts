@@ -322,8 +322,9 @@ describe('kitEvents', () => {
 describe('the one writer of the kit tables', () => {
   const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
   // `kit_service_sign_ins` (migration 153, Kit W5) has its own one writer, `kit/oauthStore.ts`, held by the census below.
-  // `kit_gateway_calls` (Kit wave 23) has its own too, `kit/gatewayJournal.ts`.
-  const WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_(?!(?:service_sign_ins|gateway_calls)\b)/i;
+  // `kit_gateway_calls` (Kit wave 23) has its own too, `kit/gatewayJournal.ts`, and so has `kit_twg_records`, `kit/twgRecords.ts`.
+  const WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_(?!(?:service_sign_ins|gateway_calls|twg_records)\b)/i;
+  const TWG_WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_twg_records\b/i;
   const CALL_WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_gateway_calls\b/i;
   const SIGN_IN_WRITE = /(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+kit_service_sign_ins\b/i;
   const tsFiles = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
@@ -368,5 +369,13 @@ describe('the one writer of the kit tables', () => {
     expect(WRITE.test('INSERT INTO kit_gateway_calls_old (at) VALUES (1)')).toBe(true);
     const planted = (f: string): string => (f.endsWith('kit/decideKit.ts') ? 'db.exec("delete from kit_gateway_calls")' : readFileSync(f, 'utf8'));
     expect(holders(planted, CALL_WRITE)).toEqual(['kit/decideKit.ts', 'kit/gatewayJournal.ts']);
+  });
+
+  it('holds every write of kit_twg_records in kit/twgRecords.ts (Kit wave 23 PR B), proven live by a planted one', () => {
+    expect(holders((f) => readFileSync(f, 'utf8'), TWG_WRITE)).toEqual(['kit/twgRecords.ts']);
+    expect(WRITE.test('INSERT INTO kit_twg_records (kind) VALUES (1)')).toBe(false);
+    expect(WRITE.test('INSERT INTO kit_twg_records_old (kind) VALUES (1)')).toBe(true);
+    const planted = (f: string): string => (f.endsWith('kit/decideKit.ts') ? 'db.exec("delete from kit_twg_records")' : readFileSync(f, 'utf8'));
+    expect(holders(planted, TWG_WRITE)).toEqual(['kit/decideKit.ts', 'kit/twgRecords.ts']);
   });
 });

@@ -8,7 +8,7 @@ import {
   TWG_SERVER_ARGS, type TwgInputType, type TwgOp, type TwgOpName, type TwgServerAct,
 } from '../../shared/twgManifest.js';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
-import { twgArgvOf, twgCallOf, twgEnvOf, twgExecOf, twgGrantOf, twgHelpOf, twgInputsFit, type TwgCall } from '../src/kit/twgPolicy.js';
+import { twgArgvOf, twgCallOf, twgEnvOf, twgExecOf, twgGrantOf, twgHelpOf, twgInputsFit, twgRunDigestOf, type TwgCall } from '../src/kit/twgPolicy.js';
 
 describe('twgInputsFit: the parse\'s own checks over typed inputs a mask may have changed (D-9989)', () => {
   it('holds for a parse\'s own inputs, and for a masked text', () => {
@@ -343,6 +343,40 @@ describe('twgExecOf', () => {
     expect(() => twgExecOf('twg', ENV, '/srv/fixture/slot/tmp/call-1', [])).toThrow();
     expect(() => twgExecOf('/srv/fixture/twg', ENV, 'tmp/call-1', [])).toThrow();
     expect(() => twgExecOf('/srv/fixture/twg', { ...ENV, LANG: 'C\u0000' }, '/srv/fixture/slot/tmp/call-1', [])).toThrow();
+  });
+});
+
+describe('twgRunDigestOf (PR B, slice 1)', () => {
+  it('covers one call of every operation with every input it declares, each a call the parser takes, and every server act', () => {
+    const seen: string[][] = [];
+    twgRunDigestOf((binary, env, dir, argv) => {
+      seen.push([...argv]);
+      expect(env, 'the environment a run gets, value for value').toEqual(twgEnvOf(env.HOME.replace(/\/home$/, ''), dir));
+      return twgExecOf(binary, env, dir, argv);
+    });
+    const acts = Object.values(TWG_SERVER_ACTS).map((a) => a.join(' '));
+    expect(seen).toHaveLength(TWG_OP_NAMES.length + acts.length);
+    TWG_OP_NAMES.forEach((name, i) => {
+      const argv = seen[i]!;
+      expect(argv.slice(-TWG_SERVER_ARGS.length), name).toEqual([...TWG_SERVER_ARGS]);
+      const c = okCall(argv.slice(0, -TWG_SERVER_ARGS.length));
+      expect(c.op).toBe(name);
+      expect(Object.keys(c.inputs).sort(), name).toEqual(op(name).inputs.map((x) => x.name).sort());
+    });
+    for (const a of acts) expect(seen.some((argv) => argv.join(' ').startsWith(a)), a).toBe(true);
+  });
+  it('is the same at every call, and moves when a builder changes one value or drops one environment name', () => {
+    expect(twgRunDigestOf()).toBe(twgRunDigestOf());
+    expect(twgRunDigestOf((b, env, dir, argv) => twgExecOf(b, { ...env, LANG: 'C' }, dir, argv)), 'one value').not.toBe(twgRunDigestOf());
+    for (const name of TWG_ENV_NAMES) {
+      const dropping: typeof twgExecOf = (b, env, dir, argv) => {
+        const x = twgExecOf(b, env, dir, argv);
+        const kept = x.argv.filter((w) => !w.startsWith(`${name}=`));
+        expect(kept, name).toHaveLength(x.argv.length - 1);
+        return { ...x, argv: kept };
+      };
+      expect(twgRunDigestOf(dropping), `without ${name}`).not.toBe(twgRunDigestOf());
+    }
   });
 });
 

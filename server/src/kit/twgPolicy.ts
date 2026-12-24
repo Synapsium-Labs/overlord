@@ -2,17 +2,19 @@
 // docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Points 1, 2 and 5). A session's `twg` command sends its argv; this
 // module parses it against the pinned manifest (`shared/twgManifest.ts`) into one named operation and typed inputs, or into
 // the one refusal word that says why. It then decides the grant by launch kind and role (deny by default), builds the ONE argv
-// the binary sees from the manifest and the validated inputs alone, answers help from the manifest, and builds the call's
-// environment from nothing.
+// the binary sees from the manifest and the validated inputs alone, answers help from the manifest, builds the call's
+// environment from nothing, and names those run rules by one digest.
 //
-// Pure: no `fs`, no child process, no fastify, no clock. It imports values from `shared/` only. A refusal's `detail` is a short
+// Pure: no `fs`, no child process, no fastify, no clock. It imports values from `shared/` and the hash only. A refusal's `detail` is a short
 // fixed phrase naming the rule, never the caller's value (which may be long or sensitive). Two conditions a caller handles
 // differently never share a value: a help answer, an operation and a refusal are three kinds, and a grant answers a word
 // per cause (`hand-write-refused`, `twg-role-refused`) with null meaning granted and nothing else.
+import { createHash } from 'node:crypto';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import {
   TWG_CALLER_OUTPUT_FORMS, TWG_ENV_NAMES, TWG_FILE_OPTIONS, TWG_HELP_FLAGS, TWG_INPUT_TYPES, TWG_OPS, TWG_OP_NAMES, TWG_PATH_PREFIXES,
-  TWG_SERVER_ACTS, TWG_SERVER_ARGS, type TwgEnvName, type TwgGrammar, type TwgInput, type TwgOp, type TwgOpName, type TwgServerAct,
+  TWG_SERVER_ACTS, TWG_SERVER_ARGS, type TwgEnvName, type TwgGrammar, type TwgInput, type TwgInputType, type TwgOp, type TwgOpName,
+  type TwgServerAct,
 } from '../../../shared/twgManifest.js';
 
 // ─── The parse ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -269,4 +271,31 @@ export function twgEnvOf(slot: string, callDir: string): Readonly<Record<TwgEnvN
   };
   for (const k of TWG_ENV_NAMES) if (!(k in env)) throw new Error(`twgEnvOf: ${k} is not set`);
   return env;
+}
+
+// ─── The run digest ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One fixed value per input type, each of its type's own form, so every input an operation declares is in its example. */
+const DIGEST_INPUTS: Readonly<Record<TwgInputType, string>> = {
+  'issue-key': 'ZZQ-1', 'project-key': 'ZZQ', 'page-id': '1', 'space-id': '1', 'space-key': 'ZZQ', limit: '1', cursor: 'a', query: 'a',
+  text: 'a', name: 'a', 'field-list': 'a',
+};
+/** Fixed paths in place of this server's, so two servers with the same rules have the same digest. */
+const DIGEST_SLOT = '/slot';
+const DIGEST_CALL_DIR = '/slot/tmp/call';
+const DIGEST_BINARY = '/slot/bin/twg';
+
+/** The run rules as one SHA-256: everything `exec` answers (the program that starts the command, `-i`, `-C` and its directory, each
+ *  `NAME=value` and the argv) for one fixed example of every operation and every server act. A staging pass names the digest it was
+ *  made under, so a change to how any command is run stops it counting. `exec` is the builder the runner and the sign-in use. */
+export function twgRunDigestOf(exec: typeof twgExecOf = twgExecOf): string {
+  const env = twgEnvOf(DIGEST_SLOT, DIGEST_CALL_DIR);
+  const calls: { of: string; x: Parameters<typeof twgArgvOf>[0] }[] = [
+    ...TWG_OP_NAMES.map((op) => ({
+      of: op, x: { kind: 'op' as const, op, inputs: Object.fromEntries(opOf(op).inputs.map((i) => [i.name, DIGEST_INPUTS[i.type]])) },
+    })),
+    ...(Object.keys(TWG_SERVER_ACTS) as TwgServerAct[]).map((act) => ({ of: act, x: { kind: 'act' as const, act } })),
+  ];
+  const rules = calls.map(({ of, x }) => [of, exec(DIGEST_BINARY, env, DIGEST_CALL_DIR, twgArgvOf(x))]);
+  return createHash('sha256').update(JSON.stringify(rules)).digest('hex');
 }

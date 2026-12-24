@@ -37,6 +37,7 @@ import type { AttributionRead, AttributionRefusal } from '../coord/openRun.js';
 import { redactShapedCount } from '../coord/redact.js';
 import { LINEAR_OPS } from '../linear/ops.js';
 import { budgetAfter, gatewayBudgetTake, type BudgetState, type BudgetVerdict } from './gatewayBudget.js';
+import { twgCallRefusalOf, type TwgCallFacts } from './twgArm.js';
 import { twgCallOf, twgGrantOf, twgInputsFit, type TwgCall } from './twgPolicy.js';
 
 /** A read as the gateway's reads answer it (`gatewayReads.ts`): the value, a proven absence, or why it could not be measured. */
@@ -62,6 +63,9 @@ export interface GatewayFacts {
   /** A cli service's call (Kit wave 23): the words the session's command sent, from the call's input as it arrived. Parsed here
    *  against the pinned manifest (`twgCallOf`); anything but a list of words is refused `twg-input-refused`. */
   argv?: unknown;
+  /** What a cli service's call is checked for when it runs (`twgArm.ts#twgCallRefusalOf`), read at the call. Not handed over is no
+   *  measured staging pass, so the call is refused for that. */
+  cli?: TwgCallFacts;
 }
 
 /** A cli call the checks passed: an operation with its typed inputs, or help, which the door answers from the manifest. */
@@ -156,7 +160,8 @@ function toolChecked(f: GatewayFacts, service: GatewayService): { kind: 'word'; 
 /** A cli service's order (Kit wave 23, plan Point 3): the tool must be the row's one command; the call's words are parsed against
  *  the pinned manifest (its refusal word answers at once, before the attribution, as an unknown tool does); then the launch's
  *  checks and the kit exactly as for any service; then the role grant (`twgGrantOf`: a hand launch reads only, a fleet launch by
- *  its pin's role). Help passes the same launch and kit checks and is granted to every launch that reaches it. */
+ *  its pin's role); then what stands at the moment of the call (`twgCallRefusalOf`: the host, the staging pass, the update policy).
+ *  Help passes the same launch and kit checks and is granted to every launch that reaches it: it runs nothing. */
 function cliChecked(f: GatewayFacts, row: CliRow, digestOf: (s: string) => string, same: (a: string, b: string) => boolean): Checked {
   if (f.tool !== row.tool) return word('unknown-tool');
   const call = twgCallOf(f.argv);
@@ -172,6 +177,8 @@ function cliChecked(f: GatewayFacts, row: CliRow, digestOf: (s: string) => strin
     if (grantee === null) return word('kit-unmeasured');
     const g = twgGrantOf(call.op, grantee);
     if (g !== null) return word(g);
+    const now = twgCallRefusalOf(f.cli);
+    if (now !== null) return word(now);
   }
   return { kind: 'cli', call };
 }

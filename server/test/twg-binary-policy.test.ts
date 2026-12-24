@@ -25,7 +25,7 @@ import { refuseRoute } from '../src/refuse.js';
 
 describe('the pinned release on the server', () => {
   // @promise OVD-S176
-  it.fails('the door places the pinned bytes from the pinned address, and nothing else, and names why it placed nothing', async () => {
+  it('the door places the pinned bytes from the pinned address, and nothing else, and names why it placed nothing', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-place-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -129,7 +129,7 @@ describe('the pinned release on the server', () => {
   });
 
   // @promise OVD-S177
-  it.fails('a placement makes the runner check the file again, and a check that began before it is never kept', async () => {
+  it('a placement makes the runner check the file again, and a check that began before it is never kept', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-forget-'));
     try {
       const pinned = "#!/bin/sh\necho '{}'\n";
@@ -216,7 +216,7 @@ describe('the pinned release on the server', () => {
 
 describe('the update policy the server reads', () => {
   // @promise OVD-S178
-  it.fails('one read a day while the binary is placed, an hour after a failed one, and one notice for each new minimum', async () => {
+  it('one read a day while the binary is placed, an hour after a failed one, and one notice for each new minimum', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-policy-'));
     try {
       const minute = 60_000;
@@ -338,7 +338,7 @@ describe('the update policy the server reads', () => {
   });
 
   // @promise OVD-S179
-  it.fails('a live call is refused while the policy refuses the pin, and runs again once the policy cannot be read', async () => {
+  it('a live call is refused while the policy refuses the pin, and runs again once the policy cannot be read', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-refuses-'));
     const app = Fastify({ logger: false });
     try {
@@ -455,7 +455,7 @@ describe('the update policy the server reads', () => {
 
 describe('what each live call is checked for when it runs', () => {
   // @promise OVD-S180
-  it.fails('a live call is refused once sessions run on the server\'s host, and not for a host that is unmeasured', async () => {
+  it('a live call is refused once sessions run on the server\'s host, and not for a host that is unmeasured', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-host-'));
     const app = Fastify({ logger: false });
     try {
@@ -516,7 +516,7 @@ describe('what each live call is checked for when it runs', () => {
   });
 
   // @promise OVD-S181
-  it.fails('a live call runs only under a pass for this manifest id and these run rules', async () => {
+  it('a live call runs only under a pass for this manifest id and these run rules', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-staging-'));
     const app = Fastify({ logger: false });
     try {
@@ -603,7 +603,7 @@ describe('what each live call is checked for when it runs', () => {
 
 describe('what a staging pass and a recorded contract are held to', () => {
   // @promise OVD-S182
-  it.fails('a change to how any command is run gives another digest, and the pass held under the first stops counting', async () => {
+  it('a change to how any command is run gives another digest, and the pass held under the first stops counting', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-digest-'));
     try {
       type Exec = typeof twgExecOf;
@@ -665,7 +665,7 @@ describe('what a staging pass and a recorded contract are held to', () => {
   });
 
   // @promise OVD-S183
-  it.fails('a recorded contract counts only for the pinned version, SHA-256 and manifest id', async () => {
+  it('a recorded contract counts only for the pinned version, SHA-256 and manifest id', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-contract-'));
     try {
       const leaves = Object.fromEntries(TWG_OP_NAMES.map((name) => {
@@ -710,7 +710,7 @@ describe('what a staging pass and a recorded contract are held to', () => {
 
 describe('the page token a session may send', () => {
   // @promise OVD-S184
-  it.fails('a page token that begins with a web or file scheme is refused in any letter case, and an ordinary one passes', async () => {
+  it('a page token that begins with a web or file scheme is refused in any letter case, and an ordinary one passes', async () => {
     const app = Fastify({ logger: false });
     try {
       const credential = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
