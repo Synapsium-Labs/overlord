@@ -2154,13 +2154,14 @@ it.fails('a box settings edit leaves the key Repair placed as it was, and is ref
   expect(cmds(h).filter((c) => c.includes('server-key.pub')).length).toBe(asked);
   // the edit takes no key, and the acts that take one take only a key: each is refused with nothing sent
   const sent = sshCalls(h).length;
-  for (const [sub, ...words] of [
+  const refused: string[][] = [
     ['settings-box', ...WORDS(['--set=CCRC_TESTBOX_WORKERS=4']), `--server-key=${key(2)}`],
     ['repair', '--server-key='], ['repair', '--server-key=not-a-key'], ['repair', `--server-key=${key(2)} x`],
     ['repair', `--server-key=${key(2)}`, `--server-key=${key(3)}`],
-  ] as [string, ...string[]][]) {
-    const r = verb(h, sub, ...words, '--from', 'pwa');
-    expect([r.rc, r.out], `${sub} ${words.join(' ')}`).toEqual([2, '']);
+  ];
+  for (const words of refused) {
+    const r = verb(h, ...words, '--from', 'pwa');
+    expect([r.rc, r.out], words.join(' ')).toEqual([2, '']);
   }
   expect(sshCalls(h).length).toBe(sent);
   expect(readFileSync(file, 'utf8')).toBe(`${key(1)}\n`);
