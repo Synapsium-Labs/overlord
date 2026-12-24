@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { TWG_RELEASE } from '../../shared/twgManifest.js';
 import type { IsolationReader } from '../src/isolationFacts.js';
 import type { LinkFacts } from '../src/isolationWord.js';
-import { twgBinaryPathOf, twgSlotOf } from '../src/kit/twgBinary.js';
+import { twgBinaryPathOf, twgSlotOf, type TwgBinaryState } from '../src/kit/twgBinary.js';
 import { twgNoticeOf, twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -101,12 +101,13 @@ describe('twgWiringOf', () => {
   });
 
   it('a file that is not the pin\'s is hashed for the policy read once an hour, and a missing one is asked for at each tick', async () => {
-    for (const [kind, reads] of [['mismatch', 2], ['unmeasured', 2], ['unplaced', 4]] as const) {
+    const states: readonly (readonly [TwgBinaryState, number])[] = [[{ kind: 'mismatch' }, 2], [{ kind: 'unmeasured', why: 'fixture' }, 2], [{ kind: 'unplaced' }, 4]];
+    for (const [state, reads] of states) {
       let at = 1;
       let checked = 0;
-      const { w } = wiring({ over: { now: () => at, readBinary: async () => { checked++; return { kind }; }, fetch: NO_FETCH } });
+      const { w } = wiring({ over: { now: () => at, readBinary: async () => { checked++; return state; } } });
       for (at of [1, 2, 60 * 60 * 1000, 60 * 60 * 1000 + 1]) await w.policyTick();
-      expect(checked, kind).toBe(reads);
+      expect(checked, state.kind).toBe(reads);
     }
   });
 
