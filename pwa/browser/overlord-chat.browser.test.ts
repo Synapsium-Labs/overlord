@@ -746,3 +746,56 @@ it('Live fleet review works without routing, shares the report count and fills w
     } finally { await ctx.close(); }
   }
 }, 150000);
+
+// @promise OVD-S157, OVD-S158
+it.fails('Review includes session questions, limits and review caps without deciding them', async () => {
+  for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
+    const base = fixtureFor(2);
+    const limited = width < 2000;
+    const session = fleetSession({ id: 'review-worker', bucket: 'attention', bucketSince: NOW - 2000,
+      limitWait: limited ? { account: 'pilot', since: NOW, reset: NOW + 60000, waiting: false, waitingBy: null } : null });
+    const runs = limited ? [{ id: 41, program: 'kit', programTitle: 'Kit', wave: 2, waveOf: 5, sessionId: session.id,
+      workspace: session.id, state: 'working', kind: 'work', closedAt: null, openedAt: NOW - 10000,
+      items: { done: 0, total: 1 }, reviewCap: { askedAt: NOW, liftedAt: null, rounds: 3, cap: 3 } }] : [];
+    const waiting = { items: Array.from({ length: 47 }, (_, id) => ({ id: id + 1, program: 'kit', title: 'Choice ' + id,
+      state: 'open', kind: 'decide', why: 'Pilot', options: [], how: [], raisedAt: NOW, neededBy: 'later' })), approvals: [] };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting }, '/api/runs': runs },
+      fleetFrames: [{ type: 'fleet', sessions: [fleetSession({ id: SID }), session] }, { type: 'runs', runs }, { type: 'waiting', waiting }],
+    });
+    const writes: string[] = [];
+    try {
+      page.on('request', r => { if (r.method() === 'POST' && /\/(runs|sessions|items|requests|approvals|prompt)(\/|$)/.test(r.url())) writes.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+      const rail = page.locator('[data-throne-rail]');
+      const review = page.locator('[data-review]');
+      const open = async () => {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      };
+      const count = limited ? 50 : 48;
+      if (width === 2560) await page.getByText('48 items waiting on you', { exact: true }).first().waitFor({ timeout: 5000 });
+      await open();
+      await rail.getByRole('tab', { name: new RegExp('Waiting on you.*' + count) }).click({ timeout: 3500 });
+      await open();
+      await rail.getByRole('button', { name: /Session question/ }).click({ timeout: 3500 });
+      expect(await review.locator('a[href="/s/review-worker"]').count()).toBe(1);
+      expect(await review.textContent()).toContain('Chat only');
+      await review.locator('textarea').fill('Question draft');
+      if (limited) {
+        await open();
+        await rail.getByRole('button', { name: /Usage limit/ }).click({ timeout: 3500 });
+        expect(await review.locator('textarea').inputValue()).toBe('');
+        expect(await review.locator('[data-session="review-worker"]').count()).toBe(1);
+        await open();
+        await rail.getByRole('button', { name: /Review cap/ }).click({ timeout: 3500 });
+        expect(await review.getByRole('button', { name: /Lift cap/ }).count()).toBe(1);
+        await open();
+        await rail.getByRole('button', { name: /Session question/ }).click({ timeout: 3500 });
+        expect(await review.locator('textarea').inputValue()).toBe('Question draft');
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+}, 150000);
