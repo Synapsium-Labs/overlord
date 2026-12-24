@@ -1,5 +1,5 @@
 // L3 adapter, context C12 (Kit): what the server keeps about its Atlassian CLI between restarts (Kit wave 23 PR B, slice 1; spec
-// docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 7.1). THE ONE WRITER of `kit_twg_records` (coord.db,
+// docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 3.3). THE ONE WRITER of `kit_twg_records` (coord.db,
 // migration 194), held by `kit-store.test.ts`'s census of the kit tables: one JSON value per kind, the newest only. What a value
 // means is its reader's (`twgArm.ts`, `twgOutcome.ts`), and each reader takes a value of any other shape as not recorded.
 //

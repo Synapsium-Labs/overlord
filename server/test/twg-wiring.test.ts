@@ -1,13 +1,14 @@
 // Kit wave 23, Task 7: the twg arm's composition (`server/src/kit/twgWiring.ts`) over a fixture ccrc directory and a fake link.
 // Building it touches nothing; the arm and the Kit page's row read the same measured facts; what PR A cannot know is refused by its
 // own cause. No binary runs and nothing reaches a network: the binary's bytes here are never the pin's.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TWG_RELEASE } from '../../shared/twgManifest.js';
 import type { IsolationReader } from '../src/isolationFacts.js';
 import type { LinkFacts } from '../src/isolationWord.js';
-import { twgBinaryPathOf, twgSlotOf, type TwgBinaryState } from '../src/kit/twgBinary.js';
+import { ensureTwgSlot, twgBinaryPathOf, twgSlotOf, type TwgBinaryState } from '../src/kit/twgBinary.js';
 import { twgNoticeOf, twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -84,20 +85,44 @@ describe('twgWiringOf', () => {
     expect(await w.arm()).toEqual({ kind: 'refused', causes: ['twg-binary-mismatch', ...PR_B_CAUSES] });
   });
 
-  // PR B, slice 1. The nine scenarios hold the daily read and the placement; these hold what keeps both cheap and unlosable.
-  it('two ticks at once read the policy once, and the row names the minimum the read found', async () => {
+  // PR B, slice 1. The nine scenarios hold the daily read and the placement; these hold what keeps both cheap and unlosable. That one
+  // read runs at a time is the lane runner's (`twg-server-wiring.test.ts`).
+  it('a tick reads the policy, and the row names the minimum the read found', async () => {
     const asked: string[] = [];
-    let open: () => void = () => {};
-    const gate = new Promise<void>((r) => { open = r; });
     const { w } = wiring({ over: {
       readBinary: async () => ({ kind: 'placed', path: '/srv/fixture/twg' }),
-      fetch: (async (at: unknown) => { asked.push(String(at)); await gate; return Response.json({ updatePolicy: { mode: 'warn', minimumVersion: '99.0.0' } }); }) as unknown as typeof globalThis.fetch,
+      fetch: (async (at: unknown) => { asked.push(String(at)); return Response.json({ updatePolicy: { mode: 'warn', minimumVersion: '99.0.0' } }); }) as unknown as typeof globalThis.fetch,
     } });
-    const both = Promise.all([w.policyTick(), w.policyTick()]);
-    open();
-    await both;
+    await w.policyTick();
     expect(asked).toEqual([TWG_RELEASE.addresses.policy]);
     expect(await w.view()).toMatchObject({ policy: 'warn', minimum: '99.0.0' });
+  });
+
+  it('the runner runs the command the injected builder answers, the one the run digest covers', async () => {
+    const { dir, w } = wiring({ over: {
+      readBinary: async () => ({ kind: 'placed', path: '/srv/fixture/twg' }),
+      exec: () => ({ file: '/usr/bin/env', argv: ['-i', '/bin/echo', 'from the builder'] }),
+    } });
+    expect(await ensureTwgSlot(twgSlotOf(dir))).toEqual({ ok: true });
+    expect(await w.runner.run({ kind: 'act', act: 'refresh' })).toMatchObject({ kind: 'ran', run: { exit: 0, stdout: 'from the builder\n' } });
+  });
+
+  it('a placement ends the hour a wrong file is held off: the next tick checks the new file and reads the policy', async () => {
+    const bytes = 'the pinned build';
+    const release = { ...TWG_RELEASE, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const asked: string[] = [];
+    const { dir, w } = wiring({ over: { release, fetch: (async (at: unknown) => {
+      asked.push(String(at));
+      return String(at) === release.addresses.binary ? new Response(bytes) : Response.json({ updatePolicy: { mode: 'none', minimumVersion: '1.0.0' } });
+    }) as unknown as typeof globalThis.fetch } });
+    const bin = twgBinaryPathOf(twgSlotOf(dir), release.version);
+    mkdirSync(path.dirname(bin), { recursive: true, mode: 0o700 });
+    writeFileSync(bin, 'another build', { mode: 0o700 });
+    await w.policyTick();
+    expect(asked, 'a wrong file: nothing is read').toEqual([]);
+    expect(await w.place()).toMatchObject({ kind: 'placed' });
+    await w.policyTick();
+    expect(asked).toEqual([release.addresses.binary, release.addresses.policy]);
   });
 
   it('a file that is not the pin\'s is hashed for the policy read once an hour, and a missing one is asked for at each tick', async () => {

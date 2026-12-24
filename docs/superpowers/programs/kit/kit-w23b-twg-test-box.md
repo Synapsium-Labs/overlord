@@ -128,15 +128,27 @@ would reach the vendor from a test.
   placement runs at a time, and a second asker gets the first one's answer. After each, the runner checks the file again. A
   check that was already under way is answered to its own run and not kept.
 - **The records** (`server/src/kit/twgRecords.ts`): one table, `kit_twg_records`, at migration 194, with one writer.
-- **The policy read** (`twgWiring.ts#policyTick`, ticked by the fleet watcher): once a day, an hour after a failure, only while
-  the pinned file stands. The operator is told once for each version Atlassian asks for. The daily rule is the `>=` form that
-  the other daily throttles use.
+- **The policy read** (`twgWiring.ts#policyTick`, run by the fleet watcher's `twgPolicy` lane): once a day, an hour after a
+  failure, only while the pinned file stands. The daily rule is the `>=` form that the other daily throttles use. The lane looks
+  once a minute, so a read starts within a minute of being due.
+- **The notice**: the operator is told once for each minimum version while the feed keeps the notice's row, which is its newest
+  2000. After that a minimum can be told of again in two rare cases: Atlassian moves from it to another and back, or the kept
+  policy record is lost.
 - **The three checks at a call**, last in the verdict's cli order and before the lane. A server that hands over no facts has no
   measured pass, so its calls are refused.
 - **The run digest**, over the one command builder that the runner and the sign-in both use.
 - **The console**: Place binary while the pinned file does not stand, and the version the policy asks for.
+- **The manual**: its Kit section says what Place binary, the update policy's notice and the minimum version do.
 
-One bound is chosen and not measured: the policy file may hold 1 MiB.
+These bounds are chosen, not measured:
+
+| Bound | Value |
+|---|---|
+| The policy file's size | 1 MiB |
+| The whole policy read | 30 seconds |
+| Each of the policy's two words, the mode and the minimum version | 64 characters |
+| How often the lane looks | One minute |
+| Redirects followed inside the release's own origin, carried over from PR A | 3 |
 
 ### The order each surface answers in
 
@@ -159,9 +171,12 @@ own host, so its calls are now refused before a value reaches the runner.
 ### The watcher waits for the policy read
 
 The watcher starts the policy read and moves on, and the read logs when it fails. `FleetWatcher.settled()`, which a test awaits
-before it ends, did not wait for it, so the log could come after its test file had ended. Now the watcher keeps the running read,
-starts no second one beside it, and `settled()` waits for it. A sixth case in the wiring test holds a read open through later ticks.
-It fails without the change, with `settled()` not told of the read, and with a later tick's pass put in the read's place.
+before it ends, did not wait for it, so the log could come after its test file had ended.
+
+The read is now a row of `LANE_SCHEDULE`, `twgPolicy`. The lane runner keeps it to one at a time and catches a failure, and
+`settled()` asks the runner for the read in flight. A guard field of the watcher's own came first and is gone: the runner is the
+one owner of both (review 6604, F1). The composition's second guard is gone too, because the lane is the only caller of
+`policyTick`. A sixth case in the wiring test holds a read open through a later look.
 
 ### The mutants against the real code
 
@@ -173,6 +188,14 @@ It fails without the change, with `settled()` not told of the read, and with a l
 | The server and the watcher (7) | The facts, the records, the notice, the digest, the placement or the tick not handed over; the watcher never ticking |
 | The fetch, the policy, the contract (11) | A redirect followed off the origin; redirects left to `fetch`; no size bound; the bytes not compared; a day missed by one tick; a clock set back; a failure that waits a day; a notice at every read; a failed read that forgets who was told; a contract of another binary; a cursor scheme in capitals |
 | The composition, the runner, the records (12) | A new file not checked again; two ticks at once; a wrong file hashed at every tick; the policy read with no pinned file; a read that could not be kept, repeated; two placements at once; the digest of another builder; the minimum not shown; a notice sent again after a restart; an old check kept; a torn record read as absent; server acts left out of the digest |
+
+Review 6604's round put in 16 more, and the tests caught all 16. They replace "two ticks at once" above, whose guard is gone.
+
+| Part | Defects caught |
+|---|---|
+| The policy's lane (6) | Runs that overlap; `settled()` not told of the lane; the lane never run; the read run past the lane; another cadence; no catch |
+| The composition (5) | A wrong file's hold kept after a placement; the runner on another builder; a wrong file hashed at every look; the policy read with no pinned file; a read that could not be kept, repeated |
+| The digest and the network words (5) | The environment's values blanked; one name not covered; an error's cause not read; the cause read first; long codes cut off |
 
 **No test reaches the vendor.** With the default `fetch` of both files changed to one that throws, the five suites of the
 placement, the file reads, the composition, the doors and the nine scenarios still pass. So nothing in them falls through to the
@@ -205,6 +228,8 @@ with another door unnamed, and with the row empty while the door is unnamed.
 ## Carried to later slices
 
 - **Slice 2's implementation PR** removes `KIT_PARAGRAPH_OWED` from the census, once the rules PR has landed.
+- **Slice 2** can add the case that holds the sign-in to the injected command builder, as the runner now is (review 6604, F5).
+  The shipped server injects none, so nothing differs today.
 - **Slice 3's tests PR** adds a red case for a firewall row that has only one of its two sets (review 6564, N1).
 - **Slice 4** must not rely on running a copied binary from `/run`, which may be mounted noexec (review 6563).
 - **Slices 2 and 3b** hold their tests PRs until slice 1's implementation has put `kit-twg` in the register. A second slice

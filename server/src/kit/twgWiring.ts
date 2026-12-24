@@ -71,7 +71,8 @@ export interface TwgWiring {
   readonly runDigest: string;
   /** Fetches and places the pinned build. One at a time: a second asker gets the first one's answer. */
   readonly place: () => Promise<TwgPlaceResult>;
-  /** The watcher's tick: reads the update policy when it is due and the pinned binary stands. */
+  /** The watcher's look: reads the update policy when it is due and the pinned binary stands. One at a time is its caller's to keep:
+   *  the watcher's `twgPolicy` lane does. */
   readonly policyTick: () => Promise<void>;
   /** What stands at the moment of a call. Two rows read, no file. */
   readonly callFacts: () => TwgCallFacts;
@@ -81,8 +82,9 @@ export interface TwgWiring {
   view(): Promise<TwgServiceView>;
 }
 
-/** `TwgWiringDeps.notice` over the server's one notice sink: a push that opens the Kit page, sent once per key for good, a restart
- *  included. A store that cannot say whether it was sent does not hold it back: a repeat beats silence. */
+/** `TwgWiringDeps.notice` over the server's one notice sink: a push that opens the Kit page, sent once per key while the feed keeps
+ *  its row (its newest 2000), a restart included. After that a minimum can be told of again, when Atlassian moves away from it and
+ *  back or the kept policy record is lost. A store that cannot say whether it was sent does not hold it back: a repeat beats silence. */
 export function twgNoticeOf(coord: Pick<CoordStore, 'hasNotice'> | undefined, sink: NoticeSink): NonNullable<TwgWiringDeps['notice']> {
   return ({ dedupeKey, title, body }) => {
     let told = false;
@@ -145,26 +147,21 @@ export function twgWiringOf(deps: TwgWiringDeps): TwgWiring {
     }
   };
 
-  let reading = false;
   const policyTick = async (): Promise<void> => {
-    if (reading) return;
-    reading = true;
-    try {
-      const last = policyRecord();
-      const now = deps.now();
-      if (!twgPolicyDue(last, now)) return;
-      if (notPinnedAt !== null && now >= notPinnedAt && now - notPinnedAt < TWG_POLICY_RETRY_MS) return;
-      const binary = await readBinary(slot, pin);
-      notPinnedAt = binary.kind === 'mismatch' || binary.kind === 'unmeasured' ? now : null;
-      if (binary.kind !== 'placed') return;
-      const file = await readTwgPolicyFile(pin.addresses.policy, fetching);
-      if (!file.ok) console.warn(`ccrc-server: twg: the update policy was not read (${file.why})`);
-      const { record, tell } = twgPolicyRead(last, file.ok ? file.manifest : undefined, pin.version, now);
-      lastRead = record;
-      // Told before it is kept: a stop between the two repeats the notice, which its key holds back, and never loses it.
-      if (tell !== null) deps.notice?.(twgPolicyNotice(tell, pin.version));
-      deps.records?.write('policy', record);
-    } finally { reading = false; }
+    const last = policyRecord();
+    const now = deps.now();
+    if (!twgPolicyDue(last, now)) return;
+    if (notPinnedAt !== null && now >= notPinnedAt && now - notPinnedAt < TWG_POLICY_RETRY_MS) return;
+    const binary = await readBinary(slot, pin);
+    notPinnedAt = binary.kind === 'mismatch' || binary.kind === 'unmeasured' ? now : null;
+    if (binary.kind !== 'placed') return;
+    const file = await readTwgPolicyFile(pin.addresses.policy, fetching);
+    if (!file.ok) console.warn(`ccrc-server: twg: the update policy was not read (${file.why})`);
+    const { record, tell } = twgPolicyRead(last, file.ok ? file.manifest : undefined, pin.version, now);
+    lastRead = record;
+    // Told before it is kept: a stop between the two repeats the notice, which its key holds back, and never loses it.
+    if (tell !== null) deps.notice?.(twgPolicyNotice(tell, pin.version));
+    deps.records?.write('policy', record);
   };
 
   return {

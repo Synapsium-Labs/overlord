@@ -6052,7 +6052,7 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 194: user_version 193 -> 194 ──────────────────────────────────────────
-  // What the server keeps about its own Atlassian CLI (Kit wave 23 PR B, spec 2026-12-23-kit-twg-test-box-design.md section 7.1).
+  // What the server keeps about its own Atlassian CLI (Kit wave 23 PR B, spec 2026-12-23-kit-twg-test-box-design.md section 3.3).
   // `kit_twg_records`: one row per `kind` (`contract`, `policy`, `staging-job`, `staging`, `staging-limited`, `network`), its newest
   // `value` as JSON, never a credential or an output of the CLI. ONE writer, `kit/twgRecords.ts`. No CHECK: the kinds are that
   // file's. ONE NEW TABLE only: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names it, and boots.

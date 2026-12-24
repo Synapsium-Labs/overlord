@@ -1,5 +1,5 @@
 // L4 delivery, context C12 (Kit): the console doors of the server's own Atlassian CLI: its binary and its sign-in (Kit wave 23; plan
-// 2026-12-19-kit-w23-twg-arm, Point 4, ruling A2; PR B, spec 2026-12-23-kit-twg-test-box-design.md, section 3.3). Every door asks the
+// 2026-12-19-kit-w23-twg-arm, Point 4, ruling A2; PR B, spec 2026-12-23-kit-twg-test-box-design.md, section 3.4). Every door asks the
 // account gate first with `cap: null`, so each refuses `auth-off` while sign-in is dark and `unauthenticated` without a session;
 // none consults the box token. Placing the binary and the sign-in take the step-up (a sign-out is a narrowing, one tap).
 //

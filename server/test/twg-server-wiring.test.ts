@@ -28,7 +28,7 @@ import { buildServer, type Deps } from '../src/server.js';
 import { FleetWatcher } from '../src/watch.js';
 import { testDeps } from './helpers.js';
 import { ID_GATE_TOKEN, seedRow } from './idGateFixture.js';
-import { drainTick, lanesInFlight, quietAtTestEnd } from './laneQuiet.js';
+import { drainTick, drainWatcher, lanesInFlight, quietAtTestEnd } from './laneQuiet.js';
 import { mkTmp } from './tmpHelpers.js';
 import { until } from './twgFixture.js';
 
@@ -95,8 +95,10 @@ async function rig(over: Partial<Deps> = {}) {
   };
   const isolation = { read: () => ({ kind: 'unmeasured', why: 'no-agent' }), linkOf: () => link } as unknown as IsolationReader;
   const base = testDeps(home);
+  // The lanes' clock, moved by the case: a lane looks again only once its row's cadence has passed on it.
+  const clock = { mono: 1_000_000 };
   const deps: Deps = {
-    ...base, cfg: { ...base.cfg, authEnabled: true, cookieSecure: false, fleetMode: 'remote' }, mailToken: ID_GATE_TOKEN, coord, notifyLog, isolation,
+    ...base, monotonicMs: () => clock.mono, cfg: { ...base.cfg, authEnabled: true, cookieSecure: false, fleetMode: 'remote' }, mailToken: ID_GATE_TOKEN, coord, notifyLog, isolation,
     fleetState: { connected: true, downSince: null, ccdVerbs: [], rosterFp: null, build: null }, ...over,
   };
   const bus = new Bus();
@@ -128,7 +130,9 @@ async function rig(over: Partial<Deps> = {}) {
     const res = await app.inject({ method: 'GET', url: '/api/kit/services', headers: { cookie } });
     return (res.json() as { twg: Record<string, unknown> }).twg;
   };
-  return { asked, served, coord, watcher, post, call, pass, records, row };
+  /** A tick a minute after the last, when the policy's lane is due again. */
+  const nextLook = async () => { clock.mono += 60_000; await watcher.tick(); };
+  return { asked, served, coord, watcher, nextLook, post, call, pass, records, row };
 }
 
 describe('buildServer hands the Atlassian CLI its facts, its doors and its records', () => {
@@ -178,12 +182,12 @@ describe('the fleet watcher reads the update policy', () => {
   it('its tick reads it once while the pinned build stands, keeps it in the store and tells the operator once', async () => {
     const r = await rig();
     r.served.policy = JSON.stringify({ updatePolicy: { mode: 'warn', minimumVersion: '9.9.10' } });
-    await r.watcher.tick();
+    await drainTick(r.watcher);
     expect(r.asked, 'with nothing placed nothing is read').toEqual([]);
     expect((await r.post('/api/kit/twg/binary')).status).toBe(200);
     r.asked.length = 0;
 
-    await r.watcher.tick();
+    await r.nextLook();
     await until(() => r.records.read('policy').kind === 'read', 8000, 'the policy read');
     expect(r.asked).toEqual([PIN.release.addresses.policy]);
     expect(r.records.read('policy')).toMatchObject({ value: { updatePolicy: { mode: 'warn', minimumVersion: '9.9.10' }, notified: '9.9.10' } });
@@ -191,14 +195,15 @@ describe('the fleet watcher reads the update policy', () => {
     const told = () => r.coord.feedEvents(200).filter((e) => e.title.includes('9.9.10')).length;
     expect(told(), 'one notice').toBe(1);
 
-    await r.watcher.tick();
+    await r.nextLook();
+    await drainWatcher(r.watcher);
     expect(r.asked, 'not read again within the day').toHaveLength(1);
     expect(told()).toBe(1);
   });
 
   // The read logs when it fails, and a log after a test file has ended is the teardown flake `laneQuiet.ts` names, so whatever waits for
-  // the watcher waits for it. The later ticks are the other half: each finds the read running and must not take its place.
-  it('settled() waits for a read that is still running, through later ticks, until it has logged', async () => {
+  // the watcher waits for it. The later look is the other half: it is due, finds the read running and must not start a second.
+  it('settled() waits for a read that is still running, through a later look, until it has logged', async () => {
     const r = await rig();
     await drainTick(r.watcher);
     expect((await r.post('/api/kit/twg/binary')).status).toBe(200);
@@ -208,10 +213,10 @@ describe('the fleet watcher reads the update policy', () => {
     closing.push(() => release());
     r.served.policy = 'no manifest';
 
-    await r.watcher.tick();
+    await r.nextLook();
     await until(() => r.asked.length === 1, 8000, 'the policy read');
-    await r.watcher.tick();
-    await until(() => lanesInFlight(r.watcher).length === 0, 8000, 'every row to settle');
+    await r.nextLook();
+    await until(() => lanesInFlight(r.watcher).join() === 'twgPolicy', 8000, 'every other row to settle');
     const logged = () => vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes('twg: the update policy was not read')).length;
     let settled = false;
     const waiting = r.watcher.settled().then(() => { settled = true; });

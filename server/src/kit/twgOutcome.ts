@@ -219,7 +219,7 @@ export function twgPolicyOf(manifest: unknown, pinned: string): TwgPolicy {
 /** How long a policy that was read stands before the next read, and how long after a read that failed. */
 export const TWG_POLICY_EVERY_MS = 24 * 60 * 60 * 1000;
 export const TWG_POLICY_RETRY_MS = 60 * 60 * 1000;
-/** The longest `mode` or `minimumVersion` kept: a longer one is no policy this server reads. */
+/** The longest `mode` or `minimumVersion` kept: a longer one is no policy this server reads. CHOSEN, not measured. */
 const POLICY_WORD_MAX = 64;
 
 /** The last read of the update policy as the server keeps it (`twgRecords.ts`, kind `policy`). It holds the policy's own two words
@@ -267,7 +267,8 @@ export function twgPolicyRead(last: TwgPolicyRecord | null, manifest: unknown, p
   return { record: { v: 1, at: now, updatePolicy: words, notified: tell?.minimum ?? before }, tell };
 }
 
-/** The operator's one notice of a minimum above the pin. Its key is the minimum's own, so each is told of once. */
+/** The operator's one notice of a minimum above the pin. Its key is the minimum's own, so each is told of once while the
+ *  feed keeps the notice's row (`twgWiring.ts#twgNoticeOf`). */
 export function twgPolicyNotice(p: Extract<TwgPolicy, { kind: 'warn' | 'refuse' }>, pinned: string): { dedupeKey: string; title: string; body: string } {
   const effect = p.kind === 'warn' ? 'Calls still run.' : 'Every live call is refused until a newer version is pinned.';
   return {

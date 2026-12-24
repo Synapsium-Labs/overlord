@@ -8,11 +8,10 @@
 // WHAT THIS MODULE SEES, and nothing more:
 //   - every `LANE_SCHEDULE` row (`../src/laneSchedule.ts`), through `FleetWatcher.inFlight(name)`. A row's slot holds
 //     the run started last, so on a `none` row (runs may overlap) an earlier pass still running beside it is not seen;
-//   - what `FleetWatcher.settled()` awaits: the `serverCaps` and `inventory` rows, the dispatch run the inventory run
-//     ends in (`dispatchRun`), and the Atlassian CLI's update policy pass (`twgPolicyRun`, Kit wave 23), a tick-fired
-//     sweep that is not a row and logs when its read fails. Those last two have no accessor, so only `drainWatcher`
-//     (through `settled()`) waits for them; `guardQuietAtTestEnd` checks the rows alone.
-// It CANNOT see any other sweep `tick()` fires that is not a row: today the host-pressure beat (`sweepPressure`), the
+//   - what `FleetWatcher.settled()` awaits: the `serverCaps`, `inventory` and `twgPolicy` rows and the dispatch run the
+//     inventory run ends in (`dispatchRun`). That last one has no accessor, so only `drainWatcher` (through `settled()`)
+//     waits for it; `guardQuietAtTestEnd` checks the rows alone.
+// It CANNOT see a sweep `tick()` fires that is not a row: today the host-pressure beat (`sweepPressure`), the
 // backup-health beat (`sweepBackup`) and the test box poll (`testboxLane.sweep`), each throttled and single-flighted by
 // its own class. All three only read through the fleet io (the test box poll: the testbox op, a registry listing and
 // the runs-log day files) and keep the answer in memory: none writes a log (nor a file) today, so none can cause the
@@ -41,9 +40,9 @@ export const lanesInFlight = (w: FleetWatcher): string[] =>
   laneNames().filter((name) => w.inFlight(name) !== null);
 
 /** Call from inside a test (a rig builder does): the test fails if a `LANE_SCHEDULE` row still has a run in flight
- *  when it ends. It checks the rows alone: not the dispatch run or the update policy pass `settled()` awaits, and not
- *  any other tick-fired sweep that is not a row (today `sweepPressure`, `sweepBackup` and `testboxLane.sweep`, which
- *  write no log, so they cannot cause the teardown flake). */
+ *  when it ends. It checks the rows alone: not the dispatch run `settled()` awaits, and not a tick-fired sweep that is
+ *  not a row (today `sweepPressure`, `sweepBackup` and `testboxLane.sweep`, which write no log, so they cannot cause
+ *  the teardown flake). */
 export const guardQuietAtTestEnd = (w: FleetWatcher): void => {
   onTestFinished(() => {
     const running = lanesInFlight(w);
@@ -51,11 +50,11 @@ export const guardQuietAtTestEnd = (w: FleetWatcher): void => {
   });
 };
 
-/** Resolves once nothing `settled()` awaits (the `serverCaps` and `inventory` rows, the dispatch run, the update policy
- *  pass) and no `LANE_SCHEDULE` row has a run in flight on `w`. Loops: a run that settles can start the next (the
- *  dispatch run's follow-up). It does not wait for any other tick-fired sweep that is not a row (today `sweepPressure`,
- *  `sweepBackup` and `testboxLane.sweep`, which write no log, so they cannot cause the teardown flake). Never rejects:
- *  each lane warns or hands its rejection to its own caller. */
+/** Resolves once nothing `settled()` awaits (the `serverCaps`, `inventory` and `twgPolicy` rows, the dispatch run) and no
+ *  `LANE_SCHEDULE` row has a run in flight on `w`. Loops: a run that settles can start the next (the dispatch run's
+ *  follow-up). It does not wait for a tick-fired sweep that is not a row (today `sweepPressure`, `sweepBackup` and
+ *  `testboxLane.sweep`, which write no log, so they cannot cause the teardown flake). Never rejects: each lane warns
+ *  or hands its rejection to its own caller. */
 export const drainWatcher = async (w: FleetWatcher): Promise<void> => {
   for (;;) {
     await w.settled();
@@ -70,7 +69,7 @@ export const drainTick = async (w: FleetWatcher): Promise<void> => { await w.tic
 
 /** What `quietWatcher` waits for. `lanes: false` is for a file whose cases hold a `LANE_SCHEDULE` row's run that never
  *  settles ON PURPOSE (a single-flight or overlap characterization): waiting on the rows would wait forever, so only
- *  what `settled()` covers (the server-caps beat, the inventory run, its dispatch run, the update policy pass) is
+ *  what `settled()` covers (the server-caps beat, the inventory run, its dispatch run, the update policy read) is
  *  awaited, and the delegation lane closed. A row held that way never settles, so it never writes. */
 export interface QuietOptions { readonly lanes?: boolean }
 

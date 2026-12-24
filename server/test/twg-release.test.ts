@@ -67,6 +67,11 @@ describe('readTwgPolicyFile', () => {
   it('never throws: a failed network and a passed deadline are words', async () => {
     const down = (async () => { throw Object.assign(new Error('secret text'), { code: 'ECONNRESET' }); }) as unknown as typeof globalThis.fetch;
     expect(await readTwgPolicyFile(URL_OK, { fetch: down })).toEqual({ ok: false, why: 'network-econnreset' });
+    // The shape Node's own fetch throws: a TypeError with no code, over a cause that has it. TLS and connect-timeout codes are long.
+    for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY']) {
+      const real = (async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('secret text'), { code }) }); }) as unknown as typeof globalThis.fetch;
+      expect(await readTwgPolicyFile(URL_OK, { fetch: real })).toEqual({ ok: false, why: `network-${code.toLowerCase()}` });
+    }
     const slow = ((_at: unknown, init?: RequestInit) => new Promise((_r, reject) => {
       init?.signal?.addEventListener('abort', () => { reject(init.signal!.reason as Error); });
     })) as unknown as typeof globalThis.fetch;
@@ -77,6 +82,9 @@ describe('readTwgPolicyFile', () => {
 
   it('an error is named by its code alone', () => {
     expect(errWord(Object.assign(new Error('text'), { code: 'ENOENT' }))).toBe('enoent');
-    for (const e of [new Error('text'), null, 'x', { code: 'has spaces' }, { code: 7 }]) expect(errWord(e)).toBe('error');
+    for (const e of [new Error('text'), null, 'x', { code: 'has spaces' }, { code: 7 }, { code: 'A'.repeat(49) }, { cause: null }, { cause: { code: 'has spaces' } }]) {
+      expect(errWord(e)).toBe('error');
+    }
+    expect(errWord({ code: 'EACCES', cause: { code: 'EIO' } }), 'its own code first').toBe('eacces');
   });
 });

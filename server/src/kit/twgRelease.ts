@@ -7,13 +7,15 @@
 const MAX_REDIRECTS = 3;
 /** The most the policy file may hold. CHOSEN, not measured: it is a small JSON file, and its real size was not read. */
 export const TWG_POLICY_MAX_BYTES = 1024 * 1024;
-/** The whole policy read's deadline. */
+/** The whole policy read's deadline. CHOSEN, not measured. */
 export const TWG_POLICY_DEADLINE_MS = 30_000;
 
-/** An error's code as a short word, or `error`: never its message. */
+/** An error's code as a word, or `error`: never its message. Its own code first, then its cause's: Node's fetch throws a `TypeError`
+ *  with no code over a cause that has it. */
 export const errWord = (e: unknown): string => {
-  const c = (e as NodeJS.ErrnoException | null)?.code;
-  return typeof c === 'string' && /^[A-Z0-9_]{1,16}$/.test(c) ? c.toLowerCase() : 'error';
+  const { code, cause } = (e ?? {}) as { code?: unknown; cause?: { code?: unknown } | null };
+  const word = [code, cause?.code].find((c): c is string => typeof c === 'string' && /^[A-Z0-9_]{1,48}$/.test(c));
+  return word?.toLowerCase() ?? 'error';
 };
 
 /** GETs `url` and answers its 200 with a body unread, or why not: `redirect` (a target that is no address), `redirect-off-origin`,
