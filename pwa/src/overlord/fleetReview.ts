@@ -27,9 +27,9 @@ export function liveReviews(sessions: readonly FleetSession[] | null, runs: read
   const rows: ReviewEntry[] = [];
   const fleet = sessions ?? [];
   const heard = runs ?? [];
-  const byId = new Map(fleet.map(s => [s.id, s]));
-  for (const q of questionRows(fleet, heard)) {
-    const session = byId.get(q.sessionId);
+  for (const session of fleet) {
+    const [q] = questionRows([session], heard);
+    if (!q) continue;
     rows.push({ source: 'Session question', title: q.title, owner: q.program || 'Fleet', questionId: q.sessionId,
       key: JSON.stringify(['question', q.sessionId, q.at || session?.statusUpdatedAt]), at: q.at,
       reason: 'Open the session to read the current question and answer it there.' });
