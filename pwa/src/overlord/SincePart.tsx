@@ -9,8 +9,12 @@
 // CLASS NAMES for the place's one stylesheet: `ov-since` (the section), `ov-since-title`, `ov-since-lines` (a list with no
 // markers, one line per row), `ov-since-line` (a row: the label above the text on a phone), `ov-since-label` (the section's
 // name, secondary ink), `ov-since-text`, `ov-since-reading`. A line whose read failed carries `data-measured="false"`.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { WaitingView } from '../../../shared/ledgers';
+import { useFleetStore } from '../stores/fleet';
+import { useHeard } from '../fleet/useHeard';
+import { waitingItemsCount } from '../fleet/navBadges';
+import { liveReviews } from './fleetReview';
 import { onPageVisible } from '../lib/pageClock';
 import { api } from '../lib/api';
 import { isProgrammesAnswer } from '../screens/usePrograms';
@@ -23,36 +27,48 @@ const FAILED = { state: 'failed' } as const;
 
 export type FleetRead = { state: 'answered'; value: WaitingView } | typeof FAILED | null;
 
-export function useFleetReview() {
-  const [waiting, setWaiting] = useState<FleetRead>(null);
+export function useFleetReview(standalone = false) {
+  const { sessions, runs } = useHeard(useFleetStore);
+  const frame = useFleetStore(s => standalone ? null : s.waiting);
+  const [fallback, setWaiting] = useState<FleetRead>(null);
+  const waiting: FleetRead = frame ? { state: 'answered', value: frame } : fallback;
   const [generation, reload] = useState(0);
   useEffect(() => {
     let live = true;
+    const before = useFleetStore.getState().waiting;
     api.waiting().then(
       (body): void => {
         // An answer without its list is not an answer (a proxy's page, an older shape): failed, never an empty list.
         const view = (body as { waiting?: WaitingView } | null)?.waiting;
-        if (live) setWaiting(view != null && Array.isArray(view.items) && (view.approvals === undefined || Array.isArray(view.approvals)) ? { state: 'answered', value: view } : FAILED);
+        if (!live || (!standalone && useFleetStore.getState().waiting !== before)) return;
+        if (view && Array.isArray(view.items) && (view.approvals === undefined || Array.isArray(view.approvals))) {
+          // Standalone and older servers may return only the fields the report needs.
+          // Never persist that partial response as a complete fleet frame.
+          if (!standalone && Array.isArray(view.goals) && Array.isArray(view.cleared)) useFleetStore.getState().setWaiting(view);
+          else setWaiting({ state: 'answered', value: view });
+        } else setWaiting(FAILED);
       },
       (): void => { if (live) setWaiting(FAILED); },
     );
     return () => { live = false; };
-  }, [generation]);
+  }, [generation, standalone]);
   const refreshFleet = useCallback(() => reload(n => n + 1), []);
   useEffect(() => onPageVisible(refreshFleet), [refreshFleet]);
-  return { waiting, refreshFleet };
+  const live = useMemo(() => liveReviews(sessions, runs), [sessions, runs]);
+  const total = waitingItemsCount(waiting?.state === 'answered' ? waiting.value : null, sessions, runs);
+  return { waiting, refreshFleet, live, total, sessionsMissing: sessions === null, runsMissing: runs === null };
 }
 
-export function SincePart({ now = Date.now, fleet }: { readonly now?: () => number; fleet?: FleetRead }): ReactNode {
-  return fleet === undefined ? <OwnRead now={now} /> : <Report now={now} waiting={fleet} />;
+export function SincePart({ now = Date.now, fleet, total }: { readonly now?: () => number; fleet?: FleetRead; total?: number | null }): ReactNode {
+  return fleet === undefined ? <OwnRead now={now} /> : <Report now={now} waiting={fleet} total={total} />;
 }
 
 function OwnRead({ now }: { now: () => number }) {
-  const { waiting } = useFleetReview();
+  const { waiting } = useFleetReview(true);
   return <Report now={now} waiting={waiting} />;
 }
 
-function Report({ now, waiting }: { now: () => number; waiting: FleetRead }) {
+function Report({ now, waiting, total }: { total?: number | null; now: () => number; waiting: FleetRead }) {
   // Read first, written after: one read of the stamp and one clock reading per mount.
   const [visit] = useState(() => ({ lastHere: readLastHere(), nowMs: now() }));
   const [programmes, setProgrammes] = useState<SinceFacts['programmes'] | null>(null);
@@ -70,7 +86,7 @@ function Report({ now, waiting }: { now: () => number; waiting: FleetRead }) {
     return () => { live = false; };
   }, [visit]);
 
-  const lines = waiting === null || programmes === null ? null : sinceLines({ waiting, programmes }, visit.lastHere, visit.nowMs);
+  const lines = waiting === null || programmes === null ? null : sinceLines({ waiting, programmes, total }, visit.lastHere, visit.nowMs);
   return (
     <section className="ov-since" aria-label={SINCE_WORDS.title} data-overlord-since>
       <h2 className="ov-since-title">{SINCE_WORDS.title}</h2>

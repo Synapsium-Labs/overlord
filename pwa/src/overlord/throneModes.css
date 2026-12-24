@@ -183,3 +183,7 @@
 @media (max-width: 599px) {
   .tm-reading .tm-callout { padding: var(--sp-2) var(--sp-3); }
 }
+
+.tm-review .tm-limit { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.tm-review .tm-limit .wl-limit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.tm-review .tm-limit .wl-limit-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }

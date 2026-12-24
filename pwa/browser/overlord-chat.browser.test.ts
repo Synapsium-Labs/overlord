@@ -748,7 +748,7 @@ it('Live fleet review works without routing, shares the report count and fills w
 }, 150000);
 
 // @promise OVD-S157, OVD-S158
-it.fails('Review includes session questions, limits and review caps without deciding them', async () => {
+it('Review includes session questions, limits and review caps without deciding them', async () => {
   for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
     const base = fixtureFor(2);
     const limited = width < 2000;
@@ -757,7 +757,7 @@ it.fails('Review includes session questions, limits and review caps without deci
     const runs = limited ? [{ id: 41, program: 'kit', programTitle: 'Kit', wave: 2, waveOf: 5, sessionId: session.id,
       workspace: session.id, state: 'working', kind: 'work', closedAt: null, openedAt: NOW - 10000,
       items: { done: 0, total: 1 }, reviewCap: { askedAt: NOW, liftedAt: null, rounds: 3, cap: 3 } }] : [];
-    const waiting = { items: Array.from({ length: 47 }, (_, id) => ({ id: id + 1, program: 'kit', title: 'Choice ' + id,
+    const waiting = { cleared: [], goals: [], items: Array.from({ length: 47 }, (_, id) => ({ id: id + 1, program: 'kit', title: 'Choice ' + id,
       state: 'open', kind: 'decide', why: 'Pilot', options: [], how: [], raisedAt: NOW, neededBy: 'later' })), approvals: [] };
     const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
       ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting }, '/api/runs': runs },

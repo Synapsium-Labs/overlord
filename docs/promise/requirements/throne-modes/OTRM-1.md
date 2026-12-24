@@ -6,7 +6,7 @@ status: live
 ---
 ### Requirement: OTRM-1 - Throne Room conversations and guided decisions
 
-The console SHALL pair recorded activity with Overlord chat and open fleet items, parked approvals and verified escalations with guided operator decisions, preserving context and requiring explicit confirmation before applying actions.
+The console SHALL pair recorded activity with Overlord chat and open fleet items, parked approvals, session questions, usage limits, review caps and separately verified escalations with guided operator decisions, preserving context and requiring explicit confirmation before applying actions.
 
 code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 
@@ -18,13 +18,13 @@ code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 - WHEN the operator inspects evidence and returns to live
 - THEN events preserve source and time, older activity is available on demand and unavailable data is distinguished from an empty history
 
-#### Scenario: OVD-S157 - a mixture of waiting items and open Overlord escalations
+#### Scenario: OVD-S157 - all five fleet waiting categories and verified Overlord escalations
 - WHEN the operator opens Waiting on you
-- THEN the fleet count agrees with the report even without escalation capability, only verified open escalations count as Overlord flags and each source retains its decision path
+- THEN the fleet count matches the bell and report on complete data, missing sources are identified, verified flags stay separate and each row opens its own authorised control
 
-#### Scenario: OVD-S158 - a selected escalation
+#### Scenario: OVD-S158 - a selected decision with a current source identity
 - WHEN the operator asks for help or previews a decision
-- THEN context and evidence stay attached to the request and neither free text nor a preview executes a decision
+- THEN private payloads stay out of prompts, changed questions cannot inherit drafts, effective authority is explained and neither free text nor a preview executes a decision
 
 #### Scenario: OVD-S159 - a preview bound to a request and revision
 - WHEN the operator confirms and the request is checked again
