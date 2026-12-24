@@ -1352,3 +1352,25 @@ describe('the installer: --unpair removes the pairing and nothing else (D-8166, 
     expect(re.code, re.stderr).toBe(0);
   });
 });
+
+// The server's public key on the test box (kit wave 23, slice twg-box-key).
+// @promise OVD-S178
+it.fails('--unpair removes the server\'s public key with the service\'s token, and a box that holds none unpairs as before', async () => {
+  const b = makeBox(W);
+  const first = await install(b, { staging: W.staging });
+  expect(first.code, first.stderr).toBe(0);
+  const etc = path.join(b.root, 'etc', 'ccrc-testbox');
+  const key = path.join(etc, 'server-key.pub');
+  const token = path.join(b.root, 'var', 'lib', 'ccrc-tb-svc', '.ccrc', 'testbox-service.token');
+  const others = readdirSync(etc).sort();
+  mkdirSync(path.dirname(token), { recursive: true });
+  writeFileSync(token, 'a'.repeat(64));
+  writeFileSync(key, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 7).toString('base64')}\n`);
+  const r = await unpair(b);
+  expect(r.code, r.stderr).toBe(0);
+  expect(existsSync(token), 'the token').toBe(false);
+  expect(existsSync(key), 'the key').toBe(false);
+  expect(readdirSync(etc).sort(), 'the box\'s other files').toEqual(others);
+  const again = await unpair(b);
+  expect(again.code, again.stderr).toBe(0);
+}, 240_000);

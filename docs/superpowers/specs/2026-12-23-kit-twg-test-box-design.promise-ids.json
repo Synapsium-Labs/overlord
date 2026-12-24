@@ -1,0 +1,44 @@
+{
+  "base": "2d1d07c64c67fea14f22d972cd5b4ca8f7cc433f",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-1",
+      "tbd": "TBD-server-key-placed"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-2",
+      "tbd": "TBD-server-key-sent"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S176",
+      "tbd": "TBD-boxkey-place"
+    },
+    {
+      "id": "OVD-S177",
+      "tbd": "TBD-boxkey-unchanged"
+    },
+    {
+      "id": "OVD-S178",
+      "tbd": "TBD-boxkey-unpair"
+    },
+    {
+      "id": "OVD-S179",
+      "tbd": "TBD-boxkey-failed"
+    },
+    {
+      "id": "OVD-S180",
+      "tbd": "TBD-boxkey-keep"
+    },
+    {
+      "id": "OVD-S181",
+      "tbd": "TBD-boxkey-older"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"
+}

@@ -2012,3 +2012,157 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin buil
     });
   });
 });
+
+// The server's public key on the test box (kit wave 23, slice twg-box-key). The command that names the key's file runs for
+// real: the fake ssh's hook points /etc/ccrc-testbox at the fixture's box/etc and gives it the stdin the verb sent.
+// @promise OVD-S176
+it.fails('Apply release and Repair place the server\'s key as root before the installer runs: on a box with none, and over an old one', () => {
+  const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 7).toString('base64')}`;
+  const answers = [
+    ['/etc/ccrc-testbox/installed', '0', `release\\tv1.1.0\\nbox-sha256\\t${SHA}\\n`], ['installed/build\\.json$', '0', '{"version":"v1.2.3"}'],
+    ...PASSING_RULES,
+  ];
+  const hook = 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; exit $?';
+  for (const [sub, old, login] of [
+    ['repair', false, 'root'], ['repair', true, 'ops'], ['apply-release', false, 'ops'], ['apply-release', true, 'root'],
+  ] as const) {
+    const label = `${sub}, ${old ? 'an old key' : 'no key'}, as ${login}`;
+    const h = fixture({ FAKE_HOOK_RE: 'server-key\\.pub', FAKE_HOOK: hook }, answers);
+    const etc = join(h.home, 'box', 'etc');
+    const bin = join(h.home, 'box', 'bin');
+    const file = join(etc, 'server-key.pub');
+    mkdirSync(etc, { recursive: true });
+    mkdirSync(bin);
+    // What only root can do on a box: sudo runs the words, and an owner is taken as given.
+    writeFileSync(join(bin, 'sudo'), '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = -- ] && shift\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    if (old) {
+      writeFileSync(file, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 1).toString('base64')}\n`);
+      chmodSync(file, 0o666);
+    }
+    connectedTo(h, [`login=${login}`]);
+    act(h, sub, [`--server-key=${key}`]);
+    expect(lastAct(h), label).toMatchObject({ sub, outcome: 'ok', code: null });
+    expect(readFileSync(file, 'utf8'), label).toBe(`${key}\n`);
+    expect(statSync(file).mode & 0o777, `${label}: nobody but its owner writes it`).toBe(0o644);
+    expect(readdirSync(etc), `${label}: no temporary file is left`).toEqual(['server-key.pub']);
+    // it was root's own command, given the key on stdin and never as a word
+    const placing = cmds(h).filter((c) => c.includes('server-key.pub'));
+    expect(placing.length, label).toBeGreaterThan(0);
+    for (const c of placing) {
+      expect(c.startsWith('sudo -n -- '), label).toBe(login !== 'root');
+      expect(c, label).not.toMatch(/\b(setpriv|runuser|su)\b/);
+      expect(c, label).not.toContain(key);
+    }
+    expect(stdinOfLast(h, 'server-key.pub')?.trim(), label).toBe(key);
+    const all = cmds(h);
+    const installer = all.findIndex((c) => c.includes('install.sh'));
+    expect(installer, label).toBeGreaterThan(-1);
+    expect(all.findIndex((c) => c.includes('server-key.pub')), `${label}: before the installer`).toBeLessThan(installer);
+  }
+}, 120_000);
+
+// @promise OVD-S177
+it.fails('on a connected box where only the server\'s key changed, Repair places the new key, and so does an Apply release whose installer finds nothing to do', () => {
+  const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
+  const h = fixture({
+    FAKE_HOOK_RE: 'server-key\\.pub',
+    FAKE_HOOK: 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; exit $?',
+  }, [
+    ['install\\.sh', '0', 'ccrc-testbox-install: v1.2.3 is installed and the box file is unchanged; nothing to do\\n'],
+    ['/etc/ccrc-testbox/installed', '0', `release\\tv1.2.3\\nbox-sha256\\t${SHA}\\n`], ['installed/build\\.json$', '0', '{"version":"v1.2.3"}'],
+    ...PASSING_RULES,
+  ]);
+  const file = join(h.home, 'box', 'etc', 'server-key.pub');
+  const bin = join(h.home, 'box', 'bin');
+  mkdirSync(path.dirname(file), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+  writeFileSync(file, `${key(1)}\n`);
+  connectedTo(h);
+  act(h, 'repair', [`--server-key=${key(2)}`]);
+  expect(lastAct(h)).toMatchObject({ sub: 'repair', outcome: 'ok', code: null });
+  expect(readFileSync(file, 'utf8'), 'after Repair').toBe(`${key(2)}\n`);
+  act(h, 'apply-release', [`--server-key=${key(3)}`]);
+  expect(lastAct(h)).toMatchObject({ sub: 'apply-release', outcome: 'ok', code: null });
+  expect(readFileSync(file, 'utf8'), 'after Apply release').toBe(`${key(3)}\n`);
+}, 120_000);
+
+// @promise OVD-S179
+it.fails('Apply release and Repair end install-failed before the installer runs when the key cannot be written, and the key placed earlier is unchanged', () => {
+  const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
+  const run = 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; r=$?; ';
+  const cut = run.replace('<"$FAKE_STDIN_DIR/$n"', '< <(head -c 30 "$FAKE_STDIN_DIR/$n")');
+  const answers = [
+    ['/etc/ccrc-testbox/installed', '0', `release\\tv1.1.0\\nbox-sha256\\t${SHA}\\n`], ['installed/build\\.json$', '0', '{"version":"v1.2.3"}'],
+    ...PASSING_RULES,
+  ];
+  for (const sub of ['repair', 'apply-release']) {
+    // a folder nothing can be made in (the old file itself could still be written over), and a new file that cannot take its place,
+    // and a key that arrives cut short
+    for (const fault of ['folder', 'rename', 'stream']) {
+      const label = `${sub}, ${fault}`;
+      const hook = fault === 'folder' ? `chmod 555 "$HOME/box/etc"; ${run}chmod 755 "$HOME/box/etc"; exit $r` : `${fault === 'stream' ? cut : run}exit $r`;
+      const h = fixture({ FAKE_HOOK_RE: 'server-key\\.pub', FAKE_HOOK: hook }, answers);
+      const etc = join(h.home, 'box', 'etc');
+      const bin = join(h.home, 'box', 'bin');
+      mkdirSync(etc, { recursive: true });
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+      if (fault === 'rename') writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+      writeFileSync(join(etc, 'server-key.pub'), `${key(1)}\n`);
+      connectedTo(h);
+      act(h, sub, [`--server-key=${key(2)}`]);
+      expect(lastAct(h), label).toMatchObject({ sub, outcome: 'failed', code: 'install-failed', phase: 'install' });
+      expect(cmds(h).some((c) => c.includes('server-key.pub')), `${label}: the key was tried`).toBe(true);
+      expect(cmds(h).some((c) => c.includes('install.sh')), `${label}: no installer`).toBe(false);
+      expect(readFileSync(join(etc, 'server-key.pub'), 'utf8'), label).toBe(`${key(1)}\n`);
+      expect(readdirSync(etc), `${label}: no temporary file is left`).toEqual(['server-key.pub']);
+    }
+  }
+}, 120_000);
+
+// @promise OVD-S180
+it.fails('a box settings edit leaves the key Repair placed as it was, and is refused when it names a key', () => {
+  const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
+  const h = fixture({
+    FAKE_HOOK_RE: 'server-key\\.pub',
+    FAKE_HOOK: 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; exit $?',
+  }, [['/etc/ccrc-testbox/installed', '0', `release\\tv1.1.0\\nbox-sha256\\t${SHA}\\n`], ...PASSING_RULES]);
+  const file = join(h.home, 'box', 'etc', 'server-key.pub');
+  const bin = join(h.home, 'box', 'bin');
+  mkdirSync(path.dirname(file), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+  connectedTo(h);
+  act(h, 'repair', [`--server-key=${key(1)}`]);
+  expect(readFileSync(file, 'utf8')).toBe(`${key(1)}\n`);
+  const placed = statSync(file);
+  const asked = cmds(h).filter((c) => c.includes('server-key.pub')).length;
+  // the edit re-runs the installer, and says nothing about the key
+  const installs = cmds(h).filter((c) => c.includes('install.sh')).length;
+  expect(box(h, WORDS(['--set=CCRC_TESTBOX_WORKERS=3']))).toEqual({ ok: true });
+  expect(cmds(h).filter((c) => c.includes('install.sh')).length).toBe(installs + 1);
+  expect(cmds(h).filter((c) => c.includes('server-key.pub')).length).toBe(asked);
+  // nor does a Repair that carries none, as an older server sends it
+  act(h, 'repair', []);
+  expect(lastAct(h)).toMatchObject({ sub: 'repair', outcome: 'ok', code: null });
+  expect(cmds(h).filter((c) => c.includes('server-key.pub')).length).toBe(asked);
+  // the edit takes no key, and the acts that take one take only a key: each is refused with nothing sent
+  const sent = sshCalls(h).length;
+  for (const [sub, ...words] of [
+    ['settings-box', ...WORDS(['--set=CCRC_TESTBOX_WORKERS=4']), `--server-key=${key(2)}`],
+    ['repair', '--server-key='], ['repair', '--server-key=not-a-key'], ['repair', `--server-key=${key(2)} x`],
+    ['repair', `--server-key=${key(2)}`, `--server-key=${key(3)}`],
+  ] as [string, ...string[]][]) {
+    const r = verb(h, sub, ...words, '--from', 'pwa');
+    expect([r.rc, r.out], `${sub} ${words.join(' ')}`).toEqual([2, '']);
+  }
+  expect(sshCalls(h).length).toBe(sent);
+  expect(readFileSync(file, 'utf8')).toBe(`${key(1)}\n`);
+  expect([statSync(file).ino, statSync(file).mtimeMs]).toEqual([placed.ino, placed.mtimeMs]);
+}, 120_000);

@@ -882,3 +882,58 @@ describe('a settings act records old and new values (D-8399, amending TC12)', ()
     expect(JSON.stringify(staged)).not.toContain('/srv');
   });
 });
+
+// The server's own public key on the three acts that place it (kit wave 23, slice twg-box-key).
+// @promise OVD-S180
+it.fails('the server fills the key of Connect, Apply release and Repair from its own signing key, and refuses a request that names one, with nothing run', async () => {
+  const r = await openApp({ caps: [TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'] });
+  const cookie = await fresh(r.app);
+  const wordsOf = (sub: string): string[] => r.argv().filter((l) => l.startsWith(`testbox-admin ${sub} `))
+    .flatMap((l) => l.split(' ')).filter((w) => w.startsWith('--server-key='));
+  for (const sub of ['connect', 'apply-release', 'repair'] as const) {
+    r.stub(sub, { out: { ok: true, act: ACT_ID } });
+    const res = await post(r, sub, { fields: MIN[sub] }, cookie);
+    expect(res.statusCode, `${sub}: ${res.body}`).toBe(200);
+    expect(wordsOf(sub), `${sub}: one key word`).toHaveLength(1);
+  }
+  // the key sent is the public half of the one this server signs with
+  const pem = readFileSync(path.join(r.home, '.ccrc', 'approval-signing.key'), 'utf8');
+  const der = Buffer.from(pem.split('\n').filter((l) => !l.startsWith('-----')).join(''), 'base64');
+  const jwk = await crypto.subtle.exportKey('jwk', await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, true, ['sign']));
+  const own = `MCowBQYDK2VwAyEA${Buffer.from(String(jwk.x), 'base64url').toString('base64')}`;
+  for (const sub of ['connect', 'apply-release', 'repair']) expect(wordsOf(sub), sub).toEqual([`--server-key=${own}`]);
+  // a settings edit carries none
+  r.stub('settings-box', { out: { ok: true, act: ACT_ID } });
+  expect((await post(r, 'settings-box', { fields: MIN['settings-box'] }, cookie)).statusCode).toBe(200);
+  expect(wordsOf('settings-box')).toEqual([]);
+  // a request that names a key is refused, the server's own key included
+  const [ran, called] = [r.argv(), r.calls.length];
+  for (const sub of ['connect', 'apply-release', 'repair', 'settings-box'] as const) {
+    for (const serverKey of [own, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 9).toString('base64')}`, '', null]) {
+      const res = await post(r, sub, { fields: { ...MIN[sub], serverKey } }, cookie);
+      expect(res.statusCode, `${sub} ${String(serverKey)}`).toBe(400);
+      expect(res.json(), `${sub} ${String(serverKey)}`).toMatchObject({ ok: false, error: 'bad-request' });
+    }
+  }
+  expect(r.argv()).toEqual(ran);
+  expect(r.calls.length).toBe(called);
+});
+
+// @promise OVD-S181
+it.fails('the key is sent only to a fleet box that announces the field: an older one runs Connect, Apply release and Repair as before', async () => {
+  for (const [caps, words] of [[[TESTBOX_ADMIN_CAP], 0], [[TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'], 1]] as const) {
+    const r = await openApp({ caps: [...caps] });
+    const cookie = await fresh(r.app);
+    for (const sub of ['connect', 'apply-release', 'repair'] as const) {
+      const label = `${sub} with ${caps.join(' and ')}`;
+      r.stub(sub, { out: { ok: true, act: ACT_ID } });
+      const res = await post(r, sub, { fields: MIN[sub] }, cookie);
+      expect(res.statusCode, `${label}: ${res.body}`).toBe(200);
+      const ran = r.argv().filter((l) => l.startsWith(`testbox-admin ${sub} `));
+      expect(ran, label).toHaveLength(1);
+      expect(ran[0]!.split(' ').filter((w) => w.startsWith('--server-key=')), label).toHaveLength(words);
+      if (words === 0) expect(r.calls.filter((c) => c.sub === sub).map((c) => c.fields), label).toEqual([MIN[sub]]);
+    }
+    await r.app.close();
+  }
+});
