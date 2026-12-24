@@ -305,6 +305,7 @@ describe('the update policy the server reads', () => {
 
       asked = [];
       serve = () => new Response('unavailable', { status: 503 });
+      now += day;
       let failed = now;
       await pass(hour);
       expect(asked, 'a failed read is not tried again within the hour').toHaveLength(1);
