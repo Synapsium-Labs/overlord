@@ -1,0 +1,32 @@
+{
+  "base": "60920c4f4f8be31980909a4053f1df93889750dc",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-1",
+      "tbd": "TBD-signout-order"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-2",
+      "tbd": "TBD-login-gone"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S176",
+      "tbd": "TBD-signout-inflight"
+    },
+    {
+      "id": "OVD-S177",
+      "tbd": "TBD-signout-stuck"
+    },
+    {
+      "id": "OVD-S178",
+      "tbd": "TBD-login-group"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"
+}
