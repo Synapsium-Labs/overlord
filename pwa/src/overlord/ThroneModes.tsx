@@ -147,7 +147,7 @@ function DecisionAuthority() {
       : 'Chat does not submit a decision.'}
     {degraded && ' Recovery requires a successful renewal.'}
     {failed && ' Renewal checks failed.'}
-    {(failed || degraded) && <> <a href="/settings/overlord">Review authority</a></>}
+    {(failed || degraded) && <a className="tm-all" href="/settings/overlord">Review authority <Icon name="chevron-right" /></a>}
   </p>;
 }
 
