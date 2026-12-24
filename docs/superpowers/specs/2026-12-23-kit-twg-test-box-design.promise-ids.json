@@ -1,0 +1,71 @@
+{
+  "base": "2d1d07c64c67fea14f22d972cd5b4ca8f7cc433f",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-1",
+      "tbd": "TBD-twg-place"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-2",
+      "tbd": "TBD-twg-policy"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-3",
+      "tbd": "TBD-twg-call"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-4",
+      "tbd": "TBD-twg-held"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-5",
+      "tbd": "TBD-twg-cursor"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S176",
+      "tbd": "TBD-binary-place"
+    },
+    {
+      "id": "OVD-S177",
+      "tbd": "TBD-binary-forget"
+    },
+    {
+      "id": "OVD-S178",
+      "tbd": "TBD-policy-daily"
+    },
+    {
+      "id": "OVD-S179",
+      "tbd": "TBD-policy-refuses"
+    },
+    {
+      "id": "OVD-S180",
+      "tbd": "TBD-call-host"
+    },
+    {
+      "id": "OVD-S181",
+      "tbd": "TBD-call-staging"
+    },
+    {
+      "id": "OVD-S182",
+      "tbd": "TBD-run-digest"
+    },
+    {
+      "id": "OVD-S183",
+      "tbd": "TBD-contract-version"
+    },
+    {
+      "id": "OVD-S184",
+      "tbd": "TBD-cursor-scheme"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"
+}
