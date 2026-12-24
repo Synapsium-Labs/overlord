@@ -189,6 +189,9 @@ with another door unnamed, and with the row empty while the door is unnamed.
 - The manifest id and the pins (`twg-vocab`), and a contract that names its build (`twg-outcome`).
 - Every rig that expects a call to pass now says what stands at the call (`twg-gateway`, `gateway-verdict`, `gateway-journal`).
   A gateway with no cli wiring records `twg-staging-unpassed` where it recorded `pass`.
+- Migration 194's debts, which the first CI run found: four suites that rewind a database drop the new table
+  (`limit-samples-store`, `overlord-autostart-store`, `overlord-consent-store`, `run-close-switch`), and `coord-db` counts 194.
+- The Kit card's fourth button gives it the row shape of a remote service's card, so `markup-census` registers the block.
 - In `twg-binary-policy.test.ts` only the nine markers went. Its header still calls the cases expected failures: the file is
   pinned, so the words were left.
 
