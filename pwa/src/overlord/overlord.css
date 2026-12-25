@@ -429,7 +429,10 @@
   content: ''; flex: none; margin-inline-start: auto; width: 8px; height: 8px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
 }
 .ovs-section > details[open] > summary::after { transform: rotate(135deg); }
-.ovs-section > details > summary:hover, .ovs-section > details[open] > summary { background: var(--bg-surface); }
+@media (hover: hover) {
+  .ovs-section > details > summary:hover { background: var(--bg-surface); }
+}
+.ovs-section > details[open] > summary { background: var(--bg-surface); }
 .ovs-section > details > :not(summary) { margin-block: 12px; }
 
 .ovs-attention { display: none; }
