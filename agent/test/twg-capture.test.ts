@@ -51,7 +51,7 @@ case " $* " in
     while read -r -a w; do
       case "\${w[0]} \${w[1]}" in
         'flush set') : > "$FX/held/\${w[4]}" ;;
-        'add element') echo "\${w[*]:6:\${#w[@]}-7}" > "$FX/held/\${w[4]}" ;;
+        'add element') echo "\${w[*]:6:\${#w[@]}-7}" >> "$FX/held/\${w[4]}" ;;
         *) exit 97 ;;
       esac
     done <<< "$batch" ;;
@@ -95,6 +95,7 @@ tbs_units`]);
     const userOf = (unit: string): string | undefined => [path.join(placed, unit), path.join(placed, `${unit}.d`, '50-ccrc-testbox.conf')]
       .filter((f) => existsSync(f)).flatMap((f) => readFileSync(f, 'utf8').split('\n')).filter((l) => l.startsWith('User=')).at(-1)?.slice('User='.length);
     const units = { 'ccrc-testbox.service': 'box-svc', 'ccrc-testbox-prepare@.service': 'box-%i', 'ccrc-testbox-run@.service': 'box-%i', 'ccrc-testbox-install.service': 'box-install' };
+    expect(Object.keys(units).filter((u) => !existsSync(path.join(placed, u)))).toEqual([]);
     expect(Object.fromEntries(Object.keys(units).map((u) => [u, userOf(u)]))).toEqual(units);
 
     const made = readFileSync(calls, 'utf8').split('\n').filter((l) => l.startsWith('useradd ')).map((l) => l.split(' ').at(-1));
