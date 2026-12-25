@@ -248,7 +248,9 @@ describe('finished runs are read in closing order', () => {
     const rows = Array.from({ length: 210 }, (_, i) => {
       const row = {
         closedAt: T0 + 1000 + Math.floor(((i * 37) % 210) / 7), closedBy: i % 5 === 0 ? 'operator' : 'coordinator',
-        program: i % 70 === 3 ? 'programme-c' : i % 4 === 0 ? 'programme-b' : 'programme-a', runTitle: i % 3 === 0 ? `Fix ${i}` : `Build ${i}`,
+        program: i % 105 === 3 ? 'programme-c' : i % 4 === 0 ? 'programme-b' : 'programme-a',
+        // Run 12 also holds the text `12`, so the page asked by that number really has to leave it out.
+        runTitle: i === 11 ? 'Build 12' : i % 3 === 0 ? `Fix ${i}` : `Build ${i}`,
       };
       return { ...row, id: seed({ ...row, state: i % 9 === 0 ? 'failed' : 'done' }) };
     });
@@ -277,12 +279,17 @@ describe('finished runs are read in closing order', () => {
       let cursor: RunFindAnswer['next'] = null;
       // The seeded rows say how many pages there are, so a broken cursor cannot loop.
       for (let from = 0; from < want.length; from += limit) {
-        coord.db.prepare = ((s: string) => {
-          if (ask === all && s.includes('ORDER BY r.closedAt DESC')) unfiltered.push(s);
-          return prepare(s);
-        }) as typeof coord.db.prepare;
-        const got: RunFindAnswer = coord.findRuns({ ...ask, limit, cursor });
-        coord.db.prepare = prepare;
+        const sent: string[] = [];
+        coord.db.prepare = ((s: string) => { sent.push(s); return prepare(s); }) as typeof coord.db.prepare;
+        let got: RunFindAnswer;
+        try {
+          got = coord.findRuns({ ...ask, limit, cursor });
+        } finally {
+          coord.db.prepare = prepare;
+        }
+        const pages = sent.filter((s) => s.includes('ORDER BY r.closedAt DESC'));
+        expect(pages, 'one statement reads the finished runs').toHaveLength(1);
+        if (ask === all) unfiltered.push(...pages);
         const page = want.slice(from, from + limit);
         const [last, after] = [page.at(-1), want.at(from + limit)];
         const next = last === undefined || after === undefined ? null : { beforeAt: last.closedAt, beforeId: last.id };
@@ -304,8 +311,8 @@ describe('finished runs are read in closing order', () => {
     }
     const prepare = coord.db.prepare.bind(coord.db);
     const sqlite = `SQLite ${JSON.stringify(prepare('SELECT sqlite_version() AS version').all())}`;
-    // The index SQLite reads the runs by, for the statement the read itself sends.
-    const indexOf = async (query: string): Promise<string> => {
+    // The index SQLite reads the runs by, for the statement the read itself sends, and the whole plan for a failure message.
+    const indexOf = async (query: string): Promise<{ index: string; plan: string }> => {
       const sent: string[] = [];
       coord.db.prepare = ((s: string) => { sent.push(s); return prepare(s); }) as typeof coord.db.prepare;
       const page = await find(`?${query}`).finally(() => { coord.db.prepare = prepare; });
@@ -313,16 +320,21 @@ describe('finished runs are read in closing order', () => {
       const pages = sent.filter((s) => s.includes('ORDER BY r.closedAt DESC'));
       expect(pages, 'one statement reads the finished runs').toHaveLength(1);
       const steps = prepare(`EXPLAIN QUERY PLAN ${pages.join('')}`).all(...pages.join('').split('?').slice(1).map(() => 1)) as { detail: string }[];
-      return steps.map((s) => s.detail).filter((d) => /^(SEARCH|SCAN) r\b/.test(d)).join(' | ').replace(/^.* INDEX (\w+).*$/, '$1');
+      const plan = steps.map((s) => s.detail).join(' | ');
+      return { index: steps.map((s) => s.detail).filter((d) => /^(SEARCH|SCAN) r\b/.test(d)).join(' | ').replace(/^.* INDEX (\w+).*$/, '$1'), plan };
     };
     const cursor = `&beforeAt=${T0 + 30}&beforeId=31`;
     for (const [query, index] of [
       ['q=fix', 'runs_by_state'], ['q=12', 'runs_by_state'], ['closedBy=operator', 'runs_by_state'],
+      [`q=fix&closedSince=${T0 + 5}`, 'runs_by_state'], [`closedBy=operator&closedSince=${T0 + 5}`, 'runs_by_state'],
       ['program=programme-b', 'runs_by_program'], ['program=programme-b&closedBy=operator', 'runs_by_program'],
     ] as const) {
-      expect(await indexOf(query), `${query}: ${sqlite}`).toBe(index);
-      expect(await indexOf(`${query}${cursor}`), `${query}, with a cursor: ${sqlite}`).toBe(index);
+      for (const asked of [query, `${query}${cursor}`]) {
+        const got = await indexOf(asked);
+        expect(got.index, `${asked}: ${got.plan}, ${sqlite}`).toBe(index);
+      }
     }
-    expect([await indexOf('scope=closed'), await indexOf(`scope=closed${cursor}`)], `with no filter: ${sqlite}`).toEqual(['runs_by_closed_at', 'runs_by_closed_at']);
+    const none = [await indexOf('scope=closed'), await indexOf(`scope=closed${cursor}`)];
+    expect(none.map((n) => n.index), `with no filter: ${none.map((n) => n.plan).join(' / ')}, ${sqlite}`).toEqual(['runs_by_closed_at', 'runs_by_closed_at']);
   });
 });
