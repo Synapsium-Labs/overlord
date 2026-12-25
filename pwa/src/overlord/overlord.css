@@ -419,7 +419,10 @@
 .ovs-recovery .ovs-level { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; }
 .ovs-level span { border-radius: 12px; padding: 2px 9px; color: var(--accent); background: var(--bg-raised); font-size: 13px; }
 .ovs-recovery p { font-size: 14px; line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; }
-.ovs-recovery .ovs-generation { color: var(--ink-secondary); font-size: 13px; }
+.ovs-recovery .ovs-generation {
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
 .ovs-section > details { min-width: 0; border-bottom: 1px solid var(--edge-subtle); padding-bottom: 6px; }
 .ovs-section > details > summary {
   display: flex; align-items: center; gap: 12px; cursor: pointer; min-height: 48px; font-weight: 500;
