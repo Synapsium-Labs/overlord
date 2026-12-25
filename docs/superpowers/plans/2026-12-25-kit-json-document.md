@@ -14,7 +14,7 @@ spec is listed in exactly one slice.
 slice: kit-document-read
   scenarios: TBD-read, TBD-show, TBD-unreadable
 slice: kit-document-apply
-  scenarios: TBD-narrow, TBD-widen, TBD-stale, TBD-refusals, TBD-masked
+  scenarios: TBD-narrow, TBD-widen, TBD-stale, TBD-refusals, TBD-masked, TBD-masked-twins
 slice: kit-document-install
   scenarios: TBD-install, TBD-install-busy, TBD-join-refused
 slice: kit-document-terminal
@@ -52,7 +52,8 @@ EXEMPT row, the `GET /api/settings` shape), `pwa/src/kit/KitDocumentPanel.tsx` a
       Table 3; a stored row that no longer parses answers `store-unreadable`, never a smaller document; the reader refuses text
       that is not JSON or a wrongly typed field (`bad-document`), an unknown key, a missing section, two lines with one name
       (`duplicate-name`), an install object `readKitInstallSource` refuses (`bad-source`), a bad role or project key (`bad-role`,
-      `bad-project`), another version and an oversize document, each with its path and word; the read is masked;
+      `bad-project`), another version and an oversize document, each with its path and word, and refuses no field for holding
+      the mask (two names holding it are not `duplicate-name`); the read is masked, on string values only, never object keys;
       `overlord kit show` prints the same document from a fixture `HOME` and is open inside a session; the census names the read
       in both directions. Each new guard's test is shown red against a mutant.
 - [ ] Implementation PR: build to the tests; Edit as JSON opens read only with Copy; the manual's kit page and the usage page the
@@ -76,9 +77,13 @@ nothing; `PUT /api/kit/document`, session-gated, the one writer), `server/src/au
       when the move races the door inside the transaction; a changed live fact is refused `plan-moved` with the new preview;
       every refusal of the spec's Table 2a except `install-unavailable` and slice 3's install words (`install-name`,
       `one-install`, `busy` and `installStartRefusalOf`'s words) is answered whole and writes nothing, `seed-first` only for a
-      changed role layer; with a stored name the masker masks (TBD-masked), a document from `GET` applies unchanged and with an
-      unrelated distrust, a masked line whose other fields differ is refused `package-differs`, and a masked name that matches
-      no stored row or several is refused by name; a kept layer's `version-not-concrete` word comes from `layerRefusalOf`; an unedited document from `GET` plans as no change and
+      changed role layer, each answering its Table 2a word and naming its line where it has one (`store-moved` and
+      `plan-moved` name none); with a stored package name the masker masks and a masked source location beside a whole source
+      name (TBD-masked), a document from `GET` applies unchanged and with an unrelated distrust, every field holding the mask
+      compared by its masked form whether or not the name holds it, a masked line whose other fields differ is refused
+      `package-differs`, and a masked name that matches no stored row is refused by name; with two stored packages one masked
+      form makes alike (TBD-masked-twins), the reader refuses no `duplicate-name`, the unchanged document plans as no change
+      with the lines matched in `GET`'s canonical order, and a changed twin still holding the mask is refused by name; a kept layer's `version-not-concrete` word comes from `layerRefusalOf`; an unedited document from `GET` plans as no change and
       writes nothing, also over a kept layer holding a package recorded at a version that is not concrete, which the preview
       lists under Kept as is; one table drives the layer door and the document door with the same changes and asserts the same
       words; the layer door answers as before after `layerIn`'s extraction; the door logs no document text; it refuses
@@ -119,7 +124,9 @@ line standing in place of its stored line), the console's install confirm screen
 ### Task 4: Slice `kit-document-terminal`
 
 **Files:** `server/src/kit/documentRoutes.ts` (`POST /api/kit/document/stage`, box token only, one staged document held on the
-instance, 15 minutes, answering the short digest; `GET /api/kit/document/staged`, session-gated, with the digest),
+instance, 15 minutes, answering the short digest, planning the document through the staged read's mask so it stages only what
+the console will plan; `GET /api/kit/document/staged`, session-gated, answering `{ document, digest, at }` or none, the document
+a masked JSON value read by `readKitDocument` with the same masked-line reading),
 `server/src/auth/gate.ts` (the stage door's EXEMPT row), `server/src/server.ts`'s `MASKED_GET_ROUTES` (the staged read),
 `pwa/src/kit/` (the staged card, its warning and its digest), `ccd/ccrc` (`kit apply <file>`, `_ccrc_operator_only`, printing
 the digest), `ccd/ccrc-api` (`kit.plan`, `kit.stage` rows), and the same refusals as the spec's §7, under both names:
@@ -134,7 +141,9 @@ bullet and the census sentence), the census test. If slice 1 could not claim `cc
       classifier marks `kit apply` forbidden under both names, and the hook's child deny arm, the child deny file and its bash
       twin refuse it to a child; the hook refuses the `kit stage` row (both client names) to every session, a top-level one and
       a child, and a plain shell outside any session is not refused it (TBD-operator-only, case by case); the stage door refuses a document that does
-      not plan, replaces an earlier stage and forgets one after 15 minutes or a restart; the console shows the staged card with
+      not plan, refuses with the console's word a document whose masked form the console would refuse (a masked install
+      value, say), and stages one whose masked lines read back to stored rows, which the console then reads and plans the
+      same way, project layer keys whole; it replaces an earlier stage and forgets one after 15 minutes or a restart; the console shows the staged card with
       the same digest the terminal printed and applies it only through `PUT /api/kit/document`, with the step-up when it
       widens. Each guard's test is shown red against a mutant.
 - [ ] Implementation PR: build to the tests; run the growth check armed for `ccd/ccrc` and the session hook; the usage page names

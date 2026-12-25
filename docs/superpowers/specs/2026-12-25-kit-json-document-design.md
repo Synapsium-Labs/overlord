@@ -99,7 +99,7 @@ The rules of the shape:
 - **One reader.** `readKitDocument` in `shared/` reads the document for both the console's local check and the server. It
   refuses text that is not JSON or a field of the wrong type (`bad-document`, naming its path), an unknown key at any level
   (`unknown-field`, naming its path), a missing section (`missing-field`), and two package lines or two source lines with one
-  name (`duplicate-name`), so a document written for a newer server is refused rather than partly applied. The install
+  name (`duplicate-name`; a name holding the mask is the planner's, below), so a document written for a newer server is refused rather than partly applied. The install
   object is read by wave 25's `readKitInstallSource`, its one reader, never a copy; an object it does not accept is refused
   `bad-source`, wave 25's word for the same body at its own door.
 - **Layers are replaced, the store is not.** A stored layer missing from the document is emptied (stored as an empty list,
@@ -115,21 +115,34 @@ The rules of the shape:
 - **Masked like every kit read.** `GET /api/kit/document` and `GET /api/kit/document/staged` join `MASKED_GET_ROUTES`, beside
   `/api/kit`, `/api/kit/drift`, `/api/kit/seed` and `/api/kit/installs`, and the preview's answer passes the write-answer
   mask. A name is text a home, an operator or a third party's marketplace wrote, and a staged document is whatever a
-  terminal sent. The mask stays (the coordinator, call 7500). A masker hit is unlikely but possible (a name with `sk-` and
-  eight characters after a `-` or `/`, say), so the planner reads a masked line back to its row before it compares:
-  - A package or source line whose name contains the mask, and equals the masked form (the same masker over the stored value)
-    of exactly one stored row's name, reads as that row unchanged when every field the mask left whole equals that row's (a
-    package's source and version, a source's kind and trust; a masked location compares by its masked form too). A masked
-    name in a layer list that equals the masked form of exactly one stored package's name reads as that package.
-  - A changed line spells its name in full. A masked line whose other fields differ is refused by name (`package-differs` or
-    `source-differs`, with a detail that a changed line spells its name in full).
-  - A masked name that matches no stored row, or more than one, is refused by name (`package-differs`, `source-differs`, or
-    `unknown-package` in a layer, with a detail that the masked name matches no stored row or several). No masked name is
-    ever written.
+  terminal sent. The mask stays (the coordinator, calls 7500 and 7502). A masker hit is unlikely but possible: any string
+  with `sk-` and eight characters after a `-` or `/`, in a name or a location alike (a source named `data-tools` at
+  `acme/sk-learn-marketplace` reads back as `acme/‹secret masked›` beside its whole name). So the masked-line reading works on
+  every field, not on names only:
+  - **What is masked.** Both reads answer the document as a JSON value, and the mask walks its string values, never its
+    object keys, so a role or project layer key is never masked. A field *holds the mask* when its string contains the mask
+    marker (`SECRET_MASK`).
+  - **The reader passes it through.** `readKitDocument` refuses no field for holding the mask: such a field is never
+    `bad-source`, `bad-role`, `bad-project` or, for two lines whose names hold it, `duplicate-name`. The planner reads it.
+  - **Whole lines, every field.** The planner matches each package or source line against the stored rows as a whole line:
+    a field that holds the mask compares by its masked form (the same masker over the stored value), whether or not the
+    line's name holds it, and every other field compares exactly. A line that matches exactly one stored row reads as that
+    row unchanged.
+  - **Twins.** Stored rows that one masked form makes indistinguishable (`sk-learn-helpers@owner-ds` and
+    `sk-learn-plotting@owner-ds` at one version, say) match the document's lines of the same form in `GET`'s canonical order,
+    and read as unchanged. Where their unmasked fields differ, each line simply matches its one row.
+  - **Layer names.** A masked name in a layer list reads as the stored package it matches: the one package with that masked
+    form, or, among twins, the stored layer's names of that form in canonical order when the document lists as many.
+  - **A change spells it in full.** A document that changes a line holding the mask, or adds a name, a layer entry or an
+    install value holding it, must spell the value in full. A line holding the mask that matches no stored row is refused by
+    name with its step-5 word (`package-differs`, `source-differs`, `unknown-package` in a layer, and for an install line
+    `install-unavailable` before slice 3 and `install-name` after it), with a detail that a masked value must be spelled in
+    full. No masked value is ever written.
 
-  So a document copied from `GET` still applies when one name is masked, and an edit elsewhere in it is not blocked. The Kit
-  screen has the same behaviour today (it sends back the masked list it read, so an edit of a layer that names a masked
-  package is refused), a known limit outside this wave.
+  So a document copied from `GET` applies unchanged whatever the mask hid, and an edit elsewhere in it is not blocked. The
+  same reading applies to the staged document (§7), and the stage door plans a document as the console will read it, so it
+  never stages a document the console must refuse for its mask. The Kit screen has the same limit today (it sends back the
+  masked list it read, so an edit of a layer that names a masked package is refused), a known limit outside this wave.
 
 ## 3. One writer
 
@@ -191,8 +204,9 @@ distrusted) takes no step-up.
 
 **All or nothing.** `applyKitDocument` writes every change in one transaction: each changed layer through the layer writer's
 inner function, each trust that moves through the trust writer's (`trustIn`, which exists), and, from slice 3, an install's
-row through `startInstall`'s inner function (§6). Each inner function appends its own `layer` or `trust` event, as the
-buttons' writes do, so the apply is recorded as those events and no new event is written: `kit_events` admits only `seed`,
+row through `startInstall`'s inner function (§6). `layerIn` appends one `layer` event and `trustIn` one `trust` event, as the
+buttons' writes do; `startInstallIn` appends none, as `startInstall` appends none today (the install row is its own record).
+So the apply is recorded as those events and no new event is written: `kit_events` admits only `seed`,
 `layer` and `trust` (the coordinator, call 7499), and no migration is needed. Today only the trust writer has an inner
 function, and `tx` does not nest: `setLayer` and `startInstall` each open their own `BEGIN IMMEDIATE`. So slice 2's
 implementation first extracts `setLayer`'s body into an inner function (`layerIn`, the `trustIn` shape) that writes inside the
@@ -311,7 +325,8 @@ sequenceDiagram
   - for a `repo` install, a source part other than the one wave 25 derives from the repository (`owner/ui-kit` becomes
     `owner-ui-kit`). That derivation is written inline in `shared/kitCheck.ts` today; slice 3 extracts it into one exported
     function that the check and this rule both ask, so the rule is never written twice;
-  - for a `marketplace-plugin` install, a plugin part other than the line's `plugin`.
+  - for a `marketplace-plugin` install, a plugin part other than the line's `plugin`;
+  - a line any of whose values holds the mask: there is no stored row to read it back to, so it is spelled in full (§2).
 
   A part that is known only once the test box has read the tree (a marketplace's own name, or the plugin name inside a
   repository's plugin manifest) cannot be checked before the fetch. A wrong guess there is a join no checked package matches,
@@ -394,7 +409,13 @@ sequenceDiagram
   nothing on the box.
 - **The stage door** holds one staged document in the server's memory, never a file or a table: a new stage replaces the old
   one, and a staged document expires after 15 minutes or at a restart. It accepts only a document that reads and plans
-  (refusals are answered, not staged), and answers the short digest. Its `ccrc-api kit stage` row (`overlord-api kit stage`
+  (refusals are answered, not staged), and answers the short digest. It plans the document as the console will read it: it
+  parses the text, passes the value through the staged read's mask, and plans that with the masked-line reading (§2), so a
+  document it stages plans the same way in the console, and one the console would refuse for its mask is refused here with
+  the same word. `GET /api/kit/document/staged` answers `{ document, digest, at }` or none: the staged text parsed to a JSON
+  value and masked like `GET /api/kit/document` (string values only, never object keys, so project layer keys stay whole),
+  its short digest over the text as staged, and when it was staged. The console reads `document` with `readKitDocument`, and
+  the planner applies the same masked-line reading to it. Its `ccrc-api kit stage` row (`overlord-api kit stage`
   too) is the operator's shell's alone: the session hook refuses it to every session, child or not, as its quiz arm refuses the
   quiz record row, and it is in no classifier row, as the quiz rows are not.
 - **The console** shows a staged document on the Kit screen as "from a terminal on this fleet, not proven to be yours: read
@@ -458,7 +479,7 @@ Each slice is delivered by its own tests PR, then its implementation PR, in this
 | # | Slice | Ships | Scenarios |
 |---|---|---|---|
 | 1 | `kit-document-read` | The shape and its reader, the composer and digest, `GET /api/kit/document`, Edit as JSON read only with Copy, `overlord kit show` | TBD-read, TBD-show, TBD-unreadable |
-| 2 | `kit-document-apply` | The planner (install lines refused `install-unavailable`), the preview door and its EXEMPT row, `layerIn`, the one writer, the stale and plan refusals, the masked-line reading, Preview and Confirm in Edit as JSON | TBD-narrow, TBD-widen, TBD-stale, TBD-refusals, TBD-masked |
+| 2 | `kit-document-apply` | The planner (install lines refused `install-unavailable`), the preview door and its EXEMPT row, `layerIn`, the one writer, the stale and plan refusals, the masked-line reading, Preview and Confirm in Edit as JSON | TBD-narrow, TBD-widen, TBD-stale, TBD-refusals, TBD-masked, TBD-masked-twins |
 | 3 | `kit-document-install` | Install lines and their name check, the joins column, the install confirm's fourth step-up arm and its joins | TBD-install, TBD-install-busy, TBD-join-refused |
 | 4 | `kit-document-terminal` | The stage door and its digest, the staged read, the Kit screen's staged card, `overlord kit apply`, the hook, classifier, child deny file and bash twin rows | TBD-stage, TBD-operator-only, TBD-expire |
 
@@ -516,8 +537,9 @@ Each scenario is one row; the slice that delivers it is in Table 7.
 | TBD-narrow | A document from `GET` that removes a name from a layer and distrusts a source | The operator previews and confirms it | The preview shows the removal and the distrust, the apply asks no step-up, writes both in one transaction with one `layer` event and one `trust` event and no other event, and answers the new digest |
 | TBD-widen | A document that adds a stored package to a layer and trusts a source | The operator confirms it | The account gate asks the step-up once for the whole document before anything is written |
 | TBD-stale | A document whose digest is from a store that has moved since, or whose preview's live facts have moved | The operator confirms it | It is refused `store-moved` with the current digest, or `plan-moved` with the new preview, and nothing is written, also when the store moves inside the writer's transaction |
-| TBD-refusals | Documents each breaking one rule of Table 2a's steps 2 to 6, other than `install-unavailable` and slice 3's install words (`install-name`, `one-install`, `busy` and `installStartRefusalOf`'s), and an unedited document over a kept refusable layer | Each is previewed and applied | Each is refused whole with the layer door's own word and its line named, and nothing is written; the unedited one plans as no change with the layer under Kept as is |
-| TBD-masked | A store holding a package whose stored name the masker masks, and a document read from `GET` | It is applied unchanged, applied with an unrelated source distrusted, and applied with the masked line's version changed or its masked name matching no stored row | The unchanged one plans as no change; the distrust applies and the masked line reads as its stored row; the other two are refused by name and nothing is written |
+| TBD-refusals | Documents each breaking one rule of Table 2a's steps 2 to 6, other than `install-unavailable` and slice 3's install words (`install-name`, `one-install`, `busy` and `installStartRefusalOf`'s), and an unedited document over a kept refusable layer | Each is previewed and applied | Each is refused whole with its Table 2a word (the layer rules with the layer door's own word), every line-level refusal naming its line (`store-moved` and `plan-moved` name none and answer the current digest or the new preview), and nothing is written; the unedited one plans as no change with the layer under Kept as is |
+| TBD-masked | A store holding a package whose stored name the masker masks, and a source whose location the masker masks beside a whole name, and a document read from `GET` | It is applied unchanged, applied with an unrelated source distrusted, and applied with the masked package line's version changed or its masked name matching no stored row | The unchanged one plans as no change; the distrust applies and both masked lines read as their stored rows; the other two are refused by name and nothing is written |
+| TBD-masked-twins | A store holding two packages of one source whose names one masked form makes alike, and a document read from `GET` | It is applied unchanged, applied with an unrelated source distrusted, and applied with one of the two lines changed while it still holds the mask | The reader refuses no `duplicate-name`; the unchanged one plans as no change and the distrust applies, the two lines matching their rows in `GET`'s order; the changed one is refused by name with a detail to spell it in full, and nothing is written |
 | TBD-install | A document whose install line names `ui-design@owner-ui-kit` and whose worker layer names it | The operator confirms the document, then the install on its own screen | The document starts the install and records the join; the install's confirm asks the step-up and adds the package to the worker layer in its one transaction |
 | TBD-install-busy | Another install fetching, or a document with two install lines, or a line whose name the install cannot make | The document is applied | It is refused `busy` (the install door's word), `one-install` or `install-name` before any write |
 | TBD-join-refused | An install whose join puts a package that may carry a hook into the Overlord's role layer, or names a package no checked package matches | The operator confirms the install | That join is dropped and named on the screen, and the other joins are added |
@@ -544,7 +566,9 @@ Each scenario is one row; the slice that delivers it is in Table 7.
 - The apply records the `layer` and `trust` events its inner writers append, and no new event: `kit_events` admits only
   `seed`, `layer` and `trust` (the coordinator, call 7499).
 - The mask stays on both reads: a masked line that matches exactly one stored row, with its other fields equal, reads as
-  that row unchanged; a changed line spells its name in full (the coordinator, call 7500).
+  that row unchanged; a changed line spells its name in full (the coordinator, call 7500). Every field holding the mask
+  compares by its masked form; the reader passes masked names through, and lines the mask makes alike match their rows in
+  `GET`'s canonical order (the coordinator, call 7502).
 - The planner asks the layer rules of changed layers only, as the layer door does; an unedited document is no change, and a
   kept layer a rule would refuse is shown, not blocked (the coordinator, call 7495).
 - `overlord kit show` is open to every session and only reads; only `overlord kit apply` is operator-only (the coordinator,
