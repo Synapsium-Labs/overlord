@@ -24,6 +24,8 @@
  * one answers `unmeasurable`.
  */
 
+import type { ReadFailure } from '../../../shared/agent-protocol.js';   // L0 vocabulary, declared once
+
 /** The bytes one probe asks for, and the size up to which a file is read whole and scanned line by line. */
 export const PACKED_WINDOW_BYTES = 16 * 1024;
 /** The longest line accepted, without its newline. A ref is a path under `.git`, so this is a path's length. */
@@ -67,7 +69,7 @@ const LIMITS: PackedLimits = {
 export type PackedReader = (offset: number, maxBytes: number) => Promise<PackedRead>;
 export type PackedRead =
   | { ok: true; bytes: Uint8Array; size: number; ident?: string }
-  | { ok: false; reason: 'absent' | 'unreadable' };
+  | { ok: false; reason: ReadFailure };
 
 export type PackedUnmeasurable =
   /** The very first read of the lookup failed: the reader may be one that cannot answer a byte read at all. */

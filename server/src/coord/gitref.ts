@@ -123,7 +123,7 @@ export async function readBranchTip(
  * The packed arm of `readBranchTip`: one ref looked up with bounded byte reads (`packedRefs.ts` holds the search and
  * its bounds), never by carrying the whole file over the link (#5695).
  *
- * AGENT SKEW (D-10074). An agent too old to answer a byte read fails the FIRST one, and this reader cannot tell that
+ * AGENT SKEW (deviation 10074). An agent too old to answer a byte read fails the FIRST one, and this reader cannot tell that
  * from any other failed first read. It then takes the whole read that was here before, and only for a file `stat` proves
  * no larger than `PACKED_WHOLE_READ_MAX_BYTES`, so up to that size such an agent answers what it always did, and above
  * it the answer is `null` with no whole read sent. A read that fails later in a search is never retried this way. An
