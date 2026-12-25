@@ -657,7 +657,7 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin conn
 // The server's public key on the test box (kit wave 23, slice twg-box-key). The command that names the key's file runs for
 // real: the fake ssh's hook points /etc/ccrc-testbox at the fixture's box/etc and gives it the stdin the verb sent.
 // @promise OVD-S188
-it.fails('Connect places the server\'s key as root before the service restarts: on a box with none, and over an old one', () => {
+it('Connect places the server\'s key as root before the service restarts: on a box with none, and over an old one', () => {
   const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 0xfb).toString('base64')}`;
   expect(key, 'a key with both of base64\'s two signs').toMatch(/\+.*\//);
   for (const [old, login] of [[false, 'root'], [true, 'root'], [false, 'ops']] as const) {
@@ -709,7 +709,7 @@ it.fails('Connect places the server\'s key as root before the service restarts: 
 }, 120_000);
 
 // @promise OVD-S191
-it.fails('Connect ends pair-failed before the service restarts when the key cannot be written, and the key placed earlier is unchanged', () => {
+it('Connect ends pair-failed before the service restarts when the key cannot be written, and the key placed earlier is unchanged', () => {
   const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
   const run = 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; r=$?; ';
   const cut = run.replace('<"$FAKE_STDIN_DIR/$n"', '< <(head -c 30 "$FAKE_STDIN_DIR/$n")');
