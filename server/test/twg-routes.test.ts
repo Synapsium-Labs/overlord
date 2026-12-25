@@ -71,6 +71,7 @@ function rig(o: {
   const cancelled: string[] = [];
   const runs: unknown[] = [];
   const holds: string[] = [];
+  const configNow = (): string => (existsSync(path.join(slot, 'config')) ? 'there' : 'gone');
   const placed: string[] = [];
   const signIn: TwgSignIn = {
     start: async (owner) => { started.push(owner); return o.start ?? { kind: 'device', url: URL_SECRET, code: CODE_SECRET, expiresAt: 99 }; },
@@ -79,7 +80,7 @@ function rig(o: {
     withNone: async (act) => {
       if (o.signInStands === true) return { kind: 'busy' };
       holds.push('held');
-      try { return { kind: 'done', value: await act() }; } finally { holds.push(`released with config ${existsSync(path.join(slot, 'config')) ? 'there' : 'gone'} after ${runs.length} run`); }
+      try { return { kind: 'done', value: await act() }; } finally { holds.push(`released with config ${configNow()} after ${runs.length} run`); }
     },
   };
   const run: TwgHeldRunner['run'] = async (x) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); };
@@ -88,7 +89,7 @@ function rig(o: {
     withNone: async (act) => {
       if (o.callStands === true) return { kind: 'busy' };
       holds.push('calls held');
-      try { return { kind: 'done', value: await act(run) }; } finally { holds.push('calls released'); }
+      try { return { kind: 'done', value: await act(run) }; } finally { holds.push(`calls released with config ${configNow()}`); }
     },
   };
   const deps: KitTwgRouteDeps = {
@@ -320,10 +321,10 @@ describe('POST sign-out', () => {
     expect(existsSync(path.join(r.slot, 'cache'))).toBe(false);
     expect(existsSync(path.join(r.slot, 'bin', 'f'))).toBe(true);
   });
-  it('logs out and removes the files inside the hold that ends every sign-in (review 6539 F2)', async () => {
+  it('logs out and removes the files inside both holds: the one that ends every sign-in (review 6539 F2) and the calls\' own', async () => {
     const r = rig({ runResult: ran('logout', 0) }); plant(r.slot);
     await r.call('POST', '/api/kit/twg/sign-out');
-    expect(r.holds).toEqual(['held', 'calls held', 'calls released', 'released with config gone after 1 run']);
+    expect(r.holds).toEqual(['held', 'calls held', 'calls released with config gone', 'released with config gone after 1 run']);
   });
   it('while a sign-in process still stands it answers twg-busy, runs nothing and removes nothing', async () => {
     const r = rig({ signInStands: true }); plant(r.slot);

@@ -171,6 +171,14 @@ describe('twg sign-in (real pty, fixture binary)', () => {
     await callDirGone(rig.slot);
   });
 
+  it('7b: plain error text and exit 1 with no prompt is twg-unreadable, to the start and to the state', async () => {
+    const rig = await rigOf({ scenario: 'refused' });
+    const s = signInOf(rig);
+    expect(await s.start('owner-a')).toEqual({ kind: 'refused', word: 'twg-unreadable' });
+    expect(s.state('owner-a')).toEqual({ state: 'failed', word: 'twg-unreadable' });
+    await callDirGone(rig.slot);
+  });
+
   it('8: an unplaced binary and changed bytes are refused with their own words', async () => {
     const rig = await rigOf({ scenario: 'sleep' });
     const wrongPin = { version: rig.pin.version, sha256: sha256Of('other bytes') };
@@ -196,7 +204,6 @@ describe('twg sign-in (real pty, fixture binary)', () => {
   }, 30_000);
 });
 
-// Review 6539 F4: the console counts the code down, so what it is told is the code's own window, not the server's flow bound.
 describe('what is left of an ended sign-in (PR B, slice 2)', () => {
   it('a group that is empty at the leader\'s end is never signalled', async () => {
     const rig = await rigOf({ scenario: 'trigger' });
@@ -234,6 +241,7 @@ describe('what is left of an ended sign-in (PR B, slice 2)', () => {
   }, 30_000);
 });
 
+// Review 6539 F4: the console counts the code down, so what it is told is the code's own window, not the server's flow bound.
 describe('the device code\'s window', () => {
   it('is 300 s from the prompt (wave 22, 4d), inside the flow bound', async () => {
     expect(TWG_DEVICE_WINDOW_MS).toBe(300_000);
@@ -304,7 +312,8 @@ describe('withNone', () => {
   it('answers busy and does not act while a process that was ended before still stands', async () => {
     const rig = await rigOf({ scenario: 'sleep' });
     const sent: string[] = [];
-    const s = signInOf(rig, { killGroup: (_pid, sig) => { sent.push(sig); } });
+    let dropped = true;
+    const s = signInOf(rig, { killGroup: (pid, sig) => { sent.push(sig); if (!dropped) process.kill(-pid, sig); } });
     await s.start('owner-a');
     const rec = await until(() => recordOf(rig), 8000, 'the record');
     s.cancel('owner-a');
@@ -314,8 +323,10 @@ describe('withNone', () => {
     expect(sent).toContain('SIGKILL');
     process.kill(-rec.pid, 'SIGKILL');
     await until(() => pidGone(rec.pid), 5000, 'the process to be gone');
-    // The hold is not left behind.
+    // The hold is not left behind: another acts, and a fresh sign-in starts, which a hold still counted would refuse.
     expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+    dropped = false;
+    expect((await s.start('owner-b')).kind).toBe('device');
   }, 30_000);
 
   it('a sign-in that finished before is no longer read as signed in', async () => {

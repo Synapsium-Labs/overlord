@@ -233,8 +233,9 @@ with another door unnamed, and with the row empty while the door is unnamed.
 
 - **One owner of a process group** (`server/src/kit/twgGroup.ts`), used by the sign-in and the runner. It is looked at from its
   leader's end, every 50 ms, until no process of it is left. Only "no such process" counts as gone.
-- **Nothing is signalled after a group is empty.** Its number may be another program's by then, so the SIGKILL still owed is
-  called off at that moment. Before this slice it was sent whatever had happened.
+- **The group owner signals nothing after a group is empty.** Its number may be another program's by then, so the SIGKILL it still
+  owes is called off at that moment. The sign-in sends all its signals this way; before this slice its SIGKILL was sent whatever
+  had happened. A runner's call is different: see the residual below.
 - **The runner's hold** (`twgRunner.ts#withNone`). New calls answer `twg-busy`. So does a call that was admitted but had not started
   its process yet. Calls in flight finish, or are stopped at their own bound. Then whatever they left is killed.
 - **Sign-out** (`twgRoutes.ts`) takes the sign-in's hold, then the runner's, runs `logout`, then removes `config` and `cache`. It
@@ -246,6 +247,13 @@ with another door unnamed, and with the row empty while the door is unnamed.
 - **`twg-usage`** has left the sign-in's words. The sign-in never answered it, so nothing a console shows changes.
 
 A process that an answered call left behind is not signalled while the server runs normally, only watched. Sign-out kills it.
+
+**Residual: a late SIGKILL to a freed group number** (review 6618, F1). A runner's call, the `logout` included, that is stopped at
+its bound or for too much output is stopped by the shared spawner (`shared/spawn.mjs#boundedStdinSpawn`). That one sends SIGTERM,
+then SIGKILL two seconds later, and never calls the SIGKILL off (D-5621). When the whole group ends on the SIGTERM, the SIGKILL goes
+to a number nobody holds. The review measured the group empty at 311 ms and the SIGKILL sent at 2311 ms. If the system gave the
+number to a new process group within those two seconds, that group would be killed. The spawner did this before the slice, and other
+callers share it, so it is not changed here.
 
 ### How long a sign-out can take
 
@@ -266,25 +274,30 @@ The slack and the 50 ms are chosen, not measured.
   group, since the spawner signals through the process itself.
 - `twg-wiring.test.ts` holds the sign-in to the injected command builder (review 6604, F5).
 - `twg-runner`, `twg-sign-in` and `twg-routes` hold the rest: a call being prepared, two holds at once, a group this server may not
-  ask about, and an empty group that is never signalled.
+  ask about, and an empty group that the sign-in never signals.
+- Review 6618 added four checks. A call that has started no process and will not answer keeps sign-out busy (F2). A sign-in that prints
+  plain error text and exits 1 answers `twg-unreadable`, which is the pin the plan's task 4 promises (F3). The files are gone before
+  the runner's hold is released (F4). A fresh sign-in starts after a busy answer (F5).
 
 ### The mutants against the real code
 
-29 defects, one at a time, in the shipped files. The tests caught all 29. The last one survived the first run, and the case of a
-group this server may not ask about was written for it.
+33 defects, one at a time, in the shipped files. The tests catch all 33. Five of them survived at first. For one, every failed probe
+read as gone, the case of a group this server may not ask about was written. The other four are review 6618's, and each is caught by
+its new check above and by no other test in the files run for it.
 
 | Part | Defects caught |
 |---|---|
 | The tests PR's fifteen, its owed one included | A call's leader waited for and not its group; the hold lifted before `logout`; a stuck group forgotten once `twg-busy` was answered; new calls admitted; no wait for calls; calls killed at once; the hold left behind; an ended sign-in not probed; an ended sign-in neither probed nor stopped; the sign-in's busy answer ignored; files removed before `logout`; files removed before the hold; `logout` skipped; `cache` kept; the runner's busy answer ignored |
-| The hold (5) | Acting though a process stands; a prepared call started under the hold; two holds at once; the `logout`'s own group not looked for; its busy answer ignored |
+| The hold (6) | Acting though a process stands; acting though a call that started no process has not answered (F2); a prepared call started under the hold; two holds at once; the `logout`'s own group not looked for; its busy answer ignored |
 | The group (5) | No probe; a freed number still signalled; no SIGKILL after the grace; one look only; every failed probe read as gone |
-| The sign-in (4) | A child not stopped at its end; an empty group signalled; the composition's builder not handed over; the builder it is given ignored |
+| The sign-in (6) | A child not stopped at its end; an empty group signalled; the composition's builder not handed over; the builder it is given ignored; a plain failure told as another word (F3); its hold left taken after a busy answer (F5) |
+| The route (1) | The files removed after the runner's hold is released (F4) |
 
 ### The owed paragraph is settled
 
 `KIT_PARAGRAPH_OWED` and its self-test case are gone, so the census compares the project rules with every Kit door exactly, both ways.
-Measured after the removal: with the binary door's name taken out of the rules, two cases fail. With a seventh `twg` door registered
-and listed, and not in the rules, three fail.
+Measured after the removal: with the binary door's name taken out of the rules, two census cases fail. With a seventh `twg` door
+registered and listed, and not in the rules, two census cases fail too, and `twg-routes` fails a third, which counts the doors.
 
 ## Carried to later slices
 

@@ -3,7 +3,10 @@
 // make one per process they start, and sign-out acts only once every one of them is gone.
 //
 // A group is looked at from its leader's end until nothing of it is left, and never again: its number may then be another
-// program's, so nothing is signalled after that look. While one member stands, the number cannot be given away.
+// program's, so this file signals nothing after that look. While one member stands, the number cannot be given away.
+//
+// That holds for every signal of the sign-in's, since this file sends them all. It does not hold for a runner's call stopped at
+// its bound or for its output: the shared spawner stops that one and sends the SIGKILL it owes whatever has ended (D-5621).
 
 /** SIGTERM to SIGKILL on a stopped group. */
 const GROUP_KILL_GRACE_MS = 2000;

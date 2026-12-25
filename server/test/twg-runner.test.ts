@@ -102,6 +102,21 @@ describe('withNone, sign-out\'s hold (PR B, slice 2)', () => {
     expect(existsSync(r.record)).toBe(false);
   });
 
+  it('a run that has started no process yet and will not answer keeps the hold busy, though no group stands', async () => {
+    const r = await rig('process.stdout.write("{}");');
+    let checked: () => void = () => {};
+    const check = new Promise<void>((done) => { checked = done; });
+    // The hold's wait is the bound and about six seconds, so the bound is as short as it goes.
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST, boundMs: 1, readBinary: async () => { await check; return { kind: 'placed', path: r.bin }; } });
+    const stuck = runner.run(someOp());
+    let acted = false;
+    expect(await runner.withNone(async () => { acted = true; })).toEqual({ kind: 'busy' });
+    expect(acted).toBe(false);
+    expect(existsSync(r.record), 'the premise: no process was started').toBe(false);
+    checked();
+    await stuck;
+  }, 30_000);
+
   it('a second hold beside a standing one answers busy, and a throw in the act leaves no hold behind', async () => {
     const r = await rig('process.stdout.write("{}");');
     const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST });
