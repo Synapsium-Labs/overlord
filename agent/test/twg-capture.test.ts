@@ -216,7 +216,7 @@ esac
   }, 120_000);
 
   // @promise OVD-S197
-  it.fails('refreshes the other rows and names a row that has a name but not both its sets, and changes nothing when the table cannot be read', async () => {
+  it.fails('refreshes the other rows and names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const rows = ['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'];
@@ -645,16 +645,30 @@ describe('the release check and the package', () => {
       expect(plain.state.refusal, plain.state.detail ?? '').toBeNull();
       expect(plain.packed).toBe(true);
 
+      // Each pipe has a writer, so a reader that opens it gets the text and packs it, where it would wait for ever on a pipe of its own.
+      // The writer goes when `fed` appears, or after a minute.
+      const fed = path.join(root, 'fed');
+      const writers: Promise<unknown>[] = [];
+      const pipe = async (file: string, text: string): Promise<void> => {
+        expect((await exec('mkfifo', [file])).status).toBe(0);
+        writers.push(exec('bash', ['-c', `on() { [ ! -e "$3" ] && [ "$SECONDS" -lt 50 ]; }
+while on "$@"; do
+  { printf '%s' "$2" > "$1"; } 2>/dev/null & w=$!
+  while on "$@" && kill -0 "$w" 2>/dev/null; do sleep 0.05; done
+  kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; sleep 0.3
+done`, '_', file, text, fed]));
+      };
       const cases = [
-        ['a named pipe among the files', async (out: string) => { expect((await exec('mkfifo', [path.join(out, 'skills', 'twg', 'references', 'pipe.md')])).status).toBe(0); }],
+        ['a named pipe among the files', (out: string) => pipe(path.join(out, 'skills', 'twg', 'references', 'pipe.md'), 'one\n')],
         ['a file over the size limit', (out: string) => { writeFileSync(path.join(out, 'skills', 'twg', 'references', 'large.md'), Buffer.alloc(KIT_INSTALL_MAX_BYTES + 1, ' ')); }],
         ['more files than the limit', (out: string) => { for (let n = 0; n <= KIT_INSTALL_MAX_FILES; n += 1) writeFileSync(path.join(out, 'skills', 'twg', 'references', `${n}.md`), 'one\n'); }],
         ['a record over the size limit', (out: string) => { writeFileSync(path.join(out, 'record.json'), Buffer.concat([Buffer.from(record), Buffer.alloc(KIT_INSTALL_MAX_BYTES, ' ')])); }],
         ['a record that is a link', (out: string) => { rmSync(path.join(out, 'record.json')); symlinkSync(path.join(root, 'outside.json'), path.join(out, 'record.json')); }],
-        ['a record that is a named pipe', async (out: string) => { rmSync(path.join(out, 'record.json')); expect((await exec('mkfifo', [path.join(out, 'record.json')])).status).toBe(0); }],
+        ['a record that is a named pipe', (out: string) => { rmSync(path.join(out, 'record.json')); return pipe(path.join(out, 'record.json'), record); }],
       ] as const;
       for (const [i, [what, spoil]] of cases.entries()) {
-        const r = await capture(i + 2, spoil);
+        rmSync(fed, { force: true });
+        const r = await capture(i + 2, spoil).finally(async () => { writeFileSync(fed, ''); await Promise.all(writers.splice(0)); });
         expect(r.state, what).toMatchObject({ state: 'ended', check: null });
         expect(r.state.refusal, what).not.toBeNull();
         expect(r.packed, `${what}: nothing is packed`).toBe(false);
@@ -712,7 +726,7 @@ describe('the release check and the package', () => {
 
 describe('the capture unit, as the installer places it', () => {
   // @promise OVD-S191
-  it.fails('runs as a user of its own with no network, cannot read the service\'s token, and is one of the units the service may start', async () => {
+  it.fails('runs as a user of its own with no network, cannot read the service\'s token, and is a unit the service may start', async () => {
     const root = mkTmp('ccrc-twg-unit-');
     try {
       const unit = 'ccrc-testbox-twg-capture.service';
@@ -751,10 +765,35 @@ tbs_units`;
       // Its own user: made by the installer, no unit's but the CLI's own, and in no group but its own.
       expect(last('User')).toBe('ccrc-tb-twg');
       expect(users.filter((l) => l.startsWith('useradd ') && l.endsWith(' ccrc-tb-twg'))).toHaveLength(1);
-      const added = users.find((l) => l.startsWith('useradd ') && l.endsWith(' ccrc-tb-twg')) ?? '';
-      expect(added, 'no further group').not.toMatch(/ (?:--groups|-[A-Za-z]*G)(?![a-z-])/);
-      expect([...added.matchAll(/ (?:--gid|-[A-Za-z]*g)[= ]?(\S+)/g)].map((m) => m[1]).filter((g) => g !== 'ccrc-tb-twg'), 'no other group as its first').toEqual([]);
-      expect(users.filter((l) => /^(?:usermod|gpasswd|groupmems|groupmod|adduser|addgroup) /.test(l) && / ccrc-tb-twg(?: |$)/.test(l))).toEqual([]);
+      const me = 'ccrc-tb-twg';
+      /** What a line gives one option, spelled long or short, with its value glued to it or after it. */
+      const given = (line: string, long: RegExp, short: string): string[] => line.split(' ').flatMap((word, i, all) => {
+        const m = long.exec(word) ?? new RegExp(`^-[A-Za-z]*?${short}(.*)$`).exec(word);
+        return m === null ? [] : [m[1] !== undefined && m[1] !== '' ? m[1] : all[i + 1] ?? ''];
+      });
+      const groups = (l: string): string[] => given(l, /^--gr[a-z]*(?:=(.*))?$/, 'G');
+      const first = (l: string): string[] => given(l, /^--gi[a-z]*(?:=(.*))?$/, 'g');
+      /** Whether a `useradd` line leaves its user in the group of its own name alone. */
+      const alone = (l: string): boolean => groups(l).length === 0 && first(l).every((g) => g === me) && (first(l).length > 0 || / (?:--user-group|-[A-Za-z]*U[A-Za-z]*)(?= )/.test(l));
+      /** Whether a line puts the capture's user in a group. Putting another user in the capture's group does not. */
+      const joins = (l: string): boolean => {
+        const [tool, ...rest] = l.split(' ');
+        const listed = (long: RegExp, short: string): boolean => given(l, long, short).some((v) => v.split(',').includes(me));
+        if (tool === 'usermod') return rest.at(-1) === me && (groups(l).length > 0 || first(l).some((g) => g !== me));
+        if (tool === 'gpasswd') return listed(/^--(?:add|members|administrators)(?:=(.*))?$/, '[aMA]');
+        if (tool === 'groupmems') return listed(/^--add(?:=(.*))?$/, 'a');
+        if (tool === 'groupadd' || tool === 'groupmod') return listed(/^--users(?:=(.*))?$/, 'U');
+        const named = rest.filter((w) => !w.startsWith('-'));
+        return (tool === 'adduser' || tool === 'addgroup') && named.includes(me) && !(named.length === 2 && named[0] !== me);
+      };
+      // The two readings themselves: each spelling that adds a group is seen, and each correct line is let by.
+      const adds = 'useradd --system';
+      for (const l of [`${adds} --user-group ${me}`, `useradd -rU ${me}`, `${adds} --no-user-group --gid ${me} ${me}`, `useradd -rg${me} ${me}`]) expect(alone(l), l).toBe(true);
+      for (const l of [`${adds} ${me}`, `useradd -rN ${me}`, `${adds} --no-user-group ${me}`, `${adds} --user-group -Gccrc-tb-svc ${me}`, `useradd -rUG ccrc-tb-svc ${me}`, `${adds} -U --groups=ccrc-tb-svc ${me}`, `${adds} -gccrc-tb-svc ${me}`, `${adds} --gid ccrc-tb-svc ${me}`]) expect(alone(l), l).toBe(false);
+      for (const l of [`usermod -a -G ${me} ccrc-tb-svc`, `usermod -aG${me} ccrc-tb-svc`, `usermod --lock ${me}`, `gpasswd -a ccrc-tb-svc ${me}`, `groupmems -a ccrc-tb-svc -g ${me}`, `groupmod -U ccrc-tb-svc ${me}`, `adduser ccrc-tb-svc ${me}`]) expect(joins(l), l).toBe(false);
+      for (const l of [`usermod -a -G ccrc-tb-svc ${me}`, `usermod -aGccrc-tb-svc ${me}`, `usermod --append --groups=ccrc-tb-svc ${me}`, `usermod -g ccrc-tb-svc ${me}`, `gpasswd -a ${me} ccrc-tb-svc`, `gpasswd -M x,${me} ccrc-tb-svc`, `groupmems -a ${me} -g ccrc-tb-svc`, `groupmod -aU ${me} ccrc-tb-svc`, `adduser ${me} ccrc-tb-svc`]) expect(joins(l), l).toBe(true);
+      expect(alone(users.find((l) => l.startsWith('useradd ') && l.endsWith(` ${me}`)) ?? ''), 'a group of its own, and no other').toBe(true);
+      expect(users.filter(joins), 'nothing puts it in another group').toEqual([]);
       expect([undefined, '', 'ccrc-tb-twg']).toContain(last('Group'));
       expect(all('SupplementaryGroups').filter((g) => g !== '')).toEqual([]);
       const others = readdirSync(placed).filter((f) => f.endsWith('.service') && !f.startsWith('ccrc-testbox-twg-')).map((f) => readFileSync(path.join(placed, f), 'utf8'));
@@ -786,7 +825,7 @@ tbs_units`;
 
 describe('the terminal module of a release tree', () => {
   // @promise OVD-S198
-  it.fails('is built from that release\'s lockfile by the install user, placed where node-pty looks, and built again for a new Node version', async () => {
+  it.fails('is built from that release\'s lockfile by the install user, placed as root\'s, and built again for a new Node version', async () => {
     const root = mkTmp('ccrc-twg-pty-');
     try {
       const hex = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
@@ -820,12 +859,46 @@ cat package.json package-lock.json scripts/fix-node-pty-helper.mjs ../agent/pack
 mkdir -p node_modules/node-pty/build/Release
 cat package-lock.json '${root}/node' > node_modules/node-pty/build/Release/pty.node
 chmod 0 node_modules/node-pty/build/Release/pty.node
-ls -i node_modules/node-pty/build/Release/pty.node > '${root}/built-file'
+`, 0o755);
+      // Every program here runs as this test's own user, so `theirs` keeps whose each file would be on a box: the ones that
+      // appear while the install user runs, the ones given to another user, and copies of either that keep their owner. A
+      // file is known by its inode and birth time: a rename keeps both, and an inode used again is another file.
+      const stubs = path.join(root, 'stubs');
+      const scratch = path.join(root, 'scratch');
+      mkdirSync(scratch);
+      const owners = path.join(stubs, 'owners');
+      put(owners, `file_id() { if [ "$(uname -s)" = Darwin ]; then stat -f '%i %B' -- "$1"; else stat -c '%i %w' -- "$1"; fi 2>/dev/null; }
+ids() { while IFS= read -r p; do file_id "$p"; done; }
+# Where the install user may make a file: the build's own folders, and the top of the temporary directory.
+places() { { find '${box}/install' '${box}/out/install' -type f; find '${scratch}' -mindepth 1 -maxdepth 1; } 2>/dev/null; }
+`);
+      put(path.join(stubs, 'as-install-user'), `#!/usr/bin/env bash
+. '${owners}'
+before=$(places | ids)
+"$@"; s=$?
+places | while IFS= read -r p; do
+  grep -qxF -- "$(file_id "$p")" <<< "$before" || find "$p" -type f 2>/dev/null | ids >> '${root}/theirs'
+done
+exit "$s"
+`, 0o755);
+      put(path.join(stubs, 'cp'), `#!/usr/bin/env bash
+/bin/cp "$@" || exit
+. '${owners}'
+keeps=
+from=()
+for a; do
+  case $a in --archive|--preserve|--preserve=*all*|--preserve=*owner*) keeps=1 ;; --*) ;; -*[ap]*) keeps=1 ;; -*) ;; *) from+=("$a") ;; esac
+done
+to=\${from[\${#from[@]}-1]}
+[ -z "$keeps" ] || for a in "\${from[@]:0:\${#from[@]}-1}"; do
+  ! grep -qxF -- "$(file_id "$a")" '${root}/theirs' || { [ ! -d "$to" ] || to=$to/$(basename -- "$a"); file_id "$to" >> '${root}/theirs'; }
+done
+exit 0
 `, 0o755);
       // The system's stand-ins: `chown` and `setpriv` are recorded, and only under the drop can the module be read.
-      const stubs = path.join(root, 'stubs');
       // Each path given to another user than root is noted with its folder resolved.
       put(path.join(stubs, 'chown'), `#!/usr/bin/env bash
+. '${owners}'
 printf '%s\\n' "$*" >> '${root}/chowns'
 who=
 for a; do
@@ -833,6 +906,7 @@ for a; do
   [ -n "$who" ] || { who=$a; continue; }
   case $who in 0|0:*|root|root:*) continue ;; esac
   printf '%s\\n' "$(cd -- "$(dirname -- "$a")" && pwd -P)/$(basename -- "$a")" >> '${root}/given-paths'
+  find "$a" -type f | ids >> '${root}/theirs'
 done
 `, 0o755);
       put(path.join(stubs, 'id'), `#!/usr/bin/env bash\ncase " $* " in *ccrc-tb-install*) echo 4321 ;; *) exec /usr/bin/id "$@" ;; esac\n`, 0o755);
@@ -840,7 +914,7 @@ done
 printf '%s\\n' "$*" >> '${root}/drops'
 while [ "$#" -gt 0 ]; do a=$1; shift; [ "$a" != -- ] || break; done
 [ -L '${built}' ] || [ ! -f '${built}' ] || chmod 0400 '${built}'
-"$@"; s=$?
+'${stubs}/as-install-user' "$@"; s=$?
 [ -L '${built}' ] || [ ! -f '${built}' ] || chmod 0 '${built}'
 exit "$s"
 `, 0o755);
@@ -851,13 +925,14 @@ exit "$s"
       // The system manager's stand-in runs each unit's own programs, from the installed tree, as this user.
       const bin = path.join(installed, 'deploy', 'testbox', 'bin');
       const spec = path.join(box, 'specs', 'install');
-      const run = boundedExec({ PATH: `${stubs}:${modelsEnv(root).PATH}`, LANG: 'C', HOME: root }, 60_000);
+      const run = boundedExec({ PATH: `${stubs}:${modelsEnv(root).PATH}`, LANG: 'C', HOME: root, TMPDIR: scratch }, 60_000);
       const sys = {
         run: async (unit: string) => {
           const steps = unit === 'ccrc-testbox-install.service' ? ['install-pre', 'runner', 'install-post'] : ['clean'];
           for (const step of steps) {
             if (step === 'install-post' && live.switchTo !== '') { rmSync(installed); symlinkSync(live.switchTo, installed); }
-            const r = await run(path.join(bin, step), [spec]);
+            // The unit's middle step is the build, and all of it is the install user's.
+            const r = step === 'runner' ? await run(path.join(stubs, 'as-install-user'), [path.join(bin, step), spec]) : await run(path.join(bin, step), [spec]);
             if (r.status !== 0) return { exit: r.status, result: 'exit-code' };
           }
           return { exit: 0, result: 'success' };
@@ -911,13 +986,15 @@ exit "$s"
       expect(readFileSync(placed, 'utf8')).toBe(want('22.16.0'));
       expect(lstatSync(placed).isFile()).toBe(true);
       expect(lstatSync(placed).mode & 0o022).toBe(0);
-      // It is root's: a new file, not the one the build left, and no path outside the build's own folders was given to another user.
-      const rootsOwn = (what: string): void => {
-        expect(lstatSync(placed).ino, `${what}: a file of its own`).not.toBe(Number.parseInt(readFileSync(path.join(root, 'built-file'), 'utf8'), 10));
+      // It is root's: no file the install user made or was given, by any name, and no path outside the build's own folders was given away.
+      const rootsOwn = async (what: string): Promise<void> => {
+        const id = (await run('bash', ['-c', '. "$1"; file_id "$2"', '_', owners, placed])).stdout.trim();
+        expect(id).toMatch(/^\d+ \S/);
+        expect(lines('theirs'), `${what}: a file root made`).not.toContain(id);
         expect(lines('given-paths').filter((p) => ![path.join(box, 'install'), path.join(box, 'out', 'install')].some((d) => p === d || p.startsWith(`${d}${path.sep}`))), `${what}: only the build is given away`).toEqual([]);
       };
       expect(lines('given-paths'), 'the build was given to the install user').not.toEqual([]);
-      rootsOwn('the first module');
+      await rootsOwn('the first module');
       expect(lines('drops').filter((d) => /--reuid[= ]4321\b/.test(d) && /--clear-groups/.test(d)).length).toBeGreaterThan(0);
       expect(notes().filter((n) => n.includes('v1.2.3') && n.includes('22.16.0') && n.includes(hex(want('22.16.0'))))).toHaveLength(1);
 
@@ -935,7 +1012,7 @@ exit "$s"
       await tick(later);
       expect(lines('npm-calls')).toHaveLength(3);
       expect(readFileSync(placed, 'utf8')).toBe(want('24.1.0'));
-      rootsOwn('the second module');
+      await rootsOwn('the second module');
       expect(notes().filter((n) => n.includes('24.1.0') && n.includes(hex(want('24.1.0'))))).toHaveLength(1);
       expect(notes().filter((n) => n.includes('22.16.0'))).toEqual([]);
       expect(readdirSync(path.join(tools, 'release', 'v1.2.4', 'server', 'node_modules', 'node-pty'))).toEqual(['package.json']);
