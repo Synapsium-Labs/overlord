@@ -858,3 +858,69 @@ it('Phone modes and both composers fit the visible keyboard viewport', async () 
     } finally { await ctx.close(); }
   }
 }, 80000);
+
+// @promise OVD-S156
+it.fails('Structured replies and clean activity previews preserve evidence without external images', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const text = '**Release summary**\n\n- **Installer** passed\n- Review `setup.log`\n\n> Check the pilot group.\n\n![trace](https://example.invalid/tracker)\n\n<script>bad()</script>';
+    const entries = [message(11, NOW - 60000, { text: 'Can we ship?' }), replyEntry(101, NOW - 30000, { text })];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      const requests: string[] = [];
+      page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      const answer = page.locator('.oc-reply-text');
+      await answer.waitFor({ timeout: 15000 });
+      expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
+      expect(await answer.locator('li').count()).toBe(2);
+      expect(await answer.locator('li code').textContent()).toBe('setup.log');
+      expect(await answer.locator('blockquote').count()).toBe(1);
+      expect(await answer.locator('img,script').count()).toBe(0);
+      if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      const row = page.locator('.tm-event .tm-row').filter({ hasText: 'Release summary' }).first();
+      await row.waitFor({ timeout: 3500 });
+      expect(await row.innerText()).not.toContain('**');
+      await row.click();
+      expect(await page.locator('.tm-event .tm-proof strong').first().textContent()).toBe('Release summary');
+      expect(requests).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// @promise OVD-S160
+it.fails('Guided recovery offers the live session action once and groups advanced settings', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const session = { ...fleetSession({ id: SID, project: 'overlord', bucket: 'idle' }),
+      generation: { kind: 'live', n: 5, term: 1, due: { kind: 'none' } } };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, fleetFrames: [{ type: 'fleet', sessions: [session] }],
+    });
+    try {
+      const calls: string[] = [];
+      await ctx.route('**/api/sessions/*/renew', route => {
+        calls.push(route.request().url());
+        return route.fulfill({ json: { ok: true, id: 9, shadow: false } });
+      });
+      await page.goto(server!.origin + '/settings/overlord');
+      await page.locator('[data-settings-overlord]').waitFor({ timeout: 15000 });
+      const panel = page.getByRole('region', { name: 'Overlord recovery' });
+      await panel.waitFor({ timeout: 3500 });
+      const renew = panel.getByRole('button', { name: 'Renew now' });
+      await renew.waitFor({ timeout: 3500 });
+      expect(await panel.textContent()).toMatch(/chat/i);
+      expect(await page.locator('details[data-settings-group]:not([open])').count()).toBeGreaterThanOrEqual(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(calls).toEqual([]);
+      await renew.click({ timeout: 3500 });
+      await expect.poll(() => calls.length).toBe(1);
+      expect(calls[0]).toContain('/api/sessions/' + SID + '/renew');
+      expect(await renew.isDisabled()).toBe(true);
+      expect(await panel.textContent()).toMatch(/requested/i);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
