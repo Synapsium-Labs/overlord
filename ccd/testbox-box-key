@@ -30,7 +30,7 @@ _tba_is_server_key() { local LC_ALL=C; [[ "${1-}" =~ $TBA_SERVER_KEY_RE ]]; }
 # stdout (for this host's log) and exit 1, with no temporary file left and the key placed earlier as it was.
 # One line: `_tba_ssh` quotes each word with `%q`, and a newline would reach the box's login shell as bash's `$'...'`.
 # shellcheck disable=SC2016  # expanded by the box's sh, not here
-TBA_SERVER_KEY_PUT_SH='umask 077; f=$1; k=$(head -c 128); if [ "${#k}" != 60 ] || ! printf "%s\n" "$k" | LC_ALL=C grep -Eq -- "$2"; then echo key-shape; exit 1; fi; t=$(mktemp "${f%/*}/.server-key.XXXXXXXX") || { echo key-temp; exit 1; }; if printf "%s\n" "$k" >"$t" && chown root:root -- "$t" && chmod 0644 -- "$t" && mv -fT -- "$t" "$f"; then exit 0; fi; rm -f -- "$t"; echo key-write; exit 1'
+TBA_SERVER_KEY_PUT_SH='umask 077; f=$1; k=$(head -c 128); if [ "${#k}" != 60 ] || ! printf "%s\n" "$k" | LC_ALL=C grep -Eq -- "$2"; then echo key-shape; exit 1; fi; t=$(mktemp "${f%/*}/.server-key.XXXXXXXX") || { echo key-temp; exit 1; }; if printf "%s\n" "$k" >"$t" && chown root:root "$t" && chmod 0644 "$t" && mv -fT -- "$t" "$f"; then exit 0; fi; rm -f -- "$t"; echo key-write; exit 1'
 # ── BOX-SIDE COMMANDS (end) ──────────────────────────────────────────────────────────────────────────────────────
 
 # `_tba_server_key_put <code>` — place the key this act carries (TBA_SERVER_KEY, set by `_tba_parse` alone), or do nothing when it

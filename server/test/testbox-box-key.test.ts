@@ -67,7 +67,7 @@ function ownerFaults(asked: string[]): string[] {
 }
 
 describeLinuxOnly('test-box')('the box\'s program asks for root\'s file (review 6629, R2-F1 and R2-F2)', () => {
-  const ASK = 'chown root:root -- "$t"';
+  const ASK = 'chown root:root "$t"';
   const wrong = (ask: string): string => PROGRAM.replace(ASK, () => ask);
 
   it('the program the lane sends gives the file to root and root\'s group, at 0644, and to nobody else', () => {

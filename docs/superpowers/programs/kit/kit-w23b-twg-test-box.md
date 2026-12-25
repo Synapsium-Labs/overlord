@@ -352,6 +352,14 @@ throwaway implementation, but no list of them was kept. The first row holds the 
 
 `ccd/ccrc-testbox-admin` goes from 1878 code lines to 1882, under its cap of 1885. The `tools-home` part stays where it is.
 
+### What the first CI run found
+
+Two whole-tree guards were red on the first push, and neither was in the local runs before it:
+
+- `ccd-child-tmpdir.test.ts` (D-3510): the box's program wrote `chown` and `chmod` with a `--` after the owner and the mode, which
+  only GNU takes. The `--` is gone. The path is always one `mktemp` made in an absolute folder, so it never starts with a dash.
+- `testbox-pins.test.ts` (D-7402): the new test file names a box setting, so it joins the list of files that do.
+
 ### What only a real box shows
 
 The tests cannot run as root. They show that the program asks for root's owner and group and for mode 0644, not what the disk holds.
