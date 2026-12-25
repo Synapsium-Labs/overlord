@@ -21,7 +21,8 @@ This spec decides:
 - **The terminal (§7).** `overlord kit show` prints the document. `overlord kit apply <file>` previews, asks, and stages the
   file for the console, where the operator confirms it once through the one writer.
 
-The reader should check §3's refusal order, §6's two confirms, §7's staging, and the slices in §10.
+The reader should check §3's refusal order, §6's install names and two confirms, §7's staging, the slices in §10 and the
+acceptance examples in §13.
 
 ## 1. Context
 
@@ -54,48 +55,68 @@ checked against the store as it stands when it is applied.
   "storeDigest": "9b1c…64 hex",
   "sources": [
     { "name": "claude-plugins-official", "kind": "github", "location": "anthropics/claude-plugins-official", "trusted": true },
-    { "name": "github:owner/repo", "kind": "github", "location": "owner/repo", "trusted": false }
+    { "name": "owner-tools", "kind": "github", "location": "owner/tools", "trusted": false }
   ],
   "packages": [
-    { "name": "review-tools", "source": "claude-plugins-official", "version": "1.4.0" },
-    { "name": "ui-design", "install": { "kind": "repo", "repo": "owner/repo", "path": ".claude/skills/ui-design", "ref": "3f2a9c1" } }
+    { "name": "review-tools@claude-plugins-official", "source": "claude-plugins-official", "version": "1.4.0" },
+    { "name": "lint-rules@owner-tools", "source": "owner-tools", "version": "5d41402abc4b" },
+    { "name": "ui-design@owner-ui-kit",
+      "install": { "kind": "repo", "repo": "owner/ui-kit", "path": "skills/ui-design", "ref": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b" } }
   ],
   "layers": {
-    "role": { "worker": ["review-tools", "ui-design"], "reviewer": ["review-tools"], "coordinator": [] },
-    "project": { "project-a": ["review-tools"] }
+    "role": {
+      "worker": ["review-tools@claude-plugins-official", "ui-design@owner-ui-kit"],
+      "reviewer": ["review-tools@claude-plugins-official"],
+      "coordinator": []
+    },
+    "project": { "project-a": ["lint-rules@owner-tools"] }
   }
 }
 ```
-*Example 1. Version 1 of the kit document. The second package line is an install (§6).*
+*Example 1. Version 1 of the kit document. The third package line is an install (§6): a skill in the repository
+`owner/ui-kit`, whose source the store will name `owner-ui-kit`, so its package is `ui-design@owner-ui-kit`.*
 
 | Field | What it holds | What an apply may change |
 |---|---|---|
 | `version` | `1`. Any other value is refused `document-version` | Nothing |
 | `storeDigest` | sha-256 over the canonical form of the other three sections, as read | Nothing: it is the stale-edit guard (§4) |
 | `sources[]` | Every stored source: name, kind, location, trusted | `trusted` only. Kind and location must match the store (`source-differs`) |
-| `packages[]`, a stored line | Every stored package: name, source, version | Nothing. Every field must match the store (`package-differs`) |
-| `packages[]`, an install line | A name and an `install` object in wave 25's install source grammar | Starts an install of that source (§6) |
-| `layers.role` | Role key to package names; the key is a fleet role | The whole list, adding or removing names |
-| `layers.project` | Project key to package names; the key is a workspace project name | The whole list, adding or removing names |
+| `packages[]`, a stored line | Every stored package: its stored name, source, version | Nothing. Every field must match the store (`package-differs`) |
+| `packages[]`, an install line | A stored name the install will record, and an `install` object in wave 25's install source grammar | Starts an install of that source (§6) |
+| `layers.role` | Role key to stored package names; the key is a fleet role (`bad-role` otherwise) | The whole list, adding or removing names |
+| `layers.project` | Project key to stored package names; the key is a workspace project name (`bad-project` otherwise) | The whole list, adding or removing names |
 
 *Table 2. The fields of version 1.*
 
 The rules of the shape:
 - **Names and versions only.** No command, path on a box, credential or hook body is ever in the document, as no kit read
   carries one today.
+- **Every package is named by its stored name.** A stored package's name is always `<plugin>@<source>` (wave 25's checked
+  package rule), and that is the name `GET` prints, a layer lists and an install line carries. So a document copied from `GET`
+  and pasted back round-trips unchanged, and a name is never matched by its plugin part alone. How an install line's name is
+  checked before anything applies is §6's.
 - **One reader.** `readKitDocument` in `shared/` reads the document for both the console's local check and the server. It
-  refuses an unknown key at any level (`unknown-field`, naming its path) and a missing section (`missing-field`), so a
-  document written for a newer server is refused rather than partly applied. The install object is read by wave 25's
-  `readKitInstallSource`, its one reader, never a copy.
+  refuses text that is not JSON or a field of the wrong type (`bad-document`, naming its path), an unknown key at any level
+  (`unknown-field`, naming its path), a missing section (`missing-field`), and two package lines or two source lines with one
+  name (`duplicate-name`), so a document written for a newer server is refused rather than partly applied. The install
+  object is read by wave 25's `readKitInstallSource`, its one reader, never a copy; an object it does not accept is refused
+  `bad-source`, wave 25's word for the same body at its own door.
 - **Layers are replaced, the store is not.** A stored layer missing from the document is emptied (stored as an empty list,
   as the layer door stores one), and the preview shows each removed name. A stored package or source missing from the
   document is refused by name (`package-missing`, `source-missing`): the store keeps every package and source, because a
   running session's pin (K8) may name it and no door deletes one. A source line the store lacks is refused
   (`unknown-source`): a source enters the store only through an install. Ruled by the coordinator on its structured ask
   (D-10022).
-- **The built-in `ccrc` package is in no layer.** Every kit holds it (K12), so a layer naming it is refused as the layer
-  door refuses it.
-- **Size.** A document over 256 KiB is refused `too-large` before it is parsed.
+- **The built-in `ccrc` package is in no layer.** Every kit holds it (K12), so a layer naming it is refused `unknown-package`,
+  as the layer door refuses it. A gateway service's built-in package may stand in a layer, as the layer door allows.
+- **Size.** The preview and the writer carry the document as text, as the settings apply carries its paste, so a document over
+  256 KiB is refused `too-large` before it is parsed.
+- **Masked like every kit read.** `GET /api/kit/document` and `GET /api/kit/document/staged` join `MASKED_GET_ROUTES`, beside
+  `/api/kit`, `/api/kit/drift`, `/api/kit/seed` and `/api/kit/installs`, and the preview's answer passes the write-answer
+  mask. A name is text a home, an operator or a third party's marketplace wrote, and a staged document is whatever a
+  terminal sent. The store's name grammar makes a masker hit unlikely; when one happens, the masked name no longer matches
+  the store, so the apply refuses that line by name (`package-differs`, `package-missing` or `unknown-package`) and writes
+  no masked name. The mask fails safe, and the operator edits the layers that name that package with the Kit screen's buttons.
 
 ## 3. One writer
 
@@ -105,7 +126,7 @@ change, and one new store writer, `applyKitDocument` in `kitStore.ts`, writes th
 
 ```mermaid
 flowchart TD
-  A["PUT /api/kit/document<br/>body: document, planHash"] --> G["Account gate, no step-up<br/>auth-off dark, unauthenticated"]
+  A["PUT /api/kit/document<br/>body: document text, planHash"] --> G["Account gate, no step-up<br/>auth-off dark, unauthenticated"]
   G --> R["readKitDocument<br/>shape and version"]
   R --> D{"storeDigest equals<br/>the live store's?"}
   D -- "no" --> S["store-moved<br/>with the current digest"]
@@ -122,30 +143,63 @@ flowchart TD
 ```
 *Figure 1. The one writer. Every arrow that ends in a refusal writes nothing.*
 
-**The same deciders as the buttons.** For every layer the planner asks `layerSeedRefusalOf` (no role layer before the seed),
-`layerRefusalOf` (an unknown package, a version that is not concrete, or a package that may carry a hook in the Overlord's
-role layer: the Overlord's hook refusal), and `layerWidens`. For each added name in a layer a Live Kit launch row composes, it
-asks `layerStoreCheckNeededOf` and `layerStoreRefusalOf`, reading the package store census once per apply, outside any hold,
-only when one is needed. For each source whose `trusted` moves to true it records a widening, as the source door's step-up
-does. For an install line it asks wave 25's `installStartRefusalOf`. No rule is written a second time: a refusal set lives
-where the button's door already reads it.
+**The same deciders as the buttons.** The planner first compares each layer in the document with the stored one. A layer
+whose sorted, unique list equals the store's is kept and asked nothing, exactly as the layer door asks nothing of a layer
+nobody writes. So an unedited document from `GET` plans as no change and applies as no change, and an unrelated edit (say,
+distrusting one source) is never blocked by a layer it leaves alone. For every changed layer (a new list, or a stored layer
+the document empties) the planner asks, in the layer door's order:
+- `layerSeedRefusalOf`: `seed-first` for a role layer before the seed. A project layer is never refused by it, as at the
+  layer door.
+- `layerRefusalOf`: `unknown-package`, `version-not-concrete`, or, in the Overlord's role layer, `overlord-hook` for a package
+  that may carry a hook.
+- `layerStoreCheckNeededOf` and `layerStoreRefusalOf`, for each name added to a layer that a Live Kit launch row composes:
+  `kit-store`, or `store-unmeasured` and `store-unreadable` when the fleet box's package store cannot be listed
+  (`layerStoreWordOf`'s three words). The package store census is read once per apply, outside any hold, and only when one
+  is needed.
+- `layerWidens`, for the step-up.
+
+A kept layer that one of these rules would refuse today is shown in the preview's **Kept as is** group with its word (a
+version recorded before Kit W24 that is not concrete, say), never a block: it was stored before and nothing writes it now,
+as at the layer door, and the launch-time decider (`decideKit`) still refuses it at launch. For each source whose `trusted`
+moves to true the planner records a widening, as the source door's step-up does. For an install line it asks §6's name
+check and wave 25's `installStartRefusalOf`. No rule is written a second time: a refusal set lives where the button's door
+already reads it, and the document door answers with the button door's own words.
+
+**Install lines before slice 3.** Slices 1 and 2 ship a reader that accepts an install line and a live writer, and each merge
+releases. Until slice 3 the planner refuses every install line `install-unavailable`, with a detail that this server does not
+yet apply install lines, and writes nothing. Slice 3 replaces that refusal with §6.
 
 **The step-up.** The door asks the account gate first with no step-up, so the caller is known before the body or the store is
 read, exactly as the layer door does. When the plan widens (a layer gains a name, or a source becomes trusted) it asks the
 gate again with the step-up, once for the whole document. A narrowing document (names only removed, sources only
 distrusted) takes no step-up.
 
-**All or nothing.** `applyKitDocument` writes every change in one transaction: each layer through the layer writer's inner
-function, each trust through the trust writer's, an install's row through `startInstall`'s guard (§6), and one `document`
-event with the counts. It re-reads the store and re-checks the digest inside the transaction, so a write that raced the
+**All or nothing.** `applyKitDocument` writes every change in one transaction: each changed layer through the layer writer's
+inner function, each trust through the trust writer's (`trustIn`, which exists), an install's row through `startInstall`'s
+guard (§6), and one `document` event with the counts. Today only the trust writer has an inner function: `setLayer` opens its
+own `BEGIN IMMEDIATE`. So slice 2's implementation first extracts `setLayer`'s body into an inner function (`layerIn`, the
+`trustIn` shape) that writes inside the caller's transaction, and `setLayer` becomes the transaction around it. The layer
+door's behaviour does not change, and `applyKitDocument` and, in slice 3, `recordInstall` call the inner function. It re-reads the store and re-checks the digest inside the transaction, so a write that raced the
 door's read is refused `store-moved`, never applied over. The settings apply answers per line instead, because its lines go
 to many owners; every kit fact lives in one database, so one transaction is possible and is the honest answer.
 
-**Refusal order.** The order is the order the operator can act on: the gate's words, the shape (`too-large`,
-`document-version`, `unknown-field`, `missing-field`), `seed-first` on an unseeded store, `store-moved`, then the plan's refusals
-all together (each line named with its word: `package-missing`, `source-missing`, `unknown-source`, `package-differs`,
-`source-differs`, `unknown-package`, `version-not-concrete`, `overlord-hook`, `kit-store`, `install-busy`, `one-install`), then
-`plan-moved`, then the step-up.
+**Refusal order.** The order is the order the operator can act on. Each step answers before the next is asked, and every
+refusal writes nothing:
+
+| Step | Words | Answered how |
+|---|---|---|
+| 1. The gate | `auth-off` while sign-in is dark, `unauthenticated` without a session | Before the body is read |
+| 2. The shape (`readKitDocument`) | `too-large`, `bad-document`, `document-version`, `unknown-field`, `missing-field`, `duplicate-name`, `bad-source`, `bad-role`, `bad-project` | Each with its path |
+| 3. The kit store | `store-unavailable` (no coordination store on this server), `store-unreadable` (a stored row no longer parses) | As every kit door answers them |
+| 4. Staleness | `store-moved`, with the current digest | §4 |
+| 5. The plan, all together | `package-missing`, `source-missing`, `unknown-source`, `package-differs`, `source-differs`, `seed-first`, `unknown-package`, `version-not-concrete`, `overlord-hook`, `kit-store`, `store-unmeasured`, `store-unreadable`, `install-unavailable` (before slice 3), then from slice 3 `install-name`, `one-install`, `install-busy` and `installStartRefusalOf`'s own words | Each line named with its word |
+| 6. The preview moved | `plan-moved`, with the new preview | §4 |
+| 7. The step-up | The account gate's step-up words | Only when the plan widens |
+
+*Table 2a. The writer's refusals, in order.*
+
+`store-unreadable` answers at two steps with two details, as it does at the layer door: at step 3 the kit store's own rows,
+at step 5 the fleet box's package store.
 
 **What the door never does.** It consults no box token, has no EXEMPT row, writes no file, and logs or journals no document
 text (the settings apply's rule: the paste never leaves the request). A session holds no console session, so no session can
@@ -181,12 +235,13 @@ package store census, whether the install lane is busy), so the operator confirm
 
 | Group | Example line |
 |---|---|
-| Added | `worker role: adds ui-design` |
-| Removed | `project-a: removes review-tools`; `coordinator role: emptied (had 2 packages)` |
-| Newly trusted | `source github:owner/repo: newly trusted` |
-| No longer trusted | `source github:owner/repo: no longer trusted` |
-| A hook | `review-tools carries a hook (PreToolUse) and joins the worker role`; `x may carry a hook (its parts were not measured)` |
-| Installed | `installs ui-design from owner/repo at 3f2a9c1: what it brings is shown on its confirm screen` |
+| Added | `worker role: adds review-tools@claude-plugins-official` |
+| Removed | `project-a: removes lint-rules@owner-tools`; `coordinator role: emptied (had 2 packages)` |
+| Newly trusted | `source owner-tools: newly trusted` |
+| No longer trusted | `source owner-tools: no longer trusted` |
+| A hook | `review-tools@claude-plugins-official carries a hook (PreToolUse) and joins the worker role`; `lint-rules@owner-tools may carry a hook (its parts were not measured)` |
+| Installed | `installs ui-design@owner-ui-kit from owner/ui-kit at 9f86d081884c, and it joins the worker role on its own confirm: what it brings is shown on its confirm screen` |
+| Kept as is | a kept layer a rule would refuse today, with its word: `reviewer role keeps old-tool@owner-tools: version-not-concrete (refused at launch, not written now)` |
 | Refused | each refused line with its word and one sentence |
 
 *Table 4. The preview's groups.*
@@ -197,7 +252,10 @@ same text in the console and the terminal. The preview names whether the apply w
 one **Confirm** (open-install §4: "sees each change in plain words … and confirms once").
 
 The preview answers while sign-in is dark, as the settings Check does, because it changes nothing. It takes a console session,
-or the box token for the terminal (§7).
+or the box token for the terminal (§7). With sign-in armed, the session gate refuses a cookieless call that has no row in
+`auth/gate.ts`'s EXEMPT table, so the preview door gets one, the dual-credential shape of `GET /api/settings`: it checks the
+box token in its own `onRequest` when no session is present, and a caller holding neither is refused before the body is
+read. Without that row, `overlord kit apply` would be refused at its first step on an armed box.
 
 ## 6. A package line that is an install
 
@@ -224,14 +282,32 @@ sequenceDiagram
 - **Why two confirms.** What a package brings, hooks included, is known only after the test box has fetched and checked it.
   The document's confirm covers everything that is known when it is pressed. The install's own screen then shows what it
   brings, as §3 requires.
-- **The joins.** The document's apply starts the install and records which layers name the new package (its joins) on the
-  install row, a new additive column. The layer itself is not written yet: a layer naming a package the store does not hold is
-  refused by `layerRefusalOf`, and that rule stays.
+- **The line's name.** An install line's `name` is the stored name, `<plugin>@<source>`, of the package the operator expects
+  the install to record. Before anything applies, the planner refuses `install-name` for a name no install of that source can
+  make:
+  - a name that is not one plugin name (`KIT_PLUGIN_NAME_RE`), one `@` and one source name, or that the store's name rules
+    (`KIT_STORE_NAME_RE`) refuse;
+  - for a `repo` install, a source part other than the one wave 25 derives from the repository (`owner/ui-kit` becomes
+    `owner-ui-kit`);
+  - for a `marketplace-plugin` install, a plugin part other than the line's `plugin`.
+
+  A part that is known only once the test box has read the tree (a marketplace's own name, or the plugin name inside a
+  repository's plugin manifest) cannot be checked before the fetch. A wrong guess there is a join no checked package matches,
+  dropped and named on the install's screen (below).
+- **The joins.** A layer may name a package the store does not hold yet only as a join of the document's install line:
+  - for a `repo` or `marketplace-plugin` install, which records one package, the join is the line's own name;
+  - for a whole `marketplace` install, which records every package of the marketplace, the line's name is the stored name of
+    one of them, and each other package joins a layer by its own full stored name with the same source part as the line's
+    name. A layer naming `a@market` and `b@market` beside the line `a@market` joins both.
+
+  Any other name the store lacks is refused `unknown-package`, as today. The document's apply starts the install and records
+  the joins (each layer and the stored name it adds) on the install row, a new additive column. The new names are not written
+  to their layers yet: a layer naming a package the store does not hold is refused by `layerRefusalOf`, and that rule stays.
 - **The install's confirm.** Its screen lists the joins. Wave 25's `installActOf` gains a fourth step-up arm: an install with
-  joins widens those layers. `recordInstall`, in its one transaction, adds each checked package whose name equals the line's
-  name to each joined layer through the layer writer's inner function, after asking `layerRefusalOf` again. A join that rule
-  refuses (a package that may carry a hook, joining the Overlord's role layer) is dropped and named on the screen. So is a join
-  whose name no checked package has.
+  joins widens those layers. `recordInstall`, in its one transaction, adds each checked package whose stored name equals a
+  join's name to that join's layer, through the layer writer's inner function (§3), after asking `layerRefusalOf` again. A join
+  that rule refuses (a package that may carry a hook, joining the Overlord's role layer) is dropped and named on the screen. So
+  is a join whose name no checked package has.
 - **An update.** An install line whose name the store already holds is an update: the catalogue row moves to the new version
   when it is recorded, as in wave 25, whose second step-up arm already covers a package a layer names.
 - **One at a time.** The lane holds one install at a time. A document with two install lines is refused `one-install`, and a
@@ -270,19 +346,36 @@ sequenceDiagram
 *Figure 3. `overlord kit apply <file>`. The terminal writes no kit fact; only the operator's confirm in the console does.*
 
 - **`overlord kit show`** reads `GET /api/kit/document` through `ccrc-api kit show`, as `overlord settings export` reads its
-  document. It only reads, so it is open to every session (D-10024).
+  document, and prints it. It only reads, so it is open to every session (D-10024, the coordinator's call 7496, which the
+  operator may overturn). The read is new in this wave: the only box-token kit read today is `GET /api/kit/route`, one
+  project's plain-role kit. What the wider read holds, and why none of it is secret:
+  - source names, kinds and trust flags, and source locations, which ccd cleaned when it recorded them (userinfo stripped,
+    query and fragment dropped, local paths blanked) or which are the public `owner/repo` an install named;
+  - stored package names and versions: plugin and source names, and a version number or a commit's first 12 hex;
+  - every role and project layer's key and package names; project names are what every session already reads through the
+    registry;
+  - the store digest, a hash of the above.
+
+  No credential, command, hook body or path on a box is in it. A session that reads it learns which packages each role and
+  project gets, and gains no way to change any of it.
 - **`overlord kit apply <file>`** is the operator's. Like `overlord auth on` it refuses inside a Claude Code session, without a
-  terminal and inside a `cc-*` pane (`_ccrc_operator_only`): speed bumps, not walls. The classifier's forbidden row, the
-  session hook and the child deny file name it under both names. It reads the file once, asks for the preview, prints it, asks
-  `[y/N]`, and on yes stages the document and prints the console link. It writes nothing on the box.
+  terminal and inside a `cc-*` pane (`_ccrc_operator_only`): speed bumps, not walls. Under both names (`ccrc kit apply` and
+  `overlord kit apply`), as `settings apply` is, the classifier's forbidden row (`approvalguard.ts`), the session hook's child
+  deny arm, the child deny file (`childDenyRules`, `shared/api.ts`) and its bash twin (`ccd/install-session-hooks.sh`) name it.
+  It reads the file once, asks for the preview, prints it, asks `[y/N]`, and on yes stages the document and prints the console
+  link and the staged document's short digest (its first 12 hex of the sha-256 over the document text as staged). It writes
+  nothing on the box.
 - **The stage door** holds one staged document in the server's memory, never a file or a table: a new stage replaces the old
   one, and a staged document expires after 15 minutes or at a restart. It accepts only a document that reads and plans
-  (refusals are answered, not staged). Its `ccrc-api kit stage` row is refused by the session hook to every session, as the
-  quiz record row is.
+  (refusals are answered, not staged), and answers the short digest. Its `ccrc-api kit stage` row (`overlord-api kit stage`
+  too) is the operator's shell's alone: the session hook refuses it to every session, child or not, as its quiz arm refuses the
+  quiz record row, and it is in no classifier row, as the quiz rows are not.
 - **The console** shows a staged document on the Kit screen as "from a terminal on this fleet, not proven to be yours: read
-  every line", opens it in Edit as JSON with its live preview, and applies it only through `PUT /api/kit/document`, with the
-  step-up when it widens. A stage is attribution, not authentication: a session that ran past the speed bumps could stage a
-  document, and that document still changes nothing until the operator confirms it.
+  every line", with its short digest, opens it in Edit as JSON with its live preview, and applies it only through
+  `PUT /api/kit/document`, with the step-up when it widens. The operator compares the digest with the one their terminal
+  printed, so a document another stage swapped in between the terminal's stage and the console's read shows as a different
+  digest. A stage is attribution, not authentication: a session that ran past the speed bumps could stage a document, and that
+  document still changes nothing until the operator confirms it.
 
 ## 8. What is reused
 
@@ -297,7 +390,7 @@ deciders as the only rules.
 | The paste never leaves the request | Settings apply's rule | No log or journal holds document text | Same reason |
 | Problem shape: a path and a word, never a value | `checkDocumentText` | `readKitDocument`'s refusals | The console marks the line |
 | A terminal read through `ccrc-api` | `overlord settings export` | `overlord kit show` | One client holds the box token |
-| A box-token stage confirmed in the console | The quiz record and confirm pair | `overlord kit apply` | A terminal cannot hold the step-up |
+| A box-token stage confirmed in the console | The quiz record and confirm pair | `overlord kit apply`, with the staged digest on the terminal and the card, as the quiz report's sha is | A terminal cannot hold the step-up, and the operator can tell their document from a swapped one |
 | Every kit rule | `decideKit.ts`, `kitArm.ts`, `installDecide.ts` | Asked by `planKitDocument` | One writer of each rule |
 
 *Table 5. Reused, and why.*
@@ -322,6 +415,7 @@ are wave 27's, through the same door.
 | A newer server, an older console | The old console never asks the new doors |
 | An older ccd or agent on the fleet box | The store check uses the existing census read; a box without its verb refuses as the layer door refuses today. An install's confirm refuses `fleet-not-ready` as in wave 25 |
 | A version 2 document on a version 1 server | Refused `document-version`, never partly applied |
+| A document with an install line on a server with slice 2 but not slice 3 | Refused `install-unavailable`, never partly applied |
 | A rollback below this wave with an install holding joins | The older server reads the install row without the new column; its confirm records the package and joins nothing. The preview of the next read shows the layers as they are |
 | An older `ccrc-api` without the `kit` rows | `overlord kit show` and `apply` say so and change nothing; both ship in one tree |
 
@@ -337,13 +431,15 @@ Each slice is delivered by its own tests PR, then its implementation PR, in this
 | # | Slice | Ships | Scenarios |
 |---|---|---|---|
 | 1 | `kit-document-read` | The shape and its reader, the composer and digest, `GET /api/kit/document`, Edit as JSON read only with Copy, `overlord kit show` | TBD-read, TBD-show, TBD-unreadable |
-| 2 | `kit-document-apply` | The planner, the preview door, the one writer, the stale and plan refusals, Preview and Confirm in Edit as JSON | TBD-narrow, TBD-widen, TBD-stale, TBD-refusals |
-| 3 | `kit-document-install` | Install lines, the joins column, the install confirm's fourth step-up arm and its joins | TBD-install, TBD-install-busy, TBD-join-refused |
-| 4 | `kit-document-terminal` | The stage door, the staged read, the Kit screen's staged card, `overlord kit apply`, the hook, classifier and child deny rows | TBD-stage, TBD-operator-only, TBD-expire |
+| 2 | `kit-document-apply` | The planner (install lines refused `install-unavailable`), the preview door and its EXEMPT row, `layerIn`, the one writer, the stale and plan refusals, Preview and Confirm in Edit as JSON | TBD-narrow, TBD-widen, TBD-stale, TBD-refusals |
+| 3 | `kit-document-install` | Install lines and their name check, the joins column, the install confirm's fourth step-up arm and its joins | TBD-install, TBD-install-busy, TBD-join-refused |
+| 4 | `kit-document-terminal` | The stage door and its digest, the staged read, the Kit screen's staged card, `overlord kit apply`, the hook, classifier, child deny file and bash twin rows | TBD-stage, TBD-operator-only, TBD-expire |
 
 *Table 7. The slices.*
 
-Slices 1 and 4 touch `ccd/ccrc`, which another run holds today; the plan orders them around it.
+Slices 1 and 4 touch `ccd/ccrc`, which another run held when this spec was written. A slice is one tests PR and one
+implementation PR, never two pairs. If `ccd/ccrc` cannot be claimed when slice 1 starts, `overlord kit show` and its
+`ccrc-api` row move to slice 4, and TBD-show moves with them; the plan says how.
 
 ## 11. Promise delta
 
@@ -367,16 +463,41 @@ out of scope:
 ## 12. Testing and proof
 
 - **Each guard ships with a test that goes red without it**, measured by mutating the guard: the digest check inside the
-  transaction, each planner refusal, the step-up on a widening, the `planHash` check, the one-install rule, the joins' second
-  `layerRefusalOf`, the stage door's refusal to stage a refused document, and every operator-only speed bump.
+  transaction, each planner refusal, the kept-layer rule, the step-up on a widening, the `planHash` check, the preview door's
+  EXEMPT row, `install-unavailable`, `install-name`, the one-install rule, the joins' second `layerRefusalOf`, the stage
+  door's refusal to stage a refused document, the staged digest, and every operator-only speed bump.
 - **The same deciders.** A table test drives the layer door and the document door with the same changes and asserts the
   same refusal words, so a rule cannot drift between them.
+- **An unedited document is no change.** A document read from `GET` and applied back unchanged plans as no change and writes
+  nothing, also when a kept layer holds a package a rule would refuse today; that layer shows in **Kept as is**.
 - **Fixture homes only.** The `ccd/ccrc` tests run against a fixture `HOME`; nothing writes under the kit store's
   directories on a real box.
 - **Census.** The new doors join a hand-kept `KIT_DOCUMENT_DOORS`, checked against their file in both directions, and the
   census's sentence that only `routes.ts` consults the box token names the document file's box-token doors.
 - **Console.** Preview and Confirm are exercised with a widening, a narrowing, a stale document and a staged one; the staged
-  card's warning is asserted.
+  card's warning and digest are asserted.
+
+## 13. Acceptance examples
+
+Each scenario is one row; the slice that delivers it is in Table 7.
+
+| Scenario | Given | When | Then |
+| --- | --- | --- | --- |
+| TBD-read | A seeded kit store with sources, packages and role and project layers | The console or a box-token caller reads `GET /api/kit/document` | The answer is version 1 with every source, package and layer, names and versions only, every package by its stored name, and a digest that ignores layer order |
+| TBD-show | The same store, and a session in a fixture home | It runs `overlord kit show` | The same document is printed and nothing is written; the verb is open inside a session |
+| TBD-unreadable | A stored kit row that no longer parses | The document is read | The read answers `store-unreadable` and never a smaller document |
+| TBD-narrow | A document from `GET` that removes a name from a layer and distrusts a source | The operator previews and confirms it | The preview shows the removal and the distrust, the apply asks no step-up, writes both in one transaction with one `document` event, and answers the new digest |
+| TBD-widen | A document that adds a stored package to a layer and trusts a source | The operator confirms it | The account gate asks the step-up once for the whole document before anything is written |
+| TBD-stale | A document whose digest is from a store that has moved since, or whose preview's live facts have moved | The operator confirms it | It is refused `store-moved` with the current digest, or `plan-moved` with the new preview, and nothing is written, also when the store moves inside the writer's transaction |
+| TBD-refusals | Documents each breaking one rule of Table 2a, an unedited document over a kept refusable layer, and an install line before slice 3 | Each is previewed and applied | Each is refused whole with the layer door's own word and its line named; the unedited one plans as no change with the layer under Kept as is; the install line is refused `install-unavailable` |
+| TBD-install | A document whose install line names `ui-design@owner-ui-kit` and whose worker layer names it | The operator confirms the document, then the install on its own screen | The document starts the install and records the join; the install's confirm asks the step-up and adds the package to the worker layer in its one transaction |
+| TBD-install-busy | Another install fetching, or a document with two install lines, or a line whose name the install cannot make | The document is applied | It is refused `install-busy`, `one-install` or `install-name` before any write |
+| TBD-join-refused | An install whose join puts a package that may carry a hook into the Overlord's role layer, or names a package no checked package matches | The operator confirms the install | That join is dropped and named on the screen, and the other joins are added |
+| TBD-stage | The operator's terminal with a document file | They run `overlord kit apply <file>` and answer yes | The terminal prints the preview, stages the document and prints its short digest; the console's Kit screen shows the staged card with the same digest, and confirming applies it only through `PUT /api/kit/document` |
+| TBD-operator-only | A Claude Code session, a call without a terminal, a `cc-*` pane, and a child session | Each runs `overlord kit apply`, `ccrc kit apply` or the `ccrc-api kit stage` row | Each is refused: the speed bumps, the classifier's row, the hook's arms, the child deny file and its bash twin |
+| TBD-expire | A staged document | 15 minutes pass, the server restarts, or a second stage arrives | The staged read answers none, or the newer document with its own digest |
+
+*Table 8. Acceptance examples.*
 
 ## Where things stand
 
@@ -389,10 +510,18 @@ out of scope:
   one install line per apply (the coordinator, call 7129, D-10021).
 - The document replaces layers and trust, never deletes a package or source, and a source enters only through an install (the
   coordinator, on its structured ask, D-10022).
+- Every package is named by its stored name, `<plugin>@<source>`, in stored lines, install lines and layer joins, and a name no
+  install can make is refused `install-name` before anything applies (the coordinator, call 7494).
+- The planner asks the layer rules of changed layers only, as the layer door does; an unedited document is no change, and a
+  kept layer a rule would refuse is shown, not blocked (the coordinator, call 7495).
+- `overlord kit show` is open to every session and only reads; only `overlord kit apply` is operator-only (the coordinator,
+  call 7496, D-10024; a big call the operator may overturn).
 
 ### Waiting on you
 
 - The plan's approval (the plan-approved gate), after the review run reads this PR.
+- Whether `overlord kit show` stays open to every session (call 7496). Making it operator-only too changes §7's first bullet,
+  D-10024 and TBD-show, and nothing else.
 
 ### Later
 
