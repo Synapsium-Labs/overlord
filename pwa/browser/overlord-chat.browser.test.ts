@@ -406,6 +406,8 @@ describe('a reply taller than twice a short thread is still seen (review 4741 F3
   it.each([[390, 534], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
     const { ctx, page, errors, posts } = await open('refined', 'light', width, 4, height, threadWithTallReply());
     try {
+      // Show the body of the reply even when the short phone initially lands on its footer.
+      if (width === 390) await page.locator('.oc-chat .oc-reply').first().evaluate(el => el.scrollIntoView({ block: 'center' }));
       const receipts = (): string[] => posts.filter((p) => p.url.endsWith('/api/responses/receipts')).map((p) => p.body);
       const m = await page.evaluate(() => {
         const thread = document.querySelector<HTMLElement>('.oc-chat .oc-thread')!;

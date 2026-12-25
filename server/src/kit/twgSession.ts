@@ -11,12 +11,13 @@ import path from 'node:path';
 import type { TwgRefusal } from '../../../shared/refusal.js';
 import { ptySpawn } from '../pty.js';
 import { ensureTwgSlot, readTwgBinary } from './twgBinary.js';
+import { twgGroupsOf, type TwgGroup, type TwgGroupDeps } from './twgGroup.js';
 import { twgAnswerOf, twgOutcomeOf, twgSignInStepOf } from './twgOutcome.js';
 import { twgArgvOf, twgEnvOf, twgExecOf } from './twgPolicy.js';
 
 export type TwgSignInWord = Extract<TwgRefusal,
   'twg-busy' | 'twg-sign-in-unreadable' | 'twg-binary-unplaced' | 'twg-binary-mismatch' | 'twg-unreadable'
-  | 'twg-upgrade-required' | 'twg-usage' | 'twg-platform-unsupported'>;
+  | 'twg-upgrade-required' | 'twg-platform-unsupported'>;
 
 export interface TwgPty {
   pid: number;
@@ -26,7 +27,7 @@ export interface TwgPty {
   kill(signal?: string): void;
 }
 
-export interface TwgSignInDeps {
+export interface TwgSignInDeps extends TwgGroupDeps {
   slot: string;
   pin: { version: string; sha256: string };
   /** The server's one pty spawner when absent. */
@@ -36,8 +37,6 @@ export interface TwgSignInDeps {
   promptMs?: number;
   /** The whole flow's bound: 330 000 ms when absent (the grant polls for 300 s, measured). */
   flowMs?: number;
-  /** Stops a process group: `process.kill(-pid, sig)` when absent. */
-  killGroup?: (pid: number, sig: NodeJS.Signals) => void;
   /** The command's builder, the runner's own: `twgExecOf` when absent. */
   exec?: typeof twgExecOf;
 }
@@ -62,19 +61,14 @@ export interface TwgSignIn {
   /** True when a flow of that owner was running and is now stopped; the owner then reads `none`. */
   cancel(owner: string): boolean;
   /** Runs `act` while no sign-in runs and none can begin (sign-out's hold): every flow still running is ended whoever began it,
-   *  its whole group signalled, a start still being prepared is refused `twg-busy`, and `act` waits until each sign-in counts as
-   *  gone: its leader has exited and no SIGKILL is still owed to its group. One that ended by itself counts as gone at its leader's
-   *  exit, its group neither signalled nor probed (PR B, Task 12b). `busy`: one did not count as gone in time, and `act` did not
-   *  run. */
+   *  a start still being prepared is refused `twg-busy`, and `act` waits until each sign-in counts as gone: its leader has exited
+   *  and no process of its group is left, one that ended by itself included. `busy`: one did not count as gone in time, and `act`
+   *  did not run. */
   withNone<T>(act: () => Promise<T>): Promise<{ kind: 'done'; value: T } | { kind: 'busy' }>;
 }
 
 /** How long a device code works once shown: wave 22 measured `twg login` counting down 300 s (w5a-twg-measure.md, 4d). */
 export const TWG_DEVICE_WINDOW_MS = 300_000;
-/** SIGTERM to SIGKILL on a stopped group. */
-const KILL_GRACE_MS = 2000;
-/** How long `withNone` waits for the groups it killed to be gone. */
-const GONE_MS = 3000;
 /** Once the device prompt is answered and the n sent, only the tail is kept: it classifies the exit. */
 const TAIL_CHARS = 4096;
 /** The most terminal states kept at once (one per console session). */
@@ -83,6 +77,8 @@ const MAX_KEPT = 32;
 interface Flow {
   owner: string;
   pty: TwgPty;
+  /** Its process group, and whether anything of it is left. */
+  group: TwgGroup;
   callDir: string;
   /** When the flow's own bound ends it. */
   endsAt: number;
@@ -92,15 +88,10 @@ interface Flow {
   device: boolean;
   nSent: boolean;
   ended: boolean;
-  /** The leader has exited. With no SIGKILL still owed to its group, the flow counts as gone; its group is not probed. */
-  exited: boolean;
-  gone: Promise<void>;
-  setGone: () => void;
   /** Settles `start` once; null after it settled. */
   settleStart: ((s: TwgSignInStart) => void) | null;
   promptTimer: ReturnType<typeof setTimeout> | null;
   flowTimer: ReturnType<typeof setTimeout> | null;
-  killTimer: ReturnType<typeof setTimeout> | null;
 }
 
 /** An outcome that is not signed-in or timed-out, as the word a console is told. */
@@ -108,8 +99,7 @@ function wordOfRun(exit: number | null, transcript: string): TwgSignInWord {
   const o = twgOutcomeOf({ act: 'login', exit, stdout: transcript, stderr: '', timedOut: false, tooLarge: false });
   const a = twgAnswerOf(o, { paths: [] });
   if (a.kind === 'answer') return 'twg-sign-in-unreadable';
-  if (a.word === 'twg-upgrade-required' || a.word === 'twg-usage') return a.word;
-  return 'twg-unreadable';
+  return a.word === 'twg-upgrade-required' ? a.word : 'twg-unreadable';
 }
 
 export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
@@ -119,14 +109,13 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
   const now = deps.now ?? Date.now;
   const promptMs = deps.promptMs ?? 15_000;
   const flowMs = deps.flowMs ?? 330_000;
-  const killGroup = deps.killGroup ?? ((pid: number, sig: NodeJS.Signals) => { process.kill(-pid, sig); });
 
   /** The start that holds the one slot, set synchronously, so two starts in one tick cannot both pass; null when its flow ends or
    *  never began. A start frees only its own hold. */
   let occupied: symbol | null = null;
   let active: Flow | null = null;
-  /** Every flow that does not yet count as gone (`goneIfDone`), an ended one included. */
-  const live = new Set<Flow>();
+  /** Every sign-in's process group until it is measured gone, an ended one included. */
+  const groups = twgGroupsOf(deps);
   /** `withNone` calls running now, and how many there have been: a start prepared across one never spawns. */
   let holds = 0;
   let epoch = 0;
@@ -138,32 +127,6 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
     kept.set(owner, s);
     while (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value as string);
   };
-
-  const send = (f: Flow, sig: NodeJS.Signals): void => { try { killGroup(f.pty.pid, sig); } catch { /* the group is gone */ } };
-
-  function goneIfDone(f: Flow): void {
-    if (!f.exited || f.killTimer !== null) return;
-    live.delete(f);
-    f.setGone();
-  }
-
-  /** The SIGKILL owed after a SIGTERM, or sent at once by `withNone`. */
-  function killNow(f: Flow): void {
-    if (f.killTimer !== null) clearTimeout(f.killTimer);
-    f.killTimer = null;
-    send(f, 'SIGKILL');
-    goneIfDone(f);
-  }
-
-  /** SIGTERM to the whole group, then SIGKILL after the grace. The SIGKILL is never called off once the SIGTERM went, the leader's
-   *  exit included: a member that ignores SIGTERM outlives its leader (D-5621, as `shared/spawn.mjs`). */
-  function stopGroup(f: Flow): void {
-    send(f, 'SIGTERM');
-    if (f.killTimer === null) {
-      f.killTimer = setTimeout(() => killNow(f), KILL_GRACE_MS);
-      f.killTimer.unref();
-    }
-  }
 
   /** Ends the flow once, on every path: the facts are dropped, the call directory removed, the timers cleared; the group is
    *  stopped when `stop`. `state` is what the owner reads afterwards (null: nothing, a cancel). `answer` settles a `start`
@@ -181,7 +144,7 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
       f.settleStart = null;
       settle(answer ?? { kind: 'refused', word: 'twg-sign-in-unreadable' });
     }
-    if (stop) stopGroup(f);
+    if (stop) f.group.stop();
     active = null;
     occupied = null;
     keep(f.owner, state ?? { state: 'none' });
@@ -215,20 +178,20 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
   }
 
   function onExit(f: Flow, e: { exitCode: number; signal?: number }): void {
-    f.exited = true;
-    goneIfDone(f);
+    // What a sign-in that ended by itself left in its group is stopped, as a cancelled one's is.
+    const left = f.group.leaderEnded();
     if (f.ended) return;
     const exit = e.signal !== undefined && e.signal !== 0 ? null : e.exitCode;
     if (!f.device) {
       // Exit before the device prompt: what the run means, as a word. Exit 0 with no prompt is an unreadable sign-in.
       const word: TwgSignInWord = exit === 0 ? 'twg-sign-in-unreadable' : wordOfRun(exit, f.transcript);
-      end(f, { state: 'failed', word }, { kind: 'refused', word }, false);
+      end(f, { state: 'failed', word }, { kind: 'refused', word }, left);
       return;
     }
-    if (exit === 0) { end(f, { state: 'signed-in' }, null, false); return; }
+    if (exit === 0) { end(f, { state: 'signed-in' }, null, left); return; }
     const o = twgOutcomeOf({ act: 'login', exit, stdout: f.transcript, stderr: '', timedOut: false, tooLarge: false });
-    if (o.class === 'login-timeout') { end(f, { state: 'timed-out' }, null, false); return; }
-    end(f, { state: 'failed', word: wordOfRun(exit, f.transcript) }, null, false);
+    if (o.class === 'login-timeout') { end(f, { state: 'timed-out' }, null, left); return; }
+    end(f, { state: 'failed', word: wordOfRun(exit, f.transcript) }, null, left);
   }
 
   async function begin(owner: string): Promise<TwgSignInStart> {
@@ -259,14 +222,11 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
       return { kind: 'refused', word: 'twg-unreadable' };
     }
     return new Promise<TwgSignInStart>((resolve) => {
-      let setGone = (): void => undefined;
-      const gone = new Promise<void>((r) => { setGone = r; });
       const f: Flow = {
-        owner, pty, callDir, endsAt: now() + flowMs, expiresAt: null, transcript: '', device: false, nSent: false, ended: false,
-        exited: false, gone, setGone, settleStart: resolve, promptTimer: null, flowTimer: null, killTimer: null,
+        owner, pty, group: groups.add(pty.pid), callDir, endsAt: now() + flowMs, expiresAt: null, transcript: '', device: false, nSent: false, ended: false,
+        settleStart: resolve, promptTimer: null, flowTimer: null,
       };
       active = f;
-      live.add(f);
       f.promptTimer = setTimeout(() => {
         end(f, { state: 'failed', word: 'twg-sign-in-unreadable' }, { kind: 'refused', word: 'twg-sign-in-unreadable' }, true);
       }, promptMs);
@@ -305,13 +265,7 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
         if (active !== null) end(active, null, { kind: 'refused', word: 'twg-busy' }, true);
         // A sign-in that finished is over too: no console session goes on reading it as signed in.
         kept.clear();
-        const standing = [...live];
-        for (const f of standing) killNow(f);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), GONE_MS); });
-        const won = await Promise.race([Promise.all(standing.map((f) => f.gone)), late]);
-        clearTimeout(timer);
-        if (won === 'late') return { kind: 'busy' };
+        if (!(await groups.endAll())) return { kind: 'busy' };
         return { kind: 'done', value: await act() };
       } finally { holds--; }
     },
