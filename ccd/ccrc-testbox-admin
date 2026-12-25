@@ -239,6 +239,7 @@ _tba_repo_ok() {   # <base64url>
 # ── the argument check: the bash twin of buildTestboxAdminArgv ──────────────────────────────────────────────────
 # `_tba_parse <sub> [word]...` -> rc 0 and TBA_FROM, TBA_WORDS (the sub's own words, as checked, in the order
 # given), TBA_WHENIDLE, TBA_SERVER_KEY; or rc 1 and TBA_BAD naming the flag (or `sub`, or `word`), never a value.
+# shellcheck disable=SC2034  # TBA_SERVER_KEY is read by ccd/testbox-box-key
 _tba_parse() {
   TBA_FROM=cli; TBA_WORDS=(); TBA_BAD=""; TBA_WHENIDLE=0; TBA_SERVER_KEY=""
   local sub="${1-}" rows w name val flag gram req rep k v seen_from=0 n
