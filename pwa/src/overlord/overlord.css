@@ -22,6 +22,7 @@
   /* The place's measures (`useChatFill`, OverlordPlace.tsx, sets them inline): the visible height of the box that scrolls
      the place, and where the chat starts in it. Declared here with their values before the first measure. */
   --ov-port-h: 100dvh;
+  --throne-inset: 0px;
   --ov-chat-top: 0px;
   --ov-reports-top: 0px;
   container: ov-place / inline-size;

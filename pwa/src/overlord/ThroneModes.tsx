@@ -338,20 +338,22 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
     setActive(row.key);
     switchTo('waiting');
   };
+  const modeButtons = (tabs: boolean) => (['timeline', 'waiting'] as const).map(key =>
+    <Button key={key} variant="ghost" size="fit" role={tabs ? 'tab' : undefined}
+      aria-selected={tabs ? mode === key : undefined} aria-pressed={tabs ? undefined : mode === key}
+      onClick={() => switchTo(key)} onKeyDown={event => {
+        if (tabs && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+          event.preventDefault();
+          const sibling = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
+          if (sibling instanceof HTMLElement) sibling.focus();
+        }
+      }}>
+      <Icon name={key === 'timeline' ? 'history' : 'mail'} />
+      {key === 'timeline' ? 'Timeline' : <>Waiting on you {count !== null && <span className="tm-count">{count}</span>}</>}
+    </Button>);
   const rail = <div data-throne-rail="" className="tm-rail">
     <div className="tm-tabs" role="tablist" aria-label="Throne Room">
-      {(['timeline', 'waiting'] as const).map(key =>
-        <Button key={key} variant="ghost" size="fit" role="tab" aria-selected={mode === key}
-          onClick={() => switchTo(key)} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-              event.preventDefault();
-              const sibling = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
-              if (sibling instanceof HTMLElement) sibling.focus();
-            }
-          }}>
-          <Icon name={key === 'timeline' ? 'history' : 'mail'} />
-          {key === 'timeline' ? 'Timeline' : <>Waiting on you {count !== null && <span className="tm-count">{count}</span>}</>}
-        </Button>)}
+      {modeButtons(true)}
     </div>
     <div className="tm-panel" hidden={mode !== 'timeline'}>
       <Timeline chat={chat} inbox={inbox} showOlder={showOlder} live={() => { live(); drawer.current?.close(); }} />
@@ -403,12 +405,7 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
     {desk && mount && createPortal(rail, mount)}
     {!desk && scope.activity && createPortal(
       <div className="tm-mobile" role="group" aria-label="Throne Room views">
-        <Button variant="ghost" size="fit" aria-pressed={mode === 'timeline'} onClick={() => switchTo('timeline')}>
-          <Icon name="history" />Timeline
-        </Button>
-        <Button variant="ghost" size="fit" aria-pressed={mode === 'waiting'} onClick={() => switchTo('waiting')}>
-          <Icon name="mail" />Waiting on you {count !== null && <span className="tm-count">{count}</span>}
-        </Button>
+        {modeButtons(false)}
         <Button variant="ghost" size="fit" className="tm-open" aria-label="Activity list"
           aria-haspopup="dialog" onClick={() => drawer.current?.showModal()}>
           <Icon name="layout-list" size={20} />
