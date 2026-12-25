@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { FleetIO, ReadFailure } from '../io.js';
 import type { ChildReclaimGeneration } from '../../../shared/api.js';
 import type { DelegationCensusRecord } from './delegation-model.js';
+import { lookupPackedRef, lookupPackedText, PACKED_WHOLE_READ_MAX_BYTES } from './packedRefs.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 /** git's own rules, narrowed hard. No leading `-`, no `..` anywhere, no
@@ -115,16 +116,29 @@ export async function readBranchTip(
     if (st.reason !== 'absent') return null;  // could not be measured — refuse (D-1400)
     // Only a PROVEN absence reaches packed-refs below.
   }
-  const packed = await io.readFile(path.join(gitDir, 'packed-refs'));
-  if (packed === null) return null;
-  for (const line of packed.split('\n')) {
-    if (line.startsWith('#') || line.startsWith('^')) continue;
-    if (line.length < 42 || line[40] !== ' ') continue;
-    if (line.slice(41).trim() !== `refs/heads/${branch}`) continue;
-    const sha = line.slice(0, 40);
-    if (SHA.test(sha)) return sha;
-  }
-  return null;
+  return readPackedTip(io, path.join(gitDir, 'packed-refs'), `refs/heads/${branch}`);
+}
+
+/**
+ * The packed arm of `readBranchTip`: one ref looked up with bounded byte reads (`packedRefs.ts` holds the search and
+ * its bounds), never by carrying the whole file over the link (#5695).
+ *
+ * AGENT SKEW (D-10074). An agent too old to answer a byte read fails the FIRST one, and this reader cannot tell that
+ * from any other failed first read. It then takes the whole read that was here before, and only for a file `stat` proves
+ * no larger than `PACKED_WHOLE_READ_MAX_BYTES`, so up to that size such an agent answers what it always did, and above
+ * it the answer is `null` with no whole read sent. A read that fails later in a search is never retried this way. An
+ * agent from before `maxBytes` answers that first read with the whole file, the same frame the old read sent.
+ */
+async function readPackedTip(io: FleetIO, file: string, refName: string): Promise<string | null> {
+  const hit = await lookupPackedRef((offset, maxBytes) => io.readFileFromBytesMeasured(file, offset, maxBytes), refName);
+  if (hit.kind === 'found') return hit.sha;
+  if (hit.kind !== 'unmeasurable' || hit.why !== 'first-read') return null;
+  const st = await io.statMeasured(file);
+  if (!st.ok || st.size > PACKED_WHOLE_READ_MAX_BYTES) return null;
+  const text = await io.readFile(file);
+  if (text === null) return null;
+  const whole = lookupPackedText(text, refName);
+  return whole.kind === 'found' ? whole.sha : null;
 }
 
 /** One linked worktree, as GIT records it. */
