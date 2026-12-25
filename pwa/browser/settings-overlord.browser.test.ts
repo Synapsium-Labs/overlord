@@ -184,6 +184,11 @@ const measure = (phosphor: string): {
 const sideways = (): number => document.documentElement.scrollWidth - document.documentElement.clientWidth;
 
 async function settle(page: Page, drawn: readonly string[]): Promise<void> {
+  // Measure all controls even when the operator starts with compact settings.
+  await page.waitForSelector('.ovs-section [data-settings-backstop]', { state: 'attached', timeout: 20_000 });
+  for (const summary of await page.locator('.ovs-section details[data-settings-group]:not([open]) > summary').all()) {
+    await summary.click();
+  }
   await page.waitForSelector('.ovs-section [data-settings-backstop]', { timeout: 20_000 });
   await page.waitForSelector('.ovs-section [data-settings-retention]', { timeout: 20_000 });
   await page.waitForSelector('.ovs-section [data-hold-clear="lane-b"]', { timeout: 20_000 });
