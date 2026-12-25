@@ -21,7 +21,7 @@ import { makeTwgSignIn } from '../src/kit/twgSession.js';
 import { ptySpawn } from '../src/pty.js';
 
 // @promise OVD-S185
-it.fails('a call in flight is let finish: meanwhile new calls refuse twg-busy, and only then does logout run and the files go', async () => {
+it('a call in flight is let finish: meanwhile new calls refuse twg-busy, and only then does logout run and the files go', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-sign-out-'));
   const slot = twgSlotOf(dir);
   const hold = path.join(dir, 'hold');
@@ -119,7 +119,7 @@ it.fails('a call in flight is let finish: meanwhile new calls refuse twg-busy, a
 }, 60_000);
 
 // @promise OVD-S185
-it.fails('a call that does not finish is stopped at the run bound, its whole process group with it, before logout runs', async () => {
+it('a call that does not finish is stopped at the run bound, its whole process group with it, before logout runs', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-sign-out-'));
   const slot = twgSlotOf(dir);
   const hold = path.join(dir, 'hold');
@@ -198,7 +198,7 @@ it.fails('a call that does not finish is stopped at the run bound, its whole pro
 }, 60_000);
 
 // @promise OVD-S185
-it.fails('a stopped call whose leader dies at once: its child, which ignores SIGTERM, is gone too before logout runs', async () => {
+it('a stopped call whose leader dies at once: its child, which ignores SIGTERM, is gone too before logout runs', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-sign-out-'));
   const slot = twgSlotOf(dir);
   const hold = path.join(dir, 'hold');
@@ -278,7 +278,7 @@ it.fails('a stopped call whose leader dies at once: its child, which ignores SIG
 }, 60_000);
 
 // @promise OVD-S186
-it.fails('while a process of an ended sign-in will not end, sign-out answers twg-busy and removes no file, and can be pressed again', async () => {
+it('while a process of an ended sign-in will not end, sign-out answers twg-busy and removes no file, and can be pressed again', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-sign-out-'));
   const slot = twgSlotOf(dir);
   const hold = path.join(dir, 'hold');
@@ -367,7 +367,7 @@ it.fails('while a process of an ended sign-in will not end, sign-out answers twg
 }, 60_000);
 
 // @promise OVD-S187
-it.fails('a sign-in that ended by itself and left a child: the child is stopped before logout runs', async () => {
+it('a sign-in that ended by itself and left a child: the child is stopped before logout runs', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-sign-out-'));
   const slot = twgSlotOf(dir);
   const hold = path.join(dir, 'hold');

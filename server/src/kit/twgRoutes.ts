@@ -8,7 +8,8 @@
 //   GET  /api/kit/twg/sign-in          the flow's state for this console session; never the address or code
 //   POST /api/kit/twg/sign-in/cancel   stops this console session's flow
 //   POST /api/kit/twg/check            `auth refresh`: signed in, signed out, or unmeasured (D-10046)
-//   POST /api/kit/twg/sign-out         every sign-in ended, `logout`, then the slot's config/ and cache/ removed whatever it answered
+//   POST /api/kit/twg/sign-out         every sign-in ended and every call finished or stopped, `logout`, then the slot's config/ and
+//                                      cache/ removed whatever it answered; `twg-busy` and nothing removed while a process stands
 //
 // DECIDE IN L1, ACT HERE. The sign-in's refusals are `twgSignInRefusalOf`'s and the staging fact is `twgStagingPassed`'s; Check's
 // states are `twgCheckOf`'s. This file reads the facts, calls them, acts and answers; it decides nothing. Check and sign-out are
@@ -22,7 +23,7 @@ import { refuseRoute } from '../refuse.js';
 import { twgSignInRefusalOf, twgStagingPassed, type TwgHost } from './twgArm.js';
 import type { TwgPlaceResult } from './twgBinary.js';
 import { twgCheckOf } from './twgOutcome.js';
-import type { TwgRunner } from './twgRunner.js';
+import type { TwgHeldRunner } from './twgRunner.js';
 import type { TwgSignIn } from './twgSession.js';
 
 export const KIT_TWG_DOOR_KEYS = [
@@ -34,7 +35,7 @@ export interface KitTwgRouteDeps {
   gate: AccountGate;
   /** undefined: not wired on this server. */
   signIn: () => TwgSignIn | undefined;
-  runner: () => TwgRunner | undefined;
+  runner: () => TwgHeldRunner | undefined;
   /** The slot path: its config/ and cache/ are removed by sign-out. */
   slot: string;
   /** Where sessions run, measured by the caller. */
@@ -127,27 +128,34 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
   app.post('/api/kit/twg/sign-out', async (req, reply) => {
     const gate = deps.gate(req, reply, { cap: null, stepUp: false });
     if (!gate.pass) return reply;
-    /** `logout`, then the files, whatever it answered; `removed` false when the files could not go. */
-    const signOut = async (): Promise<{ loggedOut: boolean; removed: boolean }> => {
-      let loggedOut = false;
-      const runner = deps.runner();
-      if (runner !== undefined) {
-        try {
-          const r = await runner.run({ kind: 'act', act: 'logout' });
-          loggedOut = r.kind === 'ran' && r.run.exit === 0;
-        } catch { loggedOut = false; }
-      }
+    /** False when the files could not go. */
+    const removeFiles = async (): Promise<boolean> => {
       try {
         await rm(path.join(deps.slot, 'config'), { recursive: true, force: true });
         await rm(path.join(deps.slot, 'cache'), { recursive: true, force: true });
-      } catch { return { loggedOut, removed: false }; }
-      return { loggedOut, removed: true };
+        return true;
+      } catch { return false; }
+    };
+    /** Inside the runner's hold: `logout`, then the files, whatever it answered. `busy`: a process still stands, and no file went. */
+    const signOut = async (): Promise<{ loggedOut: boolean; removed: boolean } | 'busy'> => {
+      const runner = deps.runner();
+      if (runner === undefined) return { loggedOut: false, removed: await removeFiles() };
+      const held = await runner.withNone(async (run) => {
+        let loggedOut = false;
+        try {
+          const r = await run({ kind: 'act', act: 'logout' });
+          if (r.kind === 'busy') return 'busy' as const;
+          loggedOut = r.kind === 'ran' && r.run.exit === 0;
+        } catch { loggedOut = false; }
+        return { loggedOut, removed: await removeFiles() };
+      });
+      return held.kind === 'busy' ? 'busy' : held.value;
     };
     try {
       // Inside the sign-in's hold: a flow still waiting could otherwise write a new sign-in after the files went.
       const signIn = deps.signIn();
       const held = signIn === undefined ? { kind: 'done' as const, value: await signOut() } : await signIn.withNone(signOut);
-      if (held.kind === 'busy') return refuseRoute(reply, 'twg-busy');
+      if (held.kind === 'busy' || held.value === 'busy') return refuseRoute(reply, 'twg-busy');
       if (!held.value.removed) return refuseRoute(reply, 'twg-unreadable');
       return { ok: true, loggedOut: held.value.loggedOut };
     } catch {

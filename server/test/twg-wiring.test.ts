@@ -9,6 +9,7 @@ import { TWG_RELEASE } from '../../shared/twgManifest.js';
 import type { IsolationReader } from '../src/isolationFacts.js';
 import type { LinkFacts } from '../src/isolationWord.js';
 import { ensureTwgSlot, twgBinaryPathOf, twgSlotOf, type TwgBinaryState } from '../src/kit/twgBinary.js';
+import { twgArgvOf } from '../src/kit/twgPolicy.js';
 import { twgNoticeOf, twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -105,6 +106,26 @@ describe('twgWiringOf', () => {
     } });
     expect(await ensureTwgSlot(twgSlotOf(dir))).toEqual({ ok: true });
     expect(await w.runner.run({ kind: 'act', act: 'refresh' })).toMatchObject({ kind: 'ran', run: { exit: 0, stdout: 'from the builder\n' } });
+  });
+
+  it('the sign-in runs the command the injected builder answers too (PR B, slice 2; review 6604 F5)', async () => {
+    const bytes = 'the pinned build';
+    const release = { ...TWG_RELEASE, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const built: string[][] = [];
+    const said = 'Visit: https://auth.atlassian.com/oauth/activate?user_code=ABCD-EFGH\\nCode: ABCD-EFGH\\nOpen in browser? [Y/n] ';
+    const { dir, w } = wiring({ over: { release, exec: (_bin, _env, _dir, argv) => {
+      built.push([...argv]);
+      return { file: '/usr/bin/env', argv: ['-i', '/bin/sh', '-c', `printf '${said}'; read answer`] };
+    } } });
+    const bin = twgBinaryPathOf(twgSlotOf(dir), release.version);
+    expect(await ensureTwgSlot(twgSlotOf(dir))).toEqual({ ok: true });
+    mkdirSync(path.dirname(bin), { mode: 0o700 });
+    writeFileSync(bin, bytes, { mode: 0o700 });
+    built.length = 0;
+    // Only the builder's own command prints a device prompt: the file in the slot is no program.
+    expect(await w.signIn.start('owner-a')).toMatchObject({ kind: 'device', code: 'ABCD-EFGH' });
+    expect(built).toEqual([twgArgvOf({ kind: 'act', act: 'login' })]);
+    expect(await w.signIn.withNone(async () => 'gone')).toEqual({ kind: 'done', value: 'gone' });
   });
 
   it('a placement ends the hour a wrong file is held off: the next tick checks the new file and reads the policy', async () => {

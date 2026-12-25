@@ -32,7 +32,7 @@ import {
 import { twgRunDigestOf, type twgExecOf } from './twgPolicy.js';
 import type { TwgRecordKind, TwgRecords } from './twgRecords.js';
 import { readTwgPolicyFile } from './twgRelease.js';
-import { makeTwgRunner, type TwgRunner } from './twgRunner.js';
+import { makeTwgRunner, type TwgHeldRunner } from './twgRunner.js';
 import { makeTwgSignIn, type TwgSignIn } from './twgSession.js';
 
 export interface TwgWiringDeps {
@@ -61,7 +61,7 @@ export interface TwgWiringDeps {
 
 export interface TwgWiring {
   readonly slot: string;
-  readonly runner: TwgRunner;
+  readonly runner: TwgHeldRunner;
   readonly signIn: TwgSignIn;
   readonly host: () => TwgHost;
   /** The staging record's value, or undefined when there is none or it could not be read. */

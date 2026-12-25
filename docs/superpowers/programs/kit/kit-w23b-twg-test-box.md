@@ -1,6 +1,7 @@
 # Kit wave 23, PR B: the twg arm's test box half
 
-**Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR) and 6603 (slice 1's implementation) ·
+**Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR), 6603 (slice 1's
+implementation), 6593 (slice 2's tests PR) and 6614 (slice 2's implementation) ·
 Spec: `docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md` · Plan: `docs/superpowers/plans/2026-12-23-kit-twg-test-box.md` ·
 Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpowers/programs/kit/w5a-twg-measure.md`
 
@@ -9,8 +10,8 @@ Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpo
 PR 1 is documents only. It settles how the test box checks the pinned `twg` release, records its contract, captures the
 package and runs staging, and it places every item PR A left open in one of six slices (1, 2, 3, 3b, 4 and 5). Slice 1's tests
 PR measured the release's addresses and pins nine scenarios as strict expected failures. Slice 1's implementation makes all
-nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Nothing
-is armed.
+nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Slice 2
+makes a sign-out wait for the calls in flight and leave no process behind. Nothing is armed.
 
 ## For the ledger
 
@@ -27,6 +28,7 @@ is armed.
   plan's slice 2 fixes review 6549's one minor, the `GONE_MS` comment.
 - The plan takes the spec's file stem (`2026-12-23-kit-twg-test-box`), because Horkos's preflight refuses any other.
 - Slice 1's tests PR defines no deviation number. The block issued to it passes to the implementation run.
+- Slice 2's implementation defines no deviation. Its two numbers, 10064 and 10065, are returned unused.
 - Recorded, and not fixed here (review 6602's minor): in `TBD-policy-daily` a step of two hours where the test takes one would
   tell more wrong code apart.
 
@@ -225,11 +227,81 @@ with another door unnamed, and with the row empty while the door is unnamed.
 - In `twg-binary-policy.test.ts` only the nine markers went. Its header still calls the cases expected failures: the file is
   pinned, so the words were left.
 
+## Slice 2: the implementation
+
+### What was built
+
+- **One owner of a process group** (`server/src/kit/twgGroup.ts`), used by the sign-in and the runner. It is looked at from its
+  leader's end, every 50 ms, until no process of it is left. Only "no such process" counts as gone.
+- **The group owner signals nothing after a group is empty.** Its number may be another program's by then, so the SIGKILL it still
+  owes is called off at that moment. The sign-in sends all its signals this way; before this slice its SIGKILL was sent whatever
+  had happened. A runner's call is different: see the residual below.
+- **The runner's hold** (`twgRunner.ts#withNone`). New calls answer `twg-busy`. So does a call that was admitted but had not started
+  its process yet. Calls in flight finish, or are stopped at their own bound. Then whatever they left is killed.
+- **Sign-out** (`twgRoutes.ts`) takes the sign-in's hold, then the runner's, runs `logout`, then removes `config` and `cache`. It
+  answers `twg-busy` and removes nothing while a process stands, the `logout`'s own included, and can be pressed again.
+- **A sign-in that ended by itself** has its group looked at. What it left is sent SIGTERM at once and SIGKILL two seconds later,
+  without waiting for a sign-out.
+- **The comment on `GONE_MS`** (review 6549) moved with its constant: it is now `GROUPS_GONE_MS` in `twgGroup.ts`, and the wait is
+  for groups measured gone, as it says.
+- **`twg-usage`** has left the sign-in's words. The sign-in never answered it, so nothing a console shows changes.
+
+A process that an answered call left behind is not signalled while the server runs normally, only watched. Sign-out kills it.
+
+**Residual: a late SIGKILL to a freed group number** (review 6618, F1). A runner's call, the `logout` included, that is stopped at
+its bound or for too much output is stopped by the shared spawner (`shared/spawn.mjs#boundedStdinSpawn`). That one sends SIGTERM,
+then SIGKILL two seconds later, and never calls the SIGKILL off (D-5621). When the whole group ends on the SIGTERM, the SIGKILL goes
+to a number nobody holds. The review measured the group empty at 311 ms and the SIGKILL sent at 2311 ms. If the system gave the
+number to a new process group within those two seconds, that group would be killed. The spawner did this before the slice, and other
+callers share it, so it is not changed here.
+
+### How long a sign-out can take
+
+| Step | At most |
+|---|---|
+| The sign-in's groups gone after SIGKILL | 3 s |
+| A call that began just before the hold | 25 s, then 2 s to SIGKILL, 1 s to drain, 3 s of slack |
+| The calls' groups gone after SIGKILL | 3 s |
+| `logout`, and its group | The same bounds as a call's |
+
+The slack and the 50 ms are chosen, not measured.
+
+### The tests
+
+- The five pinned cases of OVD-S185 to OVD-S187 pass. Only the markers went.
+- `twg-sign-out-stuck.test.ts` is the case owed for a call whose process group will not end (review 6608, F4), in three forms: a call
+  that has answered, a call in flight past its bound, and the `logout` itself. The second replaces `process.kill` for signals to a
+  group, since the spawner signals through the process itself.
+- `twg-wiring.test.ts` holds the sign-in to the injected command builder (review 6604, F5).
+- `twg-runner`, `twg-sign-in` and `twg-routes` hold the rest: a call being prepared, two holds at once, a group this server may not
+  ask about, and an empty group that the sign-in never signals.
+- Review 6618 added four checks. A call that has started no process and will not answer keeps sign-out busy (F2). A sign-in that prints
+  plain error text and exits 1 answers `twg-unreadable`, which is the pin the plan's task 4 promises (F3). The files are gone before
+  the runner's hold is released (F4). A fresh sign-in starts after a busy answer (F5).
+
+### The mutants against the real code
+
+33 defects, one at a time, in the shipped files. The tests catch all 33. Five of them survived at first. For one, every failed probe
+read as gone, the case of a group this server may not ask about was written. The other four are review 6618's, and each is caught by
+its new check above and by no other test in the files run for it.
+
+| Part | Defects caught |
+|---|---|
+| The tests PR's fifteen, its owed one included | A call's leader waited for and not its group; the hold lifted before `logout`; a stuck group forgotten once `twg-busy` was answered; new calls admitted; no wait for calls; calls killed at once; the hold left behind; an ended sign-in not probed; an ended sign-in neither probed nor stopped; the sign-in's busy answer ignored; files removed before `logout`; files removed before the hold; `logout` skipped; `cache` kept; the runner's busy answer ignored |
+| The hold (6) | Acting though a process stands; acting though a call that started no process has not answered (F2); a prepared call started under the hold; two holds at once; the `logout`'s own group not looked for; its busy answer ignored |
+| The group (5) | No probe; a freed number still signalled; no SIGKILL after the grace; one look only; every failed probe read as gone |
+| The sign-in (6) | A child not stopped at its end; an empty group signalled; the composition's builder not handed over; the builder it is given ignored; a plain failure told as another word (F3); its hold left taken after a busy answer (F5) |
+| The route (1) | The files removed after the runner's hold is released (F4) |
+
+### The owed paragraph is settled
+
+`KIT_PARAGRAPH_OWED` and its self-test case are gone, so the census compares the project rules with every Kit door exactly, both ways.
+Measured after the removal: with the binary door's name taken out of the rules, two census cases fail. With a seventh `twg` door
+registered and listed, and not in the rules, two census cases fail too, and `twg-routes` fails a third, which counts the doors.
+
 ## Carried to later slices
 
-- **Slice 2's implementation PR** removes `KIT_PARAGRAPH_OWED` from the census, once the rules PR has landed.
-- **Slice 2** can add the case that holds the sign-in to the injected command builder, as the runner now is (review 6604, F5).
-  The shipped server injects none, so nothing differs today.
+- **Slice 4** runs the live sign-in, so its staging unit gets the group probe with it.
 - **Slice 3's tests PR** adds a red case for a firewall row that has only one of its two sets (review 6564, N1).
 - **Slice 4** must not rely on running a copied binary from `/run`, which may be mounted noexec (review 6563).
 - **Slices 2 and 3b** hold their tests PRs until slice 1's implementation has put `kit-twg` in the register. A second slice
@@ -253,10 +325,8 @@ with another door unnamed, and with the row empty while the door is unnamed.
 ## Where things stand
 
 **Done**
-- The spec and the plan. Slice 1's measurements, its tests and its implementation.
-
-**Waiting**
-- The rules PR with the door's paragraph, right after slice 1's implementation lands.
+- The spec and the plan. Slice 1's measurements, its tests and its implementation, and the rules PR with the door's paragraph.
+- Slice 2's tests and its implementation.
 
 **Later**
-- Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
+- Slices 3, 3b, 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
