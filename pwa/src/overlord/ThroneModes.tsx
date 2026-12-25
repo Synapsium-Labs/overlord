@@ -1,3 +1,4 @@
+import { ReplyMarkdown } from '../lib/markdown';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Icon } from '@overlord/ui';
@@ -41,7 +42,7 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
   const [groups, setGroups] = useState(new Set<string>());
   const [limit, setLimit] = useState(24);
   const list = useRef<HTMLDivElement>(null);
-  const events = inbox.acts.map(a => ({
+  const events: { key: string; title: string; detail: string; source: string; at: number; answer?: string }[] = inbox.acts.map(a => ({
     key: 'act-' + a.id, at: a.at, source: a.programme || a.actor.kind,
     title: a.summary || a.kind, detail: [a.actor.kind, a.why, a.outcome || a.state, a.overturnedAt ? 'Overturned' : null, 'Act #' + a.id].filter(Boolean).join(' · '),
   }));
@@ -63,11 +64,17 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
     if (e.row.offRecord || !e.row.text) continue;
     const key = e.kind + e.row.id;
     // Keep the rail to a short preview. Only disclose the complete evidence on demand.
-    const words = e.row.text.trim().split(/\s+/, 7);
-    const excerpt = words.slice(0, 6).join(' ').slice(0, 36);
+    const plain = e.row.text.slice(0, 512)
+      .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+\.)\s+/gm, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*|__|~~|\x60+/g, '').replace(/\s+/g, ' ').trim();
+    const prefix = Array.from(plain).slice(0, e.kind === 'message' ? 36 : 64).join('');
+    const boundary = prefix.lastIndexOf(' ');
+    const excerpt = plain.length > prefix.length && boundary > prefix.length / 2 ? prefix.slice(0, boundary) : prefix;
     events.push({ key, at: e.row.at, source: e.kind === 'message' ? 'You' : 'Overlord',
-      title: e.row.text.length <= excerpt.length ? e.row.text : excerpt + '…',
-      detail: (selected === key ? e.row.text + '\n' : '') + (e.row.cut ? 'Excerpt · ' : '') + (e.kind === 'message' ? 'Message #' : 'Reply #') + e.row.id });
+      title: plain.length > excerpt.length ? excerpt.trimEnd() + '…' : excerpt || 'View message',
+      answer: e.kind === 'reply' ? e.row.text : undefined,
+      detail: (selected === key && e.kind === 'message' ? e.row.text + '\n' : '') + (e.row.cut ? 'Excerpt · ' : '') + (e.kind === 'message' ? 'Message #' : 'Reply #') + e.row.id });
   }
   events.sort((a, b) => b.at - a.at);
   const visible = events.slice(0, limit);
@@ -102,7 +109,7 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
           </span>
           <span className="tm-summary" dir="auto">{e.title}</span>
         </Button>
-        {selected === e.key && <p className="tm-proof">{e.detail}</p>}
+        {selected === e.key && <div className="tm-proof">{e.answer && <ReplyMarkdown text={e.answer} />}<span className="tm-meta">{e.detail}</span></div>}
         {repeats.has(e.key) && <Button variant="ghost" size="fit" aria-expanded={groups.has(e.key)} onClick={() => {
           const next = new Set(groups);
           if (!next.delete(e.key)) next.add(e.key);
@@ -277,7 +284,7 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, choose, refres
           question.current?.focus();
         }} />}
         {inbox.busy && <p role="status">Checking request…</p>}
-        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><p>{r.text}</p></div>)}
+        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><div className="oc-reply-text"><ReplyMarkdown text={r.text} /></div></div>)}
         {draft.messages.length > 0 && !lastReply?.startsWith('a') &&
           <p role="status">Question recorded. You can also follow the reply in Timeline.</p>}
         {chat.notice && <p role="status">{chat.notice}</p>}

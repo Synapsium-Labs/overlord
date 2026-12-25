@@ -16,7 +16,7 @@ code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 
 #### Scenario: OVD-S156 - recorded activity and conversation history
 - WHEN the operator inspects evidence and returns to live
-- THEN events preserve source and time, older activity is available on demand and unavailable data is distinguished from an empty history
+- THEN replies display safe structured text, previews remove markup before truncation, grouped events retain source and time, older activity stays accessible and missing data differs from empty history
 
 #### Scenario: OVD-S157 - all five fleet waiting categories and verified Overlord escalations
 - WHEN the operator opens Waiting on you
@@ -32,4 +32,4 @@ code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 
 #### Scenario: OVD-S160 - either skin on phone, desktop or widescreen
 - WHEN the operator browses activity and opens the keyboard
-- THEN phones expose both modes directly and a one-tap list, preserve warnings and keep the composer above the keyboard, with the desktop rail and widescreen context unchanged
+- THEN phones expose both modes directly and a one-tap list, preserve warnings and keep the composer above the keyboard, with a desktop rail, widescreen context and a recovery path to current authority, eligible session renewal and grouped advanced settings

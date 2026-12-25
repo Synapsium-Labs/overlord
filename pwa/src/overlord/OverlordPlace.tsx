@@ -51,7 +51,7 @@ import { PortfolioStrip } from './PortfolioStrip';
 import { ReadinessPart } from './ReadinessPart';
 import { RestoreBanner } from './RestoreBanner';
 import { SincePart, useFleetReview } from './SincePart';
-import { ConsentPrompt, LatchHolds, NameCard, ReportsPanel, StartNote, StoppedNote, ThroneGear } from './ThroneParts';
+import { ConsentPrompt, LatchHolds, NameCard, ReportsPanel, StartNote, StoppedNote, SettingsLink, ThroneGear } from './ThroneParts';
 import { speakerName } from '../fleet/characterWords';
 import { useCharacter, useCharacterNames } from '../lib/character';
 import { useLadderDoors } from './useLadderDoors';
@@ -103,6 +103,8 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
             <p className="ov-place-word" data-designation-word>{placeWordOf(designation, readiness)}</p>
           </div>
           <ReadinessPart doors={doors} />
+          {readiness.state === 'answered' && readiness.value.word === 'degraded' &&
+            <div className="ov-recovery-link"><SettingsLink>Review recovery →</SettingsLink></div>}
           <ThroneGear />
         </header>
         <div className="ov-throne-notes" data-throne-slot="notes">

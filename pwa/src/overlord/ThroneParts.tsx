@@ -57,7 +57,7 @@ export function ThroneGear(): ReactNode {
   );
 }
 
-function SettingsLink({ children }: { readonly children: ReactNode }): ReactNode {
+export function SettingsLink({ children }: { readonly children: ReactNode }): ReactNode {
   return <TextLink href={SETTINGS_OVERLORD_PATH} onClick={inAppClick(SETTINGS_OVERLORD_PATH)}>{children}</TextLink>;
 }
 

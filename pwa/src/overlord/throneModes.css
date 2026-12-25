@@ -187,3 +187,48 @@
 .tm-review .tm-limit { list-style: none; margin: 0; padding: 0; min-width: 0; }
 .tm-review .tm-limit .wl-limit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .tm-review .tm-limit .wl-limit-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+/* Use the same reading rhythm in a reply, the review and opened timeline evidence. */
+.ov-throne-chat .oc-chat .oc-reply .oc-reply-text, .tm-reply .oc-reply-text,
+.tm-event .tm-proof:has(> :not(.tm-meta)) {
+  white-space: normal; overflow-wrap: anywhere; min-width: 0; line-height: 1.58;
+}
+:is(.oc-reply-text, .tm-event .tm-proof) > * { margin: 0; }
+:is(.oc-reply-text, .tm-event .tm-proof) > * + * { margin-top: .72em; }
+:is(.oc-reply-text, .tm-event .tm-proof) :is(ul, ol) { padding-inline-start: 1.45em; list-style: disc; }
+:is(.oc-reply-text, .tm-event .tm-proof) ol { list-style: decimal; }
+:is(.oc-reply-text, .tm-event .tm-proof) li + li { margin-top: .32em; }
+:is(.oc-reply-text, .tm-event .tm-proof) li::marker { color: var(--accent); }
+:is(.oc-reply-text, .tm-event .tm-proof) :is(h1,h2,h3,h4,h5,h6) {
+  font-size: 1.08em; line-height: 1.35; font-weight: 650; margin-block: 1em .45em;
+}
+:is(.oc-reply-text, .tm-event .tm-proof) blockquote {
+  padding: .65em 1em; border-inline-start: 3px solid var(--accent); background: var(--bg-surface); border-radius: 0 10px 10px 0;
+}
+:is(.oc-reply-text, .tm-event .tm-proof) :not(pre) > code {
+  font-size: .92em; padding: .09em .32em; border-radius: 5px; background: var(--bg-raised); color: var(--accent);
+}
+:is(.oc-reply-text, .tm-event .tm-proof) :is(pre,table) { display: block; overflow: auto; max-width: 100%; }
+:is(.oc-reply-text, .tm-event .tm-proof) :is(th,td) { padding: .4em .7em; border-bottom: 1px solid var(--edge-subtle); }
+.tm-reference { color: var(--accent); }
+.tm-rail .tm-event .tm-row { gap: 3px; padding: 7px 9px; }
+.tm-event .tm-row .tm-summary { grid-row: 2; font-size: 13px; font-weight: 400; line-height: 1.45; }
+.tm-event .tm-row .tm-byline { grid-row: 1; color: var(--ink-secondary); font-size: 12px; }
+.tm-event .tm-byline time { font-variant-numeric: tabular-nums; }
+.tm-event > .tm-glyph { top: 6px; width: 21px; height: 21px; inset-inline-start: 2px; }
+.tm-event > .tm-glyph svg { width: 13px; height: 13px; }
+.tm-rail .tm-event > button:not(.tm-row) { min-height: 34px; border: 0; color: var(--accent); padding-inline: 9px; font-size: 12px; }
+.tm-rail .tm-list .tm-date { padding-block: 14px 6px; color: var(--ink-secondary); }
+.tm-event .tm-proof { padding: 8px; margin: 0 0 8px; background: var(--bg-page); border-radius: 10px; }
+.tm-rail .tm-list > .tm-meta { font-size: 12px; line-height: 1.5; color: var(--ink-secondary); }
+@media (width < 900px) {
+  .tm-rail .tm-event > button:not(.tm-row) { min-height: 44px; }
+}
+
+.tm-rail .tm-tabs { box-shadow: none; }
+.tm-rail .tm-tabs [role=tab] { gap: 5px; background: var(--bg-surface); color: var(--ink-secondary); }
+.tm-rail .tm-tabs [aria-selected=true] { color: var(--accent); box-shadow: inset 0 -2px; }
+.tm-rail .tm-event > .tm-glyph { background: var(--bg-surface); border: none; }
+.tm-rail .tm-panel > .tm-toolbar button { color: var(--ink-secondary); font-weight: 400; }
+.tm-drawer .tm-panel > .tm-toolbar strong { display: none; }
+.tm-drawer .tm-panel > .tm-toolbar { justify-content: end; }
