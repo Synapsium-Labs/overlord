@@ -803,7 +803,7 @@ it('Review includes session questions, limits and review caps without deciding t
 }, 150000);
 
 // @promise OVD-S155, OVD-S157, OVD-S160
-it.fails('Phone modes and both composers fit the visible keyboard viewport', async () => {
+it('Phone modes and both composers fit the visible keyboard viewport', async () => {
   for (const skin of SKINS) {
     const base = fixtureFor(24);
     const waiting = { cleared: [], goals: [], approvals: [], items: Array.from({ length: 38 }, (_, i) => ({

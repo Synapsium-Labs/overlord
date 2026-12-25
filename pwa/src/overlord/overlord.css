@@ -22,6 +22,7 @@
   /* The place's measures (`useChatFill`, OverlordPlace.tsx, sets them inline): the visible height of the box that scrolls
      the place, and where the chat starts in it. Declared here with their values before the first measure. */
   --ov-port-h: 100dvh;
+  --throne-inset: 0px;
   --ov-chat-top: 0px;
   --ov-reports-top: 0px;
   container: ov-place / inline-size;
@@ -334,3 +335,78 @@
 .ov-reports-body :is(.ov-since-line, .ov-portfolio-note, .ov-capacity-note) { font-size: var(--fs-sm); }
 .ov-reports-toggle { gap: var(--sp-2); }
 .ov-reports-toggle[aria-expanded='true'] svg:last-child { transform: rotate(180deg); }
+
+.tm-mobile-slot:empty,
+.ov-throne-chat .tm-compose button[title] > svg { display: none; }
+@media (width < 900px) {
+  /* Share the top line with the shell Settings door. Keep the page heading for navigation. */
+  .throne-page > header {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .throne-page [data-page-body] { padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); }
+  .throne-page .ov-place { position: relative; padding: 0; gap: 4px; }
+  .throne-page .ov-place .ov-place-head {
+    display: grid; grid-template-columns: 48px minmax(0, 1fr) 44px 44px 44px;
+    gap: 0; padding: 8px 0 0; min-height: 52px; background: var(--bg-page); border: none;
+  }
+  .ov-place .ov-place-head .ov-face { grid-area: 1 / 1 / 3; width: 36px; height: 36px; }
+  .ov-place .ov-place-head .ov-place-id { grid-area: 1 / 2; }
+  .ov-place .ov-place-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; }
+  .ov-place .ov-place-head .ovl-readiness { display: contents; }
+  .ov-place .ov-place-head .ovl-readiness > * { grid-column: 1 / -1; grid-row: auto; margin: 0; font-size: 12px; }
+  .ov-place .ov-place-head .ovl-readiness > .ovl-readiness-head { grid-area: 2 / 2; }
+  .ov-place .ov-place-head .ovl-readiness > .ovl-pause { grid-area: 1 / 3 / 3; }
+  /* The character doubles as the Overlord settings door, separate from global Settings. */
+  .ov-place .ov-place-head .ov-throne-gear { grid-area: 1 / 1 / 3; position: relative; background: transparent; }
+  .ov-place .ov-throne-gear svg { position: absolute; bottom: 0; right: 2px; background: var(--bg-page); border-radius: 50%; }
+  .ov-place .ov-place-head .ovl-pause button, .ov-place .ov-throne-gear, .ov-place .ov-reports-toggle {
+    width: 44px; height: 44px; padding: 0; gap: 0; font-size: 0; border: 0; justify-content: center;
+  }
+  .ov-place .ovl-pause button::before { content: ''; width: 9px; height: 14px; border-inline: 2px solid currentColor; }
+  .ov-place .ov-reports-toggle { position: absolute; top: 8px; inset-inline-end: 44px; }
+  .ov-place .ov-reports-toggle[aria-expanded=true] { color: var(--accent); background: var(--bg-surface); }
+  .ov-place .ov-reports-toggle svg:last-child { display: none; }
+  .ov-place .ov-throne-body { gap: 0; }
+  .ov-place .ovl-readiness-detail, .ov-place .ovl-readiness-meta { background: none; }
+  .ov-place .ov-place-head[data-ready] :is(.ovl-readiness-meta:not(:has([data-readiness-stale], [data-readiness-left])), .ovl-readiness-detail:not(:has([data-readiness-strand], [data-readiness-why]))) {
+    position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+  }
+  .ov-place .ov-place-head:not([data-ready]) .ovl-readiness-head { display: contents; }
+  .ov-place .ovl-status { grid-area: 2 / 2; justify-self: start; }
+  .ov-place [data-readiness-sentence] { grid-column: 1 / -1; font-size: 13px; }
+  .ov-place .ov-place-word { font-size: 12px; background: none; }
+  .ov-place .tm-mobile .tm-count { border-radius: 12px; padding-inline: 6px; background: var(--bg-raised); }
+  .tm-mobile { display: grid; grid-template-columns: 1fr 1.6fr 44px; border-bottom: 1px solid var(--edge-subtle); }
+  .tm-mobile button, .tm-step button {
+    min-height: 44px; min-width: 44px; gap: 5px; padding: 0; border: none; color: var(--ink-secondary); font-size: 14px;
+  }
+  .tm-mobile button[aria-pressed=true] { color: var(--accent); border-radius: 0; box-shadow: inset 0 -2px; }
+  .tm-reading > .tm-toolbar:first-child { position: sticky; top: 0; background: var(--bg-page); z-index: 1; }
+  .tm-step { display: flex; }
+  .tm-step button:first-child svg { transform: rotate(180deg); }
+  .ov-place .ov-throne-chat :is(.oc-chat, .tm-review) {
+    height: max(152px, calc(var(--ov-port-h) - var(--ov-chat-top) - max(var(--safe-bottom, 0px), var(--throne-inset, 0px))));
+  }
+  .ov-place .ov-throne-chat .oc-composer { padding: 0; }
+  .ov-place .oc-chat .inputbar {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0; padding: 3px 6px;
+  }
+  .ov-place .oc-chat .inputbar [aria-pressed] { justify-self: start; }
+  .ov-place .oc-chat .inputbar .composer-input { grid-column: 1 / -1; width: 100%; font-size: 16px; }
+  .ov-place .tm-review .tm-compose {
+    display: grid; grid-template-columns: 44px minmax(0,1fr) 44px; align-items: center; gap: 2px; padding: 4px;
+  }
+  .ov-place .oc-chat .inputbar .prompt-glyph { display: none; }
+  .ov-place .tm-compose .tm-toolbar { display: contents; }
+  .ov-place .tm-compose textarea {
+    grid-area: 1 / 2; width: 100%; min-width: 0; font-size: 16px; padding-inline: 0;
+  }
+  .ov-place .tm-compose textarea { height: 44px; resize: none; }
+  .ov-place .tm-compose button[title] { font-size: 0; gap: 0; padding: 0; width: 44px; height: 44px; }
+  .ov-place .tm-compose button[aria-pressed] { grid-area: 1 / 1; }
+  .ov-place .ov-throne-chat .tm-compose button[title] > svg { display: block; }
+  @media (width < 360px) {
+    .tm-mobile button { font-size: 13px; }
+    .tm-mobile button[aria-pressed] svg { display: none; }
+  }
+}
