@@ -132,7 +132,7 @@ export async function readBranchTip(
 async function readPackedTip(io: FleetIO, file: string, refName: string): Promise<string | null> {
   const hit = await lookupPackedRef((offset, maxBytes) => io.readFileFromBytesMeasured(file, offset, maxBytes), refName);
   if (hit.kind === 'found') return hit.sha;
-  if (hit.kind !== 'unmeasurable' || hit.why !== 'first-read') return null;
+  if (hit.kind !== 'unmeasurable' || hit.why !== 'firstRead') return null;
   const st = await io.statMeasured(file);
   if (!st.ok || st.size > PACKED_WHOLE_READ_MAX_BYTES) return null;
   const text = await io.readFile(file);

@@ -73,12 +73,12 @@ export type PackedRead =
 
 export type PackedUnmeasurable =
   /** The very first read of the lookup failed: the reader may be one that cannot answer a byte read at all. */
-  | 'first-read'
+  | 'firstRead'
   | 'read'
   | 'changed'
   | 'malformed'
-  | 'too-long'
-  | 'unsorted-too-large'
+  | 'tooLong'
+  | 'unsortedTooLarge'
   | 'budget';
 
 export type PackedLookup =
@@ -132,7 +132,7 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
 
 /** A line the search has read whole. Over-long and malformed stop the search. */
 function accept(line: Uint8Array, max: number): Exclude<Line, { kind: 'malformed' }> {
-  if (line.length > max) return stop('too-long');
+  if (line.length > max) return stop('tooLong');
   const parsed = parseLine(line);
   return parsed.kind === 'malformed' ? stop('malformed') : parsed;
 }
@@ -194,12 +194,12 @@ async function halve(get: Get, target: Uint8Array, start: number, size: number, 
     const { bytes } = await get(from, lim.window);
     const eof = from + bytes.length === size;
     const cut = bytes.indexOf(NEWLINE);                               // the end of the line `mid - 1` sits in
-    if (cut < 0 || cut > lim.line) stop('too-long');
+    if (cut < 0 || cut > lim.line) stop('tooLong');
     let p = cut + 1;
     for (;;) {
       if (from + p >= hi) { hi = mid; break; }                        // no record starts in [mid, hi)
       let end = bytes.indexOf(NEWLINE, p);
-      if (end < 0) end = eof ? bytes.length : stop('too-long');
+      if (end < 0) end = eof ? bytes.length : stop('tooLong');
       const parsed = accept(bytes.subarray(p, end), lim.line);
       if (parsed.kind === 'skip') { p = end + 1; continue; }
       const order = compareBytes(parsed.name, target);
@@ -215,7 +215,7 @@ async function halve(get: Get, target: Uint8Array, start: number, size: number, 
   const eof = from + bytes.length === size;
   for (let p = 1; from + p < hi;) {
     let end = bytes.indexOf(NEWLINE, p);
-    if (end < 0) end = eof ? bytes.length : stop('too-long');
+    if (end < 0) end = eof ? bytes.length : stop('tooLong');
     const parsed = accept(bytes.subarray(p, end), lim.line);
     if (parsed.kind === 'ref' && compareBytes(parsed.name, target) === 0) return { kind: 'found', sha: parsed.sha };
     p = end + 1;
@@ -234,7 +234,7 @@ async function search(get: Get, target: Uint8Array, lim: PackedLimits): Promise<
   }
   const nl = head.bytes.indexOf(NEWLINE);
   if (nl >= 0 && saysSorted(head.bytes.subarray(0, nl))) return halve(get, target, nl + 1, size, lim);
-  if (size > lim.unsortedMax) return stop('unsorted-too-large');
+  if (size > lim.unsortedMax) return stop('unsortedTooLarge');
   // In pieces, each one starting at the first line the piece before did not hold whole (`chunk` > `line` + 2).
   let bytes = head.bytes;
   let from = 0;
@@ -242,7 +242,7 @@ async function search(get: Get, target: Uint8Array, lim: PackedLimits): Promise<
     const last = from + bytes.length === size;
     const next = from + scan.lines(bytes, at - from, last);
     if (last) return scan.answer();
-    if (next === at) stop('too-long');                                 // one read did not hold even one line
+    if (next === at) stop('tooLong');                                 // one read did not hold even one line
     at = next;
     from = at - 1;
     bytes = await fromNewline(get, at, lim.chunk);
@@ -269,10 +269,10 @@ export async function lookupPackedRef(
       const r = await read(offset, maxBytes);
       if (!r.ok) {
         if (r.reason === 'absent' && first === null) throw new Stop(ABSENT);
-        return stop(opening ? 'first-read' : 'read');
+        return stop(opening ? 'firstRead' : 'read');
       }
       if (first !== null && (r.size !== first.size || r.ident !== first.ident)) stop('changed');
-      if (r.bytes.length !== Math.min(maxBytes, r.size - offset)) stop(opening ? 'first-read' : 'read');
+      if (r.bytes.length !== Math.min(maxBytes, r.size - offset)) stop(opening ? 'firstRead' : 'read');
       // An empty answer carries no identity, and only the first read of an empty file is one.
       first ??= { size: r.size, ident: r.ident };
       return { bytes: r.bytes, size: r.size };

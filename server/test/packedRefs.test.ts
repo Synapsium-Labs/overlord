@@ -180,7 +180,7 @@ describe('lookupPackedRef: never a wrong tip', () => {
   it('says first-read when the very first read fails, and takes no further read', async () => {
     let n = 0;
     const got = await lookupPackedRef(async () => { n += 1; return { ok: false, reason: 'unreadable' }; }, 'refs/heads/ws/a');
-    expect(got).toEqual({ kind: 'unmeasurable', why: 'first-read' });
+    expect(got).toEqual({ kind: 'unmeasurable', why: 'firstRead' });
     expect(n).toBe(1);
   });
 
@@ -229,7 +229,7 @@ describe('lookupPackedRef: never a wrong tip', () => {
       const r = await readerOf(() => file)(o, m);
       return r.ok ? { ...r, bytes: r.bytes.subarray(0, r.bytes.length - 1) } : r;
     };
-    expect(await lookupPackedRef(short, `refs/heads/${branchName(1)}`)).toEqual({ kind: 'unmeasurable', why: 'first-read' });
+    expect(await lookupPackedRef(short, `refs/heads/${branchName(1)}`)).toEqual({ kind: 'unmeasurable', why: 'firstRead' });
   });
 
   const good = `${'1'.repeat(40)} refs/heads/ws/a`;
@@ -257,7 +257,7 @@ describe('lookupPackedRef: never a wrong tip', () => {
 
   it('a line longer than the longest accepted is unmeasurable: in a small file, in a scanned one and under a probe', async () => {
     const long = `${'3'.repeat(40)} refs/heads/${'n'.repeat(PACKED_LINE_MAX_BYTES)}`;
-    const tooLong = { kind: 'unmeasurable', why: 'too-long' };
+    const tooLong = { kind: 'unmeasurable', why: 'tooLong' };
     expect(await look(`${HEADER}${good}\n${long}\n`, 'ws/a')).toEqual(tooLong);
     expect(await look(`${long}\n${file.subarray(HEADER.length).toString()}`, branchName(5))).toEqual(tooLong);
     // Every ref long: whichever line a probe lands on is over the limit.
@@ -268,7 +268,7 @@ describe('lookupPackedRef: never a wrong tip', () => {
   it('a line too long for one piece of a scan stops it there, and is not asked for again', async () => {
     const long = `${'3'.repeat(40)} refs/heads/${'n'.repeat(2 * PACKED_CHUNK_BYTES)}`;
     const calls: Calls = { reads: 0, bytes: 0 };
-    expect(await look(`${good}\n${long}\n`, 'ws/a', undefined, calls)).toEqual({ kind: 'unmeasurable', why: 'too-long' });
+    expect(await look(`${good}\n${long}\n`, 'ws/a', undefined, calls)).toEqual({ kind: 'unmeasurable', why: 'tooLong' });
     expect(calls.reads).toBe(2);
   });
 
@@ -444,7 +444,7 @@ describe('lookupPackedRef: a file with no sorted trait is never searched by halv
     const line = `${'5'.repeat(40)} refs/heads/ws/${'f'.repeat(80)}\n`;
     const text = Buffer.from(line.repeat(Math.ceil((PACKED_UNSORTED_MAX_BYTES + 1) / line.length)));
     const calls: Calls = { reads: 0, bytes: 0 };
-    expect(await look(text, 'ws/a', undefined, calls)).toEqual({ kind: 'unmeasurable', why: 'unsorted-too-large' });
+    expect(await look(text, 'ws/a', undefined, calls)).toEqual({ kind: 'unmeasurable', why: 'unsortedTooLarge' });
     expect(calls.reads).toBe(1);
   });
 });
