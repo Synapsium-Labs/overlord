@@ -296,11 +296,20 @@ export function waitingOnWorkers(input: {
 }
 
 /** Is this session its project's coordinator? `role === 'coordinator'` and nothing else: a null or absent role (an older
- *  server) is a worker, and claiming a run never makes a session one. THE ONE READER of `FleetSession.role` in
- *  `pwa/src` (D-5301): the row's facts below and the palette's session entries (`sessionEntries.ts`, D-6714) ask it. */
+ *  server) is a worker, and claiming a run never makes a session one. With `overlordRole` below, THE ONE PLACE `pwa/src`
+ *  reads `FleetSession.role` (D-5301): the row's facts below and the palette's session entries (`sessionEntries.ts`,
+ *  D-6714) ask it. */
 export function coordinatorRole(session: FleetSession): boolean {
   const role: unknown = (session as { role?: unknown }).role;
   return role === 'coordinator';
+}
+
+/** Is this session the Overlord's body? `role === 'overlord'` (`FLEET_ROLES.overlord.sessionRole`) and nothing else, read as
+ *  `coordinatorRole` reads it, beside it: Renew now's outcome asks it, since the Overlord's renewal is verified on its ladder
+ *  too (wave 410). */
+export function overlordRole(session: FleetSession): boolean {
+  const role: unknown = (session as { role?: unknown }).role;
+  return role === 'overlord';
 }
 
 /** The word a coordinator is called: the badge's accessible name (D-8817), and the palette's session entries' text, which

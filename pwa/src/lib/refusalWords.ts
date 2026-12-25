@@ -115,6 +115,11 @@ export const RENEW_NOW_RECORDED_TEXT = 'Renew now recorded: the renewal starts o
 export const RENEW_NOW_SHADOW_TEXT = 'Renew now recorded in shadow: no renewal happens while continuity is in shadow.';
 /** A failed Renew now in words: the door's own sentence, else the PWA's generic failure text. */
 export const renewNowText = (err: unknown): string => refusalText(err, RENEW_NOW_REFUSAL_TEXT) ?? failedTo('renew', err);
+/** The renew door's refusals that mean a request of this session already waits (wave 410): the row reads Requested, never an
+ *  error. A table read by `Object.hasOwn`, never a comparison with a literal. */
+const RENEW_STILL_WAITS: Readonly<Record<string, string>> = { 'renew-pending': RENEW_NOW_REFUSAL_TEXT['renew-pending'] };
+/** Did the renew door refuse because this session's request already waits? */
+export const renewStillWaits = (err: unknown): boolean => refusalText(err, RENEW_STILL_WAITS) !== null;
 
 /** `POST /submit`'s own refusals. Separate from SEND_ERROR_TEXT because they
  *  answer a different question — not "why didn't my message send" but "why

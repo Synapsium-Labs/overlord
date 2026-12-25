@@ -34,6 +34,7 @@ import { COORDINATOR_BADGE, WAITING_ON_WORKERS, type SessionFactSet } from '../f
 // the markup, nothing else.
 import { headerChip, headerTickMs, sessionHeaderView, titleClickToggles, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
 import { useTitleCut } from './useTitleCut';
+import { useRenewRow } from './renewRequestStore';
 
 export interface SessionHeaderProps {
   session: FleetSession | null;
@@ -107,9 +108,11 @@ export function useSessionHeaderView({
   // is the session screen's `useEscapeInterrupt` (W2 Task S2d), which reads the
   // same query, so the cap hides exactly where the key takes over.
   const finePointer = useMediaQuery('(pointer: fine)');
+  // Wave 410: what the Renew now row says of this session's request, from the request store and the Overlord's ladder.
+  const renew = useRenewRow(session ?? null);
   return sessionHeaderView({
     session, status, statusUpdatedAt, queuedField, fallback, roster, repo, coordination, facts, now, finePointer, programme,
-    ...(marks === undefined ? {} : { marks }),
+    ...(marks === undefined ? {} : { marks }), renew,
   });
 }
 
