@@ -882,13 +882,14 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   so each refuses `auth-off` while sign-in is dark; Confirm takes the step-up when it trusts the source or when a layer or a
   flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
   which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
-  The console doors of the server's own Atlassian CLI sign-in (Kit wave 23), `POST /api/kit/twg/sign-in`,
+  The console doors of the server's own Atlassian CLI (Kit wave 23), `POST /api/kit/twg/binary`, `POST /api/kit/twg/sign-in`,
   `GET /api/kit/twg/sign-in`, `POST /api/kit/twg/sign-in/cancel`, `POST /api/kit/twg/check` and `POST /api/kit/twg/sign-out`,
-  are session-gated when armed and consult no box token. Each asks the account gate, the sign-in with a step-up and the others
-  without one, so each refuses `auth-off` while sign-in is dark. The device address and code go once to the console session that
-  started the sign-in, never to its state read, a log line, a feed row or a notice. None is EXEMPT. They register from
-  `server/src/kit/twgRoutes.ts`, which the census checks against a hand-kept `KIT_TWG_DOORS` in both directions, outside the
-  coordination-write counts.
+  are session-gated when armed and consult no box token. Each asks the account gate, the binary's placement and the sign-in with
+  a step-up and the others without one, so each refuses `auth-off` while sign-in is dark. The placement downloads the one pinned
+  build from its pinned address and keeps it only when its bytes are the pin's; no address, version or hash comes from the console.
+  The device address and code go once to the console session that started the sign-in, never to its state read, a log line, a feed
+  row or a notice. None is EXEMPT. They register from `server/src/kit/twgRoutes.ts`, which the census checks against a hand-kept
+  `KIT_TWG_DOORS` in both directions, outside the coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
   settings CLI's `overlord settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with
