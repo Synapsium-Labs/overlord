@@ -1,7 +1,8 @@
 # Kit wave 23, PR B: the twg arm's test box half
 
 **Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR), 6603 (slice 1's
-implementation), 6593 (slice 2's tests PR) and 6614 (slice 2's implementation) ·
+implementation), 6593 (slice 2's tests PR), 6614 (slice 2's implementation), 6594 (slice 3b's tests PR) and 6631 (slice 3b's
+implementation) ·
 Spec: `docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md` · Plan: `docs/superpowers/plans/2026-12-23-kit-twg-test-box.md` ·
 Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpowers/programs/kit/w5a-twg-measure.md`
 
@@ -11,7 +12,8 @@ PR 1 is documents only. It settles how the test box checks the pinned `twg` rele
 package and runs staging, and it places every item PR A left open in one of six slices (1, 2, 3, 3b, 4 and 5). Slice 1's tests
 PR measured the release's addresses and pins nine scenarios as strict expected failures. Slice 1's implementation makes all
 nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Slice 2
-makes a sign-out wait for the calls in flight and leave no process behind. Nothing is armed.
+makes a sign-out wait for the calls in flight and leave no process behind. Slice 3b puts the server's public key on the test box,
+so the box can check who sent a staging run. Nothing reads the key yet, and nothing is armed.
 
 ## For the ledger
 
@@ -29,6 +31,8 @@ makes a sign-out wait for the calls in flight and leave no process behind. Nothi
 - The plan takes the spec's file stem (`2026-12-23-kit-twg-test-box`), because Horkos's preflight refuses any other.
 - Slice 1's tests PR defines no deviation number. The block issued to it passes to the implementation run.
 - Slice 2's implementation defines no deviation. Its two numbers, 10064 and 10065, are returned unused.
+- Slice 3b's implementation defines D-10072 (a lost link at the key's step answers ssh's own code, `unreachable`) and D-10073 (a
+  signing key the server cannot read refuses the three acts, with nothing run). Its block has no number left.
 - Recorded, and not fixed here (review 6602's minor): in `TBD-policy-daily` a step of two hours where the test takes one would
   tell more wrong code apart.
 
@@ -299,6 +303,59 @@ its new check above and by no other test in the files run for it.
 Measured after the removal: with the binary door's name taken out of the rules, two census cases fail. With a seventh `twg` door
 registered and listed, and not in the rules, two census cases fail too, and `twg-routes` fails a third, which counts the doors.
 
+## Slice 3b: the implementation
+
+### What was built
+
+The server signs each frame of a staging run, and the box checks the signature with the server's public key. This slice puts that
+key on the box, as `server-key.pub` beside the box's settings file: one line, root's, mode 0644.
+
+| Part | What it does |
+|---|---|
+| `ccd/testbox-box-key` (new) | The key's grammar, the box's program and the lane's one step, `_tba_server_key_put` |
+| `ccd/ccrc-testbox-admin` | Reads `--server-key`. Connect places the key before the service restarts; Apply release and Repair before the installer runs |
+| `ccd/testbox-admin-fields`, `shared/testbox-admin.ts` | The optional field, on those three acts only |
+| `ccd/ccd` | `ccd caps` prints `testbox-server-key-v1` |
+| `server/src/testboxAdmin.ts` | Fills the field from the server's own signing key, only for a fleet box that prints that word. A request that names the field is a 400 with nothing run |
+| `server/src/server.ts` | Hands the route the fleet's state and the signer |
+| `deploy/testbox/install.sh` | `--unpair` removes the key with the service's token |
+
+The box's program takes the key on standard input and checks its length and shape again, so a key cut short places nothing. It
+writes a temporary file in the same folder, asks for `root:root` and mode 0644 by name, and renames. A step that fails removes the
+temporary file and leaves the earlier key as it was. It never makes the folder, so the settings writer's `install -d` is not copied.
+
+### The tests
+
+The ten strict expected failures of the tests PR pass, with only their markers removed. `testbox-box-key.test.ts` is new and holds
+what review 6629 left owed:
+
+- **R2-F1, the owner.** The check refuses an empty owner, such as an unchecked lookup of a user that does not exist.
+- **R2-F2, the group.** `chgrp` is written down as `chown` is, and any group but root's is refused.
+
+Ten wrong programs run through that check in the suite itself, and each is red. Root's other spellings pass. The file also holds a
+folder standing at the key's name, a failed owner or mode, the lost link (D-10072) and the unreadable signing key (D-10073). The
+two argument checks agree on twelve good and bad keys in `testbox-admin-verb.test.ts`, and the macOS scan pins the box's program.
+
+### The mutants against the real code
+
+54 defects, one at a time, in scratch copies of the shipped files. The tests catch all 54. The tests worker counted 38 against a
+throwaway implementation, but no list of them was kept. The first row holds the 24 that the two reviews and the fix round name.
+
+| Whose | Defects caught |
+|---|---|
+| The tests worker's, as named in reviews 6617 and 6629 (24) | Written in place; mode 0664; the temporary file left, or made in the temp folder; a cut key taken; the service as owner, by `chown` or `install`; `+` and `/` refused; any 60 characters taken; any word taken; the key sent as a word; the box asked with no key; no `sudo` for another login; Connect placing after the restart, ignoring the failure, or failing with the wrong code; placed after the installer; only Repair placing; an old key kept; the capability word ignored or not announced; a request that names the key accepted, always or without the word; unpair leaving the key |
+| Mine, the box's program and the lane's step (12) | Mode 0600; root not asked for; an empty owner; the service's group; no length check; no shape check; a loose last sign; a rename into a folder; a failure that reads as done; another file name; a failure the step does not report; a lost link with the act's own code |
+| Mine, the acts, the fields and unpair (9) | Connect not placing; Apply release and Repair not placing, ignoring the failure, or failing with the wrong code; placing only when the installer acted; a settings edit that takes a key; Connect that takes none; a repeated key; unpair removing the settings file too |
+| Mine, the contract and the server (9) | A settings edit that carries a key; any base64; Repair without the field; no key sent; the PEM's marks sent; an unreadable key passed over, or not recorded; every act asking for the key; another key than the server's own |
+
+### Growth
+
+`ccd/ccrc-testbox-admin` goes from 1878 code lines to 1882, under its cap of 1885. The `tools-home` part stays where it is.
+
+### What only a real box shows
+
+The tests cannot run as root. They show that the program asks for root's owner and group and for mode 0644, not what the disk holds.
+
 ## Carried to later slices
 
 - **Slice 4** runs the live sign-in, so its staging unit gets the group probe with it.
@@ -326,7 +383,7 @@ registered and listed, and not in the rules, two census cases fail too, and `twg
 
 **Done**
 - The spec and the plan. Slice 1's measurements, its tests and its implementation, and the rules PR with the door's paragraph.
-- Slice 2's tests and its implementation.
+- Slice 2's tests and its implementation. Slice 3b's tests and its implementation.
 
 **Later**
-- Slices 3, 3b, 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
+- Slices 3, 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.

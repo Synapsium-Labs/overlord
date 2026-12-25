@@ -9808,6 +9808,9 @@ EOF
   # test box card runs (`GET /api/testbox/admin` and `POST /api/testbox/admin/:sub`). It gates a SERVER DECISION, whether to
   # offer the card's acts at all, so those routes answer `501 unsupported` against a box that has not taken this deploy.
   echo testbox-admin-v1
+  # `testbox-server-key-v1` (Kit wave 23, slice twg-box-key): this copy's test box admin lane takes the server's public key
+  # (`--server-key`) on connect, apply-release and repair. An older lane refuses a flag it does not know, so the server sends it only here.
+  echo testbox-server-key-v1
   # `door-witness-v1` (Overlord W1 door process B1): THIS copy of ccd and its installed client carry the witness key, the digest header
   # `ccrc-api` puts on a fenced door call (`x-ccrc-witness-key`), which the report door's witness check reads.
   echo door-witness-v1

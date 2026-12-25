@@ -229,6 +229,7 @@ import { createAccountGate } from './accounts/gate.js';
 import { registerAccountRoutes, type AccountRouteDeps } from './accounts/routes.js';
 import { accountSettingWriters } from './accounts/settingWriters.js';
 import { registerTestboxAdminRoutes } from './testboxAdmin.js';
+import { loadOrCreateApprovalSigner } from './coord/approvalsign.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
@@ -2811,6 +2812,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     ops: { run: async (sub, fields) => testboxAdminOps === undefined ? { kind: 'not-started' } : testboxAdminOps.run(sub, fields) },
     audit: deps.testboxAudit,
     fleetIdentity: () => knownFleetIdentity(deps.fleetIdentity),
+    fleetState: () => deps.fleetState, signer: () => loadOrCreateApprovalSigner(deps.cfg.ccrcDir),
   });
 
   // The native Docs reader's API (design 2026-10-01 section 3.4), registered from its own files as ONE encapsulated

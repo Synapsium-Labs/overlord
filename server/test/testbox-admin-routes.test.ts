@@ -885,7 +885,7 @@ describe('a settings act records old and new values (D-8399, amending TC12)', ()
 
 // The server's own public key on the three acts that place it (kit wave 23, slice twg-box-key).
 // @promise OVD-S192
-it.fails('the server fills the key of Connect, Apply release and Repair from its own signing key, and refuses a request that names one, with nothing run', async () => {
+it('the server fills the key of Connect, Apply release and Repair from its own signing key, and refuses a request that names one, with nothing run', async () => {
   const r = await openApp({ caps: [TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'] });
   const cookie = await fresh(r.app);
   const wordsOf = (sub: string): string[] => r.argv().filter((l) => l.startsWith(`testbox-admin ${sub} `))
@@ -920,7 +920,7 @@ it.fails('the server fills the key of Connect, Apply release and Repair from its
 });
 
 // @promise OVD-S193
-it.fails('the key is sent only to a fleet box that announces the field: an older one runs Connect, Apply release and Repair as before', async () => {
+it('the key is sent only to a fleet box that announces the field: an older one runs Connect, Apply release and Repair as before', async () => {
   for (const [caps, words] of [[[TESTBOX_ADMIN_CAP], 0], [[TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'], 1]] as const) {
     const r = await openApp({ caps: [...caps] });
     const cookie = await fresh(r.app);
