@@ -112,3 +112,65 @@ it('returns the seven built-ins and the live reference listing for a mapped sess
   expect(f.reads().reference).toEqual([1, 1, 1, 1]);
   expect(f.reads().probes.length).toBeGreaterThan(0);
 });
+
+// @promise OVD-S194
+it.fails('reads once with registry coordinates and preserves plugin and bare skills in order', async () => {
+  const f = fixture();
+  const calls: Scope[] = [];
+  const reader: Reader = async scope => { calls.push(scope); return structuredClone(skills); };
+  const answer = await f.request(f.a.id, reader);
+  expect({ answer, calls, reads: f.reads() }).toStrictEqual({
+    answer: { builtins: BUILTINS, skills }, calls: [f.a], reads: direct(f.a.id),
+  });
+});
+
+// @promise OVD-S195
+it.fails('keeps an empty answer even when a reference listing is available', async () => {
+  const f = fixture();
+  const calls: Scope[] = [];
+  const reader: Reader = async scope => { calls.push(scope); return []; };
+  const answer = await f.request(f.a.id, reader);
+  expect({ answer, calls, reads: f.reads() }).toStrictEqual({
+    answer: { builtins: BUILTINS, skills: [] }, calls: [f.a], reads: direct(f.a.id),
+  });
+});
+
+// @promise OVD-S196
+it.fails('propagates the same reader failure once without trying the reference path', async () => {
+  const f = fixture();
+  const failed = new Error('reader rejected');
+  const succeeded = Symbol('menu returned');
+  const calls: Scope[] = [];
+  const reader: Reader = async scope => { calls.push(scope); throw failed; };
+  const outcome = await f.request(f.a.id, reader).then(() => succeeded, (error: unknown) => error);
+  expect(outcome).toBe(failed);
+  expect({ calls, reads: f.reads() }).toStrictEqual({ calls: [f.a], reads: direct(f.a.id) });
+});
+
+// @promise OVD-S197
+it.fails('keeps two overlapping menus separate even when the accounts share a UUID', async () => {
+  const f = fixture();
+  let signalEntry!: () => void;
+  let releaseFirst!: () => void;
+  const entered = new Promise<void>(resolve => { signalEntry = resolve; });
+  const released = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const calls: Scope[] = [];
+  const reader: Reader = async scope => {
+    calls.push(scope);
+    if (scope.configDir === f.a.configDir && calls.length === 1) {
+      signalEntry();
+      await released;
+      return structuredClone(skills.slice(0, 1));
+    }
+    return structuredClone(skills.slice(1));
+  };
+  const first = f.request(f.a.id, reader);
+  // A host ignoring the reader finishes first. It must fail the assertion without timing out.
+  await Promise.race([entered, first]);
+  const second = await f.request(f.b.id, reader).finally(releaseFirst);
+  const answers = [await first, second];
+  expect({ answers, calls, reads: f.reads() }).toStrictEqual({
+    answers: [{ builtins: BUILTINS, skills: skills.slice(0, 1) }, { builtins: BUILTINS, skills: skills.slice(1) }],
+    calls: [f.a, f.b], reads: direct(f.a.id, f.b.id),
+  });
+});
