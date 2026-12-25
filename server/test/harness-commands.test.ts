@@ -113,7 +113,7 @@ it('returns the seven built-ins and the live reference listing for a mapped sess
   expect(f.reads().probes.length).toBeGreaterThan(0);
 });
 
-// @promise OVD-S188
+// @promise OVD-S194
 it.fails('reads once with registry coordinates and preserves plugin and bare skills in order', async () => {
   const f = fixture();
   const calls: Scope[] = [];
@@ -124,7 +124,7 @@ it.fails('reads once with registry coordinates and preserves plugin and bare ski
   });
 });
 
-// @promise OVD-S189
+// @promise OVD-S195
 it.fails('keeps an empty answer even when a reference listing is available', async () => {
   const f = fixture();
   const calls: Scope[] = [];
@@ -135,7 +135,7 @@ it.fails('keeps an empty answer even when a reference listing is available', asy
   });
 });
 
-// @promise OVD-S190
+// @promise OVD-S196
 it.fails('propagates the same reader failure once without trying the reference path', async () => {
   const f = fixture();
   const failed = new Error('reader rejected');
@@ -147,7 +147,7 @@ it.fails('propagates the same reader failure once without trying the reference p
   expect({ calls, reads: f.reads() }).toStrictEqual({ calls: [f.a], reads: direct(f.a.id) });
 });
 
-// @promise OVD-S191
+// @promise OVD-S197
 it.fails('keeps two overlapping menus separate even when the accounts share a UUID', async () => {
   const f = fixture();
   let signalEntry!: () => void;
