@@ -760,7 +760,7 @@
   "code": 0,
   "phases": [],
   "says": [
-   "ccrc-testbox-install: unpairing: the service, the egress timer, the push key and the service token",
+   "ccrc-testbox-install: unpairing: the service, the egress timer, the push key, the service token and the server's public key",
    "ccrc-testbox-install: unpaired; the run root, the mirrors and the installed release are left as they are"
   ],
   "calls": [
