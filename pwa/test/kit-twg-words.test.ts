@@ -5,7 +5,7 @@ import type { TwgServiceView } from '../../shared/kit';
 import { TWG_REFUSALS, type TwgRefusal } from '../../shared/refusal';
 import { ApiError } from '../src/lib/apiError';
 import {
-  TWG_REFUSAL_WORDS, TWG_WORDS as W, twgButtonsOf, twgCancelSaid, twgCheckSaid, twgEndOf, twgFlowOf, twgLinkLine, twgPolicyLineOf,
+  TWG_REFUSAL_WORDS, TWG_WORDS as W, twgButtonsOf, twgCancelSaid, twgCheckSaid, twgEndOf, twgFlowOf, twgLinkLine, twgPlaceSaid, twgPolicyLineOf,
   twgPollMsOf, twgPromptOf, twgRefusalOf, twgRefusalText, twgReleaseLine, twgSeenOf, twgSignedOut, twgSignOutSaid, twgStateLine,
   readKitTwgFlow,
 } from '../src/kit/kitTwgWords';
@@ -34,12 +34,23 @@ describe('the facts', () => {
   });
 
   it('only warn and refuse say to capture a newer twg; unmeasured is a quiet note; clear is nothing', () => {
-    expect(twgPolicyLineOf('clear')).toBeNull();
-    expect(twgPolicyLineOf('warn')).toMatchObject({ tone: 'warn', text: expect.stringContaining('capture a newer twg') });
-    expect(twgPolicyLineOf('refuse')).toMatchObject({ tone: 'warn', text: expect.stringContaining('capture a newer twg') });
-    const quiet = twgPolicyLineOf('unmeasured')!;
+    expect(twgPolicyLineOf({ policy: 'clear' })).toBeNull();
+    expect(twgPolicyLineOf({ policy: 'warn' })).toMatchObject({ tone: 'warn', text: expect.stringMatching(/capture a newer twg\.$/) });
+    expect(twgPolicyLineOf({ policy: 'refuse' })).toMatchObject({ tone: 'warn', text: expect.stringMatching(/capture a newer twg\.$/) });
+    const quiet = twgPolicyLineOf({ policy: 'unmeasured' })!;
     expect(quiet.tone).toBe('quiet');
     expect(quiet.text).not.toContain('capture');
+  });
+
+  it('names the version the policy asks for when the server said it', () => {
+    for (const policy of ['warn', 'refuse'] as const) expect(twgPolicyLineOf({ policy, minimum: '1.6.0' })!.text).toMatch(/It asks for 1\.6\.0 or newer\.$/);
+  });
+
+  it('Place binary shows unless the pinned file was measured standing, and its answer is read, never assumed', () => {
+    expect(twgButtonsOf(view(), false).place).toBe(false);
+    for (const binary of ['unplaced', 'mismatch', 'unmeasured'] as const) expect(twgButtonsOf(view({ binary }), false).place, binary).toBe(true);
+    expect(twgPlaceSaid({ ok: true, binary: 'placed' })).toEqual([W.placed]);
+    for (const bad of [null, 'x', { ok: true }, { ok: false, binary: 'placed' }]) expect(twgPlaceSaid(bad)).toEqual([W.unreadableAnswer]);
   });
 });
 
@@ -53,8 +64,8 @@ describe('the state line and the buttons', () => {
   });
 
   it('Sign in is on only with no reason and no wait; Cancel only while waiting', () => {
-    expect(twgButtonsOf(view(), false)).toEqual({ signInOff: false, reason: null, othersOff: false, cancel: false });
-    expect(twgButtonsOf(view(), true)).toEqual({ signInOff: true, reason: null, othersOff: true, cancel: true });
+    expect(twgButtonsOf(view(), false)).toEqual({ signInOff: false, reason: null, othersOff: false, cancel: false, place: false });
+    expect(twgButtonsOf(view(), true)).toEqual({ signInOff: true, reason: null, othersOff: true, cancel: true, place: false });
     for (const signIn of ['twg-sessions-here', 'twg-staging-unpassed', 'twg-platform-unsupported'] as const) {
       const b = twgButtonsOf(view({ signIn }), false);
       expect(b.signInOff).toBe(true);
@@ -153,10 +164,13 @@ describe('the services and store readers', () => {
   it('reads twg whole; absent is no key', () => {
     expect(servicesAnswerOf({ ...services, twg: view() })).toEqual({ v: 1, services: [], twg: view() });
     expect('twg' in servicesAnswerOf(services)!).toBe(false);
+    const asked = view({ policy: 'warn', minimum: '1.6.0' });
+    expect(servicesAnswerOf({ ...services, twg: asked })!.twg).toEqual(asked);
+    expect('minimum' in servicesAnswerOf({ ...services, twg: view() })!.twg!, 'an older server says none').toBe(false);
   });
 
   it('a malformed twg is left out and the services stay', () => {
-    for (const twg of [null, 'x', {}, { ...view(), link: 'nearby' }, { ...view(), binary: 'gone' }, { ...view(), signIn: 'other' }, { ...view(), policy: 3 }, { ...view(), release: 1 }]) {
+    for (const twg of [null, 'x', {}, { ...view(), link: 'nearby' }, { ...view(), binary: 'gone' }, { ...view(), signIn: 'other' }, { ...view(), policy: 3 }, { ...view(), release: 1 }, { ...view(), minimum: 2 }]) {
       expect(servicesAnswerOf({ ...services, twg })).toEqual({ v: 1, services: [] });
     }
   });

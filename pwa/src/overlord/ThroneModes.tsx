@@ -5,8 +5,11 @@ import { useDesk } from '../lib/useMediaQuery';
 import { useOverlordStore } from '../stores/overlord';
 import type { OverlordChat } from './useOverlordChat';
 import { useThroneInbox, type Decision, type Action } from './useThroneInbox';
-import type { FleetRead } from './SincePart';
+import type { FleetRead, useFleetReview } from './SincePart';
 import { adviceContext, reviewEntries, type ReviewEntry } from './fleetReview';
+import { useItemActs, LiftCapControl } from '../ledgers/ItemActs';
+import { LimitWaitRow } from '../ledgers/LimitWaitRow';
+import { sessionPath } from '../lib/routes';
 import { itemPath } from '../ledgers/ledgerWords';
 import { ParkedApprovals } from '../ledgers/ParkedApprovals';
 import './throneModes.css';
@@ -15,7 +18,7 @@ function ModeHeader({ label, children }: { label: string; children: ReactNode })
   return <div className="tm-toolbar"><strong>{label}</strong>{children}</div>;
 }
 
-type Scope = { waiting: FleetRead; refreshFleet: () => void; context: HTMLElement | null; slugs: readonly string[]; activity: HTMLElement | null };
+type Scope = ReturnType<typeof useFleetReview> & { context: HTMLElement | null; slugs: readonly string[]; activity: HTMLElement | null };
 export const ThroneScope = createContext<Scope | null>(null);
 type Props = { chat: OverlordChat; children: ReactNode; showOlder: () => void; live: () => void };
 type Inbox = ReturnType<typeof useThroneInbox>;
@@ -127,11 +130,32 @@ function NextStep({ children, ask }: { children: ReactNode; ask: () => void }) {
   </div>;
 }
 
+function ReviewCap({ run }: { run: NonNullable<ReviewEntry['cap']> }) {
+  const { acts, sheets } = useItemActs();
+  return <><LiftCapControl run={run} acts={acts} />{sheets}</>;
+}
+
+function DecisionAuthority() {
+  const ladder = useOverlordStore(s => s.ladder);
+  if (ladder.state !== 'answered') return <p className="tm-meta">Authority unavailable. Check the original request.</p>;
+  const { effectiveRung, binding = [] } = ladder.value;
+  const degraded = binding.some(b => b.cause === 'generation-degraded');
+  const failed = binding.some(b => b.cause === 'probes-failed-twice');
+  return <p className="tm-meta">
+    {effectiveRung === 'chat' ? 'Chat only · Discuss here, then decide in the original control.'
+      : effectiveRung === 'off' ? 'Overlord is off. Use the original control.'
+      : 'Chat does not submit a decision.'}
+    {degraded && ' Recovery requires a successful renewal.'}
+    {failed && ' Renewal checks failed.'}
+    {(failed || degraded) && <a className="tm-all" href="/settings/overlord">Review authority <Icon name="chevron-right" /></a>}
+  </p>;
+}
+
 function FleetQuestion({ entry, later, ask }: { entry: ReviewEntry; later: () => void; ask: () => void }) {
   const [inspect, setInspect] = useState(false);
-  const { item, approval } = entry;
+  const { item, approval, cap, limit, questionId } = entry;
   return <>
-    <p className="tm-meta">{entry.source} #{item?.id ?? approval?.id} · {entry.owner} · {stamp(entry.at)}</p>
+    <p className="tm-meta">{entry.source}{(item || approval) && ' #' + (item?.id ?? approval?.id)} · {entry.owner}{entry.at > 0 && ' · ' + stamp(entry.at)}</p>
     <h2 dir="auto">{entry.title}</h2>
     <div className="tm-callout">
       <strong>Why this needs you</strong>
@@ -139,10 +163,14 @@ function FleetQuestion({ entry, later, ask }: { entry: ReviewEntry; later: () =>
       {item?.stale && <p>This item may be stale. Check its current state before deciding.</p>}
       {item?.options?.length ? <ul>{item.options.map((text, i) => <li key={i}>{text}</li>)}</ul> : null}
     </div>
-    <NextStep ask={ask}>{approval ? 'Check the permission details before allowing access. Keep sensitive arguments out of chat.'
+    <DecisionAuthority />
+    {limit && <ul className="tm-limit"><LimitWaitRow limit={limit} now={Date.now()} /></ul>}
+    {cap && <ReviewCap run={cap} />}
+    <NextStep ask={ask}>{!item && !approval ? 'Ask about the trade-offs before choosing your next step.' : approval ? 'Check the permission details before allowing access. Keep sensitive arguments out of chat.'
         : item?.kind === 'secret' ? 'Use the secure item form. Never paste credentials into chat.'
         : item?.how?.[0] || 'Ask the Overlord about the impact, then open the item to respond.'}</NextStep>
     <div className="tm-actions">
+      {questionId && <a className="tm-all" href={sessionPath(questionId)}>Open session <Icon name="chevron-right" /></a>}
       {item && <a className="tm-all" href={itemPath(item.id)}>Open item #{item.id} <Icon name="chevron-right" /></a>}
       {approval && <Button aria-expanded={inspect} onClick={() => setInspect(!inspect)}>{inspect ? 'Hide permission' : 'Review permission'}</Button>}
       <Button variant="ghost" size="fit" onClick={later}>Later</Button>
@@ -154,8 +182,9 @@ function FleetQuestion({ entry, later, ask }: { entry: ReviewEntry; later: () =>
 function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet }: {
   entry: ReviewEntry | undefined; entries: ReviewEntry[]; fleet: FleetRead; refresh: () => void; inbox: Inbox; chat: OverlordChat; later: () => void; back: () => void;
 }) {
+  const scope = useContext(ThroneScope);
   const item = entry?.request;
-  const available = item ? inbox.ready : fleet?.state === 'answered';
+  const available = item ? inbox.ready : Boolean(entry?.questionId || entry?.limit || entry?.cap || fleet?.state === 'answered');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [asking, setAsking] = useState(false);
@@ -245,7 +274,7 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet
           <p role="status">Question recorded. You can also follow the reply in Timeline.</p>}
         {chat.notice && <p role="status">{chat.notice}</p>}
       </> : <>
-        <h2>{entries.length ? 'Review paused' : !fleet ? 'Checking fleet…' : fleet.state === 'failed' ? 'Could not read fleet decisions' : fleet.value.approvals === undefined ? 'No open items · permissions unavailable' : 'No open fleet decisions'}</h2>
+        <h2>{entries.length ? 'Review paused' : !fleet ? 'Checking fleet…' : fleet.state === 'failed' ? 'Could not read fleet decisions' : fleet.value.approvals === undefined ? 'No open items · permissions unavailable' : scope?.sessionsMissing || scope?.runsMissing ? 'Waiting for live fleet data' : 'No open fleet decisions'}</h2>
         {entries.length > 0 && <Button onClick={later}>Resume review</Button>}
         <p><a className="tm-all" href="/waiting">Open all fleet requests</a></p>
       </>}
@@ -278,10 +307,13 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
   const enabled = caps.state === 'answered' && caps.value.includes('overlord-v1');
   const journal = caps.state === 'answered' && caps.value.includes('overlord-route-v1');
   const inbox = useThroneInbox(enabled, journal, scope.slugs);
-  const entries = reviewEntries(scope.waiting, inbox.ready ? inbox.rows : []);
+  const entries = [...reviewEntries(scope.waiting, inbox.ready ? inbox.rows : []), ...scope.live];
   const entry = paused ? undefined : entries.find(row => row.key === active) ?? entries[0];
   const measured = scope.waiting?.state === 'answered';
-  const count = entries.length || (scope.waiting?.state === 'answered' && scope.waiting.value.approvals !== undefined ? 0 : null);
+  const partial = scope.sessionsMissing || scope.runsMissing || !measured;
+  const fleetCount = scope.total ?? (entries.length - (inbox.ready ? inbox.rows.length : 0));
+  const count = fleetCount || (inbox.ready && inbox.rows.length ? inbox.rows.length : null) ||
+    (!partial && scope.waiting?.state === 'answered' && scope.waiting.value.approvals !== undefined ? 0 : null);
   const refresh = () => { scope.refreshFleet(); void inbox.refresh(); };
   useLayoutEffect(() => { setMount(desk ? document.getElementById('throne-nav') : null); }, [desk]);
   const switchTo = (target: Mode) => {
@@ -324,6 +356,8 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
         {!scope.waiting && <p>Checking fleet…</p>}
         {scope.waiting?.state === 'failed' && <p>Fleet items unavailable</p>}
         {scope.waiting?.state === 'answered' && scope.waiting.value.approvals === undefined && <p>Permissions unavailable</p>}
+        {scope.sessionsMissing && <p>Session questions and limits unavailable</p>}
+        {scope.runsMissing && <p>Review caps unavailable</p>}
         {inbox.failed && <p>Flagged requests unavailable</p>}
         {inbox.ready && inbox.rows.length > 0 && <p>{inbox.rows.length} flagged by the Overlord{measured ? ' · ' + (entries.length - inbox.rows.length) + ' fleet' : ''}</p>}
         {count === 0 && <p>No open items</p>}
@@ -332,7 +366,7 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
           onClick={() => choose(row)}>
           <span className="tm-glyph"><Icon name={row.approval ? 'shield' : row.request ? 'bot' : 'mail'} /></span>
           <span className="tm-summary" dir="auto">{row.title}</span>
-          <span className="tm-meta">{row.request ? 'Flagged · ' : ''}{row.owner} · #{row.request?.id ?? row.item?.id ?? row.approval?.id}</span>
+          <span className="tm-meta">{row.request ? 'Flagged · ' : ''}{row.owner} · {row.questionId || row.limit || row.cap ? row.source : '#' + (row.request?.id ?? row.item?.id ?? row.approval?.id)}</span>
         </Button>)}
       </div>
       <a className="tm-all" href="/waiting">All fleet requests</a>
@@ -344,14 +378,14 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
       <dl>
         <dt>Source</dt><dd>{entry.source}</dd>
         <dt>{entry.approval ? 'Run' : 'Programme'}</dt><dd>{entry.owner}</dd>
-        <dt>Raised</dt><dd>{stamp(entry.at)}</dd>
+        <dt>Raised</dt><dd>{entry.at > 0 ? stamp(entry.at) : 'Unknown'}</dd>
         <dt>Status</dt><dd>{entry.item?.stale ? 'Check freshness' : entry.approval?.ruled ? 'Ruled' : 'Needs you'}</dd>
       </dl>
     </section> : entries.length > 0 && <div className="tm-invite">
         <h2>Waiting on you</h2>
         {entries.slice(0, 3).map(row => <Button key={row.key} variant="ghost" size="fit" className="tm-preview" onClick={() => choose(row)}>
           <Icon name={row.approval ? 'shield' : row.request ? 'bot' : 'list-checks'} />
-          <span><span className="tm-summary">{row.title}</span><span className="tm-meta">{row.owner}</span></span>
+          <span><span className="tm-summary">{row.title}</span><span className="tm-meta">{row.owner}{(row.limit || row.questionId || row.cap) && ' · ' + row.source}</span></span>
           <Icon name="chevron-right" />
         </Button>)}
         <Button variant="ghost" size="fit" onClick={() => { setPaused(false); switchTo('waiting'); }}>

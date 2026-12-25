@@ -1,8 +1,8 @@
 // L3 adapter, context C12 (Kit): the twg slot and the binary's check (Kit wave 23, Task 4; plan
 // docs/superpowers/plans/2026-12-19-kit-w23-twg-arm.md, Point 2). The slot is the one directory the binary's home, config,
 // cache, scratch and installed builds live in: ccrc's own, this process's alone. This file makes the slot safe to use, measures
-// what stands in it, and places the pinned build from an address the caller names (Task 5: the address is pinned by PR B's
-// release check, never guessed, so nothing in PR A calls the placement).
+// what stands in it, and places the pinned build from an address the caller names (`TWG_RELEASE.addresses.binary`, asked for by the
+// console's Place binary through `twgWiring.ts#place`).
 //
 // Every answer keeps its distinctions: an absent binary (`unplaced`), one whose bytes are not the pin's (`mismatch`) and one
 // that could not be measured, or is not safe to run (`unmeasured`, with a reason word), are three kinds. A directory or binary
@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { errWord, fetchOnOrigin } from './twgRelease.js';
 
 /** The slot's directory under the ccrc directory. */
 export const twgSlotOf = (ccrcDir: string): string => path.join(ccrcDir, 'kit-twg');
@@ -31,11 +32,6 @@ async function directoryRefusal(p: string): Promise<string | null> {
   if ((st.mode & 0o077) !== 0) return 'loose-mode';
   return null;
 }
-
-const errWord = (e: unknown): string => {
-  const c = (e as NodeJS.ErrnoException | null)?.code;
-  return typeof c === 'string' && /^[A-Z0-9_]{1,16}$/.test(c) ? c.toLowerCase() : 'error';
-};
 
 /** Makes one directory at 0700 when absent, and checks it either way. A directory that already exists is judged and never changed. */
 async function ensureDirectory(p: string): Promise<string | null> {
@@ -90,8 +86,6 @@ function sha256Of(file: string): Promise<string> {
 export const TWG_PLACE_MAX_BYTES = 256 * 1024 * 1024;
 /** The whole fetch's deadline. */
 export const TWG_PLACE_DEADLINE_MS = 10 * 60 * 1000;
-/** Redirects followed, each on the release address's own origin. */
-const TWG_PLACE_MAX_REDIRECTS = 3;
 
 export type TwgPlaceResult =
   | { kind: 'placed'; path: string }
@@ -120,19 +114,16 @@ export async function placeTwgBinary(
 ): Promise<TwgPlaceResult> {
   const word = platformWordOf(deps.platform ?? process.platform, deps.arch ?? process.arch);
   if (word === null || word !== pin.platform) return { kind: 'refused', word: 'twg-platform-unsupported', why: 'platform' };
-  let origin: string;
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:' || u.username !== '' || u.password !== '' || u.search !== '' || u.hash !== ''
       || !u.pathname.endsWith(`/twg-${pin.platform}-v${pin.version}`)) {
       return { kind: 'refused', word: 'twg-unreadable', why: 'address' };
     }
-    origin = u.origin;
   } catch { return { kind: 'refused', word: 'twg-unreadable', why: 'address' }; }
   const slotOk = await ensureTwgSlot(slot);
   if (!slotOk.ok) return { kind: 'refused', word: 'twg-unreadable', why: `slot-${slotOk.why}` };
 
-  const doFetch = deps.fetch ?? globalThis.fetch;
   const maxBytes = deps.maxBytes ?? TWG_PLACE_MAX_BYTES;
   const signal = AbortSignal.timeout(deps.deadlineMs ?? TWG_PLACE_DEADLINE_MS);
   const dir = path.dirname(twgBinaryPathOf(slot, pin.version));
@@ -140,27 +131,8 @@ export async function placeTwgBinary(
   if (dirWhy !== null) return { kind: 'refused', word: 'twg-unreadable', why: `slot-${dirWhy}` };
   const part = path.join(dir, `.twg.part-${process.pid}-${randomBytes(6).toString('hex')}`);
   try {
-    let res: Response | null = null;
-    let at = url;
-    for (let hop = 0; hop <= TWG_PLACE_MAX_REDIRECTS; hop++) {
-      const r = await doFetch(at, { redirect: 'manual', signal });
-      if (r.status >= 300 && r.status < 400) {
-        await r.body?.cancel();
-        const loc = r.headers.get('location');
-        let next: URL;
-        try { next = new URL(loc ?? '', at); } catch { return { kind: 'refused', word: 'twg-unreadable', why: 'redirect' }; }
-        if (loc === null || next.origin !== origin) return { kind: 'refused', word: 'twg-unreadable', why: 'redirect-off-origin' };
-        at = next.href;
-        continue;
-      }
-      res = r;
-      break;
-    }
-    if (res === null) return { kind: 'refused', word: 'twg-unreadable', why: 'redirects' };
-    if (res.status !== 200 || res.body === null) {
-      await res.body?.cancel();
-      return { kind: 'refused', word: 'twg-unreadable', why: `status-${res.status}` };
-    }
+    const res = await fetchOnOrigin(url, deps.fetch ?? globalThis.fetch, signal);
+    if (!res.ok) return { kind: 'refused', word: 'twg-unreadable', why: res.why };
     const declared = Number(res.headers.get('content-length') ?? '0');
     if (declared > maxBytes) { await res.body.cancel(); return { kind: 'refused', word: 'twg-unreadable', why: 'too-large' }; }
     const h = createHash('sha256');

@@ -6050,6 +6050,18 @@ export const MIGRATIONS: readonly string[] = [
     exit INTEGER, ms INTEGER, inputs TEXT NOT NULL, manifest TEXT NOT NULL);
   CREATE INDEX kit_gateway_calls_by_at ON kit_gateway_calls (at);
   `,
+
+  // ── 194: user_version 193 -> 194 ──────────────────────────────────────────
+  // What the server keeps about its own Atlassian CLI (Kit wave 23 PR B, spec 2026-12-23-kit-twg-test-box-design.md section 3.3).
+  // `kit_twg_records`: one row per `kind` (`contract`, `policy`, `staging-job`, `staging`, `staging-limited`, `network`), its newest
+  // `value` as JSON, never a credential or an output of the CLI. ONE writer, `kit/twgRecords.ts`. No CHECK: the kinds are that
+  // file's. ONE NEW TABLE only: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names it, and boots.
+  // The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 193 before
+  // this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE kit_twg_records (kind TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

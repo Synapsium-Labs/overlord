@@ -271,6 +271,42 @@ describe('sign in', () => {
   });
 });
 
+describe('Place binary', () => {
+  it('shows only while the pinned file does not stand, places it, says so and reads the row again', async () => {
+    await open(twg({ binary: 'unplaced' }));
+    const place = vi.spyOn(api, 'kitTwgPlace').mockResolvedValue({ ok: true, binary: 'placed' });
+    servicesSpy.mockResolvedValue(view({ v: 1 as const, services: [], twg: twg() }));
+    await press(W.place);
+    expect(place).toHaveBeenCalledTimes(1);
+    expect(row().textContent).toContain(W.placed);
+    expect(text('[data-kit-twg-release]')).toContain(', placed on the server.');
+    expect(within(row()).queryByRole('button', { name: W.place })).toBeNull();
+  });
+
+  it('asks for the step-up in the row', async () => {
+    await open(twg({ binary: 'mismatch' }));
+    vi.spyOn(api, 'kitTwgPlace').mockRejectedValue(new ApiError(403, { ok: false, error: 'step-up-required' }));
+    await press(W.place);
+    expect(row().querySelector('[data-step-up]')).not.toBeNull();
+    expect(row().textContent).not.toContain(W.placed);
+  });
+
+  it('says a refusal in words and keeps the button', async () => {
+    await open(twg({ binary: 'mismatch' }));
+    vi.spyOn(api, 'kitTwgPlace').mockRejectedValue(new ApiError(409, { ok: false, error: 'twg-release-mismatch', detail: 'sha256' }));
+    await press(W.place);
+    expect(text('[data-settings-refusal]')).toBe(TWG_REFUSAL_WORDS['twg-release-mismatch']);
+    expect(row().textContent).not.toContain(W.placed);
+    expect(button(W.place).disabled).toBe(false);
+  });
+
+  it('is held while a sign-in waits', async () => {
+    await open(twg({ binary: 'unplaced' }));
+    await startSignIn();
+    expect(button(W.place).disabled).toBe(true);
+  });
+});
+
 describe('Check and Sign out', () => {
   it.each([['signed-in', 'Signed in.'], ['unmeasured', 'Not signed in, or the sign-in expired: the server cannot tell which yet.'], ['signed-out', 'Not signed in.']])('Check answers %s', async (state, words) => {
     await open();

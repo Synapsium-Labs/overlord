@@ -1,43 +1,92 @@
 {
-  "base": "2d1d07c64c67fea14f22d972cd5b4ca8f7cc433f",
+  "base": "c25798c3a4d400fa480836f2903fa939243eae23",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
       "capability": "kit-twg",
       "id": "KTWG-1",
-      "tbd": "TBD-server-key-placed"
+      "tbd": "TBD-twg-place"
     },
     {
       "capability": "kit-twg",
       "id": "KTWG-2",
-      "tbd": "TBD-server-key-sent"
+      "tbd": "TBD-twg-policy"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-3",
+      "tbd": "TBD-twg-call"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-4",
+      "tbd": "TBD-twg-held"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-5",
+      "tbd": "TBD-twg-cursor"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-6",
+      "tbd": "TBD-signout-order"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-7",
+      "tbd": "TBD-login-gone"
     }
   ],
   "item": null,
   "scenarios": [
     {
       "id": "OVD-S176",
-      "tbd": "TBD-boxkey-place"
+      "tbd": "TBD-binary-place"
     },
     {
       "id": "OVD-S177",
-      "tbd": "TBD-boxkey-unchanged"
+      "tbd": "TBD-binary-forget"
     },
     {
       "id": "OVD-S178",
-      "tbd": "TBD-boxkey-unpair"
+      "tbd": "TBD-policy-daily"
     },
     {
       "id": "OVD-S179",
-      "tbd": "TBD-boxkey-failed"
+      "tbd": "TBD-policy-refuses"
     },
     {
       "id": "OVD-S180",
-      "tbd": "TBD-boxkey-keep"
+      "tbd": "TBD-call-host"
     },
     {
       "id": "OVD-S181",
-      "tbd": "TBD-boxkey-older"
+      "tbd": "TBD-call-staging"
+    },
+    {
+      "id": "OVD-S182",
+      "tbd": "TBD-run-digest"
+    },
+    {
+      "id": "OVD-S183",
+      "tbd": "TBD-contract-version"
+    },
+    {
+      "id": "OVD-S184",
+      "tbd": "TBD-cursor-scheme"
+    },
+    {
+      "id": "OVD-S185",
+      "tbd": "TBD-signout-inflight"
+    },
+    {
+      "id": "OVD-S186",
+      "tbd": "TBD-signout-stuck"
+    },
+    {
+      "id": "OVD-S187",
+      "tbd": "TBD-login-group"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"

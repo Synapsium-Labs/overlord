@@ -13,6 +13,8 @@ export const TWG_WORDS = {
   signIn: 'Sign in',
   check: 'Check',
   signOut: 'Sign out',
+  place: 'Place binary',
+  placed: 'The Atlassian CLI was downloaded, checked and placed on the server.',
   cancel: 'Cancel sign-in',
   open: 'Open the Atlassian sign-in page',
   codeLabel: 'Your code',
@@ -52,12 +54,14 @@ const LINK_WORDS: Readonly<Record<TwgServiceView['link'], string>> = {
 export const twgReleaseLine = (v: TwgServiceView): string => `Version ${v.release}, ${BINARY_WORDS[v.binary]}. Server platform: ${v.platform}.`;
 export const twgLinkLine = (v: TwgServiceView): string => `Agent link: ${LINK_WORDS[v.link]} (${v.link}).`;
 
-/** The release's update policy: a warned line for `warn` and `refuse`, a quiet note for `unmeasured`, nothing when clear. */
-export function twgPolicyLineOf(policy: TwgServiceView['policy']): { readonly tone: 'warn' | 'quiet'; readonly text: string } | null {
-  switch (policy) {
+/** The release's update policy: a warned line for `warn` and `refuse`, naming the version it asks for when the server said it, a quiet
+ *  note for `unmeasured`, nothing when clear. */
+export function twgPolicyLineOf(v: Pick<TwgServiceView, 'policy' | 'minimum'>): { readonly tone: 'warn' | 'quiet'; readonly text: string } | null {
+  const asks = v.minimum === undefined ? '' : ` It asks for ${v.minimum} or newer.`;
+  switch (v.policy) {
     case 'clear': return null;
-    case 'warn': return { tone: 'warn', text: "Atlassian's update policy warns about this version: capture a newer twg." };
-    case 'refuse': return { tone: 'warn', text: "Atlassian's update policy refuses this version: capture a newer twg." };
+    case 'warn': return { tone: 'warn', text: `Atlassian's update policy warns about this version: capture a newer twg.${asks}` };
+    case 'refuse': return { tone: 'warn', text: `Atlassian's update policy refuses this version: capture a newer twg.${asks}` };
     case 'unmeasured': return { tone: 'quiet', text: "Atlassian's update policy could not be read." };
   }
 }
@@ -89,9 +93,11 @@ export interface TwgButtons {
   readonly signInOff: boolean;
   /** Why Sign in is off, or null. */
   readonly reason: string | null;
-  /** Check and Sign out are held while a sign-in waits. */
+  /** Check, Sign out and Place binary are held while a sign-in waits. */
   readonly othersOff: boolean;
   readonly cancel: boolean;
+  /** Place binary shows unless the server measured the pinned file standing there. */
+  readonly place: boolean;
 }
 
 export function twgButtonsOf(view: TwgServiceView, waiting: boolean): TwgButtons {
@@ -100,6 +106,7 @@ export function twgButtonsOf(view: TwgServiceView, waiting: boolean): TwgButtons
     reason: view.signIn === null ? null : SIGN_IN_OFF[view.signIn],
     othersOff: waiting,
     cancel: waiting,
+    place: view.binary !== 'placed',
   };
 }
 
@@ -120,11 +127,11 @@ export const TWG_REFUSAL_WORDS: Readonly<Record<TwgRefusal, string>> = {
   'twg-busy': 'The Atlassian CLI is busy with a sign-in or other calls. Wait, then try again.',
   'twg-sessions-here': "Sessions run on this server's own host, so signing in is off.",
   'twg-platform-unsupported': 'This version of the CLI runs on Linux x64 only.',
-  'twg-release-mismatch': 'The version tested is not the version this server pins.',
+  'twg-release-mismatch': 'This is not the version of the CLI that this server pins.',
   'twg-staging-unpassed': 'The staging test has not passed for this version.',
   'twg-usage': 'The Atlassian CLI did not accept what the server asked it to do.',
   'twg-sign-in-unreadable': "The Atlassian CLI's sign-in prompt could not be read. Try again.",
-  'twg-unreadable': "The Atlassian CLI's answer could not be read. Try again.",
+  'twg-unreadable': 'The Atlassian CLI, or its answer, could not be read. Try again.',
   'twg-binary-mismatch': 'The Atlassian CLI on the server is not the pinned one. Place it again.',
 };
 
@@ -208,6 +215,9 @@ export function twgSignOutSaid(body: unknown): readonly string[] {
   if (!twgSignedOut(body)) return [TWG_WORDS.unreadableAnswer];
   return [(body as { loggedOut: boolean }).loggedOut ? TWG_WORDS.signedOut : TWG_WORDS.signedOutUnconfirmed];
 }
+
+export const twgPlaceSaid = (body: unknown): readonly string[] =>
+  [isRecord(body) && body['ok'] === true && body['binary'] === 'placed' ? TWG_WORDS.placed : TWG_WORDS.unreadableAnswer];
 
 export function twgCancelSaid(body: unknown): readonly string[] {
   if (!isRecord(body) || body['ok'] !== true || typeof body['cancelled'] !== 'boolean') return [TWG_WORDS.unreadableAnswer];

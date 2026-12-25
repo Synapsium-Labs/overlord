@@ -856,9 +856,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[190] (kit_installs and kit_package_templates, the package install record, Kit wave 25),
     // and MIGRATIONS[191] (overlord_account_holds.checks, the failed launch checks of an account hold, and
     // overlord_designation.attemptFindings, what the settle found of a start it stopped, #5570),
-    // and MIGRATIONS[192] (kit_gateway_calls, the gateway's record of a cli service's calls, Kit wave 23).
-    expect(COORD_SCHEMA_VERSION).toBe(193);
-    expect(MIGRATIONS.length).toBe(193);
+    // and MIGRATIONS[192] (kit_gateway_calls, the gateway's record of a cli service's calls, Kit wave 23),
+    // and MIGRATIONS[193] (kit_twg_records, the twg arm's contract, policy and staging records, Kit wave 23 PR B).
+    expect(COORD_SCHEMA_VERSION).toBe(194);
+    expect(MIGRATIONS.length).toBe(194);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1104,8 +1105,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // provenance), and MIGRATIONS[188] (the resumption record, coordinator unattended work A1), and MIGRATIONS[189] (the
     // own-lists unread bound, Overlord wave 400), and MIGRATIONS[190] (the package install record, Kit wave 25), and
     // MIGRATIONS[191] (the failed launch checks of an account hold, #5570), and MIGRATIONS[192] (the gateway's cli
-    // call record, Kit wave 23); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(193);
+    // call record, Kit wave 23), and MIGRATIONS[193] (the twg arm's records, Kit wave 23 PR B); the migration above is
+    // still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(194);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

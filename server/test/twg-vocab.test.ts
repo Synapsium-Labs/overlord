@@ -3,6 +3,7 @@
 // no path holds an excluded word, no input is a file option, and the parse it feeds is unambiguous. The environment is condition
 // 1's seven names exactly (ruling A1). Every new word is in the route refusal table at its status, and the new Shadow lanes row
 // reads shadow with no gate, no log and its own words.
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   GATEWAY_SERVICES, GATEWAY_SERVICE_PACKAGES, cliRowOf, isGatewayServicePackage, passthroughRowOf,
@@ -14,7 +15,7 @@ import {
 import { REFUSAL_STATUS, ROUTE_REFUSALS, TWG_REFUSALS } from '../../shared/refusal.js';
 import {
   TWG_ENV_NAMES, TWG_EXCLUDED_HEADS, TWG_EXCLUDED_WORDS, TWG_FILE_OPTIONS, TWG_FORBIDDEN_ENV, TWG_INPUT_TYPES, TWG_MANIFEST,
-  TWG_OPS, TWG_OP_NAMES, TWG_READ_ROLES, TWG_RELEASE, TWG_SERVER_ACTS, TWG_SERVER_ARGS, TWG_SERVICES, isTwgOpName,
+  TWG_OPS, TWG_OP_NAMES, TWG_READ_ROLES, TWG_REGISTRY, TWG_RELEASE, TWG_SERVER_ACTS, TWG_SERVER_ARGS, TWG_SERVICES, isTwgOpName,
   type TwgGrammar, type TwgInput, type TwgOp,
 } from '../../shared/twgManifest.js';
 
@@ -29,11 +30,22 @@ function matches(grammar: TwgGrammar, word: string): boolean {
 }
 
 describe('the twg manifest (Kit wave 23 Task 1)', () => {
-  it('pins one release: version, platform and a sha256', () => {
+  it('pins one release: version, platform, a sha256 and the three addresses, all on one origin and naming that version', () => {
     expect(TWG_RELEASE).toEqual({
       version: '1.5.0', platform: 'linux-x64', sha256: 'e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be',
+      addresses: {
+        binary: 'https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0',
+        checksums: 'https://teamwork-graph.atlassian.com/cli/SHA256SUMS-v1.5.0',
+        policy: 'https://teamwork-graph.atlassian.com/cli/manifest.json',
+      },
     });
-    expect(TWG_MANIFEST.id).toBe('twg-manifest-1');
+    expect(TWG_REGISTRY).toMatchObject({ package: '@atlassian/twg-cli-linux-x64', version: TWG_RELEASE.version });
+    // The registry names a key by its SSH fingerprint, worked out here from the key's own bytes, so a mistyped key or id cannot stand.
+    const part = (b: Buffer): Buffer => { const n = Buffer.alloc(4); n.writeUInt32BE(b.length); return Buffer.concat([n, b]); };
+    const point = Buffer.from(TWG_REGISTRY.key.spki, 'base64').subarray(-65);
+    const ssh = Buffer.concat([part(Buffer.from(TWG_REGISTRY.key.type)), part(Buffer.from('nistp256')), part(point)]);
+    expect(`SHA256:${createHash('sha256').update(ssh).digest('base64').replace(/=+$/, '')}`).toBe(TWG_REGISTRY.key.id);
+    expect(TWG_MANIFEST.id).toBe('twg-manifest-2');
     expect(TWG_MANIFEST.release).toBe(TWG_RELEASE);
     expect(TWG_MANIFEST.ops).toBe(TWG_OPS);
   });
@@ -81,6 +93,9 @@ describe('the twg manifest (Kit wave 23 Task 1)', () => {
     const cursor = TWG_INPUT_TYPES.cursor;
     for (const v of ['abc123', 'eyJhIjoxfQ==', 'a:b', 'a/b', 'a//b', 'a:/b']) expect(matches(cursor, v), v).toBe(true);
     for (const v of ['https://example.com/x', 'http://127.0.0.1', 'a://b', 'x=y://z']) expect(matches(cursor, v), v).toBe(false);
+    // PR B, slice 1: no web or file scheme at its start either, whatever follows it, in any letter case.
+    for (const v of ['https:x', 'HTTP:/x', 'hTtPs:', 'file:x', 'FILE:/x']) expect(matches(cursor, v), v).toBe(false);
+    for (const v of ['https', 'http-2', 'files:x', 'a:https:x', 'xhttp:y']) expect(matches(cursor, v), v).toBe(true);
     expect(matches(cursor, 'a'.repeat(512))).toBe(true);
     expect(matches(cursor, 'a'.repeat(513))).toBe(false);
   });

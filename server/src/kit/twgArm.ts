@@ -25,15 +25,17 @@ export function twgHostOf(mode: 'local' | 'remote', kernel: TwgLinkKernel): TwgH
   return 'unmeasured';
 }
 
-/** The staging record the test box's acceptance writes (PR B is its one writer): its verdict for one manifest id. */
-export interface TwgStagingRecord { v: 1; manifest: string; verdict: 'passed' | 'failed'; at: number }
+/** The staging record the test box's acceptance leaves: its verdict for one manifest id under one set of run rules
+ *  (`twgPolicy.ts#twgRunDigestOf`). */
+export interface TwgStagingRecord { v: 1; manifest: string; runDigest: string; verdict: 'passed' | 'failed'; at: number }
 
-/** True only for a record of this shape whose verdict is `passed` for the CURRENT manifest id (ruling A2). The sign-in door and
- *  `twgArmOf` read this one fact; an absent, unreadable, older or failed record is not passed. */
-export function twgStagingPassed(record: unknown, manifestId: string): boolean {
-  if (typeof record !== 'object' || record === null || Array.isArray(record)) return false;
+/** True only for a record of this shape whose verdict is `passed` for the CURRENT manifest id (ruling A2) and the CURRENT run
+ *  digest. The sign-in door, a call and `twgArmOf` read this one fact; an absent, unreadable, older or failed record is not passed,
+ *  nor is one that names no digest, and a caller that has no digest of its own holds no pass. */
+export function twgStagingPassed(record: unknown, manifestId: string, runDigest: string | undefined): boolean {
+  if (typeof record !== 'object' || record === null || Array.isArray(record) || runDigest === undefined) return false;
   const r = record as Record<string, unknown>;
-  return r['v'] === 1 && r['manifest'] === manifestId && r['verdict'] === 'passed' && typeof r['at'] === 'number';
+  return r['v'] === 1 && r['manifest'] === manifestId && r['runDigest'] === runDigest && r['verdict'] === 'passed' && typeof r['at'] === 'number';
 }
 
 export type TwgArmCause =
@@ -84,6 +86,18 @@ export function twgSignInRefusalOf(f: Pick<TwgArmFacts, 'host' | 'platform' | 's
   if (!f.stagingPassed) return 'twg-staging-unpassed';
   if (f.platform.platform !== 'linux' || f.platform.arch !== 'x64') return 'twg-platform-unsupported';
   return null;
+}
+
+/** What is read again at every call, once the row is Live or in Shadow. */
+export type TwgCallFacts = Pick<TwgArmFacts, 'host' | 'policy' | 'stagingPassed'>;
+
+/** What a session's call is refused for when it runs, or null, in the order of the spec's table (§7.1): sessions on this host, then no
+ *  passed staging, then a policy that refuses the pin. A host or a policy that is not measured refuses no call: only a fact that was
+ *  read does. A caller that hands over no facts has no measured pass, so its calls are refused for that. */
+export function twgCallRefusalOf(f: TwgCallFacts | undefined): 'twg-sessions-here' | 'twg-staging-unpassed' | 'twg-upgrade-required' | null {
+  if (f?.host === 'here') return 'twg-sessions-here';
+  if (f === undefined || !f.stagingPassed) return 'twg-staging-unpassed';
+  return f.policy.kind === 'refuse' ? 'twg-upgrade-required' : null;
 }
 
 /** The sentence each cause is shown with on the Shadow lanes card: what stands, and what clears it. */

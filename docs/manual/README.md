@@ -4240,6 +4240,14 @@ the step-up, and the **credential gateway** that lets a launched session call Li
 through the server, without holding the key, ships in shadow: each call is checked and its verdict recorded on the Kit
 page, and no service is called.
 
+**Atlassian CLI**, also under Services, is the server's own copy of Atlassian's `twg` command, at the one version Overlord
+pins. **Place binary**, behind the step-up, downloads that version and places it only when the file is exactly the pinned
+one; it shows until the pinned file stands on the server. While it stands, the server reads Atlassian's **update policy**
+once a day. When Atlassian asks for a newer version, you get one notice, and the row names the minimum version and says
+whether Atlassian warns about the pinned one or refuses it: a warning stops nothing, and a refusal stops every live call. A
+policy that could not be read is shown and stops no call. Signing in stays off until the staging test has passed for this
+version; that test, and sessions calling Atlassian through the CLI, are in progress.
+
 ### Shadow lanes: new behaviour records first
 
 A new lane that acts on the fleet by itself ships **in shadow**: it records what it would do and does nothing. The
