@@ -31,5 +31,5 @@ code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 - THEN only a current authorised action can apply and changed, failed or accepted requests never claim completion without proof
 
 #### Scenario: OVD-S160 - either skin on phone, desktop or widescreen
-- WHEN the operator opens Activity and uses keyboard or touch
-- THEN the phone drawer or desktop rail keeps both modes reachable with the workspace filling widescreen, context beside chat and the composer visible without changing Fleet elsewhere
+- WHEN the operator browses activity and opens the keyboard
+- THEN phones expose both modes directly and a one-tap list, preserve warnings and keep the composer above the keyboard, with the desktop rail and widescreen context unchanged
