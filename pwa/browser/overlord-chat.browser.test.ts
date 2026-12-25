@@ -799,3 +799,60 @@ it('Review includes session questions, limits and review caps without deciding t
     } finally { await ctx.close(); }
   }
 }, 150000);
+
+// @promise OVD-S155, OVD-S157, OVD-S160
+it.fails('Phone modes and both composers fit the visible keyboard viewport', async () => {
+  for (const skin of SKINS) {
+    const base = fixtureFor(24);
+    const waiting = { cleared: [], goals: [], approvals: [], items: Array.from({ length: 38 }, (_, i) => ({
+      id: i + 1, program: 'Desktop Polish', title: 'Choose the pilot group ' + (i + 1), why: 'The upgrade needs verification.',
+      state: 'open', kind: 'decide', options: ['Pilot', 'All'], how: [], raisedAt: NOW - 10000, neededBy: 'blocking',
+    })) };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, {
+      ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting } },
+      fleetFrames: [...base.fleetFrames, { type: 'runs', runs: [] }, { type: 'waiting', waiting }],
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const timeline = page.locator('.oc-composer textarea');
+      await timeline.waitFor({ timeout: 15000 });
+      const modes = page.getByRole('group', { name: 'Throne Room views' });
+      const queue = modes.getByRole('button', { name: /Waiting on you.*38/ });
+      await queue.waitFor({ timeout: 3500 });
+      expect((await page.locator('.oc-thread').boundingBox())!.y).toBeLessThanOrEqual(150);
+      const keyboard = async (height: number) => {
+        await page.setViewportSize({ width: 390, height });
+      };
+      const fits = async (reader: string, input: string, height: number) => {
+        await expect.poll(async () => {
+          const box = await page.locator(input).boundingBox();
+          const list = await page.locator(reader).boundingBox();
+          return !!box && !!list && box.y + box.height <= height + 1 && list.height >= 90 &&
+            list.y >= 0 && list.y + list.height <= box.y + 1;
+        }, { timeout: 3500 }).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+      };
+      await timeline.fill('Timeline draft');
+      await keyboard(375);
+      await fits('.oc-thread', '.oc-composer', 375);
+      await queue.click({ timeout: 3000 });
+      const review = page.locator('[data-review]');
+      await review.locator('textarea').fill('Decision draft', { timeout: 3000 });
+      await fits('.tm-reading', '.tm-compose', 375);
+      await review.getByRole('button', { name: 'Next decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('');
+      await review.getByRole('button', { name: 'Previous decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('Decision draft');
+      await keyboard(844);
+      await modes.getByRole('button', { name: 'Timeline' }).click({ timeout: 3000 });
+      expect(await timeline.inputValue()).toBe('Timeline draft');
+      for (const [width, height] of [[320, 568], [812, 375]] as const) {
+        await page.setViewportSize({ width, height });
+        await fits('.oc-thread', '.oc-composer', height);
+        await modes.getByRole('button', { name: /^Activity/ }).click({ timeout: 3000 });
+        await page.getByRole('dialog', { name: 'Activity' }).waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape');
+      }
+    } finally { await ctx.close(); }
+  }
+}, 80000);
