@@ -232,6 +232,13 @@ export function isHostKeyFingerprint(v: unknown): v is string {
   return typeof v === 'string' && /^SHA256:[A-Za-z0-9+/]{43}$/.test(v);
 }
 
+/** The base64 of an Ed25519 public key in its SPKI form, one word: the form's fixed first twelve bytes, then the key's 32 (the
+ *  last sign before the pad carries four bits, so only sixteen signs can stand there). `TBA_SERVER_KEY_RE` in
+ *  `ccd/testbox-box-key` is this rule. */
+export function isServerPublicKey(v: unknown): v is string {
+  return typeof v === 'string' && /^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(v);
+}
+
 /** A pull request number: a whole number from 1 to 999999, or the digits of one with no lead zero. */
 export function isPrNumber(v: unknown): boolean {
   if (typeof v === 'number') return Number.isInteger(v) && v >= 1 && v <= 999_999;
@@ -451,10 +458,11 @@ export function readTestboxBusyHolder(v: unknown): TestboxBusyHolder | null {
  *  can carry). */
 export type TestboxAdminGrammar =
   | 'address' | 'port' | 'user' | 'fingerprint' | 'pr' | 'setting-fleet' | 'setting-box' | 'unset-fleet' | 'unset-box'
-  | 'repo' | 'true' | 'version' | 'install-id' | 'sha256' | 'commit';
+  | 'repo' | 'true' | 'version' | 'install-id' | 'sha256' | 'commit' | 'server-key';
 export const TESTBOX_ADMIN_GRAMMAR_MAP: Record<TestboxAdminGrammar, true> = {
   address: true, port: true, user: true, fingerprint: true, pr: true, 'setting-fleet': true, 'setting-box': true,
   'unset-fleet': true, 'unset-box': true, repo: true, true: true, version: true, 'install-id': true, sha256: true, commit: true,
+  'server-key': true,
 };
 
 /** What one field's value is on the wire and into the builder: a scalar (address, port, user, fingerprint, `true`), a
@@ -499,6 +507,15 @@ const connection = { address, port, user: loginUser };
  *  network): the access line's `from=` takes it (spec §5.1). An IP literal; the verb refuses a host name here. */
 const source = f('--source', 'address');
 
+/** The server's public key on the test box (Kit wave 23, slice twg-box-key; ccd/testbox-box-key): the one optional field of
+ *  Connect, Apply release and Repair. The SERVER fills it from its own signing key (`server/src/testboxAdmin.ts`), and only for a
+ *  fleet box that prints {@link TESTBOX_SERVER_KEY_CAP}; a request that names it is refused there. */
+const serverKey = f('--server-key', 'server-key');
+/** The word `ccd caps` prints when this copy's admin lane takes `--server-key`: an older lane refuses a flag it does not know. */
+export const TESTBOX_SERVER_KEY_CAP = 'testbox-server-key-v1';
+/** Whether a sub takes the server's public key. */
+export const testboxAdminTakesServerKey = (sub: TestboxAdminSub): boolean => Object.hasOwn(TESTBOX_ADMIN_SUBS[sub].fields, 'serverKey');
+
 const spec = (
   fields: Record<string, TestboxAdminField>,
   o: { stepUp?: true; long?: true; act: TestboxAct | null },
@@ -519,6 +536,7 @@ export const TESTBOX_ADMIN_SUBS: Readonly<Record<TestboxAdminSub, TestboxAdminSu
   'connect': spec({
     settings: f('--set', 'setting-box', { required: true, repeatable: true }),
     repos: f('--repo', 'repo', { required: true, repeatable: true }),
+    serverKey,
   }, { stepUp: true, long: true, act: 'connect' }),
   // A change (`settings`), a Reset to default (`unset`, D-8336) or both, in one write: at least one of the two.
   'settings-fleet': spec({
@@ -534,8 +552,8 @@ export const TESTBOX_ADMIN_SUBS: Readonly<Record<TestboxAdminSub, TestboxAdminSu
   }, { long: true, act: 'settings-box' }),
   'cancel': spec({}, { act: 'cancel' }),
   'parity': spec({ prs: f('--pr', 'pr', { repeatable: true }) }, { long: true, act: 'parity' }),
-  'repair': spec({}, { long: true, act: 'repair' }),
-  'apply-release': spec({}, { long: true, act: 'apply-release' }),
+  'repair': spec({ serverKey }, { long: true, act: 'repair' }),
+  'apply-release': spec({ serverKey }, { long: true, act: 'apply-release' }),
   'disconnect': spec({ replace: f('--replace', 'true') }, { stepUp: true, act: 'disconnect' }),
   // D-8337: a new access key put on the box with the old one, and the key taken off the box and deleted. Both replace or remove a
   // credential (C14), and both read the connection, the key and the pin from the state, so they take no field.
@@ -691,6 +709,7 @@ function fieldWords(sub: TestboxAdminSub, fd: TestboxAdminField, value: unknown)
     case 'version': return wordOk(value) && isClaudeVersion(value) ? [`${fd.flag}=${value}`] : null;
     case 'install-id': return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) ? [`${fd.flag}=${value}`] : null;
     case 'sha256': return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? [`${fd.flag}=${value}`] : null;
+    case 'server-key': return isServerPublicKey(value) ? [`${fd.flag}=${value}`] : null;
     case 'commit': return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) ? [`${fd.flag}=${value}`] : null;
     case 'pr': {
       if (!Array.isArray(value) || value.length < 1 || value.length > TESTBOX_PARITY_PRS_MAX) return null;

@@ -171,6 +171,14 @@ describe('twg sign-in (real pty, fixture binary)', () => {
     await callDirGone(rig.slot);
   });
 
+  it('7b: plain error text and exit 1 with no prompt is twg-unreadable, to the start and to the state', async () => {
+    const rig = await rigOf({ scenario: 'refused' });
+    const s = signInOf(rig);
+    expect(await s.start('owner-a')).toEqual({ kind: 'refused', word: 'twg-unreadable' });
+    expect(s.state('owner-a')).toEqual({ state: 'failed', word: 'twg-unreadable' });
+    await callDirGone(rig.slot);
+  });
+
   it('8: an unplaced binary and changed bytes are refused with their own words', async () => {
     const rig = await rigOf({ scenario: 'sleep' });
     const wrongPin = { version: rig.pin.version, sha256: sha256Of('other bytes') };
@@ -193,6 +201,43 @@ describe('twg sign-in (real pty, fixture binary)', () => {
     // The premise: it outlived the SIGTERM that ended the leader.
     expect(pidGone(child)).toBe(false);
     await until(() => pidGone(child), 6000, 'the stubborn child to be gone');
+  }, 30_000);
+});
+
+describe('what is left of an ended sign-in (PR B, slice 2)', () => {
+  it('a group that is empty at the leader\'s end is never signalled', async () => {
+    const rig = await rigOf({ scenario: 'trigger' });
+    const sent: string[] = [];
+    const s = signInOf(rig, { killGroup: (_pid, sig) => { sent.push(sig); } });
+    await s.start('owner-a');
+    writeFileSync(rig.trigger, '');
+    await until(() => s.state('owner-a').state === 'signed-in', 8000, 'signed-in');
+    expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+    expect(sent).toEqual([]);
+  });
+
+  it('the SIGKILL owed to a stopped group is called off once nothing of it is left, since its number may be another program\'s by then', async () => {
+    const rig = await rigOf({ scenario: 'sleep' });
+    const sent: string[] = [];
+    const s = signInOf(rig, { killGroup: (pid, sig) => { sent.push(sig); process.kill(-pid, sig); } });
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    s.cancel('owner-a');
+    await until(() => pidGone(rec.pid), 1500, 'the leader to be gone');
+    await new Promise((res) => setTimeout(res, 2300));
+    expect(sent).toEqual(['SIGTERM']);
+  });
+
+  it('a child left behind by a sign-in that ended by itself is stopped with no sign-out asked', async () => {
+    const rig = await rigOf({ scenario: 'stubborn' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    const child = await until(() => childPidOf(rig), 8000, 'the child to be ready');
+    process.kill(rec.pid, 'SIGKILL');
+    await until(() => s.state('owner-a').state === 'failed', 5000, 'the sign-in to end');
+    expect(pidGone(child), 'the premise: the child outlived its leader').toBe(false);
+    await until(() => pidGone(child), 6000, 'the child to be gone');
   }, 30_000);
 });
 
@@ -267,7 +312,8 @@ describe('withNone', () => {
   it('answers busy and does not act while a process that was ended before still stands', async () => {
     const rig = await rigOf({ scenario: 'sleep' });
     const sent: string[] = [];
-    const s = signInOf(rig, { killGroup: (_pid, sig) => { sent.push(sig); } });
+    let dropped = true;
+    const s = signInOf(rig, { killGroup: (pid, sig) => { sent.push(sig); if (!dropped) process.kill(-pid, sig); } });
     await s.start('owner-a');
     const rec = await until(() => recordOf(rig), 8000, 'the record');
     s.cancel('owner-a');
@@ -277,8 +323,10 @@ describe('withNone', () => {
     expect(sent).toContain('SIGKILL');
     process.kill(-rec.pid, 'SIGKILL');
     await until(() => pidGone(rec.pid), 5000, 'the process to be gone');
-    // The hold is not left behind.
+    // The hold is not left behind: another acts, and a fresh sign-in starts, which a hold still counted would refuse.
     expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+    dropped = false;
+    expect((await s.start('owner-b')).kind).toBe('device');
   }, 30_000);
 
   it('a sign-in that finished before is no longer read as signed in', async () => {

@@ -8,8 +8,9 @@ import { ensureTwgSlot, twgBinaryPathOf } from '../src/kit/twgBinary.js';
 
 export const FIXTURE_VERSION = '9.9.9';
 
-/** `stubborn` starts a child in its own process group that ignores SIGTERM and SIGHUP; the leader itself dies on either. */
-export type FixtureScenario = 'trigger' | 'timeout' | 'sleep' | 'silent' | 'stubborn';
+/** `stubborn` starts a child in its own process group that ignores SIGTERM and SIGHUP; the leader itself dies on either. `refused`
+ *  prints plain error text and no prompt, and exits 1. */
+export type FixtureScenario = 'trigger' | 'timeout' | 'sleep' | 'silent' | 'stubborn' | 'refused';
 
 export interface FixtureOptions {
   scenario: FixtureScenario;
@@ -46,7 +47,10 @@ export function fixtureScript(cfg: FixtureOptions & { record: string; trigger: s
     `    + "require('node:fs').writeFileSync(process.argv[1], String(process.pid));";`,
     `  require('node:child_process').spawn(process.execPath, ['-e', child, cfg.record + '.child'], { stdio: 'ignore' });`,
     `}`,
-    `if (cfg.scenario === 'silent') { setInterval(() => {}, 1000); } else {`,
+    `if (cfg.scenario === 'refused') {`,
+    `  process.stderr.write('error: the fixture will not sign in\\n');`,
+    `  process.exit(1);`,
+    `} else if (cfg.scenario === 'silent') { setInterval(() => {}, 1000); } else {`,
     `  process.stdout.write('Visit: ' + cfg.visit + '\\n');`,
     `  process.stdout.write('Code: ' + cfg.code + '\\n');`,
     `  process.stdout.write('Open in browser? [Y/n] ');`,

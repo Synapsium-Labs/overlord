@@ -49,7 +49,7 @@ const PENDING_TICK_MS = 30_000;
 export function ThroneGear(): ReactNode {
   return (
     <Door
-      {...commandDoor('go-settings-overlord')} glyph={<Icon name="settings" />} aria-label={THRONE_WORDS.gear}
+      {...commandDoor('go-settings-overlord')} glyph={<Icon name="settings" />} aria-label={THRONE_WORDS.gear} title={THRONE_WORDS.gear}
       className="ov-throne-gear" data-throne-settings=""
     >
       Settings
@@ -157,7 +157,7 @@ export function ReportsPanel({ children }: { readonly children: ReactNode }): Re
     <section className="ov-reports" aria-label={THRONE_WORDS.reports} data-throne-reports="" data-open={String(open)}>
       <Button
         variant="ghost" size="fit" className="ov-reports-toggle" aria-expanded={open} aria-controls={bodyId}
-        data-throne-reports-toggle="" onClick={flip}
+        title={THRONE_WORDS.reports} data-throne-reports-toggle="" onClick={flip}
       >
         <Icon name="layout-list" size={16} />
         {THRONE_WORDS.reports}

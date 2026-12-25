@@ -402,10 +402,12 @@ describe('a reply clipped by the thread\'s own scroller is not seen (review 4725
 // height of itself: under half of the reply, and under half of the window. It is seen when it fills half of the box it is read in,
 // the thread, so it posts its receipt once; the clipped case above still posts none.
 describe('a reply taller than twice a short thread is still seen (review 4741 F3)', () => {
-  // A phone's own height, and a short desk window (720 px), where the thread is under half of the window.
-  it.each([[390, undefined], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
+  // A short phone viewport (534 px) and a short desk window (720 px), where the thread is under half of the window.
+  it.each([[390, 534], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
     const { ctx, page, errors, posts } = await open('refined', 'light', width, 4, height, threadWithTallReply());
     try {
+      // Show the body of the reply even when the short phone initially lands on its footer.
+      if (width === 390) await page.locator('.oc-chat .oc-reply').first().evaluate(el => el.scrollIntoView({ block: 'center' }));
       const receipts = (): string[] => posts.filter((p) => p.url.endsWith('/api/responses/receipts')).map((p) => p.body);
       const m = await page.evaluate(() => {
         const thread = document.querySelector<HTMLElement>('.oc-chat .oc-thread')!;
@@ -801,7 +803,7 @@ it('Review includes session questions, limits and review caps without deciding t
 }, 150000);
 
 // @promise OVD-S155, OVD-S157, OVD-S160
-it.fails('Phone modes and both composers fit the visible keyboard viewport', async () => {
+it('Phone modes and both composers fit the visible keyboard viewport', async () => {
   for (const skin of SKINS) {
     const base = fixtureFor(24);
     const waiting = { cleared: [], goals: [], approvals: [], items: Array.from({ length: 38 }, (_, i) => ({

@@ -1,5 +1,5 @@
 {
-  "base": "c25798c3a4d400fa480836f2903fa939243eae23",
+  "base": "93195b4e0fbd6ed3b0d303cf1f6152cf6a4ae454",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -36,6 +36,16 @@
       "capability": "kit-twg",
       "id": "KTWG-7",
       "tbd": "TBD-login-gone"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-8",
+      "tbd": "TBD-server-key-placed"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-9",
+      "tbd": "TBD-server-key-sent"
     }
   ],
   "item": null,
@@ -87,6 +97,30 @@
     {
       "id": "OVD-S187",
       "tbd": "TBD-login-group"
+    },
+    {
+      "id": "OVD-S188",
+      "tbd": "TBD-boxkey-place"
+    },
+    {
+      "id": "OVD-S189",
+      "tbd": "TBD-boxkey-unchanged"
+    },
+    {
+      "id": "OVD-S190",
+      "tbd": "TBD-boxkey-unpair"
+    },
+    {
+      "id": "OVD-S191",
+      "tbd": "TBD-boxkey-failed"
+    },
+    {
+      "id": "OVD-S192",
+      "tbd": "TBD-boxkey-keep"
+    },
+    {
+      "id": "OVD-S193",
+      "tbd": "TBD-boxkey-older"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"
