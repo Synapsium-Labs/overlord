@@ -150,22 +150,24 @@ it.fails('propagates the same reader failure once without trying the reference p
 // @promise OVD-S191
 it.fails('keeps two overlapping menus separate even when the accounts share a UUID', async () => {
   const f = fixture();
-  const entered = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
+  let signalEntry!: () => void;
+  let releaseFirst!: () => void;
+  const entered = new Promise<void>(resolve => { signalEntry = resolve; });
+  const released = new Promise<void>(resolve => { releaseFirst = resolve; });
   const calls: Scope[] = [];
   const reader: Reader = async scope => {
     calls.push(scope);
     if (scope.configDir === f.a.configDir && calls.length === 1) {
-      entered.resolve();
-      await release.promise;
+      signalEntry();
+      await released;
       return structuredClone(skills.slice(0, 1));
     }
     return structuredClone(skills.slice(1));
   };
   const first = f.request(f.a.id, reader);
   // A host ignoring the reader finishes first. It must fail the assertion without timing out.
-  await Promise.race([entered.promise, first]);
-  const second = await f.request(f.b.id, reader).finally(release.resolve);
+  await Promise.race([entered, first]);
+  const second = await f.request(f.b.id, reader).finally(releaseFirst);
   const answers = [await first, second];
   expect({ answers, calls, reads: f.reads() }).toStrictEqual({
     answers: [{ builtins: BUILTINS, skills: skills.slice(0, 1) }, { builtins: BUILTINS, skills: skills.slice(1) }],
