@@ -934,6 +934,14 @@ it.fails('the key is sent only to a fleet box that announces the field: an older
       expect(ran[0]!.split(' ').filter((w) => w.startsWith('--server-key=')), label).toHaveLength(words);
       if (words === 0) expect(r.calls.filter((c) => c.sub === sub).map((c) => c.fields), label).toEqual([MIN[sub]]);
     }
+    // whatever the box announces, a request that names a key is refused with nothing run
+    const [ran, called] = [r.argv(), r.calls.length];
+    for (const sub of ['connect', 'apply-release', 'repair', 'settings-box'] as const) {
+      const res = await post(r, sub, { fields: { ...MIN[sub], serverKey: `MCowBQYDK2VwAyEA${Buffer.alloc(32, 9).toString('base64')}` } }, cookie);
+      expect([res.statusCode, res.json()], `${sub} naming a key, with ${caps.join(' and ')}`).toMatchObject([400, { ok: false, error: 'bad-request' }]);
+    }
+    expect(r.argv()).toEqual(ran);
+    expect(r.calls.length).toBe(called);
     await r.app.close();
   }
 });

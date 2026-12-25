@@ -658,9 +658,10 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin conn
 // real: the fake ssh's hook points /etc/ccrc-testbox at the fixture's box/etc and gives it the stdin the verb sent.
 // @promise OVD-S188
 it.fails('Connect places the server\'s key as root before the service restarts: on a box with none, and over an old one', () => {
-  const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 7).toString('base64')}`;
-  for (const old of [false, true]) {
-    const label = old ? 'an old key' : 'no key';
+  const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 0xfb).toString('base64')}`;
+  expect(key, 'a key with both of base64\'s two signs').toMatch(/\+.*\//);
+  for (const [old, login] of [[false, 'root'], [true, 'root'], [false, 'ops']] as const) {
+    const label = `${old ? 'an old key' : 'no key'}, as ${login}`;
     const h = fixture({
       FAKE_HOOK_RE: 'server-key\\.pub',
       FAKE_HOOK: 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; exit $?',
@@ -670,20 +671,34 @@ it.fails('Connect places the server\'s key as root before the service restarts: 
     const file = join(etc, 'server-key.pub');
     mkdirSync(etc, { recursive: true });
     mkdirSync(bin);
-    writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    // What only root can do on a box: sudo runs the words, and an owner is written down, not given. A rename says whether each
+    // of its files is in the key's own folder.
+    const owners = join(h.home, 'box', 'owners');
+    const renames = join(h.home, 'box', 'renames');
+    writeFileSync(owners, '');
+    writeFileSync(renames, '');
+    writeFileSync(join(bin, 'sudo'), '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = -- ] && shift\nexec "$@"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'chown'), '#!/bin/sh\nprintf "chown %s\\n" "$*" >>"$HOME/box/owners"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'install'), '#!/bin/bash\nprintf "install %s\\n" "$*" >>"$HOME/box/owners"\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'mv'), '#!/bin/bash\nfor a in "$@"; do case "$a" in -*) ;; *) if [ "$(dirname -- "$a")" -ef "$HOME/box/etc" ]; then echo beside; else echo "elsewhere: $a"; fi ;; esac; done >>"$HOME/box/renames"\ncommand -p mv "$@"\n', { mode: 0o755 });
     if (old) writeFileSync(file, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 1).toString('base64')}\n`);
     connectedTo(h);
+    writeFileSync(h.state, `login=${login}\n`, { flag: 'a' });
     const a = act(h, WORDS([`--server-key=${key}`]));
     expect(a.id, `${label}: ${a.out}${a.err}`).toMatch(/^[0-9a-f]{32}$/);
     expect(lastAct(h), label).toMatchObject({ sub: 'connect', outcome: 'ok', code: null, phase: 'check' });
     expect(readFileSync(file, 'utf8'), label).toBe(`${key}\n`);
     expect(statSync(file).mode & 0o777, `${label}: nobody but its owner writes it`).toBe(0o644);
     expect(readdirSync(etc), `${label}: no temporary file is left`).toEqual(['server-key.pub']);
+    expect([...new Set(readFileSync(renames, 'utf8').trim().split('\n'))], `${label}: renamed from the key's own folder`).toEqual(['beside']);
+    // the file stays root's: nothing gives it, or its group, to another, nor to whoever had the old one
+    expect(readFileSync(owners, 'utf8').split('\n').filter((l) => (l.startsWith('chown ') ? !/^chown (-\S+ )*(root|0)?(:(root|0)?)?( \S+)+$/.test(l)
+      : / (-o|-g|--owner|--group)(?![ =]?(root|0) )/.test(l))), `${label}: an owner other than root`).toEqual([]);
     // it was root's own command, given the key on stdin and never as a word
     expect(stdinOf(h, 'server-key.pub')?.trim(), label).toBe(key);
     const all = sshCalls(h).map(cmdOf);
     for (const c of all.filter((x) => x.includes('server-key.pub'))) {
+      expect(c.startsWith('sudo -n -- '), label).toBe(login !== 'root');
       expect(c, label).not.toMatch(/\b(setpriv|runuser|su)\b/);
       expect(c, label).not.toContain(key);
     }
@@ -708,7 +723,7 @@ it.fails('Connect ends pair-failed before the service restarts when the key cann
     mkdirSync(etc, { recursive: true });
     mkdirSync(bin);
     writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
     if (fault === 'rename') writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     writeFileSync(join(etc, 'server-key.pub'), `${key(1)}\n`);
     connectedTo(h);

@@ -2017,7 +2017,8 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin buil
 // real: the fake ssh's hook points /etc/ccrc-testbox at the fixture's box/etc and gives it the stdin the verb sent.
 // @promise OVD-S188
 it.fails('Apply release and Repair place the server\'s key as root before the installer runs: on a box with none, and over an old one', () => {
-  const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 7).toString('base64')}`;
+  const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 0xfb).toString('base64')}`;
+  expect(key, 'a key with both of base64\'s two signs').toMatch(/\+.*\//);
   const answers = [
     ['/etc/ccrc-testbox/installed', '0', `release\\tv1.1.0\\nbox-sha256\\t${SHA}\\n`], ['installed/build\\.json$', '0', '{"version":"v1.2.3"}'],
     ...PASSING_RULES,
@@ -2033,10 +2034,16 @@ it.fails('Apply release and Repair place the server\'s key as root before the in
     const file = join(etc, 'server-key.pub');
     mkdirSync(etc, { recursive: true });
     mkdirSync(bin);
-    // What only root can do on a box: sudo runs the words, and an owner is taken as given.
+    // What only root can do on a box: sudo runs the words, and an owner is written down, not given. A rename says whether each
+    // of its files is in the key's own folder.
+    const owners = join(h.home, 'box', 'owners');
+    const renames = join(h.home, 'box', 'renames');
+    writeFileSync(owners, '');
+    writeFileSync(renames, '');
     writeFileSync(join(bin, 'sudo'), '#!/bin/sh\n[ "$1" = -n ] && shift\n[ "$1" = -- ] && shift\nexec "$@"\n', { mode: 0o755 });
-    writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-    writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'chown'), '#!/bin/sh\nprintf "chown %s\\n" "$*" >>"$HOME/box/owners"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'install'), '#!/bin/bash\nprintf "install %s\\n" "$*" >>"$HOME/box/owners"\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'mv'), '#!/bin/bash\nfor a in "$@"; do case "$a" in -*) ;; *) if [ "$(dirname -- "$a")" -ef "$HOME/box/etc" ]; then echo beside; else echo "elsewhere: $a"; fi ;; esac; done >>"$HOME/box/renames"\ncommand -p mv "$@"\n', { mode: 0o755 });
     if (old) {
       writeFileSync(file, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 1).toString('base64')}\n`);
       chmodSync(file, 0o666);
@@ -2047,6 +2054,10 @@ it.fails('Apply release and Repair place the server\'s key as root before the in
     expect(readFileSync(file, 'utf8'), label).toBe(`${key}\n`);
     expect(statSync(file).mode & 0o777, `${label}: nobody but its owner writes it`).toBe(0o644);
     expect(readdirSync(etc), `${label}: no temporary file is left`).toEqual(['server-key.pub']);
+    expect([...new Set(readFileSync(renames, 'utf8').trim().split('\n'))], `${label}: renamed from the key's own folder`).toEqual(['beside']);
+    // the file stays root's: nothing gives it, or its group, to another, nor to whoever had the old one
+    expect(readFileSync(owners, 'utf8').split('\n').filter((l) => (l.startsWith('chown ') ? !/^chown (-\S+ )*(root|0)?(:(root|0)?)?( \S+)+$/.test(l)
+      : / (-o|-g|--owner|--group)(?![ =]?(root|0) )/.test(l))), `${label}: an owner other than root`).toEqual([]);
     // it was root's own command, given the key on stdin and never as a word
     const placing = cmds(h).filter((c) => c.includes('server-key.pub'));
     expect(placing.length, label).toBeGreaterThan(0);
@@ -2079,7 +2090,7 @@ it.fails('on a connected box where only the server\'s key changed, Repair places
   mkdirSync(path.dirname(file), { recursive: true });
   mkdirSync(bin);
   writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
   writeFileSync(file, `${key(1)}\n`);
   connectedTo(h);
   act(h, 'repair', [`--server-key=${key(2)}`]);
@@ -2111,7 +2122,7 @@ it.fails('Apply release and Repair end install-failed before the installer runs 
       mkdirSync(etc, { recursive: true });
       mkdirSync(bin);
       writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-      writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+      writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
       if (fault === 'rename') writeFileSync(join(bin, 'mv'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
       writeFileSync(join(etc, 'server-key.pub'), `${key(1)}\n`);
       connectedTo(h);
@@ -2137,7 +2148,7 @@ it.fails('a box settings edit leaves the key Repair placed as it was, and is ref
   mkdirSync(path.dirname(file), { recursive: true });
   mkdirSync(bin);
   writeFileSync(join(bin, 'chown'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'install'), '#!/bin/bash\na=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|--owner|--group) shift 2 ;; -o*|-g*|--owner=*|--group=*) shift ;; *) a+=("$1"); shift ;; esac; done\ncommand -p install "${a[@]}"\n', { mode: 0o755 });
   connectedTo(h);
   act(h, 'repair', [`--server-key=${key(1)}`]);
   expect(readFileSync(file, 'utf8')).toBe(`${key(1)}\n`);
@@ -2158,6 +2169,8 @@ it.fails('a box settings edit leaves the key Repair placed as it was, and is ref
     ['settings-box', ...WORDS(['--set=CCRC_TESTBOX_WORKERS=4']), `--server-key=${key(2)}`],
     ['repair', '--server-key='], ['repair', '--server-key=not-a-key'], ['repair', `--server-key=${key(2)} x`],
     ['repair', `--server-key=${key(2)}`, `--server-key=${key(3)}`],
+    // a key of another kind (X25519), as long as the server's
+    ['repair', `--server-key=${key(2).replace('MCowBQYDK2Vw', 'MCowBQYDK2Vu')}`],
   ];
   for (const words of refused) {
     const r = verb(h, ...words, '--from', 'pwa');
