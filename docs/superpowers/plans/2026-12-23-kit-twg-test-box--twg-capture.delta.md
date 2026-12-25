@@ -24,7 +24,7 @@ capability: kit-twg
     - WHEN Its rules are read
     - THEN It runs as its own user with no network, and cannot read the service's token
 - TBD-twg-package - Keep the contract, and place the package on a Confirm
-  Body: The server SHALL work out the content id again, SHALL store the contract of a check that passes under its manifest id with or without a Confirm, SHALL place the package only on the operator's Confirm, and SHALL refuse any other install under the source name `twg-release`; the package SHALL hold the three skills and `CCRC.md` and no binary, setup skill, link or installer text.
+  Body: The server SHALL work out the content id again, SHALL store the contract of a check that passes under its manifest id with or without a Confirm, SHALL place the package only on the operator's Confirm, and SHALL refuse any other install under the source name `twg-release`; the package SHALL hold the three skills and `CCRC.md` and no binary, setup skill, link or installer text, and the test box SHALL pack nothing when the capture unit left a named pipe, a record that is a link, or more than an install's limits allow.
   code: `server/src/kit/installDecide.ts#checkMatchesSource`, `server/src/kit/installLane.ts#createInstallLane`, `shared/kitInstall.ts#readKitInstallSource`
   Scenario: TBD-capture-record - A release that passes
     - WHEN The check reaches the server
@@ -41,8 +41,8 @@ capability: kit-twg
 - TBD-twg-egress - Refresh the firewall across a release change
   Body: The firewall refresh SHALL leave out, and succeed past, a row the installer has not brought yet, which has no address sets and no name, SHALL refresh the other rows and then fail naming a row that has a name but not both of its sets, and SHALL change nothing and fail when the loaded table cannot be read.
   code: `deploy/testbox/bin/egress`
-  Scenario: TBD-egress-waiting - The new release's refresh script, over the names file and the firewall sets of the install before it; then the same box after Apply release
-    - WHEN The refresh runs each time
+  Scenario: TBD-egress-waiting - The new release's refresh script on a box still set up by the install before it, then after Apply release
+    - WHEN The refresh runs each time, over the names file and the firewall sets that stand
     - THEN First every existing row gets its new addresses, the new row is left alone, and the refresh succeeds; after Apply release the new row is filled too
   Scenario: TBD-egress-fault - A row that has a name but no sets, or only one of its two, in the firewall, then a firewall table that cannot be read
     - WHEN The refresh runs

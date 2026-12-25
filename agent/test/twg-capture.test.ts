@@ -135,7 +135,7 @@ case " $* " in
     while read -r -a w; do
       case "\${w[0]} \${w[1]}" in
         'flush set') : > "$FX/held/\${w[4]}" ;;
-        'add element') echo "\${w[*]:6:\${#w[@]}-7}" > "$FX/held/\${w[4]}" ;;
+        'add element') echo "\${w[*]:6:\${#w[@]}-7}" >> "$FX/held/\${w[4]}" ;;
         *) exit 97 ;;
       esac
     done <<< "$batch" ;;
@@ -244,7 +244,7 @@ case " $* " in
     while read -r -a w; do
       case "\${w[0]} \${w[1]}" in
         'flush set') : > "$FX/held/\${w[4]}" ;;
-        'add element') echo "\${w[*]:6:\${#w[@]}-7}" > "$FX/held/\${w[4]}" ;;
+        'add element') echo "\${w[*]:6:\${#w[@]}-7}" >> "$FX/held/\${w[4]}" ;;
         *) exit 97 ;;
       esac
     done <<< "$batch" ;;
@@ -335,7 +335,7 @@ describe('the release check and the package', () => {
        *  over what it changes, so one check alone fails. */
       const capture = async (name: string, id: number, o: {
         binary?: Uint8Array; listed?: string; distributed?: string; unpinnedDistribution?: boolean; stated?: string;
-        inside?: Uint8Array; signers?: { first: KeyObject; second: KeyObject }; signedText?: string; manifest?: string;
+        inside?: Uint8Array; signers?: { first: KeyObject; second: KeyObject }; signedText?: string; signatures?: 'none' | 'one' | 'another id'; elsewhere?: boolean; manifest?: string;
       } = {}) => {
         const box = path.join(root, name);
         const tarball = await tarballOf(name, o.inside ?? binary);
@@ -343,17 +343,16 @@ describe('the release check and the package', () => {
         const platform = (p: string, integrity: string) => ({ name: `@atlassian/twg-cli-${p}`, version: '1.5.0', kind: 'platform', tarball: { file: `tarballs/${p}.tgz`, integrity } });
         const distribution = Buffer.from(JSON.stringify({
           schema: 'twg-cli-npm-distribution@v1', version: '1.5.0',
-          packages: [platform('darwin-arm64', integrityOf(Buffer.from('another platform'))), platform('linux-x64', o.distributed ?? integrityOf(tarball))],
+          packages: [platform('darwin-arm64', integrityOf(o.elsewhere === true ? tarball : Buffer.from('another platform'))), platform('linux-x64', o.distributed ?? integrityOf(tarball))],
         }));
         const { first, second } = o.signers ?? { first: pinned.privateKey, second: pinned.privateKey };
         const signed = (key: KeyObject): string => sign('sha256', Buffer.from(o.signedText ?? `${pkg}@1.5.0:${stated}`), key).toString('base64');
-        const doc = {
-          name: pkg, version: '1.5.0',
-          dist: { integrity: stated, tarball: `https://registry.example.invalid/${pkg}/-/twg-cli-linux-x64-1.5.0.tgz`, signatures: [{ keyid: keyId, sig: signed(first) }, { keyid: keyId, sig: signed(second) }] },
-        };
+        const both = [{ keyid: keyId, sig: signed(first) }, { keyid: o.signatures === 'another id' ? 'SHA256:another-key' : keyId, sig: signed(second) }];
+        const signatures = both.slice(0, o.signatures === 'none' ? 0 : o.signatures === 'one' ? 1 : 2);
+        const doc = { name: pkg, version: '1.5.0', dist: { integrity: stated, tarball: `https://registry.example.invalid/${pkg}/-/twg-cli-linux-x64-1.5.0.tgz`, signatures } };
         const files = new Map<string, Uint8Array>([
           [addresses.binary, o.binary ?? binary],
-          [addresses.checksums, Buffer.from(`${'0'.repeat(64)}  twg-darwin-arm64\n${o.listed ?? hex(binary)}  twg-linux-x64\n`)],
+          [addresses.checksums, Buffer.from(`${o.elsewhere === true ? hex(binary) : '0'.repeat(64)}  twg-darwin-arm64\n${o.listed ?? hex(binary)}  twg-linux-x64\n`)],
           [addresses.distribution, distribution],
         ]);
         const asked: string[] = [];
@@ -399,11 +398,16 @@ describe('the release check and the package', () => {
       const cases = [
         ['the binary is not the pinned one', /binary/i, { binary: otherBytes, inside: otherBytes }],
         ['the checksums file lists another SHA-256', /checksums?/i, { listed: hex(otherBytes) }],
+        ['the checksums file lists the pinned SHA-256 for another platform alone', /checksums?/i, { listed: hex(otherBytes), elsewhere: true }],
         ['the distribution file states another tarball', /distribution/i, { distributed: integrityOf(otherBytes) }],
+        ['the distribution file states the tarball for another platform alone', /distribution/i, { distributed: integrityOf(otherBytes), elsewhere: true }],
         ['the distribution file is not the pinned one', /distribution/i, { unpinnedDistribution: true }],
         ['the registry states another tarball', /^(?!.*signature).*registry/i, { stated: integrityOf(otherBytes) }],
         ['the first signature is by another key', /signature/i, { signers: { first: stranger.privateKey, second: pinned.privateKey } }],
         ['the second signature is by another key', /signature/i, { signers: { first: pinned.privateKey, second: stranger.privateKey } }],
+        ['the registry lists no signature', /signature/i, { signatures: 'none' }],
+        ['the registry lists one signature, a good one', /signature/i, { signatures: 'one' }],
+        ['the second signature names another key', /signature/i, { signatures: 'another id' }],
         ['the signatures are over another version', /signature/i, { signedText: `${pkg}@1.4.9:sha512-another` }],
         ['the tarball holds another binary', /tarball|bin\/twg/i, { inside: otherBytes }],
       ] as const;
@@ -574,6 +578,90 @@ describe('the release check and the package', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 120_000);
 
+  // @promise OVD-S193
+  it.fails('packs nothing from an output that is not plain files within the install\'s limits, or whose record is a link', async () => {
+    const root = mkTmp('ccrc-twg-output-');
+    try {
+      const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
+      const hex = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
+      const pkg = '@atlassian/twg-cli-linux-x64';
+      const binary = Buffer.from('a stand-in for the pinned release, never run\n'.repeat(40));
+      const pinned = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+      const at = (file: string): string => `https://release.example.invalid/cli/${file}`;
+      const addresses = { binary: at('binary'), checksums: at('checksums'), policy: at('policy'), distribution: at('distribution') };
+      mkdirSync(path.join(root, 'pack', 'package', 'bin'), { recursive: true });
+      writeFileSync(path.join(root, 'pack', 'package', 'bin', 'twg'), binary);
+      expect((await exec('tar', ['-czf', path.join(root, 'out.tgz'), '-C', path.join(root, 'pack'), 'package'])).status).toBe(0);
+      const tarball = readFileSync(path.join(root, 'out.tgz'));
+      const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`;
+      const distribution = Buffer.from(JSON.stringify({ schema: 'twg-cli-npm-distribution@v1', version: '1.5.0', packages: [{ name: pkg, version: '1.5.0', kind: 'platform', tarball: { file: 'tarballs/a.tgz', integrity } }] }));
+      const signatures = [1, 2].map(() => ({ keyid: 'SHA256:a-stand-in-key', sig: sign('sha256', Buffer.from(`${pkg}@1.5.0:${integrity}`), pinned.privateKey).toString('base64') }));
+      const doc = { name: pkg, version: '1.5.0', dist: { integrity, tarball: `https://registry.example.invalid/${pkg}/-/a-1.5.0.tgz`, signatures } };
+      const fetch = async (address: unknown): Promise<Response> => {
+        const url = String(address);
+        const wanted = decodeURIComponent(new URL(url).pathname);
+        if (url === addresses.binary) return new Response(binary);
+        if (url === addresses.checksums) return new Response(`${hex(binary)}  twg-linux-x64\n`);
+        if (url === addresses.distribution) return new Response(distribution);
+        if (wanted.endsWith('.tgz')) return new Response(tarball);
+        if (wanted === `/${pkg}/1.5.0`) return Response.json(doc);
+        if (wanted === `/${pkg}`) return Response.json({ name: pkg, versions: { '1.5.0': doc } });
+        return new Response(null, { status: 404 });
+      };
+
+      const box = path.join(root, 'box');
+      const record = JSON.stringify({ leaves: { 'jira workitem get': { options: ['--fields'], positionals: 1 } }, upgrade: null });
+      writeFileSync(path.join(root, 'outside.json'), record);
+      /** One capture whose unit leaves the three skills and its record, then what `spoil` does to that directory. */
+      const capture = async (id: number, spoil: (out: string) => Promise<void> | void) => {
+        const installId = id.toString(16).padStart(32, '0');
+        const twg = {
+          manifest: 'twg-manifest-2',
+          release: { version: '1.5.0', platform: 'linux-x64', sha256: hex(binary), addresses, distributionSha256: hex(distribution) },
+          registry: { package: pkg, version: '1.5.0', key: { id: 'SHA256:a-stand-in-key', type: 'ecdsa-sha2-nistp256', spki: pinned.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') } },
+          fetch,
+          sys: systemctlManager(
+            async () => ({ status: 0, stdout: 'LoadState=loaded\nActiveState=inactive\n', stderr: '', killed: false }),
+            async () => ({ status: 0, stdout: '', stderr: '', killed: false }),
+          ),
+          capture: async (): Promise<string> => {
+            const out = path.join(root, `unit-${id}`);
+            for (const s of ['twg', 'twg-jira', 'twg-confluence']) {
+              mkdirSync(path.join(out, 'skills', s, 'references'), { recursive: true });
+              writeFileSync(path.join(out, 'skills', s, 'SKILL.md'), `---\nname: ${s}\ndescription: A stand-in skill.\n---\n\n# ${s}\n`);
+            }
+            writeFileSync(path.join(out, 'record.json'), record);
+            await spoil(out);
+            return out;
+          },
+        };
+        const deps = { shell: kitShell(exec), remoteUrlOf: () => 'file:///no-repository', root: box, tar: exec, now: () => 1_700_000_000_000, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES, twg };
+        const state = await runKitFetch(deps as unknown as KitFetchDeps, installId, { kind: 'twg-release', manifest: 'twg-manifest-2' } as unknown as KitInstallSource);
+        return { state, packed: existsSync(kitInstallDir(box, installId)) };
+      };
+
+      // The same output with nothing done to it is packed, so each refusal below is for what was done.
+      const plain = await capture(1, () => undefined);
+      expect(plain.state.refusal, plain.state.detail ?? '').toBeNull();
+      expect(plain.packed).toBe(true);
+
+      const cases = [
+        ['a named pipe among the files', async (out: string) => { expect((await exec('mkfifo', [path.join(out, 'skills', 'twg', 'references', 'pipe.md')])).status).toBe(0); }],
+        ['a file over the size limit', (out: string) => { writeFileSync(path.join(out, 'skills', 'twg', 'references', 'large.md'), Buffer.alloc(KIT_INSTALL_MAX_BYTES + 1, ' ')); }],
+        ['more files than the limit', (out: string) => { for (let n = 0; n <= KIT_INSTALL_MAX_FILES; n += 1) writeFileSync(path.join(out, 'skills', 'twg', 'references', `${n}.md`), 'one\n'); }],
+        ['a record over the size limit', (out: string) => { writeFileSync(path.join(out, 'record.json'), Buffer.concat([Buffer.from(record), Buffer.alloc(KIT_INSTALL_MAX_BYTES, ' ')])); }],
+        ['a record that is a link', (out: string) => { rmSync(path.join(out, 'record.json')); symlinkSync(path.join(root, 'outside.json'), path.join(out, 'record.json')); }],
+        ['a record that is a named pipe', async (out: string) => { rmSync(path.join(out, 'record.json')); expect((await exec('mkfifo', [path.join(out, 'record.json')])).status).toBe(0); }],
+      ] as const;
+      for (const [i, [what, spoil]] of cases.entries()) {
+        const r = await capture(i + 2, spoil);
+        expect(r.state, what).toMatchObject({ state: 'ended', check: null });
+        expect(r.state.refusal, what).not.toBeNull();
+        expect(r.packed, `${what}: nothing is packed`).toBe(false);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 120_000);
+
   // @promise OVD-S190
   it.fails('a box without the capture unit answers twg-box-not-applied, and asks for no release file', async () => {
     const root = mkTmp('ccrc-twg-applied-');
@@ -663,7 +751,10 @@ tbs_units`;
       // Its own user: made by the installer, no unit's but the CLI's own, and in no group but its own.
       expect(last('User')).toBe('ccrc-tb-twg');
       expect(users.filter((l) => l.startsWith('useradd ') && l.endsWith(' ccrc-tb-twg'))).toHaveLength(1);
-      expect(users.filter((l) => l.startsWith('usermod ') && l.endsWith(' ccrc-tb-twg'))).toEqual([]);
+      const added = users.find((l) => l.startsWith('useradd ') && l.endsWith(' ccrc-tb-twg')) ?? '';
+      expect(added, 'no further group').not.toMatch(/ (?:--groups|-[A-Za-z]*G)(?![a-z-])/);
+      expect([...added.matchAll(/ (?:--gid|-[A-Za-z]*g)[= ]?(\S+)/g)].map((m) => m[1]).filter((g) => g !== 'ccrc-tb-twg'), 'no other group as its first').toEqual([]);
+      expect(users.filter((l) => /^(?:usermod|gpasswd|groupmems|groupmod|adduser|addgroup) /.test(l) && / ccrc-tb-twg(?: |$)/.test(l))).toEqual([]);
       expect([undefined, '', 'ccrc-tb-twg']).toContain(last('Group'));
       expect(all('SupplementaryGroups').filter((g) => g !== '')).toEqual([]);
       const others = readdirSync(placed).filter((f) => f.endsWith('.service') && !f.startsWith('ccrc-testbox-twg-')).map((f) => readFileSync(path.join(placed, f), 'utf8'));
@@ -729,10 +820,21 @@ cat package.json package-lock.json scripts/fix-node-pty-helper.mjs ../agent/pack
 mkdir -p node_modules/node-pty/build/Release
 cat package-lock.json '${root}/node' > node_modules/node-pty/build/Release/pty.node
 chmod 0 node_modules/node-pty/build/Release/pty.node
+ls -i node_modules/node-pty/build/Release/pty.node > '${root}/built-file'
 `, 0o755);
       // The system's stand-ins: `chown` and `setpriv` are recorded, and only under the drop can the module be read.
       const stubs = path.join(root, 'stubs');
-      put(path.join(stubs, 'chown'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${root}/chowns'\n`, 0o755);
+      // Each path given to another user than root is noted with its folder resolved.
+      put(path.join(stubs, 'chown'), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> '${root}/chowns'
+who=
+for a; do
+  case $a in -*) continue ;; esac
+  [ -n "$who" ] || { who=$a; continue; }
+  case $who in 0|0:*|root|root:*) continue ;; esac
+  printf '%s\\n' "$(cd -- "$(dirname -- "$a")" && pwd -P)/$(basename -- "$a")" >> '${root}/given-paths'
+done
+`, 0o755);
       put(path.join(stubs, 'id'), `#!/usr/bin/env bash\ncase " $* " in *ccrc-tb-install*) echo 4321 ;; *) exec /usr/bin/id "$@" ;; esac\n`, 0o755);
       put(path.join(stubs, 'setpriv'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> '${root}/drops'
@@ -809,6 +911,13 @@ exit "$s"
       expect(readFileSync(placed, 'utf8')).toBe(want('22.16.0'));
       expect(lstatSync(placed).isFile()).toBe(true);
       expect(lstatSync(placed).mode & 0o022).toBe(0);
+      // It is root's: a new file, not the one the build left, and no path outside the build's own folders was given to another user.
+      const rootsOwn = (what: string): void => {
+        expect(lstatSync(placed).ino, `${what}: a file of its own`).not.toBe(Number.parseInt(readFileSync(path.join(root, 'built-file'), 'utf8'), 10));
+        expect(lines('given-paths').filter((p) => ![path.join(box, 'install'), path.join(box, 'out', 'install')].some((d) => p === d || p.startsWith(`${d}${path.sep}`))), `${what}: only the build is given away`).toEqual([]);
+      };
+      expect(lines('given-paths'), 'the build was given to the install user').not.toEqual([]);
+      rootsOwn('the first module');
       expect(lines('drops').filter((d) => /--reuid[= ]4321\b/.test(d) && /--clear-groups/.test(d)).length).toBeGreaterThan(0);
       expect(notes().filter((n) => n.includes('v1.2.3') && n.includes('22.16.0') && n.includes(hex(want('22.16.0'))))).toHaveLength(1);
 
@@ -826,6 +935,7 @@ exit "$s"
       await tick(later);
       expect(lines('npm-calls')).toHaveLength(3);
       expect(readFileSync(placed, 'utf8')).toBe(want('24.1.0'));
+      rootsOwn('the second module');
       expect(notes().filter((n) => n.includes('24.1.0') && n.includes(hex(want('24.1.0'))))).toHaveLength(1);
       expect(notes().filter((n) => n.includes('22.16.0'))).toEqual([]);
       expect(readdirSync(path.join(tools, 'release', 'v1.2.4', 'server', 'node_modules', 'node-pty'))).toEqual(['package.json']);
