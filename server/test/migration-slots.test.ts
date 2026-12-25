@@ -58,6 +58,8 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [191, 'ALTER TABLE overlord_account_holds ADD COLUMN checks TEXT'],
   // The gateway's record of a cli service's calls (Kit wave 23), renumbered from 191 when #5570's entry landed first.
   [192, 'CREATE TABLE kit_gateway_calls'],
+  // What the server keeps about its own Atlassian CLI (Kit wave 23 PR B).
+  [193, 'CREATE TABLE kit_twg_records'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

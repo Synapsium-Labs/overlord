@@ -2171,6 +2171,23 @@ describe('the frames read: a helper-registered route whose box-token check is co
   });
 });
 
+/** THE KIT DOOR WHOSE CLAUDE.md PARAGRAPH IS OWED (Kit wave 23 PR B, D-10060). A rules file may not change in the PR that builds the
+ *  door, and the comparison below reads both, so one of the two lands first: the door. The rules PR of slice `twg-binary-policy`
+ *  (issue #5715) owes the paragraph and lands next; slice `twg-sign-out`'s implementation PR then removes this row. Every other
+ *  door is held exactly, in both directions. */
+const KIT_PARAGRAPH_OWED: readonly string[] = ['POST /api/kit/twg/binary'];
+
+/** The Kit doors a passage names, against the registered ones: `unnamed` is registered, not owed and not in the passage; `unknown`
+ *  is in the passage and not registered; `repeated` is in it more than once. */
+function kitDoorGaps(passageText: string, registered: readonly string[], owed: readonly string[]): { unnamed: string[]; unknown: string[]; repeated: string[] } {
+  const named = [...passageText.matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:\/[^`]+)?)`/g)].map((m) => m[1]!);
+  return {
+    unnamed: registered.filter((k) => !named.includes(k) && !owed.includes(k)).sort(),
+    unknown: named.filter((k) => !registered.includes(k)).sort(),
+    repeated: named.filter((k, i) => named.indexOf(k) !== i).sort(),
+  };
+}
+
 // ── the kit surface (Kit W1 Task A8, the kit's six operator doors; Kit W3 PR B, the hand run's read) ─────────────────────
 //
 // `server/src/kit/routes.ts` registers seven doors. Six are the operator's and session-only: three reads under the session
@@ -2219,8 +2236,21 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
     // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs.
     const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
     const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
-    expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:[\/][^`]+)?`/g)?.sort())
-      .toEqual([...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors].map((key) => `\`${key}\``).sort());
+    const registered = [...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors];
+    expect(kitDoorGaps(bullet, registered, KIT_PARAGRAPH_OWED)).toEqual({ unnamed: [], unknown: [], repeated: [] });
+  });
+
+  it('the owed row holds the binary door alone, and lets nothing else out of the comparison', () => {
+    expect(KIT_PARAGRAPH_OWED, 'only the door whose rules PR is ruled may be owed').toEqual(['POST /api/kit/twg/binary']);
+    const [owed] = KIT_PARAGRAPH_OWED;
+    const bare = 'the doors `GET /api/kit` and `POST /api/kit/seed`';
+    const doors = ['GET /api/kit', 'POST /api/kit/seed', owed!];
+    expect(kitDoorGaps(bare, doors, KIT_PARAGRAPH_OWED), 'owed, and not named').toEqual({ unnamed: [], unknown: [], repeated: [] });
+    expect(kitDoorGaps(`${bare} and \`${owed}\``, doors, KIT_PARAGRAPH_OWED), 'owed, and named').toEqual({ unnamed: [], unknown: [], repeated: [] });
+    expect(kitDoorGaps(bare, doors, []), 'not owed, and not named').toEqual({ unnamed: [owed], unknown: [], repeated: [] });
+    expect(kitDoorGaps('the door `GET /api/kit`', doors, KIT_PARAGRAPH_OWED), 'another door not named').toEqual({ unnamed: ['POST /api/kit/seed'], unknown: [], repeated: [] });
+    expect(kitDoorGaps(`${bare} and \`GET /api/kit/gone\``, doors, KIT_PARAGRAPH_OWED), 'a door that does not exist').toEqual({ unnamed: [], unknown: ['GET /api/kit/gone'], repeated: [] });
+    expect(kitDoorGaps(`${bare} and \`GET /api/kit\``, doors, KIT_PARAGRAPH_OWED), 'a door named twice').toEqual({ unnamed: [], unknown: [], repeated: ['GET /api/kit'] });
   });
   /** The other kit file that consults the box token by design: the credential gateway's two doors (Kit W4), box-token lanes
    *  counted in `GATEWAY_LANES` above, not operator Kit doors. It may hold those two lanes and nothing else. */
@@ -2363,13 +2393,13 @@ describe('the package install doors: four session-only doors, no box token (Kit 
 
 // ── the twg sign-in doors (Kit wave 23, Task 8) ──────────────────────────────────────────────────────────────────────
 //
-// `server/src/kit/twgRoutes.ts` registers five doors: the operator's sign-in of the server's own Atlassian CLI, its state, Cancel, Check
-// and sign-out. All five ask the account gate (the sign-in with the step-up), none consults the box token and none is EXEMPT, so the
-// census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions; it holds no box-token lane; a planted
-// call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
-describe('the twg sign-in doors: five session-only doors, no box token (Kit wave 23)', () => {
-  const KIT_TWG_DOORS = ['POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
-    'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
+// `server/src/kit/twgRoutes.ts` registers six doors: the placement of the server's own Atlassian CLI (PR B), the operator's sign-in of it,
+// its state, Cancel, Check and sign-out. All six ask the account gate (the placement and the sign-in with the step-up), none consults
+// the box token and none is EXEMPT, so the census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions;
+// it holds no box-token lane; a planted call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
+describe('the twg doors: six session-only doors, no box token (Kit wave 23)', () => {
+  const KIT_TWG_DOORS = ['POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in',
+    'POST /api/kit/twg/sign-in/cancel', 'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
   const REGISTERED = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
   const CHECK_LINE = "app.post('/api/kit/twg/check', async (req, reply) => {";
@@ -2404,7 +2434,7 @@ describe('the twg sign-in doors: five session-only doors, no box token (Kit wave
   it("CLAUDE.md's box-token bullet names every twg door by method and path, and the file and the census by name", () => {
     const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
       '- **Box token gates every coordination WRITE**', '\n- **');
-    for (const k of KIT_TWG_DOORS) expect(bullet, k).toContain(`\`${k}\``);
+    for (const k of KIT_TWG_DOORS.filter((d) => !KIT_PARAGRAPH_OWED.includes(d))) expect(bullet, k).toContain(`\`${k}\``);
     expect(bullet).toContain('`server/src/kit/twgRoutes.ts`');
     expect(bullet).toContain('`KIT_TWG_DOORS`');
   });

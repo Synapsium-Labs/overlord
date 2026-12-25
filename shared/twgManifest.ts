@@ -17,12 +17,40 @@ import type { FleetRole } from './fleetRoles.js';
 
 // ─── The pinned release ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The one `twg` release this manifest is written against (wave 22's measurement): its version, platform and SHA-256. A new
- *  release is a pull request that moves this pin and the manifest together, after the test box has checked it. */
+/** What the server needs of a pinned release: which build, its bytes, and the three addresses it reads. */
+export interface TwgRelease {
+  readonly version: string;
+  readonly platform: string;
+  readonly sha256: string;
+  readonly addresses: { readonly binary: string; readonly checksums: string; readonly policy: string };
+}
+
+/** The one `twg` release this manifest is written against (wave 22's measurement): its version, platform and SHA-256, and its
+ *  addresses. The addresses were read out of the text of the binary with this SHA-256, never guessed
+ *  (`docs/superpowers/programs/kit/kit-w23b-twg-test-box.md`); the distribution file's is not in it and is slice 3's to measure.
+ *  A new release is a pull request that moves this pin and the manifest together, after the test box has checked it. */
 export const TWG_RELEASE = {
   version: '1.5.0',
   platform: 'linux-x64',
   sha256: 'e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be',
+  addresses: {
+    binary: 'https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0',
+    checksums: 'https://teamwork-graph.atlassian.com/cli/SHA256SUMS-v1.5.0',
+    policy: 'https://teamwork-graph.atlassian.com/cli/manifest.json',
+  },
+} as const satisfies TwgRelease;
+
+/** The npm registry's copy of the same release, and the registry's public signing key that both of its signatures name (its other
+ *  published key expired in 2025 and is not pinned). The test box's release check (slice 3) reads them; nothing on the server asks
+ *  the registry. */
+export const TWG_REGISTRY = {
+  package: '@atlassian/twg-cli-linux-x64',
+  version: '1.5.0',
+  key: {
+    id: 'SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U',
+    type: 'ecdsa-sha2-nistp256',
+    spki: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==',
+  },
 } as const;
 
 // ─── Input types ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -46,8 +74,8 @@ export const TWG_INPUT_TYPES = {
   limit: { kind: 'integer', min: 1, max: 100 },
   // An opaque page token: base64-like, at most 512 bytes, never beginning with a path or option character. Staging (§4.4)
   // checks the real tokens against it; a narrower grammar than the service's refuses `twg-input-refused`, never runs. A value
-  // that holds `://` is refused; a scheme without it (`https:/x`) is not (plan, Task 12b).
-  cursor: { kind: 'pattern', re: /^(?!.*:\/\/)[A-Za-z0-9][A-Za-z0-9+/=_.:~-]{0,511}$/ },
+  // that holds `://` anywhere, or begins with `https:`, `http:` or `file:` in any letter case, is refused.
+  cursor: { kind: 'pattern', re: /^(?!.*:\/\/)(?!(?:https?|file):)[A-Za-z0-9][A-Za-z0-9+/=_.:~-]{0,511}$/i },
   query: { kind: 'text', maxBytes: 2000, newlines: false },
   text: { kind: 'text', maxBytes: 32 * 1024, newlines: true },
   name: { kind: 'text', maxBytes: 255, newlines: false },
@@ -125,8 +153,8 @@ export const isTwgOpName = (v: unknown): v is TwgOpName => typeof v === 'string'
 export const TWG_SERVICES = ['jira', 'confluence'] as const;
 
 /** The manifest: its id (every journal row carries it, and the staging record is kept per id), the pinned release and the
- *  operations. A change to any operation or to the release is a new id. */
-export const TWG_MANIFEST = { v: 1, id: 'twg-manifest-1', release: TWG_RELEASE, ops: TWG_OPS } as const;
+ *  operations. A change to any operation, to an input's grammar or to the release is a new id. */
+export const TWG_MANIFEST = { v: 1, id: 'twg-manifest-2', release: TWG_RELEASE, ops: TWG_OPS } as const;
 
 // ─── What the server says to twg ────────────────────────────────────────────────────────────────────────────────────
 

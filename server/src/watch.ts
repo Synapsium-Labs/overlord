@@ -1388,6 +1388,7 @@ export class FleetWatcher {
   private namePoolAsks: ReturnType<typeof createNamePoolAskLane> | undefined;
   private inboxReadGate: ReturnType<typeof overlordReadGate> | undefined;
   private overlordLane: OverlordLanePort | undefined;
+  private twgPolicy: (() => Promise<void>) | undefined;
   /** D-5838: when each PARKED delivery's box was last probed, so the probe runs
    *  at most every `MAIL_PARK_PROBE_MS` per row. In memory: a restart probes once
    *  more, which costs one capture. */
@@ -1700,13 +1701,14 @@ export class FleetWatcher {
   }
 
   /** Resolves once none of the writers `tick()` fires without awaiting is in flight: the server-caps beat, the
-   *  inventory run and the dispatch run it ends in (D-6179). Each writes under `<ccrcDir>`, so a caller that removes
+   *  inventory run and the dispatch run it ends in (D-6179), and the Atlassian CLI's update policy read (Kit wave 23),
+   *  which also logs. Each writes under `<ccrcDir>`, so a caller that removes
    *  that directory (a test's teardown) awaits this after `stop()`. It loops because a run that settles can start the
    *  next (the dispatch run's follow-up). It does not cover an inventory rerun queued by `triggerInventory()`, which
    *  starts a few microtasks after the inventory run clears. Never rejects: each lane warns on its own. */
   async settled(): Promise<void> {
     for (;;) {
-      const running = [this.lanes.inFlight('serverCaps'), this.lanes.inFlight('inventory'), this.dispatchRun].filter((p) => p !== null);
+      const running = [this.lanes.inFlight('serverCaps'), this.lanes.inFlight('inventory'), this.lanes.inFlight('twgPolicy'), this.dispatchRun].filter((p) => p !== null);
       if (running.length === 0) return;
       await Promise.allSettled(running);
     }
@@ -2539,6 +2541,8 @@ export class FleetWatcher {
 
   /** Designation B: the designation's lane port, built by the composition root over the doors' store, body and settle step. */
   useOverlordLane(port: OverlordLanePort): void { this.overlordLane = port; }
+  /** Kit wave 23: the read of the Atlassian CLI's update policy (`kit/twgWiring.ts#policyTick`), whose own clock is a day. */
+  useTwgPolicy(tick: () => Promise<void>): void { this.twgPolicy = tick; }
   /** `buildServer` hands the inbox wake lane the Overlord read gate (`overlordReadGate`, the gate runner's own readers); until it
    *  does, the wake holds `unmeasured`. */
   useInboxReadGate(gate: ReturnType<typeof overlordReadGate>): void {
@@ -2916,6 +2920,9 @@ export class FleetWatcher {
       void this.runLane('adaptiveCap', () => { this.adaptiveCapPass(Date.now()); })?.catch(() => { /* one bad pass must not kill the poll */ });
       // The backup-health beat (D-7858) reads no registry either, so it sits with the two above and never waits behind it.
       void this.sweepBackup();
+      // The Atlassian CLI's update policy (Kit wave 23), above the fail-shut return too: it reads no registry. Its row is `twgPolicy`, never awaited here
+      // (`settled()` waits for it).
+      if (this.twgPolicy !== undefined) void this.runLane('twgPolicy', this.twgPolicy);
       // The test box's poll (D-7411), above the fail-shut return too: it lists the registry itself. Own clock, never awaited.
       void this.testboxLane.sweep().catch((err: unknown) => { console.warn(`ccrc-server: the test box lane's pass failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The tmp sweep's census (D-6624) sits beside it for the same reason: a file read, and the holders are wanted

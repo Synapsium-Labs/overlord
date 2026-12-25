@@ -307,6 +307,11 @@ const REGISTERED_BLOCKS: Record<string, string> = {
     + 'role and drift lists head a row with an account, a project and a role, and a package with a source and a version. They '
     + 'share the row class that lays a head out (`.kit-item-head`) and the span classes, and nothing else: each head says '
     + 'different facts from a different record, so one component would take a record per case.',
+  'div.kit-actions(Button,Button,Button,Button)':
+    'DIFFERENT ACTS, one row: a remote service\'s card (`KitScreen`) offers two ways to sign in, then Check again and Sign out '
+    + 'once it is signed up, and the server\'s own Atlassian CLI card (`KitTwgPart`) offers one sign-in, Check, Sign out and '
+    + 'Place binary, each with its own rule for when it is shown or off. `Button` and the `.kit-actions` row are shared '
+    + 'already; a component taking four labels, handlers and rules would be the row with more names.',
   'div.ovs-actions(Button,Button)':
     'DIFFERENT THINGS. Settings › Overlord (home C) draws two action rows of two buttons: the Overlord card\'s link to the '
     + 'place and its Retire, and the account set\'s Save and Save again. They share the row class that lays a card\'s acts out '

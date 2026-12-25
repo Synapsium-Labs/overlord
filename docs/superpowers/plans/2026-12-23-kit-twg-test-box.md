@@ -181,3 +181,5 @@ Each departs from the first pull request's plan, [2026-12-19-kit-w23-twg-arm.md]
 - **D-10058** (the cursor). Task 12b tightens it after staging. It is tightened in slice 1. Reason: the grammar is part of the manifest, so changing it later is a new manifest id and would void the pass. Staging needs one real page token from Jira and one from Confluence that fit it, and does not pass without them.
 
 The block's last number, 10059, is returned unused.
+
+- **D-10060** (where a door's paragraph lands). "Rules for every slice" asks for the door's row in `KIT_TWG_DOORS` and its paragraph in `CLAUDE.md` in one pull request. For `POST /api/kit/twg/binary` the paragraph lands in a rules-only pull request, right after the door. Reason: the review check refuses a rules file beside code, and the census compares the two exactly, so neither could land first. The census holds one named row for the paragraph that is owed (`KIT_PARAGRAPH_OWED`), and slice 2's implementation removes it. A later slice that adds a door does the same.

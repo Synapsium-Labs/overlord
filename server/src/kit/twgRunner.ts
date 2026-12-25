@@ -36,6 +36,10 @@ export interface TwgRunnerDeps {
   boundMs?: number;
   /** Runs in flight at once: 4 when absent. */
   maxConcurrent?: number;
+  /** The binary's check: `readTwgBinary` when absent. */
+  readBinary?: typeof readTwgBinary;
+  /** The command's builder: `twgExecOf` when absent. The run digest is taken over the same one (`twgPolicy.ts#twgRunDigestOf`). */
+  exec?: typeof twgExecOf;
 }
 
 export type TwgRunResult =
@@ -48,20 +52,31 @@ export interface TwgRunner {
   run(x: Parameters<typeof twgArgvOf>[0]): Promise<TwgRunResult>;
 }
 
-export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
+/** The runner as its composition holds it. */
+export interface MadeTwgRunner extends TwgRunner {
+  /** Forgets that the binary was measured placed, so the next run checks the file again. A check already under way is answered to
+   *  its own run and not kept. */
+  forget(): void;
+}
+
+export function makeTwgRunner(deps: TwgRunnerDeps): MadeTwgRunner {
   const { slot, pin, host } = deps;
   const boundMs = deps.boundMs ?? PASSTHROUGH_ANSWER_BUDGET_MS;
   const maxConcurrent = deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
+  const readBinary = deps.readBinary ?? readTwgBinary;
+  const execOf = deps.exec ?? twgExecOf;
   let inFlight = 0;
-  /** The binary's path once measured placed; null until then. Held for the runner's life: nothing in the server replaces a placed
-   *  binary yet, and PR B's placement door brings the way to forget it. */
+  /** The binary's path once measured placed; null until then, and again after `forget`. */
   let placedPath: string | null = null;
+  /** How many times the file was forgotten: a check begun before the last of them is never kept. */
+  let forgotten = 0;
 
   async function binaryOf(): Promise<{ path: string } | { state: Exclude<TwgBinaryState, { kind: 'placed' }> }> {
     if (placedPath !== null) return { path: placedPath };
-    const state = await readTwgBinary(slot, pin);
+    const begun = forgotten;
+    const state = await readBinary(slot, pin);
     if (state.kind !== 'placed') return { state };
-    placedPath = state.path;
+    if (begun === forgotten) placedPath = state.path;
     return { path: state.path };
   }
 
@@ -74,7 +89,7 @@ export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
     try {
       await chmod(callDir, 0o700);
       const env = twgEnvOf(slot, callDir);
-      const exec = twgExecOf(bin.path, env, callDir, twgArgvOf(x));
+      const exec = execOf(bin.path, env, callDir, twgArgvOf(x));
       const out = await boundedStdinSpawn(host, exec.file, exec.argv, null, {
         env, timeoutMs: boundMs, killGraceMs: TWG_KILL_GRACE_MS, maxOutputBytes: TWG_MAX_STDOUT_BYTES, drainMs: TWG_DRAIN_MS,
         maxStderrBytes: TWG_MAX_STDERR_BYTES,
@@ -97,5 +112,6 @@ export function makeTwgRunner(deps: TwgRunnerDeps): TwgRunner {
       inFlight++;
       try { return await runOne(x); } finally { inFlight--; }
     },
+    forget() { forgotten++; placedPath = null; },
   };
 }

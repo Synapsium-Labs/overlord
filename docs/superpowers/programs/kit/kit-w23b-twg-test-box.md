@@ -1,0 +1,262 @@
+# Kit wave 23, PR B: the twg arm's test box half
+
+**Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR) and 6603 (slice 1's implementation) ·
+Spec: `docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md` · Plan: `docs/superpowers/plans/2026-12-23-kit-twg-test-box.md` ·
+Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpowers/programs/kit/w5a-twg-measure.md`
+
+## In short
+
+PR 1 is documents only. It settles how the test box checks the pinned `twg` release, records its contract, captures the
+package and runs staging, and it places every item PR A left open in one of six slices (1, 2, 3, 3b, 4 and 5). Slice 1's tests
+PR measured the release's addresses and pins nine scenarios as strict expected failures. Slice 1's implementation makes all
+nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Nothing
+is armed.
+
+## For the ledger
+
+- Deviations defined, each in the plan: D-10052 (the version is a content id), D-10053 (the name is `ccrc-twg@twg-release`), D-10054
+  (the vendor binary has a user and units of its own), D-10055 (the service's own admission holds the box, not the drain
+  lease), D-10056 (the checked binary runs at capture, with no network), D-10057 (`bin/twg` joins with PR C) and D-10058 (the
+  cursor is tightened before staging). The block's last number, 10059, is returned unused.
+- Slice 1's implementation defines D-10060 (a door's paragraph in the project rules lands right after the door, not with it).
+  The other three numbers of its block, 10061 to 10063, are returned unused.
+- Ruling A4's open question is answered: a job of the box's own cannot hold the drain lease, because the request is a file
+  only root writes (`agent/src/testbox/drain.ts`).
+- The manifest id moves to `twg-manifest-2` in slice 1. Nothing was staged under the first, so nothing is lost.
+- PR A's three review reports are gone with their workspaces (mail 70704). Task 12b and PR A's note carry every item, and the
+  plan's slice 2 fixes review 6549's one minor, the `GONE_MS` comment.
+- The plan takes the spec's file stem (`2026-12-23-kit-twg-test-box`), because Horkos's preflight refuses any other.
+- Slice 1's tests PR defines no deviation number. The block issued to it passes to the implementation run.
+- Recorded, and not fixed here (review 6602's minor): in `TBD-policy-daily` a step of two hours where the test takes one would
+  tell more wrong code apart.
+
+## Slice 1: the release, measured
+
+Measured 2026-12-24 from the public npm registry. The binary was hashed and read as text. It was never run, and Atlassian was
+not contacted.
+
+| File | Address | SHA-256 |
+|---|---|---|
+| Version document | `https://registry.npmjs.org/@atlassian%2ftwg-cli-linux-x64/1.5.0` | `c49f60a1112945ba8e9d9cbcff0eaca385dbe7e8f9011d1ac37ae075243b70a7` |
+| Registry signing keys | `https://registry.npmjs.org/-/npm/v1/keys` | `faf23d8753d5bb79df250f10391ac89b63ecf7743e48487a544a99c847f9c8df` |
+| Tarball | `https://registry.npmjs.org/@atlassian/twg-cli-linux-x64/-/twg-cli-linux-x64-1.5.0.tgz` | `4ae2eb9a97e5a4d2350ed7e1376950ac42e08693b35968cd5d5f2c4ed041c76d` |
+| `package/bin/twg`, 126007472 bytes | inside the tarball | `e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be`, equal to `TWG_RELEASE.sha256` |
+
+- The tarball's SHA-512 equals the registry's integrity value,
+  `sha512-d4m1Qg4YNYsDmMXn02WB55+JLiEGSNqwbMRP7HVBTrKJFgeOyF9BpO+oqGR5qaQEe1Tby/na5Wjz4BHgDAktVQ==`.
+- The registry's current public key (no expiry) is `SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U`, ecdsa-sha2-nistp256:
+  `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==`.
+  Both of this release's signatures name it. The signatures themselves were not verified.
+- The other key, `SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA`, expired 2025-01-29:
+  `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==`.
+
+| Address in the binary's text | How it stands there |
+|---|---|
+| `https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0` | A template: platform and version filled in |
+| `https://teamwork-graph.atlassian.com/cli/SHA256SUMS-v1.5.0` | A template: version filled in |
+| `https://teamwork-graph.atlassian.com/cli/manifest.json` | A literal: the update policy |
+| The distribution file | Not in the binary at all |
+
+**Slice 3's open input:** the address of `npm-distribution-v1.5.0.json`. Slice 3 measures it, for example from the text of the
+vendor's install script, read and never run, or from the registry record. It is never guessed.
+
+**The policy's minimum:** the binary reads a policy with no minimum, and a manifest with no policy, as "none". `twgPolicyOf`
+reads both as unmeasured. If Atlassian drops the minimum, no call is refused, but arming Live would be refused with
+`twg-policy-unmeasured`. The spec does not cover it, and an existing test pins today's reading.
+
+## Slice 1: the tests
+
+Nine scenarios, OVD-S176 to OVD-S184, in `server/test/twg-binary-policy.test.ts`. With the markers off, all nine fail on main
+at `2d1d07c64c`, each for its own missing behaviour. They all pass against a throwaway implementation kept in scratch only.
+
+The tests fix these names, so the implementation uses them:
+
+| Where | Names |
+|---|---|
+| Given to `twgWiringOf` | `release`, `fetch`, `readBinary`, `records` (`read(kind)`, `write(kind, value)`), `notice`, `exec` |
+| Answered by `twgWiringOf` | `place()`, `policyTick()`, `callFacts()`, `runDigest`; `view()` gains `minimum` |
+| Given to the doors | `place` and `runDigest` in `registerKitTwgRoutes`; `cli.facts` in `registerGatewayRoutes` |
+
+The three checks at a call answer in the order of the spec's table: the host, the staging pass, the policy.
+
+
+`TBD-binary-forget` stops at its first step on main, because the composition takes no pin of its own. What it holds the
+implementation to is shown by the mutants, not by that red.
+
+Existing tests that the implementation updates, seen red against the stand-in: "names exactly the five doors" and "no other
+door asks the step-up" in `twg-routes.test.ts`. `twg-vocab.test.ts` also names `twg-manifest-1`.
+
+### The mutants
+
+67 defects were put into the scratch implementation one at a time: 41 in the first round and 26 for review 6597. The tests
+caught all 67, and each defect was caught by at least its own scenario.
+
+| Scenario | Defects caught |
+|---|---|
+| `TBD-binary-place` | No step-up; bytes not compared; a redirect followed off the origin; the redirect setting removed; another address pinned; the address taken from the request; the reason dropped |
+| `TBD-binary-forget` | A placement that does not make the runner forget; one that makes it forget only before the download; no generation number; a check never remembered |
+| `TBD-policy-daily` | A read at each tick; a failure that waits a day, 70 minutes or 58 minutes; a success that waits an hour; a read with no binary; one notice key for every minimum; a notice at every read; the notified minimum kept in memory only, or lost by a failed read; a notice for a minimum the pin meets, or with mode `none`; a redirect followed; the redirect setting removed; an old reading kept after a failure |
+| `TBD-policy-refuses` | The policy not asked at a call; an unmeasured policy that refuses; a warning that refuses; any of the three checks asked before the launch, the kit or the role (nine); staging before the host; the policy before staging; the three checks skipped in Shadow |
+| `TBD-call-host` | The host not asked at a call; an unmeasured host that refuses; the host asked before the role grant |
+| `TBD-call-staging` | Staging not asked at a call; the run digest not compared by a call, by the sign-in door or by Live; a pass with no digest counted; the manifest id not compared; the verdict not compared |
+| `TBD-run-digest` | The arguments hashed alone; `-i`, `-C` or the starting program not covered; variable names without values; server acts left out; one operation only; a real path of the server hashed |
+| `TBD-contract-version` | Version, SHA-256 or manifest id not compared (three); the record never read |
+| `TBD-cursor-scheme` | Lower case only; `file:` not refused; any word that begins with "https" refused; the manifest id not moved |
+
+One more change is a control: the gateway row's package renamed to `ccrc-twg@twg-release`, as slice 3 will. All nine still pass.
+
+### What these tests do not hold (review 6597)
+
+All nine pass with `server.ts` and `watch.ts` untouched. The implementation PR owes a wiring test that shows:
+
+- the server passes `facts` to the gateway, and `place` and `runDigest` to the console doors;
+- it passes the records store and the notice sink to the composition;
+- the fleet watcher ticks the policy read.
+
+Without `facts`, a Live row would run unchecked. `server/test/gateway-journal.test.ts` has `buildServer wires it` cases to copy.
+
+Two rigs of `TBD-binary-place` carry the real release address and rely on the injected `fetch`. A composition that ignored it
+would reach the vendor from a test.
+
+## Slice 1: the implementation
+
+### What was built
+
+- **The pins** (`shared/twgManifest.ts`): the three measured addresses, the registry's copy with its current signing key, the
+  tighter cursor and `twg-manifest-2`. A test works the key's id out from the key's own bytes. The expired key is left out.
+- **The binary door**, `POST /api/kit/twg/binary`: the account gate with a step-up, no box token, nothing read from the body. One
+  placement runs at a time, and a second asker gets the first one's answer. After each, the runner checks the file again. A
+  check that was already under way is answered to its own run and not kept.
+- **The records** (`server/src/kit/twgRecords.ts`): one table, `kit_twg_records`, at migration 194, with one writer.
+- **The policy read** (`twgWiring.ts#policyTick`, run by the fleet watcher's `twgPolicy` lane): once a day, an hour after a
+  failure, only while the pinned file stands. The daily rule is the `>=` form that the other daily throttles use. The lane looks
+  once a minute, so a read starts within a minute of being due.
+- **The notice**: the operator is told once for each minimum version while the feed keeps the notice's row, which is its newest
+  2000. After that a minimum can be told of again in two rare cases: Atlassian moves from it to another and back, or the kept
+  policy record is lost.
+- **The three checks at a call**, last in the verdict's cli order and before the lane. A server that hands over no facts has no
+  measured pass, so its calls are refused.
+- **The run digest**, over the one command builder that the runner and the sign-in both use.
+- **The console**: Place binary while the pinned file does not stand, and the version the policy asks for.
+- **The manual**: its Kit section says what Place binary, the update policy's notice and the minimum version do.
+
+These bounds are chosen, not measured:
+
+| Bound | Value |
+|---|---|
+| The policy file's size | 1 MiB |
+| The whole policy read | 30 seconds |
+| Each of the policy's two words, the mode and the minimum version | 64 characters |
+| How often the lane looks | One minute |
+| Redirects followed inside the release's own origin, carried over from PR A | 3 |
+
+### The order each surface answers in
+
+| Surface | Order |
+|---|---|
+| A session's call | The call's own checks (its words, the launch, the kit, the role), then the host, the staging pass, the policy |
+| The sign-in door | The host, the staging pass, the platform |
+| Arming Live | Every cause at once: the host, the platform, the binary, the contract, the policy, the staging pass |
+
+A call's order is the spec's table, and the nine scenarios pin it. Live's order is PR A's, and its own test pins it. Live names
+every cause that stands, so its order hides nothing.
+
+### The wiring test, and its red
+
+`server/test/twg-server-wiring.test.ts` builds the real server over a real store, with the real fleet watcher, a fixture release
+and a stand-in `fetch`. Its first four cases failed, all four, against main's `server.ts` and `watch.ts`, and passed once the
+wiring was in. The fifth, the server's own masker, moved here from `gateway-journal.test.ts`: that rig runs its sessions on its
+own host, so its calls are now refused before a value reaches the runner.
+
+### The watcher waits for the policy read
+
+The watcher starts the policy read and moves on, and the read logs when it fails. `FleetWatcher.settled()`, which a test awaits
+before it ends, did not wait for it, so the log could come after its test file had ended.
+
+The read is now a row of `LANE_SCHEDULE`, `twgPolicy`. The lane runner keeps it to one at a time and catches a failure, and
+`settled()` asks the runner for the read in flight. A guard field of the watcher's own came first and is gone: the runner is the
+one owner of both (review 6604, F1). The composition's second guard is gone too, because the lane is the only caller of
+`policyTick`. A sixth case in the wiring test holds a read open through a later look.
+
+### The mutants against the real code
+
+39 defects, one at a time, in the shipped files. The tests caught all 39.
+
+| Part | Defects caught |
+|---|---|
+| The arm, the verdict, the doors (9) | The run digest not compared; a caller with no digest passed; the host or the policy not asked at a call; no facts passed as clear; the refusal ignored by the verdict; the facts dropped by the gateway; the placement with no step-up; the sign-in door comparing the record's digest with itself |
+| The server and the watcher (7) | The facts, the records, the notice, the digest, the placement or the tick not handed over; the watcher never ticking |
+| The fetch, the policy, the contract (11) | A redirect followed off the origin; redirects left to `fetch`; no size bound; the bytes not compared; a day missed by one tick; a clock set back; a failure that waits a day; a notice at every read; a failed read that forgets who was told; a contract of another binary; a cursor scheme in capitals |
+| The composition, the runner, the records (12) | A new file not checked again; two ticks at once; a wrong file hashed at every tick; the policy read with no pinned file; a read that could not be kept, repeated; two placements at once; the digest of another builder; the minimum not shown; a notice sent again after a restart; an old check kept; a torn record read as absent; server acts left out of the digest |
+
+Review 6604's round put in 16 more, and the tests caught all 16. They replace "two ticks at once" above, whose guard is gone.
+
+| Part | Defects caught |
+|---|---|
+| The policy's lane (6) | Runs that overlap; `settled()` not told of the lane; the lane never run; the read run past the lane; another cadence; no catch |
+| The composition (5) | A wrong file's hold kept after a placement; the runner on another builder; a wrong file hashed at every look; the policy read with no pinned file; a read that could not be kept, repeated |
+| The digest and the network words (5) | The environment's values blanked; one name not covered; an error's cause not read; the cause read first; long codes cut off |
+
+**No test reaches the vendor.** With the default `fetch` of both files changed to one that throws, the five suites of the
+placement, the file reads, the composition, the doors and the nine scenarios still pass. So nothing in them falls through to the
+real one. The server's wiring test replaces the global `fetch` itself.
+
+### The paragraph that is owed (D-10060)
+
+The review check refuses a rules file beside code, and `box-token-census.test.ts` compares the project rules with the registered
+doors in both directions. Neither could land first: on main with the paragraph alone the census failed one case. The ruled order:
+
+1. Slice 1's implementation lands, with one named row in the census, `KIT_PARAGRAPH_OWED`, holding the binary door alone.
+2. The rules PR lands with the door's paragraph.
+3. Slice 2's implementation PR removes the row.
+
+Measured with the row in place: the census passes before and after the paragraph lands. It fails with a second door in the row,
+with another door unnamed, and with the row empty while the door is unnamed.
+
+### Existing tests that changed
+
+- The doors are six, and two ask the step-up (`twg-routes`, `box-token-census`, `auth-gate`).
+- The manifest id and the pins (`twg-vocab`), and a contract that names its build (`twg-outcome`).
+- Every rig that expects a call to pass now says what stands at the call (`twg-gateway`, `gateway-verdict`, `gateway-journal`).
+  A gateway with no cli wiring records `twg-staging-unpassed` where it recorded `pass`.
+- Migration 194's debts, which the first CI run found: four suites that rewind a database drop the new table
+  (`limit-samples-store`, `overlord-autostart-store`, `overlord-consent-store`, `run-close-switch`), and `coord-db` counts 194.
+- The Kit card's fourth button gives it the row shape of a remote service's card, so `markup-census` registers the block.
+- In `twg-binary-policy.test.ts` only the nine markers went. Its header still calls the cases expected failures: the file is
+  pinned, so the words were left.
+
+## Carried to later slices
+
+- **Slice 2's implementation PR** removes `KIT_PARAGRAPH_OWED` from the census, once the rules PR has landed.
+- **Slice 2** can add the case that holds the sign-in to the injected command builder, as the runner now is (review 6604, F5).
+  The shipped server injects none, so nothing differs today.
+- **Slice 3's tests PR** adds a red case for a firewall row that has only one of its two sets (review 6564, N1).
+- **Slice 4** must not rely on running a copied binary from `/run`, which may be mounted noexec (review 6563).
+- **Slices 2 and 3b** hold their tests PRs until slice 1's implementation has put `kit-twg` in the register. A second slice
+  file that repeats the capability's header is refused as `promise-delta-invalid`.
+
+## New for the operator, beside the item of 2026-12-19
+
+- A Jira work item the test account may not see (spec section 6, act 4).
+- The test box's new network openings (act 5).
+- The test account needs to create, comment on and move a work item, not only read (act 3). The run makes each of the three
+  writes once, because Live would run them.
+- The scratch space needs a page with a child page and a comment (act 1).
+
+## Judged, not measured
+
+- `api.atlassian.com` as the host Jira and Confluence calls use. The first staging run settles it. The release origin,
+  `teamwork-graph.atlassian.com`, is now measured from the binary's text.
+- That seeding `twg`'s cached policy file produces the upgrade refusal with no extra variable.
+- The 5 and 30 minute bounds.
+
+## Where things stand
+
+**Done**
+- The spec and the plan. Slice 1's measurements, its tests and its implementation.
+
+**Waiting**
+- The rules PR with the door's paragraph, right after slice 1's implementation lands.
+
+**Later**
+- Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.

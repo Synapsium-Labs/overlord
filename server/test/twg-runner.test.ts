@@ -66,6 +66,28 @@ const ranOf = (r: TwgRunResult): Extract<TwgRunResult, { kind: 'ran' }> => {
   return r as Extract<TwgRunResult, { kind: 'ran' }>;
 };
 
+describe('forget (PR B, slice 1)', () => {
+  it('keeps a placed answer until it is told to forget, and never keeps a check begun before that', async () => {
+    const r = await rig('process.stdout.write("{}");');
+    let checks = 0;
+    let release: () => void = () => {};
+    let hold: Promise<void> | null = null;
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST, readBinary: async () => { checks++; await hold; return { kind: 'placed', path: r.bin }; } });
+    await runner.run(someOp());
+    await runner.run(someOp());
+    expect(checks).toBe(1);
+    runner.forget();
+    hold = new Promise((done) => { release = done; });
+    const under = runner.run(someOp());
+    await vi.waitFor(() => { expect(checks).toBe(2); });
+    runner.forget();
+    release();
+    ranOf(await under);
+    ranOf(await runner.run(someOp()));
+    expect(checks, 'the check under way at the second forget was kept').toBe(3);
+  });
+});
+
 /** An operation call with every input given a placeholder value (twgArgvOf builds, never validates). */
 function someOp(): { kind: 'op'; op: (typeof TWG_OP_NAMES)[number]; inputs: Record<string, string> } {
   const name = TWG_OP_NAMES[0]!;

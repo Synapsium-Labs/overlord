@@ -16,7 +16,7 @@ import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  TWG_WORDS as TW, twgButtonsOf, twgCancelSaid, twgCheckSaid, twgEndOf, twgLinkLine, twgPolicyLineOf, twgPollMsOf, twgPromptOf,
+  TWG_WORDS as TW, twgButtonsOf, twgCancelSaid, twgCheckSaid, twgEndOf, twgLinkLine, twgPlaceSaid, twgPolicyLineOf, twgPollMsOf, twgPromptOf,
   twgRefusalOf, twgReleaseLine, twgSeenOf, twgSignedOut, twgSignOutSaid, twgStateLine, type TwgFlowState, type TwgPrompt, type TwgSeen,
 } from './kitTwgWords';
 import type { KitRead } from './kitWords';
@@ -75,7 +75,7 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
 
   const buttons = twgButtonsOf(view, waiting !== null);
   const off = door.busy || hold.settling || reading || ctx.held(CARD);
-  const policy = twgPolicyLineOf(view.policy);
+  const policy = twgPolicyLineOf(view);
 
   const signIn = (): void => {
     hold.hold();
@@ -107,6 +107,7 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
   };
   const check = (): void => act(() => api.kitTwgCheck(), twgCheckSaid, (a) => setSeen(twgSeenOf(a)));
   const signOut = (): void => act(() => api.kitTwgSignOut(), twgSignOutSaid, (a) => setSeen(twgSignedOut(a) ? 'signed-out' : null));
+  const place = (): void => act(() => api.kitTwgPlace(), twgPlaceSaid, () => {});
   const cancel = (): void => {
     // A read already out would answer `none` and be read as the flow ending by itself.
     poll.supersede();
@@ -126,6 +127,7 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
         <Button variant="primary" size="fit" disabled={off || buttons.signInOff} onClick={signIn}>{TW.signIn}</Button>
         <Button variant="ghost" size="fit" disabled={off || buttons.othersOff} onClick={check}>{TW.check}</Button>
         <Button variant="ghost" size="fit" disabled={off || buttons.othersOff} onClick={signOut}>{TW.signOut}</Button>
+        {buttons.place && <Button variant="ghost" size="fit" disabled={off || buttons.othersOff} onClick={place}>{TW.place}</Button>}
       </div>
       {waiting !== null && (prompt === null ? <p className="kit-warning" role="status" data-kit-twg-noprompt>{waiting.missing}</p> : (
         <div className="kit-paste" data-kit-twg-prompt>

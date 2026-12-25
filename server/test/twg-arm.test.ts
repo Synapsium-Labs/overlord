@@ -2,7 +2,9 @@
 // asks. Every cause on its own, every cause at once in order, and each unmeasured fact as its own cause (A10 as amended).
 import { describe, expect, it } from 'vitest';
 import { TWG_MANIFEST } from '../../shared/twgManifest.js';
-import { TWG_ARM_CAUSE_TEXT, twgArmOf, twgHostOf, twgSignInRefusalOf, twgStagingPassed, type TwgArmFacts } from '../src/kit/twgArm.js';
+import {
+  TWG_ARM_CAUSE_TEXT, twgArmOf, twgCallRefusalOf, twgHostOf, twgSignInRefusalOf, twgStagingPassed, type TwgArmFacts, type TwgCallFacts,
+} from '../src/kit/twgArm.js';
 
 const CLEAR: TwgArmFacts = {
   host: 'elsewhere', platform: { platform: 'linux', arch: 'x64' }, binary: { kind: 'placed' }, contract: { holds: true },
@@ -44,14 +46,37 @@ describe('twgSignInRefusalOf (A2, A10 as amended)', () => {
 });
 
 describe('twgStagingPassed (ruling A2)', () => {
-  const ok = { v: 1, manifest: TWG_MANIFEST.id, verdict: 'passed', at: 1 };
-  it('is true only for a passed record of the current manifest id', () => {
-    expect(twgStagingPassed(ok, TWG_MANIFEST.id)).toBe(true);
-    expect(twgStagingPassed({ ...ok, manifest: 'twg-manifest-0' }, TWG_MANIFEST.id)).toBe(false);
-    expect(twgStagingPassed({ ...ok, verdict: 'failed' }, TWG_MANIFEST.id)).toBe(false);
-    expect(twgStagingPassed({ ...ok, v: 2 }, TWG_MANIFEST.id)).toBe(false);
-    expect(twgStagingPassed({ ...ok, at: '1' }, TWG_MANIFEST.id)).toBe(false);
-    for (const bad of [null, undefined, 'passed', [ok], 1]) expect(twgStagingPassed(bad, TWG_MANIFEST.id)).toBe(false);
+  const DIGEST = 'd'.repeat(64);
+  const ok = { v: 1, manifest: TWG_MANIFEST.id, runDigest: DIGEST, verdict: 'passed', at: 1 };
+  it('is true only for a passed record of the current manifest id and run digest', () => {
+    const passed = (record: unknown) => twgStagingPassed(record, TWG_MANIFEST.id, DIGEST);
+    expect(passed(ok)).toBe(true);
+    expect(passed({ ...ok, manifest: 'twg-manifest-0' })).toBe(false);
+    expect(passed({ ...ok, runDigest: 'e'.repeat(64) })).toBe(false);
+    expect(passed({ ...ok, verdict: 'failed' })).toBe(false);
+    expect(passed({ ...ok, v: 2 })).toBe(false);
+    expect(passed({ ...ok, at: '1' })).toBe(false);
+    for (const bad of [null, undefined, 'passed', [ok], 1]) expect(passed(bad)).toBe(false);
+  });
+  it('a caller with no digest of its own holds no pass, not even one that names none', () => {
+    const { runDigest: _none, ...undigested } = ok;
+    expect(twgStagingPassed(ok, TWG_MANIFEST.id, undefined)).toBe(false);
+    expect(twgStagingPassed(undigested, TWG_MANIFEST.id, undefined)).toBe(false);
+  });
+});
+
+describe('twgCallRefusalOf (PR B, slice 1)', () => {
+  const clear: TwgCallFacts = { host: 'elsewhere', stagingPassed: true, policy: { kind: 'clear' } };
+  it('refuses for the host, then the staging pass, then the policy', () => {
+    expect(twgCallRefusalOf(clear)).toBeNull();
+    expect(twgCallRefusalOf({ host: 'here', stagingPassed: false, policy: { kind: 'refuse' } })).toBe('twg-sessions-here');
+    expect(twgCallRefusalOf({ host: 'elsewhere', stagingPassed: false, policy: { kind: 'refuse' } })).toBe('twg-staging-unpassed');
+    expect(twgCallRefusalOf({ ...clear, policy: { kind: 'refuse' } })).toBe('twg-upgrade-required');
+  });
+  it('an unmeasured host, an unmeasured policy and a warning refuse nothing; no facts at all are no measured pass', () => {
+    expect(twgCallRefusalOf({ ...clear, host: 'unmeasured' })).toBeNull();
+    for (const kind of ['unmeasured', 'warn'] as const) expect(twgCallRefusalOf({ ...clear, policy: { kind } }), kind).toBeNull();
+    expect(twgCallRefusalOf(undefined)).toBe('twg-staging-unpassed');
   });
 });
 
@@ -84,8 +109,8 @@ describe('twgArmOf', () => {
       'twg-staging-unpassed'] });
   });
 
-  it('PR A as it ships refuses Live: nothing places the binary and nothing writes the staging record', () => {
-    expect(twgArmOf({ ...CLEAR, binary: { kind: 'unplaced' }, contract: { holds: 'unmeasured' }, stagingPassed: twgStagingPassed(undefined, TWG_MANIFEST.id) }))
+  it('a server with no staging record refuses Live', () => {
+    expect(twgArmOf({ ...CLEAR, stagingPassed: twgStagingPassed(undefined, TWG_MANIFEST.id, 'd'.repeat(64)) }))
       .toMatchObject({ kind: 'refused' });
   });
 

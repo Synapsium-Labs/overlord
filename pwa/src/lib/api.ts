@@ -522,9 +522,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-in/code`, 'unreadable', { url }),
     kitServiceCheck: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/check`, 'unreadable'),
     kitServiceSignOut: (service: string) => postJsonOr<unknown>(`/api/kit/services/${encodeURIComponent(service)}/sign-out`, 'unreadable'),
-    /** The Atlassian CLI's doors (Kit wave 23; `server/src/kit/twgRoutes.ts`): four writes, each answering `unknown` and rejecting
-     *  with its `ApiError`, which `kit/kitTwgWords.ts#twgRefusalOf` reads; only the sign-in takes the step-up. Its answer carries
-     *  the one-time code and address: nothing here keeps, logs or echoes them. The state read is a `KitRead`. */
+    /** The Atlassian CLI's doors (Kit wave 23; `server/src/kit/twgRoutes.ts`): five writes, each answering `unknown` and rejecting
+     *  with its `ApiError`, which `kit/kitTwgWords.ts#twgRefusalOf` reads; the placement and the sign-in take the step-up. The sign-in's
+     *  answer carries the one-time code and address: nothing here keeps, logs or echoes them. The state read is a `KitRead`. */
+    kitTwgPlace: () => postJsonOr<unknown>('/api/kit/twg/binary', 'unreadable'),
     kitTwgSignIn: () => postJsonOr<unknown>('/api/kit/twg/sign-in', 'unreadable'),
     kitTwgSignInState: (signal?: AbortSignal) => readAnswer('/api/kit/twg/sign-in', signal === undefined ? undefined : { signal }, readKitTwgFlow, KIT_NO_ANSWER),
     kitTwgCancel: () => postJsonOr<unknown>('/api/kit/twg/sign-in/cancel', 'unreadable'),

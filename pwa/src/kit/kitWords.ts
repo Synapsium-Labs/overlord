@@ -985,7 +985,12 @@ const TWG_POLICY: readonly TwgServiceView['policy'][] = ['unmeasured', 'clear', 
 function twgViewOf(v: unknown): TwgServiceView | null {
   if (!isRecord(v) || !isStr(v['release']) || !isStr(v['platform']) || !isOneOf(TWG_BINARY, v['binary']) || !isOneOf(TWG_LINK, v['link'])
     || !isOneOf(TWG_POLICY, v['policy']) || !(v['signIn'] === null || isOneOf(TWG_SIGN_IN, v['signIn']))) return null;
-  return { release: v['release'], binary: v['binary'], link: v['link'], platform: v['platform'], signIn: v['signIn'], policy: v['policy'] };
+  const minimum = v['minimum'];
+  if (minimum !== undefined && !isStr(minimum)) return null;
+  return {
+    release: v['release'], binary: v['binary'], link: v['link'], platform: v['platform'], signIn: v['signIn'], policy: v['policy'],
+    ...(minimum === undefined ? {} : { minimum }),
+  };
 }
 
 /** `GET /api/kit/services`, or null for an answer this console cannot read (whole or not at all). The optional `twg` row is read
