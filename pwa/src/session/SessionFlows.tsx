@@ -192,7 +192,7 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
         }
         case 'session-swap': act.moveAccount(); break;
         case 'session-renew': {
-          requestRenewal(latest.current.session);
+          requestRenewal(latest.current.session, api.renewNow);
           break;
         }
         case 'session-archive': act.archive(); break;

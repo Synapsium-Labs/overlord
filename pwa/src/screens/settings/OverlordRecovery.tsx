@@ -1,3 +1,4 @@
+import { api } from '../../lib/api';
 import { Button, Icon } from '@overlord/ui';
 import { sessionGenerationOf } from '../../../../shared/sessionGeneration';
 import { heardSessions } from '../../fleet/useHeard';
@@ -31,9 +32,9 @@ export function OverlordRecovery({ id }: { id: string }) {
   const request = () => {
     if (currentId() !== id) return;
     const live = heardSessions(useFleetStore.getState())?.find(s => s.id === id);
-    if (live) requestRenewal(live);
+    if (live) requestRenewal(live, api.renewNow);
   };
-  return <section className="ovs-recovery" aria-label="Overlord recovery">
+  return <section className="ovs-recovery" aria-label="The Overlord recovery panel">
     <div>
       <div className="ovs-level" data-limited={degraded || held}><Icon name="history" size={20} />Session status
         <span>{level ? level.effectiveRung === 'chat' ? 'Chat only' : rungLabel(level.effectiveRung) : 'Authority unavailable'}</span>
