@@ -540,7 +540,7 @@ const CHAT_REMARK_PLUGINS: NonNullable<MarkdownOptions['remarkPlugins']> = [rema
  *  parse's cap is the worker's), and a table's body lines pad to its width, so a 4 KiB message can draw hundreds of
  *  thousands of cells; one whose bound is above `DOCS_MAX_RENDER_ELEMENTS` shows as plain text with the too-wide
  *  note, which reports the bound as its element count. */
-function SyncChatMarkdown({ text }: { text: string }): ReactNode {
+function SyncChatMarkdown({ text, components = CHAT_COMPONENTS }: { text: string; components?: Components }): ReactNode {
   const scan = prescanMarkdown(text);
   if (!scan.ok) {
     return <MsgPlain text={text} note={chatPlainNote({ kind: 'refused', why: scan.why, line: scan.line, value: scan.value })} />;
@@ -549,7 +549,7 @@ function SyncChatMarkdown({ text }: { text: string }): ReactNode {
   if (cells > DOCS_MAX_RENDER_ELEMENTS) {
     return <MsgPlain text={text} note={chatPlainNote({ kind: 'too-wide', elements: cells })} />;
   }
-  return <Markdown remarkPlugins={CHAT_REMARK_PLUGINS} components={CHAT_COMPONENTS}>{text}</Markdown>;
+  return <Markdown remarkPlugins={CHAT_REMARK_PLUGINS} components={components}>{text}</Markdown>;
 }
 
 /** How a tree from the worker renders in chat: chat's components and react-markdown's own url transform, so it is
@@ -568,11 +568,11 @@ export function useEvictAfterCommit(store: HighlightStore | null): void {
  *  streaming message advances with each settle); else the settled tree for the current text; else, after an outcome
  *  that is not a tree for the current text, plain text with its note; else (nothing settled yet, or no tree yet
  *  while the current text parses) plain text alone. No Format anyway. */
-function AsyncChatMarkdown({ text, parser }: { text: string; parser: MarkdownParser }): ReactNode {
+function AsyncChatMarkdown({ text, parser, render = CHAT_RENDER }: { text: string; parser: MarkdownParser; render?: RenderHastOptions }): ReactNode {
   const { outcome, lastGood, pending } = useParsedMarkdown(text, parser, { profile: 'chat', budgetMs: CHAT_PARSE_BUDGET_MS });
   useEvictAfterCommit(useContext(PreHighlightContext));
-  if (pending && lastGood !== null) return renderHast(lastGood, CHAT_RENDER);
-  if (outcome?.kind === 'tree') return renderHast(outcome.tree, CHAT_RENDER);
+  if (pending && lastGood !== null) return renderHast(lastGood, render);
+  if (outcome?.kind === 'tree') return renderHast(outcome.tree, render);
   if (outcome !== null && !pending) return <MsgPlain text={text} note={chatPlainNote(outcome)} />;
   return <MsgPlain text={text} />;
 }
@@ -814,4 +814,22 @@ export const ItemMarkdown = memo(function ItemMarkdown({ text, inline = false, l
         : <AsyncItemMarkdown text={text} parser={parser} links={links} twinId={twinId} />}
     </PreHighlightContext>
   );
+});
+
+// Reply records are evidence. Keep the chat parser and its resource limits,
+// without mounting session actions, remote images or model-supplied controls.
+const EVIDENCE: Components = {
+  ...SHARED_COMPONENTS,
+  a: ({ children }) => <span className="tm-reference">{children}</span>,
+  img: ({ alt }) => <span>{alt || 'Image'}</span>,
+  input: ({ checked }) => <span>{checked ? '☑ ' : '☐ '}</span>,
+};
+const EVIDENCE_RENDER: RenderHastOptions = { components: EVIDENCE, urlTransform: defaultUrlTransform };
+
+export const ReplyMarkdown = memo(function ReplyMarkdown({ text }: { text: string }): ReactNode {
+  // Preserve mixed inline HTML literally, including embedded link targets and source punctuation.
+  if (text.split('\n').some(line => /<\/[a-z][a-z0-9-]*>\s*\S/i.test(line))) return <MsgPlain text={text} />;
+  return utf8ByteLength(text) <= CHAT_SYNC_MAX_BYTES
+    ? <SyncChatMarkdown text={text} components={EVIDENCE} />
+    : <AsyncChatMarkdown key={text} text={text} parser={chatParse} render={EVIDENCE_RENDER} />;
 });

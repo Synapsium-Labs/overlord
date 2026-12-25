@@ -860,7 +860,7 @@ it('Phone modes and both composers fit the visible keyboard viewport', async () 
 }, 80000);
 
 // @promise OVD-S156
-it.fails('Structured replies and clean activity previews preserve evidence without external images', async () => {
+it('Structured replies and clean activity previews preserve evidence without external images', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
     const text = '**Release summary**\n\n- **Installer** passed\n- Review `setup.log`\n\n> Check the pilot group.\n\n![trace](https://example.invalid/tracker)\n\n<script>bad()</script>';
@@ -892,7 +892,7 @@ it.fails('Structured replies and clean activity previews preserve evidence witho
 }, 90000);
 
 // @promise OVD-S160
-it.fails('Guided recovery offers the live session action once and groups advanced settings', async () => {
+it('Guided recovery offers the live session action once and groups advanced settings', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
     const session = { ...fleetSession({ id: SID, project: 'overlord', bucket: 'idle' }),
