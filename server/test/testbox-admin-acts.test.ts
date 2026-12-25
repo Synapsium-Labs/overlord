@@ -2015,7 +2015,7 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin buil
 
 // The server's public key on the test box (kit wave 23, slice twg-box-key). The command that names the key's file runs for
 // real: the fake ssh's hook points /etc/ccrc-testbox at the fixture's box/etc and gives it the stdin the verb sent.
-// @promise OVD-S176
+// @promise OVD-S188
 it.fails('Apply release and Repair place the server\'s key as root before the installer runs: on a box with none, and over an old one', () => {
   const key = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 7).toString('base64')}`;
   const answers = [
@@ -2063,7 +2063,7 @@ it.fails('Apply release and Repair place the server\'s key as root before the in
   }
 }, 120_000);
 
-// @promise OVD-S177
+// @promise OVD-S189
 it.fails('on a connected box where only the server\'s key changed, Repair places the new key, and so does an Apply release whose installer finds nothing to do', () => {
   const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
   const h = fixture({
@@ -2090,7 +2090,7 @@ it.fails('on a connected box where only the server\'s key changed, Repair places
   expect(readFileSync(file, 'utf8'), 'after Apply release').toBe(`${key(3)}\n`);
 }, 120_000);
 
-// @promise OVD-S179
+// @promise OVD-S191
 it.fails('Apply release and Repair end install-failed before the installer runs when the key cannot be written, and the key placed earlier is unchanged', () => {
   const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
   const run = 'c="${cmd//\\/etc\\/ccrc-testbox/$HOME/box/etc}"; PATH="$HOME/box/bin:$PATH" bash -c "$c" <"$FAKE_STDIN_DIR/$n"; r=$?; ';
@@ -2125,7 +2125,7 @@ it.fails('Apply release and Repair end install-failed before the installer runs 
   }
 }, 120_000);
 
-// @promise OVD-S180
+// @promise OVD-S192
 it.fails('a box settings edit leaves the key Repair placed as it was, and is refused when it names a key', () => {
   const key = (n: number): string => `MCowBQYDK2VwAyEA${Buffer.alloc(32, n).toString('base64')}`;
   const h = fixture({

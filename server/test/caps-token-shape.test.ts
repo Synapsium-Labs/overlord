@@ -105,7 +105,7 @@ describe('every ccd caps token survives parseCcdCaps', () => {
 });
 
 // The test box admin lane's server-key field (kit wave 23, slice twg-box-key): the server sends it only to a box that prints this word.
-// @promise OVD-S181
+// @promise OVD-S193
 it.fails('ccd caps announces the admin lane\'s server-key field with one word of its own, beside the lane\'s first', () => {
   const kept = parseCcdCaps(emittedCapsTokens().join('\n') + '\n');
   expect(kept).toEqual(expect.arrayContaining(['testbox-admin-v1', 'testbox-server-key-v1']));

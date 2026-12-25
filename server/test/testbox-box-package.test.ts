@@ -1354,7 +1354,7 @@ describe('the installer: --unpair removes the pairing and nothing else (D-8166, 
 });
 
 // The server's public key on the test box (kit wave 23, slice twg-box-key).
-// @promise OVD-S178
+// @promise OVD-S190
 it.fails('--unpair removes the server\'s public key with the service\'s token, and a box that holds none unpairs as before', async () => {
   const b = makeBox(W);
   const first = await install(b, { staging: W.staging });

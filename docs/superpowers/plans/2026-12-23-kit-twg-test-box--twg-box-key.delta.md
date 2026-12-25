@@ -4,13 +4,6 @@ cause: delivery
 summary: Place the server's public key on the test box over the admin lane's own ssh, on Connect, Apply release and Repair, whole or not at all, and only where the fleet box announces the field.
 
 capability: kit-twg
-title: Atlassian through its own CLI
-id prefix: KTWG
-workspaces: agent, server, shared, pwa, deploy, ccd
-purpose: Let sessions use Jira and Confluence through a pinned Atlassian CLI that only the server signs in to, after the test box has checked the release and a staging run has passed.
-out of scope:
- - Arming the gateway row, the forwarding command on the fleet box, and files in or out of a call.
-manual: none - The Kit page carries the steps in its own words, and the manual's Kit section is updated by the slice that ships each one.
 ### Requirements to add
 - TBD-server-key-placed - Place the server's public key on the test box
   Body: The test box admin lane SHALL take the server's Ed25519 public key as the one optional word `--server-key` (the base64 of its SPKI form) on `connect`, `apply-release` and `repair` only, SHALL send it on ssh's standard input to a program that runs as root, checks its shape and places it as that one line in `server-key.pub` beside the box's settings file, mode 0644, by a temporary file and a rename, SHALL place it before the service restarts on Connect and before the installer runs on Apply release and Repair, SHALL end `pair-failed` or `install-failed` with an earlier key unchanged when it cannot be placed, SHALL leave the key alone on every other act, and the installer's `--unpair` SHALL remove it with the service's token.
