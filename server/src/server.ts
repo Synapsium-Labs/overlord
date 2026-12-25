@@ -74,7 +74,8 @@ import { registerSetupRoutes } from './setup/routes.js';
 import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
 import { projectReadiness } from './readiness.js';
-import { sessionCommands } from './commands.js';
+import { sessionCommands, type LiveStateReader } from './commands.js';
+import { referenceSkillReader } from './transcript/referenceSkillReader.js';
 import { CLIP_NAME_RE, clipPath, clipServeHeaders, clipStem, isSafeSessionId, stageUpload } from './clip.js';
 import type { SpawnPty } from './pty.js';
 import { SHAPE_ONLY_MASKER, type SecretMasker } from './accounts/mask.js';
@@ -3700,7 +3701,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   app.get('/api/sessions/:id/commands', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!(await knownId(id))) return reply.code(404).send({ ok: false, error: 'unknown-session' });
-    return sessionCommands(deps, id, (dir, pid) => readLiveState(deps.io, dir, pid));
+    const readLive: LiveStateReader = (dir, pid) => readLiveState(deps.io, dir, pid);
+    return sessionCommands(deps, id, readLive, referenceSkillReader(deps.io, deps.tmux, readLive));
   });
 
   app.post('/api/sessions/:id/interrupt', async (req, reply) => {

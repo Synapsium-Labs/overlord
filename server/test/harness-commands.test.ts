@@ -114,7 +114,7 @@ it('returns the seven built-ins and the live reference listing for a mapped sess
 });
 
 // @promise OVD-S194
-it.fails('reads once with registry coordinates and preserves plugin and bare skills in order', async () => {
+it('reads once with registry coordinates and preserves plugin and bare skills in order', async () => {
   const f = fixture();
   const calls: Scope[] = [];
   const reader: Reader = async scope => { calls.push(scope); return structuredClone(skills); };
@@ -125,7 +125,7 @@ it.fails('reads once with registry coordinates and preserves plugin and bare ski
 });
 
 // @promise OVD-S195
-it.fails('keeps an empty answer even when a reference listing is available', async () => {
+it('keeps an empty answer even when a reference listing is available', async () => {
   const f = fixture();
   const calls: Scope[] = [];
   const reader: Reader = async scope => { calls.push(scope); return []; };
@@ -136,7 +136,7 @@ it.fails('keeps an empty answer even when a reference listing is available', asy
 });
 
 // @promise OVD-S196
-it.fails('propagates the same reader failure once without trying the reference path', async () => {
+it('propagates the same reader failure once without trying the reference path', async () => {
   const f = fixture();
   const failed = new Error('reader rejected');
   const succeeded = Symbol('menu returned');
@@ -148,7 +148,7 @@ it.fails('propagates the same reader failure once without trying the reference p
 });
 
 // @promise OVD-S197
-it.fails('keeps two overlapping menus separate even when the accounts share a UUID', async () => {
+it('keeps two overlapping menus separate even when the accounts share a UUID', async () => {
   const f = fixture();
   let signalEntry!: () => void;
   let releaseFirst!: () => void;
