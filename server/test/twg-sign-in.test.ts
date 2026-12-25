@@ -197,6 +197,43 @@ describe('twg sign-in (real pty, fixture binary)', () => {
 });
 
 // Review 6539 F4: the console counts the code down, so what it is told is the code's own window, not the server's flow bound.
+describe('what is left of an ended sign-in (PR B, slice 2)', () => {
+  it('a group that is empty at the leader\'s end is never signalled', async () => {
+    const rig = await rigOf({ scenario: 'trigger' });
+    const sent: string[] = [];
+    const s = signInOf(rig, { killGroup: (_pid, sig) => { sent.push(sig); } });
+    await s.start('owner-a');
+    writeFileSync(rig.trigger, '');
+    await until(() => s.state('owner-a').state === 'signed-in', 8000, 'signed-in');
+    expect(await s.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+    expect(sent).toEqual([]);
+  });
+
+  it('the SIGKILL owed to a stopped group is called off once nothing of it is left, since its number may be another program\'s by then', async () => {
+    const rig = await rigOf({ scenario: 'sleep' });
+    const sent: string[] = [];
+    const s = signInOf(rig, { killGroup: (pid, sig) => { sent.push(sig); process.kill(-pid, sig); } });
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    s.cancel('owner-a');
+    await until(() => pidGone(rec.pid), 1500, 'the leader to be gone');
+    await new Promise((res) => setTimeout(res, 2300));
+    expect(sent).toEqual(['SIGTERM']);
+  });
+
+  it('a child left behind by a sign-in that ended by itself is stopped with no sign-out asked', async () => {
+    const rig = await rigOf({ scenario: 'stubborn' });
+    const s = signInOf(rig);
+    await s.start('owner-a');
+    const rec = await until(() => recordOf(rig), 8000, 'the record');
+    const child = await until(() => childPidOf(rig), 8000, 'the child to be ready');
+    process.kill(rec.pid, 'SIGKILL');
+    await until(() => s.state('owner-a').state === 'failed', 5000, 'the sign-in to end');
+    expect(pidGone(child), 'the premise: the child outlived its leader').toBe(false);
+    await until(() => pidGone(child), 6000, 'the child to be gone');
+  }, 30_000);
+});
+
 describe('the device code\'s window', () => {
   it('is 300 s from the prompt (wave 22, 4d), inside the flow bound', async () => {
     expect(TWG_DEVICE_WINDOW_MS).toBe(300_000);

@@ -88,6 +88,58 @@ describe('forget (PR B, slice 1)', () => {
   });
 });
 
+describe('withNone, sign-out\'s hold (PR B, slice 2)', () => {
+  it('a run still being prepared when the hold begins starts no process and answers busy', async () => {
+    const r = await rig('process.stdout.write("{}");');
+    let checked: () => void = () => {};
+    const check = new Promise<void>((done) => { checked = done; });
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST, readBinary: async () => { await check; return { kind: 'placed', path: r.bin }; } });
+    const preparing = runner.run(someOp());
+    const holding = runner.withNone(async () => existsSync(r.record));
+    checked();
+    expect(await preparing).toEqual({ kind: 'busy' });
+    expect(await holding).toEqual({ kind: 'done', value: false });
+    expect(existsSync(r.record)).toBe(false);
+  });
+
+  it('a second hold beside a standing one answers busy, and a throw in the act leaves no hold behind', async () => {
+    const r = await rig('process.stdout.write("{}");');
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST });
+    const out = await runner.withNone(async (run) => ({ second: await runner.withNone(async () => 'acted'), admitted: await runner.run(someOp()), own: (await run(someOp())).kind }));
+    expect(out).toEqual({ kind: 'done', value: { second: { kind: 'busy' }, admitted: { kind: 'busy' }, own: 'ran' } });
+    await expect(runner.withNone(async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    ranOf(await runner.run(someOp()));
+  });
+
+  it('a group this server may not ask about counts as standing: only "no such process" says it is gone', async () => {
+    const r = await rig('process.stdout.write("{}");');
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST });
+    const real = process.kill.bind(process);
+    const asked = vi.spyOn(process, 'kill').mockImplementation((pid, sig) => {
+      if (pid < 0 && sig === 0) throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
+      return real(pid, sig);
+    });
+    ranOf(await runner.run(someOp()));
+    expect(await runner.withNone(async () => 'acted')).toEqual({ kind: 'busy' });
+    asked.mockRestore();
+    expect(await runner.withNone(async () => 'acted')).toEqual({ kind: 'done', value: 'acted' });
+  }, 30_000);
+
+  it('a process an answered call left behind is gone before the act begins', async () => {
+    const r = await rig([
+      `const kid = cp.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });`,
+      `kid.unref();`,
+      `fs.writeFileSync(CHILD_RECORD, JSON.stringify({ pid: kid.pid }));`,
+      `process.stdout.write("{}");`,
+    ].join('\n'));
+    const runner = makeTwgRunner({ slot: r.slot, pin: r.pin, host: REAL_HOST });
+    ranOf(await runner.run(someOp()));
+    const kid = (JSON.parse(readFileSync(r.childRecord, 'utf8')) as { pid: number }).pid;
+    expect(alive(kid), 'the premise: the child outlived its call').toBe(true);
+    expect(await runner.withNone(async () => alive(kid))).toEqual({ kind: 'done', value: false });
+  });
+});
+
 /** An operation call with every input given a placeholder value (twgArgvOf builds, never validates). */
 function someOp(): { kind: 'op'; op: (typeof TWG_OP_NAMES)[number]; inputs: Record<string, string> } {
   const name = TWG_OP_NAMES[0]!;

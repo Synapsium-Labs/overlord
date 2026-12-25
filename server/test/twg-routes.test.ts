@@ -10,7 +10,7 @@ import { parseCookies, SESSION_COOKIE } from '../src/auth/cookie.js';
 import { KIT_TWG_DOOR_KEYS, registerKitTwgRoutes, type KitTwgRouteDeps } from '../src/kit/twgRoutes.js';
 import type { TwgHost } from '../src/kit/twgArm.js';
 import type { TwgPlaceResult } from '../src/kit/twgBinary.js';
-import type { TwgRunner, TwgRunResult } from '../src/kit/twgRunner.js';
+import type { TwgHeldRunner, TwgRunResult } from '../src/kit/twgRunner.js';
 import type { TwgSignIn, TwgSignInStart, TwgSignInState } from '../src/kit/twgSession.js';
 import { refuseRoute } from '../src/refuse.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
@@ -43,7 +43,7 @@ interface Rig {
 function rig(o: {
   enabled?: boolean; host?: TwgHost; staging?: unknown; platform?: { platform: string; arch: string };
   start?: TwgSignInStart; state?: TwgSignInState; runResult?: TwgRunResult; runnerWired?: boolean; signInWired?: boolean;
-  throwInStaging?: boolean; slot?: string; runThrows?: boolean; signInStands?: boolean;
+  throwInStaging?: boolean; slot?: string; runThrows?: boolean; signInStands?: boolean; callStands?: boolean;
   /** What the placement answers; null: not wired. */
   place?: TwgPlaceResult | 'throws' | null; digestWired?: boolean;
 } = {}): Rig {
@@ -82,8 +82,14 @@ function rig(o: {
       try { return { kind: 'done', value: await act() }; } finally { holds.push(`released with config ${existsSync(path.join(slot, 'config')) ? 'there' : 'gone'} after ${runs.length} run`); }
     },
   };
-  const runner: TwgRunner = {
-    run: async (x) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); },
+  const run: TwgHeldRunner['run'] = async (x) => { runs.push(x); if (o.runThrows === true) throw new Error('boom'); return o.runResult ?? ran('refresh', 0, '{}'); };
+  const runner: TwgHeldRunner = {
+    run,
+    withNone: async (act) => {
+      if (o.callStands === true) return { kind: 'busy' };
+      holds.push('calls held');
+      try { return { kind: 'done', value: await act(run) }; } finally { holds.push('calls released'); }
+    },
   };
   const deps: KitTwgRouteDeps = {
     gate: base, slot,
@@ -317,13 +323,26 @@ describe('POST sign-out', () => {
   it('logs out and removes the files inside the hold that ends every sign-in (review 6539 F2)', async () => {
     const r = rig({ runResult: ran('logout', 0) }); plant(r.slot);
     await r.call('POST', '/api/kit/twg/sign-out');
-    expect(r.holds).toEqual(['held', 'released with config gone after 1 run']);
+    expect(r.holds).toEqual(['held', 'calls held', 'calls released', 'released with config gone after 1 run']);
   });
   it('while a sign-in process still stands it answers twg-busy, runs nothing and removes nothing', async () => {
     const r = rig({ signInStands: true }); plant(r.slot);
     refusedAs(await r.call('POST', '/api/kit/twg/sign-out'), 'twg-busy');
     expect(r.runs).toEqual([]);
     expect(existsSync(path.join(r.slot, 'config'))).toBe(true);
+  });
+  it('while a call\'s process still stands, or the logout\'s own, it answers twg-busy and removes nothing (PR B, slice 2)', async () => {
+    for (const [o, ranLogout] of [[{ callStands: true }, 0], [{ runResult: { kind: 'busy' } }, 1]] as const) {
+      const r = rig(o); plant(r.slot);
+      refusedAs(await r.call('POST', '/api/kit/twg/sign-out'), 'twg-busy');
+      expect(r.runs).toHaveLength(ranLogout);
+      for (const d of ['config', 'cache']) expect(existsSync(path.join(r.slot, d, 'f')), d).toBe(true);
+    }
+  });
+  it('a logout that throws still removes the files and says loggedOut false', async () => {
+    const r = rig({ runThrows: true }); plant(r.slot);
+    expect((await r.call('POST', '/api/kit/twg/sign-out')).json).toEqual({ ok: true, loggedOut: false });
+    expect(existsSync(path.join(r.slot, 'config'))).toBe(false);
   });
   it('answers with no sign-in composition wired', async () => {
     const r = rig({ signInWired: false, runResult: ran('logout', 0) }); plant(r.slot);
