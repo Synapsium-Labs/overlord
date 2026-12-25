@@ -1,0 +1,122 @@
+# Kit wave 26: the kit as one JSON document
+
+**Plan** · 2026-12-25 · Spec: [2026-12-25-kit-json-document-design.md](../specs/2026-12-25-kit-json-document-design.md) · Tracks [#5211](https://github.com/Synapsium-Labs/overlord/issues/5211) under [#5573](https://github.com/Synapsium-Labs/overlord/issues/5573)
+
+**Goal:** The operator reads the whole kit as one JSON document and replaces it from the console's Edit as JSON or from a file,
+through one writer, `PUT /api/kit/document`, that keeps every kit rule.
+
+## Slices
+
+Each slice is delivered by its own tests PR, then its implementation PR, from main, in the order below. Every scenario of the
+spec is listed in exactly one slice.
+
+```horkos-slices
+slice: kit-document-read
+  scenarios: TBD-read, TBD-show, TBD-unreadable
+slice: kit-document-apply
+  scenarios: TBD-narrow, TBD-widen, TBD-stale, TBD-refusals
+slice: kit-document-install
+  scenarios: TBD-install, TBD-install-busy, TBD-join-refused
+slice: kit-document-terminal
+  scenarios: TBD-stage, TBD-operator-only, TBD-expire
+```
+
+## Order and claims
+
+- PR 1 (this one): the spec, this plan and the task note. Docs only. It closes run 6522 when it merges.
+- Each slice then gets its own run on this workspace and branch: its tests PR (strict expected failures, the slice's delta file
+  and `promise-ids.json`), then, after that merges, its implementation PR with `horkos promise sync` run against the updated main.
+- `ccd/ccrc` is held by another run's claim today. Slice 1's `overlord kit show` and slice 4's `overlord kit apply` touch it,
+  and `ccd/ccrc-api` gains the `kit show`, `kit plan` and `kit stage` rows. Slice 1's tests PR claims `ccd/ccrc` and
+  `ccd/ccrc-api` when it starts; if the claim still stands, the server and console half of slice 1 goes first and the terminal
+  half waits for the holder's release, as a separate pair of PRs within the slice.
+- Every test runs through `ccrc test --`, against fixture homes only.
+
+## Tasks
+
+### Task 1: Slice `kit-document-read`
+
+**Files:** `shared/kitDocument.ts` (new, L0: the shape, `readKitDocument`, the refusal words), `server/src/kit/kitDocument.ts`
+(new, L1: `composeKitDocument`, `kitStoreDigestOf` over `canon`), `server/src/kit/documentRoutes.ts` (new, L4:
+`GET /api/kit/document`, session or box token), `server/src/server.ts` (registration), `server/src/auth/gate.ts` (the read's
+EXEMPT row, the `GET /api/settings` shape), `pwa/src/kit/KitDocumentPanel.tsx` and `pwa/src/kit/kitDocumentWords.ts` (new),
+`pwa/src/lib/api.ts`, `ccd/ccrc` (`kit show`), `ccd/ccrc-api` (`kit.show` row), `server/test/box-token-census.test.ts`
+(`KIT_DOCUMENT_DOORS`), tests beside each.
+
+- [ ] Tests PR: the document composed from a fixture store equals the Kit screen's reading, names and versions only; the digest
+      ignores layer order and moves on every store fact of the spec's Table 3; a stored row that no longer parses answers
+      `store-unreadable`, never a smaller document; the reader refuses an unknown key, a missing section, another version and an
+      oversize document, each with its path and word; `overlord kit show` prints the same document from a fixture `HOME` and is
+      open inside a session; the census names the read in both directions. Each new guard's test is shown red against a mutant.
+- [ ] Implementation PR: build to the tests; Edit as JSON opens read only with Copy; the manual's kit page and the usage page the
+      slice delta lists; the CLAUDE.md box-token census sentence for the kit names the document file.
+
+### Task 2: Slice `kit-document-apply`
+
+**Files:** `server/src/kit/kitDocument.ts` (`planKitDocument`, the plan hash, the preview words), `server/src/kit/kitStore.ts`
+(`applyKitDocument`, one transaction, the digest re-checked inside it, one `document` event), `server/src/kit/documentRoutes.ts`
+(`POST /api/kit/document/plan`, session or box token, writes nothing; `PUT /api/kit/document`, session-gated, the one writer),
+`pwa/src/kit/KitDocumentPanel.tsx` (Preview, Confirm, Load the current kit), `server/test/kit-store.test.ts` (the one-writer
+census), the census test.
+
+- [ ] Tests PR: a narrowing applies with no step-up and records its events; a widening (a layer gains a name, a source becomes
+      trusted) asks the step-up once; a moved store is refused `store-moved` with the current digest and writes nothing, also
+      when the move races the door inside the transaction; a changed live fact is refused `plan-moved` with the new preview;
+      every refusal of the spec's §3 order is answered whole and writes nothing; one table drives the layer door and the
+      document door with the same changes and asserts the same words; the door logs no document text; it refuses `auth-off`
+      dark and `unauthenticated` without a session; the preview answers dark. Each guard's test is shown red against a mutant.
+- [ ] Implementation PR: build to the tests, reusing the layer and trust writers' inner functions so `kitStore.ts` stays the one
+      writer of every kit table; the console's Preview groups (spec Table 4) and its single Confirm.
+
+### Task 3: Slice `kit-document-install`
+
+**Files:** `server/src/coord/schema.ts` (the additive `joins` column of `kit_installs`), `server/src/kit/kitStore.ts`
+(`startInstall` takes the joins; `recordInstall` adds a joined package to its layers after asking `layerRefusalOf` again),
+`server/src/kit/installDecide.ts` (`installActOf`'s fourth step-up arm), `server/src/kit/installLane.ts` (the fetch leaves after
+the document's transaction commits), `shared/kitInstall.ts` (the view's joins), `server/src/kit/kitDocument.ts` (install lines
+in the plan), the console's install confirm screen (the joins and any dropped join).
+
+- [ ] Tests PR: an install line starts wave 25's install inside the document's transaction and records its joins; the install's
+      confirm asks the step-up for its joins and adds each matching package to each joined layer in its one transaction; a join
+      of a package that may carry a hook into the Overlord's role layer, or of a name no checked package has, is dropped and
+      named; two install lines are refused `one-install`, and a busy lane `install-busy`, before any write; a declined or expired
+      install joins nothing; an older server's confirm ignores the column. Each guard's test is shown red against a mutant.
+- [ ] Implementation PR: build to the tests; the schema migration is additive and refuses to start rather than open empty, as
+      every coord.db migration does.
+
+### Task 4: Slice `kit-document-terminal`
+
+**Files:** `server/src/kit/documentRoutes.ts` (`POST /api/kit/document/stage`, box token only, one staged document held on the
+instance, 15 minutes; `GET /api/kit/document/staged`, session-gated), `server/src/auth/gate.ts` (the stage door's EXEMPT row),
+`pwa/src/kit/` (the staged card and its warning), `ccd/ccrc` (`kit apply <file>`, `_ccrc_operator_only`), `ccd/ccrc-api`
+(`kit.plan`, `kit.stage` rows), `ccd/session-hook.sh` (refuse `ccrc-api kit stage` and `ccrc kit apply` under both names to every
+session), `server/src/coord/approvalguard.ts` (the classifier's forbidden row), `shared/api.ts` (`childDenyRules`), CLAUDE.md
+(the SAFETY or operator-only bullet and the census sentence), the census test.
+
+- [ ] Tests PR: `overlord kit apply` previews, asks, and stages only on yes, writing nothing on the fixture box; it refuses inside
+      a session, without a terminal and inside a `cc-*` pane under both names; the hook, the classifier and the child deny file
+      refuse it and the stage row; the stage door refuses a document that does not plan, replaces an earlier stage and forgets
+      one after 15 minutes or a restart; the console shows the staged card and applies it only through `PUT /api/kit/document`,
+      with the step-up when it widens. Each guard's test is shown red against a mutant.
+- [ ] Implementation PR: build to the tests; run the growth check armed for `ccd/ccrc` and the session hook; the usage page names
+      both terminal verbs.
+
+## Deviations found
+
+- **D-10020**: Open-install §4 says `overlord kit apply` previews, asks, then applies. A terminal holds no console session and no
+  passkey, and a box-token write door is open to every fleet session, so the terminal previews, asks and stages the document, and
+  the operator confirms it once in the console through `PUT /api/kit/document`. Ruled by the coordinator on its structured ask
+  (call 7128). Spec §7.
+- **D-10021**: Open-install §4 says the document is confirmed once, and that a package line not yet in the store is an install.
+  What a package brings is known only after the test box checks it, so the document's confirm starts the install and records the
+  layers it joins, and the package joins them on the install's own confirm, with a fourth step-up arm; one install line per apply.
+  Ruled by the coordinator on its structured ask (call 7129). Spec §6.
+- **D-10022**: Open-install §4 says the operator replaces the whole kit. The document replaces the layers and every source's
+  trust, but never deletes a stored package or source (omitting one is refused by name), and a source enters only through an
+  install. Ruled by the coordinator on its structured ask. Spec §2.
+- **D-10023**: Open-install §4's Example 1 spells a new package's line with `from`, `path` and `commit`. Version 1 spells it as a
+  name and an `install` object in wave 25's install source grammar, read by its one reader `readKitInstallSource`, so the
+  document opens no second install grammar. A commit is that grammar's `ref`. Spec §2.
+- **D-10024**: The coordinator's brief names both terminal verbs as operator-only. `overlord kit show` only reads, as
+  `overlord settings export` does, and the document it prints is the box-token read any session can already make, so it is open to
+  every session; only `overlord kit apply` is operator-only, which is what open-install §4 says. Spec §7.
