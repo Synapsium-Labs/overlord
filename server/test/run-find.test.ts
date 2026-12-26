@@ -219,7 +219,7 @@ describe('GET /api/runs/find (spec §11.4)', () => {
 
 describe('finished runs are read in closing order', () => {
   // @promise OVD-S198
-  it.fails('a page with no filter, with scope=closed or with closedSince uses the closing-order index, starts at its cursor and sorts nothing', async () => {
+  it('a page with no filter, with scope=closed or with closedSince uses the closing-order index, starts at its cursor and sorts nothing', async () => {
     for (let i = 0; i < 40; i += 1) seed({ closedAt: T0 + i });
     const prepare = coord.db.prepare.bind(coord.db);
     const sqlite = `SQLite ${JSON.stringify(prepare('SELECT sqlite_version() AS version').all())}`;
@@ -243,7 +243,7 @@ describe('finished runs are read in closing order', () => {
   });
 
   // @promise OVD-S199
-  it.fails('every page holds the runs, the order and the next cursor of a plain filter and sort, also between equal closing times', () => {
+  it('every page holds the runs, the order and the next cursor of a plain filter and sort, also between equal closing times', () => {
     // 210 finished runs, closed out of id order, seven at a time.
     const rows = Array.from({ length: 210 }, (_, i) => {
       const row = {
@@ -303,7 +303,7 @@ describe('finished runs are read in closing order', () => {
   });
 
   // @promise OVD-S200
-  it.fails('a page with a text, a run number, a closer or a programme keeps its index, and a page with none uses the closing order', () => {
+  it('a page with a text, a run number, a closer or a programme keeps its index, and a page with none uses the closing order', () => {
     for (let i = 0; i < 40; i += 1) {
       seed({ closedAt: T0 + i, closedBy: i % 5 === 0 ? 'operator' : 'coordinator', program: i % 4 === 0 ? 'programme-b' : 'programme-a', runTitle: `Fix ${i}` });
     }
