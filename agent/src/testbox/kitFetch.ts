@@ -28,7 +28,7 @@ import path from 'node:path';
 import { TESTBOX_KIT_DEADLINE_MS } from '../../../shared/agent-protocol.js';
 import { checkKitTree, KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, type KitTree, type KitTreeEntry } from '../../../shared/kitCheck.js';
 import {
-  isShowableName, KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitStateFrame,
+  isShowableName, KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitRepoInstallSource, type KitStateFrame,
 } from '../../../shared/kitInstall.js';
 import { SERVICE_PATH, type Exec, type ExecResult } from './exec.js';
 import { realGit, type Git } from './mirror.js';
@@ -223,6 +223,8 @@ export async function runKitFetch(deps: KitFetchDeps, installId: string, source:
   const ended = (refusal: KitFetchRefusal | null, detail: string | null, check: KitCheck | null): KitStateFrame =>
     ({ t: 'kit.state', installId, state: 'ended', refusal, detail: detail === null ? null : sayable(detail), check });
   if (!KIT_INSTALL_ID_RE.test(installId)) return ended('fetch-failed', 'the install id is not an id', null);
+  // A service wired without the release's parts (an ordinary checkout, a test) takes no such source: said, never a repository fetch.
+  if (source.kind === 'twg-release') return ended('fetch-failed', 'this service is not wired to capture the Atlassian CLI', null);
   const dir = kitInstallDir(deps.root, installId);
   let expired = false;
   let timer: NodeJS.Timeout | undefined;
@@ -250,7 +252,7 @@ export async function runKitFetch(deps: KitFetchDeps, installId: string, source:
   }
 }
 
-async function body(deps: KitFetchDeps, dir: string, installId: string, source: KitInstallSource, isExpired: () => boolean): Promise<KitStateFrame> {
+async function body(deps: KitFetchDeps, dir: string, installId: string, source: KitRepoInstallSource, isExpired: () => boolean): Promise<KitStateFrame> {
   const work = path.join(dir, 'work');
   const home = path.join(dir, 'home');
   const pkg = path.join(dir, 'pkg');

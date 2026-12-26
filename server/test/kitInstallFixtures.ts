@@ -26,7 +26,7 @@ export function openFresh(o: { seeded?: boolean } = {}): DatabaseSync {
 }
 
 /** A valid check of `plugins` from source `source`, read through the one reader so a fixture the reader refuses fails here. */
-export function checkOf(o: { plugins?: string[]; source?: string; commit?: string; unreadKeys?: string[]; template?: boolean; parts?: Record<string, string[]> } = {}): KitCheck {
+export function checkOf(o: { plugins?: string[]; source?: string; commit?: string; unreadKeys?: string[]; template?: boolean; parts?: Record<string, string[]>; twg?: unknown } = {}): KitCheck {
   const source = o.source ?? 'repo-a';
   const commit = o.commit ?? COMMIT;
   const plugins = o.plugins ?? ['pkg-a'];
@@ -40,6 +40,7 @@ export function checkOf(o: { plugins?: string[]; source?: string; commit?: strin
       templates: o.template === true ? [{ path: 'flows/flow-a.json', text: '{"name":"flow-a"}' }] : [],
     })),
     tarSha256: TAR_SHA, tarBytes: 100, listing, listingSha256: createHash('sha256').update(listing).digest('hex'),
+    ...(o.twg === undefined ? {} : { twg: o.twg }),
   };
   const read = readKitCheck(raw);
   if (read === null) throw new Error('the check fixture is off the reader\'s grammar');

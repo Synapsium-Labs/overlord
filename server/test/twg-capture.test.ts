@@ -30,7 +30,7 @@ import { createIo } from '../src/remote/io.js';
 
 describe('a capture on the server', () => {
   // @promise OVD-S205
-  it.fails('keeps the contract of a release that passed, under its manifest id, before anybody confirms, and of nothing else', async () => {
+  it('keeps the contract of a release that passed, under its manifest id, before anybody confirms, and of nothing else', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-record-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -132,7 +132,7 @@ describe('a capture on the server', () => {
   }, 60_000);
 
   // @promise OVD-S207
-  it.fails('is placed by a Confirm alone, through the store\'s own delivery, and the same content has the same version', async () => {
+  it('is placed by a Confirm alone, through the store\'s own delivery, and the same content has the same version', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-confirm-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -241,7 +241,7 @@ describe('a capture on the server', () => {
   }, 60_000);
 
   // @promise OVD-S208
-  it.fails('keeps its source name to itself: no repository and no marketplace installs a package under it', async () => {
+  it('keeps its source name to itself: no repository and no marketplace installs a package under it', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-name-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -311,7 +311,7 @@ describe('a capture on the server', () => {
   }, 60_000);
 
   // @promise OVD-S202,OVD-S203
-  it.fails('ends refused in the word of the part that is behind: the test box, the fleet agent, or a box not applied yet', async () => {
+  it('ends refused in the word of the part that is behind: the test box, the fleet agent, or a box not applied yet', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-older-'));
     const apps: FastifyInstance[] = [];
     try {

@@ -98,7 +98,7 @@ const REG = '/fixture-home/.cc-sessions';
 const KEY = 'ZZQ-4242';
 const BODY = 'fixture-body-text-kjh3498';
 const OUT = 'fixture-output-text-pqr7731';
-const ENTRIES: readonly KitEntry[] = [{ name: 'ccrc', version: 'builtin', builtin: true }, { name: 'ccrc-twg', version: 'builtin', builtin: false }];
+const ENTRIES: readonly KitEntry[] = [{ name: 'ccrc', version: 'builtin', builtin: true }, { name: 'ccrc-twg@twg-release', version: 'builtin', builtin: false }];
 const TEXT = ENTRIES.map((e) => `${e.name}=${e.version}`).join(',');
 
 async function door(o: { lane: 'live' | 'shadow'; answer?: TwgRunResult; role?: string; pin?: MeasuredRead; journal?: (r: GatewayJournalRow) => void }) {

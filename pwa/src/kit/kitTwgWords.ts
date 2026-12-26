@@ -128,6 +128,7 @@ export const TWG_REFUSAL_WORDS: Readonly<Record<TwgRefusal, string>> = {
   'twg-sessions-here': "Sessions run on this server's own host, so signing in is off.",
   'twg-platform-unsupported': 'This version of the CLI runs on Linux x64 only.',
   'twg-release-mismatch': 'This is not the version of the CLI that this server pins.',
+  'twg-box-not-applied': 'The test box has not applied its release yet. Press Apply release on the test box card, then try again.',
   'twg-staging-unpassed': 'The staging test has not passed for this version.',
   'twg-usage': 'The Atlassian CLI did not accept what the server asked it to do.',
   'twg-sign-in-unreadable': "The Atlassian CLI's sign-in prompt could not be read. Try again.",

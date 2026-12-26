@@ -55,7 +55,7 @@ const PASS = 'correct horse battery staple';
 const FAST: ScryptParams = { n: 1024, r: 8, p: 1, keylen: 32 };
 const SESSION = 'lane-a-project-a';
 const CRED = 'fixture-launch-cred-QzX7Wv3Kp9Lm';
-const ENTRIES: readonly KitEntry[] = [{ name: 'ccrc', version: 'builtin', builtin: true }, { name: 'ccrc-twg', version: 'builtin', builtin: false }];
+const ENTRIES: readonly KitEntry[] = [{ name: 'ccrc', version: 'builtin', builtin: true }, { name: 'ccrc-twg@twg-release', version: 'builtin', builtin: false }];
 
 const closing: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {

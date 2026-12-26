@@ -6,7 +6,7 @@
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
 import {
-  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, isShowableName,
+  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, KIT_TWG_PLUGIN, KIT_TWG_SOURCE_NAME, isShowableName,
   type KitCheckedPackage, type KitCheckedParts, type KitFetchRefusal, type KitInstallSource,
 } from './kitInstall.js';
 import { utf8Bytes, utf8CodePointBytes } from './utf8.js';
@@ -785,6 +785,12 @@ function packageAt(tree: KitTree, root: string, plugin: string, sourceName: stri
     : buildPlugin(tree, s, plugin, sourceName, version, [manifest, entry.raw], 1);
 }
 
+/** The Atlassian CLI's source name is its own release's alone: a repository or a marketplace whose name comes to it is refused, so
+ *  nothing else is ever stored under the name the gateway's twg row reads. */
+function refuseReserved(sourceName: string): void {
+  if (sourceName === KIT_TWG_SOURCE_NAME) throw new Refuse('source-name-taken', `the source name "${sourceName}" is kept for the Atlassian CLI's own release`);
+}
+
 function decide(source: KitInstallSource, commit: string, tree: KitTree): { built: Built[]; sourceName: string } {
   // The size caps first: regular-file bytes, and regular files plus links.
   let bytes = 0; let files = 0;
@@ -797,8 +803,16 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
   const version = commit.slice(0, 12);
   const repoRoot = scopeOf(tree, '')!;
 
+  // The tree the box itself built from the checked release (`agent/src/testbox/twgPackage.ts`): one plugin, judged as any other is.
+  if (source.kind === 'twg-release') {
+    const manifest = readManifest(tree, repoRoot, '.claude-plugin/plugin.json');
+    if (!isObj(manifest) || manifest['name'] !== KIT_TWG_PLUGIN) throw new Refuse('no-manifest', `the captured package names no plugin ${KIT_TWG_PLUGIN}`);
+    return { built: [buildPlugin(tree, repoRoot, KIT_TWG_PLUGIN, KIT_TWG_SOURCE_NAME, version, [manifest])], sourceName: KIT_TWG_SOURCE_NAME };
+  }
+
   if (source.kind === 'repo') {
     const sourceName = source.repo.toLowerCase().replace('/', '-');
+    refuseReserved(sourceName);
     if (!KIT_STORE_NAME_RE.test(sourceName)) throw new Refuse('unholdable', `the source name "${sourceName}" is outside the store's name rules`);
     const s = source.path === null ? repoRoot : scopeOf(tree, source.path);
     if (s === null) throw new Refuse('not-found', `the repository has no directory ${source.path ?? ''}`);
@@ -823,6 +837,7 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
 
   const market = readMarketplace(tree, repoRoot);
   const sourceName = market.name;
+  refuseReserved(sourceName);
   // The store's name grammar allows `@` (a store name is `<plugin>@<source>`), so a source name holding one needs its own guard.
   if (sourceName.includes('@')) throw new Refuse('unholdable', `the marketplace name "${sourceName}" holds an @, which separates a plugin from its source`);
   if (!KIT_STORE_NAME_RE.test(sourceName)) throw new Refuse('unholdable', `the marketplace name "${sourceName}" is outside the store's name rules`);

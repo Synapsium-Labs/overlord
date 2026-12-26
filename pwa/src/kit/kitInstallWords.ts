@@ -9,6 +9,7 @@ import {
 } from '../../../shared/kitInstall';
 import { rootNameFold } from '../../../shared/kitCheck';
 import type { KitInstallRefusal } from '../../../shared/refusal';
+import { TWG_RELEASE } from '../../../shared/twgManifest';
 import { ApiError } from '../lib/apiError';
 import { isRecord } from '../lib/wire';
 import { DOOR_REFUSAL_WORDS, KIT_WORDS, doorWordText, type KitRead } from './kitWords';
@@ -42,6 +43,8 @@ export const INSTALL_WORDS = {
   stored: 'Stored. Add it to a role or project layer to give it to sessions.',
   declined: 'Declined. Nothing was stored.',
   expired: 'This install waited too long and expired. Start it again.',
+  /** The Atlassian CLI's own release (Kit wave 23, slice 3). */
+  twgSource: 'Atlassian CLI',
   noSource: 'That is not a source this page can read. Check the owner/repo, the path and the branch.',
   seedFirst: 'Apply the seed first. Until the store is seeded from the account homes, a package cannot be installed.',
   unreadable: 'The list of installs could not be read.',
@@ -242,8 +245,9 @@ export function partRowsOf(p: KitCheckedPackage): readonly { readonly key: strin
   ];
 }
 
-/** The source the check is of, as one line. */
+/** The source the check is of, as one line. The Atlassian CLI's is the release the pin names, never the manifest's id. */
 export function sourceLineOf(s: KitInstallSource): string {
+  if (s.kind === 'twg-release') return `${INSTALL_WORDS.twgSource} ${TWG_RELEASE.version}`;
   const ref = s.ref === null ? '' : ` at ${s.ref}`;
   if (s.kind === 'repo') return `${s.repo}${s.path === null ? '' : `/${s.path}`}${ref}`;
   if (s.kind === 'marketplace-plugin') return `${s.plugin} in ${s.repo}${ref}`;

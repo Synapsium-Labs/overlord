@@ -30,14 +30,16 @@ function matches(grammar: TwgGrammar, word: string): boolean {
 }
 
 describe('the twg manifest (Kit wave 23 Task 1)', () => {
-  it('pins one release: version, platform, a sha256 and the three addresses, all on one origin and naming that version', () => {
+  it('pins one release: version, platform, a sha256 and the four addresses, all on one origin and naming that version', () => {
     expect(TWG_RELEASE).toEqual({
       version: '1.5.0', platform: 'linux-x64', sha256: 'e3e2c8df73cc8f94c6a30f640acc668e7e0a201e5ad75ce4b9150985fe1173be',
       addresses: {
         binary: 'https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0',
         checksums: 'https://teamwork-graph.atlassian.com/cli/SHA256SUMS-v1.5.0',
         policy: 'https://teamwork-graph.atlassian.com/cli/manifest.json',
+        distribution: 'https://teamwork-graph.atlassian.com/cli/candidates/1.5.0/npm-distribution-v1.5.0.json',
       },
+      distributionSha256: '22fdbf510ec6c114e52b42034ed5c501fe99916345071640dae98b1ec0ea2742',
     });
     expect(TWG_REGISTRY).toMatchObject({ package: '@atlassian/twg-cli-linux-x64', version: TWG_RELEASE.version });
     // The registry names a key by its SSH fingerprint, worked out here from the key's own bytes, so a mistyped key or id cannot stand.
@@ -162,7 +164,7 @@ describe('the twg environment (ruling A1)', () => {
 
 describe('the twg service in the gateway (Kit wave 23 Task 1)', () => {
   it('is a cli row of its own lane, reached through one tool', () => {
-    expect(GATEWAY_SERVICES.twg).toEqual({ kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: KIT_GATEWAY_CLI_LANE });
+    expect(GATEWAY_SERVICES.twg).toEqual({ kind: 'cli', package: 'ccrc-twg@twg-release', tool: 'twg', lane: KIT_GATEWAY_CLI_LANE });
     expect(cliRowOf('twg')).toEqual({ service: 'twg', row: GATEWAY_SERVICES.twg });
     for (const s of ['linear', 'atlassian', 'figma', '__proto__', '']) expect(cliRowOf(s), s).toBeNull();
     expect(passthroughRowOf('twg')).toBeNull();
@@ -170,7 +172,7 @@ describe('the twg service in the gateway (Kit wave 23 Task 1)', () => {
 
   it('its package is a store package, so ccd\'s built-in service entries are unchanged (D-9983)', () => {
     expect(GATEWAY_SERVICE_PACKAGES).toEqual(['ccrc-linear', 'ccrc-atlassian']);
-    expect(isGatewayServicePackage('ccrc-twg')).toBe(false);
+    expect(isGatewayServicePackage('ccrc-twg@twg-release')).toBe(false);
   });
 
   it('every twg word is in the route refusal table at its status', () => {
@@ -179,6 +181,7 @@ describe('the twg service in the gateway (Kit wave 23 Task 1)', () => {
       'twg-op-refused': 403, 'twg-file-refused': 403, 'twg-role-refused': 403,
       'twg-upgrade-required': 409, 'twg-binary-unplaced': 409, 'twg-busy': 409, 'twg-sessions-here': 409,
       'twg-platform-unsupported': 409, 'twg-release-mismatch': 409, 'twg-staging-unpassed': 409,
+      'twg-box-not-applied': 409,
       'twg-usage': 502, 'twg-sign-in-unreadable': 502, 'twg-unreadable': 502,
       'twg-binary-mismatch': 503,
     });
