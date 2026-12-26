@@ -924,3 +924,36 @@ it('Guided recovery offers the live session action once and groups advanced sett
     } finally { await ctx.close(); }
   }
 }, 90000);
+
+// @promise OVD-S156
+it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const work = { answerAt: 12, toolCount: 1 };
+    const entries = [
+      replyEntry(100, NOW - 60000, { text: 'Legacy warning\n\nKeep this visible' }),
+      replyEntry(101, NOW - 30000, { text: '🔎 Checking\n\n**Ready**\n\nReview first', work }),
+    ];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const answers = page.locator('.oc-reply-text');
+      await answers.filter({ hasText: 'Review first' }).waitFor({ timeout: 15000 });
+      expect(await answers.filter({ hasText: 'Legacy warning' }).count()).toBe(1);
+      expect(await answers.locator('strong').allTextContents()).toContain('Ready');
+      const control = page.getByRole('button', { name: /1 tool call$/ });
+      expect(await control.count()).toBe(1);
+      expect(await control.getAttribute('aria-expanded')).toBe('false');
+      const progress = page.getByText('🔎 Checking', { exact: true });
+      expect(await progress.isVisible()).toBe(false);
+      await control.press('Enter');
+      expect(await progress.isVisible()).toBe(true);
+      await control.press('Space');
+      expect(await progress.isVisible()).toBe(false);
+      expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    } finally { await ctx.close(); }
+  }
+}, 90000);

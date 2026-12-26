@@ -582,15 +582,39 @@ for (const jq of jqBinaries()) {
 
     describe('reply_report: the body, and the cut at a code point', () => {
       const MAX = 20;
-      const report = (t: string, max = MAX): Rec | undefined => {
+      const report = (t: string, max = MAX, rows = [user(1, 'go'), asst(2, [text(t)])]): Rec | undefined => {
         const f = path.join(dir, `r${seq++}.jsonl`);
-        writeFileSync(f, jsonl([user(1, 'go'), asst(2, [text(t)])]), 'utf8');
+        writeFileSync(f, jsonl(rows), 'utf8');
         const r = spawnSyncGroup(BASH, ['-c', '"$1" -L "$L" -Rsc --arg k "" --arg id lane-a-project-a --argjson t 111 --argjson a 222 --argjson m "$M" "$P" < "$2"',
           '_', jq, f], { encoding: 'utf8', timeout: 60_000, env: ghContainedEnv(dir, { ...process.env, L: LIB, M: String(max), P: 'include "transcript"; reply_report(.; $k; $id; $t; $a; $m)' }, { systemd: true, tmux: true }) });
         expect(r.status, r.stderr).toBe(0);
         const line = String(r.stdout).trim();
         return line === '' ? undefined : (JSON.parse(line) as Rec);
       };
+
+      const workRows = (phase: string) => [
+        user(1, 'go'),
+        asst(2, [], { message: { role: 'assistant', phase, stop_reason: 'tool_use',
+          content: [text('🔎 Checking'), toolUse('call1', { private: 'omit me' })] } }),
+        toolResult(3, 'call1', 'omit output'),
+        asst(4, [text('Ready'), text('Review first')]),
+      ];
+
+      // @promise OVD-S156
+      it.fails('reports only verified work and a Unicode scalar boundary before all closing blocks', () => {
+        const row = report('', 512, workRows('commentary'));
+        expect(row?.['text']).toBe('🔎 Checking\n\nReady\n\nReview first');
+        expect(JSON.stringify(row)).not.toContain('omit');
+        expect(row?.['work']).toEqual({ answerAt: 12, toolCount: 1 });
+      });
+
+      it('never folds unclassified prose, partial calls, interrupted turns or cuts', () => {
+        const rows = workRows('commentary');
+        for (const partial of [workRows('unknown'), rows.slice(0, 3), rows.filter((_, i) => i !== 2)]) {
+          expect(report('', 512, partial)?.['work']).toBeUndefined();
+        }
+        expect(report('', 16, rows)?.['work']).toBeUndefined();
+      });
 
       it('carries the six fields, the answered ids, the opener and the carried keys, and the sender\'s id, in the report door\'s shape, and no uuid (the hook adds it at each send)', () => {
         expect(report('short')).toEqual({ kind: 'reply', entryUuid: U(2), turnAt: 111, text: 'short', truncated: false, answers: [], opener: 'other', carries: [],
