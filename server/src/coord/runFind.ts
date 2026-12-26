@@ -169,13 +169,17 @@ export function runFind(
     if (closedBy !== null) { extra.push('r.closedBy = ?'); cargs.push(closedBy); }
     if (closedSince !== null) { extra.push('r.closedAt >= ?'); cargs.push(closedSince); }
     if (cursor !== null) {
-      extra.push('(r.closedAt < ? OR (r.closedAt = ? AND r.id < ?))');
+      extra.push('(r.closedAt <= ? AND (r.closedAt, r.id) < (?, ?))');
       cargs.push(cursor.beforeAt, cursor.beforeAt, cursor.beforeId);
     }
     const more = extra.length === 0 ? '' : ' AND ' + extra.join(' AND ');
-    // `closedAt IS NOT NULL` is the partial index's own predicate, so the order walks the index.
+    // `closedAt IS NOT NULL` is the partial index's own predicate. The `+` changes no value: it keeps the planner off
+    // `runs_by_state`, so a page walks `runs_by_closed_at` in order and stops when it is full (#5739). A text, a number or
+    // a closer leaves it out: such a page may match few runs, and a walk would read the whole archive for them. A
+    // programme needs no exception, because the planner takes `runs_by_program` by itself.
+    const walk = q === null && closedBy === null ? '+' : '';
     const rows = db.prepare(
-      `SELECT ${COLUMNS} ${from} WHERE r.closedAt IS NOT NULL AND r.state IN ${terminal}${base}${more} ` +
+      `SELECT ${COLUMNS} ${from} WHERE r.closedAt IS NOT NULL AND ${walk}r.state IN ${terminal}${base}${more} ` +
       'ORDER BY r.closedAt DESC, r.id DESC LIMIT ?',
     ).all(...args, ...cargs, limit + 1) as HitRow[];
     closed = rows.slice(0, limit);
