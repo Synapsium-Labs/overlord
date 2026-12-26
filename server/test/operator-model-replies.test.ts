@@ -578,7 +578,8 @@ it.fails('Both private readers preserve work exactly once after a duplicate deli
     answers: [], answersCut: false, opener: 'prompt' as const, carries: [], droppedBefore: null };
   expect(o.store.recordReply(input)).toMatchObject({ ok: true, value: { replay: false } });
   expect(o.store.recordReply(input)).toMatchObject({ ok: true, value: { replay: true } });
-  for (const read of [o.store.repliesPage(null, 10), o.store.repliesSince(0)]) {
-    expect(read.kind === 'measured' && read.value.rows).toMatchObject([{ text, work }]);
-  }
+  const page = o.store.repliesPage(null, 10);
+  const recent = o.store.repliesSince(0);
+  expect(page.kind === 'measured' && page.value.rows).toMatchObject([{ text, work }]);
+  expect(recent.kind === 'measured' && recent.value).toMatchObject([{ text, work }]);
 });
