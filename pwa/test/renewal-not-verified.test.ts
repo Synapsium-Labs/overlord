@@ -66,7 +66,7 @@ describe('a renewal whose session is not verified (strict expected failure until
       api.overlordDesignation = vi.fn<typeof api.overlordDesignation>(() => Promise.reject(new Error('not read in this case')));
       api.overlordReadiness = vi.fn<typeof api.overlordReadiness>(() => Promise.reject(new Error('not read in this case')));
 
-      const read: Record<string, { notVerified: boolean; reason: boolean; plain: boolean; renewed: boolean; notRestored: boolean }> = {};
+      const read: { role: string; why: string; notVerified: boolean; reason: boolean; plain: boolean; renewed: boolean; notRestored: boolean }[] = [];
       const reasons: Record<string, string[]> = { coordinator: [], overlord: [] };
       for (const role of ['coordinator', 'overlord']) {
         // The control first: the same page and press, and a new generation whose frame does not say it is not verified. Then the
@@ -94,15 +94,16 @@ describe('a renewal whose session is not verified (strict expected failure until
             // sentence, and neither the code word, whole or with its hyphens spaced, nor the text of a missing value.
             const reason = /Renewed, not verified\W+(?!generation\b)([a-z']+(?: [a-z']+){2,})/i.exec(words)?.[1] ?? '';
             reasons[role]?.push(reason);
-            read[`${role} ${why}`] = { notVerified: /Renewed, not verified/.test(words), reason: reason !== '',
+            read.push({ role, why, notVerified: /Renewed, not verified/.test(words), reason: reason !== '',
               plain: !words.includes(why) && !/zqx|later.word|undefined|null|\[object/i.test(words),
-              renewed: /Renewed/.test(rest), notRestored: /Not restored/.test(rest) };
+              renewed: /Renewed/.test(rest), notRestored: /Not restored/.test(rest) });
           }
           shown.unmount();
         }
       }
       const wanted = { notVerified: true, reason: true, plain: true, renewed: false, notRestored: false };
-      expect(read).toEqual({ 'coordinator nothing-fair': wanted, 'coordinator zqx-later-word': wanted, 'overlord nothing-fair': wanted, 'overlord zqx-later-word': wanted });
+      expect(read).toEqual([{ role: 'coordinator', why: 'nothing-fair', ...wanted }, { role: 'coordinator', why: 'zqx-later-word', ...wanted },
+        { role: 'overlord', why: 'nothing-fair', ...wanted }, { role: 'overlord', why: 'zqx-later-word', ...wanted }]);
       // Two different words read differently, for either role.
       expect(Object.values(reasons).map((r) => new Set(r).size)).toEqual([2, 2]);
     } finally {
