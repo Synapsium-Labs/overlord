@@ -4248,6 +4248,13 @@ whether Atlassian warns about the pinned one or refuses it: a warning stops noth
 policy that could not be read is shown and stops no call. Signing in stays off until the staging test has passed for this
 version; that test, and sessions calling Atlassian through the CLI, are in progress.
 
+**Capture the Atlassian CLI package**, under Install a package, makes a package from the skills that ship with that same
+version. The test box fetches the release, compares it with every value Overlord pins, runs it once with no network and as a
+user of its own, and packs its skills with a note of the commands Overlord allows. You then confirm it as you confirm any other
+install; nothing goes into a layer by itself. After an update that brings this, the test box needs **Apply release** once,
+which installs the new unit, its user and its firewall row; until then a capture is refused and says so. Once the box holds a
+checked copy, it also builds the terminal module the staging test needs, and its card shows a build that failed.
+
 ### Shadow lanes: new behaviour records first
 
 A new lane that acts on the fleet by itself ships **in shadow**: it records what it would do and does nothing. The
