@@ -6,9 +6,9 @@
 // job before any of its code runs. This suite pins the rule, row by row: each admitted row once, each refused shape
 // once, and the hook's CLI on fixture environments. Red-first: every case was red with the module absent, and each
 // refusal case goes red when its clause in `mayRun` is deleted (measured when this file landed).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -211,5 +211,88 @@ describe('the hook CLI', () => {
   });
   it('exits 2 for an unknown arm', () => {
     expect(spawnSync(process.execPath, [POLICY, 'nope']).status).toBe(2);
+  });
+});
+
+// The runner starts job-started.sh as `bash -e <file>` from its worker process. A refusal must kill that parent: a
+// failed hook alone still lets steps with `if: always()` run.
+describe('the script the runner starts', () => {
+  const HOOK = path.join(REPO, 'deploy', 'ci-runners', 'ami', 'job-started.sh');
+  const NODE_PATH = '/opt/ccrc-ci/node/bin/node';
+  const POLICY_PATH = '/opt/ccrc-ci/job-policy.mjs';
+  const WAIT = '/usr/bin/sleep 5';
+  const dir = mkdtempSync(path.join(tmpdir(), 'ci-runners-job-started-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const file = (name: string, text: string): string => {
+    const to = path.join(dir, name);
+    writeFileSync(to, text);
+    return to;
+  };
+  /** `text` with `from`, found exactly once, replaced. */
+  const swap = (text: string, from: string, to: string): string => {
+    expect(text.split(from), from).toHaveLength(2);
+    return text.replace(from, () => to); // a function: `$$` in a plain replacement string means `$`
+  };
+  /** The real policy, reading the expected repository from a fixture instead of the image's file. */
+  const realPolicy = (): string => file('job-policy.mjs',
+    swap(readFileSync(POLICY, 'utf8'), '/opt/ccrc-ci/expected-repository', file('expected-repository', `${R}\n`)));
+
+  type Over = { node?: string; policy?: string; wait?: string };
+
+  /** Runs a copy of the script, its image paths pointed elsewhere and with no wait, under a throwaway parent bash that
+   *  stands for the runner's worker: never from this process, which a refusal would kill. The parent records the
+   *  hook's exit code; `marker` is null when it did not live to do so. */
+  const run = (env: Record<string, string>, { node = process.execPath, policy, wait = '/usr/bin/sleep 0' }: Over = {}) => {
+    let text = readFileSync(HOOK, 'utf8');
+    text = swap(text, NODE_PATH, `'${node}'`);
+    text = swap(text, POLICY_PATH, `'${policy ?? realPolicy()}'`);
+    const hook = file('job-started.sh', swap(text, WAIT, wait));
+    const marker = path.join(dir, 'marker');
+    rmSync(marker, { force: true });
+    const r = spawnSync('bash', ['-c', 'bash -e "$1"; echo "$?" > "$2"', 'worker', hook, marker], {
+      env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 20_000,
+    });
+    return { signal: r.signal, stdout: r.stdout, marker: existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null };
+  };
+
+  const vars = (event: string, ref: string): Record<string, string> =>
+    ({ GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: wf('ci.yml', ref), GITHUB_REPOSITORY: R });
+  const admitted = vars('push', 'refs/heads/main');
+  const stopped = { signal: 'SIGKILL', marker: null };
+
+  it('lets an admitted job go on', () => {
+    const r = run(admitted);
+    expect(r).toMatchObject({ signal: null, marker: '0' });
+    expect(r.stdout).toMatch(/^ci-runners job policy: admitted: [^\n]*\n$/);
+  });
+
+  it('kills its parent on a refusal, after the policy\'s one line', () => {
+    const r = run(vars('pull_request', 'refs/pull/7/merge'));
+    expect(r).toMatchObject(stopped);
+    expect(r.stdout).toBe('ci-runners job policy: refused: event pull_request\n');
+  });
+
+  const says = (code: string): Over => ({ policy: file('stand-in.mjs', code) });
+  it.each([
+    ['Node is missing', (): Over => ({ node: '/nonexistent/node' })],
+    ['the policy file is missing', (): Over => ({ policy: '/nonexistent/job-policy.mjs' })],
+    ['the policy throws', () => says('throw new Error("boom");')],
+    ['the policy is killed by a signal', () => says('process.kill(process.pid, "SIGKILL");')],
+    ['the policy file is empty, which exits 0', () => says('')],
+    ['the policy exits 0 with another line', () => says('console.log("ready");')],
+    ['the admitted line is not first', () => says('console.log("x\\nci-runners job policy: admitted: y");')],
+    ['the policy exits 1 with an admitted line', () => says('console.log("ci-runners job policy: admitted: y"); process.exitCode = 1;')],
+  ])('kills its parent and prints a refusal when %s', (_name, over) => {
+    const r = run(admitted, over());
+    expect(r).toMatchObject(stopped);
+    expect(r.stdout).toMatch(/^ci-runners job policy: refused: [^\n]*$/m);
+  });
+
+  it.each([
+    ['a command of the refusal fails', 'false'],
+    ['the script is signalled while it waits', 'kill -HUP $$; kill -INT $$; kill -TERM $$'],
+  ])('still kills its parent when %s', (_name, wait) => {
+    expect(run(vars('pull_request', 'refs/pull/7/merge'), { wait })).toMatchObject(stopped);
   });
 });
