@@ -104,11 +104,11 @@ const SANDBOX = (rw: string): string[] => [
 const LOOPBACK = ['[Service] IPAddressDeny=any', '[Service] IPAddressAllow=127.0.0.1/32 ::1/128'];
 
 describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)', () => {
-  it('the tree holds the eight units and the three slices, and nothing else', () => {
+  it('the tree holds the nine units and the three slices, and nothing else', () => {
     expect(existsSync(SYSTEMD) ? readdirSync(SYSTEMD).sort() : []).toEqual([
       'ccrc-testbox-clean@.service', 'ccrc-testbox-egress.service', 'ccrc-testbox-egress.timer', 'ccrc-testbox-install.service',
       'ccrc-testbox-install.slice', 'ccrc-testbox-prepare@.service', 'ccrc-testbox-run.slice', 'ccrc-testbox-run@.service',
-      'ccrc-testbox-tools.service', 'ccrc-testbox.service', 'ccrc-testbox.slice',
+      'ccrc-testbox-tools.service', 'ccrc-testbox-twg-capture.service', 'ccrc-testbox.service', 'ccrc-testbox.slice',
     ]);
   });
 
@@ -142,6 +142,18 @@ describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)'
       '[Service] ExecStartPost=+@@TREE@@/deploy/testbox/bin/install-post @@ROOT@@/specs/install',
       '[Service] StandardOutput=truncate:@@ROOT@@/out/install/stdout', '[Service] StandardError=truncate:@@ROOT@@/out/install/stderr',
       ...LOOPBACK, ...SANDBOX('-@@ROOT@@/install/run'),
+    ]);
+  });
+
+  it('twg-capture: the CLI\'s own user, no network at all, the install slice\'s caps, a kept runtime directory as its one place to write, five minutes', () => {
+    expect(unit('ccrc-testbox-twg-capture.service')).toEqual([
+      '[Unit] Description=ccrc test box: the Atlassian CLI capture',
+      '[Service] Type=exec', '[Service] User=ccrc-tb-twg', '[Service] Slice=ccrc-testbox-install.slice',
+      '[Service] ExecStart=@@TOOLS@@/current/node @@TREE@@/server/dist/server/src/kit/twgCaptureProgram.js @@ROOT@@/twg',
+      '[Service] RuntimeDirectory=ccrc-testbox-twg-capture', '[Service] RuntimeDirectoryMode=0755', '[Service] RuntimeDirectoryPreserve=yes',
+      '[Service] RuntimeMaxSec=5min', '[Service] UMask=0022', '[Service] PrivateNetwork=yes', '[Service] IPAddressDeny=any',
+      '[Service] ProtectProc=invisible', '[Service] NoNewPrivileges=yes', '[Service] PrivateDevices=yes', '[Service] PrivateTmp=yes',
+      '[Service] RemoveIPC=yes', '[Service] ProtectSystem=strict',
     ]);
   });
 
@@ -239,7 +251,7 @@ describe('the polkit rule: the service user starts and stops the static units an
   });
 
   it('accepts every name systemd.ts starts', () => {
-    const names = [units.prepare(1), units.prepare(12), units.run(1), units.run(4), units.clean(3), units.clean('install'), units.install(), units.tools()];
+    const names = [units.prepare(1), units.prepare(12), units.run(1), units.run(4), units.clean(3), units.clean('install'), units.install(), units.tools(), units.twgCapture()];
     for (const n of names) expect(re().test(n), n).toBe(true);
   });
 
@@ -248,7 +260,7 @@ describe('the polkit rule: the service user starts and stops the static units an
       'ccrc-testbox.service', 'ccrc-testbox-run@x.service', 'ccrc-testbox-run@.service', 'ccrc-testbox-prepare@install.service',
       'ccrc-testbox-clean@.service', 'ccrc-testbox-egress.service', 'ccrc-testbox-egress.timer', 'ccrc-testbox-run@1.service.d',
       'ccrc-testbox-tools.service2', 'xccrc-testbox-tools.service', 'sshd.service', 'ccrc.service', 'ccrc-agent.service',
-      'ccrc-testbox-install@1.service', 'ccrc-testbox-run@1.slice',
+      'ccrc-testbox-install@1.service', 'ccrc-testbox-run@1.slice', 'ccrc-testbox-twg-capture@1.service', 'ccrc-testbox-twg.service',
     ]) expect(re().test(n), n).toBe(false);
   });
 
@@ -277,7 +289,7 @@ function egressTable(): { name: string; who: string }[] {
 /** The firewall's set for each row of the table, by the row's own words. */
 const ROW_SET: [RegExp, string][] = [
   [/^`github\.com`$/, 'github'], [/npm upstream/, 'registry'], [/release host/, 'release'], [/^`nodejs\.org`$/, 'nodejs'],
-  [/storage\.googleapis\.com/, 'chrome'], [/OS package mirror/, 'osmirror'],
+  [/storage\.googleapis\.com/, 'chrome'], [/OS package mirror/, 'osmirror'], [/^`teamwork-graph\.atlassian\.com`/, 'twg'],
 ];
 
 /** The firewall file's statements and rules, every non-comment line trimmed, in order: the closed census (D-7568). The
@@ -289,7 +301,7 @@ const ROW_RULES = (cg: string, set: string, ports = '443'): string[] => [
 const FIREWALL: string[] = [
   'table inet ccrc_testbox {',
   ...['service_cg', 'tools_cg', 'tailnet_cg', 'dns_cg', 'ntp_cg'].map((c) => `set ${c} { type cgroupsv2; }`),
-  ...['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'].flatMap((r) => [
+  ...['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twg'].flatMap((r) => [
     `set ${r}_v4 { type ipv4_addr; flags interval; }`, `set ${r}_v6 { type ipv6_addr; flags interval; }`,
   ]),
   'chain output {', 'type filter hook output priority filter; policy drop;', '}',
@@ -310,6 +322,7 @@ const FIREWALL: string[] = [
   ...ROW_RULES('service_cg', 'github'), ...ROW_RULES('service_cg', 'registry'),
   ...ROW_RULES('tools_cg', 'release'), ...ROW_RULES('tools_cg', 'nodejs'), ...ROW_RULES('tools_cg', 'chrome'),
   ...ROW_RULES('tools_cg', 'osmirror', '{ 80, 443 }'),
+  ...ROW_RULES('service_cg', 'twg'),
   '}',
   'chain input {',
   'iifname "lo" tcp dport { 22, @@LISTEN_PORT@@ } drop',
@@ -342,9 +355,9 @@ describe('the firewall names every row of spec §2.0\'s table, from the unit the
 
   it('one v4 and one v6 address set per row, and no other address set', () => {
     const table = egressTable();
-    expect(table.length).toBe(6);
+    expect(table.length).toBe(7);
     const sets = table.map((r) => ROW_SET.find(([re]) => re.test(r.name))?.[1]);
-    expect(sets).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror']);
+    expect(sets).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twg']);
     const declared = code.map((l) => /^\s*set (\w+) \{ type (ipv4_addr|ipv6_addr)/.exec(l)).filter((m) => m !== null).map((m) => m![1]);
     expect(declared).toEqual(sets.flatMap((s) => [`${s}_v4`, `${s}_v6`]));
   });
@@ -362,7 +375,7 @@ describe('the firewall names every row of spec §2.0\'s table, from the unit the
 
   it('no destination address or other set is named: every daddr is a row\'s set or the listen address the installer writes', () => {
     const daddrs = code.flatMap((l) => [...l.matchAll(/\b(?:ip6?) daddr (\S+)/g)].map((m) => m[1]!));
-    expect(daddrs.filter((d) => !/^@(github|registry|release|nodejs|chrome|osmirror)_v[46]$/.test(d))).toEqual([]);
+    expect(daddrs.filter((d) => !/^@(github|registry|release|nodejs|chrome|osmirror|twg)_v[46]$/.test(d))).toEqual([]);
     expect(code.join('\n')).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
   });
 
@@ -435,7 +448,7 @@ const indexOf = (l: string[], re: RegExp): number => l.findIndex((x) => re.test(
 const lastIndexOf = (l: string[], re: RegExp): number => { for (let i = l.length - 1; i >= 0; i--) if (re.test(l[i]!)) return i; return -1; };
 /** The TB_SYS lines phase 1 makes (a user query for each account the box file names, then its two filesystem queries) and
  *  nothing else (D-8166: a user that exists must be one the installer made). */
-const USER_QUERIES = ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd ccrc-tb-install', 'getent passwd ccrc-tb-1', 'getent passwd ccrc-tb-2'];
+const USER_QUERIES = ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd ccrc-tb-install', 'getent passwd ccrc-tb-twg', 'getent passwd ccrc-tb-1', 'getent passwd ccrc-tb-2'];
 const QUERIES = (b: Box, made = false): string[] => [
   ...USER_QUERIES, `findmnt -n -o FSTYPE,TARGET -T ${made ? b.tbRoot : path.join(b.root, 'srv')}`, 'xfs_info /srv',
 ];
@@ -534,6 +547,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-1',
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-2',
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-install',
+      'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-twg',
       'usermod -a -G ccrc-tb-git ccrc-tb-svc', 'usermod -a -G ccrc-tb-git ccrc-tb-push',
     ]);
     expect(l).toContain(`chown root:ccrc-tb-svc ${b.boxFile}`);
@@ -545,6 +559,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       '-m 0755 -o root -g root <root>/pristine', '-m 0755 -o root -g root <root>/runs/1', '-m 0755 -o root -g root <root>/runs/2',
       '-m 0755 -o ccrc-tb-svc -g ccrc-tb-svc <root>/specs',
       ...['results', 'logs', 'out', 'registry', 'handover', 'captures', 'out/1', 'out/2', 'out/install'].map((d) => `-m 0750 -o ccrc-tb-svc -g ccrc-tb-svc <root>/${d}`),
+      '-m 0755 -o ccrc-tb-svc -g ccrc-tb-svc <root>/twg',
     ]);
   });
 
@@ -609,6 +624,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
     expect(drop('ccrc-testbox-run@.service')).toEqual(['[Service] User=ccrc-tb-%i', '[Service] RuntimeMaxSec=1h']);
     expect(drop('ccrc-testbox-clean@.service')).toEqual(['[Service] RuntimeMaxSec=1h']);
     expect(drop('ccrc-testbox-install.service')).toEqual(['[Service] User=ccrc-tb-install', '[Service] IPAddressAllow=127.0.0.2/32', '[Service] TimeoutStartSec=1h']);
+    expect(drop('ccrc-testbox-twg-capture.service')).toEqual(['[Service] User=ccrc-tb-twg']);
     for (const s of ['ccrc-testbox-run-.slice', 'ccrc-testbox-install.slice']) {
       expect(drop(s)).toEqual(['[Slice] MemoryMax=4G', '[Slice] MemorySwapMax=1G', '[Slice] CPUQuota=200%']);
     }
@@ -632,7 +648,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       'github\tgithub.com', 'nodejs\tnodejs.org', 'chrome\tstorage.googleapis.com', 'registry\tregistry.npmjs.org', 'release\tgithub.com',
       // a download from the release host is a redirect to an asset host: the row names it, or the tool sync's fetch is dropped
       'release\trelease-assets.githubusercontent.com', 'release\tobjects.githubusercontent.com',
-      'osmirror\tmirror.testbox.invalid', '',
+      'osmirror\tmirror.testbox.invalid', 'twg\tteamwork-graph.atlassian.com', '',
     ].join('\n'));
   });
 
@@ -819,6 +835,7 @@ describe('the installer refuses a path or a user that would hand a system direct
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-svc'] }), 'the service user and the push user are the same account (ccrc-tb-svc)');
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_SERVICE_USER=ccrc-tb-1'] }), 'the service user and the push user are not run users: ccrc-tb-1 is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-install'] }), 'the service user and the push user are not run users: ccrc-tb-install is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
+    await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-twg'] }), 'the service user and the push user are not run users: ccrc-tb-twg is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
   });
 
   it('a user that already exists and that this installer did not make (no account comment) is refused by name, whichever role names it', async () => {
@@ -828,7 +845,7 @@ describe('the installer refuses a path or a user that would hand a system direct
     const run = makeBox(W, { boxLines: ['CCRC_TESTBOX_RUN_USER_PREFIX=alice-'] });
     appendFileSync(path.join(run.fx, 'sys.db'), 'passwd alice-2\n');
     await refusedAt(run, 'the user alice-2 already exists and this installer did not make it; name an account of the test box\'s own in the box file',
-      ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd alice-install', 'getent passwd alice-1', 'getent passwd alice-2']);
+      ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd alice-install', 'getent passwd alice-twg', 'getent passwd alice-1', 'getent passwd alice-2']);
   });
 });
 
@@ -972,6 +989,8 @@ describe('firewall: the one load step the installer and nftables.service\'s star
 
 describe('egress: the allowlist\'s names into the firewall\'s sets, in one transaction (D-7409, D-7568)', () => {
   const EGRESS = path.join(PKG, 'bin', 'egress');
+  /** The firewall's file loaded, so the table declares this release's sets (Kit wave 23: the refresh lists them first). */
+  const loaded = (b: Box): void => { expect(sysCall(b, ['nft', '-f', path.join(PKG, 'nft', 'ccrc-testbox.nft')]).code).toBe(0); };
   it('replaces each row\'s two sets with its names\' addresses; a row with a name that did not resolve is kept as it was, and the unit fails', async () => {
     const b = makeBox(W);
     const names = path.join(b.fx, 'egress');
@@ -980,6 +999,7 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     writeFileSync(path.join(hosts, 'ahostsv4-github.com'), '192.0.2.10      STREAM github.com\n192.0.2.10      DGRAM\n192.0.2.11      STREAM\n');
     writeFileSync(path.join(hosts, 'ahostsv6-github.com'), '2001:db8::10    STREAM github.com\n');
     writeFileSync(path.join(hosts, 'ahostsv4-nodejs.org'), '198.51.100.7    STREAM nodejs.org\n');
+    loaded(b);
     const r = await exec(EGRESS, [names], b.env);
     expect([r.code, r.stderr.trim()]).toEqual([1, 'ccrc-testbox-egress: storage.googleapis.com (chrome) did not resolve; its addresses are kept']);
     const tx = readFileSync(`${b.sysLog}.nft`, 'utf8');
@@ -988,9 +1008,10 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
       'add element inet ccrc_testbox github_v4 { 192.0.2.10, 192.0.2.11 }', 'add element inet ccrc_testbox github_v6 { 2001:db8::10 }',
       ...['registry', 'release'].flatMap((s) => [`flush set inet ccrc_testbox ${s}_v4`, `flush set inet ccrc_testbox ${s}_v6`]),
       'flush set inet ccrc_testbox nodejs_v4', 'flush set inet ccrc_testbox nodejs_v6', 'add element inet ccrc_testbox nodejs_v4 { 198.51.100.7 }',
-      'flush set inet ccrc_testbox osmirror_v4', 'flush set inet ccrc_testbox osmirror_v6', '',
+      'flush set inet ccrc_testbox osmirror_v4', 'flush set inet ccrc_testbox osmirror_v6',
+      'flush set inet ccrc_testbox twg_v4', 'flush set inet ccrc_testbox twg_v6', '',
     ].join('\n'));
-    expect(lines(b).filter((x) => x.startsWith('nft '))).toEqual(['nft -f -']);
+    expect(lines(b).filter((x) => x.startsWith('nft ')).slice(1)).toEqual(['nft list table inet ccrc_testbox', 'nft -f -']);
   });
 
   it('a name that resolves only to addresses its row already holds is resolved: a repeated host, and two hosts that share an address', async () => {
@@ -1002,6 +1023,7 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     writeFileSync(path.join(hosts, 'ahostsv4-a.testbox.invalid'), '192.0.2.30      STREAM a.testbox.invalid\n');
     writeFileSync(path.join(hosts, 'ahostsv6-a.testbox.invalid'), '2001:db8::30    STREAM a.testbox.invalid\n');
     writeFileSync(path.join(hosts, 'ahostsv6-b.testbox.invalid'), '2001:db8::30    STREAM b.testbox.invalid\n');
+    loaded(b);
     const r = await exec(EGRESS, [names], b.env);
     expect([r.code, r.stderr]).toEqual([0, '']);
     const tx = readFileSync(`${b.sysLog}.nft`, 'utf8').split('\n');
@@ -1034,16 +1056,16 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
 
   it('its rows are the firewall\'s and the installer\'s', () => {
     const rows = /^ROWS=\(([^)]*)\)$/m.exec(read(EGRESS))?.[1]?.split(' ');
-    expect(rows).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror']);
+    expect(rows).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twg']);
     // The installer's egress names are a step of deploy/testbox/box-steps (`tbs_egress_names`), which it and the updater call.
     for (const r of rows ?? []) expect(read(path.join(PKG, 'box-steps')), r).toContain(`"${r}"$'\\t'`);
   });
 });
 
 describe('the counted exits (D-7409)', () => {
-  it('system units 8, slices 3, polkit rules 1, EnvironmentFile= lines 0, and the box config file a box reader reads is one', () => {
+  it('system units 9, slices 3, polkit rules 1, EnvironmentFile= lines 0, and the box config file a box reader reads is one', () => {
     const files = existsSync(SYSTEMD) ? readdirSync(SYSTEMD) : [];
-    expect(files.filter((f) => /\.(service|timer)$/.test(f)).length).toBe(8);
+    expect(files.filter((f) => /\.(service|timer)$/.test(f)).length).toBe(9);
     expect(files.filter((f) => f.endsWith('.slice')).length).toBe(3);
     expect(existsSync(path.join(PKG, 'polkit')) ? readdirSync(path.join(PKG, 'polkit')).filter((f) => f.endsWith('.rules')) : []).toEqual(['50-ccrc-testbox.rules']);
     const ins = read(path.join(PKG, 'install.sh'));

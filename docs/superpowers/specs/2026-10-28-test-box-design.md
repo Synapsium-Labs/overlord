@@ -212,6 +212,7 @@ its destinations by host name, and nothing else is reachable apart from the tail
 | `nodejs.org` | the node release and its checksum file (§2.10) | the tools unit only |
 | `storage.googleapis.com`, the Chrome for Testing download host | the Chrome for Testing build at the fleet host's version (§2.10) | the tools unit only |
 | the OS package mirror (`CCRC_TESTBOX_OS_MIRROR`, default the distribution's own) | python3, git, tmux, strace, jq and Chrome's system libraries (§2.10) | the tools unit only |
+| `teamwork-graph.atlassian.com`, the Atlassian CLI's release origin | the pinned release's files (Kit wave 23) | the service |
 
 A timer resolves the names into the firewall's address sets, and each rule also matches the sending unit (its
 cgroup), so a run, prepare or install unit (which reach loopback only, §2.3) gains nothing from the list. A name served from a

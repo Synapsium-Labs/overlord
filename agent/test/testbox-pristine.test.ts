@@ -190,6 +190,7 @@ class FakeManager implements SystemManager {
 
   async stop(): Promise<void> { /* no row stops a unit */ }
   async active(): Promise<boolean> { return false; }
+  async loaded(): Promise<boolean> { return true; }
 }
 
 class Sink implements Conn {

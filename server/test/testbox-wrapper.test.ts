@@ -244,6 +244,7 @@ class FakeManager implements SystemManager {
   }
 
   async active(unit: string): Promise<boolean> { return this.running.has(unit); }
+  async loaded(): Promise<boolean> { return true; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

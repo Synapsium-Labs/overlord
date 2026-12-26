@@ -105,7 +105,7 @@ tbs_units`]);
 
 describe('the firewall refresh over the install before it', () => {
   // @promise OVD-S209
-  it.fails('refreshes every row the box holds, leaves a row the box does not hold yet alone, and fills it after Apply release', async () => {
+  it('refreshes every row the box holds, leaves a row the box does not hold yet alone, and fills it after Apply release', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const box = path.resolve('..', 'deploy', 'testbox');
@@ -216,7 +216,7 @@ esac
   }, 120_000);
 
   // @promise OVD-S210
-  it.fails('refreshes the other rows and names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
+  it('refreshes the other rows, names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const rows = ['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'];
@@ -726,7 +726,7 @@ done`, '_', file, text, fed]));
 
 describe('the capture unit, as the installer places it', () => {
   // @promise OVD-S204
-  it.fails('runs as a user of its own with no network, cannot read the service\'s token, and is a unit the service may start', async () => {
+  it('runs as a user of its own with no network, cannot read the service\'s token, and is a unit the service may start', async () => {
     const root = mkTmp('ccrc-twg-unit-');
     try {
       const unit = 'ccrc-testbox-twg-capture.service';

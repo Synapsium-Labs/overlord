@@ -958,6 +958,7 @@ function fakeSys(b: Box, specFile: string, seen: string[], beforeUnit?: (n: numb
     },
     async stop() { /* no unit to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
 }
 const okStatus = (): StatusAnswer => ({ t: 'status', state: 'ok', reason: null, serviceVersion: '0.0.1', proto: 1, release: BOOT_TAG, tools: NEW,
@@ -1272,6 +1273,7 @@ function scriptedUnits(toolsDir: string, script: ('fail' | 'block' | 'node')[]) 
     },
     async stop() { /* no unit to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
   return { sys, seen, release: () => { for (const g of gates.splice(0)) g(); } };
 }
@@ -1460,6 +1462,7 @@ describe('the takeover on the entry point\'s service: what it answers, what it q
       },
       async stop() { /* nothing to stop */ },
       async active() { return false; },
+      async loaded() { return true; },
     };
     return { sys, ran, synced, release: () => release(), releaseTools: () => releaseTools() };
   }

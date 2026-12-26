@@ -17,7 +17,9 @@
 #   nft                         logged; the firewall's state is `nft table` and `nft <set> <cgroup>` lines in TBS_DB:
 #                               `nft -f <file>` loads the table and keeps its sets, `nft add element inet ccrc_testbox
 #                               <set> { "<cgroup>" }` adds a cgroup (exit 1 with no table); `nft -f -` appends its
-#                               stdin to TBS_LOG.nft;
+#                               stdin to TBS_LOG.nft. The address sets a loaded file declares are `nftset <set>` lines:
+#                               `nft list table inet ccrc_testbox` prints them (exit 1 with no table), and a batch that
+#                               names a set not among them is refused whole, as the real one refuses it;
 #   findmnt, xfs_info           TBS_FINDMNT's and TBS_XFS's text;
 #   install                     run, with its -o and -g dropped (the log keeps them);
 #   chmod                       run.
@@ -44,7 +46,7 @@ post() {   # <key>: nftables.service's drop-in's <key>= lines, each run as the s
 }
 dist() {   # the distribution's nftables.service start or reload: /etc/nftables.conf, which begins with `flush ruleset`
   printf '[nftables.service] flush ruleset\n' >> "$TBS_LOG"
-  if [ -f "$TBS_DB" ]; then grep -v '^nft ' "$TBS_DB" > "$TBS_DB.tmp"; mv -- "$TBS_DB.tmp" "$TBS_DB"; fi
+  if [ -f "$TBS_DB" ]; then grep -v -e '^nft ' -e '^nftset ' "$TBS_DB" > "$TBS_DB.tmp"; mv -- "$TBS_DB.tmp" "$TBS_DB"; fi
 }
 start_unit() {   # <unit>
   db_has "active $1" && return 0
@@ -102,8 +104,20 @@ case $cmd in
   usermod|chown|chgrp) exit 0 ;;
   systemctl) [ -n "$UNITS" ] && [ -d "$UNITS" ] || exit 0; manager "$@"; exit ;;
   nft)
-    if [ "${1:-}" = -f ] && [ "${2:-}" = - ]; then cat >> "$TBS_LOG.nft"; exit 0; fi
-    if [ "${1:-}" = -f ]; then db_add 'nft table'; exit 0; fi
+    if [ "${1:-}" = -f ] && [ "${2:-}" = - ]; then
+      batch=$(cat)
+      while read -r -a w; do db_has "nftset ${w[4]:-}" || { printf 'Error: No such file or directory: %s\n' "${w[4]:-}" >&2; exit 1; }; done <<< "$batch"
+      printf '%s\n' "$batch" >> "$TBS_LOG.nft"; exit 0
+    fi
+    if [ "${1:-}" = -f ]; then
+      db_add 'nft table'
+      while IFS= read -r s; do db_add "nftset $s"; done < <(sed -n 's/^ *set \([a-z0-9_]*\) { type ipv[46]_addr.*/\1/p' "$2" 2>/dev/null)
+      exit 0
+    fi
+    if [ "${1:-}" = list ]; then
+      db_has 'nft table' || { printf 'Error: No such file or directory\n' >&2; exit 1; }
+      printf 'table inet ccrc_testbox {\n'; sed -n 's/^nftset \(.*\)/\tset \1 {\n\t}\n/p' "$TBS_DB"; printf '}\n'; exit 0
+    fi
     if [ "${1:-} ${2:-} ${3:-} ${4:-}" = 'add element inet ccrc_testbox' ] && [ "$#" -eq 6 ]; then
       db_has 'nft table' || { printf 'Error: No such file or directory\n' >&2; exit 1; }
       cg=${6#\{ \"}; cg=${cg%\" \}}; db_add "nft $5 $cg"; exit 0

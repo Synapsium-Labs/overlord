@@ -6,7 +6,7 @@ polkit.addRule(function (action, subject) {
   if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "@@SERVICE_USER@@") return polkit.Result.NOT_HANDLED;
   var unit = action.lookup("unit");
   var verb = action.lookup("verb");
-  if (/^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools)\.service$/.test(unit) && (verb === "start" || verb === "stop")) {
+  if (/^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools|twg-capture)\.service$/.test(unit) && (verb === "start" || verb === "stop")) {
     return polkit.Result.YES;
   }
   return polkit.Result.NOT_HANDLED;
