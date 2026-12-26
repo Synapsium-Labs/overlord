@@ -6,11 +6,12 @@
 //   - `twgPackageFiles` (L1) is pure: the files of the package from the files read.
 // The tree is then judged by the shared decider and packed as any other install (`kitFetch.ts`).
 import { createHash } from 'node:crypto';
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES } from '../../../shared/kitCheck.js';
 import { KIT_TWG_PLUGIN, readTwgMeasured, type KitTwgRecord } from '../../../shared/kitInstall.js';
 import { TWG_OPS } from '../../../shared/twgManifest.js';
+import { readBounded, readSmall } from './boxFs.js';
 import { Refuse, sayable, showablePath } from './kitRefuse.js';
 
 /** The vendor's skills the package keeps. `twg-setup` is not one: it tells an agent to run the vendor's installer. */
@@ -27,22 +28,11 @@ export type TwgMeasured = Pick<KitTwgRecord, 'leaves' | 'upgrade'>;
 
 const refuse = (detail: string): Refuse => new Refuse('fetch-failed', detail);
 
-/** One regular file, opened without following a link and without waiting for a writer, and at most `max` bytes of it. */
-function readRegular(file: string, what: string, max: number): Buffer {
-  const fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile()) throw refuse(`the capture left ${what} as something other than a file`);
-    if (st.size > max) throw refuse(`the capture left ${what} over its size limit`);
-    const buf = Buffer.alloc(st.size);
-    let at = 0;
-    while (at < buf.length) {
-      const n = readSync(fd, buf, at, buf.length - at, at);
-      if (n === 0) break;
-      at += n;
-    }
-    return buf.subarray(0, at);
-  } finally { closeSync(fd); }
+/** One file the unit left, at most `max` bytes (`boxFs.ts`: no link followed, a pipe never waited for). */
+function readLeft(file: string, what: string, max: number): Buffer {
+  const r = readBounded(file, max);
+  if (r.t !== 'bytes') throw refuse(`the capture left ${what} unreadable: ${r.t === 'absent' ? 'it is gone' : r.why}`);
+  return r.bytes;
 }
 
 /** What stands at a path, no link followed; an absent one refuses with its name. */
@@ -76,16 +66,15 @@ export function readCaptureOutput(out: string): { files: PackageFile[]; measured
   if (!kindOf(path.join(out, 'skills'), 'skills folder').isDirectory()) throw refuse('the capture left skills as something other than a folder');
   for (const s of TWG_SKILLS) walk(`skills/${s}`);
 
-  if (!kindOf(path.join(out, 'record.json'), 'record.json').isFile()) throw refuse('the capture left record.json as something other than a file');
   let said: unknown;
-  try { said = JSON.parse(readRegular(path.join(out, 'record.json'), 'record.json', TWG_RECORD_MAX_BYTES).toString('utf8')) as unknown; } catch (e) {
+  try { said = JSON.parse(readLeft(path.join(out, 'record.json'), 'record.json', TWG_RECORD_MAX_BYTES).toString('utf8')) as unknown; } catch (e) {
     if (e instanceof Refuse) throw e;
     throw refuse('the capture\'s record.json is not JSON');
   }
   const rec = typeof said === 'object' && said !== null && !Array.isArray(said) ? said as Record<string, unknown> : {};
   const measured = readTwgMeasured(rec['leaves'], rec['upgrade'] ?? null);
   if (measured === null) throw refuse('the capture\'s record.json is not a record this box reads');
-  return { files: found.map((f) => ({ path: f.path, bytes: readRegular(path.join(out, f.path), showablePath(f.path), f.bytes) })), measured };
+  return { files: found.map((f) => ({ path: f.path, bytes: readLeft(path.join(out, f.path), showablePath(f.path), f.bytes) })), measured };
 }
 
 /** `CCRC.md`: what a session may ask `twg` for, from the manifest's own table, and what else holds. */
@@ -146,9 +135,6 @@ export const twgContentId = (manifest: string, binarySha256: string, tarSha256: 
 
 /** The reason a capture program left beside its output, as data: one short showable line, or null when it left none. */
 export function readCaptureReason(file: string): string | null {
-  try {
-    const st = lstatSync(file);
-    if (!st.isFile() || st.size > 4096) return null;
-    return showablePath(sayable(readRegular(file, 'its reason', 4096).toString('utf8')).slice(0, 300)) || null;
-  } catch { return null; }
+  const r = readSmall(file);
+  return r.t === 'text' ? showablePath(sayable(r.text).slice(0, 300)) || null : null;
 }

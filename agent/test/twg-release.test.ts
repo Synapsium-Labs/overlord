@@ -170,7 +170,7 @@ describe('the files of the package', () => {
       ['no record', (o) => rmSync(path.join(o, 'record.json'))],
       ['a record that is a pipe', (o) => { rmSync(path.join(o, 'record.json')); execFileSync('mkfifo', [path.join(o, 'record.json')]); }],
       ['a record that is a link', (o) => { execFileSync('mv', [path.join(o, 'record.json'), path.join(o, 'other')]); execFileSync('ln', ['-s', 'other', path.join(o, 'record.json')]); }],
-      ['a record over its limit', (o) => writeFileSync(path.join(o, 'record.json'), ' '.repeat(1024 * 1024 + 1))],
+      ['a record over its limit', (o) => writeFileSync(path.join(o, 'record.json'), `{"leaves":{},"upgrade":null}${' '.repeat(1024 * 1024)}`)],
       ['a record of another shape', (o) => writeFileSync(path.join(o, 'record.json'), '{"leaves":[],"upgrade":null}')],
       ['a skills folder that is a link', (o) => { execFileSync('mv', [path.join(o, 'skills'), path.join(o, 'real')]); execFileSync('ln', ['-s', 'real', path.join(o, 'skills')]); }],
       ['more files than an install may hold', (o) => { for (let i = 0; i <= KIT_INSTALL_MAX_FILES; i += 1) mkdirSync(path.join(o, 'skills', 'twg', `d${i}`)); }],

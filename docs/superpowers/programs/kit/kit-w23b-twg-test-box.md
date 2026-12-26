@@ -1,8 +1,8 @@
 # Kit wave 23, PR B: the twg arm's test box half
 
 **Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR), 6603 (slice 1's
-implementation), 6593 (slice 2's tests PR), 6614 (slice 2's implementation), 6594 (slice 3b's tests PR) and 6631 (slice 3b's
-implementation) ·
+implementation), 6593 (slice 2's tests PR), 6614 (slice 2's implementation), 6594 (slice 3b's tests PR), 6631 (slice 3b's
+implementation), 6607 (slice 3's tests PR) and 6647 (slice 3's implementation) ·
 Spec: `docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md` · Plan: `docs/superpowers/plans/2026-12-23-kit-twg-test-box.md` ·
 Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpowers/programs/kit/w5a-twg-measure.md`
 
@@ -13,7 +13,8 @@ package and runs staging, and it places every item PR A left open in one of six 
 PR measured the release's addresses and pins nine scenarios as strict expected failures. Slice 1's implementation makes all
 nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Slice 2
 makes a sign-out wait for the calls in flight and leave no process behind. Slice 3b puts the server's public key on the test box,
-so the box can check who sent a staging run. Nothing reads the key yet, and nothing is armed.
+so the box can check who sent a staging run. Slice 3 lets the test box check the pinned release, run it once with no network, and
+make the `ccrc-twg` package from its skills. Nothing reads the key yet, and nothing is armed.
 
 ## For the ledger
 
@@ -33,6 +34,9 @@ so the box can check who sent a staging run. Nothing reads the key yet, and noth
 - Slice 2's implementation defines no deviation. Its two numbers, 10064 and 10065, are returned unused.
 - Slice 3b's implementation defines D-10072 (a lost link at the key's step answers ssh's own code, `unreachable`) and D-10073 (a
   signing key the server cannot read refuses the three acts, with nothing run). Its block has no number left.
+- Slice 3's implementation defines D-10076 to D-10081: a sixth comparison, what the unit's output may hold, the shared check's one
+  new arm, where the firewall's new row is listed, a contract the server could not keep, and the check of the release tree. Its
+  block has no number left.
 - Recorded, and not fixed here (review 6602's minor): in `TBD-policy-daily` a step of two hours where the test takes one would
   tell more wrong code apart.
 
@@ -63,8 +67,8 @@ not contacted.
 | `https://teamwork-graph.atlassian.com/cli/manifest.json` | A literal: the update policy |
 | The distribution file | Not in the binary at all |
 
-**Slice 3's open input:** the address of `npm-distribution-v1.5.0.json`. Slice 3 measures it, for example from the text of the
-vendor's install script, read and never run, or from the registry record. It is never guessed.
+**The distribution file's address** was the one still open here. It has been measured since, once, with the file's SHA-256, and both
+are pinned in `shared/twgManifest.ts` (D-10076). A wrong pin refuses the release and never passes it.
 
 **The policy's minimum:** the binary reads a policy with no minimum, and a manifest with no policy, as "none". `twgPolicyOf`
 reads both as unmeasured. If Atlassian drops the minimum, no call is refused, but arming Live would be refused with
@@ -364,10 +368,99 @@ Two whole-tree guards were red on the first push, and neither was in the local r
 
 The tests cannot run as root. They show that the program asks for root's owner and group and for mode 0644, not what the disk holds.
 
+## Slice 3: the implementation
+
+### What was built
+
+One button on the Kit page, **Capture the Atlassian CLI package**, starts it. The rest is wave 25's install path: the check on the test
+box, the confirm screen, the operator's Confirm.
+
+| Part | What it does |
+|---|---|
+| `shared/kitInstall.ts`, `shared/kitCheck.ts` | The source `twg-release`, which carries the manifest's id and nothing else; the contract inside the check; the reserved name |
+| `agent/src/testbox/twgRelease.ts` | The five checks of the spec and the sixth comparison (D-10076). Each refusal names its step |
+| `agent/src/testbox/twgCapture.ts`, `twgPackage.ts` | Asks whether the unit exists, before it fetches anything. Keeps the checked binary, runs the unit, reads its output as untrusted, and builds the package |
+| `server/src/kit/twgCaptureProgram.ts`, `twgContract.ts` | The program the unit runs: the skills, the contract in batches of ten, the upgrade refusal's shape. It checks the binary's SHA-256 before every run |
+| `ccrc-testbox-twg-capture.service`, `ccrc-tb-twg` | The unit and its user: no network, no other group, five minutes |
+| `deploy/testbox/bin/egress` and the firewall file | The release origin, open to the service. The 15 minute refresh now leaves out a row the installer has not brought |
+| `server/src/kit/installDecide.ts`, `installLane.ts` | The server works out the content id for itself, holds the check to its own pins, and stores the contract as the check arrives |
+| `agent/src/testbox/terminalModule.ts`, `deploy/testbox/bin/install-post` | The terminal module, built from the box's own release and placed by root as bytes it writes |
+
+`shared/originFetch.ts` holds the fetch that follows no redirect off its origin, moved out of the server's file so that the box uses the
+same one. `agent/src/testbox/boxFs.ts`, the box's reader of small files, now also answers bytes, and the capture's reader is built on it.
+
+### What reaches a box, and when
+
+The unit, its user, its name in the polkit rule and the firewall's row come with the installer, so a box has them only after the
+operator's **Apply release**. Until then:
+
+| What is older | What it answers |
+|---|---|
+| Test box on the new release, not yet applied | `twg-box-not-applied`, and no file is fetched. The address refresh goes on for the rows it has |
+| Test box on an older release | It closes the connection on the unknown source: `box-unsupported` |
+| Fleet agent | It refuses the request as malformed, which the server now reads as `fleet-not-ready` |
+| Server | It never sends the new source. After a rollback, an older server cannot read an install row of this source |
+
+`make` and `g++` arrive one tool sync later than this release, as the plan says. Until then, on a box whose system image has no
+compiler, the terminal module's build fails, is shown on the test box card as a failed install, and is tried again.
+
+### Where the choices were mine
+
+- The release's source row has kind `other` and the release origin as its location, so no migration was needed and a later manifest is
+  not another source.
+- The registry is read from the box's own configured upstream, the one its firewall opens. The signatures are checked against the
+  pinned key whichever answered.
+- The capture unit runs in the install units' slice, under their limits.
+- The content id's formula stands twice, once on the box and once on the server. The server must not take the box's word for it, and a
+  test holds the two equal.
+- One run of the binary may take 45 seconds. A text file of the release may hold 1 MiB, the binary or the tarball 256 MiB, and the
+  terminal module 32 MiB. These are chosen, not measured.
+
+### The tests
+
+The fourteen strict expected failures of the tests PR pass. In the two pinned files, beside the markers, one test's title is three
+characters shorter, and the scenario that loads the module (OVD-S212) runs on Linux only, with its row in the list of such skips.
+
+| New file | What it holds |
+|---|---|
+| `agent/test/twg-release.test.ts` | The arms of the check, the capture and the package that the scenarios leave open |
+| `agent/test/testbox-terminal-module.test.ts` | What `install-post` refuses, when a build is due, and what the card says of one that failed |
+| `server/test/twg-capture-program.test.ts` | The program against a stand-in for the binary, compiled and started through a link as the unit starts it |
+| `server/test/twg-install-source.test.ts` | The source, the contract's grammar, the binding to the pins, the reserved name, and the gateway row's package |
+
+`agent/test/testbox-kit-desk.test.ts` starts the real entry point's service, so it fails if either new part is not wired to it.
+
+### The mutants against the real code
+
+153 defects, one at a time, in scratch copies of the shipped files. The tests catch 151. The other two change nothing that can be seen,
+because a second check refuses the same case. One dropped a look at the record's kind before it is opened; that line has since been
+removed. The other read a record that had gone missing as an empty one.
+
+| Part | Defects caught |
+|---|---|
+| The release check (18) | Each of the six comparisons dropped; one signature of two; an unnamed key; another platform's checksum line; two entries for one package; no size limit; the box's registry ignored; an address taken from a fetched file; an unread file called another release |
+| The capture and the package (28) | The unit not asked, or silence read as missing; the binary kept in the install, or writable; a failed unit read as done; the installer's text, its records or the setup skill packed; a pipe left out in silence; a linked record; no limits; no pointer line; an id without the archive |
+| The unit and its user (21) | Network on; the service's user or group; root; no time bound; each way to give the user another first or further group, in any order of the options |
+| The firewall refresh (8) | A set never flushed; a missing row as a fault, or in the batch; one set of two looked at; a named row passed in silence; an unread table read as empty |
+| The terminal module and the wiring (48) | Built with no binary held, or always; the wrong release or Node version; a failure not waited out; a success with no module; root reading the file; a move, link, archive or owner-keeping copy; a folder of the build renamed in; each folder check; each link; a loose tag; no size limit; the entry point not handing over either part |
+| The server and the program (30) | The contract not stored; the content id, manifest, version or binary not compared; the name not reserved on either side; an older agent read as unreachable; the pin not checked before a run; a failed step passed; a pipe copied; the scratch folder left; an unknown shape recorded |
+
+Eleven survived the first run. Two were already caught by `testbox-box-package`, which the run had not been aimed at. Seven got a test of
+their own: another binary at the release's address beside a good tarball, an output with too many files or bytes, a record over its limit, a
+folder opened after the module was placed, a failed `help describe` that still printed a contract, and a batch of eleven. The last two
+are the ones that change nothing.
+
+### What only a real box shows
+
+- That `help describe --detail full` answers in a shape the reader knows. Wave 22 recorded what it carries and not its exact field
+  names. A shape the reader does not know refuses the capture and names the answer's keys.
+- That the policy file holds its policy where the program seeds it. If it does not, the refusal's shape is recorded as `unmeasured`.
+- That the unit starts under the real system manager, and that the firewall lets the service reach the release origin.
+- That the terminal module's build finds a compiler.
+
 ## Carried to later slices
 
 - **Slice 4** runs the live sign-in, so its staging unit gets the group probe with it.
-- **Slice 3's tests PR** adds a red case for a firewall row that has only one of its two sets (review 6564, N1).
 - **Slice 4** must not rely on running a copied binary from `/run`, which may be mounted noexec (review 6563).
 - **Slices 2 and 3b** hold their tests PRs until slice 1's implementation has put `kit-twg` in the register. A second slice
   file that repeats the capability's header is refused as `promise-delta-invalid`.
@@ -385,13 +478,14 @@ The tests cannot run as root. They show that the program asks for root's owner a
 - `api.atlassian.com` as the host Jira and Confluence calls use. The first staging run settles it. The release origin,
   `teamwork-graph.atlassian.com`, is now measured from the binary's text.
 - That seeding `twg`'s cached policy file produces the upgrade refusal with no extra variable.
-- The 5 and 30 minute bounds.
+- The 5 and 30 minute bounds, and slice 3's own: 45 seconds a run, 1 MiB, 32 MiB and 256 MiB.
+- The names of the fields `help describe` answers with.
 
 ## Where things stand
 
 **Done**
 - The spec and the plan. Slice 1's measurements, its tests and its implementation, and the rules PR with the door's paragraph.
-- Slice 2's tests and its implementation. Slice 3b's tests and its implementation.
+- Slice 2's tests and its implementation. Slice 3b's tests and its implementation. Slice 3's tests and its implementation.
 
 **Later**
-- Slices 3, 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
+- Slices 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.

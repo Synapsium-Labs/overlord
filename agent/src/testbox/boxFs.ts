@@ -12,16 +12,21 @@ import { BOX_FILE_MAX, type SmallRead } from './boxFiles.js';
 
 const errno = (e: unknown): string => (typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : 'unknown');
 
-/** One small file. `absent` only on a proven absence (no such file, or a name on its path that is no directory). */
-export function readSmall(file: string, max: number = BOX_FILE_MAX): SmallRead {
+/** What a bounded read of bytes answers: the bytes, a proven absence, or why it could not be read. */
+export type BoundedRead = { t: 'bytes'; bytes: Buffer } | Exclude<SmallRead, { t: 'text' }>;
+
+/** One regular file's bytes, whole, or not at all when it holds more than `max`. `absent` only on a proven absence (no such file, or a
+ *  name on its path that is no directory). */
+export function readBounded(file: string, max: number): BoundedRead {
   let fd: number | null = null;
   try {
     fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     if (!fstatSync(fd).isFile()) return { t: 'unreadable', why: 'not a regular file' };
     const buf = Buffer.alloc(max + 1);
-    const n = readSync(fd, buf, 0, buf.length, 0);
+    let n = 0;
+    for (let got = -1; got !== 0 && n < buf.length; n += got) got = readSync(fd, buf, n, buf.length - n, n);
     if (n > max) return { t: 'unreadable', why: `longer than ${max} bytes` };
-    return { t: 'text', text: buf.subarray(0, n).toString('utf8') };
+    return { t: 'bytes', bytes: buf.subarray(0, n) };
   } catch (e) {
     const code = errno(e);
     if (code === 'ENOENT' || code === 'ENOTDIR') return { t: 'absent' };
@@ -29,6 +34,12 @@ export function readSmall(file: string, max: number = BOX_FILE_MAX): SmallRead {
   } finally {
     if (fd !== null) try { closeSync(fd); } catch { /* closed */ }
   }
+}
+
+/** One small file's text, by the same rules. */
+export function readSmall(file: string, max: number = BOX_FILE_MAX): SmallRead {
+  const r = readBounded(file, max);
+  return r.t === 'bytes' ? { t: 'text', text: r.bytes.toString('utf8') } : r;
 }
 
 /** `text` as `<dir>/<name>`, whole or not at all: written beside it, then renamed. Throws when it cannot. */
