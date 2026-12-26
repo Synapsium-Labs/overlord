@@ -26,6 +26,7 @@ import {
   type ReadLine, type ReplyCarriedRecord, type ReplyNamedMessage, type ReplyPreviousRecord,
 } from '../../../shared/operatorMessages.js';
 import { isReplyOpener, type ReplyOpener } from '../../../shared/continuity-reports.js';
+import { replyWork, type ReplyWork } from '../../../shared/replyWork.js';
 import { capMessageText, messageMove, nextMessageId, sha256Of } from './messages.js';
 import { READ_CEILING_OUTCOME, READ_SERVED_OUTCOME } from '../../../shared/overlordInbox.js';
 import type { CeilingCount, MessageFacts } from '../coord/overlordInbox.js';
@@ -103,6 +104,7 @@ export interface MessageRecorded {
 
 /** One reply to record, as the report door's `reply` arm states it (Overlord W1 chat, PR B). */
 export interface ReplyRecordInput {
+  readonly work?: ReplyWork;
   /** The server's clock at the record. */
   readonly at: number;
   /** The hook's clock at the turn's end. */
@@ -169,16 +171,18 @@ const revive = (r: RawRow): OperatorMessageRow => ({
 /** A reply row's columns, named (no `SELECT *`): its session is not among them, because every row is the designated session's of
  *  its time, as a message row is. `previousEntryUuid` is read, not stored (review 4237 F3): the key of the same session's reply
  *  just below this one, the row its turn begins after, so the console bounds the turn as the hook did (`replyTurnStart`). */
-const REPLY_COLUMNS = 'id, at, turnAt, term, entryUuid, text, cut, sha256, inReplyTo, offRecord, '
+const REPLY_COLUMNS = 'id, at, turnAt, term, entryUuid, text, cut, sha256, inReplyTo, offRecord, answerAt, toolCount, '
   + '(SELECT p.entryUuid FROM overlord_replies p WHERE p.sessionId = overlord_replies.sessionId AND p.id < overlord_replies.id '
   + 'ORDER BY p.id DESC LIMIT 1) AS previousEntryUuid';
 interface RawReply {
   id: number; at: number; turnAt: number; term: number; entryUuid: string; text: string; cut: number; sha256: string;
   inReplyTo: number | null; offRecord: number; previousEntryUuid: string | null;
+  answerAt: number | null; toolCount: number | null;
 }
 const reviveReply = (r: RawReply): OverlordReplyRow => ({
   id: r.id, at: r.at, turnAt: r.turnAt, term: r.term, entryUuid: r.entryUuid, text: r.text, cut: r.cut === 1, sha256: r.sha256,
   inReplyTo: r.inReplyTo, offRecord: r.offRecord !== 0,
+  ...(!r.cut && r.answerAt !== null && r.toolCount !== null && { work: { answerAt: r.answerAt, toolCount: r.toolCount } }),
   ...(typeof r.previousEntryUuid === 'string' ? { previousEntryUuid: r.previousEntryUuid } : {}),
 });
 
@@ -360,10 +364,11 @@ export class OperatorModelStore {
         });
         const links = replyLinks(named, answered.map((m) => ({ id: m.id, offRecord: m.offRecord !== 0 })), r.answersCut, previousReply,
           r.opener, carried);
-        this.db.prepare('INSERT INTO overlord_replies (id, at, turnAt, sessionId, term, entryUuid, sha256, text, cut, inReplyTo, offRecord) '
-          + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        const work = capped.cut || r.answersCut || r.droppedBefore ? undefined : replyWork(capped.text, r.work);
+        this.db.prepare('INSERT INTO overlord_replies (id, at, turnAt, sessionId, term, entryUuid, sha256, text, cut, inReplyTo, offRecord, answerAt, toolCount) '
+          + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(issued.id, r.at, r.turnAt, r.sessionId, r.term, r.entryUuid, capped.sha256, capped.text, capped.cut ? 1 : 0,
-            links.inReplyTo, links.offRecord ? 1 : 0);
+            links.inReplyTo, links.offRecord ? 1 : 0, work?.answerAt ?? null, work?.toolCount ?? null);
         return { ok: true, value: { id: issued.id, cut: capped.cut, inReplyTo: links.inReplyTo, offRecord: links.offRecord, replay: false, at: r.at } };
       });
     } catch (err) {

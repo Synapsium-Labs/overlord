@@ -16,7 +16,7 @@ code: `pwa/src/overlord/OverlordPlace.tsx#OverlordPlace`
 
 #### Scenario: OVD-S156 - recorded activity and conversation history
 - WHEN the operator inspects evidence and returns to live
-- THEN replies display safe structured text, previews remove markup before truncation, grouped events retain source and time, older activity stays accessible and missing data differs from empty history
+- THEN replies display safe structured text, previews remove markup before truncation, grouped events retain source and time, one expandable line preserves verified work per turn while answers and warnings remain visible and uncertain turns retain their full text, older activity stays accessible and missing data differs from empty history
 
 #### Scenario: OVD-S157 - all five fleet waiting categories and verified Overlord escalations
 - WHEN the operator opens Waiting on you

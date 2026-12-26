@@ -926,7 +926,7 @@ it('Guided recovery offers the live session action once and groups advanced sett
 }, 90000);
 
 // @promise OVD-S156
-it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
+it('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
     const work = { answerAt: 12, toolCount: 1 };
@@ -947,9 +947,12 @@ it.fails('Verified work has one keyboard disclosure and keeps the answer and unc
       expect(await control.count()).toBe(1);
       expect(await control.getAttribute('aria-expanded')).toBe('false');
       const progress = page.getByText(String.fromCodePoint(128994) + ' Checking', { exact: true });
+      const shots = process.env['CCRC_SHOTS'];
+      if (shots) await page.screenshot({ path: `${shots}/reply-${skin}-${width}.png` });
       expect(await progress.isVisible()).toBe(false);
       await control.press('Enter');
       expect(await progress.isVisible()).toBe(true);
+      if (shots) await page.screenshot({ path: `${shots}/expanded-${skin}-${width}.png` });
       await control.press('Space');
       expect(await progress.isVisible()).toBe(false);
       expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);

@@ -1,3 +1,4 @@
+import { replyWork } from '../../../shared/replyWork.js';
 // L1, context C3 (Session Conversation): the session hook's report, narrowed (Overlord spec §3.6 H1, Table 11.1e "The hook's
 // reports"; plan `docs/superpowers/plans/2026-11-14-overlord-w1/w1-door-process.md`, Task 7). Pure: the body arrives as an
 // argument; nothing reads a clock, a file or the store.
@@ -113,7 +114,8 @@ export function hookReportOf(body: Record<string, unknown>): HookReportVerdict {
       const carries = answersCut === true ? []
         : opt(body['carries'], (x): x is string[] => Array.isArray(x) && x.length <= REPLY_CARRIES_MAX && x.every(isEntryUuid));
       if (carries === undefined) return no('carries');
-      return { ok: true, report: { kind, entryUuid, turnAt, text, truncated, droppedBefore, answers: answers as number[], answersCut: answersCut === true,
+      const work = truncated || answersCut || droppedBefore ? undefined : replyWork(text, body['work']);
+      return { ok: true, report: { kind, entryUuid, turnAt, text, truncated, droppedBefore, ...(work && { work }), answers: answers as number[], answersCut: answersCut === true,
         opener, carries: carries ?? [], at } };
     }
     // Collaboration G (design 2026-12-01 §6.3, §6.2, §2.2). Any other key a body carries (a command among them) is not read.

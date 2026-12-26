@@ -570,7 +570,7 @@ describe('the reply readers', () => {
 });
 
 // @promise OVD-S156
-it.fails('Both private readers preserve work exactly once after a duplicate delivery', () => {
+it('Both private readers preserve work exactly once after a duplicate delivery', () => {
   const o = open(dirIn());
   const work = { answerAt: 12, toolCount: 1 };
   const text = String.fromCodePoint(128994) + ' Checking\n\nReady';

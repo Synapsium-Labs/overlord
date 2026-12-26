@@ -1,4 +1,4 @@
-import { ReplyMarkdown } from '../lib/markdown';
+import { ReplyBody } from './ReplyBody';
 // One recorded reply of the Overlord in the chat (Overlord W1 chat, PR B, Task 5; spec §4.3, C67 and C69): L4. Its words are
 // UNTRUSTED DATA, drawn as text (pre-wrapped, never markdown, never a link or a control: the Overlord narrates and never
 // originates), with an off-the-record mark and a cut mark. Two things ride on it, both decided in `chatWords.ts` (L1):
@@ -164,7 +164,7 @@ export function ChatReply({ entry }: { entry: ReplyEntry }): ReactNode {
         <strong>{savedName === null ? 'The Overlord' : isolatedName(savedName)}</strong>
         <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
       </div>
-      <div className="oc-reply-text"><ReplyMarkdown text={row.text} /></div>
+      <ReplyBody key={row.term + ':' + row.entryUuid} text={row.text} work={row.cut ? undefined : row.work} />
       {(row.cut || row.offRecord) && (
         <p className="oc-reply-marks">
           {row.offRecord && <span className="oc-mark">{OFF_RECORD_WORDS}</span>}

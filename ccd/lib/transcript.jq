@@ -615,6 +615,33 @@ def tr_launch($rows; $uses; $p): $uses[.] as $i
       end
     end;
 def reply_carries_max: 64;
+# Only explicitly marked commentary can be folded. Validate the alternating tool
+# batches without keeping inputs, results or reasoning in the report.
+def tr_work($turn):
+  if ($turn | length) < 3 or ($turn | length) % 2 != 1
+    or ([$turn[].uuid | select(tr_isuuid)] | unique | length) != ($turn | length)
+    or ([$turn[].sessionId] | unique | length) != 1
+    or any($turn[]; .isApiErrorMessage == true or .isCompactSummary == true)
+    or $turn[-1].type != "assistant" or $turn[-1].message.stop_reason != "end_turn"
+    or ($turn[-1].message.phase // "final_answer") != "final_answer"
+    or any($turn[-1].message.content[]; .type != "text" and .type != "thinking")
+    or ([$turn[-1] | tr_texts[] | select(tr_nonblank)] | length) == 0
+  then null else
+    [range(0; ($turn | length) - 1; 2) as $i
+      | $turn[$i] as $a | $turn[$i+1] as $r
+      | [$a.message.content[] | select(.type == "tool_use") | .id] as $ids
+      | if $a.type != "assistant" or $a.message.phase != "commentary" or $a.message.stop_reason != "tool_use"
+        or any($a.message.content[]; .type != "text" and .type != "thinking" and .type != "tool_use")
+        or $r.type != "user" or any($r.message.content[]; .type != "tool_result" or .is_error == true)
+        or $ids == [] or any($ids[]; type != "string" or length == 0)
+        or ($ids | sort) != ([$r.message.content[].tool_use_id] | sort)
+        then null else $ids end] as $batches
+    | ($batches | add) as $ids
+    | ([$turn[:-1][] | select(.type == "assistant") | tr_texts[] | select(tr_nonblank)] | join("\n\n")) as $work
+    | if ($batches | index(null)) != null or $work == "" or ($ids | length) > 65535
+        or ($ids | unique | length) != ($ids | length)
+      then null else {answerAt: (($work | length) + 2), toolCount: ($ids | length)} end
+  end;
 def tr_turn($w; $k):
   tr_rows($w) as $rows
   | (tr_key($rows; $k; ($rows | length) - 1) // tr_find($rows; ($rows | length) - 1)) as $p
@@ -630,6 +657,7 @@ def tr_turn($w; $k):
         | [$rows[$p + 1:][] | tr_notices[] | tr_launch($rows; $uses; $p)] as $l
         | ([$l[] | .key | select(. != null)] | unique) as $c
         | {entryUuid: $a[-1].uuid, text: ($t | join("\n\n")),
+              work: (try tr_work($rows[$p+1:]) catch null),
               answers: ([$rows[$p:][] | ((select(.type == "user" and prompt) | tr_texts[]),
                 (select(tr_absorbed) | .attachment.prompt | select(type == "string"))) | split("\n")[] | nudge] | unique),
               opener: (if ($o | length) > 0 and ($o[-1] | .type == "user" and prompt)
@@ -673,7 +701,8 @@ def reply_answers_max: 64;
 def reply_report($w; $k; $id; $turnAt; $at; $max):
   tr_turn($w; $k) | (.text | reply_cut($max)) as $c
   | {kind: "reply", entryUuid, turnAt: $turnAt, text: $c.text, truncated: $c.truncated, answers: .answers[-reply_answers_max:], opener, carries}
-  + (if (.answers | length) > reply_answers_max or .doubt then {answersCut: true} else {} end) + {fromId: $id, at: $at};
+  + (if (.answers | length) > reply_answers_max or .doubt then {answersCut: true}
+     elif .work != null and ($c.truncated | not) then {work} else {} end) + {fromId: $id, at: $at};
 
 # THE TURN'S END AND ITS TOOL COUNTS (collaboration G; design 2026-12-01 §2.2 and §6.1; plan 2026-12-04 Task 5). The session hook's
 # main-thread `Stop` of a CHILD hands `turn_end_report` the last REPLY_READ_MAX_BYTES of the transcript, as `turn_reply` is handed it.

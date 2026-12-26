@@ -1,4 +1,5 @@
 import { ReplyMarkdown } from '../lib/markdown';
+import { ReplyBody } from './ReplyBody';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Icon } from '@overlord/ui';
@@ -224,9 +225,9 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, choose, refres
   const confirm = preview?.item.id === item?.id && preview?.item.revision === item?.revision ? preview : null;
   const act = item && inbox.acts.find(a => a.id === item.escalation.actId && a.requestId === item.id);
   const replies = chat.entries.flatMap(e => {
-    if (e.kind === 'message' && draft.messages.includes(e.row.id)) return [{ key: 'q' + e.row.id, who: 'You', text: e.row.text.split('\n\n').slice(1).join('\n\n') }];
+    if (e.kind === 'message' && draft.messages.includes(e.row.id)) return [{ key: 'q' + e.row.id, who: 'You', work: undefined, text: e.row.text.split('\n\n').slice(1).join('\n\n') }];
     if (e.kind === 'reply' && e.row.inReplyTo !== null && draft.messages.includes(e.row.inReplyTo))
-      return [{ key: 'a' + e.row.id, who: 'Overlord', text: e.row.text }];
+      return [{ key: 'a' + e.row.id, who: 'Overlord', text: e.row.text, work: e.row.cut ? undefined : e.row.work }];
     return [];
   });
   const lastReply = replies.at(-1)?.key;
@@ -284,7 +285,7 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, choose, refres
           question.current?.focus();
         }} />}
         {inbox.busy && <p role="status">Checking request…</p>}
-        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><div className="oc-reply-text"><ReplyMarkdown text={r.text} /></div></div>)}
+        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><ReplyBody text={r.text} work={r.work} /></div>)}
         {draft.messages.length > 0 && !lastReply?.startsWith('a') &&
           <p role="status">Question recorded. You can also follow the reply in Timeline.</p>}
         {chat.notice && <p role="status">{chat.notice}</p>}

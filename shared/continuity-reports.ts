@@ -57,6 +57,7 @@ export type HookReport =
    *  hook dropped before this one, or null for none. `text` names nothing of the harness that wrote it: everything behind the door
    *  reads the body alone, so another harness's adapter can send the same report. */
   | { readonly kind: 'reply'; readonly entryUuid: string; readonly turnAt: number; readonly text: string; readonly truncated: boolean;
+      readonly work?: import('./replyWork.js').ReplyWork;
       readonly droppedBefore: number | null;
       /** The message ids the turn's own prompt rows name (call 1953), required and possibly empty; `answersCut` when the hook named
        *  more than it may send and sent the newest (an absent flag reads false). They say what the reply answered; the server
