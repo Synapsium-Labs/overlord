@@ -52,6 +52,12 @@ flowchart TD
 
 Before it types a notice, the mail lane checks whether an earlier one still stands unsent in the session's box, and compares the text. Both places must use the same text. If only one changed, the Overlord's own parked notice would look like someone's draft, and its mail would wait.
 
+**When the text changes under a parked notice.** An update, or a session becoming or ceasing to be the Overlord, can leave an older notice standing in the box while the current one reads differently. The lane then treats the old line as an unknown draft. For that mail it presses no Enter, clears nothing and types nothing, and it looks again every ten minutes. When the text did not change, the standing notice is still sent once, as today.
+
+- **How to recognise it.** The mail reads as parked, because "the nudge is sitting unsubmitted in the recipient's input box". Its sender is told so by mail, or the operator by a push when no session sent it. The box still shows the older `ccrc-mail:` line.
+- **How to recover.** The operator sends or clears the old line in the box. At its next look the lane finds the box changed and types the current notice once.
+- **If nobody acts.** The mail is rejected after 24 hours parked and its sender is told, as for any parked mail.
+
 ### 2.4 Decisions
 
 | Decision | Choice | Why |
@@ -66,6 +72,7 @@ Before it types a notice, the mail lane checks whether an earlier one still stan
 
 - The Overlord cannot acknowledge a mail that types this notice, so the notice is typed again until the lane's own limit, as today.
 - An Overlord started without a profile word reads the coordinator's text, as today.
+- The hold in 2.3 belongs to the mail that is parked. A different mail for the same session treats the old line as any unsent draft, as today: it sets the line aside, sends the current notice, and puts the line back. It never sends the old line.
 
 Out of scope:
 - the Overlord's skill, inbox, card and launch profile;
@@ -74,7 +81,7 @@ Out of scope:
 
 ## 3. What the operator sees
 
-Nothing changes on a screen. An Overlord that starts, or that gets mail, no longer begins by trying steps that cannot work.
+Nothing changes on a screen. An Overlord that starts, or that gets mail, no longer begins by trying steps that cannot work. After an update or a change of role, a mail can show as parked until the operator sends or clears an older notice (2.3).
 
 ## 4. Delivery order and the rules files
 
@@ -114,6 +121,7 @@ This adds one requirement. No existing requirement covers these texts, so none i
 | TBD-overlord-start | A session that ccd starts with the Overlord's launch profile, and sessions with another profile, a look-alike word or none | Each starts, resumes, forks or compacts | The Overlord's line names its own skill and never the coordinator's. Every other session reads the text it reads today. |
 | TBD-overlord-mail | A live Overlord, a pending one, a coordinator and a worker, each with plain mail due | The mail lane types its notices | The live Overlord's notice names its inbox and no command. Every other session gets the general notice. |
 | TBD-overlord-parked | The Overlord's own notice stands unsent in its box | The mail lane comes to the same mail again | The lane knows the notice as its own and does not hold the mail as someone's draft |
+| TBD-overlord-old-notice | An older general notice stands unsent in the box, and the session's current notice is the Overlord's, after an update or a change of role | The mail lane comes to the same mail again | The old line stays as it is, with no Enter, no clearing and no typing, and the mail stays held until the box changes |
 
 ## Where things stand
 
