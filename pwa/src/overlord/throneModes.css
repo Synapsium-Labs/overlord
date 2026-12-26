@@ -233,12 +233,10 @@
 .tm-drawer .tm-panel > .tm-toolbar strong { display: none; }
 .tm-drawer .tm-panel > .tm-toolbar { justify-content: end; }
 .oc-work {
-  display: flex; align-items: center; gap: .35rem; padding: .35rem .5rem;
-  min-height: 2rem; margin: .15rem 0 .4rem -.5rem; border: 0; border-radius: .5rem;
-  font: inherit; font-size: .875rem; color: var(--ink-secondary); background: transparent; cursor: pointer;
+  display: flex; align-items: center; gap: var(--sp-1); width: fit-content;
+  margin: 0 0 var(--sp-1) calc(-1 * var(--sp-2)); padding-inline: var(--sp-2);
+  border: 0; font-size: var(--fs-sm);
 }
-.oc-work:is(:hover, :focus-visible) { color: var(--accent); background: color-mix(in srgb, currentColor 8%, transparent); }
 .oc-work svg { width: 1em; height: 1em; }
 .oc-work[aria-expanded="true"] svg { transform: rotate(90deg); }
 .oc-steps { padding-inline-start: 1rem; border-inline-start: 2px solid var(--edge-subtle); margin-block-end: .85rem; }
-@media (pointer: coarse) { .oc-work { min-height: 44px; } }

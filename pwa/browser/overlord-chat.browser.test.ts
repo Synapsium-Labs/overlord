@@ -947,12 +947,9 @@ it('Verified work has one keyboard disclosure and keeps the answer and uncertain
       expect(await control.count()).toBe(1);
       expect(await control.getAttribute('aria-expanded')).toBe('false');
       const progress = page.getByText(String.fromCodePoint(128994) + ' Checking', { exact: true });
-      const shots = process.env['CCRC_SHOTS'];
-      if (shots) await page.screenshot({ path: `${shots}/reply-${skin}-${width}.png` });
       expect(await progress.isVisible()).toBe(false);
       await control.press('Enter');
       expect(await progress.isVisible()).toBe(true);
-      if (shots) await page.screenshot({ path: `${shots}/expanded-${skin}-${width}.png` });
       await control.press('Space');
       expect(await progress.isVisible()).toBe(false);
       expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);
