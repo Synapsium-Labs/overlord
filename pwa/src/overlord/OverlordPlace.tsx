@@ -51,11 +51,13 @@ import { PortfolioStrip } from './PortfolioStrip';
 import { ReadinessPart } from './ReadinessPart';
 import { RestoreBanner } from './RestoreBanner';
 import { SincePart, useFleetReview } from './SincePart';
-import { ConsentPrompt, LatchHolds, NameCard, ReportsPanel, StartNote, StoppedNote, ThroneGear } from './ThroneParts';
+import { ConsentPrompt, LatchHolds, NameCard, ReportsPanel, StartNote, StoppedNote, SettingsLink, ThroneGear } from './ThroneParts';
 import { speakerName } from '../fleet/characterWords';
 import { useCharacter, useCharacterNames } from '../lib/character';
 import { useLadderDoors } from './useLadderDoors';
 import { useOverlordSessionStream } from './useOverlordSessionStream';
+import { useKeyboardInset } from '../lib/keyboard';
+import { useDesk } from '../lib/useMediaQuery';
 import './overlord.css';
 
 const NO_STEP_UP_DEPS: StepUpDeps = {};
@@ -84,13 +86,16 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
   const placeRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const [slugs, setSlugs] = useState<string[]>([]);
-  const [activity, setActivity] = useState<HTMLSpanElement | null>(null);
+  const desk = useDesk();
+  const inset = useKeyboardInset({ active: !desk, pinTop: true });
+  const [activity, setActivity] = useState<HTMLDivElement | null>(null);
   const fleet = useFleetReview();
   const [context, setContext] = useState<HTMLDivElement | null>(null);
   useChatFill(placeRef, chatRef);
   return (
-    <PageScaffold className="throne-page" title="Throne Room" wide actions={<span ref={setActivity} />}>
-      <div className="ov-place" data-overlord-place ref={placeRef}>
+    <PageScaffold className="throne-page" title="Throne Room" wide>
+      <div className="ov-place" data-overlord-place ref={placeRef}
+        style={{ "--throne-inset": (desk ? 0 : inset) + "px" } as React.CSSProperties}>
         <header className="ov-place-head" data-throne-head data-ready={ready || undefined} data-throne-slot="head">
           <FacePart scale={2} />
           <div className="ov-place-id">
@@ -98,6 +103,8 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
             <p className="ov-place-word" data-designation-word>{placeWordOf(designation, readiness)}</p>
           </div>
           <ReadinessPart doors={doors} />
+          {readiness.state === 'answered' && readiness.value.word === 'degraded' &&
+            <div className="ov-recovery-link"><SettingsLink>Review recovery →</SettingsLink></div>}
           <ThroneGear />
         </header>
         <div className="ov-throne-notes" data-throne-slot="notes">
@@ -113,6 +120,7 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
           <RestoreBanner stepUp={stepUp} hostDrawsStep />
           <ActHeadLiveLine />
         </div>
+        <div ref={setActivity} className="tm-mobile-slot" />
         <div className="ov-throne-body" data-throne-slot="body">
           <ReportsPanel>
             <div ref={setContext} className="tm-context" />
@@ -158,7 +166,7 @@ function useChatFill(place: RefObject<HTMLDivElement | null>, chat: RefObject<HT
       const portTop = port === null ? 0 : port.getBoundingClientRect().top + port.clientTop;
       const scrolled = port === null ? window.scrollY : port.scrollTop;
       // The panel's top is independent of its height. Reserve space below it
-      // for the thread, the phone's two-row composer and the bottom bar.
+      // for the thread, the phone composer and the bottom bar.
       const reportsTop = (reports?.getBoundingClientRect().top ?? portTop) - portTop + scrolled;
       host.style.setProperty('--ov-reports-top', `${Math.round(reportsTop)}px`);
       const top = el.getBoundingClientRect().top - portTop + scrolled;

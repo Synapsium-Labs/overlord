@@ -1,3 +1,4 @@
+import { ReplyMarkdown } from '../lib/markdown';
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Icon } from '@overlord/ui';
@@ -41,7 +42,7 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
   const [groups, setGroups] = useState(new Set<string>());
   const [limit, setLimit] = useState(24);
   const list = useRef<HTMLDivElement>(null);
-  const events = inbox.acts.map(a => ({
+  const events: { key: string; title: string; detail: string; source: string; at: number; answer?: string }[] = inbox.acts.map(a => ({
     key: 'act-' + a.id, at: a.at, source: a.programme || a.actor.kind,
     title: a.summary || a.kind, detail: [a.actor.kind, a.why, a.outcome || a.state, a.overturnedAt ? 'Overturned' : null, 'Act #' + a.id].filter(Boolean).join(' · '),
   }));
@@ -63,11 +64,17 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
     if (e.row.offRecord || !e.row.text) continue;
     const key = e.kind + e.row.id;
     // Keep the rail to a short preview. Only disclose the complete evidence on demand.
-    const words = e.row.text.trim().split(/\s+/, 7);
-    const excerpt = words.slice(0, 6).join(' ').slice(0, 36);
+    const plain = e.row.text.slice(0, 512)
+      .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+\.)\s+/gm, '')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*|__|~~|\x60+/g, '').replace(/\s+/g, ' ').trim();
+    const prefix = Array.from(plain).slice(0, e.kind === 'message' ? 36 : 64).join('');
+    const boundary = prefix.lastIndexOf(' ');
+    const excerpt = plain.length > prefix.length && boundary > prefix.length / 2 ? prefix.slice(0, boundary) : prefix;
     events.push({ key, at: e.row.at, source: e.kind === 'message' ? 'You' : 'Overlord',
-      title: e.row.text.length <= excerpt.length ? e.row.text : excerpt + '…',
-      detail: (selected === key ? e.row.text + '\n' : '') + (e.row.cut ? 'Excerpt · ' : '') + (e.kind === 'message' ? 'Message #' : 'Reply #') + e.row.id });
+      title: plain.length > excerpt.length ? excerpt.trimEnd() + '…' : excerpt || 'View message',
+      answer: e.kind === 'reply' ? e.row.text : undefined,
+      detail: (selected === key && e.kind === 'message' ? e.row.text + '\n' : '') + (e.row.cut ? 'Excerpt · ' : '') + (e.kind === 'message' ? 'Message #' : 'Reply #') + e.row.id });
   }
   events.sort((a, b) => b.at - a.at);
   const visible = events.slice(0, limit);
@@ -102,7 +109,7 @@ function Timeline({ chat, inbox, showOlder, live }: Omit<Props, 'children'> & { 
           </span>
           <span className="tm-summary" dir="auto">{e.title}</span>
         </Button>
-        {selected === e.key && <p className="tm-proof">{e.detail}</p>}
+        {selected === e.key && <div className="tm-proof">{e.answer && <ReplyMarkdown text={e.answer} />}<span className="tm-meta">{e.detail}</span></div>}
         {repeats.has(e.key) && <Button variant="ghost" size="fit" aria-expanded={groups.has(e.key)} onClick={() => {
           const next = new Set(groups);
           if (!next.delete(e.key)) next.add(e.key);
@@ -179,10 +186,12 @@ function FleetQuestion({ entry, later, ask }: { entry: ReviewEntry; later: () =>
   </>;
 }
 
-function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet }: {
-  entry: ReviewEntry | undefined; entries: ReviewEntry[]; fleet: FleetRead; refresh: () => void; inbox: Inbox; chat: OverlordChat; later: () => void; back: () => void;
+function GuidedReview({ entry, entries, inbox, chat, later, back, choose, refresh, fleet }: {
+  entry: ReviewEntry | undefined; entries: ReviewEntry[]; fleet: FleetRead; refresh: () => void; inbox: Inbox; chat: OverlordChat; later: () => void; back: () => void; choose: (row: ReviewEntry) => void;
 }) {
   const scope = useContext(ThroneScope);
+  const desk = useDesk();
+  const index = entry ? entries.indexOf(entry) : -1;
   const item = entry?.request;
   const available = item ? inbox.ready : Boolean(entry?.questionId || entry?.limit || entry?.cap || fleet?.state === 'answered');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -229,8 +238,14 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet
   return <section data-review="" className="tm-review" aria-label="Decision review">
     <div className="tm-reading" ref={reader} key={entry?.key ?? 'paused'}
       onScroll={event => { if (entry) positions.current.set(entry.key, event.currentTarget.scrollTop); }}>
-      <ModeHeader label={entry ? 'Review ' + (entries.indexOf(entry) + 1) + ' of ' + entries.length : 'Waiting on you'}>
-        <Button variant="ghost" size="fit" onClick={back}>Chat with the Overlord</Button>
+      <ModeHeader label={entry ? 'Review ' + (index + 1) + ' of ' + entries.length : 'Waiting on you'}>
+        {desk || !entry ? <Button variant="ghost" size="fit" onClick={back}>Chat with the Overlord</Button> :
+          <div className="tm-step">
+            <Button variant="ghost" size="fit" aria-label="Previous decision" disabled={index <= 0}
+              onClick={() => choose(entries[index - 1]!)}><Icon name="chevron-right" /></Button>
+            <Button variant="ghost" size="fit" aria-label="Next decision" disabled={index >= entries.length - 1}
+              onClick={() => choose(entries[index + 1]!)}><Icon name="chevron-right" /></Button>
+          </div>}
       </ModeHeader>
       {inbox.result && <p role="status" className="tm-proof">{inbox.result}</p>}
       {fleet?.state === 'failed' && <Button variant="ghost" onClick={refresh}>Fleet unavailable · Retry</Button>}
@@ -269,7 +284,7 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet
           question.current?.focus();
         }} />}
         {inbox.busy && <p role="status">Checking request…</p>}
-        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><p>{r.text}</p></div>)}
+        {replies.map(r => <div key={r.key} className="tm-reply"><strong>{r.who}</strong><div className="oc-reply-text"><ReplyMarkdown text={r.text} /></div></div>)}
         {draft.messages.length > 0 && !lastReply?.startsWith('a') &&
           <p role="status">Question recorded. You can also follow the reply in Timeline.</p>}
         {chat.notice && <p role="status">{chat.notice}</p>}
@@ -284,8 +299,8 @@ function GuidedReview({ entry, entries, inbox, chat, later, back, refresh, fleet
         disabled={asking} onChange={e => update(entry.key, { text: e.currentTarget.value })} />
       <div className="tm-toolbar">
         <Button variant="ghost" size="fit" disabled={asking} aria-pressed={draft.private}
-          onClick={() => update(entry.key, { private: !draft.private })}>Off the record</Button>
-        <Button disabled={!draft.text.trim() || asking || !available || chat.thread?.designation !== 'designated'} onClick={() => void ask()}>Ask Overlord</Button>
+          onClick={() => update(entry.key, { private: !draft.private })} title="Off the record"><Icon name="shield" />Off the record</Button>
+        <Button disabled={!draft.text.trim() || asking || !available || chat.thread?.designation !== 'designated'} onClick={() => void ask()} title="Ask Overlord"><Icon name="corner-down-left" />Ask Overlord</Button>
       </div>
     </div>}
   </section>;
@@ -330,20 +345,22 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
     setActive(row.key);
     switchTo('waiting');
   };
+  const modeButtons = (tabs: boolean) => (['timeline', 'waiting'] as const).map(key =>
+    <Button key={key} variant="ghost" size="fit" role={tabs ? 'tab' : undefined}
+      aria-selected={tabs ? mode === key : undefined} aria-pressed={tabs ? undefined : mode === key}
+      onClick={() => switchTo(key)} onKeyDown={event => {
+        if (tabs && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+          event.preventDefault();
+          const sibling = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
+          if (sibling instanceof HTMLElement) sibling.focus();
+        }
+      }}>
+      <Icon name={key === 'timeline' ? 'history' : 'mail'} />
+      {key === 'timeline' ? 'Timeline' : <>Waiting on you {count !== null && <span className="tm-count">{count}</span>}</>}
+    </Button>);
   const rail = <div data-throne-rail="" className="tm-rail">
     <div className="tm-tabs" role="tablist" aria-label="Throne Room">
-      {(['timeline', 'waiting'] as const).map(key =>
-        <Button key={key} variant="ghost" size="fit" role="tab" aria-selected={mode === key}
-          onClick={() => switchTo(key)} onKeyDown={event => {
-            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-              event.preventDefault();
-              const sibling = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
-              if (sibling instanceof HTMLElement) sibling.focus();
-            }
-          }}>
-          <Icon name={key === 'timeline' ? 'history' : 'mail'} />
-          {key === 'timeline' ? 'Timeline' : <>Waiting on you {count !== null && <span className="tm-count">{count}</span>}</>}
-        </Button>)}
+      {modeButtons(true)}
     </div>
     <div className="tm-panel" hidden={mode !== 'timeline'}>
       <Timeline chat={chat} inbox={inbox} showOlder={showOlder} live={() => { live(); drawer.current?.close(); }} />
@@ -393,10 +410,14 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
         </Button>
       </div>, scope.context)}
     {desk && mount && createPortal(rail, mount)}
-    {!desk && scope.activity && createPortal(<Button variant="ghost" size="fit" className="tm-open"
-      aria-haspopup="dialog" onClick={() => drawer.current?.showModal()}>
-      <Icon name="mail" />Activity {count !== null && <span className="tm-count">{count}</span>}
-    </Button>, scope.activity)}
+    {!desk && scope.activity && createPortal(
+      <div className="tm-mobile" role="group" aria-label="Throne Room views">
+        {modeButtons(false)}
+        <Button variant="ghost" size="fit" className="tm-open" aria-label="Activity list"
+          aria-haspopup="dialog" onClick={() => drawer.current?.showModal()}>
+          <Icon name="layout-list" size={20} />
+        </Button>
+      </div>, scope.activity)}
     {!desk && <dialog ref={drawer} aria-label="Activity" className="tm-drawer"
       onClick={e => { if (e.target === drawer.current) drawer.current.close(); }}>
       <ModeHeader label="Activity">
@@ -408,7 +429,7 @@ function Room({ children, chat, showOlder, live, scope }: Props & { scope: Scope
       {children}
     </div>
     <div className="tm-view" hidden={mode !== 'waiting'}>
-      <GuidedReview entry={entry} entries={entries} refresh={refresh} fleet={scope.waiting} inbox={inbox} chat={chat} later={later} back={() => switchTo('timeline')} />
+      <GuidedReview choose={choose} entry={entry} entries={entries} refresh={refresh} fleet={scope.waiting} inbox={inbox} chat={chat} later={later} back={() => switchTo('timeline')} />
     </div>
   </>;
 }

@@ -10,8 +10,8 @@ import {
 } from '../../shared/agent-protocol.js';
 import type { RouteRefusal } from '../../shared/refusal.js';
 import {
-  TESTBOX_ADMIN_CODES, TESTBOX_ADMIN_SUBS, TESTBOX_BOX_KEYS, TESTBOX_HOST_KEYS, TESTBOX_LINE_CODES, buildTestboxAdminArgv, isHostKeyFingerprint,
-  isTestboxAdminSub, parityArmable, parityCurrentOf, readTestboxAdminStatus, readTestboxBusyHolder, readTestboxLedgerChanges, testboxAdminIsLong, testboxAdminNeedsStepUp,
+  TESTBOX_ADMIN_CODES, TESTBOX_ADMIN_SUBS, TESTBOX_BOX_KEYS, TESTBOX_HOST_KEYS, TESTBOX_LINE_CODES, TESTBOX_SERVER_KEY_CAP, buildTestboxAdminArgv, isHostKeyFingerprint,
+  isTestboxAdminSub, parityArmable, parityCurrentOf, readTestboxAdminStatus, readTestboxBusyHolder, readTestboxLedgerChanges, testboxAdminIsLong, testboxAdminNeedsStepUp, testboxAdminTakesServerKey,
   testboxLedgerShowsValue, testboxLedgerValueOf, testboxLedgerValueOfRow,
   type TestboxAct, type TestboxActOutcome, type TestboxAdminCode, type TestboxAdminFields, type TestboxAdminStatus, type TestboxAdminSub,
   type TestboxLedgerValue, type TestboxSettingChange,
@@ -22,6 +22,7 @@ import { actorOf, type AccountActor } from './accounts/audit.js';
 import { parseCookies, SESSION_COOKIE } from './auth/cookie.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { capSupported } from './ccdargv.js';
+import type { ApprovalSigner } from './coord/approvalsign.js';
 import { MAIL_TOKEN_HEADER } from './coord/token.js';
 import type { FleetState } from './fleetstate.js';
 import { credentialBodyRoute, type AccountGate } from './accounts/gate.js';
@@ -41,6 +42,10 @@ import type { TestboxAudit, TestboxEventInput } from './testboxAudit.js';
  *    read or the fleet asked. No box token reaches these routes, and no route is in `EXEMPT`.
  *  - THE BODY IS `{fields}` ONLY. `fields` passes `buildTestboxAdminArgv` (the ONE bounded builder both arms and the agent
  *    call) before any op; a field off its grammar is a 400 and nothing runs. No caller field can name `--from`.
+ *  - THE SERVER'S PUBLIC KEY IS THE SERVER'S TO SEND (Kit wave 23, slice twg-box-key). Connect, Apply release and Repair carry
+ *    `serverKey`, the public half of this server's own signing key, only while the fleet box prints `testbox-server-key-v1`. A body
+ *    that names the field is a 400 with nothing run, its own key included. A signing key that cannot be read refuses those three
+ *    acts `internal` with nothing run (D-10073): an act that ran without it would say ok and leave the box with no key, or an old one.
  *  - THE ANSWER IS RE-READ, NEVER INFERRED. After an act that ran, the route asks `status` again and answers that, with the
  *    ten newest ledger rows and the one thing the act may say (`TestboxAdminResult`: the PUBLIC access line, the fingerprint
  *    the box presented, the preflight rows, a long act's id). A status the one reader refuses is a fleet failure.
@@ -348,7 +353,14 @@ export interface TestboxAdminRouteDeps {
   audit?: Pick<TestboxAudit, 'write' | 'recent' | 'stage'>;
   /** The node-id of the fleet the act ran against, or null when it is not known. */
   fleetIdentity: () => string | null;
+  /** What the fleet box announced, read at each call: whether its admin lane takes the server's public key. */
+  fleetState: () => Pick<FleetState, 'ccdVerbs'> | undefined;
+  /** This server's signing key, read at each call; it throws when the key cannot be read. Only its public half is asked for. */
+  signer: () => Pick<ApprovalSigner, 'publicKeyPem'>;
 }
+
+/** A PEM public key's base64 as one word: the text between its two marks, its line ends taken out. */
+const pemWord = (pem: string): string => pem.split('\n').filter((l) => !l.startsWith('-----')).join('').trim();
 
 /** The ledger rows the answer carries. */
 const EVENTS_SHOWN = 10;
@@ -393,8 +405,8 @@ export function registerTestboxAdminRoutes(app: FastifyInstance, deps: TestboxAd
     if (!g.pass) return reply;
     if (sub === null) return refuseRoute(reply, 'bad-request');
     const fields = fieldsOf(req);
-    if (fields === null || !buildTestboxAdminArgv(sub, fields).ok) return refuseRoute(reply, 'bad-request');
-    const typed = fields as TestboxAdminFields;
+    if (fields === null || Object.hasOwn(fields, 'serverKey') || !buildTestboxAdminArgv(sub, fields).ok) return refuseRoute(reply, 'bad-request');
+    let typed = fields as TestboxAdminFields;
     const long = testboxAdminIsLong(sub, typed);
     const act = actOf(sub, typed);
     const row = (e: Omit<TestboxEventInput, 'act' | 'fleetIdentity' | 'actor'>): void => {
@@ -402,6 +414,14 @@ export function registerTestboxAdminRoutes(app: FastifyInstance, deps: TestboxAd
       const pinned = sub === 'pin' && isHostKeyFingerprint(typed['fingerprint']) ? { fingerprint: typed['fingerprint'] } : {};
       deps.audit.write({ ...e, ...pinned, act, fleetIdentity: deps.fleetIdentity(), actor: g.actor });
     };
+
+    if (testboxAdminTakesServerKey(sub) && capSupported(deps.fleetState(), TESTBOX_SERVER_KEY_CAP)) {
+      try { typed = { ...typed, serverKey: pemWord(deps.signer().publicKeyPem()) }; } catch (err) {
+        console.warn(`ccrc-server: ${sub} did not run: the server's signing key could not be read (${err instanceof Error ? err.message : String(err)})`);
+        row({ outcome: 'failed', code: 'internal' });
+        return refuseRoute(reply, 'internal');
+      }
+    }
 
     // D-8399: a box settings edit's old values are the status's box settings as they stand before the act.
     const boxBefore = sub === 'settings-box' && deps.audit !== undefined ? await readStatus() : null;

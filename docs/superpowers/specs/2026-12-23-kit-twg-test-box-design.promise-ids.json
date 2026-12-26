@@ -1,5 +1,5 @@
 {
-  "base": "b746863b63be436ce64b6b8989306227d2a290d6",
+  "base": "93195b4e0fbd6ed3b0d303cf1f6152cf6a4ae454",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -40,27 +40,12 @@
     {
       "capability": "kit-twg",
       "id": "KTWG-8",
-      "tbd": "TBD-twg-capture"
+      "tbd": "TBD-server-key-placed"
     },
     {
       "capability": "kit-twg",
       "id": "KTWG-9",
-      "tbd": "TBD-twg-unit"
-    },
-    {
-      "capability": "kit-twg",
-      "id": "KTWG-10",
-      "tbd": "TBD-twg-package"
-    },
-    {
-      "capability": "kit-twg",
-      "id": "KTWG-11",
-      "tbd": "TBD-twg-egress"
-    },
-    {
-      "capability": "kit-twg",
-      "id": "KTWG-12",
-      "tbd": "TBD-twg-terminal"
+      "tbd": "TBD-server-key-sent"
     }
   ],
   "item": null,
@@ -115,55 +100,27 @@
     },
     {
       "id": "OVD-S188",
-      "tbd": "TBD-capture-check"
+      "tbd": "TBD-boxkey-place"
     },
     {
       "id": "OVD-S189",
-      "tbd": "TBD-capture-older"
+      "tbd": "TBD-boxkey-unchanged"
     },
     {
       "id": "OVD-S190",
-      "tbd": "TBD-capture-applied"
+      "tbd": "TBD-boxkey-unpair"
     },
     {
       "id": "OVD-S191",
-      "tbd": "TBD-capture-isolated"
+      "tbd": "TBD-boxkey-failed"
     },
     {
       "id": "OVD-S192",
-      "tbd": "TBD-capture-record"
+      "tbd": "TBD-boxkey-keep"
     },
     {
       "id": "OVD-S193",
-      "tbd": "TBD-capture-package"
-    },
-    {
-      "id": "OVD-S194",
-      "tbd": "TBD-capture-confirm"
-    },
-    {
-      "id": "OVD-S195",
-      "tbd": "TBD-capture-name"
-    },
-    {
-      "id": "OVD-S196",
-      "tbd": "TBD-egress-waiting"
-    },
-    {
-      "id": "OVD-S197",
-      "tbd": "TBD-egress-fault"
-    },
-    {
-      "id": "OVD-S198",
-      "tbd": "TBD-pty-build"
-    },
-    {
-      "id": "OVD-S199",
-      "tbd": "TBD-pty-load"
-    },
-    {
-      "id": "OVD-S200",
-      "tbd": "TBD-pty-links"
+      "tbd": "TBD-boxkey-older"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"

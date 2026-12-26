@@ -74,7 +74,8 @@ import { registerSetupRoutes } from './setup/routes.js';
 import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
 import { projectReadiness } from './readiness.js';
-import { sessionCommands } from './commands.js';
+import { sessionCommands, type LiveStateReader } from './commands.js';
+import { referenceSkillReader } from './transcript/referenceSkillReader.js';
 import { CLIP_NAME_RE, clipPath, clipServeHeaders, clipStem, isSafeSessionId, stageUpload } from './clip.js';
 import type { SpawnPty } from './pty.js';
 import { SHAPE_ONLY_MASKER, type SecretMasker } from './accounts/mask.js';
@@ -229,6 +230,7 @@ import { createAccountGate } from './accounts/gate.js';
 import { registerAccountRoutes, type AccountRouteDeps } from './accounts/routes.js';
 import { accountSettingWriters } from './accounts/settingWriters.js';
 import { registerTestboxAdminRoutes } from './testboxAdmin.js';
+import { loadOrCreateApprovalSigner } from './coord/approvalsign.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
@@ -1549,6 +1551,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         hookStates: watcher?.currentHookStates(), records: reg.records, coord: deps.coord,
         usageReadings: watcher?.currentUsage(), headBranches: watcher?.currentHeadBranches(), landings: watcher?.currentLandings(), providerRetries: watcher?.currentProviderRetries(),
         generationHeadroom: watcher?.currentGenerationHeadroom(),
+        generationLane: watcher?.currentGenerationLane(),
       }),
       pools: poolsWire(
         poolsRead,
@@ -2022,6 +2025,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
           hookStates: watcher?.currentHookStates(), records: reg.records, coord: deps.coord,
           usageReadings: watcher?.currentUsage(), headBranches: watcher?.currentHeadBranches(), landings: watcher?.currentLandings(), providerRetries: watcher?.currentProviderRetries(),
           generationHeadroom: watcher?.currentGenerationHeadroom(),
+          generationLane: watcher?.currentGenerationLane(),
         })
         : null));
     }
@@ -2811,6 +2815,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     ops: { run: async (sub, fields) => testboxAdminOps === undefined ? { kind: 'not-started' } : testboxAdminOps.run(sub, fields) },
     audit: deps.testboxAudit,
     fleetIdentity: () => knownFleetIdentity(deps.fleetIdentity),
+    fleetState: () => deps.fleetState, signer: () => loadOrCreateApprovalSigner(deps.cfg.ccrcDir),
   });
 
   // The native Docs reader's API (design 2026-10-01 section 3.4), registered from its own files as ONE encapsulated
@@ -3696,7 +3701,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   app.get('/api/sessions/:id/commands', async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!(await knownId(id))) return reply.code(404).send({ ok: false, error: 'unknown-session' });
-    return sessionCommands(deps, id, (dir, pid) => readLiveState(deps.io, dir, pid));
+    const readLive: LiveStateReader = (dir, pid) => readLiveState(deps.io, dir, pid);
+    return sessionCommands(deps, id, readLive, referenceSkillReader(deps.io, deps.tmux, readLive));
   });
 
   app.post('/api/sessions/:id/interrupt', async (req, reply) => {

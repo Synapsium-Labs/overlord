@@ -62,8 +62,9 @@
 #              installed. With the tag, the box file and the rows unchanged it changes nothing, unless --force: that
 #              runs phases 5 and 6 anyway (repair rewrites units, drop-ins, rule, firewall file and key, and restarts).
 #   --unpair   stops and disables the test service and the egress timer, empties the push user's authorized_keys and
-#              removes the service token file. It leaves CCRC_TESTBOX_ROOT, the mirrors and the installed tree (the box
-#              is rebuilt, never reused: no wipe) and the installed marker.
+#              removes the service token file and the server's public key (<etc>/server-key.pub). It leaves
+#              CCRC_TESTBOX_ROOT, the mirrors and the installed tree (the box is rebuilt, never reused: no wipe) and the
+#              installed marker.
 #
 # Every system call goes through one seam, TB_SYS (empty on a box: the command runs as it is), so the tests run this
 # into a fixture root as a non-root user. The files a system reads (units, drop-ins, the rule, the firewall file) are
@@ -163,7 +164,7 @@ if [ "$MODE" != install ]; then
   [ -n "$there" ] && [ "$here" = "$there" ] || refuse "--$MODE runs only from the installed tree $TREE, not $STAGING"
 fi
 if [ "$MODE" = unpair ]; then
-  say "unpairing: the service, the egress timer, the push key and the service token"
+  say "unpairing: the service, the egress timer, the push key, the service token and the server's public key"
   _sys systemctl disable --now ccrc-testbox.service ccrc-testbox-egress.timer || fail "cannot stop and disable the test service"
   : > "$WORK/empty"
   dir 0755 root root "$SYSROOT/var/lib/$PUSH/.ssh"
@@ -172,6 +173,8 @@ if [ "$MODE" = unpair ]; then
   tbs_token_path; tok=$TOKEN
   [ -n "$tok" ] || fail "CCRC_TESTBOX_SERVICE_TOKEN_FILE is empty"
   rm -f -- "$tok" || fail "cannot remove $tok"
+  # The key the admin lane placed beside the box file (ccd/testbox-box-key); a box that never got one has none.
+  rm -f -- "$ETC/server-key.pub" || fail "cannot remove $ETC/server-key.pub"
   say "unpaired; the run root, the mirrors and the installed release are left as they are"
   exit 0
 fi

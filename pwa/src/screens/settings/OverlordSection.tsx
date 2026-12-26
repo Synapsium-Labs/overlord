@@ -1,3 +1,5 @@
+import { Icon, type IconName } from '@overlord/ui';
+import { OverlordRecovery } from './OverlordRecovery';
 // Settings › Overlord (Overlord W1 home C, Tasks 8 and 9; spec 2026-11-09 §3.4, Table 11.1a, Table 11.1d's Settings row; plan
 // `w1-home.md` Tasks 8 and 9, slug `settings-gains-an-overlord-section`; Overlord wave 299): eleven cards, each a `Section` with
 // its scope and purpose line, in this order: the Overlord (its state, the place's link, Retire), its session (Start, Open, Rebind,
@@ -51,6 +53,10 @@ const NO_STEP_UP_DEPS: StepUpDeps = {};
 /** The section acts first and shows the step on `step-up-required` (`useStepUp`'s rule): the server's gate is the authority. */
 const ASSUME_FRESH = Infinity;
 
+function GroupTitle({ icon, label }: { icon: IconName; label: string }) {
+  return <summary><Icon name={icon} size={16} />{label}<span className="ovs-attention">Review</span></summary>;
+}
+
 export function OverlordSection({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDeps?: StepUpDeps }): ReactNode {
   const read = useOverlordStore((s) => s.designation);
   const gate = overlordGateOf(read);
@@ -80,16 +86,32 @@ export function OverlordSection({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly ste
   const ctx: SectionCtx = { stepUp, gate, confirmFor, ask, held };
   return (
     <div className="ovs-section" data-settings-overlord={gate.kind}>
-      <DesignationCard ctx={ctx} />
-      <SessionCard ctx={ctx} />
-      <LadderCard ctx={ctx} />
-      <ModelCard ctx={ctx} />
-      <AccountSetCard ctx={ctx} />
-      <BackstopCard ctx={ctx} />
-      <RetentionCard ctx={ctx} />
-      <AccountFactsCard ctx={ctx} />
-      <DecisionModelCards ctx={ctx} />
-      <PrivateNamesCard ctx={ctx} />
+      {gate.kind === 'row' && gate.row.bound && <OverlordRecovery id={gate.row.bound.sessionId} />}
+      <details data-settings-group="session" open={gate.kind !== 'row' || !gate.row.bound}>
+        <GroupTitle icon="bot" label="Session and connection" />
+        <DesignationCard ctx={ctx} />
+        <SessionCard ctx={ctx} />
+      </details>
+      <details data-settings-group="authority">
+        <GroupTitle icon="shield" label="Authority and safeguards" />
+        <LadderCard ctx={ctx} />
+      </details>
+      <details data-settings-group="setup">
+        <GroupTitle icon="workflow" label="Model and account selection" />
+        <ModelCard ctx={ctx} />
+        <AccountSetCard ctx={ctx} />
+      </details>
+      <details data-settings-group="records">
+        <GroupTitle icon="archive" label="Advanced and account records" />
+        <BackstopCard ctx={ctx} />
+        <RetentionCard ctx={ctx} />
+        <AccountFactsCard ctx={ctx} />
+      </details>
+      <details data-settings-group="decisions">
+        <GroupTitle icon="key-round" label="Decisions and private names" />
+        <DecisionModelCards ctx={ctx} />
+        <PrivateNamesCard ctx={ctx} />
+      </details>
     </div>
   );
 }

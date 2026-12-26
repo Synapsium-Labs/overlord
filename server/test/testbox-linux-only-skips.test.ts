@@ -43,6 +43,7 @@ describe('the test box\'s Linux-only skips, counted (issue #3607)', () => {
       'testbox-admin-connect-retry.test.ts': 1,
       'testbox-admin-key-rotate.test.ts': 13,
       'testbox-admin-user-writes.test.ts': 15,
+      'testbox-box-key.test.ts': 2,
     });
   });
 

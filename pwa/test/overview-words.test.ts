@@ -123,8 +123,9 @@ describe('overviewDoors and overviewActs', () => {
     expect(overviewDoors(noDocs).map((d) => d.id)).toEqual(['open-history']);
   });
 
-  it('the acts are the menu\'s own entries in the menu\'s order: Move, Renew (a coordinator\'s), then Archive or Restore', () => {
-    const coordinator = sessionMenu(fleetSession({ project: 'project-a', role: 'coordinator' }));
+  it('the acts are the menu\'s own entries in the menu\'s order: Move, Renew (a live generation\'s), then Archive or Restore', () => {
+    const coordinator = sessionMenu(fleetSession({ project: 'project-a', role: 'coordinator',
+      generation: { kind: 'live', term: 1, n: 2, due: { kind: 'none' } } }));
     const acts = overviewActs(coordinator);
     expect(acts.map((a) => a.id)).toEqual(['session-swap', 'session-renew', 'session-archive']);
     for (const a of acts) expect(coordinator).toContain(a);

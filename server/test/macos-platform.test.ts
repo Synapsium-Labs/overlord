@@ -345,7 +345,7 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     const src = name === 'ccd' ? ccdSource() : readFileSync(path.join(ccdRoot, name), 'utf8');
     if (name === HOOK) return executableText(src.replace(HOOK_EPOCH_COPY, ''));
     if (name === 'ccrc-testbox-admin') return executableText(src.replace(BOX_SIDE, '').replace(BOX_LINE, ''));
-    if (name === 'testbox-build-copy' || name === 'testbox-user-write' || name === 'testbox-kit-pull') return executableText(src.replace(BOX_SIDE, ''));
+    if (name === 'testbox-build-copy' || name === 'testbox-user-write' || name === 'testbox-kit-pull' || name === 'testbox-box-key') return executableText(src.replace(BOX_SIDE, ''));
     return executableText(name === 'ccd' ? src.replace(COLLECT_MV, '').replace(LIB_LOAD, '').replace(LIB_HASH_TOOLS, '') : src);
   }
 
@@ -549,6 +549,18 @@ describe('no call site outside the platform block runs a GNU-only command bare',
     expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_KIT_PULL_SH', 'TBA_KIT_READ_SH']);
     expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
     expect(gnuHits(executableText(region)).map((h) => h.split(':')[0])).toEqual(['sha256sum']);
+    expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
+  });
+
+  // The server key's box program (Kit wave 23, ccd/testbox-box-key) runs on the test box too, in one marked region cut by the same
+  // BOX_SIDE expression: exactly its one program and exactly one GNU spelling (the rename that never treats the name as a directory).
+  it('ccd/testbox-box-key\'s box-side region holds exactly its one program and one GNU line, and the cut leaves none outside it', () => {
+    const src = readFileSync(path.join(ccdRoot, 'testbox-box-key'), 'utf8');
+    const region = BOX_SIDE.exec(src)?.[0] ?? '';
+    expect(region, 'the BOX-SIDE COMMANDS region is not in ccd/testbox-box-key').not.toBe('');
+    expect([...region.matchAll(/^([A-Z_]+)=/gm)].map((m) => m[1])).toEqual(['TBA_SERVER_KEY_PUT_SH']);
+    expect([...region.matchAll(/^(\w+)\(\) \{/gm)]).toEqual([]);
+    expect(gnuHits(executableText(region)).map((h) => h.split(':')[0])).toEqual(['mv -T']);
     expect(gnuHits(executableText(src.replace(BOX_SIDE, '')))).toEqual([]);
   });
 

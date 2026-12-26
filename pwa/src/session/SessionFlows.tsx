@@ -30,7 +30,8 @@ import type { ReactNode } from 'react';
 import type { FleetSession } from '../../../shared/api';
 import { toast } from '@overlord/ui';
 import { ApiError, api, failedTo } from '../lib/api';
-import { RENEW_NOW_RECORDED_TEXT, RENEW_NOW_SHADOW_TEXT, renewNowText } from '../lib/refusalWords';
+import { requestRenewal } from './requestRenewal';
+import { renewRowNow, useRenewWatch } from './renewRequestStore';
 import { createTargetSlot } from '../command/targetSlot';
 import type { SessionCommandTarget } from '../command/registry';
 import { useFollowLink } from '../lib/useTabLink';
@@ -118,6 +119,8 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
     setPrOpenState(open);
   });
   const entries = sessionMenu(session);
+  // Wave 410: every frame this screen draws moves the session's Renew now request (the one watcher: one screen at a time).
+  useRenewWatch(session);
 
   const [written, setBrowser] = useState<BrowserWrite>({ saving: null, unsupported: false, hold: null });
   // A write in flight, read by the run synchronously: two taps in one frame must not send two writes.
@@ -140,10 +143,12 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
 
   const [mine] = useState<SessionCommandTarget>(() => {
     const offers = (id: string): boolean => {
-      const { entries: now, session: s } = latest.current;
+      const { session: s } = latest.current;
       if (id === 'open-terminal') return true;
       if (id === 'session-pr') return hasPrCap(s);
-      return now.some((e) => e.id === id && e.enabled);
+      // The gate read now, not at the last render (wave 410): Renew now's request store moves between renders (a press sent
+      // from the card, then from the palette, in one frame), and a waiting request must never be sent twice.
+      return sessionMenu(s, renewRowNow(s)).some((e) => e.id === id && e.enabled);
     };
     const writeBrowser = async (target: FleetSession, word: BrowserWord): Promise<void> => {
       writing.current = true;
@@ -186,16 +191,8 @@ export function SessionFlows({ session, actions, children }: SessionFlowsProps):
           break;
         }
         case 'session-swap': act.moveAccount(); break;
-        // No confirm: the act only queues one request, which the server refuses while one waits (`renew-pending`).
         case 'session-renew': {
-          const target = latest.current.session;
-          if (target !== null) {
-            api.renewNow(target.id).then(
-              // A press while continuity is shadow is recorded and renews nothing (review 2312 F1): the toast says so.
-              (r) => toast(r !== 'unreadable' && r.shadow === true ? RENEW_NOW_SHADOW_TEXT : RENEW_NOW_RECORDED_TEXT),
-              (err: unknown) => toast(renewNowText(err), 'error'),
-            );
-          }
+          requestRenewal(latest.current.session, api.renewNow);
           break;
         }
         case 'session-archive': act.archive(); break;

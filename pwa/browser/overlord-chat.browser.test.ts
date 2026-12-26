@@ -402,10 +402,12 @@ describe('a reply clipped by the thread\'s own scroller is not seen (review 4725
 // height of itself: under half of the reply, and under half of the window. It is seen when it fills half of the box it is read in,
 // the thread, so it posts its receipt once; the clipped case above still posts none.
 describe('a reply taller than twice a short thread is still seen (review 4741 F3)', () => {
-  // A phone's own height, and a short desk window (720 px), where the thread is under half of the window.
-  it.each([[390, undefined], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
+  // A short phone viewport (534 px) and a short desk window (720 px), where the thread is under half of the window.
+  it.each([[390, 534], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
     const { ctx, page, errors, posts } = await open('refined', 'light', width, 4, height, threadWithTallReply());
     try {
+      // Show the body of the reply even when the short phone initially lands on its footer.
+      if (width === 390) await page.locator('.oc-chat .oc-reply').first().evaluate(el => el.scrollIntoView({ block: 'center' }));
       const receipts = (): string[] => posts.filter((p) => p.url.endsWith('/api/responses/receipts')).map((p) => p.body);
       const m = await page.evaluate(() => {
         const thread = document.querySelector<HTMLElement>('.oc-chat .oc-thread')!;
@@ -799,3 +801,126 @@ it('Review includes session questions, limits and review caps without deciding t
     } finally { await ctx.close(); }
   }
 }, 150000);
+
+// @promise OVD-S155, OVD-S157, OVD-S160
+it('Phone modes and both composers fit the visible keyboard viewport', async () => {
+  for (const skin of SKINS) {
+    const base = fixtureFor(24);
+    const waiting = { cleared: [], goals: [], approvals: [], items: Array.from({ length: 38 }, (_, i) => ({
+      id: i + 1, program: 'Desktop Polish', title: 'Choose the pilot group ' + (i + 1), why: 'The upgrade needs verification.',
+      state: 'open', kind: 'decide', options: ['Pilot', 'All'], how: [], raisedAt: NOW - 10000, neededBy: 'blocking',
+    })) };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, {
+      ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting } },
+      fleetFrames: [...base.fleetFrames, { type: 'runs', runs: [] }, { type: 'waiting', waiting }],
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const timeline = page.locator('.oc-composer textarea');
+      await timeline.waitFor({ timeout: 15000 });
+      const modes = page.getByRole('group', { name: 'Throne Room views' });
+      const queue = modes.getByRole('button', { name: /Waiting on you.*38/ });
+      await queue.waitFor({ timeout: 3500 });
+      expect((await page.locator('.oc-thread').boundingBox())!.y).toBeLessThanOrEqual(150);
+      const keyboard = async (height: number) => {
+        await page.setViewportSize({ width: 390, height });
+      };
+      const fits = async (reader: string, input: string, height: number) => {
+        await expect.poll(async () => {
+          const box = await page.locator(input).boundingBox();
+          const list = await page.locator(reader).boundingBox();
+          return !!box && !!list && box.y + box.height <= height + 1 && list.height >= 90 &&
+            list.y >= 0 && list.y + list.height <= box.y + 1;
+        }, { timeout: 3500 }).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+      };
+      await timeline.fill('Timeline draft');
+      await keyboard(375);
+      await fits('.oc-thread', '.oc-composer', 375);
+      await queue.click({ timeout: 3000 });
+      const review = page.locator('[data-review]');
+      await review.locator('textarea').fill('Decision draft', { timeout: 3000 });
+      await fits('.tm-reading', '.tm-compose', 375);
+      await review.getByRole('button', { name: 'Next decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('');
+      await review.getByRole('button', { name: 'Previous decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('Decision draft');
+      await keyboard(844);
+      await modes.getByRole('button', { name: 'Timeline' }).click({ timeout: 3000 });
+      expect(await timeline.inputValue()).toBe('Timeline draft');
+      for (const [width, height] of [[320, 568], [812, 375]] as const) {
+        await page.setViewportSize({ width, height });
+        await fits('.oc-thread', '.oc-composer', height);
+        await modes.getByRole('button', { name: /^Activity/ }).click({ timeout: 3000 });
+        await page.getByRole('dialog', { name: 'Activity' }).waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape');
+      }
+    } finally { await ctx.close(); }
+  }
+}, 80000);
+
+// @promise OVD-S156
+it('Structured replies and clean activity previews preserve evidence without external images', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const text = '**Release summary**\n\n- **Installer** passed\n- Review `setup.log`\n\n> Check the pilot group.\n\n![trace](https://example.invalid/tracker)\n\n<script>bad()</script>';
+    const entries = [message(11, NOW - 60000, { text: 'Can we ship?' }), replyEntry(101, NOW - 30000, { text })];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      const requests: string[] = [];
+      page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      const answer = page.locator('.oc-reply-text');
+      await answer.waitFor({ timeout: 15000 });
+      expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
+      expect(await answer.locator('li').count()).toBe(2);
+      expect(await answer.locator('li code').textContent()).toBe('setup.log');
+      expect(await answer.locator('blockquote').count()).toBe(1);
+      expect(await answer.locator('img,script').count()).toBe(0);
+      if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      const row = page.locator('.tm-event .tm-row').filter({ hasText: 'Release summary' }).first();
+      await row.waitFor({ timeout: 3500 });
+      expect(await row.innerText()).not.toContain('**');
+      await row.click();
+      expect(await page.locator('.tm-event .tm-proof strong').first().textContent()).toBe('Release summary');
+      expect(requests).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// @promise OVD-S160
+it('Guided recovery offers the live session action once and groups advanced settings', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const session = { ...fleetSession({ id: SID, project: 'overlord', bucket: 'idle' }),
+      generation: { kind: 'live', n: 5, term: 1, due: { kind: 'none' } } };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, fleetFrames: [{ type: 'fleet', sessions: [session] }],
+    });
+    try {
+      const calls: string[] = [];
+      await ctx.route('**/api/sessions/*/renew', route => {
+        calls.push(route.request().url());
+        return route.fulfill({ json: { ok: true, id: 9, shadow: false } });
+      });
+      await page.goto(server!.origin + '/settings/overlord');
+      await page.locator('[data-settings-overlord]').waitFor({ timeout: 15000 });
+      const panel = page.getByRole('region', { name: 'Overlord recovery' });
+      await panel.waitFor({ timeout: 3500 });
+      const renew = panel.getByRole('button', { name: 'Renew now' });
+      await renew.waitFor({ timeout: 3500 });
+      expect(await panel.textContent()).toMatch(/chat/i);
+      expect(await page.locator('details[data-settings-group]:not([open])').count()).toBeGreaterThanOrEqual(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(calls).toEqual([]);
+      await renew.click({ timeout: 3500 });
+      await expect.poll(() => calls.length).toBe(1);
+      expect(calls[0]).toContain('/api/sessions/' + SID + '/renew');
+      expect(await renew.isDisabled()).toBe(true);
+      expect(await panel.textContent()).toMatch(/requested/i);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
