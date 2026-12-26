@@ -8,14 +8,14 @@ A renewal restarts a session with a fresh conversation, hands it a summary calle
 
 ## 1. Evidence
 
-These facts were established on 2026-12-26 against `main` at `dd58bca738`. The last column says how, because reading code is weaker than running it.
+The code facts were read on 2026-12-26 on `main` at `dd58bca738`. The fixture results come from one run on 2026-12-25 at `a9082bd30` and have not been repeated since; the card, question and schedule files are the same at both commits. The last column says how each fact was established, because reading code is weaker than running it.
 
 | Fact | How it was established |
 |---|---|
 | Two live renewals of one Overlord failed. In both, the failed question asked which message was sent last, and it was asked twice. | Measured: the recorded check rounds |
 | An Overlord's card never lists sent messages. | Code: `BODY_FACTS` in `server/src/continuity/card.ts` |
-| With three or four sent messages the question is composed in 48 of 48 seeded rounds, though the card has no such section. With two it is composed in 0 of 48. | Measured: a disposable fixture |
-| A coordinator's card lists its sent messages, so for a coordinator the same question is fair while that section is kept. | Measured: the same fixture, as a control |
+| With three or four sent messages the question is composed in 48 of 48 seeded rounds, though the card has no such section. With two it is composed in 0 of 48. | Measured on 2026-12-25: a disposable fixture that draws the real card and composes real rounds from synthetic data |
+| A coordinator's card lists its sent messages, so for a coordinator the same question is fair while that section is kept. | Measured on 2026-12-25: the same fixture, as a control |
 | A long card is trimmed to a budget. Only the number of dropped sections is returned, and nothing records which ones. | Code: `trimCard` in `card.ts`; the tables `continuity_snapshots` and `continuity_card_reads` |
 | When every fact was read and no question can be composed, a start check counts as passed. | Code: `emptyRoundFeed` in `server/src/continuity/probeSchedule.ts` |
 | A check that is not measured feeds nothing, and the deadline then marks the renewal as failed. | Code: `probeSchedule.ts` and `generationMachine.ts` |
@@ -52,6 +52,9 @@ flowchart TD
 | Where to record what was shown | On the card read, as the list of section keys that were kept | Two servings of the same facts can be trimmed differently. The read is what this session saw. |
 | Which rows a question may use | Rows from that read's own facts, where the role's card draws that fact and the row's section was kept | One owner, `BODY_FACTS`, already says what each role's card draws. A second list would drift from it. |
 | "Last" and "next" questions | The expected answer is worked out over the shown rows only | Otherwise the right answer could be a row the session never saw. |
+| What each kind of question needs | A question about an item with no ruling: that item is on the shown card, with no ruling shown. A question about what a note says comes next: that note's next act and the two others offered as answers are shown. A question about messages, runs or claims: every row it is built from is shown. | A question is fair only when everything needed to answer it was shown. |
+| How many fair questions are enough | One, answered rightly, as today | More would leave sessions with short cards unverified. |
+| Kinds of question that nothing composes yet | Skipped, as today. They count neither for nor against. | Five kinds are named for an Overlord but are not built. |
 | When unfair questions are removed | While the round is composed, never after an answer | A question that is asked and then ignored still wastes the session's turn and its time limit. |
 | A read with no record of its sections | Not measured | It cannot be reconstructed safely, because the budget or the rules may have changed since. |
 | No fair question at all | Not measured, at once | The card that was shown will not change, so waiting cannot help. |
@@ -60,11 +63,15 @@ flowchart TD
 | No answer, or a card that was never read | Failed, as today | The session was asked fairly and did not respond. That is evidence about the session. |
 | A wrong answer, then a round with nothing fair to ask | Failed | A round that measured nothing cannot erase a fair failure. |
 
-**What "not verified" does.** After an unmeasured start check the session goes back to work: its held messages are delivered and its work resumes. It is recorded as running and *not verified*, with a fixed reason. It raises no failure item and no safeguard, and it settles no earlier one. Later fair checks may still verify it, on the same bounded schedule that failed renewals already have. An unmeasured check after a compaction or on the spot is recorded and changes nothing else.
+**What "not verified" does.** After an unmeasured start check the session goes back to work: its held messages are delivered and its work resumes. It is recorded as running and *not verified*, with a fixed reason. It raises no failure item and no safeguard, and it settles no earlier one. An unmeasured check after a compaction or on the spot is recorded and changes nothing else.
 
-**An Overlord that is not verified keeps Chat only.** This applies while renewal is live for that Overlord. It is a condition, not a safeguard: it lifts by itself when a fair check passes. Giving full authority would treat an unmeasured check as a pass. The cost is that an Overlord with few notes may stay at Chat until it has enough for a fair question. Coordinators have no such levels and carry on.
+**How it can be verified later.** A failed renewal can already be proven later by a new start check, which opens after the session reads its current card again. An unverified session uses the same path, with one change: today an unmeasured check stops that path, and here the next reading of the card opens a new one. Each reading opens at most one check, and one with nothing fair to ask asks nothing. A right answer verifies the session. A wrong one leaves it not verified. The path has no time limit, so a session whose card never holds a fair question stays not verified.
 
-The console says "Not verified" and gives the reason in plain words. It never shows an unmeasured check as passed.
+**An Overlord that is not verified keeps Chat only.** This applies while renewal is live for that Overlord. It is a condition, not a safeguard: it lifts by itself when a fair check passes. Giving full authority would treat an unmeasured check as a pass. Two other things end it: a new renewal that is verified, and the operator turning renewal off for that Overlord.
+
+The cost is real. An Overlord's card shows messages waiting for it, its notes and its checkpoint, so today only its notes can give a fair question. It needs three notes for "which was written last", or three notes on open threads with different next acts for "what comes next". With fewer, the first live renewal can go well and still end not verified. Coordinators have no such levels and carry on.
+
+The console says "Renewed, not verified" and gives the reason in plain words. It never shows an unmeasured check as passed. This changes a requirement that is already live, OREC-1, whose scenario OVD-S115 knows only two readings, Renewed and Not restored. After this work, Renewed also needs a verified generation, Renewed, not verified is a reading of its own, and Not restored keeps its present meaning for a failed renewal.
 
 ## 3. Rehearsals and interrupted restarts
 
@@ -91,7 +98,7 @@ The operator approved a first live step that reaches one named session only. Thi
 | Decision | Choice | Why |
 |---|---|---|
 | Storage | The switch keeps the stored value `shadow`, and a new field beside it names the one session | An older build does not know the field. After a rollback it reads `shadow` and stays off. Storing `live` with a scope would turn renewal on for everyone. |
-| What the name binds to | The session's id and its registry incarnation | A session created later under the same name is a different session, and must be named again. A renewal of the same session keeps the binding. |
+| What the name binds to | The session's id and its registry incarnation | A session created later under the same name is a different session, and must be named again. A renewal of the same session keeps the binding, because the incarnation is removed only with the session's registry row. |
 | A field that cannot be read or is not understood | Off for every session | An unknown value must never widen the reach. |
 | Who reads it | One function answers "is renewal live for this session?" and "is it live for every session?" Every present reader goes through it. A reader with no session at hand asks the second. | A reader left on the old switch would disagree with the rest. |
 | Every other session | Stays in rehearsal, unchanged | This is the point of the step. |
@@ -110,12 +117,12 @@ The start switch and the launch profile switch are separate and do not change.
 item: none
 cause: delivery
 per-slice
-capabilities: renewal-checks
+capabilities: renewal-checks, overlord-recovery
 
 capability: renewal-checks
 title: Fair renewal checks
 id prefix: RNCK
-workspaces: pwa, server
+workspaces: pwa, server, shared
 purpose: Check a renewed session only on what it was shown, report an unmeasured check as unmeasured, and let live renewal start with one named session.
 out of scope:
  - Turning renewal on, renewing or restarting a live session, and clearing safeguards, account holds or past failures.
@@ -134,8 +141,9 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 | TBD-fair-failure-stands | A session answered a fair question wrongly | The next round has nothing fair to ask | The renewal fails, as it does today |
 | TBD-no-shown-record | A card read has no record of the sections it showed | A check is composed from it | The result is not measured |
 | TBD-later-verified | A session is running and not verified | A later fair live check passes | The session is verified |
+| TBD-unasked-not-counted | A kind of question that nothing composes yet is named for the session | Its check is graded | That kind counts neither as passed nor as failed |
 | TBD-overlord-chat-only | Renewal is live for an Overlord that is not verified | Its authority is read | It has Chat only, with no safeguard to clear, until a fair check passes |
-| TBD-not-verified-words | A session is not verified | The operator opens its renewal result | The console says it is not verified and why, and does not say that it passed |
+| TBD-not-verified-words | A renewal ended and its session is not verified | The operator opens the renewal result | It reads Renewed, not verified, with the reason, and neither Renewed nor Not restored |
 | TBD-rehearsal-not-live | A session was started and checked during a rehearsal | Renewal is turned on for it | It is not verified until a live check passes |
 | TBD-unknown-proof | A stored proof does not say how it was made | Renewal is live for that session | The session is not verified |
 | TBD-stopped-before-restart | A session that was never verified is being renewed | The renewal stops before the restart | The session is as it was, and no failure is recorded |
@@ -165,7 +173,7 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 
 - **What may an Overlord do while it is not verified?** Recommended, and written above: Chat only, lifting by itself when a fair check passes. The alternative is its full authority, which acts as if the unmeasured check had passed.
 
-Two choices above are the author's and can be changed in review: the 10-minute limit for a busy session, and refusing renewal for every session until one live renewal is verified.
+Three choices above are the author's and can be changed in review: the 10-minute limit for a busy session, refusing renewal for every session until one live renewal is verified, and one fair question answered rightly being enough to verify.
 
 ### Later
 
