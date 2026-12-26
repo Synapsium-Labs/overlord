@@ -5,12 +5,14 @@
 # whose names all resolved (a name resolves when it gives any address, one its row holds already included) has its
 # two sets replaced by those addresses; every replacement goes in ONE nft
 # transaction, so the firewall never holds half a refresh. A row with a name that did not resolve is left as it was
-# (its old addresses, or none on a fresh boot), and the script exits 1 after the transaction so the unit says so. It
+# (its old addresses, or none on a fresh boot), and the script exits 1 after the transaction so the unit says so. A row
+# the loaded table holds no two sets for is left out of the transaction: with no name either it waits for the installer
+# and is no fault, and with a name the script exits 1 too. It
 # touches no rule and no cgroup set, and reads no config file and no test box variable. Every system call goes
 # through one seam, TB_SYS (empty on a box), so the tests run it against a fixture resolver and firewall.
 set -uo pipefail
 
-ROWS=(github registry release nodejs chrome osmirror)
+ROWS=(github registry release nodejs chrome osmirror twg)
 _sys() { if [ -n "${TB_SYS:-}" ]; then "$TB_SYS" "$@"; else "$@"; fi; }
 die() { printf 'ccrc-testbox-egress: %s\n' "$*" >&2; exit 2; }
 
@@ -18,11 +20,12 @@ die() { printf 'ccrc-testbox-egress: %s\n' "$*" >&2; exit 2; }
 names=$1
 [ -f "$names" ] && [ ! -L "$names" ] || die "no names file: $names"
 
-declare -A v4=() v6=() bad=()
+declare -A v4=() v6=() bad=() named=()
 while IFS=$'\t' read -r row host; do
   [ -n "${row:-}" ] || continue
   case " ${ROWS[*]} " in *" $row "*) ;; *) die "not a row of the egress table: $row" ;; esac
   [[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "not a host name: $host"
+  named[$row]=1
   got=0
   while read -r a _; do
     [[ $a =~ ^[0-9.]+$ ]] || continue
@@ -37,9 +40,23 @@ while IFS=$'\t' read -r row host; do
   if [ "$got" -eq 0 ]; then bad[$row]=1; printf 'ccrc-testbox-egress: %s (%s) did not resolve; its addresses are kept\n' "$host" "$row" >&2; fi
 done < "$names"
 
+# Which sets the loaded table declares. This script comes with the release tree, and the sets and the names file with the
+# installer, which a tool sync does not run (Kit wave 23): a batch that named a set the table lacks would be refused whole,
+# and no row would be refreshed. A list that fails is never read as a table with no sets.
+table=$(_sys nft list table inet ccrc_testbox) || die "cannot list the firewall's table; nothing was changed"
+sets=" $(sed -n 's/^[[:space:]]*set \([a-z0-9_]*\) {.*/\1/p' <<< "$table" | tr '\n' ' ')"
+held=() short=0
+for row in "${ROWS[@]}"; do
+  if [[ $sets == *" ${row}_v4 "* && $sets == *" ${row}_v6 "* ]]; then held+=("$row")
+  elif [ -n "${named[$row]:-}" ]; then
+    # The installer writes a row's name and its sets together, so one without the other is a fault.
+    short=1; printf 'ccrc-testbox-egress: %s has a name and lacks an address set in the firewall; it was not refreshed\n' "$row" >&2
+  else printf 'ccrc-testbox-egress: %s waits for the installer (Apply release)\n' "$row"; fi
+done
+
 elements() { local s="" a; for a in $1; do s+="${s:+, }$a"; done; printf '%s' "$s"; }
 script=""
-for row in "${ROWS[@]}"; do
+for row in ${held[@]+"${held[@]}"}; do
   [ -z "${bad[$row]:-}" ] || continue
   script+="flush set inet ccrc_testbox ${row}_v4"$'\n'"flush set inet ccrc_testbox ${row}_v6"$'\n'
   [ -z "${v4[$row]:-}" ] || script+="add element inet ccrc_testbox ${row}_v4 { $(elements "${v4[$row]}") }"$'\n'
@@ -48,5 +65,5 @@ done
 if [ -n "$script" ]; then
   printf '%s' "$script" | _sys nft -f - || die "nft refused the refresh"
 fi
-[ "${#bad[@]}" -eq 0 ] || exit 1
+[ "${#bad[@]}" -eq 0 ] && [ "$short" -eq 0 ] || exit 1
 exit 0

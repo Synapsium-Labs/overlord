@@ -8,6 +8,7 @@
 // where `node:crypto` may be imported, and `kitListingText` builds the text that is hashed.
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
+import type { TwgRefusal } from './refusal.js';
 import { utf8Bytes, utf8Encode } from './utf8.js';
 
 // ─── The source ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -23,12 +24,24 @@ export const KIT_PATH_RE = /^(?=.{1,256}$)(?!(?:.*\/)?\.{1,2}(?:\/|$))[A-Za-z0-9
 /** A plugin's name inside a marketplace: lowercase, never holding `@` (the store name is `<plugin>@<source>`). */
 export const KIT_PLUGIN_NAME_RE = /^[a-z0-9_][a-z0-9._-]{0,63}$/;
 
-/** What the operator pasted, decided once: a repository that is itself a package (`path` names a package inside it, or null for
- *  the root), one plugin of a marketplace repository, or a whole marketplace. */
+/** A manifest id of the pinned Atlassian CLI release (`shared/twgManifest.ts#TWG_MANIFEST`). */
+export const KIT_TWG_MANIFEST_RE = /^twg-manifest-[1-9][0-9]{0,5}$/;
+/** The source name the Atlassian CLI's own release is stored under, and its one plugin (Kit wave 23, slice 3): the store name is
+ *  `ccrc-twg@twg-release`. The name is reserved: no repository and no marketplace installs a package under it
+ *  (`shared/kitCheck.ts`, `installDecide.ts#checkMatchesSource`). */
+export const KIT_TWG_SOURCE_NAME = 'twg-release';
+export const KIT_TWG_PLUGIN = 'ccrc-twg';
+
+/** What the operator asked for, decided once: a repository that is itself a package (`path` names a package inside it, or null for
+ *  the root), one plugin of a marketplace repository, a whole marketplace, or the pinned release of the Atlassian CLI, which carries
+ *  the manifest's id and never an address, a version or a hash (each side has its own pins). */
 export type KitInstallSource =
   | { kind: 'repo'; repo: string; path: string | null; ref: string | null }
   | { kind: 'marketplace-plugin'; repo: string; plugin: string; ref: string | null }
-  | { kind: 'marketplace'; repo: string; ref: string | null };
+  | { kind: 'marketplace'; repo: string; ref: string | null }
+  | { kind: 'twg-release'; manifest: string };
+/** The three sources that are fetched from a repository. */
+export type KitRepoInstallSource = Exclude<KitInstallSource, { kind: 'twg-release' }>;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** True when `o` has exactly these keys: a missing key and an extra one are both refused. */
@@ -68,22 +81,29 @@ export function readKitInstallSource(v: unknown): KitInstallSource | null {
     if (!refOrNull(ref)) return null;
     return { kind: 'marketplace', repo, ref: ref as string | null };
   }
+  if (v['kind'] === 'twg-release') {
+    if (!hasExactly(v, ['kind', 'manifest'])) return null;
+    const { manifest } = v;
+    return typeof manifest === 'string' && KIT_TWG_MANIFEST_RE.test(manifest) ? { kind: 'twg-release', manifest } : null;
+  }
   return null;
 }
 
 // ─── The refusals ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Why a fetch and check came to no package. `interrupted` is in both vocabularies (plan Decision 12): an install a restart
- *  found mid-way. Every member has a key in the map and a sentence in the table. */
+ *  found mid-way. Every member has a key in the map and a sentence in the table. The Atlassian CLI release's two words are the
+ *  twg vocabulary's (`shared/refusal.ts#TWG_REFUSALS`), taken from it here and declared there. */
 export type KitFetchRefusal =
   | 'fetch-failed' | 'not-found' | 'no-manifest' | 'manifest-unreadable' | 'over-size' | 'unholdable'
   | 'external-plugin-source' | 'source-name-taken' | 'box-busy' | 'not-test-box' | 'box-unsupported' | 'fleet-not-ready'
-  | 'interrupted' | 'check-mismatch' | 'store-unreadable';
+  | 'interrupted' | 'check-mismatch' | 'store-unreadable'
+  | Extract<TwgRefusal, 'twg-release-mismatch' | 'twg-box-not-applied'>;
 export const KIT_FETCH_REFUSAL_MAP: Record<KitFetchRefusal, true> = {
   'check-mismatch': true, 'store-unreadable': true,
   'fetch-failed': true, 'not-found': true, 'no-manifest': true, 'manifest-unreadable': true, 'over-size': true, unholdable: true,
   'external-plugin-source': true, 'source-name-taken': true, 'box-busy': true, 'not-test-box': true, 'box-unsupported': true,
-  'fleet-not-ready': true, interrupted: true,
+  'fleet-not-ready': true, interrupted: true, 'twg-release-mismatch': true, 'twg-box-not-applied': true,
 };
 export const KIT_FETCH_REFUSALS: readonly KitFetchRefusal[] = Object.keys(KIT_FETCH_REFUSAL_MAP) as KitFetchRefusal[];
 export const isKitFetchRefusal = (v: unknown): v is KitFetchRefusal =>
@@ -105,6 +125,8 @@ export const KIT_FETCH_REFUSAL_SENTENCE: Readonly<Record<KitFetchRefusal, string
   interrupted: 'The fetch was interrupted before it finished.',
   'check-mismatch': 'The test box checked something other than what was asked for, so nothing was installed.',
   'store-unreadable': 'The kit store could not be read to check the source name, so nothing was installed.',
+  'twg-release-mismatch': 'The Atlassian CLI release did not pass one of its checks, so nothing was run or packed.',
+  'twg-box-not-applied': 'The test box has not applied its release yet. Press Apply release (or Repair) on the test box card, then capture again.',
 });
 
 /** Why a confirmed install did not reach the store. `pull-failed` is any other admin-lane code, which rides in `detail`. */
@@ -213,7 +235,22 @@ export interface KitCheck {
   tarBytes: number;
   listing: string;
   listingSha256: string;
+  /** The Atlassian CLI's recorded contract: present for the `twg-release` source, and for no other. */
+  twg?: KitTwgRecord;
 }
+
+/** What the test box recorded of the pinned Atlassian CLI release (spec 2026-12-23-kit-twg-test-box §3.3): the manifest, version and
+ *  SHA-256 it is of; each command path's options and positional count; and what the release answers when its update policy refuses
+ *  it, or `unmeasured`. The server keeps it as the contract record, and `twgOutcome.ts#twgContractHolds` judges it. */
+export interface KitTwgRecord {
+  v: 1;
+  manifest: string;
+  version: string;
+  sha256: string;
+  leaves: Record<string, { options: string[]; positionals: number }>;
+  upgrade: KitTwgUpgrade;
+}
+export type KitTwgUpgrade = { exit: number; code: string | null; message: string } | 'unmeasured';
 
 /** The install as the console reads it. `layered` is the install's package names that some layer already names (an update,
  *  plan Decision 6). */
@@ -304,11 +341,56 @@ function readCheckedPackage(v: unknown, sourceName: string): KitCheckedPackage |
   return { name, plugin, manifestName, version, bytes, files, wrapped, parts, templates: tpl };
 }
 
+/** A record holds at most this many command paths, options in one path, positionals and characters of the refusal's message. */
+export const KIT_TWG_RECORD_LIMITS = { leaves: 256, options: 256, positionals: 32, messageChars: 1024 } as const;
+const TWG_LEAF_RE = /^[a-z][a-z0-9-]{0,63}(?: [a-z][a-z0-9-]{0,63}){0,7}$/;
+const TWG_OPTION_RE = /^--?[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+const TWG_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** THE ONE READER of the leaves and the refusal's shape, which the capture unit writes and the box and the server both read: the
+ *  two values, or null for any shape it does not accept. Null in the refusal's place says it was not measured. */
+export function readTwgMeasured(leaves: unknown, upgrade: unknown): Pick<KitTwgRecord, 'leaves' | 'upgrade'> | null {
+  if (!isObj(leaves)) return null;
+  const names = Object.keys(leaves);
+  if (names.length > KIT_TWG_RECORD_LIMITS.leaves) return null;
+  const read: KitTwgRecord['leaves'] = {};
+  for (const name of names) {
+    const leaf = leaves[name];
+    if (!TWG_LEAF_RE.test(name) || !isObj(leaf) || !hasExactly(leaf, ['options', 'positionals'])) return null;
+    const { options, positionals } = leaf;
+    if (!Array.isArray(options) || options.length > KIT_TWG_RECORD_LIMITS.options) return null;
+    if (!options.every((o) => typeof o === 'string' && TWG_OPTION_RE.test(o))) return null;
+    if (!isNat(positionals, KIT_TWG_RECORD_LIMITS.positionals)) return null;
+    read[name] = { options: options.slice() as string[], positionals };
+  }
+  if (upgrade === null || upgrade === 'unmeasured') return { leaves: read, upgrade: 'unmeasured' };
+  if (!isObj(upgrade) || !hasExactly(upgrade, ['exit', 'code', 'message'])) return null;
+  const { exit, code, message } = upgrade;
+  if (!isNat(exit, 255) || (code !== null && (typeof code !== 'string' || !TWG_CODE_RE.test(code)))) return null;
+  if (typeof message !== 'string' || message.length > KIT_TWG_RECORD_LIMITS.messageChars || CONTROL.test(message)) return null;
+  return { leaves: read, upgrade: { exit, code: code as string | null, message } };
+}
+
+function readTwgRecord(v: unknown): KitTwgRecord | null {
+  if (!isObj(v) || !hasExactly(v, ['v', 'manifest', 'version', 'sha256', 'leaves', 'upgrade']) || v['v'] !== 1) return null;
+  const { manifest, version, sha256 } = v;
+  if (typeof manifest !== 'string' || !KIT_TWG_MANIFEST_RE.test(manifest)) return null;
+  if (typeof version !== 'string' || !/^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/.test(version)) return null;
+  if (typeof sha256 !== 'string' || !HEX64.test(sha256)) return null;
+  const measured = readTwgMeasured(v['leaves'], v['upgrade']);
+  return measured === null ? null : { v: 1, manifest, version, sha256, ...measured };
+}
+
 /** THE ONE READER of a check: a value read, or `null` for any shape it does not accept, an extra field included. The listing
  *  must hold one line per entry, each under a listed package's `<name>/` prefix; its hash is not recomputed here (no
- *  `node:crypto` in L0): the server compares it where it may. */
+ *  `node:crypto` in L0): the server compares it where it may. `twg` is required under the Atlassian CLI's source name and
+ *  refused under any other. */
 export function readKitCheck(v: unknown): KitCheck | null {
-  if (!isObj(v) || !hasExactly(v, ['commit', 'source', 'packages', 'tarSha256', 'tarBytes', 'listing', 'listingSha256'])) return null;
+  if (!isObj(v)) return null;
+  const ofTwg = isObj(v['source']) && v['source']['name'] === KIT_TWG_SOURCE_NAME;
+  if (!hasExactly(v, ['commit', 'source', 'packages', 'tarSha256', 'tarBytes', 'listing', 'listingSha256', ...(ofTwg ? ['twg'] : [])])) return null;
+  const twg = ofTwg ? readTwgRecord(v['twg']) : undefined;
+  if (twg === null) return null;
   const { commit, source, packages, tarSha256, tarBytes, listing, listingSha256 } = v;
   if (typeof commit !== 'string' || !HEX40.test(commit)) return null;
   if (!isObj(source) || !hasExactly(source, ['name', 'location'])) return null;
@@ -331,7 +413,7 @@ export function readKitCheck(v: unknown): KitCheck | null {
       if (!pkgs.some((p) => ln.startsWith(`${p.name}/`))) return null;
     }
   }
-  return { commit, source: { name: source['name'], location: source['location'] as string }, packages: pkgs, tarSha256, tarBytes, listing, listingSha256 };
+  return { commit, source: { name: source['name'], location: source['location'] as string }, packages: pkgs, tarSha256, tarBytes, listing, listingSha256, ...(twg === undefined ? {} : { twg }) };
 }
 
 const compareBytes = (a: string, b: string): number => {

@@ -17,17 +17,21 @@ import type { FleetRole } from './fleetRoles.js';
 
 // ─── The pinned release ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What the server needs of a pinned release: which build, its bytes, and the three addresses it reads. */
+/** What the server and the test box need of a pinned release: which build, its bytes, the four addresses they read, and the bytes
+ *  of the distribution file (the server reads the binary and the policy; the test box the binary, the checksums and the
+ *  distribution file). */
 export interface TwgRelease {
   readonly version: string;
   readonly platform: string;
   readonly sha256: string;
-  readonly addresses: { readonly binary: string; readonly checksums: string; readonly policy: string };
+  readonly addresses: { readonly binary: string; readonly checksums: string; readonly policy: string; readonly distribution: string };
+  readonly distributionSha256: string;
 }
 
 /** The one `twg` release this manifest is written against (wave 22's measurement): its version, platform and SHA-256, and its
- *  addresses. The addresses were read out of the text of the binary with this SHA-256, never guessed
- *  (`docs/superpowers/programs/kit/kit-w23b-twg-test-box.md`); the distribution file's is not in it and is slice 3's to measure.
+ *  addresses. The first three addresses were read out of the text of the binary with this SHA-256, never guessed
+ *  (`docs/superpowers/programs/kit/kit-w23b-twg-test-box.md`). The distribution file's is not in that text: it was measured once,
+ *  with its SHA-256, for slice 3, and the check compares both (D-10076). A wrong pin refuses the release, never passes it.
  *  A new release is a pull request that moves this pin and the manifest together, after the test box has checked it. */
 export const TWG_RELEASE = {
   version: '1.5.0',
@@ -37,7 +41,9 @@ export const TWG_RELEASE = {
     binary: 'https://teamwork-graph.atlassian.com/cli/twg-linux-x64-v1.5.0',
     checksums: 'https://teamwork-graph.atlassian.com/cli/SHA256SUMS-v1.5.0',
     policy: 'https://teamwork-graph.atlassian.com/cli/manifest.json',
+    distribution: 'https://teamwork-graph.atlassian.com/cli/candidates/1.5.0/npm-distribution-v1.5.0.json',
   },
+  distributionSha256: '22fdbf510ec6c114e52b42034ed5c501fe99916345071640dae98b1ec0ea2742',
 } as const satisfies TwgRelease;
 
 /** The npm registry's copy of the same release, and the registry's public signing key that both of its signatures name (its other

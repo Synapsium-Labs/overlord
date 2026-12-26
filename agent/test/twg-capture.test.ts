@@ -105,7 +105,7 @@ tbs_units`]);
 
 describe('the firewall refresh over the install before it', () => {
   // @promise OVD-S209
-  it.fails('refreshes every row the box holds, leaves a row the box does not hold yet alone, and fills it after Apply release', async () => {
+  it('refreshes every row the box holds, leaves a row the box does not hold yet alone, and fills it after Apply release', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const box = path.resolve('..', 'deploy', 'testbox');
@@ -216,7 +216,7 @@ esac
   }, 120_000);
 
   // @promise OVD-S210
-  it.fails('refreshes the other rows and names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
+  it('refreshes the other rows and names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const rows = ['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'];
@@ -303,7 +303,7 @@ esac
 
 describe('the release check and the package', () => {
   // @promise OVD-S201
-  it.fails('refuses a release that fails any one of the five checks, names the check, and captures and packs nothing', async () => {
+  it('refuses a release that fails any one of the five checks, names the check, and captures and packs nothing', async () => {
     const root = mkTmp('ccrc-twg-check-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -440,7 +440,7 @@ describe('the release check and the package', () => {
   }, 120_000);
 
   // @promise OVD-S206
-  it.fails('packs the three skills and CCRC.md under a content id, with no binary, setup skill, link or installer text', async () => {
+  it('packs the three skills and CCRC.md under a content id, with no binary, setup skill, link or installer text', async () => {
     const root = mkTmp('ccrc-twg-package-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -579,7 +579,7 @@ describe('the release check and the package', () => {
   }, 120_000);
 
   // @promise OVD-S206
-  it.fails('packs nothing from an output that is not plain files within the install\'s limits, or whose record is a link', async () => {
+  it('packs nothing from an output that is not plain files within the install\'s limits, or whose record is a link', async () => {
     const root = mkTmp('ccrc-twg-output-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -677,7 +677,7 @@ done`, '_', file, text, fed]));
   }, 120_000);
 
   // @promise OVD-S203
-  it.fails('a box without the capture unit answers twg-box-not-applied, and asks for no release file', async () => {
+  it('a box without the capture unit answers twg-box-not-applied, and asks for no release file', async () => {
     const root = mkTmp('ccrc-twg-applied-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -726,7 +726,7 @@ done`, '_', file, text, fed]));
 
 describe('the capture unit, as the installer places it', () => {
   // @promise OVD-S204
-  it.fails('runs as a user of its own with no network, cannot read the service\'s token, and is a unit the service may start', async () => {
+  it('runs as a user of its own with no network, cannot read the service\'s token, and is a unit the service may start', async () => {
     const root = mkTmp('ccrc-twg-unit-');
     try {
       const unit = 'ccrc-testbox-twg-capture.service';
@@ -825,7 +825,7 @@ tbs_units`;
 
 describe('the terminal module of a release tree', () => {
   // @promise OVD-S211
-  it.fails('is built from that release\'s lockfile by the install user, placed as root\'s, and built again for a new Node version', async () => {
+  it('is built from that release\'s lockfile by the install user, placed as root\'s, and built again for a new Node version', async () => {
     const root = mkTmp('ccrc-twg-pty-');
     try {
       const hex = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
@@ -1020,7 +1020,7 @@ exit "$s"
   }, 120_000);
 
   // @promise OVD-S213
-  it.fails('is not placed from a build that left a link at the file or at a folder above it, nor for a name that is no release tag', async () => {
+  it('is not placed from a build that left a link at the file or at a folder above it, nor for a name that is no release tag', async () => {
     const root = mkTmp('ccrc-twg-links-');
     try {
       const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text, { mode }); };

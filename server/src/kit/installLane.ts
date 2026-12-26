@@ -14,6 +14,7 @@ import type { TestboxKitReply } from '../../../shared/agent-protocol.js';
 import type { FleetIO } from '../io.js';
 import { decisionOf, type TestboxAdminOps } from '../testboxAdmin.js';
 import { kitPull } from './kitPull.js';
+import { twgRecordsOf } from './twgRecords.js';
 import { checkMatchesSource, placedMatchesCheck, releaseAnswerOf, sourceNameTakenOf } from './installDecide.js';
 import { kitStoreView, markInstall, recordCheck, recordInstall, startInstall, type KitWrite } from './kitStore.js';
 
@@ -101,11 +102,16 @@ export function createInstallLane(deps: InstallLaneDeps): InstallLane {
         // The source's name must not already stand as another repository (Decision 3): `sourceNameTakenOf`, the one predicate.
         const store = kitStoreView(db);
         const bound = checkMatchesSource(outcome.check, source);
-        if (!bound.ok) outcome = { kind: 'refused', refusal: 'check-mismatch', detail: bound.detail };
+        if (!bound.ok) outcome = { kind: 'refused', refusal: bound.refusal, detail: bound.detail };
         else if (store.kind === 'unreadable') outcome = { kind: 'refused', refusal: 'store-unreadable', detail: 'the kit store could not be read to check the source name' };
         else if (sourceNameTakenOf(outcome.check.source, store.value.sources.get(outcome.check.source.name))) {
           outcome = { kind: 'refused', refusal: 'source-name-taken', detail: null };
         }
+      }
+      // The contract describes the release and not the package, so it is kept as soon as the check is bound to this server's pins, and
+      // neither a Confirm nor a Decline touches it (spec 2026-12-23-kit-twg-test-box §3.3).
+      if (outcome.kind === 'checked' && outcome.check.twg !== undefined && !twgRecordsOf(db).write('contract', outcome.check.twg)) {
+        outcome = { ...outcome, detail: 'What the release accepts could not be recorded on the server, so the Atlassian CLI stays off. Capture it again.' };
       }
       recordCheck(db, id, deps.now(), outcome);
       if (outcome.kind === 'refused' && settled.kept) await drop(id);

@@ -152,7 +152,7 @@ describe('(a) the installer renders the drop-ins from the box file, never a home
     expect(dropIns(F.b)).toEqual(expectedDropIns(V2()));
     expect(readFileSync(path.join(F.b.root, 'etc', 'polkit-1', 'rules.d', '50-ccrc-testbox.rules'), 'utf8')).toContain(`subject.user !== "${V2().CCRC_TESTBOX_SERVICE_USER}"`);
     const users = sysLog(F.b).filter((a) => a[0] === 'useradd').map((a) => a[a.length - 1]);
-    expect(users).toEqual(['ccrc-tb-svc2', 'ccrc-tb-push2', 'ccrc-tb2-1', 'ccrc-tb2-2', 'ccrc-tb2-3', 'ccrc-tb2-install']);
+    expect(users).toEqual(['ccrc-tb-svc2', 'ccrc-tb-push2', 'ccrc-tb2-1', 'ccrc-tb2-2', 'ccrc-tb2-3', 'ccrc-tb2-install', 'ccrc-tb2-twg']);
     expect(readdirSync(path.join(V2().CCRC_TESTBOX_ROOT!, 'runs')).sort()).toEqual(['1', '2', '3']);
   });
 
@@ -273,7 +273,7 @@ describe('a change to the box file is applied by a re-run: one reload and one re
     const m = sysLog(F.b).length;
     const again = await install(F.b, { staging: W.staging, env: F.env });
     expect(again.code, again.stderr).toBe(0);
-    expect(sysLog(F.b).slice(m).map((a) => a[0])).toEqual([...Array<string>(6).fill('getent'), 'findmnt', 'xfs_info']);   // one user query each for the service, push and install users and the three run users
+    expect(sysLog(F.b).slice(m).map((a) => a[0])).toEqual([...Array<string>(7).fill('getent'), 'findmnt', 'xfs_info']);   // one user query each for the service, push and install users and the three run users
     expect(readFileSync(path.join(F.b.root, 'etc', 'ccrc-testbox', 'installed'), 'utf8')).toContain(`release\t${BOOT_TAG}\n`);
   });
 });

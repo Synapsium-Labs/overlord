@@ -32,7 +32,7 @@ export { KIT_GATEWAY_CLI_LANE, KIT_GATEWAY_OAUTH_LANE };
 export type GatewayServiceRow =
   | { kind: 'proxy'; package: 'ccrc-linear' }
   | { kind: 'passthrough'; package: 'ccrc-atlassian'; mcpUrl: 'https://mcp.atlassian.com/v1/mcp'; issuer: 'https://mcp.atlassian.com'; lane: typeof KIT_GATEWAY_OAUTH_LANE }
-  | { kind: 'cli'; package: 'ccrc-twg'; tool: 'twg'; lane: typeof KIT_GATEWAY_CLI_LANE };
+  | { kind: 'cli'; package: 'ccrc-twg@twg-release'; tool: 'twg'; lane: typeof KIT_GATEWAY_CLI_LANE };
 
 /** A cli service's row (Kit wave 23). */
 export type CliRow = Extract<GatewayServiceRow, { kind: 'cli' }>;
@@ -48,7 +48,7 @@ export const GATEWAY_SERVICES: Readonly<Record<GatewayService, GatewayServiceRow
     kind: 'passthrough', package: 'ccrc-atlassian', mcpUrl: 'https://mcp.atlassian.com/v1/mcp',
     issuer: 'https://mcp.atlassian.com', lane: KIT_GATEWAY_OAUTH_LANE,
   },
-  twg: { kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: KIT_GATEWAY_CLI_LANE },
+  twg: { kind: 'cli', package: 'ccrc-twg@twg-release', tool: 'twg', lane: KIT_GATEWAY_CLI_LANE },
 };
 
 /** The guard over the table (wire totality): a string is a gateway service when the table holds it as its own key. */

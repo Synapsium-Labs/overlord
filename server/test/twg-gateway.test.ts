@@ -30,7 +30,7 @@ const HAND_PATH = path.join(REG, 'kit', 'run', `${HAND}.launchcred`);
 const NOW = 1_764_633_600_000;
 
 const CCRC: KitEntry = { name: 'ccrc', version: 'builtin', builtin: true };
-const TWG: KitEntry = { name: 'ccrc-twg', version: 'builtin', builtin: false };
+const TWG: KitEntry = { name: 'ccrc-twg@twg-release', version: 'builtin', builtin: false };
 const entriesText = (es: readonly KitEntry[]): string => es.map((e) => `${e.name}=${e.version}`).join(',');
 const pinLine = (role: string, es: readonly KitEntry[] = [CCRC, TWG]): string =>
   `v=1 mode=live role=${role} digest=${kitDigestOf(es)} entries=${entriesText(es)} ccrc=- at=1764633600 record=ok\n`;

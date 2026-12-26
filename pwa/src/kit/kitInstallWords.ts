@@ -9,6 +9,7 @@ import {
 } from '../../../shared/kitInstall';
 import { rootNameFold } from '../../../shared/kitCheck';
 import type { KitInstallRefusal } from '../../../shared/refusal';
+import { TWG_MANIFEST, TWG_RELEASE } from '../../../shared/twgManifest';
 import { ApiError } from '../lib/apiError';
 import { isRecord } from '../lib/wire';
 import { DOOR_REFUSAL_WORDS, KIT_WORDS, doorWordText, type KitRead } from './kitWords';
@@ -42,6 +43,12 @@ export const INSTALL_WORDS = {
   stored: 'Stored. Add it to a role or project layer to give it to sessions.',
   declined: 'Declined. Nothing was stored.',
   expired: 'This install waited too long and expired. Start it again.',
+  /** The Atlassian CLI's own release (Kit wave 23, slice 3). */
+  twgSource: 'Atlassian CLI',
+  twgCapture: 'Capture the Atlassian CLI package',
+  twgCapturing: 'Capturing',
+  /** Beside the capture's button: what it does, and the release it does it to. */
+  twgCaptureNote: `Atlassian CLI ${TWG_RELEASE.version}: the test box checks this release, runs it with no network, and makes a package from its skills.`,
   noSource: 'That is not a source this page can read. Check the owner/repo, the path and the branch.',
   seedFirst: 'Apply the seed first. Until the store is seeded from the account homes, a package cannot be installed.',
   unreadable: 'The list of installs could not be read.',
@@ -74,6 +81,9 @@ export function sourceOfForm(f: InstallForm): KitInstallSource | null {
   if (f.kind === 'marketplace-plugin') return readKitInstallSource({ kind: 'marketplace-plugin', repo, plugin: f.plugin.trim(), ref: orNull(f.ref) });
   return readKitInstallSource({ kind: 'marketplace', repo, ref: orNull(f.ref) });
 }
+
+/** What the capture button starts: the release this console's own server pins, named by its manifest and by nothing else. */
+export const TWG_CAPTURE_SOURCE: KitInstallSource = { kind: 'twg-release', manifest: TWG_MANIFEST.id };
 
 // ─── The list ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -242,8 +252,9 @@ export function partRowsOf(p: KitCheckedPackage): readonly { readonly key: strin
   ];
 }
 
-/** The source the check is of, as one line. */
+/** The source the check is of, as one line. The Atlassian CLI's is the release the pin names, never the manifest's id. */
 export function sourceLineOf(s: KitInstallSource): string {
+  if (s.kind === 'twg-release') return `${INSTALL_WORDS.twgSource} ${TWG_RELEASE.version}`;
   const ref = s.ref === null ? '' : ` at ${s.ref}`;
   if (s.kind === 'repo') return `${s.repo}${s.path === null ? '' : `/${s.path}`}${ref}`;
   if (s.kind === 'marketplace-plugin') return `${s.plugin} in ${s.repo}${ref}`;

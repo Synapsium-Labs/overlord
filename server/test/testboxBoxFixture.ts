@@ -3,7 +3,8 @@
 // theirs (the checkout's ccd/, shared/, deploy/ and install.sh, server/'s manifests, a shipped build.json and a
 // MANIFEST), a fixture nodejs.org over HTTPS under a fixture CA (reached through the fixture home's `.curlrc`, as TB6's
 // rows reach it), a fixture box under a TB_FIXTURE_ROOT, and the installer run as the test user with
-// TB_FIXTURE_OWNER_UID=$(id -u) (D-7456) and the TB_SYS seam pointed at server/test/fixtures/testbox-sys-driver.sh.
+// TB_FIXTURE_OWNER_UID=$(id -u) (D-7456) and the TB_SYS seam pointed at server/test/fixtures/testbox-sys-driver.sh
+// through the small program `sysWithSets` writes.
 // Nothing here contacts a box, a host, a registry or a system manager, and no shell string is built from a path.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -198,9 +199,44 @@ export function nftState(b: Box): string[] {
     : [];
 }
 
+/** The firewall's address sets, which testbox-sys-driver.sh does not model (Kit wave 23): the box's TB_SYS is this small program
+ *  before that one, written into the box's own folder. Every call still goes to the driver, which logs and answers it as before.
+ *  Around it, this keeps the address sets the last loaded file declares, as they were when it was loaded, whichever call loaded it
+ *  (the installer, a start or a reload of nftables.service). Two answers then differ from the driver's:
+ *    `nft list table inet ccrc_testbox`   prints those sets; exit 1 with no table loaded;
+ *    `nft -f -`                           a batch that names a set not among them is logged and refused whole, as the real one
+ *                                         refuses it: nothing of it reaches TBS_LOG.nft. */
+const sysWithSets = (): string => `#!/usr/bin/env bash
+set -u
+BASE='${SYS_DRIVER}'
+SETS=$TBS_DB.sets
+case "\${1:-}" in nft|systemctl) ;; *) exec "$BASE" "$@" ;; esac
+table() { grep -qxF 'nft table' "$TBS_DB" 2>/dev/null; }
+if [ "$*" = 'nft -f -' ]; then
+  batch=$(cat; printf x); batch=\${batch%x}
+  while read -r -a w; do
+    [ "\${#w[@]}" -gt 0 ] || continue
+    if ! table || ! grep -qxF -- "\${w[4]:-}" "$SETS" 2>/dev/null; then
+      printf 'nft\\t-f\\t-\\n' >> "$TBS_LOG"
+      printf 'Error: No such file or directory: %s\\n' "\${w[4]:-}" >&2; exit 1
+    fi
+  done <<< "$batch"
+  printf '%s' "$batch" | "$BASE" "$@"; exit
+fi
+before=0; [ ! -f "$TBS_LOG" ] || before=$(wc -l < "$TBS_LOG")
+"$BASE" "$@"; rc=$?
+loaded=$(tail -n "+$((before + 1))" "$TBS_LOG" | sed -n 's/^nft\\t-f\\t\\(..*\\)$/\\1/p' | tail -n 1)
+[ -z "$loaded" ] || sed -n 's/^ *set \\([a-z0-9_]*\\) { type ipv[46]_addr.*/\\1/p' "$loaded" > "$SETS" 2>/dev/null
+if [ "$*" = 'nft list table inet ccrc_testbox' ]; then
+  table || { printf 'Error: No such file or directory\\n' >&2; exit 1; }
+  printf 'table inet ccrc_testbox {\\n'; sed 's/.*/\\tset & {\\n\\t}\\n/' "$SETS"; printf '}\\n'
+fi
+exit "$rc"
+`;
+
 /** The fixture system manager called as a unit of the box would call it (no installer around it). */
 export function sysCall(b: Box, args: string[]): Ran {
-  const r = spawnSync(SYS_DRIVER, args, { env: b.env, encoding: 'utf8' });
+  const r = spawnSync(b.env.TB_SYS ?? SYS_DRIVER, args, { env: b.env, encoding: 'utf8' });
   return { code: r.status ?? -1, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -243,9 +279,11 @@ export function makeBox(w: World, o: { boxLines?: string[]; paths?: boolean; fin
   const sysLog = path.join(fx, 'sys.log');
   // The fixture system manager's state: the box's own tailnet client, resolver and time client run already.
   writeFileSync(path.join(fx, 'sys.db'), INFRA_UNITS.map((u) => `active ${u}\n`).join(''));
+  const sys = path.join(fx, 'sys');
+  writeFileSync(sys, sysWithSets(), { mode: 0o755 });
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'C', TMPDIR: process.env.TMPDIR ?? '/tmp',
-    TB_FIXTURE_ROOT: root, TB_FIXTURE_OWNER_UID: String(UID), TB_SYS: SYS_DRIVER,
+    TB_FIXTURE_ROOT: root, TB_FIXTURE_OWNER_UID: String(UID), TB_SYS: sys,
     TBS_LOG: sysLog, TBS_DB: path.join(fx, 'sys.db'), TBS_FINDMNT: path.join(fx, 'findmnt'), TBS_XFS: path.join(fx, 'xfs_info'),
     TBS_HOSTS: path.join(fx, 'hosts'),
     ...o.env,

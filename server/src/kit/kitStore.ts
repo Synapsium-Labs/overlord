@@ -26,7 +26,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from '../coord/tx.js';
 import { seededOf, type KitStoreView } from './decideKit.js';
-import { sourceNameTakenOf } from './installDecide.js';
+import { sourceNameTakenOf, sourceRowOf } from './installDecide.js';
 import type { SeedPlan } from './seedOf.js';
 import {
   KIT_INSTALL_STATES, KIT_INSTALL_TTL_MS, isKitDeliveryRefusal, isKitFetchRefusal, readKitCheck, readKitInstallSource,
@@ -286,7 +286,7 @@ function missed(db: DatabaseSync, id: string, revisionAsked = false): KitWrite {
 }
 
 /** The Confirm's end, ONE transaction (plan Decisions 6, 9, 13): each package's catalogue row (a row of the same name moves to the new
- *  version), the source row if absent (kind `github`, untrusted, origin `install`), the source's trust when `trust` (through
+ *  version), the source row if absent (`sourceRowOf`, untrusted, origin `install`), the source's trust when `trust` (through
  *  `trustIn`), each package's templates, and the install `stored`. Only from `placing`; anything else writes nothing. */
 export function recordInstall(
   db: DatabaseSync, install: KitInstallView, placed: readonly { name: string; version: string; outcome: string }[],
@@ -307,9 +307,10 @@ export function recordInstall(
     // packages nor this trust: nothing is written (plan Decision 3; `installDecide.ts#sourceNameTakenOf`, the one predicate).
     const held = db.prepare('SELECT name, kind, location, trusted FROM kit_sources WHERE name = ?').get(check.source.name);
     if (sourceNameTakenOf(check.source, held === undefined ? undefined : sourceOf(held))) return { ok: false, reason: 'source-name-taken' };
+    const sourceRow = sourceRowOf(check.source);
     db.prepare(
-      "INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES (?, 'github', ?, 0, 'install', ?, ?) ON CONFLICT(name) DO NOTHING",
-    ).run(check.source.name, check.source.location, at, actor);
+      "INSERT INTO kit_sources (name, kind, location, trusted, origin, changedAt, changedBy) VALUES (?, ?, ?, 0, 'install', ?, ?) ON CONFLICT(name) DO NOTHING",
+    ).run(check.source.name, sourceRow.kind, sourceRow.location, at, actor);
     if (trust) trustIn(db, check.source.name, true, actor, at);
     const putPackage = db.prepare(
       "INSERT INTO kit_packages (name, version, source, kind, parts, origin, addedAt) VALUES (?, ?, ?, 'claude-code-plugin', ?, 'install', ?) "

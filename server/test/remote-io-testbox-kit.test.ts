@@ -67,7 +67,7 @@ describe('FleetIO.testboxKit, the remote arm', () => {
 
   it('a frame that never left, an agent error and a plain fault are transport; the request deadline is timeout', async () => {
     expect(await ioWith(async () => { throw new LinkNotSentError('disconnected'); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'transport' });
-    expect(await ioWith(async () => { throw new AgentOpError('bad-request', null); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'transport' });
+    expect(await ioWith(async () => { throw new AgentOpError('bad-request', null); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'no-op' });
     expect(await ioWith(async () => { throw new AgentOpError('timeout', null); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'transport' });
     expect(await ioWith(async () => { throw new Error('disconnected'); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'transport' });
     expect(await ioWith(async () => { throw new Error('timeout'); }).testboxKit(FETCH)).toEqual({ ok: false, reason: 'timeout' });
