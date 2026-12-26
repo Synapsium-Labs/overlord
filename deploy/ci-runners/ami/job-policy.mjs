@@ -2,8 +2,9 @@
 //
 // This repository is public, and a label routes a job without granting anything: a pull request can name the spot
 // runners' label in its own copy of a workflow. So each spot runner runs this module's `hook` arm before the first
-// step of its one job (`ACTIONS_RUNNER_HOOK_JOB_STARTED`, baked into the image by provision.sh), and a non-zero exit
-// fails the job before any of its code runs. The runner, and the instance under it, are then thrown away.
+// step of its one job (`ACTIONS_RUNNER_HOOK_JOB_STARTED`, baked into the image by provision.sh), and job-started.sh
+// stops a refused job, by killing the runner's worker, before any of its code runs. The runner, and the instance under
+// it, are then thrown away.
 //
 // The image bakes this file from a commit of `main`, never from the job's checkout, and the hook reads only what a
 // workflow cannot set: the runner's default `GITHUB_*` variables and the repository name baked into the image. A merge

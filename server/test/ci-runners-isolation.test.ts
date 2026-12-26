@@ -180,18 +180,27 @@ describe('ephemeral Graviton spot runners, one job each', () => {
     expect(terraform()).not.toMatch(/data\s+"aws_ssm_parameter"/);
   });
 
-  it('creates the three App parameters with a placeholder and never manages their value again', () => {
+  // With a plain `value`, ignore_changes or not, a refresh reads the decrypted parameter back into the state.
+  it('creates the three App parameters write-only, so their values never enter the state', () => {
     const tf = terraform();
     for (const name of ['github_app_id', 'github_app_key_base64', 'github_app_webhook_secret']) {
       const r = block(tf, String.raw`resource\s+"aws_ssm_parameter"\s+"${name}"`);
       expect(attr(r, 'type'), name).toBe('"SecureString"');
-      expect(attr(r, 'value'), name).toMatch(/^"placeholder/);
-      expect(block(r, 'lifecycle'), name).toMatch(/ignore_changes\s*=\s*\[\s*value\s*\]/);
+      expect(attr(r, 'value_wo'), name).toMatch(/^"placeholder[^$]*"$/);
+      // A new version writes the placeholder over the operator's value.
+      expect(attr(r, 'value_wo_version'), name).toBe('1');
+      expect(r, name).not.toMatch(/(^|\n)\s*(value|insecure_value)\s*=/);
+      // store-app.sh writes without a description, which may clear it.
+      expect(block(r, 'lifecycle'), name).toMatch(/ignore_changes\s*=\s*\[\s*description\s*\]/);
     }
     const app = block(block(tf, String.raw`module\s+"runners"`), String.raw`github_app\s*=`);
     expect(app).toMatch(/key_base64_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_key_base64\.arn/);
     expect(app).toMatch(/id_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_id\.arn/);
     expect(app).toMatch(/webhook_secret_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_webhook_secret\.arn/);
+  });
+
+  it('requires a Terraform that has write-only arguments', () => {
+    expect(attr(stripComments(read('versions.tf')), 'required_version')).toBe('">= 1.11.0"');
   });
 
   it('checks in the App manifest with exactly the permissions the runners need', () => {
@@ -383,6 +392,23 @@ describe('the Packer image', () => {
   it('bakes the pre-job hook, which refuses any job the policy does not admit', () => {
     const sh = read('ami/provision.sh');
     expect(sh).toMatch(/ACTIONS_RUNNER_HOOK_JOB_STARTED=\/opt\/ccrc-ci\/job-started\.sh/);
-    expect(read('ami/job-started.sh')).toMatch(/exec \/opt\/ccrc-ci\/node\/bin\/node \/opt\/ccrc-ci\/job-policy\.mjs hook/);
+    expect(read('ami/job-started.sh')).toMatch(/\/opt\/ccrc-ci\/node\/bin\/node \/opt\/ccrc-ci\/job-policy\.mjs hook/);
+  });
+
+  // `cloud-init clean` empties /var/lib/cloud, so a start script installed before it is not in the image.
+  it('installs the start script after cloud-init clean, and checks it before the build is thrown away', () => {
+    const lines = read('ami/provision.sh').split('\n');
+    const at = (line: string): number => {
+      expect(lines.filter((l) => l === line), line).toHaveLength(1);
+      return lines.indexOf(line);
+    };
+    const order = [
+      'cloud-init clean --logs --seed',
+      'install -D -o root -g root -m 0755 "$build/start-runner.sh" /var/lib/cloud/scripts/per-boot/start-runner.sh',
+      'start=/var/lib/cloud/scripts/per-boot/start-runner.sh',
+      '[[ -x "$start" && -s "$start" ]] || { echo "provision.sh: the start script is missing, empty or not executable" >&2; exit 1; }',
+      'rm -rf "$build"',
+    ].map(at);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });

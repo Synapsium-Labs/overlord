@@ -18,7 +18,7 @@ the checked-in manifest and written straight into SSM by a script, never printed
 | `iam.tf` | The permissions boundary on every role of the stack, and the runner's own minimal role |
 | `runners.tf` | The maintained [`github-aws-runners`](https://github.com/github-aws-runners/terraform-aws-github-runner) module, pinned to one version: ephemeral JIT runners on spot, one warm runner in working hours |
 | `github.tf` | The organisation runner group, limited to the one repository (GitHub provider, authenticated by the `gh` login) |
-| `ssm.tf` | The App's three SecureString parameters, created with a placeholder; Terraform never manages their value |
+| `ssm.tf` | The App's three SecureString parameters, created with a placeholder; Terraform writes the placeholder write-only and keeps no value |
 | `spot.tf` | EC2 Spot's service-linked role |
 | `budget.tf` | The monthly budget, its 80% alarm, and the action that stops new instances at 100% |
 | `fetch-lambdas.sh` | Downloads the module's two Lambda bundles and checks their pinned sha256 |
@@ -67,15 +67,39 @@ In a directory of the operator's own, **outside this repository**: `terraform.tf
 `backend.hcl` (the state bucket, key, region and lock table), a small bootstrap that creates the state bucket and the
 lock table (its own state stays local there), and Terraform's working directory (`TF_DATA_DIR`): the repository's
 text-scanning tests walk `deploy/`, and a provider binary there breaks them. The GitHub App's key and webhook secret
-never touch either place, or the Terraform state: `app/store-app.sh` writes them straight into SSM.
+never touch either place, or the Terraform state: `app/store-app.sh` writes them straight into SSM, and `ssm.tf`
+creates the parameters write-only, so no refresh reads a value back into the state.
+
+### If you applied an earlier version of `ssm.tf`
+
+The earlier version set the three parameters with a plain `value` and `ignore_changes`. That stops updates, not
+refreshes: an apply after the real values were stored copied them, decrypted, into the state. If you stored real values
+after applying it, do this once (with only the placeholder ever stored, there is nothing to do):
+
+1. **Treat that state as holding the App's private key and webhook secret**, and every saved plan and local state backup
+   made from it.
+2. **Apply this version.** The first apply over the earlier state writes the placeholder over all three parameters, so
+   the runners stop registering until step 3 is done.
+3. **Rotate and store again.** In the App's settings, generate a new private key, delete the old one, and set a new
+   webhook secret. Then write the App's id, the new key (base64, on one line) and the new secret, each from a file only
+   you can read (`umask 077`), and delete the files:
+
+   ```
+   aws ssm put-parameter --overwrite --type SecureString \
+     --name /github-action-runners/ci-runners/app/<parameter> --value file://<file>
+   ```
+
+   `<parameter>` is `github_app_id`, `github_app_key_base64` or `github_app_webhook_secret`.
+4. **Remove the old state versions** from the state bucket: every version but the current one, which this apply wrote
+   without any value.
 
 ## Operator steps, in order
 
 Run these from a shell of your own, never from a session, in `deploy/ci-runners` of a checkout of `main`, with
 `AWS_PROFILE` naming your credentials for the runners' account and, for every Terraform and Packer step,
 `export TF_DATA_DIR=<private>/tf-data` (an absolute path). `<private>` is your private directory, `<org>` the
-organisation and `<owner>/<repo>` this repository. A session may run the read-only `terraform plan` and
-`packer validate`; every `apply`, `build` and `destroy` is yours.
+organisation and `<owner>/<repo>` this repository. Every Terraform step needs Terraform 1.11 or newer. A session may
+run the read-only `terraform plan` and `packer validate`; every `apply`, `build` and `destroy` is yours.
 
 **1. State.** `cd <private>/bootstrap && terraform init && terraform apply`, then, back here:
 
