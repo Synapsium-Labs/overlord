@@ -189,6 +189,20 @@ export function recordCcdVerbs(state: Pick<FleetState, 'ccdVerbs'>, answer: CcdV
   return true;
 }
 
+/**
+ * THE ONE WRITER of `FleetState.rosterFp`: a digest the fleet host's agent measured, from the `ready` frame or from the
+ * answer to an `account` op. The second source exists because an op can regenerate the fleet's projection while the link
+ * stays up for days: with the ready's digest alone, `reloadRoster` moved this server's side and the fleet's stayed behind,
+ * and `rosterAgreement` said `divergent` over two identical rosters until a reconnect.
+ *
+ * Anything but a non-empty string is null, "no evidence", never a disagreement. An `account` answer that OMITS the field
+ * (`undefined`: an older agent, or a refusal that ran nothing) measured nothing, so the value already held stands.
+ */
+export function recordRosterFp(state: Pick<FleetState, 'rosterFp'>, answer: { from: 'ready' | 'account'; fp: unknown }): void {
+  if (answer.from === 'account' && answer.fp === undefined) return;
+  state.rosterFp = typeof answer.fp === 'string' && answer.fp.length > 0 ? answer.fp : null;
+}
+
 export interface FleetSnapshot { sessions: FleetSession[]; savedAt: number }
 
 /**

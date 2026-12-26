@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type {
-  AccountOpAnswer,
+  AccountOpAnswer, AccountOpWire,
   AccountOpReq,
   TestboxAdminOpAnswer,
   TestboxAdminReq,
@@ -898,13 +898,13 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       // whitelist, and nothing may. The log line names the op, the sub and the lane, never `stdinB64` or a field.
       const stdin = decodeAccountStdin(req.stdinB64);
       const built = buildAccountArgv(req.sub, req.laneId, req.fields, stdin.ok && stdin.bytes !== null);
-      let outcome: AccountOpAnswer;
+      let outcome: AccountOpWire;
       if (!stdin.ok) outcome = accountRefusal(ctx.cfg.home, 'key-charset');
       else if (!built.ok) outcome = accountRefusal(ctx.cfg.home, built.why);
       else {
         const file = updateLauncherPath(ctx.cfg.home);
         const spawned = await ctx.spawnAccount(file, built.argv, stdin.bytes, accountSpawnBounds(req.sub));
-        outcome = { ...spawned, fleetIdentity: readFleetIdentity(ctx.cfg.home) };
+        outcome = { ...spawned, fleetIdentity: readFleetIdentity(ctx.cfg.home), rosterFp: readRosterFp(ctx.cfg.home) ?? null };
       }
       console.warn(`ccrc-agent: account ${req.sub} ${req.laneId ?? '-'} -> ${outcome.kind}`);
       send(ws, ok(req.id, outcome));
@@ -1341,9 +1341,10 @@ async function readCcdVerbs(home: string): Promise<string[] | null> {
  * Read fresh on every `ready`, synchronously, rather than cached the way
  * `VerbCache` caches `ccd caps`. The two are not the same problem. `ccd caps`
  * is an EXEC — a bash fork per server tick, tens of thousands a day — so it
- * earns a stat-gated cache. This is one ~2 KB file read, and only on the
- * authenticated `ready` path, so at most once per WS connection to a link
- * that stays up for days. Paying it inline buys the absence of a staleness
+ * earns a stat-gated cache. This is one ~2 KB file read, on the
+ * authenticated `ready` path (once per WS connection, to a link that stays
+ * up for days) and after each `account` op that ran, since the verb may have
+ * regenerated the file under that link. Paying it inline buys the absence of a staleness
  * question entirely, and keeps `ready` synchronous — an async read here would
  * let request frames overtake the handshake.
  *
