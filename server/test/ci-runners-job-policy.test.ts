@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { mayRun, decideHook, prNumberOfQueueRef, groupMembers, GROUP_MEMBERS_MAX } from '../../deploy/ci-runners/ami/job-policy.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -250,7 +251,7 @@ describe('the script the runner starts', () => {
     const hook = file('job-started.sh', swap(text, WAIT, wait));
     const marker = path.join(dir, 'marker');
     rmSync(marker, { force: true });
-    const r = spawnSync('bash', ['-c', 'bash -e "$1"; echo "$?" > "$2"', 'worker', hook, marker], {
+    const r = spawnSyncGroup('bash', ['-c', 'bash -e "$1"; echo "$?" > "$2"', 'worker', hook, marker], {
       env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 20_000,
     });
     return { signal: r.signal, stdout: r.stdout, marker: existsSync(marker) ? readFileSync(marker, 'utf8').trim() : null };
