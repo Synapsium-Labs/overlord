@@ -997,6 +997,18 @@ it('Reports a scalar boundary only for complete verified work before the final m
     expect(readReport(rows, 16)).not.toHaveProperty('work');
     expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');
     expect(readReport(rows.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
+    const changedTurn = (index: number, row: Rec) => readReport(rows.map((original, i) => i === index ? row : original), 512);
+    for (const uncertain of [
+      changedTurn(3, { ...rows[3], generation: 2 }),
+      changedTurn(2, { ...rows[2], sessionId: 'another-session' }),
+      changedTurn(2, toolResult(3, 'other-call', 'unrelated')),
+      changedTurn(2, user(3, [{ type: 'tool_result', tool_use_id: 'call1', is_error: true, content: 'failure' }])),
+      changedTurn(1, asst(2, [], { message: { role: 'assistant', stop_reason: 'tool_use',
+        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', {})] } })),
+    ]) {
+      expect(uncertain).not.toHaveProperty('work');
+      expect(uncertain['text']).toBe(row['text']);
+    }
     evidence.push(row['work']);
   }
   expect(evidence).toContainEqual({ answerAt: 12, toolCount: 1 });
