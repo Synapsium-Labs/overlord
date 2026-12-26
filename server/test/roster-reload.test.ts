@@ -14,7 +14,8 @@ import { bodyDigest } from '../../shared/mark.mjs';
 import { loadConfig, reloadRoster, rosterAnswerOf, type CcrcConfig, type RosterAnswer } from '../src/config.js';
 import { SecretMasker, fingerprintAnswerOf, fingerprintGeneration, fingerprintRow, type FingerprintAnswer } from '../src/accounts/mask.js';
 import { reconcilingAccountOps } from '../src/accounts/reconcile.js';
-import type { AccountOpResult, AccountOps } from '../src/accounts/ops.js';
+import { remoteAccountOps, type AccountOpResult, type AccountOps } from '../src/accounts/ops.js';
+import type { FleetClient } from '../src/remote/client.js';
 import { AccountAudit, actorOf } from '../src/accounts/audit.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { buildServer } from '../src/server.js';
@@ -110,6 +111,46 @@ describe('reloadRoster (D-5518)', () => {
       const inoAfter = st.ino;
       expect(reloadRoster(cfg, answerOf(GROWN), { fleetIdentity: () => NODE })).toEqual({ ok: true, changed: false });
       expect(statSync(mirrorOf(cfg)).ino).toBe(inoAfter);
+    } finally {
+      await app.close();
+    }
+  });
+
+  // The link is up for days and the ready frame is sent once: before the answer carried the digest, the server took the
+  // new roster and kept the old fingerprint, so the banner said `divergent` over two identical rosters until a reconnect.
+  it('an account op that changes the roster leaves the two boxes `agreed` with no reconnect', async () => {
+    const cfg = remoteCfg();
+    const fpOf = (roster: unknown): string => bodyDigest(generateAccountsSh(parseRoster(roster)));
+    const state = {
+      connected: true, downSince: null, rosterFp: fpOf(DEFAULT_TEST_ROSTER), build: null, ccdVerbs: null, agentOps: ['account'],
+    } as FleetState;
+    let installed: string | null | undefined = fpOf(GROWN);
+    const client = {
+      state,
+      request: async () => ({
+        t: 'res', id: 1, ok: true, kind: 'exited', code: 0, fleetIdentity: NODE,
+        stdout: JSON.stringify({ ok: true, roster: GROWN, fleetIdentity: NODE }),
+        ...(installed === undefined ? {} : { rosterFp: installed }),
+      }),
+    } as unknown as FleetClient;
+    const ops = reconcilingAccountOps(remoteAccountOps({ client }), {
+      reload: (stdout) => {
+        const a = rosterAnswerOf(stdout, fingerprintAnswerOf);
+        return a === null ? null : reloadRoster(cfg, a, { fleetIdentity: () => NODE });
+      },
+      fleetIdentity: () => NODE, actor: actorOf('ccrc server', ''),
+    });
+    const app = await buildServer({ ...testDeps(cfg.home), cfg, fleetState: state });
+    try {
+      const health = async (): Promise<unknown> => (await app.inject({ method: 'GET', url: '/api/fleet/health' })).json<{ roster: unknown }>().roster;
+      expect(await health()).toBe('agreed');
+      await ops.run('set', 'claude-a', { continuity: 'on' });
+      expect(cfg.roster.byId.has('claude-e')).toBe(true);
+      expect(await health()).toBe('agreed');
+      // Still a measurement: a box whose installed projection is not what its roster generates reads as divergent.
+      installed = 'deadbeef'.repeat(8);
+      await ops.run('roster', null, {});
+      expect(await health()).toBe('divergent');
     } finally {
       await app.close();
     }
