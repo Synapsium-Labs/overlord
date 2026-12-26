@@ -216,7 +216,7 @@ esac
   }, 120_000);
 
   // @promise OVD-S210
-  it('refreshes the other rows, names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
+  it('refreshes the other rows and names a row that lacks either of its sets, and changes nothing when the table cannot be read', async () => {
     const root = mkTmp('ccrc-twg-egress-');
     try {
       const rows = ['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'];

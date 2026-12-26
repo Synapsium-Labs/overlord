@@ -27,7 +27,6 @@ import { twgRecordsOf } from '../src/kit/twgRecords.js';
 import type { FleetClient } from '../src/remote/client.js';
 import { AgentOpError } from '../src/remote/errors.js';
 import { createIo } from '../src/remote/io.js';
-import { describeLinuxOnly } from './platformFixtures.js';
 
 describe('a capture on the server', () => {
   // @promise OVD-S205
@@ -362,7 +361,6 @@ describe('a capture on the server', () => {
 });
 
 describe('the sign-in on a test box\'s release', () => {
-  describeLinuxOnly('test-box')('the test box\'s terminal module (Linux only: the test box is)', () => {
   // @promise OVD-S212
   it('cannot load from a tree installed without install scripts, and loads and opens a terminal once the module is placed', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-twg-load-'));
@@ -457,5 +455,4 @@ cat '${path.join(real, 'build', 'Release', 'pty.node')}' > node_modules/node-pty
       expect(JSON.parse(after.stdout)).toEqual({ kind: 'device', code: 'ABCD-EFGH' });
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 180_000);
-  });
 });

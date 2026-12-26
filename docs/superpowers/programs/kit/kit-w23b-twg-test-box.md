@@ -418,8 +418,8 @@ compiler, the terminal module's build fails, is shown on the test box card as a 
 
 ### The tests
 
-The fourteen strict expected failures of the tests PR pass. In the two pinned files, beside the markers, one test's title is three
-characters shorter, and the scenario that loads the module (OVD-S212) runs on Linux only, with its row in the list of such skips.
+The fourteen strict expected failures of the tests PR pass, and the two pinned files lose their markers and nothing else. The scenario
+that loads the module (OVD-S212) has no Linux-only guard, so what it answers on a Mac is not measured.
 
 | New file | What it holds |
 |---|---|
