@@ -303,7 +303,7 @@ esac
 
 describe('the release check and the package', () => {
   // @promise OVD-S201
-  it.fails('refuses a release that fails any one of the five checks, names the check, and captures and packs nothing', async () => {
+  it('refuses a release that fails any one of the five checks, names the check, and captures and packs nothing', async () => {
     const root = mkTmp('ccrc-twg-check-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -440,7 +440,7 @@ describe('the release check and the package', () => {
   }, 120_000);
 
   // @promise OVD-S206
-  it.fails('packs the three skills and CCRC.md under a content id, with no binary, setup skill, link or installer text', async () => {
+  it('packs the three skills and CCRC.md under a content id, with no binary, setup skill, link or installer text', async () => {
     const root = mkTmp('ccrc-twg-package-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -579,7 +579,7 @@ describe('the release check and the package', () => {
   }, 120_000);
 
   // @promise OVD-S206
-  it.fails('packs nothing from an output that is not plain files within the install\'s limits, or whose record is a link', async () => {
+  it('packs nothing from an output that is not plain files within the install\'s limits, or whose record is a link', async () => {
     const root = mkTmp('ccrc-twg-output-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
@@ -677,7 +677,7 @@ done`, '_', file, text, fed]));
   }, 120_000);
 
   // @promise OVD-S203
-  it.fails('a box without the capture unit answers twg-box-not-applied, and asks for no release file', async () => {
+  it('a box without the capture unit answers twg-box-not-applied, and asks for no release file', async () => {
     const root = mkTmp('ccrc-twg-applied-');
     try {
       const exec = boundedExec({ PATH: modelsEnv(root).PATH, LANG: 'C' }, 60_000);
