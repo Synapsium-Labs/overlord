@@ -3,7 +3,7 @@
 // and what `install-post` refuses. The pinned scenarios (OVD-S211 to OVD-S213) hold the build and the placement end to end; these are the
 // arms they leave open. Every program runs as this test's own user over fixture directories, with stand-ins for `setpriv`, `id` and `ls`.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { modelsEnv } from '../src/modelsop.js';
@@ -18,7 +18,8 @@ const NODE = '22.16.0';
 const SETTINGS = (root: string) => ({
   root, workers: 1, runTmpdir: path.join(root, 'tmp'), toolsDir: path.join(root, 'tools'), envForward: [], runUserPrefix: 'ccrc-tb-', reportMaxBytes: 1024, serviceUser: 'ccrc-tb-svc',
 });
-const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text, { mode }); chmodSync(file, mode); };
+/** A file and its folders at modes of their own, never the caller's umask: `install-post` refuses a folder its group may write. */
+const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 }); writeFileSync(file, text, { mode }); chmodSync(file, mode); };
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 /** A release tree and a finished build beside it, and one run of `install-post` over them. */
@@ -58,6 +59,13 @@ describe('the placement in the release tree', () => {
     expect(terminalStands(p.tree, TAG, '24.1.0'), 'another Node version').toBe(false);
     writeFileSync(terminalModuleOf(p.tree), 'other bytes');
     expect(terminalStands(p.tree, TAG, NODE), 'altered').toBe(false);
+  });
+
+  it('leaves the module and its note readable by the service, which is not root', async () => {
+    const p = placement();
+    expect((await p.post()).status).toBe(0);
+    const modes = [terminalModuleOf(p.tree), terminalNoteOf(p.tree)].map((f) => (lstatSync(f).mode & 0o777).toString(8));
+    expect(modes).toEqual(['644', '644']);
   });
 
   it('refuses when what it placed is another user\'s, and takes it away again', async () => {

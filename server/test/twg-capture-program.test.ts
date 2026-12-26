@@ -101,6 +101,12 @@ describe('the capture program', () => {
     expect(runsOf(changes)).toHaveLength(1);
     expect(existsSync(path.join(changes.runtime, 'out', 'record.json'))).toBe(false);
     expect(readdirSync(changes.scratch)).toEqual([]);
+
+    // Changed by its last describe: only the upgrade probe is left, and it does not run.
+    const late = rig({ more: `case "$*" in *'${PATHS[TWG_DESCRIBE_BATCH]!}'*) chmod u+w "$0"; echo "# changed" >> "$0" ;; esac` });
+    await expect(captureProgram(inputOf(late))).rejects.toThrow('the binary is not the pinned one');
+    expect(runsOf(late).map((l) => l[1])).toEqual(['skills install --yes', ...twgDescribeArgvs(PATHS).map((a) => a.join(' '))]);
+    expect(existsSync(path.join(late.runtime, 'out', 'record.json'))).toBe(false);
   });
 
   it('fails with a reason of its own, and leaves no record, when a step fails or an answer has a shape it does not read', async () => {

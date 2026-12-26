@@ -82,6 +82,7 @@ describe('the binding to this server\'s pins', () => {
       ['a contract of another version', captured({ twg: { ...RECORD, version: '1.5.1' } }), ASKED, /another release/],
       ['another plugin', captured({ packages: (captured()['packages'] as Record<string, unknown>[]).map((p) => ({ ...p, plugin: 'pkg-a', name: `pkg-a@${KIT_TWG_SOURCE_NAME}` })), listing: '', listingSha256: 'a'.repeat(64) }), ASKED, /exactly the package/],
       ['a version that is not the id\'s', captured({ packages: (captured()['packages'] as Record<string, unknown>[]).map((p) => ({ ...p, version: '0'.repeat(12) })) }), ASKED, /works out/],
+      ['an id that shares only the version\'s twelve characters', captured({ commit: `${String(captured()['commit']).slice(0, 12)}${'0'.repeat(28)}` }), ASKED, /works out/],
     ] as const) {
       const r = checkMatchesSource(read(check), asked);
       expect(r, what).toMatchObject({ ok: false, refusal: 'check-mismatch', detail: expect.stringMatching(says) });

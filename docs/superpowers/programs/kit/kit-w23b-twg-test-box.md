@@ -67,8 +67,11 @@ not contacted.
 | `https://teamwork-graph.atlassian.com/cli/manifest.json` | A literal: the update policy |
 | The distribution file | Not in the binary at all |
 
-**The distribution file's address** was the one still open here. It has been measured since, once, with the file's SHA-256, and both
-are pinned in `shared/twgManifest.ts` (D-10076). A wrong pin refuses the release and never passes it.
+**The distribution file's address** was the one still open here. It and the file's SHA-256 are now pinned in `shared/twgManifest.ts`
+(D-10076). Slice 3's tests PR (#5768) records where they come from: both were read from the vendor's `manifest.json` on 2026-12-04, the
+day of wave 22's measurement (run 4913, `w5a-twg-measure.md`), and were not fetched again. Neither slice 3 run asked Atlassian for
+them. It is not recorded whether the SHA-256 is the one the vendor's manifest states or was worked out from the file. A wrong pin
+refuses the release and never passes it.
 
 **The policy's minimum:** the binary reads a policy with no minimum, and a manifest with no policy, as "none". `twgPolicyOf`
 reads both as unmeasured. If Atlassian drops the minimum, no call is refused, but arming Live would be refused with
@@ -399,7 +402,7 @@ operator's **Apply release**. Until then:
 | Test box on the new release, not yet applied | `twg-box-not-applied`, and no file is fetched. The address refresh goes on for the rows it has |
 | Test box on an older release | It closes the connection on the unknown source: `box-unsupported` |
 | Fleet agent | It refuses the request as malformed, which the server now reads as `fleet-not-ready` |
-| Server | It never sends the new source. After a rollback, an older server cannot read an install row of this source |
+| Server | It never sends the new source. After a rollback, one install row of this source makes an older server read its whole installs list as unreadable, not that row alone |
 
 `make` and `g++` arrive one tool sync later than this release, as the plan says. Until then, on a box whose system image has no
 compiler, the terminal module's build fails, is shown on the test box card as a failed install, and is tried again.
@@ -418,12 +421,17 @@ compiler, the terminal module's build fails, is shown on the test box card as a 
 
 ### The tests
 
-The fourteen strict expected failures of the tests PR pass, and the two pinned files lose their markers and nothing else. The scenario
-that loads the module (OVD-S212) has no Linux-only guard, so what it answers on a Mac is not measured.
+The fourteen strict expected failures of the tests PR pass at umask 022, and the two pinned files lose their markers and nothing else.
+At umask 002, five agent cases and one server case failed before review round 1 (review 6651): three in
+`testbox-terminal-module.test.ts`, two in the pinned agent file and one in the pinned server file. Their fixtures made the release tree
+writable by its group, which `install-post` refuses, as it should. The first file now sets its own modes and passes at both. The three
+pinned cases still fail at 002, until a later tests change. The scenario that loads the module (OVD-S212) has no Linux-only guard, so
+what it answers on a Mac is not measured.
 
 | New file | What it holds |
 |---|---|
 | `agent/test/twg-release.test.ts` | The arms of the check, the capture and the package that the scenarios leave open |
+| `agent/test/twg-desk-registry.test.ts` | The service's own wiring asks the box's configured registry, and never npm's own address |
 | `agent/test/testbox-terminal-module.test.ts` | What `install-post` refuses, when a build is due, and what the card says of one that failed |
 | `server/test/twg-capture-program.test.ts` | The program against a stand-in for the binary, compiled and started through a link as the unit starts it |
 | `pwa/test/kit-install-capture.test.ts` | The button, the release's name on the confirm screen, and the sentence of a box not yet applied |
@@ -453,6 +461,11 @@ Eleven survived the first run. Two were already caught by `testbox-box-package`,
 their own: another binary at the release's address beside a good tarball, an output with too many files or bytes, a record over its limit, a
 folder opened after the module was placed, a failed `help describe` that still printed a contract, and a batch of eleven. The last two
 are the ones that change nothing.
+
+The 153 are a list of my own, not every guard. Review 6651 found eight single lines that no test held, and review round 1 gave each a
+test that goes red without it, measured one at a time: the stop signal at the time bound, and the look at it before the unit starts (also
+measured with both gone); the mode of the kept binary's folder; the package's commit compared on its own; the hash check before the last
+run; the box's configured registry; the mode of the placed module and its note; and the regular-file check on the tarball's `bin/twg`.
 
 ### What only a real box shows
 

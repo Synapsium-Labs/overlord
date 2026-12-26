@@ -4,13 +4,14 @@
 // binary.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { twgContentIdOf } from '../../server/src/kit/installDecide.js';
 import { KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES } from '../../shared/kitCheck.js';
 import { TWG_RELEASE, type TwgRelease } from '../../shared/twgManifest.js';
 import { boundedExec, SERVICE_PATH } from '../src/testbox/exec.js';
+import { KIT_FETCH_MAX_FILE_BYTES, kitInstallDir, runKitFetch } from '../src/testbox/kitFetch.js';
 import { Refuse } from '../src/testbox/kitRefuse.js';
 import { captureTwg, checkedTwgOf, holdsCheckedTwg, unitCapture, type TwgDeps } from '../src/testbox/twgCapture.js';
 import { readCaptureOutput, readCaptureReason, twgContentId, twgPackageFiles, TWG_SKILLS } from '../src/testbox/twgPackage.js';
@@ -27,12 +28,12 @@ const refusal = async (p: Promise<unknown>): Promise<string> => {
   try { await p; return 'passed'; } catch (e) { if (e instanceof Refuse) return `${e.refusal}: ${e.detail}`; throw e; }
 };
 
-/** A whole release at fixture addresses; `over` replaces what one address answers. */
-function release(over: Record<string, () => Response> = {}) {
+/** A whole release at fixture addresses; `over` replaces what one address answers, `pack` what the tarball holds at `bin/twg`. */
+function release(over: Record<string, () => Response> = {}, pack: (file: string, binary: Buffer) => void = writeFileSync) {
   const root = mkTmp('ccrc-twg-rel-');
   const binary = Buffer.from('#!/bin/sh\n# the build\n');
   mkdirSync(path.join(root, 'package', 'bin'), { recursive: true });
-  writeFileSync(path.join(root, 'package', 'bin', 'twg'), binary);
+  pack(path.join(root, 'package', 'bin', 'twg'), binary);
   execFileSync('tar', ['-czf', path.join(root, 'p.tgz'), '-C', root, 'package']);
   const tgz = readFileSync(path.join(root, 'p.tgz'));
   const integrity = `sha512-${createHash('sha512').update(tgz).digest('base64')}`;
@@ -72,6 +73,11 @@ describe('the check of a release', () => {
     const at = 'https://release.example.invalid';
     expect(await refusal(release({ [`${at}/twg`]: () => new Response('#!/bin/sh\n# another build\n') }).check()))
       .toBe('twg-release-mismatch: the binary at the release\'s address is not the pinned one (its SHA-256 differs)');
+  });
+
+  it('refuses a tarball whose bin/twg is a link, although it leads to the binary already checked', async () => {
+    expect(await refusal(release({}, (file) => symlinkSync('../../twg', file)).check()))
+      .toBe('twg-release-mismatch: the bin/twg inside the tarball is not the checked binary');
   });
 
   it('says a file it could not read is unread, never that the release is another one', async () => {
@@ -138,6 +144,44 @@ describe('one capture', () => {
     await capture(r, box, TWO).go();
     expect([holdsCheckedTwg(box, ONE), holdsCheckedTwg(box, TWO)]).toEqual([false, true]);
     expect(existsSync(path.join(box, 'twg', 'not-a-manifest')), 'only a manifest\'s folder is dropped').toBe(true);
+  });
+
+  it('opens the kept binary\'s folder to the capture\'s user, whatever mode it had', async () => {
+    const r = release();
+    const box = path.join(r.root, 'box');
+    const kept = path.dirname(checkedTwgOf(box, ONE));
+    mkdirSync(kept, { recursive: true });
+    chmodSync(kept, 0o700);
+    await capture(r, box, ONE).go();
+    expect((lstatSync(kept).mode & 0o777).toString(8)).toBe('755');
+  });
+
+  it('past its time bound the downloads are told to stop, and the vendor\'s binary is never started', async () => {
+    const r = release();
+    const box = path.join(r.root, 'box');
+    const signals: AbortSignal[] = [];
+    const ran: string[] = [];
+    // The unpacking, the check's last step, ends only after the whole fetch has already answered.
+    let answered!: () => void;
+    const afterAnswer = new Promise<void>((resolve) => { answered = resolve; });
+    const id = '1'.padStart(32, '0');
+    const end = await runKitFetch({
+      root: box, now: () => 0, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES, deadlineMs: 300,
+      shell: async () => { throw new Error('no git for a release'); }, remoteUrlOf: () => { throw new Error('no repository'); },
+      tar: async (cmd, args) => { await afterAnswer; return tar(cmd, args); },
+      twg: {
+        ...r.deps, manifest: ONE, sys: { loaded: async () => true }, capture: async (b) => { ran.push(b); return output(r.root); },
+        fetch: (async (u: string, init: RequestInit) => { signals.push(init.signal!); return r.deps.fetch(u); }) as typeof fetch,
+      },
+    }, id, { kind: 'twg-release', manifest: ONE });
+    expect(end).toMatchObject({ state: 'ended', refusal: 'fetch-failed', detail: 'the fetch passed its time bound', check: null });
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.filter((s) => !s.aborted), 'every download was told to stop').toEqual([]);
+
+    expect(existsSync(kitInstallDir(box, id)), 'the run itself has not ended yet').toBe(true);
+    answered();
+    await vi.waitFor(() => { expect(existsSync(kitInstallDir(box, id))).toBe(false); }, 10_000);
+    expect(ran).toEqual([]);
   });
 
   it('fetches nothing for another manifest, a box without the unit, or a system manager that does not say', async () => {
