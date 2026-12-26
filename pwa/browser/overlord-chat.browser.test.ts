@@ -932,7 +932,7 @@ it.fails('Verified work has one keyboard disclosure and keeps the answer and unc
     const work = { answerAt: 12, toolCount: 1 };
     const entries = [
       replyEntry(100, NOW - 60000, { text: 'Legacy warning\n\nKeep this visible' }),
-      replyEntry(101, NOW - 30000, { text: '🔎 Checking\n\n**Ready**\n\nReview first', work }),
+      replyEntry(101, NOW - 30000, { text: '🟢 Checking\n\n**Ready**\n\nReview first', work }),
     ];
     const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
       ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
@@ -943,10 +943,10 @@ it.fails('Verified work has one keyboard disclosure and keeps the answer and unc
       await answers.filter({ hasText: 'Review first' }).waitFor({ timeout: 15000 });
       expect(await answers.filter({ hasText: 'Legacy warning' }).count()).toBe(1);
       expect(await answers.locator('strong').allTextContents()).toContain('Ready');
-      const control = page.getByRole('button', { name: /1 tool call$/ });
+      const control = page.getByRole('button', { name: '1 tool call' });
       expect(await control.count()).toBe(1);
       expect(await control.getAttribute('aria-expanded')).toBe('false');
-      const progress = page.getByText('🔎 Checking', { exact: true });
+      const progress = page.getByText('🟢 Checking', { exact: true });
       expect(await progress.isVisible()).toBe(false);
       await control.press('Enter');
       expect(await progress.isVisible()).toBe(true);

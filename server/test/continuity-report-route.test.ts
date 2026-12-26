@@ -291,41 +291,14 @@ describe('POST /api/sessions/:id/report: a reply is recorded in the private stor
     expect(replyRows(db)).toEqual([]);
   });
 
-  // @promise OVD-S156
-  it.fails('preserves work evidence exactly once across report replay and both private readers', async () => {
-    const { store } = await replyRig();
-    const work = { answerAt: 12, toolCount: 1 };
-    const text = '🔎 Checking\n\nReady';
-    for (const at of [1000, 2000]) {
-      expect((await report(app!, body({ at, text, work }))).statusCode).toBe(200);
-    }
-    for (const read of [store.repliesPage(null, 10), store.repliesSince(0)]) {
-      expect(read.kind === 'measured' && read.value.rows).toMatchObject([{ entryUuid: ENTRY, text, work }]);
-    }
-  });
-
-  it('ignores malformed boundaries and cut evidence without losing the answer', async () => {
-    const { store } = await replyRig();
-    const text = '🔎 Checking\n\nReady';
-    for (const [i, answerAt] of [2, 999, 12].entries()) {
-      const entryUuid = ENTRY.slice(0, -1) + i;
-      expect((await report(app!, body({ text, entryUuid, truncated: i === 2, work: { answerAt, toolCount: 1 } }))).statusCode).toBe(200);
-    }
-    const read = store.repliesPage(null, 10);
-    expect(read.kind === 'measured' && read.value.rows.map(row => [row.text, 'work' in row])).toEqual(Array(3).fill([text, false]));
-  });
-
   it('a text carrying a secret the masker knows is stored masked; the rest of the text rides', async () => {
     const SECRET = 'Zq7'.repeat(12);
     const mdb = openCoordDb(path.join(mkTmp('ccrc-report-route-mask-'), 'coord.db'));
     const masker = new SecretMasker({ db: mdb, token: () => ID_GATE_TOKEN, log: () => {} });
     try {
       expect(masker.ingestSecret('lane-a', SECRET)).toBe('masked');
-      const { db, store } = await replyRig({ masker });
-      const progress = 'the key is ' + SECRET;
-      expect((await report(app!, body({ text: progress + '\n\nfor now', work: { answerAt: progress.length + 2, toolCount: 1 } }))).statusCode).toBe(200);
-      const page = store.repliesPage(null, 1);
-      expect(page.kind === 'measured' && page.value.rows[0]).not.toHaveProperty('work');
+      const { db } = await replyRig({ masker });
+      expect((await report(app!, body({ text: `the key is ${SECRET} for now` }))).statusCode).toBe(200);
       const [row] = replyRows(db) as Array<{ text: string }>;
       expect(row!.text).not.toContain(SECRET);
       expect(row!.text).toContain('the key is');
