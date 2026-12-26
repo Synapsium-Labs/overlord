@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isReleaseTag } from '../../../shared/api.js';
+import { TWG_MANIFEST, TWG_REGISTRY, TWG_RELEASE } from '../../../shared/twgManifest.js';
 import { readTestboxFrame } from '../../../shared/testbox.js';
 import { startedAsProgram } from './entry.js';
 import { BOX_PATHS, encodeReady, READY_FILE, type BoxPaths } from './boxFiles.js';
@@ -52,6 +53,7 @@ import { FRAME_HANDLERS, TestboxService, type Conn, type PristineDeps } from './
 import { systemctlManager, type SystemManager } from './systemd.js';
 import { toolsSettings } from './tools.js';
 import { attachToolSync, statusOf, ToolSync, toolSyncOf } from './toolsync.js';
+import { holdsCheckedTwg, unitCapture } from './twgCapture.js';
 import { boundedExec, SERVICE_PATH, SHORT_BOUND_MS } from './exec.js';
 
 /** WebSocket close code for a frame the service will not take (RFC 6455 "policy violation"). */
@@ -334,9 +336,17 @@ export function captureRunnerFor(root: string, tmuxBase: string, toolsPath: () =
 /** The kit desk (Kit W25): the role from the box's own lines, and the runner with git behind `kitShell` (the cap and the empty
  *  environment are the runner's own, so the exec's environment is only `PATH` and `LANG`), GitHub's URL, the service's `tar`, and
  *  every call bounded by the kit deadline. */
-export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now(), run?: KitDeskDeps['run']): KitDesk {
+export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now(), run?: KitDeskDeps['run'], sys?: SystemManager): KitDesk {
   const exec = boundedExec({ PATH: SERVICE_PATH, LANG: 'C' }, TESTBOX_KIT_DEADLINE_MS);
-  const deps = { shell: kitShell(exec), remoteUrlOf: githubUrlOf, root: cfg.root, tar: exec, now, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES };
+  // Kit wave 23: the Atlassian CLI's release, checked against this release's own pins and captured by its own unit. The registry is the
+  // upstream the box's proxy reads, the one registry its firewall opens to the service.
+  const twg = sys === undefined ? {} : { twg: {
+    manifest: TWG_MANIFEST.id, release: TWG_RELEASE, registry: TWG_REGISTRY,
+    // Read when a capture runs: `registryFor` has refused a bad line at the service's start.
+    get registryBase(): string { return registrySettings(cfg.lines, hostPort).upstream; },
+    fetch: globalThis.fetch, sys, capture: unitCapture(sys),
+  } };
+  const deps = { shell: kitShell(exec), remoteUrlOf: githubUrlOf, root: cfg.root, tar: exec, now, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES, ...twg };
   // `run` is a test's seam (the real one reaches GitHub); the service never passes one.
   return new KitDesk({ role: probeRole(cfg.lines), run: run ?? ((id, source) => runKitFetch(deps, id, source)), root: cfg.root });
 }
@@ -466,7 +476,9 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
     // Spec 2026-11-22 PR 3b: the capture's tools are the current set's when each capture starts, and it starts only while
     // the box admits work (gate G2).
     captures: captureDeskFor(cfg, { ...seams.capture, release: facts.release, toolsPath: () => tools.bin(), admitting: () => tools.admitting() }),
-    kits: kitDeskFor(cfg, seams.box?.now),
+    kits: kitDeskFor(cfg, seams.box?.now, undefined, sys),
+    // Kit wave 23: the compiled module the CLI's sign-in needs, built for this release once the box holds the checked CLI.
+    terminal: { tree: release, held: () => holdsCheckedTwg(cfg.root, TWG_MANIFEST.id) },
     // D-8907: a submission queued while a drain has the queue on disk goes there at once; a cancel for a run on disk
     // removes it there; and a run on disk keeps its id.
     queued: () => drain.queued(), cancelHandedOver: (id) => tools.cancelHandedOver(id), handedOver: (id) => tools.handedOver(id),

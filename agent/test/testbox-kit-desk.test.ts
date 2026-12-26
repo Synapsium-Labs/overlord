@@ -3,9 +3,10 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { KIT_INSTALL_TTL_MS, type KitInstallSource, type KitStateFrame, type KitSubmit } from '../../shared/kitInstall.js';
 import { readTestboxFrame } from '../../shared/testbox.js';
+import { TWG_MANIFEST } from '../../shared/twgManifest.js';
 import type { MirrorOps } from '../src/testbox/mirror.js';
 import { FRAME_HANDLERS, TestboxService, type Conn, type ServiceSettings } from '../src/testbox/service.js';
 import type { SystemManager } from '../src/testbox/systemd.js';
@@ -317,6 +318,41 @@ describe('the entry point composes the kit desk (main.ts)', () => {
     await FRAME_HANDLERS['kit.act']!(svc, { t: 'kit.act', installId: ID(1), act: 'drop', tarSha256: null }, c);
     expect(refused).toEqual([]);
     expect(sent).toEqual([{ t: 'kit.acted', installId: ID(1), act: 'drop', outcome: 'absent' }]);
+  });
+
+  it('serviceFor wires the Atlassian CLI\'s capture and the terminal module: the unit is asked for before a fetch, and a held binary starts the build', async () => {
+    const { cfg, root } = cfgOf(true);
+    const dir = mkTmp('kit-main-twg-');
+    const release = path.join(dir, 'release');
+    for (const f of ['server/package.json', 'server/package-lock.json', 'server/scripts/fix-node-pty-helper.mjs', 'agent/package.json']) {
+      mkdirSync(path.dirname(path.join(release, f)), { recursive: true });
+      writeFileSync(path.join(release, f), '{}');
+    }
+    writeFileSync(path.join(release, 'build.json'), '{"version":"v1.2.3"}');
+    const asked: string[] = [];
+    const ran: string[] = [];
+    const sys = {
+      loaded: async (u: string) => { asked.push(u); return false; }, run: async (u: string) => { ran.push(u); return { exit: 1, result: 'exit-code' }; },
+      active: async () => false, stop: async () => undefined,
+    } as SystemManager;
+    const svc = serviceFor(cfg, release, () => undefined, { sys, box: { runtimeDir: path.join(dir, 'svc'), drainRequest: path.join(dir, 'request'), now: () => T0 } });
+    const { c, sent } = conn();
+    await FRAME_HANDLERS['kit.submit']!(svc, { t: 'kit.submit', installId: ID(1), source: { kind: 'twg-release', manifest: TWG_MANIFEST.id } }, c);
+    await vi.waitFor(() => { expect(sent.at(-1)).toMatchObject({ state: 'ended', refusal: 'twg-box-not-applied', check: null }); });
+    expect(asked).toEqual(['ccrc-testbox-twg-capture.service']);
+
+    await svc.tick();
+    await svc.idle();
+    expect(ran, 'no binary is held').toEqual([]);
+    mkdirSync(path.join(root, 'twg', TWG_MANIFEST.id), { recursive: true });
+    writeFileSync(path.join(root, 'twg', TWG_MANIFEST.id, 'twg'), 'held');
+    await svc.tick();
+    await svc.idle();
+    expect(ran).toContain('ccrc-testbox-install.service');
+    const spec = readFileSync(path.join(root, 'specs', 'install'), 'utf8').split('\0');
+    expect(spec).toContain('Lv1.2.3');
+    expect(spec).toContain(`Q${process.versions.node}`);
+    expect(spec.filter((r) => /^[YZ]/.test(r))).toEqual([]);
   });
 
   it('kitDeskFor reads the role from the box\'s own lines: a node with no box key refuses not-test-box, a test box runs', async () => {

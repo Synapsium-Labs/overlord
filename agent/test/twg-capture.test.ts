@@ -825,7 +825,7 @@ tbs_units`;
 
 describe('the terminal module of a release tree', () => {
   // @promise OVD-S211
-  it.fails('is built from that release\'s lockfile by the install user, placed as root\'s, and built again for a new Node version', async () => {
+  it('is built from that release\'s lockfile by the install user, placed as root\'s, and built again for a new Node version', async () => {
     const root = mkTmp('ccrc-twg-pty-');
     try {
       const hex = (b: Uint8Array | string): string => createHash('sha256').update(b).digest('hex');
@@ -1020,7 +1020,7 @@ exit "$s"
   }, 120_000);
 
   // @promise OVD-S213
-  it.fails('is not placed from a build that left a link at the file or at a folder above it, nor for a name that is no release tag', async () => {
+  it('is not placed from a build that left a link at the file or at a folder above it, nor for a name that is no release tag', async () => {
     const root = mkTmp('ccrc-twg-links-');
     try {
       const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text, { mode }); };

@@ -576,7 +576,7 @@ describe('tools-sync on a fixture box laid out as TB7\'s bootstrap leaves it (D-
     // 5. The OS packages at the measured versions, through the package manager.
     const apt = readFileSync(path.join(path.dirname(b.root), 'apt-argv'), 'utf8').trim().split('\n');
     expect(apt).toEqual(['-q update', '-q install -y --no-install-recommends libnss3 libgbm1 libasound2t64 libcurl4',
-      '-q install -y --no-install-recommends --allow-downgrades python3=3.12.3-0ubuntu2 git=1:2.43.0-1ubuntu7 tmux=3.4-1ubuntu0.1 strace jq']);
+      '-q install -y --no-install-recommends --allow-downgrades python3=3.12.3-0ubuntu2 git=1:2.43.0-1ubuntu7 tmux=3.4-1ubuntu0.1 strace jq make g++']);
     // 6. The set, the release's server/ and agent/ production dependencies (the test service imports ws, D-7568), the
     // two switches and the takeover file.
     const set = linkOf(path.join(b.tools, 'current'));
@@ -803,7 +803,7 @@ describe('a tool that fails leaves current and the installed release unchanged',
     const r = await sync(b);
     expect(r.code, r.stderr).toBe(0);
     const apt = readFileSync(path.join(path.dirname(b.root), 'apt-argv'), 'utf8').trim().split('\n');
-    expect(apt[apt.length - 1]).toBe('-q install -y --no-install-recommends --allow-downgrades python3 python3.12=3.12.3-1ubuntu0.4 git=1:2.43.0-1ubuntu7 tmux=3.4a-2ubuntu0.2 strace jq');
+    expect(apt[apt.length - 1]).toBe('-q install -y --no-install-recommends --allow-downgrades python3 python3.12=3.12.3-1ubuntu0.4 git=1:2.43.0-1ubuntu7 tmux=3.4a-2ubuntu0.2 strace jq make g++');
     // an exact package version still wins over a lettered one beside it
     writeFileSync(path.join(fx, 'tmux'), 'tmux | 3.4a-2 | http://mirror.testbox.invalid noble-updates/main amd64 Packages\n tmux | 3.4-1ubuntu0.1 | http://mirror.testbox.invalid noble/main amd64 Packages\n');
     resetLogs();
@@ -1781,8 +1781,9 @@ const filesUnder = (rel: string): string[] => {
 };
 
 /** A line that does provenance verification's work itself: names the bundle, the sums or the manifest, runs the verifier
- *  or admits an unsigned release. */
-const PROVENANCE = /sigstore|SHA256SUMS|MANIFEST|verify-provenance|allow-unsigned|sha256sum -c|--blob\b/;
+ *  or admits an unsigned release. `TWG_MANIFEST` is another thing by that name: the list of commands `twg` may run
+ *  (`shared/twgManifest.ts`), and no part of ccrc's own release. */
+const PROVENANCE = /sigstore|SHA256SUMS|(?<!\bTWG_|\bKIT_TWG_)MANIFEST|verify-provenance|allow-unsigned|sha256sum -c|--blob\b/;
 const provenanceCopies = (files: Record<string, string>): string[] =>
   Object.entries(files).flatMap(([f, t]) => (f.endsWith('.ts') ? tsCode(t) : shellCode(t)).filter((l) => PROVENANCE.test(l)).map((l) => `${f}: ${l.trim()}`));
 const boxFiles = (): Record<string, string> =>
@@ -1804,6 +1805,12 @@ const INSTALLER_MANIFEST_CHECK = 'deploy/testbox/box-steps: ( cd "$1" && _plat_s
 describe('counted exits (D-7408, D-7457)', () => {
   it('copies of the provenance verification logic outside ccd/ccrc and deploy/verify-provenance.mjs: 0 (TB7\'s installer MANIFEST line the one named exception, D-7568)', async () => {
     expect(provenanceCopies(boxFiles())).toEqual([INSTALLER_MANIFEST_CHECK]);
+  });
+  it('CONTROL: the Atlassian CLI\'s command manifest is not ccrc\'s release manifest, and a line naming both is counted', () => {
+    const of = (l: string): string[] => provenanceCopies({ 'agent/src/testbox/x.ts': l });
+    expect(of("import { TWG_MANIFEST } from './a.js'; const r = KIT_TWG_MANIFEST_RE;")).toEqual([]);
+    expect(of("check(TWG_MANIFEST.id, 'MANIFEST');")).toHaveLength(1);
+    expect(of("read('OTHER_MANIFEST');")).toHaveLength(1);
   });
   it('mutation: a sums check of its own in the tools script is counted', async () => {
     const t = read('deploy/testbox/bin/tools-sync').replace('_upd_fetch 0 >/dev/null', '( cd "$stage" && sha256sum -c SHA256SUMS )');

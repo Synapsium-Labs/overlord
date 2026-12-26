@@ -10,7 +10,23 @@
 # or still the install user's. A key that already has a pristine install is refused. `clean@install` removes
 # `install/run` afterwards, whatever the end.
 # It reads no config file and no test box variable; every value comes from the spec the service wrote.
+#
+# A spec that names a RELEASE instead of a key (`L<tag>` and `Q<node version>`; Kit wave 23, spec
+# docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 5.1 "The terminal module") makes no pristine install. It
+# places one file of the build, node-pty's compiled module, in that release's tree, where node-pty looks first:
+#   - the service that wrote the spec is not root, so the tag is taken in its strict form alone, and the tree is worked out from
+#     this program's own place (`<tools>/release/<any>/deploy/testbox/bin/install-post` -> `<tools>/release/<tag>`), never from
+#     the spec; the release the `installed` link names by now may be another one;
+#   - the build's folders are the install user's, who ran the packages' own scripts in them, so nothing there is trusted: every
+#     folder on the way must be a real directory and the file a regular one, no link at any step, and the file is READ AS THAT USER
+#     (`setpriv`), so a name swapped after the check leads only to what that user may read anyway;
+#   - root WRITES THE BYTES to a file of its own and renames that. Never a copy, a rename or an archive of the build's file, each
+#     of which can carry its owner along; and no path outside the build is given to another user;
+#   - the placed file and every folder above it in the tree must be the user's this runs as (root, on a box) and writable by no
+#     group and no other user, or it refuses. A refusal leaves the tree as it was.
+# It never runs or loads the file. The note beside it, `pty.node.json`, holds the release, the Node version and the SHA-256.
 set -euo pipefail
+umask 022
 
 die() { printf 'ccrc-testbox-install-post: %s\n' "$*" >&2; exit 1; }
 
@@ -22,6 +38,9 @@ header=
 run=
 pkg=
 key=
+tag=
+node=
+user=
 while IFS= read -r -d '' rec; do
   if [ -z "$header" ]; then
     [ "$rec" = ccrc-testbox-spec ] || die "not a test box spec: $spec"
@@ -32,13 +51,84 @@ while IFS= read -r -d '' rec; do
     D*) run=${rec:1} ;;
     P*) pkg=${rec:1} ;;
     Y*) key=${rec:1} ;;
+    L*) tag=${rec:1} ;;
+    Q*) node=${rec:1} ;;
+    U*) user=${rec:1} ;;
     *) ;;
   esac
 done < "$spec"
 
-[ -n "$run" ] && [ -n "$pkg" ] && [ -n "$key" ] || die "the spec names no install directory, package or key"
+[ -n "$run" ] && [ -n "$pkg" ] && [ -n "$key$tag" ] || die "the spec names no install directory, package or key"
+[ -z "$key" ] || [ -z "$tag" ] || die "the spec names a key and a release"
 case $run in /*/install/run) ;; *) die "not the install directory: $run" ;; esac
 case $pkg in *[!A-Za-z0-9._-]*|''|.|..) die "not a package: $pkg" ;; esac
+
+if [ -n "$tag" ]; then
+  tmp=
+  note=
+  trap 'rm -f -- ${tmp:+"$tmp"} ${note:+"$note"}' EXIT
+  [[ $tag =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] || die "not a release tag"
+  [[ $node =~ ^[0-9]{1,4}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] || die "not a Node version"
+  case $user in *[!a-z0-9_-]*|'') die "not an install user" ;; esac
+  self=$(cd -- "$(dirname -- "$0")" && pwd)
+  case $self in */release/*/deploy/testbox/bin) ;; *) die "not run from a release tree: $self" ;; esac
+  here=${self%/deploy/testbox/bin}
+  tree=${here%/*}/$tag
+
+  # `own <path> <d|->`: a real directory or a regular file of this user's, which no group and no other user may write.
+  me=$(id -u)
+  own() {
+    local mode links uid rest
+    read -r mode links uid rest < <(ls -ldn -- "$1") || return 1
+    case $mode in "$2"*) ;; *) return 1 ;; esac
+    case $mode in ?????w*|????????w*) return 1 ;; esac
+    [ "$uid" = "$me" ]
+  }
+  into=$tree
+  own "$into" d || die "not a release tree that is root's alone: $into"
+  for step in server node_modules node-pty; do
+    into=$into/$step
+    own "$into" d || die "a folder of the release tree is not root's alone: $into"
+  done
+  for step in build build/Release; do
+    if [ -e "$into/$step" ] || [ -L "$into/$step" ]; then own "$into/$step" d || die "a folder of the release tree is not root's alone: $into/$step"; fi
+  done
+  dst=$into/build/Release/pty.node
+  for f in "$dst" "$dst.json"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then own "$f" - || die "a file in the release tree is not root's alone: $f"; fi
+  done
+
+  src=$run/build
+  for step in "$pkg" node_modules node-pty build Release; do
+    src=$src/$step
+    [ -d "$src" ] && [ ! -L "$src" ] || die "the build left no folder there, or a link: $step"
+  done
+  src=$src/pty.node
+  [ -f "$src" ] && [ ! -L "$src" ] || die "the build left no terminal module, or not a regular file"
+  u=$(id -u -- "$user") && g=$(id -g -- "$user") || die "no install user on this box"
+  case $u.$g in *[!0-9.]*|.*|*.|0.*|*.0) die "the install user is not an ordinary user" ;; esac
+  max=$((32 * 1024 * 1024))
+  tmp=$(mktemp "$into/.pty.node.XXXXXX")
+  setpriv --reuid="$u" --regid="$g" --clear-groups --inh-caps=-all --reset-env -- head -c "$((max + 1))" -- "$src" > "$tmp" \
+    || die "the install user cannot read the terminal module"
+  size=$(wc -c < "$tmp")
+  [ "$size" -gt 0 ] && [ "$size" -le "$max" ] || die "the terminal module is empty or over $max bytes"
+  sum=$( { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } < "$tmp")
+  note=$(mktemp "$into/.pty.node.json.XXXXXX")
+  printf '{"release":"%s","node":"%s","sha256":"%s"}\n' "$tag" "$node" "${sum%% *}" > "$note"
+  chmod 0644 "$tmp" "$note"
+
+  mkdir -p -- "$into/build/Release"
+  mv -f -- "$tmp" "$dst"
+  mv -f -- "$note" "$dst.json"
+  tmp=
+  note=
+  for f in "$into/build d" "$into/build/Release d" "$dst -" "$dst.json -"; do
+    own "${f% *}" "${f##* }" || { rm -f -- "$dst" "$dst.json"; rmdir -- "$into/build/Release" "$into/build" 2>/dev/null || true; die "what was placed is not root's alone: ${f% *}"; }
+  done
+  exit 0
+fi
+
 [[ $key =~ ^[0-9a-f]{64}$ ]] || die "not an install key: $key"
 root=${run%/install/run}
 
