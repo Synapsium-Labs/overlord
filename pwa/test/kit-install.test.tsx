@@ -7,7 +7,6 @@ import {
   KIT_DELIVERY_REFUSALS, KIT_DELIVERY_REFUSAL_SENTENCE, KIT_FETCH_REFUSALS, KIT_FETCH_REFUSAL_SENTENCE, type KitCheckedPackage, type KitInstallState,
   type KitInstallView,
 } from '../../shared/kitInstall';
-import { TWG_MANIFEST, TWG_RELEASE } from '../../shared/twgManifest';
 import { ApiError, api } from '../src/lib/api';
 import { KitScreen } from '../src/kit/KitScreen';
 import { INSTALL_WORDS, INSTALL_DOOR_SENTENCE } from '../src/kit/kitInstallWords';
@@ -261,41 +260,6 @@ describe('Not now, and the doors\' refusals', () => {
     fireEvent.click(button('Check it'));
     await settle();
     expect(startSpy).toHaveBeenCalledWith({ kind: 'marketplace-plugin', repo: 'owner-a/repo-a', plugin: 'pkg-a', ref: null });
-  });
-});
-
-describe('the Atlassian CLI\'s own package (Kit wave 23)', () => {
-  const source = { kind: 'twg-release', manifest: TWG_MANIFEST.id } as const;
-  it('one button starts the capture of the pinned release, whatever the form holds, and the release is named beside it', async () => {
-    await open([]);
-    expect(root().querySelector('[data-kit-install-capture]')!.textContent).toContain(`Atlassian CLI ${TWG_RELEASE.version}`);
-    fireEvent.change(document.getElementById('kit-install-repo')!, { target: { value: 'not a repo' } });
-    fireEvent.click(button('Capture the Atlassian CLI package'));
-    await settle();
-    expect(startSpy.mock.calls).toEqual([[source]]);
-    expect(root().querySelector('[data-kit-install-nosource]')).toBeNull();
-  });
-
-  it('the confirm screen names the release, and never the manifest\'s id', async () => {
-    await open([installOf({ source })]);
-    const row = root().querySelector<HTMLElement>('[data-kit-install-row]')!;
-    expect(row.querySelector('.kit-name')!.textContent).toBe(`Atlassian CLI ${TWG_RELEASE.version}`);
-    expect(root().textContent).not.toContain(TWG_MANIFEST.id);
-  });
-
-  it('a box without the unit yet says to apply the release', async () => {
-    await open([installOf({ source, state: 'refused', refusal: 'twg-box-not-applied', check: null })]);
-    expect(root().querySelector('[data-kit-install-refusal]')!.textContent).toBe(KIT_FETCH_REFUSAL_SENTENCE['twg-box-not-applied']);
-    expect(KIT_FETCH_REFUSAL_SENTENCE['twg-box-not-applied']).toContain('Apply release');
-  });
-
-  it('an unseeded store holds the capture too', async () => {
-    otherReads();
-    listSpy.mockResolvedValue(view([]));
-    vi.spyOn(api, 'kitStore').mockResolvedValue(view({ ok: true, seeded: false, seededAt: null, packages: [], sources: [], layers: [] }));
-    render(<KitScreen stepUpDeps={{ client: client() }} />);
-    await settle();
-    expect(button('Capture the Atlassian CLI package')).toHaveProperty('disabled', true);
   });
 });
 

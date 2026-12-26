@@ -78,8 +78,8 @@ if [ -n "$tag" ]; then
   # `own <path> <d|->`: a real directory or a regular file of this user's, which no group and no other user may write.
   me=$(id -u)
   own() {
-    local mode links uid rest
-    read -r mode links uid rest < <(ls -ldn -- "$1") || return 1
+    local mode uid
+    read -r mode _ uid _ < <(ls -ldn -- "$1") || return 1
     case $mode in "$2"*) ;; *) return 1 ;; esac
     case $mode in ?????w*|????????w*) return 1 ;; esac
     [ "$uid" = "$me" ]

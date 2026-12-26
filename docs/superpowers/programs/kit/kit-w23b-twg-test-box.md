@@ -426,7 +426,11 @@ characters shorter, and the scenario that loads the module (OVD-S212) runs on Li
 | `agent/test/twg-release.test.ts` | The arms of the check, the capture and the package that the scenarios leave open |
 | `agent/test/testbox-terminal-module.test.ts` | What `install-post` refuses, when a build is due, and what the card says of one that failed |
 | `server/test/twg-capture-program.test.ts` | The program against a stand-in for the binary, compiled and started through a link as the unit starts it |
+| `pwa/test/kit-install-capture.test.ts` | The button, the release's name on the confirm screen, and the sentence of a box not yet applied |
 | `server/test/twg-install-source.test.ts` | The source, the contract's grammar, the binding to the pins, the reserved name, and the gateway row's package |
+
+The box fixture's stand-in for `nft` now answers for the address sets a loaded firewall declares, and refuses a batch that names another.
+It is a small program `server/test/testboxBoxFixture.ts` writes before the existing stand-in, which is unchanged.
 
 `agent/test/testbox-kit-desk.test.ts` starts the real entry point's service, so it fails if either new part is not wired to it.
 

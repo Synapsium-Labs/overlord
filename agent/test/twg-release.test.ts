@@ -4,7 +4,7 @@
 // binary.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { twgContentIdOf } from '../../server/src/kit/installDecide.js';
@@ -17,6 +17,9 @@ import { readCaptureOutput, readCaptureReason, twgContentId, twgPackageFiles, TW
 import { checkTwgRelease, checksumsList, distributedIntegrity, registrySigned, type TwgReleaseDeps } from '../src/testbox/twgRelease.js';
 import { mkTmp } from './tmpHelpers.js';
 
+/** A new folder under a fixture root, which the shared registry already removes. */
+let made = 0;
+const freshDir = (root: string, prefix: string): string => { const d = path.join(root, `${prefix}${++made}`); mkdirSync(d); return d; };
 const hex = (b: string | Buffer, a = 'sha256'): string => createHash(a).update(b).digest('hex');
 const tar = boundedExec({ PATH: SERVICE_PATH, LANG: 'C' }, 30_000);
 const signal = (): AbortSignal => new AbortController().signal;
@@ -53,7 +56,7 @@ function release(over: Record<string, () => Response> = {}) {
     release: pins, registry, registryBase: `${reg}/`,
     fetch: (async (u: string | URL | Request) => { const url = String(u); asked.push(url); return (answers[url] ?? (() => new Response('', { status: 404 })))(); }) as typeof fetch,
   };
-  return { root, at, reg, deps, asked, sig, integrity, binary, check: () => checkTwgRelease(deps, tar, path.join(mkdtempSync(path.join(root, 'c-')), 'r'), signal()) };
+  return { root, at, reg, deps, asked, sig, integrity, binary, check: () => checkTwgRelease(deps, tar, path.join(freshDir(root, 'c-'), 'r'), signal()) };
 }
 
 describe('the check of a release', () => {
@@ -103,7 +106,7 @@ describe('the check of a release', () => {
 const skillText = (s: string): string => `---\nname: ${s}\ndescription: words\n---\nBody of ${s}\n`;
 /** What a capture unit leaves. */
 function output(root: string, over: { upgrade?: unknown } = {}): string {
-  const out = mkdtempSync(path.join(root, 'out-'));
+  const out = freshDir(root, 'out-');
   for (const s of TWG_SKILLS) { mkdirSync(path.join(out, 'skills', s), { recursive: true }); writeFileSync(path.join(out, 'skills', s, 'SKILL.md'), skillText(s)); }
   writeFileSync(path.join(out, 'record.json'), JSON.stringify({ leaves: { 'jira project list': { options: ['--limit'], positionals: 0 } }, upgrade: 'unmeasured', ...over }));
   return out;
@@ -111,7 +114,7 @@ function output(root: string, over: { upgrade?: unknown } = {}): string {
 
 describe('one capture', () => {
   const capture = (r: ReturnType<typeof release>, box: string, manifest: string, over: Partial<TwgDeps> = {}) => {
-    const dir = mkdtempSync(path.join(r.root, 'install-'));
+    const dir = freshDir(r.root, 'install-');
     const ran: string[] = [];
     const deps: TwgDeps = { ...r.deps, manifest, sys: { loaded: async () => true }, capture: async (b) => { ran.push(b); return output(r.root); }, ...over };
     return { ran, dir, go: (m = manifest) => captureTwg(deps, tar, box, dir, m, signal()) };
