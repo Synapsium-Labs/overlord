@@ -568,3 +568,18 @@ describe('the reply readers', () => {
     expect(o.store.replyIdsSince(0).kind).toBe('unmeasured');
   });
 });
+
+// @promise OVD-S156
+it.fails('Both private readers preserve work exactly once after a duplicate delivery', () => {
+  const o = open(dirIn());
+  const work = { answerAt: 12, toolCount: 1 };
+  const text = String.fromCodePoint(128994) + ' Checking\n\nReady';
+  const input = { at: NOW, turnAt: NOW - 5, sessionId: SID, term: 1, entryUuid: uuidOf(1), text, work,
+    answers: [], answersCut: false, opener: 'prompt' as const, carries: [], droppedBefore: null };
+  expect(o.store.recordReply(input)).toMatchObject({ ok: true, value: { replay: false } });
+  expect(o.store.recordReply(input)).toMatchObject({ ok: true, value: { replay: true } });
+  const page = o.store.repliesPage(null, 10);
+  const recent = o.store.repliesSince(0);
+  expect(page.kind === 'measured' && page.value.rows).toMatchObject([{ text, work }]);
+  expect(recent.kind === 'measured' && recent.value).toMatchObject([{ text, work }]);
+});

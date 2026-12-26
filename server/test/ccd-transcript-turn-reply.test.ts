@@ -970,3 +970,34 @@ for (const jq of jqBinaries()) {
     });
   });
 }
+
+// @promise OVD-S156
+it.fails('Reports a scalar boundary only for complete verified work before the final message', () => {
+  const evidence = [];
+  for (const jq of jqBinaries()) {
+    const rows = [
+      user(1, 'go'),
+      asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
+        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', { private: 'omit me' })] } }),
+      toolResult(3, 'call1', 'omit output'),
+      asst(4, [text('Ready'), text('Review first')]),
+    ];
+    const readReport = (source: Rec[], limit: number) => {
+      const f = path.join(dir, 'work-report.jsonl');
+      writeFileSync(f, jsonl(source), 'utf8');
+      const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
+        'include "transcript"; reply_report(.; ""; "lane-a"; 111; 222; $cap)', f],
+        { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(String(r.stdout)) as Rec;
+    };
+    const row = readReport(rows, 512);
+    expect(row['text']).toBe(String.fromCodePoint(128994) + ' Checking\n\nReady\n\nReview first');
+    expect(JSON.stringify(row)).not.toContain('omit');
+    expect(readReport(rows, 16)).not.toHaveProperty('work');
+    expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');
+    expect(readReport(rows.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
+    evidence.push(row['work']);
+  }
+  expect(evidence).toContainEqual({ answerAt: 12, toolCount: 1 });
+});
