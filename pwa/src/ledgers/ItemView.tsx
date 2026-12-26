@@ -65,7 +65,7 @@ import { HandledElsewhere } from '../responses/HandledElsewhere';
 import { useOpenedReceipt } from '../responses/useOpenedReceipt';
 import { SECRET_INPUT } from '../lib/secretInput';
 import { SpecLink } from './GoalsPanel';
-import { linkRuns } from './ledgerLinks';
+import { linkRuns, type ObjectLinks } from './ledgerLinks';
 import { ItemControls, useItemActs, type ItemActs } from './ItemActs';
 import { MigrationBody } from './MigrationBody';
 import { AccountHoldClear } from '../overlord/AccountHoldClear';
@@ -93,10 +93,14 @@ export interface ItemViewProps {
   readonly now: number;
   /** The programme's name and fleet hue for the band; the slug and no hue when the shell has neither. `href` is the programme
    *  view's path (null: the name is words), `specHref` its pinned spec in the Docs reader (null: no Spec link), and
-   *  `homeProject` the repository a document path in the item's text opens in (null: such a path stays text). */
+   *  `homeProject` the repository a document path in the item's text opens in (null: such a path stays text). `repo` is the
+   *  programme's `owner/repo` on the code host, where a pull request or commit in the text opens (null or absent: such a
+   *  reference stays text); `measuredRepos` the measured repositories a qualified reference may name (absent: none). With both
+   *  absent the text's pull request, run and commit references stay words (D-9977). */
   readonly programme?: {
     readonly name: string; readonly hue: ProgHue | null;
     readonly href?: string | null; readonly specHref?: string | null; readonly homeProject?: string | null;
+    readonly repo?: string | null; readonly measuredRepos?: readonly string[];
   };
   /** Sends a secret item's value to its own route (plan PL6). Defaults to the console's client; a test passes its own. */
   readonly saveSecret?: SaveSecret;
@@ -366,8 +370,10 @@ const ACT_WORD: Readonly<Record<ItemWire['history'][number]['act'], string>> = {
  *  F9): an outside page opens in a new tab with no opener, as every outside link of the console does (review 1466 F10); a
  *  console path moves within the app, and a Docs path, at a desk, opens a Docs tab of its own (the Docs tab rule, desktop
  *  polish wave 174). The item's anchor (`ITEM_COMPONENTS`) draws each run as `linkRuns` decided it. */
-function useItemLinks(homeProject: string | null, itemHref: ((id: number) => string | null) | undefined): TextLinkSplitter {
-  return useMemo(() => (text: string) => linkRuns(text, homeProject, itemHref), [homeProject, itemHref]);
+function useItemLinks(
+  homeProject: string | null, itemHref: ((id: number) => string | null) | undefined, objects?: ObjectLinks,
+): TextLinkSplitter {
+  return useMemo(() => (text: string) => linkRuns(text, homeProject, itemHref, objects), [homeProject, itemHref, objects]);
 }
 
 /** An inline item text (a title, an option): its marks in the prose class, drawn inline (`.wi-inline`), so inline code and a
@@ -621,7 +627,14 @@ export function ItemView({ item, onTick, onDismiss, onDecideYourself, programmeL
   const name = programme?.name ?? item.program;
   const href = programme?.href ?? null;
   const home = programme?.homeProject ?? null;
-  const links = useItemLinks(home, itemHref);
+  const repo = programme?.repo;
+  const measuredRepos = programme?.measuredRepos;
+  // Both absent: no object links, as before. The memo keeps `objects` stable for as long as its two inputs are.
+  const objects = useMemo<ObjectLinks | undefined>(
+    () => (repo === undefined && measuredRepos === undefined ? undefined : { repo: repo ?? null, measured: measuredRepos ?? [] }),
+    [repo, measuredRepos],
+  );
+  const links = useItemLinks(home, itemHref, objects);
   const back = cameBackNote(item);
   return (
     <div className="wi">

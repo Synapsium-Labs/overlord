@@ -49,6 +49,7 @@ import { ItemView } from './ItemView';
 import { MIGRATION_BODY_TEXT } from './migrationWords';
 import { homeProjectOf, itemRefIds, programmeSpecHref } from './ledgerLinks';
 import { useItemRead, useItemRefs } from './itemReads';
+import { useRepoSlugs } from './useRepoSlug';
 import {
   BESIDE_LABEL, BETWEEN_ITEMS_LABEL, FROM_QUERY, GONE_WORD, LEFT_LIST_WORD, NEXT_ITEM_LABEL, NEXT_WORD,
   NO_FRAME_WORD, PREVIOUS_ITEM_LABEL, PREVIOUS_WORD, SAVED_ROWS_WORD, backLabel, fromWord, groupByProgramme, itemPath, itemPlace, limitRows,
@@ -135,13 +136,14 @@ export function WaitingList({ store = useFleetStore, scope, emptyWords }: { stor
   const notCurrent = drawn === null ? {} : { notCurrent: drawn.kind === 'saved-list' ? savedListWords(drawn.savedAt, now) : SAVED_ROWS_WORD };
   const listed = drawn?.view ?? view;
   const itemHref = useItemHref(listed === null ? [] : listed.items.flatMap(itemTexts), listed, null);
+  const repoSlugs = useRepoSlugs(true);
   const redirect = call === null || listed === null ? null : callRedirectOf(listed, call, drawn?.kind !== 'saved-list');
   const to = redirect?.at === 'to' && call !== null ? decisionsCallPath(redirect.program, call) : null;
   // After the whole commit (`useReplaceWhen`): on a cold start the shell's router listens only once its own effect has run.
   useReplaceWhen(to);
   return (
     <WaitingScreen view={listed} sessions={drawn?.sessions ?? sessions} runs={runs} now={now} unavailable={unavailable}
-                   programme={programme} {...notCurrent} itemHref={itemHref}
+                   programme={programme} {...notCurrent} itemHref={itemHref} repoSlugs={repoSlugs}
                    {...(redirect === null || redirect.at === 'to' ? {} : { callNotice: { at: redirect.at, words: CALL_REDIRECT_WORDS[redirect.at] } })}
                    {...(scope === undefined ? {} : { scope })} {...(emptyWords === undefined ? {} : { emptyWords })}
                    onFilter={(programme) => navigate(waitingPath(programme), { replace: true })}
@@ -345,6 +347,7 @@ export function ItemListColumn({ param, fleet, store = useFleetStore }: { param:
   const valid = param !== null && Number.isSafeInteger(id);
   const shown = useShownList(valid ? visitOf(id, named) : null);
   const itemHref = useItemHref(view === null ? [] : view.items.flatMap(itemTexts), view, null);
+  const repoSlugs = useRepoSlugs(true);
   if (groups === null || !valid) return fleet;
   const list = shown ?? itemPlace(id, named, groups)?.list ?? settled;
   const drawnGroups = listGroups(list, groups);
@@ -357,7 +360,7 @@ export function ItemListColumn({ param, fleet, store = useFleetStore }: { param:
         {drawnGroups.map((g) => (
           <ListGroup key={g.program ?? ''} group={g} runs={runs} now={now} currentId={id}
                      hue={g.program === null ? null : hues.get(g.program) ?? null}
-                     rowActs={{ acts, runs, enabled: actsEnabled }} itemHref={itemHref}
+                     rowActs={{ acts, runs, enabled: actsEnabled }} itemHref={itemHref} repoSlugs={repoSlugs}
                      onOpenItem={(next) => navigate(itemPath(next, list))} onOpenSession={(sid) => navigate(sessionPath(sid))} />
         ))}
       </aside>
@@ -410,6 +413,8 @@ export function ItemRoute({ id, store = useFleetStore }: { id: number | null; st
   const item = listed ?? fetched;
   const migration = useMigrationRead(item);
   const itemHref = useItemHref(item === null ? [] : itemTexts(item), drawnList, id);
+  const slugs = useRepoSlugs(true);
+  const homeProject = item === null ? null : homeProjectOf(item.program, runs ?? []);
   const now = Date.now();
   const back = place?.list ?? list;
   const way = backWay(named, back, runs);
@@ -441,7 +446,10 @@ export function ItemRoute({ id, store = useFleetStore }: { id: number | null; st
                   href: programmeIsOpenable(item.program) ? programmePath(item.program) : null,
                   // From the list the item is drawn from, the copy included, as the list draws it (review 1556 M3).
                   specHref: drawnList === null ? null : programmeSpecHref(item.program, drawnList.goals, runs ?? []),
-                  homeProject: homeProjectOf(item.program, runs ?? []),
+                  homeProject,
+                  // Where the item's pull request, commit and qualified references open (D-9977): the programme's repository
+                  // and every measured one, from the project list read once.
+                  repo: slugs.repoOf(homeProject), measuredRepos: slugs.measured,
                 }}
                 onTick={async (answer) => {
                   await (answer === undefined ? api.tickItem(item.id) : api.tickItem(item.id, answer));

@@ -26,6 +26,105 @@ const mk = () => createFleetStore({ makeSocket });
 beforeEach(() => { window.localStorage.clear(); vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); })); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); history.replaceState(null, '', '/'); forgetItemReads(); });
 
+describe('ItemRoute: the item text\'s object references (D-9977)', () => {
+  const WHY = 'Landed in PR #12 at b00b4ab4a0; review run 31 passed.';
+  const measured = (slug: string) => ({
+    teamKey: null, override: null, mode: 'private', initiatives: 'on', linearOwner: null, ownsTeam: false,
+    measured: { state: 'measured', visibility: 'private', slug, template: 'absent', at: 1 },
+  });
+  const setup = () => {
+    const store = mk();
+    act(() => store.setState({
+      runsFrameSeen: true, runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [itemView({ id: 5, program: 'prog-a', why: WHY })] }),
+    }));
+    return store;
+  };
+
+  it('the project list is read once and the pull request and commit open in the programme\'s repository', async () => {
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects: [
+      { name: 'project-a', workdir: '/w/project-a', linking: measured('owner-a/repo-a') },
+      { name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') },
+    ] as never });
+    render(<ItemRoute id={5} store={setup()} />);
+    expect(await screen.findByRole('link', { name: 'PR #12' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/12');
+    expect(screen.getByRole('link', { name: 'b00b4ab4a0' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0');
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  // Review Focus 3 at the route (F7 of review 6470): a list that is read but does not measure the item's home project gives
+  // the page no repository. It never borrows another measured one.
+  it.each([
+    ['holds no row for it', [{ name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') }]],
+    ['holds it unmeasured', [
+      { name: 'project-a', workdir: '/w/project-a' },
+      { name: 'project-b', workdir: '/w/project-b', linking: measured('owner-b/repo-b') },
+    ]],
+  ])('a project list that %s leaves the pull request and commit as words; the run still links', async (_how, projects) => {
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects } as never);
+    render(<ItemRoute id={5} store={setup()} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'b00b4ab4a0' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('owner-b/repo-b');
+  });
+
+  it('a project list that cannot be read leaves the pull request and commit as words, without a retry', async () => {
+    const list = vi.spyOn(api, 'projects').mockRejectedValue(new Error('offline'));
+    render(<ItemRoute id={5} store={setup()} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'b00b4ab4a0' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WaitingRoute: the list reads the repositories once and passes them to its rows (D-9979)', () => {
+  const measured = (slug: string) => ({
+    teamKey: null, override: null, mode: 'private', initiatives: 'on', linearOwner: null, ownsTeam: false,
+    measured: { state: 'measured', visibility: 'private', slug, template: 'absent', at: 1 },
+  });
+
+  it('two rows of one programme link their pull request in its repository, from one read of the project list', async () => {
+    const store = mk();
+    act(() => store.setState({
+      fleetFrameSeen: true, sessions: [], runsFrameSeen: true,
+      runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'First', why: 'Landed in PR #12' }),
+        itemView({ id: 6, program: 'prog-a', title: 'Second', why: 'Also PR #13' }),
+      ] }),
+    }));
+    const list = vi.spyOn(api, 'projects').mockResolvedValue({ roots: ['/w'], projects: [
+      { name: 'project-a', workdir: '/w/project-a', linking: measured('owner-a/repo-a') },
+    ] as never });
+    render(<WaitingRoute store={store} />);
+    expect(await screen.findByRole('link', { name: 'PR #12' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/12');
+    expect(screen.getByRole('link', { name: 'PR #13' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/13');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('a project list that cannot be read leaves the pull request as words', async () => {
+    const store = mk();
+    act(() => store.setState({
+      fleetFrameSeen: true, sessions: [], runsFrameSeen: true,
+      runs: [runRow({ id: 1, program: 'prog-a', state: 'working', homeProject: 'project-a' } as never)],
+      waiting: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'First', why: 'Landed in PR #12 and run 7' })] }),
+    }));
+    const list = vi.spyOn(api, 'projects').mockRejectedValue(new Error('offline'));
+    render(<WaitingRoute store={store} />);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'run 7' })).toHaveAttribute('href', '/runs/7');
+  });
+});
+
 describe('ItemRoute', () => {
   it('a tick calls the route with the typed answer, then reads the list again', async () => {
     const store = mk();

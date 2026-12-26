@@ -14,6 +14,8 @@ import { CHAT_SYNC_MAX_BYTES } from '../src/lib/markdownLimits';
 import { parseMarkdown } from '../src/lib/markdownParse';
 import type { MarkdownParser } from '../src/lib/markdownRunner';
 import { guardItemTree } from '../src/lib/remarkItemGuard';
+import { linkRuns, mentionLinks } from '../src/ledgers/ledgerLinks';
+import { runPath } from '../src/lib/routes';
 import { withSyncHighlight } from './highlightTestStore';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -153,7 +155,7 @@ describe('hostile text is drawn inert', () => {
     expect(box.textContent).toBe('the guide and https://example.com/x and https://example.com/y');
   });
 
-  it('a refused link\'s words are walked by the same splitter: an autolink inside them is judged too (F1)', () => {
+  it('a refused link\'s words are walked: an autolink inside them is judged as a writer\'s link too (F1)', () => {
     const box = draw('[a <http://evil.example/x> b](http://y.example) [c <mailto:x@example.com> d](javascript:alert(1)) [e <https://ok.example/z> f](http://y.example)', { links: httpsOnly });
     expect([...box.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://ok.example/z']);
     expect(box.textContent).toBe('a http://evil.example/x b c mailto:x@example.com d e https://ok.example/z f');
@@ -350,5 +352,147 @@ describe('references link in prose, never inside code', () => {
 
   it('a reference in a title (the inline form) links too', () => {
     expect(draw('Close item 12', { inline: true, links }).querySelector('a')?.textContent).toBe('item 12');
+  });
+});
+
+// Task 3 of wave 275 (D-9978): a writer's own Markdown link or image whose address is a pull request, run or commit reference
+// is its words, not a link; an item reference address stays a link, as before.
+describe('a writer\'s link whose address is a reference stays words (D-9978)', () => {
+  const links = (t: string): readonly TextLinkRun[] =>
+    linkRuns(t, 'project-a', (id) => '/waiting/' + id, { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a'] });
+
+  it('a link to #12 draws no anchor and keeps its words', () => {
+    const box = draw('[see this](#12)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('see this');
+  });
+
+  it.each(['b00b4ab4a0', '<owner-a/repo-a#12>'])('a link to %s draws no anchor', (address) => {
+    const box = draw(`[x](${address})`, { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // Regression only: green on the base too. The pipeline encodes the address's space (`run%207`), which no reference reads
+  // as a run, so this link was never drawn; the guard's own case is the stub splitter below.
+  it('a link to <run 7> draws no anchor (green on the base too: the encoded space)', () => {
+    const box = draw('[x](<run 7>)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // The narrow guard, pinned with a splitter that reads one address whole: a link run's `ref` kind decides.
+  const stub = (ref: { readonly kind: string; readonly id: number }) => (t: string): readonly TextLinkRun[] =>
+    (t === 'x-item'
+      ? [{ kind: 'link', text: 'x-item', href: '/waiting/12', external: false, ref } as TextLinkRun]
+      : [{ kind: 'text', text: t }]);
+
+  it('Item link kept (stub splitter): an item ref address stays a link to the run\'s href', () => {
+    const anchors = draw('[x](x-item)', { links: stub({ kind: 'item', id: 12 }) }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.textContent).toBe('x');
+    expect(anchors[0]?.getAttribute('href')).toBe('/waiting/12');
+  });
+
+  it('Run ref refused (stub splitter): a run ref address is its words', () => {
+    const box = draw('[x](x-item)', { links: stub({ kind: 'run', id: 12 }) });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // M2: the guard fails closed, so a reference kind this file has never heard of is refused as an address too.
+  it('A kind the guard does not know is refused (stub splitter): only no ref or an item ref is kept', () => {
+    const box = draw('[x](x-item)', { links: stub({ kind: 'issue', id: 12 }) });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toContain('x');
+  });
+
+  // F1 of review 6470: a refused writer's link is its words, drawn as words. A reference in them is never split out, so they
+  // never open the home repository's object, as the list (which drops the link whole) never does either.
+  it.each([
+    '[PR #12](#99)', '[PR #12](http://ghe.example/owner-b/repo-b/pull/12)', '[PR #12](javascript:alert(1))',
+    '[b00b4ab4a0](http://ghe.example/x)', '[review run 31](http://ghe.example/x)', '[item 12](javascript:alert(1))',
+  ])('a refused link\'s words stay words, a reference in them included: %s', (md) => {
+    const box = draw(md, { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.textContent).toBe(md.slice(1, md.indexOf('](')));
+  });
+
+  it('a refused link\'s words keep their emphasis and stay unsplit', () => {
+    const box = draw('[**PR #12** in run 7](http://ghe.example/x)', { links });
+    expect(box.querySelector('a')).toBeNull();
+    expect(box.querySelector('strong')?.textContent).toBe('PR #12');
+    expect(box.textContent).toBe('PR #12 in run 7');
+  });
+
+  it('an image whose address is #12 draws its alt text, no image and no anchor', () => {
+    const box = draw('![alt](#12)', { links });
+    expect(box.querySelector('img, a')).toBeNull();
+    expect(box.textContent).toBe('alt');
+  });
+
+  it('a reference in inline code or a fenced block is no anchor', () => {
+    expect(draw('`PR #12` and `b00b4ab4a0`', { links }).querySelector('a')).toBeNull();
+    const box = draw('`PR #12` and `b00b4ab4a0`', { links });
+    expect(box.querySelectorAll('code').length).toBe(2);
+    expect(draw('```\nPR #12 run 7\n```', { links }).querySelector('a')).toBeNull();
+  });
+
+  it('a pull request reference in prose is one outside link', () => {
+    const anchors = draw('Read PR #12 now', { links }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.getAttribute('href')).toBe('https://github.com/owner-a/repo-a/pull/12');
+    expect(anchors[0]?.getAttribute('target')).toBe('_blank');
+    expect(anchors[0]?.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('a run reference in prose is one console link', () => {
+    const anchors = draw('Read run 7 now', { links }).querySelectorAll('a');
+    expect(anchors.length).toBe(1);
+    expect(anchors[0]?.getAttribute('href')).toBe('/runs/7');
+  });
+});
+
+// D-10010 (fix round 2, F2 of review 6476): the page judges each text node in the context of the item's whole prose, as the
+// list's Mentions line does, so emphasis or a paragraph break never changes what a reference opens. Each string is drawn on the
+// page and read by the list with the same splitter; the two link the same objects. D-10009's strings are pinned here on both
+// surfaces too, and a span the prose drops (inline code, a writer's own link) before a reference holds it as a name would.
+describe('the page and the list judge a reference in the same context (D-10009, D-10010)', () => {
+  const OBJ = { repo: 'owner-a/repo-a', measured: ['owner-a/repo-a', 'owner-c/repo-c'] };
+  const itemHref = (id: number): string => '/waiting/' + id;
+  const links = (t: string): readonly TextLinkRun[] => linkRuns(t, 'project-a', itemHref, OBJ);
+  /** The objects the page's own anchors open, each once, in order; a writer's own link to `KEPT` is left out. */
+  const KEPT = 'https://github.com/owner-b/repo-b';
+  const pageHrefs = (md: string): string[] =>
+    [...new Set([...draw(md, { links }).querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '').filter((h) => h !== KEPT))];
+  const listHrefs = (md: string): string[] => mentionLinks([md], 'project-a', itemHref, OBJ, 999).map((l) => l.href);
+  const PULL = (n: number): string => `https://github.com/owner-a/repo-a/pull/${n}`;
+
+  it.each([
+    ['owner-b/repo-b **#12**', []], ['owner-b/repo-b *PR 12*', []], ['see owner-b/repo-b\n\n#12 merged', []],
+    ['see github.com/owner-b/repo-b #12', []], ['owner-b/repo-b: #12', []], ['owner-b/repo-b (#12)', []],
+    ['owner-b/repo-b, PR 12', []], ['see shared/api.ts. PR #12 lands it', []],
+    ['`owner-b/repo-b` #12', []], [`[owner-b/repo-b](${KEPT}) #12`, []], ['the fix:\n\n```\nlog\n```\n\nPR #12', [PULL(12)]],
+    ['waits on runs 5\n\nand 6', [runPath(5), runPath(6)]], ['run **7** passed', [runPath(7)]],
+    ['item **5** and PR #6', ['/waiting/5', PULL(6)]], ['PRs 12\n\nand 13', [PULL(12), PULL(13)]],
+    ['owner-b/repo-b and PR 12', [PULL(12)]], ['see #**12** landed', [PULL(12)]],
+    // White space between a name and a reference is read however long it runs: the list reads it collapsed, the page as written.
+    [`owner-b/repo-b${' '.repeat(65)}#12`, []],
+  ] as const)('%s', (md, want) => {
+    expect(listHrefs(md), 'list').toEqual(want);
+    expect(pageHrefs(md), 'page').toEqual(want);
+  });
+
+  it('a reference cut by emphasis is drawn as its pieces, each opening the one object, spaces left as words', () => {
+    const anchors = [...draw('run **7** passed', { links }).querySelectorAll('a')];
+    expect(anchors.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['run', runPath(7)], ['7', runPath(7)]]);
+    expect(draw('run **7** passed', { links }).textContent).toBe('run 7 passed');
+  });
+
+  it('the address of a repository links, the reference after it is words', () => {
+    const md = 'see https://github.com/owner-b/repo-b #12';
+    expect(pageHrefs(md)).toEqual([]);
+    expect([...draw(md, { links }).querySelectorAll('a')].map((a) => a.textContent)).toEqual(['https://github.com/owner-b/repo-b']);
+    expect(listHrefs(md)).toEqual([KEPT]);
   });
 });

@@ -867,6 +867,96 @@ describe('the grouped Recently cleared list and item references on a card (D-819
     for (const a of links) expect(a.closest('button')).toBeNull();
     expect(within(document.querySelector<HTMLElement>('li:has([data-item="6"])')!).queryByRole('link')).toBeNull();
   });
+
+  // D-9979: the Mentions line lists every link the row's text names, not items alone.
+  describe('the Mentions line lists every link (D-9979)', () => {
+    const WHY = 'Merged as PR #12 (review run 31) at b00b4ab4a0; see item 4 and docs/superpowers/specs/a.md';
+    const itemHref = (id: number): string | null => (id === 4 ? `/waiting/${id}` : null);
+    const repoSlugs = { repoOf: () => 'owner-a/repo-a', measured: ['owner-a/repo-a'] };
+    const RUNS = [runRow({ id: 31, program: 'prog-a', homeProject: 'project-a' } as never)];
+    const rowOf = (id: number) => document.querySelector<HTMLElement>(`li:has([data-item="${id}"])`)!;
+
+    it('names the pull request, run, commit, item and document in the order first named, none inside the row\'s button', () => {
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Check the merge', why: WHY })] }) });
+      const links = within(rowOf(5)).getAllByRole('link');
+      expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['PR #12', 'https://github.com/owner-a/repo-a/pull/12'],
+        ['run 31', '/runs/31'],
+        ['commit b00b4ab', 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0'],
+        ['item 4', '/waiting/4'],
+        ['docs/superpowers/specs/a.md', '/docs/project-a/specs/a.md'],
+      ]);
+      expect(links[0]!.getAttribute('target')).toBe('_blank');
+      expect(links[0]!.getAttribute('rel')).toBe('noopener noreferrer');
+      for (const a of links) expect(a.closest('button')).toBeNull();
+    });
+
+    it('an outside link opens in a new tab with no opener, not in this one', () => {
+      const win = vi.spyOn(window, 'open').mockReturnValue(null);
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Check', why: WHY })] }) });
+      fireEvent.click(within(rowOf(5)).getByRole('link', { name: 'PR #12' }));
+      expect(win).toHaveBeenCalledWith('https://github.com/owner-a/repo-a/pull/12', '_blank', 'noopener,noreferrer');
+    });
+
+    it('an in-app link moves this tab on a plain click and opens no window', () => {
+      const win = vi.spyOn(window, 'open').mockReturnValue(null);
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Check', why: WHY })] }) });
+      const link = within(rowOf(5)).getByRole('link', { name: 'run 31' });
+      expect(fireEvent.click(link)).toBe(false);
+      expect(win).not.toHaveBeenCalled();
+    });
+
+    it('with no repository slugs there is no pull request or commit link; the run, item and document links remain', () => {
+      open({ itemHref, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Check', why: WHY })] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => a.textContent)).toEqual(['run 31', 'item 4', 'docs/superpowers/specs/a.md']);
+    });
+
+    it('a why naming only a call, a wave and a decision number draws no Mentions line', () => {
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Check', why: 'call 6653, wave 275, D-9977' })] }) });
+      expect(within(rowOf(5)).queryByRole('link')).toBeNull();
+      expect(rowOf(5).querySelector('.wl-refs')).toBeNull();
+    });
+
+    it('each row opens its pull request in its own programme\'s repository: another programme with no repository links none', () => {
+      const runs = [
+        runRow({ id: 31, program: 'prog-a', homeProject: 'project-a' } as never),
+        runRow({ id: 32, program: 'prog-b', homeProject: 'project-b' } as never),
+      ];
+      const slugs = { repoOf: (p: string | null) => (p === 'project-a' ? 'owner-a/repo-a' : null), measured: ['owner-a/repo-a'] };
+      open({ itemHref, repoSlugs: slugs, runs, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Row A', why: 'PR #12 and run 7' }),
+        itemView({ id: 6, program: 'prog-b', title: 'Row B', why: 'PR #12 and run 7' }),
+      ] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['PR #12', 'https://github.com/owner-a/repo-a/pull/12'], ['run 7', '/runs/7'],
+      ]);
+      expect(within(rowOf(6)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['run 7', '/runs/7']]);
+    });
+
+    it('with no item address the line still draws a run and a document link', () => {
+      open({ repoSlugs, runs: RUNS, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Check', why: 'run 7 and docs/superpowers/specs/a.md, item 4' }),
+      ] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+        ['run 7', '/runs/7'], ['docs/superpowers/specs/a.md', '/docs/project-a/specs/a.md'],
+      ]);
+    });
+
+    it('code, a fenced block and a writer\'s link address draw no Mentions link; the same words in prose draw one (I1)', () => {
+      const why = 'Pinned `b00b4ab4a0`.\n\n```\nPR #12\n```\n\n[x](#12) [PR #12](https://github.com/owner-b/repo-b/pull/12)';
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [
+        itemView({ id: 5, program: 'prog-a', title: 'Check', why }),
+        itemView({ id: 6, program: 'prog-a', title: 'Check', why: `${why}\n\nSee PR #12` }),
+      ] }) });
+      expect(within(rowOf(5)).queryByRole('link')).toBeNull();
+      expect(within(rowOf(6)).getAllByRole('link').map((a) => a.textContent)).toEqual(['PR #12']);
+    });
+
+    it('a pull request named in the title and again in the why is one link', () => {
+      open({ itemHref, repoSlugs, runs: RUNS, view: waitingView({ items: [itemView({ id: 5, program: 'prog-a', title: 'Land PR #12', why: 'PR #12 is green' })] }) });
+      expect(within(rowOf(5)).getAllByRole('link').map((a) => a.textContent)).toEqual(['PR #12']);
+    });
+  });
 });
 
 describe('the answer marks on the list (Overlord W1)', () => {
