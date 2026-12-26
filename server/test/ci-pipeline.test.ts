@@ -1433,11 +1433,12 @@ describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23
     // shard records its own for the macOS plan (D-9360).
     const timed = `${list}CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs\n`;
     expect(runScript(step(macJob('test-macos'), 'Test'))).toBe(timed);
-    // A Linux shard (fast-merge plan PR 1): the quarantine list writes the list less this shard's quarantined files,
-    // and the Test step records vitest's exit for `Plan the retry`, which alone turns it into the shard's verdict
-    // (pinned in the flakes block below). Exact still: nothing else appended, nothing commented out.
+    // A Linux shard (fast-merge plan PR 1): the quarantine list writes the list less this shard's quarantined and timing
+    // files, on the plan's own day and, for a plan with no durations, by this shard's `i/n` (issue #3589), and the Test
+    // step records vitest's exit for `Plan the retry`, which alone turns it into the shard's verdict (pinned in the
+    // flakes block below). Exact still: nothing else appended, nothing commented out.
     expect(step(job('server-shard'), 'Quarantine list'))
-      .toContain('        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"\n');
+      .toContain('        run: node ../.github/ci/retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt" --today "$DAY" ${VITEST_SHARD:+--shard "$VITEST_SHARD"}\n');
     expect(runScript(step(job('server-shard'), 'Test'))).toBe('rc=0\nif [ -s "$RUNNER_TEMP/tests.txt" ]; then\n'
       + `  CCRC_FILE_TIMES_OUT="$RUNNER_TEMP/times.json" ${run} --reporter=default --reporter=../.github/ci/file-times-reporter.mjs || rc=$?\n`
       + 'fi\necho "exit=$rc" >> "$GITHUB_OUTPUT"\n');
@@ -1923,8 +1924,9 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
   it('checks out, sets up Node 22, installs pwa with npm ci, and runs the browser config with the local vitest', () => {
     const s = steps(job('browser-pwa'));
     // Seven, and the six flake steps of fast-merge plan PR 1 (the quarantine list, the plan, the retry, its judge, the
-    // quarantined files and their record), pinned in the flakes block.
-    expect(s, 'the browser leg has exactly thirteen steps (the two asks are the second and third)').toHaveLength(13);
+    // quarantined files and their record), pinned in the flakes block; and the timing files' step and its judge
+    // (issue #4660), pinned in ci-browser-timing.test.ts.
+    expect(s, 'the browser leg has exactly fifteen steps (the two asks are the second and third)').toHaveLength(15);
     // A version pin is a deliberate edit, so a future bump reds it again
     // (D-6739: the pins name the majors #364 moved to).
     expect(s[0]).toMatch(/^ {6}- uses: actions\/checkout@v7\n/);
@@ -2822,7 +2824,8 @@ describe('ci.yml: flakes are retried once off a pull request, and quarantined fi
       expect(list, id).toMatch(/^ {8}id: quarantine$/m);
       expect(list, id).toContain(pkg === 'server'
         ? 'retry.mjs quarantine --package server --files "$FILES" --run-out "$RUNNER_TEMP/tests.txt"'
-        : `        run: node .github/ci/retry.mjs quarantine --package ${pkg}\n`);
+        // Only the browser split is told its shard: it alone has a timing list to deal (issue #4660).
+        : `        run: node .github/ci/retry.mjs quarantine --package ${pkg}${pkg === 'browser' ? ' --shard ${{ matrix.shard }}/${{ matrix.total }}' : ''}\n`);
       if (pkg !== 'server') {
         expect(step(job(id), 'Test'), id).toContain('          EXCLUDE: ${{ steps.quarantine.outputs.exclude }}\n');
         expect(runScript(step(job(id), 'Test')).match(/\$EXCLUDE/g)?.length, `${id}: every vitest run of Test excludes the quarantined files`)

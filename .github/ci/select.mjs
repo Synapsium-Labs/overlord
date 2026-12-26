@@ -26,7 +26,8 @@ import { readMap, FAILED_UNDER_TRACE } from './testmap.mjs';
 import { readChanges, liveTestFiles, unsafeTestPaths, gitExistsAt, selectTests, gitStaleChanges, selectIgnoringUncertainty, uncertainTests, vitestFollows, RULE_NAMES } from './select-tests.mjs';
 import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile, shardLowerBound } from './shards.mjs';
 import { queueScope } from './reach.mjs';
-import { quarantinedFiles } from './quarantine.mjs';
+import { listDay } from './quarantine.mjs';
+import { soloFiles } from './timing.mjs';
 
 /** @typedef {import('./testmap.mjs').TestMap} TestMap */
 /** @typedef {import('./select-tests.mjs').Selection} Selection */
@@ -587,9 +588,11 @@ function main() {
   // dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event keeps
   // the profile's (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
   const linuxProfile = serverProfile(event, opt.workers, testsOut);
-  // A quarantined file runs alone after its shard's Test step, so it is packed as solo (D-9878). The macOS shards
-  // quarantine nothing, so their plan does not.
-  const serverPlan = planShards(testFileList, durations, linuxProfile, { solo: quarantinedFiles(repoDir) });
+  // A quarantined file runs alone after its shard's Test step, and so does a timing file (issue #3589), so both are
+  // packed as solo (D-9878). The macOS shards do neither, so their plan does not. The day the lists are read on is
+  // decided here, once, and handed on as `day`: a run that crosses midnight splits by the day it was planned on.
+  const day = listDay(opt.today);
+  const serverPlan = planShards(testFileList, durations, linuxProfile, { solo: soloFiles(repoDir, day) });
   const macosPlan = planMacosShards(testFileList, durations, macosTimes, macosProfile);
   // `durations ?? {}`, never null: trace-run.mjs takes an exact list and has
   // no --shard, so the trace plan must always be a real partition (LPT at
@@ -628,6 +631,7 @@ function main() {
     trace: decide.trace,
     shadow: String(shadowFlag),
     count: String(testFileList.length),
+    day,
     macos_count: String(testFileList.length),
     server_matrix: JSON.stringify(toMatrix(serverPlan)),
     macos_matrix: JSON.stringify(toMatrix(macosPlan)),

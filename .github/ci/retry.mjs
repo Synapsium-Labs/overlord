@@ -11,6 +11,8 @@
 //     files, or more than a quarter of the shard's files, is a break, not a flake: `refuse`, and no retry. A file on
 //     the active quarantine list never blocks and is never retried; an entry past its `expires` day is ignored, so the
 //     file blocks again.
+//   - A timing file (timing.mjs, issue #3589) is never retried: it runs once, alone, in the shard's Timing step. One
+//     that failed in Test's results all the same makes `planShard` red.
 //   - `retryVerdict({ firstFailed, retryResults })`: `green-with-flakes` when every retried file passed, else `red`.
 //   - `checkQuarantine(entries, { exists })`: the list's own rules (at most 10 entries, an issue `#n` each, at most
 //     14 days from `added` to `expires`, a file that exists, no entry twice), which ci-quarantine.test.ts runs on the
@@ -23,23 +25,35 @@
 // The CLI (run from the package directory, as the shard's steps are):
 //
 //   node ../.github/ci/retry.mjs quarantine --package server|pwa|browser [--files "<list>" --run-out <file>]
-//     $GITHUB_OUTPUT: files=<this shard's quarantined files>, exclude=<--exclude <file> …>; with --files, the list
-//     less the quarantined files goes to --run-out, one per line (empty when nothing is left to run).
+//     [--shard i/n]
+//     $GITHUB_OUTPUT: files=<this shard's quarantined files>, timing=<its timing files>, exclude=<--exclude <file> …>;
+//     with --files, the list less every quarantined and timing file goes to --run-out, one per line (empty when nothing
+//     is left to run). --shard is then for a plan made with no durations, whose list is every shard's (timing.mjs
+//     `splitShard`): `files` and `timing` are this shard's share.
+//     Without --files (the pwa and browser shards, whose vitest finds the files itself), `files` is every quarantined
+//     file on every shard, `timing` is --shard's share, and `exclude` names all of both lists (`splitFound`).
 //   node ../.github/ci/retry.mjs plan --package P --event E --exit N --results <reporter json>
 //     $GITHUB_OUTPUT: verdict=green|retry|red, retry=<files>. Exits 1 on red.
 //   node ../.github/ci/retry.mjs verdict --package P --files "<retried>" --results <retry reporter json>
 //     --job <check name> --out <flakes dir>. Writes <dir>/retry.json, an annotation and a summary; exits 1 on red.
 //   node ../.github/ci/retry.mjs quarantine-report --package P --results <reporter json> --job <check name>
 //     --out <flakes dir>. Writes <dir>/quarantine.json and a summary line; always exits 0.
+//   node ../.github/ci/retry.mjs timing --package server|browser --files "<the Timing step's>" --results <its report>
+//     Judges the Timing step (timing.mjs `judgeTiming`): exits 1, naming each file at fault on stderr, unless every
+//     file passed with every case the list names. Run it with the Timing step's environment: a recorded allowed skip
+//     is weighed against it.
 //
-// `--today YYYY-MM-DD` (UTC today by default) and `--quarantine <file>` (this directory's quarantine.json) are for
-// tests. FAILS CLOSED: the exit code is 1 from the moment this module loads, and only a command that finished
+// `--today YYYY-MM-DD` is the day the lists are read on (UTC today by default; the server shards' split and quarantine
+// report are handed the day `select.mjs` planned on), and `--quarantine <file>` (this directory's quarantine.json) is
+// for tests.
+// FAILS CLOSED: the exit code is 1 from the moment this module loads, and only a command that finished
 // without a red verdict sets 0, as verdict.mjs does — a plan step that stopped early must not read as green, because
 // the Test step before it no longer fails on its own.
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { activeQuarantine } from './quarantine.mjs';
+import { activeQuarantine, listDay } from './quarantine.mjs';
+import { judgeTiming, readTimingList, splitFound, splitShard, TIMING_LISTS } from './timing.mjs';
 
 process.exitCode = 1;
 
@@ -94,10 +108,11 @@ export function retryPlan({ results, quarantine, today }) {
 
 /**
  * What a shard's first run means: green, a retry of some files, or red.
- * @param {{ event: string, exitCode: number, results: FileResult[], quarantine: QuarantineEntry[], today: string }} o
+ * @param {{ event: string, exitCode: number, results: FileResult[], quarantine: QuarantineEntry[], today: string,
+ *   timing?: ReadonlySet<string> }} o `timing` holds the timing files, repo-relative
  * @returns {ShardPlan}
  */
-export function planShard({ event, exitCode, results, quarantine, today }) {
+export function planShard({ event, exitCode, results, quarantine, today, timing = new Set() }) {
   const failed = results.filter((r) => r.state === 'fail');
   if (exitCode === 0 && failed.length === 0) return { verdict: 'green', retry: [], quarantined: [], reason: 'every file passed' };
   if (failed.length === 0) {
@@ -108,6 +123,10 @@ export function planShard({ event, exitCode, results, quarantine, today }) {
     return { verdict: 'red', retry: [], quarantined: plan.quarantined, reason: `a ${event || 'unknown'} run never retries (${RETRY_EVENTS.join(', ')} only)` };
   }
   if (plan.refuse !== null) return { verdict: 'red', retry: [], quarantined: plan.quarantined, reason: plan.refuse };
+  const timed = plan.retry.filter((f) => timing.has(f));
+  if (timed.length > 0) {
+    return { verdict: 'red', retry: [], quarantined: plan.quarantined, reason: `a timing file is never retried: ${timed.join(', ')}` };
+  }
   if (plan.retry.length === 0) {
     return { verdict: 'green', retry: [], quarantined: plan.quarantined, reason: 'every failed file is quarantined' };
   }
@@ -214,10 +233,16 @@ function loadQuarantine(o) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-/** @param {Record<string, string>} o */
-const todayOf = (o) => o.today ?? new Date().toISOString().slice(0, 10);
+/** The package's timing list; empty for a package that may have none. @param {{ name: string }} p */
+function loadTiming({ name }) {
+  if (name !== 'server' && name !== 'browser') return [];
+  return readTimingList(fileURLToPath(new URL(`../../${TIMING_LISTS[name].list}`, import.meta.url)), name);
+}
 
-/** @param {string} file @returns {{ testResults?: Array<{ name: string, state?: string }> }} */
+/** @param {Record<string, string>} o */
+const todayOf = (o) => listDay(o.today);
+
+/** @param {string} file @returns {{ testResults?: Array<{ name: string, state?: string, cases?: Array<{ name: string, state: string }> }> }} */
 function readReport(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
@@ -266,16 +291,20 @@ function run(cmd, o) {
   const cwd = process.cwd();
   if (cmd === 'quarantine') {
     const p = pkgOf(o);
-    const held = activeQuarantine(loadQuarantine(o), todayOf(o)).map((e) => e.file).filter(p.has);
-    let files = held;
-    if (o.files !== undefined) {
-      const list = words(o.files);
-      const heldRel = new Set(held.map((f) => rel(p.dir, f)));
-      files = held.filter((f) => list.includes(rel(p.dir, f)));
-      writeFileSync(need(o, 'run-out'), list.filter((f) => !heldRel.has(f)).map((f) => `${f}\n`).join(''));
+    const held = new Set(activeQuarantine(loadQuarantine(o), todayOf(o)).map((e) => e.file).filter(p.has).map((f) => rel(p.dir, f)));
+    const timing = new Set(loadTiming(p).map((e) => rel(p.dir, e.file)));
+    const shard = o.shard ?? null;
+    /** @param {string[]} files @param {string[]} timed @param {string[]} exclude */
+    const say = (files, timed, exclude) => output({ files: files.join(' '), timing: timed.join(' '), exclude: exclude.map((f) => `--exclude ${f}`).join(' ') });
+    if (o.files === undefined) {
+      const mine = splitFound({ held: [...held], timing: [...timing], shard });
+      say(mine.held, mine.timing, mine.exclude);
+      return 0;
     }
-    const relFiles = [...new Set(files.map((f) => rel(p.dir, f)))];
-    output({ files: relFiles.join(' '), exclude: relFiles.map((f) => `--exclude ${f}`).join(' ') });
+    const mine = splitShard({ files: words(o.files), held, timing, shard });
+    writeFileSync(need(o, 'run-out'), mine.test.map((f) => `${f}\n`).join(''));
+    const files = [...held].filter((f) => mine.held.includes(f)); // in the list's order
+    say(files, mine.timing, files);
     return 0;
   }
   if (cmd === 'plan') {
@@ -284,7 +313,8 @@ function run(cmd, o) {
     if (!/^\d+$/.test(need(o, 'exit'))) throw new UsageError(`--exit must be a whole number, got ${JSON.stringify(o.exit)}`);
     const exitCode = Number(o.exit);
     const results = resultsFromReport(readReport(need(o, 'results')), cwd, p.dir);
-    const plan = planShard({ event: need(o, 'event'), exitCode, results, quarantine: loadQuarantine(o), today: todayOf(o) });
+    const timing = new Set(loadTiming(p).map((e) => e.file));
+    const plan = planShard({ event: need(o, 'event'), exitCode, results, quarantine: loadQuarantine(o), today: todayOf(o), timing });
     output({ verdict: plan.verdict, retry: plan.retry.map((f) => rel(p.dir, f)).join(' ') });
     const lines = [`**Retry plan (${p.name}):** ${plan.verdict}: ${plan.reason}\n`];
     for (const f of plan.retry) lines.push(`- retry once: \`${f}\`\n`);
@@ -321,7 +351,25 @@ function run(cmd, o) {
     summary(`**Quarantined (${p.name}, not blocking):**\n${results.map((r) => `- \`${r.file}\` (${byFile.get(r.file)?.issue ?? 'no entry'}): ${r.state}\n`).join('') || '- nothing ran\n'}`);
     return 0;
   }
-  throw new UsageError(`unknown command ${JSON.stringify(cmd)} (quarantine, plan, verdict, quarantine-report)`);
+  if (cmd === 'timing') {
+    const p = pkgOf(o);
+    const files = words(need(o, 'files')).map((f) => `${p.dir}/${f}`);
+    /** @type {import('./timing.mjs').TimedResult[]} */
+    let results = [];
+    /** @type {string[]} */
+    const problems = [];
+    try {
+      const report = readReport(need(o, 'results'));
+      results = resultsFromReport(report, cwd, p.dir).map((r, i) => ({ name: r.file, state: r.state, cases: report.testResults?.[i]?.cases }));
+    } catch (e) {
+      if (e instanceof UsageError) throw e;
+      problems.push(`the Timing step's report could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    problems.push(...judgeTiming({ files, list: loadTiming(p), results, env: process.env }));
+    summary(`**Timing files (${p.name}):** ${problems.length > 0 ? 'red' : `${files.length} passed, every named case with them`}\n${problems.map((m) => `- ${m}\n`).join('')}`);
+    return problems.length > 0 ? 1 : 0;
+  }
+  throw new UsageError(`unknown command ${JSON.stringify(cmd)} (quarantine, plan, verdict, quarantine-report, timing)`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
