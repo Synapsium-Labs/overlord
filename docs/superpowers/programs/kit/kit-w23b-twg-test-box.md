@@ -366,6 +366,8 @@ Two whole-tree guards were red on the first push, and neither was in the local r
 - `ccd-child-tmpdir.test.ts` (D-3510): the box's program wrote `chown` and `chmod` with a `--` after the owner and the mode, which
   only GNU takes. The `--` is gone. The path is always one `mktemp` made in an absolute folder, so it never starts with a dash.
 - `testbox-pins.test.ts` (D-7402): the new test file names a box setting, so it joins the list of files that do.
+  Slice 3's implementation missed the same guard once more, for `agent/test/twg-desk-registry.test.ts` in fix round 1. A new test
+  file that names a `CCRC_TESTBOX_` setting owes this list a row, so run this guard before the push.
 
 ### What only a real box shows
 
