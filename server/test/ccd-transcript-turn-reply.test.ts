@@ -978,7 +978,7 @@ it.fails('Reports a scalar boundary only for complete verified work before the f
     const rows = [
       user(1, 'go'),
       asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
-        content: [text('🟢 Checking'), toolUse('call1', { private: 'omit me' })] } }),
+        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', { private: 'omit me' })] } }),
       toolResult(3, 'call1', 'omit output'),
       asst(4, [text('Ready'), text('Review first')]),
     ];
@@ -992,7 +992,7 @@ it.fails('Reports a scalar boundary only for complete verified work before the f
       return JSON.parse(String(r.stdout)) as Rec;
     };
     const row = readReport(rows, 512);
-    expect(row['text']).toBe('🟢 Checking\n\nReady\n\nReview first');
+    expect(row['text']).toBe(String.fromCodePoint(128994) + ' Checking\n\nReady\n\nReview first');
     expect(JSON.stringify(row)).not.toContain('omit');
     expect(readReport(rows, 16)).not.toHaveProperty('work');
     expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');

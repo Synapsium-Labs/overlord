@@ -573,7 +573,7 @@ describe('the reply readers', () => {
 it.fails('Both private readers preserve work exactly once after a duplicate delivery', () => {
   const o = open(dirIn());
   const work = { answerAt: 12, toolCount: 1 };
-  const text = '🟢 Checking\n\nReady';
+  const text = String.fromCodePoint(128994) + ' Checking\n\nReady';
   const input = { at: NOW, turnAt: NOW - 5, sessionId: SID, term: 1, entryUuid: uuidOf(1), text, work,
     answers: [], answersCut: false, opener: 'prompt' as const, carries: [], droppedBefore: null };
   expect(o.store.recordReply(input)).toMatchObject({ ok: true, value: { replay: false } });
