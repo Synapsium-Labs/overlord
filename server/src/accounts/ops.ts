@@ -9,6 +9,7 @@ import {
 import { buildAccountArgv, isAccountStdin, type AccountArgvRefusal } from '../../../shared/account-argv.js';
 import { boundedStdinSpawn } from '../../../shared/spawn.mjs';
 import type { CcrcConfig } from '../config.js';
+import { recordRosterFp } from '../fleetstate.js';
 import type { FleetClient } from '../remote/client.js';
 import { AgentOpError, LinkNotSentError } from '../remote/errors.js';
 
@@ -159,7 +160,10 @@ export function remoteAccountOps(opts: RemoteAccountOpsOpts): AccountOps {
       // lives as long as the caller (the route) keeps it.
       const res = await sendAccountFrame(client, sub, id, fields, stdin);
       const answer = readAccountOpAnswer(res);
-      return answer ?? { kind: 'lost' };
+      if (answer === null) return { kind: 'lost' };
+      // Before the caller reloads the roster, so both sides of `rosterAgreement` move on the same answer.
+      recordRosterFp(client.state, { from: 'account', fp: (res as { rosterFp?: unknown }).rosterFp });
+      return answer;
     } catch (e) {
       if (e instanceof AgentOpError && e.code === 'bad-request') return { kind: 'unsupported' };
       // The frame never left: nothing ran.
