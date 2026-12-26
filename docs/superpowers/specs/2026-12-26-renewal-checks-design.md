@@ -72,7 +72,7 @@ flowchart TD
 **A live check stays owed until it is passed.** The rules are:
 
 - **When it begins.** When a live renewal ends the Overlord's old conversation, or when a start opens a new one while renewal is live for it, whichever comes first. It is stored at that moment. So an Overlord has Chat only during every live start, a healthy one included, until its check passes. A renewal that stops before the old conversation ends creates no debt.
-- **What ends it.** Only a fair check that passes while renewal is live for that Overlord, in the same generation or a later one. Renewal must have stayed live, with no change to its switch, from the question to the answer. A check that spans a change does not count, and another one is opened.
+- **What ends it.** Only a fair check that passes while renewal is live for that Overlord, in the same generation or a later one. Renewal must have stayed live, with no change to its switch, from the question until the pass is recorded. A check that spans a change does not count, and another one is opened.
 - **What does not end it.** Turning renewal off, at any point of a start; changing its reach; a restart; a new generation; a server restart; a pass during a rehearsal.
 - **Whose it is.** The Overlord's, not the session's. Moving the Overlord to another session, or retiring it and designating one again, carries the debt.
 - **While renewal is off.** Every check is a rehearsal, so an Overlord that owes a live check stays at Chat until renewal is live for it again. Its later check opens because of the debt, whatever else its record says.
