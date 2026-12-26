@@ -117,7 +117,7 @@ The start switch and the launch profile switch are separate and do not change.
 item: none
 cause: delivery
 per-slice
-capabilities: renewal-checks, overlord-recovery
+capabilities: overlord-recovery, renewal-checks
 
 capability: renewal-checks
 title: Fair renewal checks
