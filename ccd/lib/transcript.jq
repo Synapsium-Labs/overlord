@@ -621,19 +621,19 @@ def tr_work($turn):
   if ($turn | length) < 3 or ($turn | length) % 2 != 1
     or ([$turn[].uuid | select(tr_isuuid)] | unique | length) != ($turn | length)
     or ([$turn[] | [.sessionId, .generation]] | unique | length) != 1
-    or any($turn[]; .isApiErrorMessage == true or .isCompactSummary == true)
+    or ([$turn[] | select(.isApiErrorMessage == true or .isCompactSummary == true)] | length) > 0
     or $turn[-1].type != "assistant" or $turn[-1].message.stop_reason != "end_turn"
     or ($turn[-1].message.phase // "final_answer") != "final_answer"
-    or any($turn[-1].message.content[]; .type != "text" and .type != "thinking")
+    or ([$turn[-1].message.content[] | select(.type != "text" and .type != "thinking")] | length) > 0
     or ([$turn[-1] | tr_texts[] | select(tr_nonblank)] | length) == 0
   then null else
     [range(0; ($turn | length) - 1; 2) as $i
       | $turn[$i] as $a | $turn[$i+1] as $r
       | [$a.message.content[] | select(.type == "tool_use") | .id] as $ids
       | if $a.type != "assistant" or $a.message.phase != "commentary" or $a.message.stop_reason != "tool_use"
-        or any($a.message.content[]; .type != "text" and .type != "thinking" and .type != "tool_use")
-        or $r.type != "user" or any($r.message.content[]; .type != "tool_result" or (has("is_error") and .is_error != false))
-        or $ids == [] or any($ids[]; type != "string" or length == 0)
+        or ([$a.message.content[] | select(.type != "text" and .type != "thinking" and .type != "tool_use")] | length) > 0
+        or $r.type != "user" or ([$r.message.content[] | select(.type != "tool_result" or (has("is_error") and .is_error != false))] | length) > 0
+        or $ids == [] or ([$ids[] | select(type != "string" or length == 0)] | length) > 0
         or ($ids | sort) != ([$r.message.content[].tool_use_id] | sort)
         then null else $ids end] as $batches
     | ($batches | add) as $ids
