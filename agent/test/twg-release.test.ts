@@ -4,10 +4,11 @@
 // binary.
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { twgContentIdOf } from '../../server/src/kit/installDecide.js';
+import { KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES } from '../../shared/kitCheck.js';
 import { TWG_RELEASE, type TwgRelease } from '../../shared/twgManifest.js';
 import { boundedExec, SERVICE_PATH } from '../src/testbox/exec.js';
 import { Refuse } from '../src/testbox/kitRefuse.js';
@@ -62,6 +63,12 @@ describe('the check of a release', () => {
     expect(readFileSync(file).equals(r.binary)).toBe(true);
     expect(r.asked.filter((u) => u.includes('elsewhere'))).toEqual([]);
     expect(r.asked.filter((u) => u.startsWith(r.reg))).toHaveLength(2);
+  });
+
+  it('refuses another build at the release\'s own address, although the tarball still holds the pinned one', async () => {
+    const at = 'https://release.example.invalid';
+    expect(await refusal(release({ [`${at}/twg`]: () => new Response('#!/bin/sh\n# another build\n') }).check()))
+      .toBe('twg-release-mismatch: the binary at the release\'s address is not the pinned one (its SHA-256 differs)');
   });
 
   it('says a file it could not read is unread, never that the release is another one', async () => {
@@ -166,6 +173,8 @@ describe('the files of the package', () => {
       ['a record over its limit', (o) => writeFileSync(path.join(o, 'record.json'), ' '.repeat(1024 * 1024 + 1))],
       ['a record of another shape', (o) => writeFileSync(path.join(o, 'record.json'), '{"leaves":[],"upgrade":null}')],
       ['a skills folder that is a link', (o) => { execFileSync('mv', [path.join(o, 'skills'), path.join(o, 'real')]); execFileSync('ln', ['-s', 'real', path.join(o, 'skills')]); }],
+      ['more files than an install may hold', (o) => { for (let i = 0; i <= KIT_INSTALL_MAX_FILES; i += 1) mkdirSync(path.join(o, 'skills', 'twg', `d${i}`)); }],
+      ['more bytes than an install may hold', (o) => { writeFileSync(path.join(o, 'skills', 'twg', 'big'), ''); truncateSync(path.join(o, 'skills', 'twg', 'big'), KIT_INSTALL_MAX_BYTES); }],
       ['a skill that is a pipe', (o) => { rmSync(path.join(o, 'skills', 'twg-jira'), { recursive: true }); execFileSync('mkfifo', [path.join(o, 'skills', 'twg-jira')]); }],
     ];
     for (const [what, make] of cases) {

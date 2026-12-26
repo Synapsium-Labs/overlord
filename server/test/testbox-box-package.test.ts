@@ -561,7 +561,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
 
   it('the users, the groups and the owners and modes the installer gives (phase 5), the box file\'s chown and chmod through TB_SYS (D-7451)', () => {
     const l = lines(b);
-    expect(l.filter((x) => /^(useradd|groupadd|usermod) /.test(x)).map((x) => x.replace(b.root, '<root>'))).toEqual([
+    expect(l.filter((x) => /^(useradd|groupadd|usermod|gpasswd|groupmod|adduser|addgroup) /.test(x)).map((x) => x.replace(b.root, '<root>'))).toEqual([
       'groupadd --system ccrc-tb-git',
       'useradd --system --user-group --comment ccrc test box --home-dir <root>/var/lib/ccrc-tb-svc --shell /usr/sbin/nologin --create-home ccrc-tb-svc',
       'useradd --system --user-group --comment ccrc test box --home-dir <root>/var/lib/ccrc-tb-push --shell /usr/bin/git-shell ccrc-tb-push',

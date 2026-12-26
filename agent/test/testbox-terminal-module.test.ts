@@ -84,6 +84,15 @@ describe('the placement in the release tree', () => {
         expect(open.left()).toEqual(['package.json']);
       }
     }
+    // A module that stands is not touched when one of its own folders was opened since.
+    for (const folder of ['build', 'build/Release']) {
+      const again = placement();
+      expect((await again.post()).status).toBe(0);
+      chmodSync(path.join(again.pty, folder), 0o775);
+      put(again.built, 'the next module');
+      expect((await again.post()).status, folder).toBe(1);
+      expect(readFileSync(terminalModuleOf(again.tree), 'utf8'), folder).toBe('the module');
+    }
     const linked = placement();
     mkdirSync(path.join(linked.root, 'elsewhere'));
     symlinkSync(path.join(linked.root, 'elsewhere'), path.join(linked.pty, 'build'));

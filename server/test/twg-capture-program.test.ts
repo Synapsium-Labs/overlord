@@ -108,6 +108,7 @@ describe('the capture program', () => {
       [{ more: 'exit 3' }, 'skills install ended 3'],
       [{ describe: { ok: true, data: 'words' } }, 'help describe answered a shape this program does not read (ok, data, ok, data)'],
       [{ describe: { commands: [{ path: PATHS[0], options: 'none', arguments: [] }] } }, `help describe answered options or arguments of ${PATHS[0]} in a shape this program does not read`],
+      [{ more: `case "$*" in *describe*) echo '${JSON.stringify({ commands: PATHS.slice(0, 1).map(entryOf) })}'; exit 4 ;; esac` }, 'help describe ended 4'],
       [{ more: 'case "$*" in *describe*) echo prose; exit 0 ;; esac' }, 'help describe answered no JSON, or more of it than this program reads'],
     ] as const;
     for (const [o, why] of cases) {
@@ -157,7 +158,8 @@ describe('what is read of the CLI\'s answers', () => {
   it('asks for every path of the manifest, at most ten at a time', () => {
     const argvs = twgDescribeArgvs(PATHS);
     expect(argvs.flatMap((a) => a.slice(6))).toEqual(PATHS);
-    for (const a of argvs) { expect(a.slice(0, 6)).toEqual(['-o', 'json', 'help', 'describe', '--detail', 'full']); expect(a.length).toBeLessThanOrEqual(6 + TWG_DESCRIBE_BATCH); }
+    for (const a of argvs) { expect(a.slice(0, 6)).toEqual(['-o', 'json', 'help', 'describe', '--detail', 'full']); expect(a.length).toBeLessThanOrEqual(6 + 10); }
+    expect(PATHS.length, 'more than one call is needed').toBeGreaterThan(10);
   });
 
   it('finds a command by its path in any of the forms an answer may take, and leaves out one the answer does not hold', () => {
