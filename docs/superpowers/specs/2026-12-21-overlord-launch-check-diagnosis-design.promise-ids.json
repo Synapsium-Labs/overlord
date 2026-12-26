@@ -1,11 +1,16 @@
 {
-  "base": "42583023e6d59fb3da89270faf0fb744d9a4a378",
+  "base": "0b9d3b328d6f48ed7928300a14e17cdfa0b94ef0",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
       "capability": "launch-check-diagnosis",
       "id": "OLCD-1",
       "tbd": "TBD-hold-reason"
+    },
+    {
+      "capability": "launch-check-diagnosis",
+      "id": "OLCD-2",
+      "tbd": "TBD-hold-recheck"
     }
   ],
   "item": null,
@@ -25,6 +30,10 @@
     {
       "id": "OVD-S108",
       "tbd": "TBD-safe-words"
+    },
+    {
+      "id": "OVD-S161",
+      "tbd": "TBD-recheck"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-21-overlord-launch-check-diagnosis-design.md"
