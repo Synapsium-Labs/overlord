@@ -27338,6 +27338,7 @@ _advisor_spawn_compose() {   # id launchflags -> sets ADVISOR_SPAWN_FLAGS; write
 # SHADOW (a pin or route of mode `shadow`): composes NOTHING onto the launch, and never refuses. A first launch journals what it
 # would carry, names and counts only, never a value of the lane env:
 #   kit-shadow <id>: would carry <n> packages (<digest12>): --setting-sources project,local --plugin-dir <dir>… ; settings: env <k> keys, statusLine, hooks <e> events
+# (`<n>` counts the `--plugin-dir` directories it names, as the live journal counts them, Overlord wave 406),
 # described from the live arm's own check (review 4574 F3): a profile that keeps its sources reads `--setting-sources <its> (the
 # profile's own)`, a lane file that would ride adds `--append-system-prompt-file <copy>`, and a hook set or status line the merge
 # keeps reads `the profile's hooks` / `the profile's statusLine`.
@@ -27346,10 +27347,11 @@ _advisor_spawn_compose() {   # id launchflags -> sets ADVISOR_SPAWN_FLAGS; write
 # and one `--plugin-dir` per pinned package, the ccrc package at the version the PIN names (never `current`), and merges the
 # package's hooks and status line and `{env: <the lane's env, by value>}` LAST into the one `--settings`, which becomes a file
 # ccd owns (`$REG/kit/run/<id>.settings.json`, 0600), so no env value reaches a command line. A row that keeps its own setting
-# sources (the Overlord's and the researcher's, Overlord wave 402) adds no `--setting-sources` and mounts NO ccrc package
-# directory, neither the live launch nor the shadow record: that directory holds the package's skills and the ccrc tool server,
-# which such a row names itself or drops; the route still holds `ccrc=builtin`, the pin still records the staged version, and the
-# package's `ccrc-launch-settings.json` is still required, read and merged; every other pinned package still rides. No `--strict-mcp-config`
+# sources (the Overlord's, and the researcher's once it has a route, Overlord wave 402) adds no `--setting-sources` and mounts NO
+# ccrc package directory, neither the live launch nor the shadow record: that directory holds the package's skills and the ccrc
+# tool server, which such a row names itself or drops; the route still holds `ccrc=builtin`, the pin still records the staged
+# version, and the package's `ccrc-launch-settings.json` is still required and read, but its hooks and status line yield to the
+# row's own; every other pinned package still rides. No `--strict-mcp-config`
 # (M2: it drops a --plugin-dir package's own tool server; Route B already switches the home's servers off). Every check runs before
 # the pane, and a refusal journals `kit-live-refused <id>: <word>[:<detail>]` and starts no pane: `ccrc-package-absent`,
 # `package-absent:<name>`, `lane-env-unreadable` (read again from the CURRENT wrapper's config directory: a swap moves the lane),
@@ -27504,9 +27506,10 @@ _kit_live_compose() {   # id wrapper launchflags ccrc-version "name=version,…"
   if [[ "$psrc" =~ ^(project|local)(,(project|local))*$ && " $f " == *" --setting-sources $psrc "* ]]; then own=1; f="${f/"--setting-sources $psrc"/}"; fi
   [[ ! " $f " =~ [[:space:]]--(setting-sources|plugin-dir)([[:space:]=]|$) ]] || { KIT_WHY="kit-flags-conflict"; return 1; }
   # A row that keeps its own sources (`own`) mounts no ccrc package directory, the first (Overlord wave 402). The directory holds the
-  # package's skills, a worker's, a coordinator's and a reviewer's, which such a row does not name, so the sandbox check fails them,
-  # and its tool server (`.mcp.json`, `bin/ccrc-mcp.mjs`), which such a row's `--strict-mcp-config` and the plugin-MCP skip already
-  # drop. The route still holds `ccrc=builtin` (K12), and the package's launch settings are still read and merged.
+  # package's six skills (`lib/kit-ccrc.json`'s list), which such a row does not name, so the sandbox check fails them, and its
+  # tool server (`.mcp.json`, `bin/ccrc-mcp.mjs`), which such a row's `--strict-mcp-config` and the plugin-MCP skip already drop.
+  # The route still holds `ccrc=builtin` (K12), and the package's launch settings are still required and read; their hooks and
+  # status line yield to the row's own.
   (( ! own )) || dirs=("${dirs[@]:1}")
   # The instructions file (M5, M7, M8; Kit W3, the coordinator's ruling on the plan's open choice 7): `--setting-sources project,local`
   # drops a lane config directory's own CLAUDE.md, so it rides BY VALUE, read from the CURRENT lane at every spawn and never written
@@ -27636,7 +27639,9 @@ _kit_spawn_compose() {   # id wrapper launchflags -> KIT_SPAWN_FLAGS; the pin at
   local sl="statusLine" hk="hooks $hooks events"; [[ "${KIT_KEEP_OWN-}" != *'"statusLine"'* ]] || sl="the profile's statusLine"; [[ "${KIT_KEEP_OWN-}" != *'"hooks"'* ]] || hk="the profile's hooks"
   if [[ -n "${KIT_KEEP_SRC-}" ]]; then flags="--setting-sources $KIT_KEEP_SRC (the profile's own)"; else flags="--setting-sources project,local"; fi
   for pkg in "${dirs[@]}"; do flags+=" --plugin-dir $pkg"; done; [[ -z "${KIT_CARRIES_MD-}" ]] || flags+=" --append-system-prompt-file $REG/kit/run/$id.instructions.md"
-  echo "$(date '+%F %T') kit-shadow $id: would carry ${#ents[@]} packages (${digest:0:12}): $flags ; settings: env $envkeys keys, $sl, $hk" >> "$REG/swap.log"
+  # `<n>` is the directories the record names, the live journal's `KIT_LIVE_NOTE` count, never the route's entries (Overlord wave
+  # 406: a row that keeps its own sources holds `ccrc=builtin` and mounts no ccrc directory, so the two counts part there).
+  echo "$(date '+%F %T') kit-shadow $id: would carry ${#dirs[@]} packages (${digest:0:12}): $flags ; settings: env $envkeys keys, $sl, $hk" >> "$REG/swap.log"
 }
 # THE ROLE'S COMPACTION TEXT (Overlord W1a compaction, spec §3.3.9 C51): the row's `compactText`, which
 # `_auto_compact_check` types after `/compact`. Only when the route carries `compactwindow` too, which the lane writes

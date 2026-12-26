@@ -70,15 +70,16 @@ const withSource = (source: string): object =>
       ? { ...startup(), source, prompt_id: 'p1' }
       : { ...startup(), source };
 
-/** The hook's stdout, with the header contract's exit 0 asserted here. */
-const run = (payload: object): string => {
+/** The hook's stdout, with the header contract's exit 0 asserted here. `extra` adds to the spawn's variables (the
+ *  Overlord case's launch profile). */
+const run = (payload: object, extra: Record<string, string> = {}): string => {
   const r = spawnSync('bash', [HOOK], {
     input: JSON.stringify(payload), encoding: 'utf8',
     env: {
       ...process.env, HOME: home,
       PATH: `${path.join(home, 'bin')}:${process.env['PATH'] ?? ''}`,
       TMUX_PANE: '%1', CLAUDE_CODE_SESSION_ID: SID, CLAUDE_PID: '4242',
-      CCRC_SESSION_GENERATION: GENERATION,
+      CCRC_SESSION_GENERATION: GENERATION, ...extra,
     },
   });
   expect(r.status, 'the hook contract: exit 0 on every path').toBe(0);
@@ -195,5 +196,49 @@ describe('the role card (D-5301): a row with no `.child` and no hold is its proj
     run(withSource('resume'));
     const after = fs.readdirSync(reg()).filter(mine).sort();
     expect(after).toEqual(before);
+  });
+});
+
+// Overlord wave 406, task 3: an Overlord body is made by `ws-add` with a title and no `--child`, and no run holds it, so
+// before this wave it took the coordinator arm and was told to load `ccrc-coordinator`, a skill its launch profile does not
+// stage (the overlord row stages `ccrc-overlord` alone, and its tools are `Agent`, `Skill` and the door's). Its role is read
+// as the surface arm and the researcher arm read it: the word before the first colon of `CCRC_LAUNCH_PROFILE`.
+const OVERLORD_FRESH = 'You are the Overlord. Load the `ccrc-overlord` skill now, before anything else, and act as it says: read your card, then take your work from your inbox door, in its order.';
+const OVERLORD_REVIVED = 'You are still the Overlord. If the `ccrc-overlord` skill is not loaded in this context, load it now.';
+const OVERLORD_PROFILE = { CCRC_LAUNCH_PROFILE: `overlord:${'a'.repeat(64)}` };
+
+describe('the role card of an Overlord body (Overlord wave 406, task 3)', () => {
+  it('a fresh start is told to load its own skill, and never the coordinator\'s', () => {
+    for (const source of ['startup', 'clear']) {
+      const c = context(run(withSource(source), OVERLORD_PROFILE));
+      expect(c, source).toContain(`ccrc-role: ${OVERLORD_FRESH}`);
+      expect(c.split(OVERLORD_FRESH), source).toHaveLength(2);
+      expect(c, source).not.toContain('ccrc-coordinator');
+      expect(c, source).not.toContain(FRESH);
+    }
+  });
+
+  it('a resume, a fork and a compact get its short reminder, and never the coordinator\'s', () => {
+    for (const source of ['resume', 'fork', 'compact']) {
+      const c = context(run(withSource(source), OVERLORD_PROFILE));
+      expect(c, source).toContain(`ccrc-role: ${OVERLORD_REVIVED}`);
+      expect(c, source).not.toContain('ccrc-coordinator');
+      expect(c, source).not.toContain(REVIVED);
+    }
+  });
+
+  it('only the overlord word reads as the Overlord: another profile\'s row keeps the coordinator text', () => {
+    expect(context(run(startup(), { CCRC_LAUNCH_PROFILE: `plain:${'a'.repeat(64)}` }))).toContain(FRESH);
+    expect(context(run(startup(), { CCRC_LAUNCH_PROFILE: `overlordx:${'a'.repeat(64)}` }))).toContain(FRESH);
+  });
+
+  it('keeps the silences: a held or child row with the overlord profile is told nothing', () => {
+    fs.writeFileSync(path.join(reg(), `${id}.hold`), 'program:prog-a wave:1/2 run:7\n');
+    for (const source of SOURCES) expect(context(run(withSource(source), OVERLORD_PROFILE)), source).not.toContain(ROLE);
+  });
+
+  it('fits the budget the coordinator\'s texts do (held case A\'s 860)', () => {
+    expect(`ccrc-role: ${OVERLORD_FRESH}`.length).toBeLessThanOrEqual(860);
+    expect(`ccrc-role: ${OVERLORD_REVIVED}`.length).toBeLessThanOrEqual(860);
   });
 });

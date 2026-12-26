@@ -714,14 +714,19 @@ const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
  *  runs INSIDE the caller's transaction (`tx` does not nest), so it opens none and answers `changed: false` rather than
  *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index).
  *  Overlord wave 405: the same write restarts the `carded` clock of a generation it re-stamps that is still `carded` on its walk's
- *  column. While the designation waits on the body its card door refuses every recorded read (`renewing`, step 9 of
- *  `overlordGate.ts`), and the lane feeds that generation neither its re-nudge nor its deadline (`renewalFeed.ts#renewalFeed`'s
- *  `pending`), so the clock counts from the go-live at `at`: entered again then, its deadline `STATE_DEADLINE_S.carded` from then
- *  and its re-nudge unspent. This is the one exception to setting a deadline only on entry (slug
- *  deadline-set-once-rounds-fit-inside): an attempt's `carded` is no renewal's, so it spends no renewal budget. A generation past
- *  `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names the walk restarted, or null. */
+ *  column. While the designation waits on the body the lane feeds that generation neither its re-nudge nor its deadline
+ *  (`renewalFeed.ts#renewalFeed`'s `pending`), whatever the attempt's kind. For a `designate` attempt the card door refuses every
+ *  recorded read until the go-live (`renewing`, step 9 of `overlordGate.ts`). A rebind's pending body has no place in the gate, so
+ *  its reads are served; it is held all the same, by ruling (Overlord wave 406): its clock counts from its go-live too, and the
+ *  attempt's own deadline bounds it. So the clock counts from the go-live at `at`: entered again then, its deadline
+ *  `STATE_DEADLINE_S.carded` from then and its re-nudge unspent. This is the one exception to setting a deadline only on entry
+ *  (slug deadline-set-once-rounds-fit-inside, departure 9994): an attempt's `carded` is no renewal's, so it spends no renewal
+ *  budget. A generation past `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names
+ *  the walk restarted, or null. */
 export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number):
   { changed: boolean; recarded: WalkMode | null } {
+  // Departure 9994: the clock write below (`enteredAt`, `renudged` and the walk's deadline column) sets a deadline for a state
+  // the row is already in, beside the machine's steps; it is the one writer that does (`stepGeneration`'s I2 note).
   const deadline = deadlineFor('carded', at);
   const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
   const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
@@ -754,7 +759,8 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
 
 /** One step of a walk: the machine's next view, written to the walk's column (`effectiveGeneration`'s `column`).
  *  Entering a state with a deadline sets that column's deadline from `STATE_DEADLINE_S`; staying in a state leaves it
- *  as it was (ruling I2: no function takes a new deadline for a state the row is already in); entering `active` or
+ *  as it was (ruling I2: no step takes a new deadline for a state the row is already in; the one writer outside the steps
+ *  that does is the go-live's re-stamp, `restampOverlordGeneration`, departure 9994); entering `active` or
  *  `degraded` clears it and ends the walk. A step never ends a generation: only a mint does, so `ended` is refused.
  *  `card`, when given (a `card-read` step), records the card hash and snapshot the generation read, in the same write.
  *  `onProven`, when given, runs inside the step's transaction after a live step `provesConversation` (L1); a throw from it

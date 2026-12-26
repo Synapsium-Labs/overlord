@@ -1177,6 +1177,10 @@ describe('the Kit W3 scenarios (Task 1: M8 the instructions carriers, M9 the Ove
       expect(args).not.toContain('project,local');
       expect(valueOf(args, '--tools')).toEqual(['Agent,Skill']);
       expect(args.filter((a) => a === '--strict-mcp-config')).toHaveLength(1);
+      // Overlord wave 406 (the wave 404 review's F1): M9 stays the by-hand measurement capture it was taken as, with its
+      // hand-written argv, so it keeps the ccrc package's directory beside the pinned one. It never tracks ccd's composition (its
+      // print-launch case asserts ccd's is not run); `kit-w3-live-overlord` is the scenario that does, and wave 402 dropped the
+      // ccrc directory there, which `kit-live-argv-scenario` holds equal to ccd's spawn line.
       expect(valueOf(args, '--plugin-dir')).toEqual(['@RIG_KIT_CCRC@', '@RIG_HOME@/.ccrc/kit/pkg-a/1.0.0']);
       expect(valueOf(args, '--settings')).toEqual([`@RIG_ROOT@/${SETTINGS_FILE}`]);
       expect(args.filter((a) => BYPASS_RE.test(a))).toHaveLength(1);
@@ -1642,6 +1646,11 @@ describe('the Kit W3 role scenarios and the hand run (Task 6)', () => {
     expect(filesOf(n).filter((x) => x.path.toLowerCase().endsWith('claude.md')).map((x) => [x.in, x.path])).toEqual([['root', 'fixhome/.claude/CLAUDE.md']]);
     expect(writesFixtureSettings(filesOf(n))).toEqual([]);
     plantedOnce(n, []);
+    // Overlord wave 406 (the wave 404 review's F2): the scripted skill call names a skill this launch can resolve, the pinned
+    // package's own, staged under the one directory the launch mounts; never a ccrc skill, whose directory it no longer mounts.
+    const skill = (s.entries as Record<string, any>[])[0]?.blocks[0].tool_use.input.skill as string;
+    expect(skill).toBe('kit-w2-pkga-skill');
+    expect(filesOf(n).some((x) => x.path === `fixhome/.ccrc/kit/pkg-a/1.0.0/skills/${skill}/SKILL.md`)).toBe(true);
   });
 
   it('the hand run is the worker scenario plus hashHome and a bare relaunch after the kit launch, and the bare launch carries no kit flag', () => {
