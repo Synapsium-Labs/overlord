@@ -4,7 +4,7 @@
 # and loads it through deploy/testbox/bin/firewall, the one load step, which the installer's last phase and a drop-in
 # for nftables.service (after its start and after its reload, either of which may flush the ruleset) run; the step
 # then adds the running units' cgroups to their sets. Egress is one named address set
-# per row of spec §2.0's table, each reachable only from the unit the table names: the service (the mirror fetch, the
+# per row of spec §2.0's table and one for the Atlassian CLI's release origin, each reachable only from the unit the table names: the service (the mirror fetch, the
 # registry proxy's upstream, the Atlassian CLI's release files) and the tools unit (the release, node, Chrome for Testing, the OS mirror). Every unit is
 # matched by a cgroup set it adds itself to when it starts (NFTSet=), never by a cgroup path, which nft would resolve
 # once, at the load, to an id a later start of that unit no longer has: the service (service_cg), the tools unit

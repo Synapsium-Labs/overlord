@@ -275,21 +275,34 @@ describe('the polkit rule: the service user starts and stops the static units an
 // The firewall (spec §2.0).
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Spec §2.0's egress table: each row's first cell and who uses it. */
+/** The spec that opened a row after §2.0 was written: the Atlassian CLI's release origin (Kit wave 23, its section 5.2; D-10079). */
+const TWG_SPEC = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-23-kit-twg-test-box-design.md');
+/** The rows of that spec's own table that are open to the service: the name in the first cell and who uses it. */
+function twgEgressRows(text = read(TWG_SPEC)): { name: string; who: string }[] {
+  const start = text.indexOf('| Host | Open to | For |');
+  expect(start, "section 5.2's table is there").toBeGreaterThan(0);
+  return text.slice(start, text.indexOf('\n\n', start)).split('\n').slice(2).flatMap((l) => {
+    const c = l.split('|').map((x) => x.trim());
+    const host = /`([a-z0-9.-]+)`/.exec(c[1]!)?.[1];
+    return host !== undefined && /\bthe service\b/i.test(c[2]!) ? [{ name: `\`${host}\``, who: 'the service' }] : [];
+  });
+}
+/** Every row the firewall opens: spec §2.0's egress table, each row's first cell and who uses it, then the later spec's. */
 function egressTable(): { name: string; who: string }[] {
   const text = read(SPEC);
   const start = text.indexOf('| name | for | who uses it |');
   expect(start, "spec §2.0's table is there").toBeGreaterThan(0);
   const end = text.indexOf('\n\n', start);
-  return text.slice(start, end).split('\n').slice(2).map((l) => {
+  const rows = text.slice(start, end).split('\n').slice(2).map((l) => {
     const c = l.split('|').map((s) => s.trim());
     return { name: c[1]!, who: c[3]! };
   });
+  return [...rows, ...twgEgressRows()];
 }
 /** The firewall's set for each row of the table, by the row's own words. */
 const ROW_SET: [RegExp, string][] = [
   [/^`github\.com`$/, 'github'], [/npm upstream/, 'registry'], [/release host/, 'release'], [/^`nodejs\.org`$/, 'nodejs'],
-  [/storage\.googleapis\.com/, 'chrome'], [/OS package mirror/, 'osmirror'], [/^`teamwork-graph\.atlassian\.com`/, 'twg'],
+  [/storage\.googleapis\.com/, 'chrome'], [/OS package mirror/, 'osmirror'], [/^`teamwork-graph\.atlassian\.com`$/, 'twg'],
 ];
 
 /** The firewall file's statements and rules, every non-comment line trimmed, in order: the closed census (D-7568). The
@@ -349,7 +362,7 @@ function firewallFindings(text: string, pinned: string[] = FIREWALL): string[] {
   return out.length > 0 ? out : ['the pinned lines, out of order'];
 }
 
-describe('the firewall names every row of spec §2.0\'s table, from the unit the table names, and no other destination (D-7409, D-7568)', () => {
+describe('the firewall names every row of spec §2.0\'s table and the later spec\'s, from the unit the table names, and no other destination (D-7409, D-7568)', () => {
   const NFT = read(path.join(PKG, 'nft', 'ccrc-testbox.nft'));
   const code = NFT.split('\n').filter((l) => !/^\s*#/.test(l));
 
@@ -360,6 +373,14 @@ describe('the firewall names every row of spec §2.0\'s table, from the unit the
     expect(sets).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twg']);
     const declared = code.map((l) => /^\s*set (\w+) \{ type (ipv4_addr|ipv6_addr)/.exec(l)).filter((m) => m !== null).map((m) => m![1]);
     expect(declared).toEqual(sets.flatMap((s) => [`${s}_v4`, `${s}_v6`]));
+  });
+
+  it('CONTROL: a further host the later spec opens to the service is a row here, and one it opens to the staging unit alone is not', () => {
+    const text = read(TWG_SPEC);
+    const at = text.indexOf('| `auth.atlassian.com` | The staging unit |');
+    expect(at).toBeGreaterThan(0);
+    expect(twgEgressRows(text).map((r) => r.name)).toEqual(['`teamwork-graph.atlassian.com`']);
+    expect(twgEgressRows(`${text.slice(0, at)}| \`b.invalid\` | The service | x |\n${text.slice(at)}`).map((r) => r.name)).toEqual(['`teamwork-graph.atlassian.com`', '`b.invalid`']);
   });
 
   it('each row is reachable from the unit the table names: the service for the mirror and the registry, the tools unit for the rest', () => {
