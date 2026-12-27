@@ -79,7 +79,7 @@ import { referenceSkillReader } from './transcript/referenceSkillReader.js';
 import { CLIP_NAME_RE, clipPath, clipServeHeaders, clipStem, isSafeSessionId, stageUpload } from './clip.js';
 import type { SpawnPty } from './pty.js';
 import { SHAPE_ONLY_MASKER, type SecretMasker } from './accounts/mask.js';
-import { itemChangedByMask, maskBody, maskEachItem, maskedError, maskFleetFrame } from './accounts/egress.js';
+import { dropChangedReplyWork, itemChangedByMask, maskBody, maskEachItem, maskedError, maskFleetFrame } from './accounts/egress.js';
 import { Viewers } from './viewer.js';
 import { MAIL_TOKEN_HEADER, checkMailToken } from './coord/token.js';
 import { registerCoordRoutes, sendCloseOutcome, type OperatorDoorWiring } from './coord/routes.js';
@@ -1455,7 +1455,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     maskedSend.add(reply);
     const mk = deps.masker ?? SHAPE_ONLY_MASKER;
     const url = req.routeOptions.url ?? '';
-    done(null, url === '/api/fleet' ? maskFleetFrame(mk, payload) : ITEM_MASKED_GET_ROUTES.has(url) ? maskEachItem(mk, payload) : mk.maskDeep(payload));
+    const masked = url === '/api/fleet' ? maskFleetFrame(mk, payload) : ITEM_MASKED_GET_ROUTES.has(url) ? maskEachItem(mk, payload) : mk.maskDeep(payload);
+    if (url === '/api/overlord/chat') dropChangedReplyWork(payload, masked);
+    done(null, masked);
   });
   // D-5995, the backstop behind it: `preSerialization` never runs for a string, Buffer or stream body, nor for an
   // error's answer, so on the same routes a body that hook did not mask is masked as text here (a binary media type

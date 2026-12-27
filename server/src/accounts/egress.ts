@@ -7,6 +7,20 @@ import { SECRET_MASK, SECRET_MASK_TOO_LARGE, type FleetSession } from '../../../
 import type { SecretMasker } from './mask.js';
 import { walkStrings } from './shapes.js';
 
+/** The response mask walks a copy in array order. A newly recognised secret
+ * can move a reply's boundary onto a different, otherwise valid paragraph.
+ * Only remove metadata from the masked copy, never copy raw text back. */
+export function dropChangedReplyWork(original: unknown, masked: unknown): void {
+  const before = (original as { entries?: unknown } | null)?.entries;
+  const after = (masked as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(after)) return;
+  for (const [index, entry] of after.entries()) {
+    if (entry?.kind !== 'reply' || !entry.row?.work) continue;
+    const source = Array.isArray(before) ? before[index] : undefined;
+    if (source?.kind !== 'reply' || source.row?.text !== entry.row.text) delete entry.row.work;
+  }
+}
+
 /** One string masked under its own exact-bytes budget: the masker's single-string pass (`SecretMasker#maskText`), the same
  *  answer one string gets from `maskDeep` alone. Page memory's write probe asks it of each key and each value
  *  (`itemChangedByMask`), and page memory's five reads are masked through it item by item (`maskEachItem`), so a value the
