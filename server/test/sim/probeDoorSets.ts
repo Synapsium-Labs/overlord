@@ -438,7 +438,7 @@ const base = (over: Partial<Input> = {}): Input => ({
 function C(tokens: number, at = AT): Input['ctx'] { return M({ tokens, at }); }
 const DONE = (id: string, kind: ProbeRoundKind, verdict: Round['verdict'], over: Partial<Round> = {}) =>
   round(id, kind, { verdict, ...over });
-const OPENR = (id: string, kind: ProbeRoundKind, over: Partial<RoundSummary> = {}) => round(id, kind, { answeredAt: null, verdict: null, ...over });
+const OPENR = (id: string, kind: ProbeRoundKind, over: Partial<Round> = {}) => round(id, kind, { answeredAt: null, verdict: null, ...over });
 const K = SPOT_PROBE_EVERY_TOKENS;
 
 export function probeScheduleCases(m: ProbeScheduleModule): Record<string, SuiteCase> {
