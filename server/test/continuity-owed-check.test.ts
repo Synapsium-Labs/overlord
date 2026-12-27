@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import Fastify from 'fastify';
 import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
+import type { CardFacts } from '../../shared/continuity-card.js';
 import { SECRET_MASK } from '../../shared/api.js';
 import { NOT_VERIFIED_WORDS } from '../../shared/sessionGeneration.js';
 import { RENEWAL_LANE_PERIOD_MS } from '../../shared/continuity.js';
@@ -21,6 +22,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import { MIGRATIONS } from '../src/coord/schema.js';
 import { CoordStore } from '../src/coord/store.js';
 import { ladderConditionInputs, ladderRead, NO_WITNESS_YET } from '../src/coord/overlordLadderRead.js';
+import { shownFactsOf } from '../src/continuity/card.js';
 import { fleetGenerationOf } from '../src/continuity/fleetGeneration.js';
 import { generationsPass, type GenReadings } from '../src/continuity/generationsLane.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
@@ -109,12 +111,19 @@ function installation(file: string, id = OVERLORD) {
     wait: (ms: number): void => { wall += ms; },
     planned: () => planned,
     turn: (to: 'live' | 'shadow'): void => { wall += 1_000; s.setLaneArm(CONTINUITY_LANE, to, wall); },
-    /** The first designation of a new installation. */
-    designate: (): void => {
+    /** The first designation of a new installation; `pending` runs while it waits to go live. */
+    designate: (pending = (): void => undefined): void => {
       s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
       s.db.exec("INSERT INTO overlord_ladder (id, operatorRung, actor, updatedAt, recordSequence) VALUES (1, 'full', 'actor', 1, 7)");
       expect(s.designatePending(journal, { sessionId: OVERLORD, deadlineAt: wall + 1e9, model: 'opus', accountPools: { pools: ['pool-a'], untagged: false }, actor, at: wall, opKey: 'op-1' }).ok).toBe(true);
+      pending();
       expect(s.goLive(journal, OVERLORD, uuid, wall)).toMatchObject({ ok: true, changed: true });
+    },
+    /** A start's report as the hook sends it, before the lane has read it. */
+    report: (source: string, from: string = OVERLORD): void => {
+      wall += 1_000;
+      expect(s.insertStart({ sessionId: from, reportId: `report-${source}-${wall}`, uuid, source, model: null, rowIncarnation: 'inc-1', reportedAt: wall, receivedAt: wall }))
+        .toMatchObject({ ok: true, fresh: true });
     },
     begin: (): void => {
       wall += 1_000;
@@ -241,6 +250,92 @@ describe('what begins the debt, and what does not', () => {
     expect(read).toEqual({ refused: 'passed', 'refused for good': 'passed', 'switched off': 'passed', 'its work never settled': 'passed', ended: 'owed' });
   });
 
+  it('begins with the report of a start that opens a new conversation of the Overlord while renewal is live, before anything reads it', async () => {
+    const read: Record<string, unknown> = {};
+    for (const [name, source, from, to] of [
+      ['started', 'startup', OVERLORD, 'live'], ['cleared', 'clear', OVERLORD, 'live'], ['resumed', 'resume', OVERLORD, 'live'],
+      // A compaction keeps the conversation, and a fork is another one.
+      ['compacted', 'compact', OVERLORD, 'live'], ['forked', 'fork', OVERLORD, 'live'],
+      ['another session', 'startup', COORDINATOR, 'live'], ['while renewal is off', 'startup', OVERLORD, 'shadow'],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      if (to === 'shadow') f.turn('shadow');
+      expect(f.s.liveCheck().state).toBe('passed');
+      f.report(source, from);
+      read[name] = f.s.liveCheck().state;
+      await f.close();
+    }
+    expect(read).toEqual({ started: 'owed', cleared: 'owed', resumed: 'owed', compacted: 'passed', forked: 'passed', 'another session': 'passed',
+      'while renewal is off': 'passed' });
+  });
+
+  it('begins when a session becomes the Overlord while renewal is live, and where the switch cannot be read', () => {
+    const read: Record<string, unknown> = {};
+    for (const [name, edit] of [['off', ''], ['live', "UPDATE lane_arm_settings SET choice = 'live' WHERE lane = 'continuity'"],
+      ['a word this build does not know, which renews nobody', "UPDATE lane_arm_settings SET choice = 'sometimes' WHERE lane = 'continuity'"],
+      ['unread', 'ALTER TABLE lane_arm_settings RENAME TO lane_arm_lost']] as const) {
+      const f = installation(':memory:');
+      if (edit !== '') f.s.db.exec(edit);
+      f.designate(); const bound = f.s.liveCheck().state; // no start of it was read yet, so only the go-live can say it
+      f.s.db.exec("UPDATE overlord_live_check SET state = 'none'"); f.report('startup');
+      read[name] = [bound, f.s.liveCheck().state];
+      void f.close();
+    }
+    expect(read).toEqual({ off: ['none', 'none'], live: ['owed', 'owed'],
+      'a word this build does not know, which renews nobody': ['none', 'none'], unread: ['owed', 'owed'] });
+  });
+
+  it('begins for a start that was reported or designated while renewal was off, once it is a live one', () => {
+    const none = (f: ReturnType<typeof installation>): void => f.s.db.exec("UPDATE overlord_live_check SET state = 'none'");
+    // Reported in a rehearsal, and renewal is on by the time the lane reads it: its walk is live.
+    const late = installation(':memory:'); late.designate(); late.report('startup'); late.turn('live'); expect(late.s.liveCheck().state).toBe('none');
+    late.pass(); expect(late.gen()?.walk).toBe('live'); expect(late.s.liveCheck().state).toBe('owed'); void late.close();
+    // Started live while its designation was pending, and renewal is off as it goes live: the walk says what the start was.
+    const bound = installation(':memory:');
+    bound.designate(() => { bound.turn('live'); bound.begin(); expect(bound.gen()?.walk).toBe('live'); bound.turn('shadow'); none(bound); });
+    expect(bound.s.liveCheck().state).toBe('owed'); void bound.close();
+  });
+
+  it('a change of the switch closes the open start question as not measured, and leaves one after a compaction to be answered', async () => {
+    for (const kind of ['start', 'compaction'] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+      if (kind === 'compaction') f.s.db.exec("UPDATE continuity_probes SET kind = 'compaction'");
+      const open = f.asked().length; expect(open).toBeGreaterThan(0);
+      f.turn('shadow');
+      expect(f.asked().length, kind).toBe(kind === 'start' ? 0 : open);
+      const rows = f.s.db.prepare('SELECT DISTINCT answer, grade, switchChanged FROM continuity_probes').all();
+      expect(rows, kind).toEqual([{ answer: null, grade: kind === 'start' ? 'unmeasured' : null, switchChanged: 1 }]);
+      await f.close();
+    }
+  });
+
+  it('turning renewal on verifies no session whose rehearsal was not measured', async () => {
+    const f = installation(':memory:', COORDINATOR); f.designate();
+    for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+    f.begin(); await f.readCard(false); expect(f.why()).toBe('nothing-fair');
+    f.turn('live'); f.pass(2);
+    expect(f.gen()).toMatchObject({ state: 'active', proven: false }); expect(f.why()).toBe('nothing-fair');
+    await f.close();
+  });
+
+  it('a question keeps whether renewal was live as it was asked', async () => {
+    const read: unknown[] = [];
+    for (const to of ['live', 'shadow'] as const) {
+      const f = installation(':memory:'); f.designate(); if (to === 'live') f.turn('live');
+      f.begin(); await f.readCard(true); read.push(f.s.db.prepare('SELECT DISTINCT askedLive FROM continuity_probes').all());
+      await f.close();
+    }
+    expect(read).toEqual([[{ askedLive: 1 }], [{ askedLive: 0 }]]);
+  });
+
+  it('is the Overlord\'s alone: a coordinator\'s renewal that ended its old conversation begins none', async () => {
+    const f = installation(':memory:', COORDINATOR); f.designate(); for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+    f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+    f.renewalDue({ kind: 'started' }); f.pass(); await f.act();
+    expect(f.gen()?.hostEnded).toBe(true); expect(f.s.liveCheck().state).toBe('none');
+    await f.close();
+  });
+
   it('the same word written again is no change of the switch: a question asked before it still counts', async () => {
     const levels: string[] = [];
     for (const press of ['live', 'shadow'] as const) {
@@ -249,6 +344,56 @@ describe('what begins the debt, and what does not', () => {
       const verdict = await f.answer(); levels.push(`${verdict} ${f.level()}`); await f.close();
     }
     expect(levels).toEqual(['passed full', 'none chat']);
+  });
+});
+
+describe('what a card showed', () => {
+  it('a fact its role does not draw is read and empty, one that did not read stays so, and a row stands while its section was kept', () => {
+    const failed = { kind: 'unmeasured', why: 'the registry did not read' } as const;
+    const note = (id: number) => ({ id, at: id, kind: 'thread' as const, key: 'k', keyFact: 'live' as const, waitsOn: 'w', next: 'n' });
+    const run = { id: 41, programme: 'prog-a', wave: 1, waveOf: 2, state: 'working', planPath: null, kind: 'work' as const };
+    const facts = { sessionId: OVERLORD, role: 'overlord', roleWhy: 'w', at: 0, runs: { kind: 'read', value: [run] }, ledger: failed, claims: failed,
+      intent: { kind: 'read', value: false }, itemsRaised: failed, mailOutstanding: failed, mailMore: false, notes: { kind: 'read', value: [note(1), note(2)] },
+      checkpoint: { kind: 'read', value: null }, history: { kind: 'read', value: { verb: 'v', node: null } }, timers: { kind: 'read', value: [] } } as unknown as CardFacts;
+    const none = { kind: 'read', value: [] };
+    expect(shownFactsOf(facts, { card: 'overlord', kept: ['note:2', 'runs'] })).toMatchObject({ runs: none, claims: none, itemsRaised: none, ledger: none, mailOutstanding: none,
+      notes: { kind: 'read', value: [note(2)] } });
+    expect(shownFactsOf(facts, { card: 'coordinator', kept: ['note:1', 'runs'] })).toMatchObject({ runs: { kind: 'read', value: [run] }, claims: failed, itemsRaised: failed,
+      mailOutstanding: failed, notes: { kind: 'read', value: [note(1)] } });
+  });
+});
+
+describe('what ends the debt: the store decides, whatever it is offered', () => {
+  it('takes only a start round of the running, verified Overlord, asked and passed in full while renewal is live and since the debt began', async () => {
+    const read: Record<string, boolean> = {};
+    const probes = 'UPDATE continuity_probes SET'; const generation = 'UPDATE continuity_generations SET';
+    for (const [name, edit] of [
+      ['as passed', ''],
+      ['renewal is off now', "UPDATE lane_arm_settings SET choice = 'shadow' WHERE lane = 'continuity'"],
+      ['a switch word this build does not know', "UPDATE lane_arm_settings SET choice = 'sometimes' WHERE lane = 'continuity'"],
+      ['the switch does not read', 'ALTER TABLE lane_arm_settings RENAME TO lane_arm_lost'],
+      ['asked in a rehearsal', `${probes} askedLive = 0`],
+      ['the switch was changed since', `${probes} switchChanged = 1`],
+      ['asked before the debt began', 'UPDATE overlord_live_check SET at = (SELECT max(askedAt) + 1 FROM continuity_probes)'],
+      ['asked as the debt began', 'UPDATE overlord_live_check SET at = (SELECT max(askedAt) FROM continuity_probes)'],
+      ['made short by a failed read', `${probes} roundUnmeasured = 1`],
+      ['one answer wrong', `${probes} grade = 'fail' WHERE qid = 'p1'`],
+      ['one question open', `${probes} answeredAt = NULL WHERE qid = 'p1'`],
+      ['a check after a compaction', `${probes} kind = 'compaction'`],
+      ['another session', `${generation} identity = sessionId || '-b'`],
+      ['not verified', `${generation} proven = 0`],
+      ['not running', `${generation} state = 'degraded'`],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+      const [q] = f.asked(); expect(await f.answer()).toBe('passed'); expect(f.s.liveCheck().state).toBe('passed');
+      f.s.db.exec("UPDATE overlord_live_check SET state = 'owed', generationId = NULL, at = 0");
+      if (edit !== '') f.s.db.exec(edit);
+      read[name] = f.s.recordLivePass(f.gen()!.id, q!.roundId, 1).changed;
+      expect(f.s.liveCheck().state, name).toBe(read[name] ? 'passed' : 'owed');
+      expect(f.s.recordLivePass(f.gen()!.id, 'r-unknown', 1).changed, name).toBe(false);
+      await f.close();
+    }
+    expect(Object.keys(read).filter((k) => read[k])).toEqual(['as passed', 'asked as the debt began']);
   });
 });
 
@@ -273,6 +418,39 @@ describe('a session that is not verified', () => {
         await f.close();
       }
     }
+  });
+
+  it('is first asked from the read that moved it on, though the same card was read again before the question', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+    await f.readCard(true, () => f.s.db.exec("UPDATE continuity_snapshots SET facts = '{' || facts")); // not readable yet, so nothing is asked
+    expect(f.gen()?.state).toBe('probing'); expect(f.asked()).toEqual([]);
+    f.s.db.exec("INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at, shown) SELECT sessionId, uuid, snapshotId, hash, pages, at + 60000, NULL FROM continuity_card_reads");
+    f.wait(60_000); f.s.db.exec('UPDATE continuity_snapshots SET facts = substr(facts, 2)'); f.pass();
+    expect(f.why()).toBe(null); expect(f.asked().length).toBeGreaterThan(0);
+    await f.close();
+  });
+
+  it('is asked on a new read of the very same card, when the read before it had no record', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+    await f.readCard(true, () => f.s.db.exec('UPDATE continuity_card_reads SET shown = NULL')); f.pass(3);
+    expect(f.why()).toBe('no-record'); expect(f.asked()).toEqual([]);
+    await f.readCard(false);
+    expect(f.s.db.prepare('SELECT count(DISTINCT hash) AS cards, count(*) AS reads FROM continuity_card_reads').get()).toEqual({ cards: 1, reads: 2 });
+    expect(await f.answer()).toBe('passed'); expect(f.level()).toBe('full');
+    await f.close();
+  });
+
+  it('failed, is asked again after an answer that cannot be judged where a live check is owed, and only there', async () => {
+    const again: Record<string, boolean> = {};
+    for (const id of [OVERLORD, COORDINATOR]) {
+      const f = installation(':memory:', id); f.designate(); f.turn('live'); if (id === COORDINATOR) { for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR); }
+      f.begin(); for (let i = 0; i < 2; i += 1) { await f.readCard(true); expect(await f.answer('wrong')).toBe('failed'); }
+      expect(f.gen()?.state).toBe('degraded');
+      await f.readCard(true); expect(await f.answer(SECRET_MASK)).toBe('unmeasured');
+      await f.readCard(true); again[id] = f.asked().length > 0;
+      await f.close();
+    }
+    expect(again).toEqual({ [OVERLORD]: true, [COORDINATOR]: false });
   });
 
   it('carries its reason to the fleet frame in the words this server sends, and drops it once a later check passes', async () => {
