@@ -573,7 +573,7 @@ describe('the route field (Task 3)', () => {
 // command it composed is run, and a stand-in for the account's launcher runs the real session hook in that environment, once per
 // start source. The test names no variable of the launch, so what decides the line is what ccd set. Every text is a literal.
 // `must` holds what is already true today: a control that breaks fails the run by itself.
-// @promise TBD-overlord-start
+// @promise OVD-S225
 it.fails('a start ccd makes with the Overlord\'s profile reads the Overlord\'s line; every other start reads today\'s', () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
