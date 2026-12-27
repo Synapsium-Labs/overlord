@@ -142,7 +142,7 @@ function ReviewCap({ run }: { run: NonNullable<ReviewEntry['cap']> }) {
   return <><LiftCapControl run={run} acts={acts} />{sheets}</>;
 }
 
-function DecisionAuthority() {
+export function DecisionAuthority() {
   const ladder = useOverlordStore(s => s.ladder);
   if (ladder.state !== 'answered') return <p className="tm-meta">Authority unavailable. Check the original request.</p>;
   const { effectiveRung, binding = [] } = ladder.value;
@@ -152,7 +152,7 @@ function DecisionAuthority() {
     {effectiveRung === 'chat' ? 'Chat only · Discuss here, then decide in the original control.'
       : effectiveRung === 'off' ? 'Overlord is off. Use the original control.'
       : 'Chat does not submit a decision.'}
-    {degraded && ' Recovery requires a successful renewal.'}
+    {degraded && ' Recovery requires a renewal check that passes.'}
     {failed && ' Renewal checks failed.'}
     {(failed || degraded) && <a className="tm-all" href="/settings/overlord">Review authority <Icon name="chevron-right" /></a>}
   </p>;
