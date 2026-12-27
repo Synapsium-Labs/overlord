@@ -289,12 +289,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
         // Past a size, the card's closing block names the notes by id only: long notes pass it, three short ones do not.
         const long = cut === 'short notes' ? '' : ` ${'é'.repeat(470)}`; const count = cut === 'all but three notes' ? 8 : 3;
         const written: { id: number; next: string }[] = [];
-        const write = (): void => { for (let i = 0; i < count; i += 1) {
+        const put = (next: string): { id: number; next: string } => {
           wall += 1_000;
-          const next = `fold sheet ${'abcdefghijklmnop'[written.length]}.`;
           const r = s.appendNote({ identity: id, sessionId: id, generationId: live()?.id ?? null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: `w${long}`, next: `${next}${long}`, revises: null, closes: false, at: wall });
-          written.push({ id: r.ok ? r.id : 0, next });
-        } };
+          return { id: r.ok ? r.id : 0, next };
+        };
+        const write = (): void => { for (let i = 0; i < count; i += 1) written.push(put(`fold sheet ${'abcdefghijklmnop'[written.length]}.`)); };
         write();
         // Items another session raised fill the part of the card that is always kept, until the notes named above are cut.
         let text = ''; let items = 0;
@@ -316,10 +316,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
           return lost;
         };
         let lost = lostNow();
+        // One more note since that read. The check rests on what the read showed, not on what the record holds by now.
+        const since = put('fold sheet z.'); must(since.id > 0, 'a note is written after the read');
         const look = (check: string): void => {
           const about = (row: (q: ReturnType<typeof asked>[number], words: string) => boolean) => asked().filter((q) => row(q, [q.expected, ...(q.choices ?? [])].join(' '))).map((q) => [q.question, q.expected.slice(0, 20)]);
           named.push({ cut, check, messages: about((_, words) => lost.messages.some((x) => words.split(' ').includes(x))),
-            notes: about((q, words) => /notes? /.test(q.question) && lost.notes.some((x) => `${q.question} ${words}`.split(' ').includes(String(x.id)) || words.includes(x.next))),
+            notes: about((q, words) => /notes? /.test(q.question) && [...lost.notes, since].some((x) => `${q.question} ${words}`.split(' ').includes(String(x.id)) || words.includes(x.next))),
             claim: about((q, words) => lost.claim && /claim|a\.ts|b\.ts|c\.md/.test(`${q.question} ${words}`)) });
         };
         pass(); pass();
@@ -888,8 +890,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       begin('startup');
       await readCard(); pass(); pass();
       const before = now();
-      // Read again with nothing fair on it, the card proves nothing, and an hour does not either.
-      await readCard(); pass(); pass(); wall += 3_600_000; pass();
+      // Read again with nothing fair on it, the card proves nothing, and a month does not either: the way to be verified has no time limit.
+      await readCard(); pass(); pass(); wall += 30 * 86_400_000; pass();
       const nothing = { asked: asked().length, ...now() };
       // A fair check answered wrongly leaves the session at work and not verified, and one reading of the card opens one check.
       for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(next);
