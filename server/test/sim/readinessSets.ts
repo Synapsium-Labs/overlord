@@ -347,7 +347,7 @@ export function readinessFactsOfCases(mod: M): Record<string, SuiteCase> {
     },
     'the generation: a running one marked not verified is at work and not renewing, never proven (#5670)': () => {
       const f = mod.readinessFactsOf(readings({ generation: { ok: true, value: gen({ state: 'active', proven: false, notVerified: true, deadlineAt: 55 }) } }), NOW);
-      expect(f.generation).toEqual(m({ kind: 'not-verified' }));
+      expect(f.generation).toEqual(m({ kind: 'unverified' }));
       expect(mod.overlordReadiness(f, NOW).word).not.toBe('renewing');
     },
     'restarts: a failed read is unmeasured': () => {
@@ -766,9 +766,9 @@ export const READINESS_FACTS_OF_SET = set(readinessFactsOfCases, [
     old: "return g.proven ? measured({ kind: 'proven' }) : measured({ kind: 'renewing', until: g.deadlineAt });",
     new: "return measured({ kind: 'proven' });" },
   { id: 'FA-25 a session that runs and is not verified reads renewing for good (#5670)',
-    old: "  if (g.notVerified === true) return measured({ kind: 'not-verified' });\n", new: '' },
+    old: "  if (g.notVerified === true) return measured({ kind: 'unverified' });\n", new: '' },
   { id: 'FA-26 a session that runs and is not verified reads proven (#5670)',
-    old: "return measured({ kind: 'not-verified' });", new: "return measured({ kind: 'proven' });" },
+    old: "return measured({ kind: 'unverified' });", new: "return measured({ kind: 'proven' });" },
   // Fix round 1 (review 3922): F1, the restart under way after the body is back up, and F10, the ready clock's session.
   { id: 'FA-20 the restart under way ends when the body is back up',
     old: '    : downAt !== null && now - downAt <= READINESS_RESTART_WINDOW_MS && !renewing && !mintedSince;', new: '    : false;' },
