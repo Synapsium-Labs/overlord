@@ -364,6 +364,7 @@
   "shared/overlord-identity.ts#strengthAtLeast": 1,
   "server/src/coord/overlordLadder.ts#narrowingState": 1,
   "server/src/coord/overlordLadder.ts#degradedReading": 1,
+  "server/src/coord/overlordLadder.ts#renewalReading": 1,
   "server/src/coord/overlordLadder.ts#latchKnown": 1,
   "server/src/coord/overlordLadder.ts#rungAvailable": 1,
   "shared/overlord-identity.ts#readActorColumns": 1,

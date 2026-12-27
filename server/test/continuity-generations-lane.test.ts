@@ -32,6 +32,7 @@ import { gradeAnswers } from '../src/continuity/probeDoor.js';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import type { TurnMarkRead } from '../src/coord/stall.js';
 import { fakeTime, FAKE_T0, type FakeTime } from './fakeTime.js';
+import { cardShown } from './sim/cardShown.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -709,7 +710,7 @@ describe('the card read (the card piece, PR B, Task 5)', () => {
   };
   const readCard = (f: Fixture, snap: string, hash: string, uuid = U1): void => {
     serve(f, snap, hash);
-    if (!f.s.insertCardRead({ sessionId: COORD, uuid, snapshotId: snap, hash, pages: 1, at: f.t.ports.clock.wall() }).ok) throw new Error('read not recorded');
+    if (!f.s.insertCardRead({ sessionId: COORD, uuid, snapshotId: snap, hash, pages: 1, at: f.t.ports.clock.wall(), shown: cardShown(SNAPSHOT) }).ok) throw new Error('read not recorded');
   };
   const card = (s: CoordStore): Record<string, unknown>[] =>
     s.db.prepare('SELECT n, state, shadowState, cardHash, snapshotId FROM continuity_generations ORDER BY id').all() as Record<string, unknown>[];
@@ -995,10 +996,17 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     const id = `snap-p${snaps}`;
     const hash = `${HASH.slice(0, 60)}${String(1000 + snaps)}`;
     if (!f.s.insertSnapshot({ id, sessionId: COORD, at: f.t.ports.clock.wall(), facts, hash }).ok) throw new Error('snapshot');
-    if (!f.s.insertCardRead({ sessionId: COORD, uuid: U1, snapshotId: id, hash, pages: 1, at: f.t.ports.clock.wall() }).ok) throw new Error('read');
+    if (!f.s.insertCardRead({ sessionId: COORD, uuid: U1, snapshotId: id, hash, pages: 1, at: f.t.ports.clock.wall(), shown: cardShown(facts) }).ok) throw new Error('read');
     return id;
   };
   const gen = (f: Fixture): GenRow => live(f.s)[0]!;
+  /** The card read again with the notes as they stand on it (#5670: a spot round asks only about the notes the last read showed). */
+  const readCardWithNotes = (f: Fixture): string => {
+    const notes = f.s.liveNotes(COORD);
+    if (!notes.ok) throw new Error('notes');
+    return readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, notes: { kind: 'read', value: notes.notes.map((n) => ({ id: n.id, at: n.at, kind: n.kind,
+      key: 'run 1', keyFact: 'live', waitsOn: n.waitsOn, next: n.next })) } }));
+  };
   const rounds = (s: CoordStore): { roundId: string; kind: string; snapshotId: string | null; depthTokens: number | null; modelClass: string | null; n: number; unmeasured: number }[] =>
     s.db.prepare('SELECT roundId, kind, snapshotId, depthTokens, modelClass, count(*) AS n, MAX(roundUnmeasured) AS unmeasured FROM continuity_probes GROUP BY roundId ORDER BY MIN(id)').all() as never;
   /** Answer the open round of the coordinator's with every question graded `grade`, through the door's writer. */
@@ -1117,7 +1125,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(gen(f)).toMatchObject({ state: 'active', shadowState: 'active' });
   });
 
-  it('a round its snapshot\'s failed reads made short is graded unmeasured, never fed as a failure, and the generation waits (review 1999 F4b)', () => {
+  it('a round its snapshot\'s failed reads made short is graded unmeasured, never fed as a failure: the generation runs, not verified (review 1999 F4b, #5670)', () => {
     const f = fixture();
     f.s.setLaneArm(CONTINUITY_LANE, 'live', 1);
     f.start('startup', U1);
@@ -1126,8 +1134,8 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 1 });
     expect(rounds(f.s)[0]).toMatchObject({ n: 1, unmeasured: 1 });
     answer(f, 'pass');
-    expect(f.pass()).toMatchObject({ probesFed: 0, roundsOpened: 0 });
-    expect(gen(f)).toMatchObject({ state: 'probing', probeRounds: 0 });
+    expect(f.pass()).toMatchObject({ probesFed: 1, roundsOpened: 0 });
+    expect(gen(f)).toMatchObject({ state: 'active', probeRounds: 0, proven: false, notVerified: 'facts-unread' });
   });
 
   it('a snapshot that names nothing to ask opens no round, and says so in the log', () => {
@@ -1135,7 +1143,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     f.s.setLaneArm(CONTINUITY_LANE, 'live', 1);
     f.start('startup', U1);
     f.pass();
-    // Failed reads made it empty, so it is remembered (one over a measured snapshot is fed passed instead, wave 350, below).
+    // Failed reads made it empty, so it is remembered (one over a measured snapshot is not measured at once instead, #5670, below).
     readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, runs: { kind: 'unmeasured', what: 'the runs' }, itemsRaised: { kind: 'read', value: [] } }));
     expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 0, unread: null });
     expect(f.pass()).toMatchObject({ roundsOpened: 0, unread: null });
@@ -1145,21 +1153,20 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(f.logs.filter((l) => l.includes('had no question to ask'))).toHaveLength(1);
   });
 
-  // The empty start round (wave 350, shape 2; the coordinator's ruling on run 5264): a start round that composes no question
-  // over a snapshot whose every read was measured has nothing on the card to recall, so the matching card read stands as the
-  // proof and the round is fed passed on the pass that composes it. Before, `probing` had no exit but its deadline, and every
-  // such renewal degraded and raised an operator item.
-  it('a start round with nothing to ask over a measured snapshot is fed passed: the generation is active on the card read\'s pass', () => {
+  // The empty start round (#5670, which replaces wave 350's rule that the card read then stood as the proof): a start round that
+  // composes no question over a snapshot whose every read was measured has nothing on the card to recall, so it was not measured.
+  // The session goes back to work on the pass that composes it, not verified, and no item is raised.
+  it('a start round with nothing to ask over a measured snapshot is not measured: the generation runs on the card read\'s pass, not verified', () => {
     const f = fixture();
     f.s.setLaneArm(CONTINUITY_LANE, 'live', 1);
     f.start('startup', U1);
     f.pass();
     readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, runs: { kind: 'read', value: [] }, itemsRaised: { kind: 'read', value: [] } }));
-    expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 0, probesFed: 1, emptyStarts: { passed: 1, waiting: 0 } });
-    expect(gen(f)).toMatchObject({ state: 'active', probeRounds: 0, proven: true });
+    expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 0, probesFed: 1, emptyStarts: { unmeasured: 1, waiting: 0 } });
+    expect(gen(f)).toMatchObject({ state: 'active', probeRounds: 0, proven: false, notVerified: 'nothing-fair' });
     expect(rounds(f.s)).toEqual([]);
-    expect(f.logs.filter((l) => l.includes('had nothing to ask'))).toEqual([
-      `ccrc-server: generations: generation ${gen(f).id}'s start round had nothing to ask over a measured snapshot, so its card read stands as the proof (wave 350)`,
+    expect(f.logs.filter((l) => l.includes('was not measured'))).toEqual([
+      `ccrc-server: generations: generation ${gen(f).id}'s start check was not measured (nothing-fair), so its session is not verified`,
     ]);
   });
 
@@ -1169,16 +1176,16 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     f.start('startup', U1);
     f.pass();
     readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, runs: { kind: 'unmeasured', what: 'the runs' }, itemsRaised: { kind: 'read', value: [] } }));
-    expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 0, probesFed: 0, emptyStarts: { passed: 0, waiting: 1 } });
+    expect(f.pass()).toMatchObject({ cardRead: 1, roundsOpened: 0, probesFed: 0, emptyStarts: { unmeasured: 0, waiting: 1 } });
     // Remembered by its snapshot: said once, not every pass.
-    expect(f.pass()).toMatchObject({ roundsOpened: 0, probesFed: 0, emptyStarts: { passed: 0, waiting: 0 } });
+    expect(f.pass()).toMatchObject({ roundsOpened: 0, probesFed: 0, emptyStarts: { unmeasured: 0, waiting: 0 } });
     expect(gen(f)).toMatchObject({ state: 'probing', probeRounds: 0, proven: false });
     const said = f.logs.filter((l) => l.includes('had nothing to ask'));
     expect(said).toHaveLength(1);
     expect(said[0]).toMatch(new RegExp(`^ccrc-server: generations: generation ${gen(f).id}'s start round had nothing to ask because its snapshot's reads failed \\(.*not read: the runs.*\\), so it waits as an unmeasured round does \\(wave 350\\)$`));
   });
 
-  it('an empty start round first composed at or past the probing deadline is not fed passed: the deadline wins and the pass degrades it', () => {
+  it('an empty start round first composed at or past the probing deadline is not fed: the deadline wins and the pass degrades it', () => {
     const f = fixture();
     f.s.setLaneArm(CONTINUITY_LANE, 'live', 1);
     f.start('startup', U1);
@@ -1191,9 +1198,9 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(gen(f)).toMatchObject({ state: 'probing' });
     f.s.probeRows = real;
     f.t.advance(STATE_DEADLINE_S.probing * 1_000);
-    expect(f.pass()).toMatchObject({ probesFed: 0, emptyStarts: { passed: 0, waiting: 0 } });
+    expect(f.pass()).toMatchObject({ probesFed: 0, emptyStarts: { unmeasured: 0, waiting: 0 } });
     expect(gen(f)).toMatchObject({ state: 'degraded', proven: false });
-    expect(f.logs.filter((l) => l.includes('had nothing to ask'))).toEqual([]);
+    expect(f.logs.filter((l) => l.includes('had nothing to ask') || l.includes('was not measured'))).toEqual([]);
   });
 
   it('an empty try is remembered per generation and key: a spot step with nothing to ask is drawn once, and the next step is tried again (review 2063 F4)', () => {
@@ -1219,7 +1226,9 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     for (const k of ['a', 'b', 'c']) {
       if (!f.s.appendNote({ identity: COORD, sessionId: COORD, generationId: g.id, key: { kind: 'run', id: 1 }, kind: 'thread', waitsOn: 'w', next: `next ${k}`, revises: null, closes: false, at: f.t.ports.clock.wall() }).ok) throw new Error('note');
     }
-    // The same 50k step: the notes end the skip, and the round opens at once.
+    // The same 50k step: the notes end the skip once the card that shows them is read (#5670), and the round opens at once.
+    expect(f.pass(at(f, usage(61_500, 1_000_000), turn('idle')))).toMatchObject({ roundsOpened: 0 });
+    readCardWithNotes(f);
     expect(f.pass(at(f, usage(62_000, 1_000_000), turn('idle')))).toMatchObject({ roundsOpened: 1 });
     expect(rounds(f.s).map((x) => [x.kind, x.depthTokens])).toEqual([['start', null], ['spot', 62_000]]);
   });
@@ -1232,6 +1241,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     for (const k of ['a', 'b', 'c']) {
       if (!f.s.appendNote({ identity: COORD, sessionId: COORD, generationId: g.id, key: { kind: 'run', id: 1 }, kind: 'thread', waitsOn: 'w', next: `next ${k}`, revises: null, closes: false, at: f.t.ports.clock.wall() }).ok) throw new Error('note');
     }
+    readCardWithNotes(f);
     expect(f.pass(at(f, usage(62_000, 1_000_000), turn('idle')))).toMatchObject({ roundsOpened: 1 });
   });
 
@@ -1305,6 +1315,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     for (const k of ['a', 'b', 'c']) {
       if (!f.s.appendNote({ identity: COORD, sessionId: COORD, generationId: g.id, key: { kind: 'run', id: 1 }, kind: 'thread', waitsOn: 'w', next: `next ${k}`, revises: null, closes: false, at: f.t.ports.clock.wall() }).ok) throw new Error('note');
     }
+    readCardWithNotes(f);
     expect(f.pass(at(f, usage(60_000, 1_000_000), turn('idle')))).toMatchObject({ roundsOpened: 1 });
     f.t.advance(1_000);
     const after = Math.ceil(f.t.ports.clock.wall() / 1000);
@@ -1317,11 +1328,12 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(f.s.openProbeRound(COORD).ok && (f.s.openProbeRound(COORD) as { rows: { kind: string }[] }).rows[0]!.kind).toBe('compaction');
   });
 
-  /** Three notes of this generation's, so a spot round has something to ask. */
+  /** Three notes of this generation's on the card it read, so a spot round has something to ask. */
   const threeNotes = (f: Fixture): void => {
     for (const k of ['a', 'b', 'c']) {
       if (!f.s.appendNote({ identity: COORD, sessionId: COORD, generationId: gen(f).id, key: { kind: 'run', id: 1 }, kind: 'thread', waitsOn: 'w', next: `next ${k}`, revises: null, closes: false, at: f.t.ports.clock.wall() }).ok) throw new Error('note');
     }
+    readCardWithNotes(f);
   };
   /** The lines of one compaction: its pre line at `pre`, and its post line at `post` when given. */
   const compaction = (pre: number, post?: number): Extract<CompactionsRead, { kind: 'lines' }> => ({ kind: 'lines', skipped: 0, eventsAbsent: false, lines: [
@@ -1443,7 +1455,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(f.pass(at(f, usage(150_000, 1_000_000, false, secs()), turn('idle')))).toMatchObject({ roundsOpened: 1 });
     answer(f, 'pass');
     f.t.advance(60_000);
-    // The newest card the conversation read names nothing to ask: a compaction round over it composes empty.
+    // The newest card the conversation read shows nothing to ask, its notes neither: a compaction round over it composes empty.
     readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, runs: { kind: 'read', value: [] }, itemsRaised: { kind: 'read', value: [] } }));
     f.t.advance(1_000);
     const line = f.t.ports.clock.wall();
@@ -1451,15 +1463,19 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     f.t.advance(1_000);
     expect(f.pass(at(f, usage(60_000, 1_000_000, false, secs()), turn('working'), settled))).toMatchObject({ roundsOpened: 0 });
     expect(f.logs.filter((l) => l.includes('had no question to ask'))).toHaveLength(1);
-    // Idle at 60k, read after the compaction: the spot round opens, from baseline 0, though the compaction round is still due.
+    // Idle at 60k, read after the compaction: the spot step is tried, from baseline 0, though the compaction round is still due.
+    // Since #5670 it asks about that same card, so it is empty too; each try is drawn and logged once.
+    expect(f.pass(at(f, usage(60_000, 1_000_000, false, secs()), turn('idle'), settled))).toMatchObject({ roundsOpened: 0 });
+    expect(f.pass(at(f, usage(60_000, 1_000_000, false, secs()), turn('idle'), settled))).toMatchObject({ roundsOpened: 0 });
+    expect(f.logs.filter((l) => l.includes('had no question to ask'))).toHaveLength(2);
+    // A re-read that shows the notes again ends the compaction try's memory, and that round is the baseline now: the next spot
+    // round opens 50k past it, not every pass.
+    readCardWithNotes(f);
     expect(f.pass(at(f, usage(60_000, 1_000_000, false, secs()), turn('idle'), settled))).toMatchObject({ roundsOpened: 1 });
-    expect(rounds(f.s).map((x) => [x.kind, x.depthTokens])).toEqual([['start', null], ['spot', 150_000], ['spot', 60_000]]);
-    // The remembered compaction try outlives the spot round: it is not drawn or logged again.
+    expect(rounds(f.s).map((x) => [x.kind, x.depthTokens])).toEqual([['start', null], ['spot', 150_000], ['compaction', 60_000]]);
     answer(f, 'pass');
     f.t.advance(60_000);
     expect(f.pass(at(f, usage(70_000, 1_000_000, false, secs()), turn('idle'), settled))).toMatchObject({ roundsOpened: 0 });
-    expect(f.logs.filter((l) => l.includes('had no question to ask'))).toHaveLength(1);
-    // And the spot round asked since the compaction is the baseline now: the next opens 50k past it, not every pass.
     expect(f.pass(at(f, usage(110_000, 1_000_000, false, secs()), turn('idle'), settled))).toMatchObject({ roundsOpened: 1 });
   });
 
@@ -1476,7 +1492,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     f.s.setLaneArm(CONTINUITY_LANE, 'live', 1);
     f.start('startup', U1);
     f.pass();
-    // A start try is remembered only when failed reads made it empty: one over a measured snapshot is fed passed (wave 350).
+    // A start try is remembered only when failed reads made it empty: one over a measured snapshot is not measured at once (#5670).
     readCardOf(f, snapshotFactsJson({ ...SNAPSHOT_FACTS, runs: { kind: 'unmeasured', what: 'the runs' }, itemsRaised: { kind: 'read', value: [] } }));
     const tries: EmptyTries = new Map();
     const deps = { coord: f.s, clock: f.t.ports.clock, entropy: f.t.ports.entropy, proc: 'p9', log: () => {}, retried: new Set<number>(), emptyTries: tries, gate: () => null };
@@ -1503,6 +1519,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     note('a stray thread', null, f.t.ports.clock.wall());
     const mine = [note('merge wave 2', g.id, f.t.ports.clock.wall()), note('ask the operator', g.id, f.t.ports.clock.wall() + 1),
       note('dispatch the review', g.id, f.t.ports.clock.wall() + 2)];
+    readCardWithNotes(f);
     const mailBefore = (f.s.db.prepare('SELECT count(*) AS n FROM mail').get() as { n: number }).n;
     expect(f.pass(at(f, usage(60_000, 1_000_000), turn('idle')))).toMatchObject({ roundsOpened: 1 });
     expect(rounds(f.s)[1]).toMatchObject({ kind: 'spot', snapshotId: null, depthTokens: 60_000, modelClass: expect.any(String), n: 1 });
@@ -1530,6 +1547,7 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     for (const k of ['a', 'b', 'c']) {
       if (!f.s.appendNote({ identity: COORD, sessionId: COORD, generationId: g.id, key: { kind: 'run', id: 1 }, kind: 'thread', waitsOn: 'w', next: `next ${k}`, revises: null, closes: false, at: f.t.ports.clock.wall() }).ok) throw new Error('note');
     }
+    readCardWithNotes(f);
     expect(f.pass(at(f, usage(60_000, 1_000_000), turn('working')))).toMatchObject({ roundsOpened: 0 });
     expect(f.pass(at(f, usage(60_000, 1_000_000, true), turn('idle')))).toMatchObject({ roundsOpened: 0 });
     expect(f.pass(at(f, usage(60_000, 1_000_000), { ok: false, reason: 'absent' } as never))).toMatchObject({ roundsOpened: 0 });
@@ -1620,7 +1638,7 @@ describe('shadow is structural: the lane imports nothing that sends', () => {
       // The one redacting reader of a hold's launch checks (#5570; L0), which sends nothing.
       '../../../shared/launch-check.js',
       // The probes piece: the round's composition and schedule (L1) and the snapshot's reader (L1); none of them sends.
-      '../../../shared/continuity-card.js', './card.js', './probes.js', './probeSchedule.js',
+      './card.js', './probes.js', './probeSchedule.js',
       // The renewal act: the walk's deciders (L1). The acts are planned here and taken by `renewalActs.ts`, never imported.
       './softRenewal.js', './renewalOrder.js', './renewalFeed.js',
       // The renewal hand-offs: Renew now's and the mark's readers and the PreCompact field's decider (L1); none of them sends.
@@ -1805,7 +1823,7 @@ describe('the renewal readings PR C: the class a mint stamps, and the probes-fai
     const id = `snap-rr${f.t.ports.clock.wall()}`;
     const hash = `${'c'.repeat(56)}${String(f.t.ports.clock.wall()).slice(-8)}`;
     if (!f.s.insertSnapshot({ id, sessionId: COORD, at: f.t.ports.clock.wall(), facts: SNAPSHOT, hash }).ok) throw new Error('snapshot');
-    if (!f.s.insertCardRead({ sessionId: COORD, uuid: U1, snapshotId: id, hash, pages: 1, at: f.t.ports.clock.wall() }).ok) throw new Error('read');
+    if (!f.s.insertCardRead({ sessionId: COORD, uuid: U1, snapshotId: id, hash, pages: 1, at: f.t.ports.clock.wall(), shown: cardShown(SNAPSHOT) }).ok) throw new Error('read');
   };
   const failRound = (f: Fixture): void => {
     const open = f.s.openProbeRound(COORD);

@@ -28,6 +28,18 @@ export function degradedReading(designation: DesignationRead, live: 'unmeasured'
   return live.state === 'degraded' ? 'standing' : 'lifted';
 }
 
+/** The live check the Overlord owes, as the ladder reads it (#5670): whether it is owed, and whether renewal is live while the
+ *  Overlord's generation is not verified by a live check. */
+interface LiveCheckFact { readonly owed: boolean; readonly unverifiedLive: boolean }
+
+/** The same condition with the live check in it (#5670): it stands too, with nothing to clear, while a designated Overlord owes a
+ *  live check, with or without a live generation, and while renewal is live and its generation is not verified. An Overlord that
+ *  was only rehearsed owes none, so with renewal off it keeps the operator's level. */
+export function renewalReading(designation: DesignationRead, live: Parameters<typeof degradedReading>[1], check: LiveCheckFact): ConditionReading {
+  if (designation.kind === 'designated' && (check.owed || check.unverifiedLive)) return 'standing';
+  return degradedReading(designation, live);
+}
+
 /** The `off-model` condition's reading (Table 7.5a), from `offModelOf`'s answer (`continuity/hookReports.ts`, structurally):
  *  no designation, and a designated session with no live generation, read `lifted` as `degradedReading` does; an unreadable
  *  designation or generation is `unmeasured`; otherwise a measured answer is `standing` or `lifted`, and one that could not be

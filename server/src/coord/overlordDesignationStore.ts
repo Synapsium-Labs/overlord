@@ -344,9 +344,11 @@ export type OverlordMailRepoint = (to: string, from: string) => { changed: numbe
  *  that throws, rolls the whole move back and the attempt stays pending (question 10).
  *  First, the consent re-check (auto-start PR 3, Task 6; D-9342): an attempt the start lane began goes live only while the start
  *  consent reads `on` (`goLiveConsentVerdict`). Otherwise it ends `consent-off` through `failPending`'s own step, its stop owed,
- *  in this transaction, before any append: no `authority-designate` or `authority-rebind` record and no term. */
+ *  in this transaction, before any append: no `authority-designate` or `authority-rebind` record and no term.
+ *  `renewalLive` answers whether renewal is live, asked in this transaction (#5670): the re-stamp then begins the live check the
+ *  Overlord owes, and one that already stood is untouched by a go-live while renewal is off. */
 export function goLive(db: DatabaseSync, journal: AuthorityAppender, sessionId: string, generation: string, at: number,
-  repoint?: OverlordMailRepoint): GoLiveResult {
+  repoint?: OverlordMailRepoint, renewalLive: () => boolean = () => false): GoLiveResult {
   return txWithAuthorityStamp(db, journal, (add): GoLiveResult => {
     const h = held(db);
     if ('ok' in h) return h;
@@ -357,7 +359,7 @@ export function goLive(db: DatabaseSync, journal: AuthorityAppender, sessionId: 
       return { ok: true, changed: true, failed: 'consent-off' };
     }
     const term = h.row.term + 1;
-    if (p.kind === 'rebind') return goLiveRebind(db, add, h.row, p.actorDetail, sessionId, generation, term, at, repoint);
+    if (p.kind === 'rebind') return goLiveRebind(db, add, h.row, p.actorDetail, sessionId, generation, term, at, repoint, renewalLive());
     const lines = [designationLine(sessionId, 'live', p.actorDetail, at)]; // the attempt's actor, which the binding copies
     checkLines(lines);
     const a = add({ kind: 'authority-designate', opKey: `go-live-term-${term}`, term, sessionId, generation });
@@ -369,7 +371,7 @@ export function goLive(db: DatabaseSync, journal: AuthorityAppender, sessionId: 
       + `actorIssuer = pendingActorIssuer, actorStrength = pendingActorStrength, ${CLEAR_PENDING}, attemptId = NULL, attemptOutcome = NULL, `
       + 'attemptAt = NULL, updatedAt = ? WHERE id = 1',
     ).run(sessionId, generation, term, term, at);
-    const { recarded } = restampOverlordGeneration(db, sessionId, term, at); // wave 405: a `carded` clock counts from here
+    const { recarded } = restampOverlordGeneration(db, sessionId, term, at, renewalLive()); // wave 405: a `carded` clock counts from here
     stampLines(db, lines);
     return { ok: true, changed: true, term, previous: null, recarded };
   });
@@ -378,7 +380,7 @@ export function goLive(db: DatabaseSync, journal: AuthorityAppender, sessionId: 
 /** `goLive`'s rebind arm, inside its transaction (the CHECK keeps a pending rebind beside a binding; a row without one changes
  *  nothing). A repoint that throws throws out of the transaction, which rolls the record and the row back together. */
 function goLiveRebind(db: DatabaseSync, add: (entry: OverlordAuthorityMove) => Appended, row: DesignationView, actor: ActorWire | undefined,
-  sessionId: string, generation: string, term: number, at: number, repoint: OverlordMailRepoint | undefined): GoLiveResult {
+  sessionId: string, generation: string, term: number, at: number, repoint: OverlordMailRepoint | undefined, renewalLive: boolean): GoLiveResult {
   const old = row.bound?.sessionId;
   if (old === undefined) return { ok: true, changed: false };
   // The attempt's actor on both lines: the binding copies it, and the old body is retired by the same move. The old body's
@@ -393,7 +395,7 @@ function goLiveRebind(db: DatabaseSync, add: (entry: OverlordAuthorityMove) => A
     + 'attemptId = NULL, attemptOutcome = NULL, attemptAt = NULL, updatedAt = ? WHERE id = 1',
   ).run(sessionId, generation, term, JSON.stringify(withId(row.pastIds, old)), JSON.stringify(withId(row.stopsOwed, old)), at);
   endOverlordGeneration(db, old, at); // first, so the new body's re-stamp finds no other live `overlord` row (X5)
-  const { recarded } = restampOverlordGeneration(db, sessionId, term, at); // wave 405: a `carded` clock counts from here
+  const { recarded } = restampOverlordGeneration(db, sessionId, term, at, renewalLive); // wave 405: a `carded` clock counts from here
   repoint?.(sessionId, old);
   stampLines(db, lines);
   return { ok: true, changed: true, term, previous: old, recarded };

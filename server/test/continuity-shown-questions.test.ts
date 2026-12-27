@@ -38,10 +38,11 @@ import { Tmux } from '../src/exec.js';
 import { assembleFleet } from '../src/fleet.js';
 import { localIO } from '../src/io.js';
 import { liveStateReaderOver } from '../src/livestate.js';
+import { scaled } from './timeScale.js';
 
 describe('a renewal check asks only what the session was shown (strict expected failures until the implementation PR)', () => {
   // @promise OVD-S214
-  it.fails('an Overlord whose card shows no sent message, run, claim or item is asked about none of them', async () => {
+  it('an Overlord whose card shows no sent message, run, claim or item is asked about none of them', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     // A check after a start, one after a compaction, one on the spot, and the later check of a session whose start check had nothing
     // fair to ask, each over four draws of the questions.
@@ -159,7 +160,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S215
-  it.fails('a coordinator whose card shows its four newest sent messages is still asked about the last one, and offered only those four', async () => {
+  it('a coordinator whose card shows its four newest sent messages is still asked about the last one, and offered only those four', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     let chance = 1;
     const id = 'lane-a-project-a'; const uuid = '11111111-1111-4111-8111-111111111111';
@@ -226,7 +227,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S216
-  it.fails('a coordinator whose trimmed card dropped its newest sent message is neither asked about it nor expected to answer it', async () => {
+  it('a coordinator whose trimmed card dropped its newest sent message is neither asked about it nor expected to answer it', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     // Three cuts of the notes beside the messages: all of them, long, so that their words are nowhere on the card; all of them,
     // short, so that the closing next steps, which are never cut, still repeat their words; and all but the three newest. For each,
@@ -352,7 +353,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S217
-  it.fails('a card read with no record of the sections it showed gives a check that is not measured', async () => {
+  it('a card read with no record of the sections it showed gives a check that is not measured', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     let chance = 1;
     const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
@@ -469,7 +470,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S218
-  it.fails('kinds of question that nothing composes count neither as failed beside a right answer nor as passed on their own', async () => {
+  it('kinds of question that nothing composes count neither as failed beside a right answer nor as passed on their own', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const alone: { state: string | undefined; proven: boolean | undefined }[] = [];
     for (const [seed, fair] of [[1, true], [2, false]] as const) {
@@ -541,7 +542,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S219
-  it.fails('a renewed session whose card holds nothing fair to ask goes back to work not verified, with no failure and no safeguard', async () => {
+  it('a renewed session whose card holds nothing fair to ask goes back to work not verified, with no failure and no safeguard', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const rig = (id: string) => {
       let chance = 1; const uuid = '11111111-1111-4111-8111-111111111111';
@@ -686,7 +687,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S220
-  it.fails('an answer that cannot be judged is not measured: the check is not passed, and the renewal is not failed for it', async () => {
+  it('an answer that cannot be judged is not measured: the check is not passed, and the renewal is not failed for it', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     let chance = 1;
     const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
@@ -781,7 +782,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S221
-  it.fails('a fair question answered wrongly still fails the renewal when the next round has nothing fair to ask', async () => {
+  it('a fair question answered wrongly still fails the renewal when the next round has nothing fair to ask', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     // The first start round rests on the card read that opened the check. The second takes account of the card as it was read again:
     // the specification has a wrong answer followed by a round with nothing fair to ask, and since the first read had a fair question
@@ -878,7 +879,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S222
-  it.fails('a session that is running and not verified is verified by a later fair check that passes', async () => {
+  it('a session that is running and not verified is verified by a later fair check that passes', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     // Both roles that are checked take the same way: an Overlord, whose live check is owed, and a coordinator, which owes none.
     const seen: unknown[] = [];
@@ -974,7 +975,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
   });
 
   // @promise OVD-S224
-  it.fails('an Overlord whose live start is not verified has Chat only, with no safeguard to clear, until a fair live check passes', async () => {
+  it('an Overlord whose live start is not verified has Chat only, with no safeguard to clear, until a fair live check passes', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const read: { arm: string; levels: string; checks: string }[] = [];
     const first = 'overlord-quiet-otter'; const second = 'overlord-brisk-heron';
@@ -1175,7 +1176,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
         }
       }
       // Nor does one that spans a change and a server restart, with the question open over both.
-      const cr = open('a change and a restart with a question open', 'live'); cr.begin(); await cr.readCard(true); cr.turn('shadow'); cr.turn('live'); await cr.restart();
+      const cr = open('a change and a restart with a question open', 'live'); cr.begin(); await cr.readCard(true); must(cr.asked().length > 0, 'a question is open'); cr.turn('shadow'); cr.turn('live'); await cr.restart();
       await cr.send(); cr.pass(2); cr.look(); cr.turn('shadow'); cr.watch(); cr.begin(); cr.watch(); await cr.done();
       // A live check that is answered and not passed ends nothing: wrong, or not to be judged, at the start and later. A right one then does.
       for (const [say, how] of [['wrong', 'answered wrongly'], [SECRET_MASK, 'not judged']] as const) {
@@ -1239,13 +1240,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
       for (const stopped of ['refused', 'switched off']) {
         const f = await verified(`stopped before the end: ${stopped}`); f.renewalDue({ kind: 'refused', reason: 'busy' });
         if (stopped === 'refused') { f.pass(); await f.act(); must(f.renewed.length === 1, 'the host was asked once'); }
-        f.renewalOver(); f.pass(); f.turn('shadow'); f.watch(); f.begin(); f.watch(); await f.done();
+        f.renewalOver(); f.pass(); f.look(); f.turn('shadow'); f.watch(); f.begin(); f.watch(); await f.done();
       }
       // Nor does it end a debt that already stands, after a rehearsed pass. The new start is what shows it where a stopped renewal fails the
       // session, which then holds Chat only by itself.
       for (const stopped of ['refused', 'switched off', 'refused for good']) {
         const f = await unverified(`standing debt, renewal ${stopped}`); f.turn('shadow'); f.pass(); await f.check(); f.turn('live'); f.pass(); f.look();
-        f.renewalDue({ kind: 'refused', reason: 'busy' }); if (stopped !== 'switched off') { f.pass(); await f.act(stopped === 'refused for good'); }
+        f.renewalDue({ kind: 'refused', reason: 'busy' }); if (stopped !== 'switched off') { f.pass(); await f.act(stopped === 'refused for good'); must(stopped !== 'refused' || f.renewed.length === 1, 'the host was asked once'); }
         f.renewalOver(); f.pass(); if (stopped === 'refused for good') must(f.rows()[0]?.state === 'degraded', 'a lasting refusal fails the renewal');
         f.turn('shadow'); f.watch(); f.begin(); f.look(); await f.done();
       }
@@ -1273,7 +1274,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       // Nor is another session's passed live check the Overlord's: the Overlord still owes its own.
       const ot = await unverified('another session passes a live check'); ot.as(other);
       for (const wave of [1, 2]) ot.db().prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
-      ot.begin(); await ot.check(); ot.as(first); ot.look(); ot.turn('shadow'); ot.watch(); await ot.done();
+      ot.begin(); await ot.check(); must(ot.rows().find((g) => g.sessionId === other)?.proven === true, 'the other session is verified'); ot.as(first); ot.look(); ot.turn('shadow'); ot.watch(); await ot.done();
       // A verified Overlord's next live start owes a check of its own, and passing it pays the debt in full, whichever way it began: at
       // the end of the old conversation, or with a start by hand.
       const n1 = await verified('a verified Overlord renewed'); n1.renewalDue({ kind: 'started' }); n1.pass(); await n1.act();
@@ -1352,8 +1353,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'off while the host answers', levels: `full ${chat(5)}`, checks: 'passed' },
       { arm: 'the old conversation ended, wake-failed', levels: `full ${chat(3)}`, checks: 'passed' },
       { arm: 'the old conversation ended, wake-unrestored', levels: `full ${chat(3)}`, checks: 'passed' },
-      { arm: 'stopped before the end: refused', levels: full(7), checks: 'passed' },
-      { arm: 'stopped before the end: switched off', levels: full(7), checks: 'passed' },
+      { arm: 'stopped before the end: refused', levels: full(8), checks: 'passed' },
+      { arm: 'stopped before the end: switched off', levels: full(8), checks: 'passed' },
       { arm: 'standing debt, renewal refused', levels: chat(5), checks: 'passed' },
       { arm: 'standing debt, renewal switched off', levels: chat(5), checks: 'passed' },
       { arm: 'standing debt, renewal refused for good', levels: chat(5), checks: 'passed' },
@@ -1372,5 +1373,5 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'a verified Overlord retired', levels: full(4), checks: 'passed' },
     ]);
     // Its own time limit: under a strict expected failure a run that is only slow would read as the failure.
-  }, 120_000);
+  }, scaled(120_000));
 });

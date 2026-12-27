@@ -36,6 +36,22 @@ export function isGenerationStopStep(v: unknown): v is GenerationStopStep {
   return typeof v === 'string' && (GENERATION_STOP_STEPS as readonly string[]).includes(v);
 }
 
+/** Why a running generation is not verified (#5670, spec 2026-12-26-renewal-checks-design.md section 2): its start check was not
+ *  measured, so nothing says whether the session knows its card. One word per way a check ends unmeasured; the server decides
+ *  it (`server/src/continuity/probeSchedule.ts`) and stores it with the step. */
+const NOT_VERIFIED_MAP = {
+  'nothing-fair': 'the card it was shown held nothing that can be asked fairly',
+  'no-record': 'its card read has no record of the sections it showed',
+  'not-judged': 'its answer could not be judged',
+  'facts-unread': 'what its card was drawn from could not be read before the time limit',
+  'switch-changed': 'the renewal switch was changed while its check was open',
+} as const;
+export type NotVerifiedWord = keyof typeof NOT_VERIFIED_MAP;
+export const NOT_VERIFIED_WORDS = Object.keys(NOT_VERIFIED_MAP) as NotVerifiedWord[];
+export function isNotVerifiedWord(v: unknown): v is NotVerifiedWord {
+  return typeof v === 'string' && (NOT_VERIFIED_WORDS as readonly string[]).includes(v);
+}
+
 /** The hold-off after a renewal that did not complete (wave 410), while it stands: `until`, its end in whole wall-clock ms as
  *  the server estimated it at the lane's last observation (the lane keeps it in observed time, so a box that slept ends it
  *  later). */
@@ -90,7 +106,9 @@ export type GenerationHeadroom =
  *   - `live`: the identity has a generation that is not ended: its term, its number, `phase` when it is not plainly live, and
  *     `due` and `headroom` (each absent when this server did not say: an older one, or an assembly the lane fed nothing), and
  *     since wave 410 `holdOff` (present only while a hold-off stands), `stoppedAt` (only on a degraded generation whose step
- *     the server recorded) and `lane` (the continuity lane's mode, once its pass has run in this server process);
+ *     the server recorded) and `lane` (the continuity lane's mode, once its pass has run in this server process), and since
+ *     #5670 `notVerified` (only on a running generation whose check was not measured: `why` is a `NotVerifiedWord`, or a word a
+ *     newer server added, which is read as it is by `sessionNotVerifiedOf`);
  *   - `none`: the read answered and the identity has no live generation (every role but the long-lived ones);
  *   - `unmeasured`: the generations or the designation could not be read this assembly; `what` names which.
  *
@@ -100,7 +118,7 @@ export type GenerationHeadroom =
 export type SessionGeneration =
   | { readonly kind: 'live'; readonly term: number; readonly n: number; readonly phase?: GenerationPhase; readonly due?: GenerationDue;
       readonly headroom?: GenerationHeadroom; readonly holdOff?: GenerationHoldOff; readonly stoppedAt?: GenerationStopStep;
-      readonly lane?: GenerationLaneMode }
+      readonly lane?: GenerationLaneMode; readonly notVerified?: { readonly why: string } }
   | { readonly kind: 'none' }
   | { readonly kind: 'unmeasured'; readonly what: string };
 
@@ -144,6 +162,13 @@ function parseHoldOff(v: unknown): GenerationHoldOff | null {
   return typeof until === 'number' && Number.isSafeInteger(until) && until > 0 ? { until } : null;
 }
 
+/** The not-verified mark as the wire carries it. A present mark is never dropped, because a generation without one reads as
+ *  verified: a word this build does not know is kept as it came, and a mark in a shape it cannot read keeps an empty word. */
+function parseNotVerified(v: unknown): { readonly why: string } | null {
+  if (v === undefined || v === null) return null;
+  return { why: isObject(v) && typeof v['why'] === 'string' ? v['why'] : '' };
+}
+
 /** A wire value as this build reads it, or null when it cannot (a malformed value, or a phase word it does not know: the
  *  words are never a guess). A `due`, `headroom`, `holdOff` or `stoppedAt` it cannot read is left out, and the generation is
  *  kept. */
@@ -158,9 +183,18 @@ function parseGeneration(v: unknown): SessionGeneration | null {
   const holdOff = parseHoldOff(v['holdOff']);
   const stoppedAt = isGenerationStopStep(v['stoppedAt']) ? v['stoppedAt'] : null;
   const lane = isLaneMode(v['lane']) ? v['lane'] : null;
+  const notVerified = parseNotVerified(v['notVerified']);
   return { kind: 'live', term, n, ...(phase === undefined ? {} : { phase }), ...(due === null ? {} : { due }),
     ...(headroom === null ? {} : { headroom }), ...(holdOff === null ? {} : { holdOff }), ...(stoppedAt === null ? {} : { stoppedAt }),
-    ...(lane === null ? {} : { lane }) };
+    ...(lane === null ? {} : { lane }), ...(notVerified === null ? {} : { notVerified }) };
+}
+
+/** THE ONE READER of a generation's not-verified mark (#5670): null when the session has no live generation, when it is
+ *  verified, and when the server does not say (an older one). It is read apart from `sessionGenerationOf`, whose whole view
+ *  is compared field by field where it is read. */
+export function sessionNotVerifiedOf(s: { readonly generation?: unknown }): { readonly why: string } | null {
+  const g = parseGeneration(s.generation);
+  return g !== null && g.kind === 'live' ? g.notVerified ?? null : null;
 }
 
 /** THE ONE READER of `FleetSession.generation`, for a revived row and for a live frame, which is cast. */

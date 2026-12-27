@@ -11,7 +11,7 @@ import * as L0 from '../../shared/overlord-ladder.js';
 import { OVERLORD_ACT_KINDS, OVERLORD_ACT_KIND_LIST } from '../../shared/overlord.js';
 import {
   effectiveRungCases, highestHeldRungCases, narrowingStateCases, offStepCases, rungMoveVerdictCases, rungStepCases,
-  rungWordReadingCases, degradedReadingCases,
+  rungWordReadingCases, degradedReadingCases, renewalReadingCases,
 } from './sim/ladderSets.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -133,6 +133,9 @@ describe('offStep', () => {
 });
 describe('rungStep', () => {
   for (const [name, fn] of Object.entries(rungStepCases(m))) it(name, fn);
+});
+describe('renewalReading: the live check the Overlord owes (#5670)', () => {
+  for (const [name, fn] of Object.entries(renewalReadingCases(m))) it(name, fn);
 });
 describe('degradedReading', () => {
   for (const [name, fn] of Object.entries(degradedReadingCases(m))) it(name, fn);

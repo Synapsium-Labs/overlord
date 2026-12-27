@@ -155,6 +155,9 @@ export interface FeedFacts {
   /** In `clearing` (wave 356 fix round 1, F1): the registry's hibernated marker time (`SessionRecord.hibernatedAt`), measured
    *  `null` when the row carries no marker; unmeasured when the row was not read. Absent: not read, which feeds nothing. */
   readonly hibernatedAt?: Reading<number | null>;
+  /** In `probing` (#5670): the first start check was never asked, because what it is drawn from could not be read, this pass
+   *  included. At the time limit it ends not measured, never failed. Absent: not so. */
+  readonly startUnread?: boolean;
 }
 
 /** Did no try of this renewal end the session's conversation (wave 356)? `ccd hibernate --roll --fresh` always replaces the
@@ -260,6 +263,9 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
   // Wave 356: at the clearing deadline the half is measured again, after every answer, so the deadline reads what it finds.
   if (f.state === 'clearing' && f.deadlineAt !== null && f.now >= f.deadlineAt && processKept(f.processStartedAt, f.episodeFrom, f.hibernatedAt)) {
     events.push({ kind: 'host-kept' });
+  }
+  if (f.state === 'probing' && f.startUnread === true && f.deadlineAt !== null && f.now >= f.deadlineAt) {
+    return [...events, { kind: 'probes-unmeasured', why: 'facts-unread' }];
   }
   if (f.deadlineAt !== null && f.now >= f.deadlineAt) events.push({ kind: 'deadline' });
   return events;
@@ -443,6 +449,9 @@ export function actsOfStep(actions: readonly GenAction[], from: GenerationState,
   for (const a of actions) {
     if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });
     else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event, about), about, event.kind === 'refused-before-call' && event.lasting));
+    // #5670: a generation proven late from `active` was running and not verified, never degraded, so an item it settles is an
+    // earlier renewal's, in the words a later healthy renewal settles it with.
+    else if (a === 'settle-item' && event.kind === 'late-proof' && from === 'active') out.push({ kind: a, why: RENEWED_PROOF_WORDS, quiet: true });
     else if (a === 'settle-item' && event.kind === 'late-proof') out.push({ kind: 'settle-item', why: lateProofWords(event.readAt, event.passedAt) });
     else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });
   }

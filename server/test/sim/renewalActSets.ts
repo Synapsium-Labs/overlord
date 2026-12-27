@@ -833,6 +833,9 @@ export function degradeStreakCases(m: FeedModule): Record<string, SuiteCase> {
     'a passed probe round plans the quiet settle, beside the carry-on line': () => {
       expect(m.actsOfStep(['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work'], 'probing', { kind: 'probes', passed: true }))
         .toEqual([{ kind: 'resume-work' }, { kind: 'settle-item', why: m.RENEWED_PROOF_WORDS, quiet: true }]);
+      // #5670: a session that ran and was not verified never failed, so its later check settles an earlier item in those words too.
+      expect(m.actsOfStep(['settle-item'], 'active', { kind: 'late-proof', readAt: 1, passedAt: 2 }))
+        .toEqual([{ kind: 'settle-item', why: m.RENEWED_PROOF_WORDS, quiet: true }]);
     },
     ...tailCases(m),
   };
@@ -1351,6 +1354,7 @@ const DEGRADE_STREAK_SET: MutantSet<FeedModule> = {
     { id: 'DS11 not-owed re-planned', old: "if (!f.owed) return 'not-owed';", new: "if (!f.owed) return 'none';" },
     { id: 'DS12 only the newest generation settled', old: 'return [...gens].flatMap(', new: 'return [...gens].slice(-1).flatMap(' },
     { id: 'DS13 the passed round settles nothing', old: "    else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });\n", new: '' },
+    { id: 'DS13b a later check of a session not verified reads as a late proof', old: "    else if (a === 'settle-item' && event.kind === 'late-proof' && from === 'active') out.push({ kind: a, why: RENEWED_PROOF_WORDS, quiet: true });\n", new: '' },
     { id: 'DS14 the notice subject names no generation', old: '`renewal degraded (generation ${n})`', new: "'renewal degraded'" },
     { id: 'DS15 the Overlord waits for a run', old: 'soonLabel: null, raiseAfter: 1,', new: 'soonLabel: null, raiseAfter: DEGRADE_ITEM_AFTER,' },
     // Wave 396: the standing check knows the tail.

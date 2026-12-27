@@ -498,6 +498,30 @@ export function degradedReadingCases(m: LadderModule): Record<string, SuiteCase>
   };
 }
 
+/** #5670: the live check beside the degraded reading. */
+export function renewalReadingCases(m: LadderModule): Record<string, SuiteCase> {
+  const designated = { kind: 'designated', sessionId: 'lane-a', term: 1, row: null } as unknown as Parameters<LadderModule['renewalReading']>[0];
+  const none = { owed: false, unverifiedLive: false };
+  return {
+    'an owed live check stands, whatever the generation reads and with none at all': () => {
+      for (const live of [{ state: 'active' as const }, 'no-generation' as const, 'unmeasured' as const]) {
+        expect(m.renewalReading(designated, live, { ...none, owed: true })).toBe('standing');
+      }
+    },
+    'a generation that is not verified while renewal is live stands': () =>
+      expect(m.renewalReading(designated, { state: 'active' }, { ...none, unverifiedLive: true })).toBe('standing'),
+    'with neither, the degraded reading decides': () => {
+      expect(m.renewalReading(designated, { state: 'active' }, none)).toBe('lifted');
+      expect(m.renewalReading(designated, { state: 'degraded' }, none)).toBe('standing');
+      expect(m.renewalReading(designated, 'unmeasured', none)).toBe('unmeasured');
+    },
+    'with nobody designated it lifts, owed or not, and an unreadable designation stays unmeasured': () => {
+      expect(m.renewalReading({ kind: 'not-designated', row: null }, 'no-generation', { owed: true, unverifiedLive: true })).toBe('lifted');
+      expect(m.renewalReading({ kind: 'unmeasured', why: 'x' }, 'no-generation', { owed: true, unverifiedLive: true })).toBe('unmeasured');
+    },
+  };
+}
+
 // -------------------------------------------------------------------------------------------------------- mutant sets
 
 const KEY = 'server/src/coord/overlordLadder.ts';
@@ -614,7 +638,15 @@ const DEGRADED_SET = set(degradedReadingCases, [
   { id: 'D5 degraded lifts', old: "live.state === 'degraded' ? 'standing' : 'lifted'", new: "live.state === 'degraded' ? 'lifted' : 'standing'" },
 ]);
 
+const RENEWAL_SET = set(renewalReadingCases, [
+  { id: 'O1 an owed check ignored', old: 'check.owed || check.unverifiedLive', new: 'check.unverifiedLive' },
+  { id: 'O2 an unverified live generation ignored', old: 'check.owed || check.unverifiedLive', new: 'check.owed' },
+  { id: 'O3 it stands with nobody designated', old: "designation.kind === 'designated' && (check.owed", new: '(check.owed' },
+  { id: 'O4 the degraded reading dropped', old: '  return degradedReading(designation, live);', new: "  return 'lifted';" },
+]);
+
 export const LADDER_MUTANT_SETS: Record<string, MutantSet<never>> = {
+  [`${KEY}#renewalReading`]: RENEWAL_SET as MutantSet<never>,
   [`${KEY}#degradedReading`]: DEGRADED_SET as MutantSet<never>,
   [`${KEY}#latchKnown`]: LATCH_KNOWN_SET as MutantSet<never>,
   [`${KEY}#rungAvailable`]: RUNG_AVAILABLE_SET as MutantSet<never>,

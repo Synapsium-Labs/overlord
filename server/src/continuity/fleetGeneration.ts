@@ -30,6 +30,8 @@ export interface FleetGenerationRow {
    *  `proc`), and the hold-off's end on it (absolute, null when none was set): `continuityStore.ts`'s columns. */
   readonly observed: { readonly ms: number; readonly mono: number; readonly proc: string };
   readonly holdOffUntilObservedMs: number | null;
+  /** Why it runs and is not verified (#5670, `continuity_generations.notVerified`). Absent or null: it carries no such mark. */
+  readonly notVerified?: string | null;
 }
 
 /** The generations lane's last pass, sampled by the process whose lane stamps the accumulators (`proc`, the lane's own) right
@@ -98,5 +100,7 @@ export function fleetGenerationOf(reads: FleetGenerationReads, sessionId: string
     ...(headroom === undefined ? {} : { headroom: headroom.get(row.id) ?? NOT_JUDGED }),
     ...(holdOff === null ? {} : { holdOff }),
     ...(sample === undefined || sample === null ? {} : { lane: sample.live ? 'live' : 'shadow' }),
+    // #5670: only a running generation reads "not verified": one in a walk or degraded has its phase's words.
+    ...(row.state !== 'active' || row.notVerified === undefined || row.notVerified === null ? {} : { notVerified: { why: row.notVerified } }),
   };
 }

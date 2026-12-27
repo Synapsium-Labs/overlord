@@ -17,6 +17,7 @@ import { RENEWAL_ITEM_SOON_LABEL, STRANDED_ITEM_SOON_LABEL, UNCHECKED_ITEM_SOON_
 import { snapshotFactsJson } from '../src/continuity/card.js';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import { fakeTime, FAKE_T0, type FakeTime } from './fakeTime.js';
+import { cardShown } from './sim/cardShown.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -85,7 +86,7 @@ function lane(memo?: Set<string>): Lane {
       const id = `snap-${snaps}`;
       const hash = `${'a'.repeat(60)}${String(1000 + snaps)}`;
       if (!s.insertSnapshot({ id, sessionId: COORD, at: t.ports.clock.wall(), facts: SNAPSHOT, hash }).ok) throw new Error('snapshot');
-      if (!s.insertCardRead({ sessionId: COORD, uuid, snapshotId: id, hash, pages: 1, at: t.ports.clock.wall() }).ok) throw new Error('read');
+      if (!s.insertCardRead({ sessionId: COORD, uuid, snapshotId: id, hash, pages: 1, at: t.ports.clock.wall(), shown: cardShown(SNAPSHOT) }).ok) throw new Error('read');
     },
     answer: (grade) => {
       const open = s.openProbeRound(COORD);

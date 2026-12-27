@@ -653,7 +653,7 @@ const G_STATES: GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'c
 export const GEN_EVENT_KINDS: Readonly<Record<GEvent['kind'], true>> = {
   'due': true, 'drained': true, 'handover': true, 'host-ended': true, 'host-failed': true, 'started': true, 'card-read': true,
   'probes': true, 'nudge-due': true, 'deadline': true, 'host-gave-up': true, 'disarmed': true, 'host-kept': true, 'late-proof': true,
-  'refused-before-call': true,
+  'refused-before-call': true, 'probes-unmeasured': true,
 };
 /** The events the exhaustive oracle feeds: each kind with its fields at their edge values. Kept by hand, and checked against
  *  `GEN_EVENT_KINDS` (above) for a missing kind; a missing field value is not checked. */
@@ -663,7 +663,7 @@ export const GEN_EVENTS: GEvent[] = [
   { kind: 'started', resumed: false }, { kind: 'started', resumed: true }, { kind: 'card-read', hashMatches: true },
   { kind: 'card-read', hashMatches: false }, { kind: 'probes', passed: true }, { kind: 'probes', passed: false },
   { kind: 'nudge-due' }, { kind: 'deadline' }, { kind: 'host-gave-up' }, { kind: 'disarmed' }, { kind: 'host-kept' },
-  { kind: 'late-proof', readAt: 1, passedAt: 2 },
+  { kind: 'late-proof', readAt: 1, passedAt: 2 }, { kind: 'probes-unmeasured', why: 'nothing-fair' },
   { kind: 'refused-before-call', lasting: true, why: 'w' }, { kind: 'refused-before-call', lasting: false, why: 'w' },
 ];
 
@@ -744,6 +744,12 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'probing "two rounds at most": a first failure re-reads and probes again', st: ['probing'],
     ev: (e) => e.kind === 'probes' && !e.passed, when: (g) => g.probeRounds === 0,
     then: () => ({ state: 'probing', over: { probeRounds: 1 }, actions: ['renudge-card', 'start-probes'] }) },
+  { why: '#5670: a start check that was not measured, with no wrong answer before it, goes back to work not verified, and settles no item', st: ['probing'],
+    ev: (e) => e.kind === 'probes-unmeasured', when: (g) => g.probeRounds === 0,
+    then: () => ({ state: 'active', over: { ...FRESH, proven: false, notVerified: 'nothing-fair' }, actions: ['release-deliveries', 'resume-work', 'wake-if-work'] }) },
+  { why: '#5670: after a wrong answer, a check that was not measured cannot erase it: degraded', st: ['probing'], ev: (e) => e.kind === 'probes-unmeasured', then: DEGRADE },
+  { why: '#5670: a running generation that is not verified is proven by a later start round, and its open item is settled', st: ['active'],
+    ev: (e) => e.kind === 'late-proof', when: (g) => !g.proven, then: () => ({ state: 'active', over: FRESH, actions: ['settle-item'] }) },
   { why: '"Probes that fail twice": degraded', st: ['probing'], ev: (e) => e.kind === 'probes' && !e.passed, then: DEGRADE },
   { why: 'probing "165": degraded', st: ['probing'], ev: (e) => e.kind === 'deadline', then: DEGRADE },
 ];
@@ -833,15 +839,19 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
           if (e.kind === 'started' && g.state !== 'ended') starts++;
           mints += s.actions.filter((a) => a === 'mint-next').length;
           if (s.next.state === 'active' && (g.state === 'carded' || g.state === 'probing')) {
-            if (!(cardOk && g.state === 'probing' && e.kind === 'probes' && e.passed)) throw new Error(`${where}: active without a read card and a passed round`);
+            // #5670: a check that was not measured enters `active` too, and then never proven (below).
+            if (!(cardOk && g.state === 'probing' && ((e.kind === 'probes' && e.passed) || (e.kind === 'probes-unmeasured' && !s.next.proven)))) throw new Error(`${where}: active without a read card and a passed round`);
           }
           if (g.state === 'probing' && e.kind === 'probes' && e.passed && cardOk) proof = true;
           if (g.state === 'clearing' && e.kind === 'host-ended') proof = false;
           if (g.state !== 'clearing' && s.next.state === 'clearing') atClearing = proof;
           if (g.state === 'clearing' && e.kind === 'host-kept') proof = atClearing;
-          if (g.state === 'degraded' && e.kind === 'late-proof') proof = true;
-          if (s.next.state === 'active' && g.state !== 'active' && !proof) throw new Error(`${where}: active while not proven`);
-          if (s.next.state === 'active' && !s.next.proven) throw new Error(`${where}: active with proven false`);
+          if ((g.state === 'degraded' || g.state === 'active') && e.kind === 'late-proof') proof = true;
+          if (s.next.state === 'active' && g.state !== 'active' && !proof && e.kind !== 'probes-unmeasured') throw new Error(`${where}: active while not proven`);
+          // #5670: running and not verified is entered by that one event, stays until a proof or a renewal, and always names why.
+          const stays = g.state === 'active' && !g.proven && !s.changed;
+          if (s.next.state === 'active' && !s.next.proven && !stays && !(g.state === 'probing' && e.kind === 'probes-unmeasured')) throw new Error(`${where}: active with proven false`);
+          if (s.next.state === 'active' && s.next.proven !== (s.next.notVerified === undefined)) throw new Error(`${where}: not verified and proven disagree`);
           if ((s.next.state === 'active' || s.next.state === 'degraded') && s.next.proven && !proof) throw new Error(`${where}: settled proven with no read card and passed round`);
           if (g.state === 'carded') renudges += s.actions.filter((a) => a === 'renudge-card').length;
           if (renudges > 1) throw new Error(`${where}: carded re-nudged twice`);
@@ -945,6 +955,15 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
         expect(m.generationStep(g, ev('late-proof')), st).toEqual({ next: g, actions: [], changed: false });
       }
     },
+    '#5670: the word a not verified generation carries: kept while it runs and renews, dropped by a proof and by a degrade': () => {
+      const g = runChain(m, m.GEN_MINTED, [ev('card-read', { hashMatches: true }), ev('probes-unmeasured', { why: 'no-record' })]).views.at(-1)!;
+      expect(g).toStrictEqual({ ...m.GEN_ACTIVE, proven: false, notVerified: 'no-record' });
+      expect(m.generationStep(g, ev('due', { cls: 'soft' })).next).toMatchObject({ state: 'draining', proven: false, notVerified: 'no-record' });
+      expect(m.generationStep(g, ev('late-proof', { readAt: 1, passedAt: 2 })).next).toStrictEqual(m.GEN_ACTIVE);
+      const failed = runChain(m, g, [ev('due', { cls: 'soft' }), ev('deadline')]).views.at(-1)!;
+      expect(failed.state).toBe('degraded');
+      expect(failed.notVerified).toBeUndefined();
+    },
     'a full renewal: active, draining, checkpointed, clearing, ended; the next carded, probing, active': () => {
       const r = runChain(m, m.GEN_ACTIVE, [ev('due', { cls: 'soft' }), ev('drained'), ev('handover'), ev('host-ended'),
         ev('started', { resumed: false }), ev('card-read', { hashMatches: true }), ev('probes', { passed: false }), ev('probes', { passed: true })]);
@@ -980,6 +999,12 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G20', old: "    if (e.kind === 'host-kept') return to(g, 'clearing', [], { hostEnded: false });\n", new: '' },
     { id: 'G21', old: "    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);\n", new: '' },
     { id: 'G22', old: "return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);", new: "return to(GEN_ACTIVE, 'active', ['wake-if-work']);" },
+    // #5670: the check that was not measured, and the later proof of a running generation.
+    { id: 'G32 a check not measured passes', old: ": to({ ...GEN_ACTIVE, proven: false, notVerified: e.why }, 'active',", new: ": to(GEN_ACTIVE, 'active'," },
+    { id: 'G33 a check not measured erases a wrong answer', old: "    if (e.kind === 'probes-unmeasured') {\n      return g.probeRounds >= 1 ? degrade(g)", new: "    if (e.kind === 'probes-unmeasured') {\n      return false ? degrade(g)" },
+    { id: 'G34 a check not measured settles the item', old: "['release-deliveries', 'resume-work', 'wake-if-work']", new: "['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']" },
+    { id: 'G35 a running generation is never verified later', old: "    if (e.kind === 'late-proof' && !g.proven) return to(GEN_ACTIVE, 'active', ['settle-item']);\n", new: '' },
+    { id: 'G36 a proven one takes the late proof', old: "e.kind === 'late-proof' && !g.proven", new: "e.kind === 'late-proof'" },
     // Plan M2-3: `wake-if-work` dropped from each of its three edges, added to `degrade()`, and (D-9724, the coordinator's
     // condition 1) a new edge into `active` with no wake.
     { id: 'G27', old: "['release-deliveries', 'set-hold-off', 'wake-if-work']", new: "['release-deliveries', 'set-hold-off']" },

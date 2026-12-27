@@ -31,7 +31,7 @@ import { useOverlordStore } from '../src/stores/overlord';
 
 describe('a renewal whose session is not verified (strict expected failure until the implementation PR)', () => {
   // @promise OVD-S223
-  it.fails('reads Renewed, not verified, with the reason, and neither Renewed nor Not restored', async () => {
+  it('reads Renewed, not verified, with the reason, and neither Renewed nor Not restored', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const real = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
       overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };

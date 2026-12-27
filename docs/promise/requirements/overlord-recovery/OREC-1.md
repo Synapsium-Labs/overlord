@@ -6,7 +6,7 @@ status: live
 ---
 ### Requirement: OREC-1 - Renew a long-lived session from the console and verify the outcome
 
-The console SHALL offer Renew now for a session whose generation reads live, with the same substrate-fault gate as Move, send one request while one waits, say when renewal waits and why, and read Renewed only once the generation number has advanced with phase live and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause; otherwise Not restored.
+The console SHALL offer Renew now for a session whose generation reads live, with the same substrate-fault gate as Move, send one request while one waits, say when renewal waits and why, and read Renewed only once the generation number has advanced with phase live, its generation is verified and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause; it SHALL read Renewed, not verified, with the reason, when the number has advanced with phase live and the generation is not verified, and otherwise Not restored.
 
 code: `pwa/src/session/sessionMenu.ts#sessionMenu`
 
@@ -28,5 +28,5 @@ code: `pwa/src/session/sessionMenu.ts#sessionMenu`
 
 #### Scenario: OVD-S115 - Renewed only when the renewal is verified
 - GIVEN A request was recorded
-- WHEN The generation number advances with phase live and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause, or a degraded renewal is reported instead
-- THEN The row reads Renewed only in the first case, and otherwise Not restored with the failed step
+- WHEN The generation number advances with phase live and a verified generation and, for the Overlord, its effective rung equals the operator's chosen rung with no binding cause, or the number advances with phase live and the generation is not verified, or a degraded renewal is reported instead
+- THEN The row reads Renewed only in the first case, Renewed, not verified, with the reason in the second, and otherwise Not restored with the failed step

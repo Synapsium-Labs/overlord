@@ -6062,6 +6062,35 @@ export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE kit_twg_records (kind TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+
+  // ── 195: user_version 194 -> 195 ──────────────────────────────────────────
+  // Fair renewal checks (#5670, spec 2026-12-26-renewal-checks-design.md section 2, slice shown-questions).
+  // `continuity_card_reads.shown`: what that read showed, the JSON `{ card, kept }`, the card's renderer and the keys of the
+  // sections trimming kept (`continuityStore.ts#insertCardRead`, its one writer). NO BACKFILL: null reads "no record", so nothing
+  // is asked about a read made before this entry, and no list is reconstructed for it.
+  // `continuity_generations.notVerified`: why a generation that is `active` without a passed check is not verified, a word of
+  // `shared/sessionGeneration.ts#NOT_VERIFIED_WORDS`, null for every other generation. Written with the step (`stepGeneration`).
+  // `continuity_probes.askedLive`: 1 when renewal was live as the round was asked (`openRound`); `switchChanged`: 1 when the
+  // renewal switch was changed after it, written in the switch's own transaction (`noteSwitchChanged`). An earlier row reads 0
+  // in both: asked in a rehearsal, as far as this record knows.
+  // `overlord_live_check`: ONE ROW, the live check the Overlord owes (`continuity/owedCheckStore.ts`, its one writer): `state`,
+  // `owed`, `none` (nothing owed) or `passed`, `generationId`, the generation whose check passed, and `at`, when it last changed.
+  // The row is seeded `none` only where the renewal switch was never changed on this installation (`lane_arm_settings.updatedAt`
+  // 0); every other database starts `owed`, because its record says nothing of the starts before it. No CHECK: a word this build
+  // does not know, like a lost row, reads owed.
+  // COLUMNS THAT ADD AND ONE NEW TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names
+  // them, and its inserts leave `shown` null, which asks nothing here later. The slot is POSITIONAL (main may be ahead); whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 194 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_card_reads ADD COLUMN shown TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN notVerified TEXT;
+  ALTER TABLE continuity_probes ADD COLUMN askedLive INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE continuity_probes ADD COLUMN switchChanged INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE overlord_live_check (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, generationId INTEGER, at INTEGER NOT NULL);
+  INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1,
+    CASE WHEN EXISTS (SELECT 1 FROM lane_arm_settings WHERE lane = 'continuity' AND updatedAt = 0) THEN 'none' ELSE 'owed' END, NULL, 0);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

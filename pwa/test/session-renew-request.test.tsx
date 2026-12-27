@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ToastHost } from '@overlord/ui';
 import { reviveFleetSession, type FleetSession } from '../../shared/api';
 import type { Binding, LadderWire, Rung } from '../../shared/overlord-ladder';
-import { sessionGenerationOf } from '../../shared/sessionGeneration';
+import { NOT_VERIFIED_WORDS, sessionGenerationOf, sessionNotVerifiedOf } from '../../shared/sessionGeneration';
 import { api } from '../src/lib/api';
 import { ApiError } from '../src/lib/apiError';
 import { CommandLayer } from '../src/command/CommandLayer';
@@ -17,8 +17,8 @@ import { SessionHeader, useSessionHeaderView, type SessionHeaderProps } from '..
 import { OverviewSections } from '../src/inspector/OverviewSections';
 import { useOverlordStore } from '../src/stores/overlord';
 import { beginRenew, renewRowNow, settleRenew, useRenewRequests } from '../src/session/renewRequestStore';
-import { observeRenew, renewPressedOf, type RenewRequest } from '../src/session/renewRequest';
-import { generationLine } from '../src/session/generationWords';
+import { observeRenew, renewPressedOf, renewRowOf, type RenewRequest } from '../src/session/renewRequest';
+import { generationLine, renewLine } from '../src/session/generationWords';
 import { clockOf } from '../src/overlord/readinessWords';
 import { RENEW_NOW_SHADOW_TEXT } from '../src/lib/refusalWords';
 
@@ -683,5 +683,49 @@ describe('the words of a due in shadow, of a later cause, and of a due under a h
     const line = generationLine(sessionGenerationOf(row('x', 'coordinator', { n: 5, holdOff: { until }, due: { kind: 'due', why: 'hard-cap', cls: 'hard' } })));
     expect(line?.text).toBe('Generation 5 · renewal due · renewal waits: held off');
     expect(line?.title).toContain(clockOf(until));
+  });
+});
+
+describe('a renewed session that is not verified (#5670)', () => {
+  const frame = (o: Record<string, unknown> = {}) => ({ generation: { kind: 'live', term: 1, n: 6, ...o } });
+  const [plain, marked] = [frame(), frame({ notVerified: { why: 'nothing-fair' } })];
+  const step = (r: RenewRequest, s: ReturnType<typeof frame>, issued: number) =>
+    observeRenew(r, sessionGenerationOf(s), true, issued, sessionNotVerifiedOf(s));
+  const drawn = (r: RenewRequest | null, s: ReturnType<typeof frame>, seq: number, value: LadderWire | null) =>
+    renewRowOf(r, sessionGenerationOf(s), { seq, value }, sessionNotVerifiedOf(s));
+
+  it('an Overlord held at Chat for it reads not verified, and a later check that passes is judged on a new ladder answer', () => {
+    const held = ladder('full', 'chat', [cause('renewal-incomplete', 'condition', 'chat')]);
+    const asked: RenewRequest = { kind: 'verifying', press: 1, term: 1, n: 6, mark: 3 };
+    const seen = step(asked, marked, 4);
+    expect(seen).toEqual({ next: { ...asked, unverified: true }, readLadder: false });
+    expect(drawn(seen.next, marked, 4, held)).toEqual({ kind: 'not-verified', why: 'nothing-fair' });
+    // Verified now: the answer read while it was not is behind the mark, so it is not taken for a failed renewal.
+    const verified = step(seen.next!, plain, 4);
+    expect(verified).toEqual({ next: { ...asked, mark: 4 }, readLadder: true });
+    expect(drawn(verified.next, plain, 4, held)).toEqual({ kind: 'requested' });
+    expect(drawn(verified.next, plain, 5, ladder('full', 'full'))).toEqual({ kind: 'renewed', overlord: true });
+  });
+
+  it('says so for this request\'s renewal alone: with no request, a waiting one or a failed one, the row reads as before', () => {
+    expect(drawn(null, marked, 1, null)).toEqual({ kind: 'none' });
+    expect(drawn({ kind: 'stopped', press: 1 }, frame({ phase: 'degraded', stoppedAt: 'probes', notVerified: { why: 'nothing-fair' } }), 1, null).kind).toBe('not-restored');
+    expect(drawn({ kind: 'waiting', press: 1, pressed: renewPressedOf(sessionGenerationOf(marked))!, door: 'live', walked: false, inFlight: false }, marked, 1, null))
+      .toEqual({ kind: 'requested' });
+  });
+
+  it('gives a sentence of its own for every word the server sends, and one for a word or a mark it cannot read', () => {
+    const said = (notVerified: unknown) => {
+      const s = frame({ notVerified });
+      return renewLine(null, drawn({ kind: 'renewed', press: 1, term: 1, n: 6 }, s, 0, null))?.text ?? '';
+    };
+    const known = NOT_VERIFIED_WORDS.map((why) => said({ why }));
+    expect(new Set(known).size).toBe(NOT_VERIFIED_WORDS.length);
+    for (const [i, text] of known.entries()) { expect(text).toMatch(/^Renewed, not verified · \S+ /); expect(text).not.toContain(NOT_VERIFIED_WORDS[i]); }
+    const unknown = said({ why: 'later-word' });
+    expect(unknown).toMatch(/^Renewed, not verified · /); expect(unknown).not.toContain('later-word'); expect(known).not.toContain(unknown);
+    // A mark this build cannot read is still a mark: a generation without one reads as verified.
+    for (const bad of [{}, { why: 7 }, true, 'nothing-fair']) expect(said(bad), JSON.stringify(bad)).toBe(unknown);
+    expect(said(undefined)).toBe('Renewed');
   });
 });

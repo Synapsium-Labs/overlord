@@ -28,6 +28,7 @@ import { genExpectOf, type GenRow } from '../src/continuity/continuityStore.js';
 import { GEN_ACTIVE } from '../src/continuity/generationMachine.js';
 import { RENEWAL_HANDOVER_SUBJECT } from '../src/continuity/renewalFeed.js';
 import { snapshotFactsJson } from '../src/continuity/card.js';
+import { cardShown } from './sim/cardShown.js';
 import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
 import type { UsageRead } from '../src/usage.js';
@@ -244,7 +245,7 @@ function readCard(r: Rig): void {
   const id = `snap-m${snaps}`; const hash = `${'d'.repeat(60)}${String(1000 + snaps)}`;
   const at0 = r.wall();
   if (!r.s.insertSnapshot({ id, sessionId: COORD, at: at0, facts: snapshotFactsJson(SNAPSHOT_FACTS), hash }).ok) throw new Error('fixture: snapshot');
-  if (!r.s.insertCardRead({ sessionId: COORD, uuid: r.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at: at0 }).ok) throw new Error('fixture: card read');
+  if (!r.s.insertCardRead({ sessionId: COORD, uuid: r.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at: at0, shown: cardShown(snapshotFactsJson(SNAPSHOT_FACTS)) }).ok) throw new Error('fixture: card read');
 }
 /** Answer the open round with every question graded `grade`. */
 function answer(r: Rig, grade: 'pass' | 'fail'): void {
