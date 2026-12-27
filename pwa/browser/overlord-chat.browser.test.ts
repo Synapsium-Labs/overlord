@@ -957,3 +957,30 @@ it('Verified work has one keyboard disclosure and keeps the answer and uncertain
     } finally { await ctx.close(); }
   }
 }, 90000);
+
+// @promise OVD-S156
+it('Keeps warnings and answers together when a reply is cut or its work evidence is invalid', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const cases = [
+      { warning: 'Cut warning', cut: true, toolCount: 1, shift: 0 },
+      { warning: 'Offset warning', cut: false, toolCount: 1, shift: 1 },
+      { warning: 'Count warning', cut: false, toolCount: 0, shift: 0 },
+    ];
+    const entries = cases.map(({ warning, cut, toolCount, shift }, i) => replyEntry(100 + i, NOW - (3 - i) * 10000, {
+      text: warning + '\n\n**Review before acting**', cut, work: { toolCount, answerAt: warning.length + 2 + shift },
+    }));
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      for (const { warning } of cases) {
+        const whole = page.locator('.oc-reply-text').filter({ hasText: warning });
+        await whole.waitFor({ state: 'visible', timeout: 15000 });
+        expect(await whole.getByText('Review before acting', { exact: true }).isVisible()).toBe(true);
+      }
+      expect(await page.getByRole('button', { name: /^\d+ tool calls?$/ }).count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
