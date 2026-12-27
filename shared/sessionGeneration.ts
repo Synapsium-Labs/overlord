@@ -37,14 +37,15 @@ export function isGenerationStopStep(v: unknown): v is GenerationStopStep {
 }
 
 /** Why a running generation is not verified (#5670, spec 2026-12-26-renewal-checks-design.md section 2): its start check was not
- *  measured, so nothing says whether the session knows its card. One word per way a check ends unmeasured; the server decides
- *  it (`server/src/continuity/probeSchedule.ts`) and stores it with the step. */
+ *  measured, so nothing says whether the session knows its card. One word per way a check ends unmeasured, each with what the
+ *  server saw; the server decides it (`server/src/continuity/probeSchedule.ts`) and stores it with the step. The console draws
+ *  each in fixed plain words (`generationWords.ts`), as it does the step above. */
 const NOT_VERIFIED_MAP = {
-  'nothing-fair': 'the card it was shown held nothing that can be asked fairly',
-  'no-record': 'its card read has no record of the sections it showed',
-  'not-judged': 'its answer could not be judged',
-  'facts-unread': 'what its card was drawn from could not be read before the time limit',
-  'switch-changed': 'the renewal switch was changed while its check was open',
+  'nothing-fair': 'probing, nothing could be composed from what the card showed',
+  'no-record': 'probing, the card read stored no record of its sections',
+  'not-judged': 'probing, an answer was graded unmeasured',
+  'facts-unread': 'probing, the deadline passed and the facts of the card never read',
+  'switch-changed': 'probing, the renewal switch was changed over an open question',
 } as const;
 export type NotVerifiedWord = keyof typeof NOT_VERIFIED_MAP;
 export const NOT_VERIFIED_WORDS = Object.keys(NOT_VERIFIED_MAP) as NotVerifiedWord[];

@@ -150,7 +150,7 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
   // #5670: the live check the Overlord owes, and the record of a live pass
-  | 'liveCheck' | 'recordLivePass'
+  | 'liveCheck' | 'recordLivePass' | 'settleLiveCheck'
   // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
   | 'renewEpisodeBefore'
   // renewal readings PR H: the account hold's one write here, and the sandbox check's read of the newest start's report
@@ -672,6 +672,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     const events: FedEvent[] = [];
     // #5670: the Overlord's passed start rounds, each offered to the owed live check once its own proof is written below.
     const passes: { readonly genId: number; readonly roundId: string }[] = [];
+    // A lost record is dated before any pass is offered, so no check that passed before the loss pays for it.
+    if (coord.settleLiveCheck(now).changed) deps.log('ccrc-server: generations: the record of the Overlord\'s live check was lost, so a live check is owed from now');
     for (const g of forProbes.rows) {
       const rows = coord.probeRows(g.id);
       if (!rows.ok) { fail('probes', rows.detail, `generation ${g.id}'s probes wait for the next pass, and`); continue; }

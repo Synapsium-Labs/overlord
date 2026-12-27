@@ -232,6 +232,45 @@ describe('the live check the Overlord owes, over a database from before the rule
   });
 });
 
+describe('a record of a passed check that is lost', () => {
+  it('is owed until a new fair live check passes: the check that passed before the loss pays nothing, whatever the switch does', async () => {
+    const read: Record<string, unknown> = {}; const row = 'UPDATE overlord_live_check SET';
+    const want = { lost: ['chat', 'chat'], off: ['chat', 'chat'], asked: 0, again: ['chat', true, 'passed', 'full'], later: 'full' };
+    const names: string[] = [];
+    for (const [name, edit] of [
+      ['a lost row', 'DELETE FROM overlord_live_check'],
+      ['a word this build does not know', `${row} state = 'waived'`],
+      ['passed, by no generation', `${row} generationId = NULL`],
+      ['passed, by generation 0', `${row} generationId = 0`],
+      ['passed, by a generation that is no number', `${row} generationId = 'one'`],
+      ['a time before all time', `${row} at = -1`],
+      ['a time that is no whole number', `${row} at = 1.5`],
+      ['a time too large to hold', `${row} at = 9007199254740993`],
+      ['nothing owed, and yet a generation', `${row} state = 'none'`],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+      expect(await f.answer()).toBe('passed'); expect(f.level()).toBe('full');
+      f.s.db.exec(edit); names.push(name);
+      const lost = [f.level()]; f.pass(3); lost.push(f.level());
+      f.turn('shadow'); const off = [f.level()]; f.pass(3); off.push(f.level());
+      f.turn('live'); f.pass(3); const asked = f.asked().length;
+      await f.readCard(true); const again = [f.level(), f.asked().length > 0, await f.answer(), f.level()];
+      f.turn('shadow'); f.pass(3);
+      read[name] = { lost, off, asked, again, later: f.level() };
+      await f.close();
+    }
+    expect(read).toEqual(Object.fromEntries(names.map((n) => [n, want])));
+  });
+
+  it('is not lost by a read that fails once: the record stands when it reads again', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+    expect(await f.answer()).toBe('passed'); const stood = f.s.liveCheck();
+    f.s.db.exec('ALTER TABLE overlord_live_check RENAME TO overlord_live_away'); expect(f.level()).toBe('chat'); f.pass(3); expect(f.level()).toBe('chat');
+    f.s.db.exec('ALTER TABLE overlord_live_away RENAME TO overlord_live_check'); expect(f.s.liveCheck()).toEqual(stood); f.pass(); expect(f.level()).toBe('full');
+    await f.close();
+  });
+});
+
 describe('what begins the debt, and what does not', () => {
   it('a renewal that stops before the old conversation ends begins none, and one that ended it does', async () => {
     const read: Record<string, unknown> = {};
@@ -375,6 +414,7 @@ describe('what ends the debt: the store decides, whatever it is offered', () => 
       ['asked in a rehearsal', `${probes} askedLive = 0`],
       ['the switch was changed since', `${probes} switchChanged = 1`],
       ['asked before the debt began', 'UPDATE overlord_live_check SET at = (SELECT max(askedAt) + 1 FROM continuity_probes)'],
+      ['the record is lost', 'DELETE FROM overlord_live_check'],
       ['asked as the debt began', 'UPDATE overlord_live_check SET at = (SELECT max(askedAt) FROM continuity_probes)'],
       ['made short by a failed read', `${probes} roundUnmeasured = 1`],
       ['one answer wrong', `${probes} grade = 'fail' WHERE qid = 'p1'`],

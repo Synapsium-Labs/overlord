@@ -166,7 +166,7 @@ import type { StallObservationRow, StallSettingsPatch, StallSettingsRead } from 
 import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
 import { decideLaneArmImport, laneArmRowViewOf, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
-import { liveCheckOf, oweLiveCheckInTx, recordLivePass, type LiveCheck } from '../continuity/owedCheckStore.js';
+import { liveCheckOf, oweLiveCheckInTx, recordLivePass, settleLiveCheck, type LiveCheck } from '../continuity/owedCheckStore.js';
 import { CONTINUITY_LANE, FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
@@ -6219,6 +6219,7 @@ export class CoordStore {
   /** #5670: the live check the Overlord owes (`continuity/owedCheckStore.ts`): its read, and the lane's record of a pass, which
    *  counts only while the switch reads live inside the write's own transaction. */
   liveCheck(): LiveCheck { return liveCheckOf(this.db); }
+  settleLiveCheck(at: number): { changed: boolean } { return settleLiveCheck(this.db, at); }
   recordLivePass(generationId: number, roundId: string, at: number): { changed: boolean } {
     return recordLivePass(this.db, generationId, roundId, () => this.renewalSwitch() === 'live', at);
   }
