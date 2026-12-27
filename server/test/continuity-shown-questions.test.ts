@@ -42,9 +42,10 @@ describe('a renewal check asks only what the session was shown (strict expected 
   // @promise OVD-S214
   it.fails('an Overlord whose card shows no sent message, run, claim or item is asked about none of them', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
-    // A check after a start, one after a compaction, and one on the spot, each over four draws of the questions.
-    const unseen: Record<string, string[]> = { start: [], compaction: [], spot: [] };
-    for (const [seed, check] of [1, 2, 3, 4].flatMap((n) => ['start', 'compaction', 'spot'].map((c) => [n, c] as const))) {
+    // A check after a start, one after a compaction, one on the spot, and the later check of a session whose start check had nothing
+    // fair to ask, each over four draws of the questions.
+    const unseen: Record<string, string[]> = { start: [], compaction: [], spot: [], later: [] };
+    for (const [seed, check] of [1, 2, 3, 4].flatMap((n) => ['start', 'compaction', 'spot', 'later'].map((c) => [n, c] as const))) {
       let chance: number = seed;
       const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
       const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
@@ -120,30 +121,32 @@ describe('a renewal check asks only what the session was shown (strict expected 
           wall += 1_000;
           s.raiseItem({ program: 'prog-a', runId: null, raisedBy: id, kind: 'do', title, why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
         }
-        // A later check needs a session at work, so its start check has the notes to ask about and is answered rightly.
+        // A check midway needs a session at work, so its start check has the notes to ask about and is answered rightly.
         const three = (): void => { for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(`${next} ${wall}`); };
-        if (check !== 'start') three();
+        const midway = check === 'compaction' || check === 'spot';
+        if (midway) three();
         begin('startup');
         let text = await readCard();
         must(text.includes('role overlord') && !/Mail delivery|Runs you|Claims you|Open items/.test(text), 'the card is the Overlord\'s and shows none of the rows');
         pass(); pass();
         must(now().state !== 'carded', 'the card read is taken');
         if (check !== 'start') {
-          await answer((q) => q.expected); pass();
-          must(now().state === 'active' && now().proven === true, 'the session is at work');
+          if (asked().length > 0) await answer((q) => q.expected);
+          pass();
+          if (midway) must(now().state === 'active' && now().proven === true, 'the session is at work');
           // Four more messages and three more notes since, and the card read again shows the notes and no message.
           wall += 200_000; send(4, 10); three();
           text = await readCard();
           must(/merge the wave/.test(text) && !/Mail delivery|Runs you|Claims you|Open items/.test(text), 'the card read again shows the notes and none of the rows');
-          reads(check); pass();
-          must(asked().length > 0 && asked().every((q) => q.kind === check), `a ${check} check is open`);
+          if (midway) { reads(check); pass(); must(asked().length > 0 && asked().every((q) => q.kind === check), `a ${check} check is open`); }
+          else { pass(); pass(); if (asked().length === 0) unseen['later']?.push('no later check'); }
         }
         // The notes are the only rows this card shows, so they are all a question may be about.
         unseen[check]?.push(...asked().map((q) => q.question).filter((q) => !/^(Which of these notes|What does your note) /.test(q)));
       } finally { await app.close(); s.db.close(); }
     }
-    expect({ start: [...new Set(unseen['start'])], compaction: [...new Set(unseen['compaction'])], spot: [...new Set(unseen['spot'])] })
-      .toEqual({ start: [], compaction: [], spot: [] });
+    expect({ start: [...new Set(unseen['start'])], compaction: [...new Set(unseen['compaction'])], spot: [...new Set(unseen['spot'])], later: [...new Set(unseen['later'])] })
+      .toEqual({ start: [], compaction: [], spot: [], later: [] });
   });
 
   // @promise OVD-S215
@@ -216,73 +219,125 @@ describe('a renewal check asks only what the session was shown (strict expected 
   // @promise OVD-S216
   it.fails('a coordinator whose trimmed card dropped its newest sent message is neither asked about it nor expected to answer it', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
-    let chance = 1;
-    const id = 'lane-a-project-a'; const uuid = '11111111-1111-4111-8111-111111111111';
-    const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
-    let wall = 1_786_000_000_000; let ids = 0; let starts = 0;
-    const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % n; },
-      uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
-    const retried = new Set<number>(); const emptyTries: EmptyTries = new Map();
-    const pass = (): void => {
-      wall += 1_000;
-      generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries },
-      { registry: [{ id, uuid, lane: 'lane-a', child: { kind: 'none' } }], readings: new Map(), listedAt: wall + 1 });
-    };
-    const begin = (source: string): void => {
-      starts += 1; wall += 1_000;
-      s.insertStart({ sessionId: id, reportId: `report-${starts}`, uuid, source, model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt: wall, receivedAt: wall });
-      pass();
-    };
-    const readCard = async (): Promise<string> => {
-      wall += 1_000;
-      let text = ''; let hash = '';
-      for (let page = 1, pages = 1; page <= pages; page += 1) {
-        const q = new URLSearchParams({ byId: id, byUuid: uuid, page: String(page), ...(hash === '' ? {} : { hash }) });
-        const b = (await app.inject({ method: 'GET', url: `/api/sessions/${id}/card?${q}`, headers })).json() as { pages: number; hash: string; text: string };
-        pages = b.pages; hash = b.hash; text += b.text;
-      }
-      return text;
-    };
-    const asked = () => { const r = s.openProbeRound(id); return r.ok ? r.rows : []; };
-    const send = (count: number, length: number): number[] => Array.from({ length: count }, (_, i) => {
-      const m = s.insertMail({ fromId: 'lane-c-project-a', fromUuid: 'u', toId: id, runId: null, kind: 'status', subject: `s${i} ${'x'.repeat(length)}`, body: 'b', artifacts: [] });
-      s.db.prepare('UPDATE mail SET at = ? WHERE id = ?').run(wall - 100_000 + i * 1_000, m.id);
-      return s.queueDelivery(m.id, id, '<mail/>').id;
-    });
-    const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
-    try {
-      s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
-      s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(id);
-      s.setLaneArm(CONTINUITY_LANE, 'live', 1);
-      registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
-        gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
-        cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
-        operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
-      // Delivery ids stand apart from every other id, so one in a question can only be a sent message.
-      s.db.exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('mail_deliveries', 900)");
-      const sent = send(4, 10);
-      // Three notes and a claim beside them, which the same trimming drops. The notes are long, so the card's closing block, which
-      // repeats a short note's words, names these by id only and their words are nowhere on the card.
-      const written = ['fold sheet one', 'fold sheet two', 'fold sheet six'].map((next) => {
+    // Three cuts of the notes beside the messages: all of them, long, so that their words are nowhere on the card; all of them,
+    // short, so that the closing next steps, which are never cut, still repeat their words; and all but the three newest. For each,
+    // the questions that name a row the card left out, in a start check, in one after a compaction and in one on the spot.
+    const named: { cut: string; check: string; messages: string[][]; notes: string[][]; claim: string[][] }[] = [];
+    for (const [n, cut] of (['long notes', 'short notes', 'all but three notes'] as const).entries()) {
+      let chance = n + 1;
+      const id = 'lane-a-project-a'; const uuid = '11111111-1111-4111-8111-111111111111';
+      const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
+      let wall = 1_786_000_000_000; let ids = 0; let starts = 0; let depth = 0; let readings = new Map<number, GenReadings>();
+      const entropy = { hex: (x: number) => 'a'.repeat(2 * x), below: (x: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % x; },
+        uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
+      const retried = new Set<number>(); const emptyTries: EmptyTries = new Map();
+      const pass = (): void => {
         wall += 1_000;
-        const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'é'.repeat(490), next: `${next} ${'é'.repeat(470)}`, revises: null, closes: false, at: wall });
-        return r.ok ? r.id : 0;
+        generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries },
+        { registry: [{ id, uuid, lane: 'lane-a', child: { kind: 'none' } }], readings, listedAt: wall + 1 });
+      };
+      const live = () => { const r = s.liveGenerations(); return r.ok ? r.rows[0] : undefined; };
+      // What the lane reads of a session that has just compacted, or of an idle one a step deeper in its context: a check is due.
+      const reads = (check: 'compaction' | 'spot'): void => {
+        wall += 1_000; depth += 60_000;
+        const line = { at: wall, trigger: 'auto', transcript: null, scope: 'main' };
+        const usage = { ts: wall / 1_000, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null, ctxTokens: depth, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false };
+        readings = new Map([[live()?.id ?? 0, { behind: { kind: 'measured', value: false }, ...(check === 'compaction'
+          ? { usage: { kind: 'absent' }, turn: { ok: false, reason: 'absent' }, compactions: { kind: 'lines', lines: [{ ...line, phase: 'pre' }, { ...line, phase: 'post' }], skipped: 0, eventsAbsent: false } }
+          : { usage: { kind: 'reading', uuid: null, usage }, turn: { ok: true, state: 'done' }, compactions: { kind: 'absent' } }) } as GenReadings]]);
+      };
+      const begin = (source: string): void => {
+        starts += 1; wall += 1_000;
+        s.insertStart({ sessionId: id, reportId: `report-${starts}`, uuid, source, model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt: wall, receivedAt: wall });
+        pass();
+      };
+      const readCard = async (): Promise<string> => {
+        wall += 1_000;
+        let text = ''; let hash = '';
+        for (let page = 1, pages = 1; page <= pages; page += 1) {
+          const q = new URLSearchParams({ byId: id, byUuid: uuid, page: String(page), ...(hash === '' ? {} : { hash }) });
+          const b = (await app.inject({ method: 'GET', url: `/api/sessions/${id}/card?${q}`, headers })).json() as { pages: number; hash: string; text: string };
+          pages = b.pages; hash = b.hash; text += b.text;
+        }
+        return text;
+      };
+      const asked = () => { const r = s.openProbeRound(id); return r.ok ? r.rows : []; };
+      const answer = async (): Promise<string> => {
+        const rows = asked(); wall += 1_000;
+        const res = await app.inject({ method: 'POST', url: `/api/sessions/${id}/probe`, headers,
+          payload: { byId: id, byUuid: uuid, roundId: rows[0]?.roundId, answers: rows.map((q) => ({ id: q.qid, answer: q.expected })) } });
+        return (res.json() as { verdict: string }).verdict;
+      };
+      const send = (count: number, length: number): number[] => Array.from({ length: count }, (_, i) => {
+        const m = s.insertMail({ fromId: 'lane-c-project-a', fromUuid: 'u', toId: id, runId: null, kind: 'status', subject: `s${i} ${'x'.repeat(length)}`, body: 'b', artifacts: [] });
+        s.db.prepare('UPDATE mail SET at = ? WHERE id = ?').run(wall - 100_000 + i * 1_000, m.id);
+        return s.queueDelivery(m.id, id, '<mail/>').id;
       });
-      must(s.claimAttempt({ project: 'project-a', paths: ['server/a.ts', 'pwa/b.ts', 'docs/c.md'], sessionId: id, uuid, runId: null, intent: 'i', now: wall }).ok, 'a claim is held');
-      for (let i = 0; i < 60; i += 1) {
-        s.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: `t${i} ${'y'.repeat(1_000)}`, why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
-      }
-      begin('startup');
-      const text = await readCard();
-      must(sent.join() === '901,902,903,904' && text.includes('mail:904') && !text.includes('Mail delivery 904 '), 'the card names the newest message as left out');
-      must(written.every((x) => x > 0 && !text.includes(`Note ${x} (`)) && !/fold sheet|Claims you hold/.test(text), 'the card leaves out the notes and the claim');
-      pass(); pass();
-      must(now().state === 'probing', 'the check is open');
-      must(asked().some((q) => q.question.startsWith('Which run of yours')), 'the run the card shows is asked about');
-      const about = (row: RegExp) => asked().filter((q) => row.test([q.question, q.expected, ...(q.choices ?? [])].join(' '))).map((q) => [q.question, q.expected]);
-      expect({ messages: about(/90[1-4]/), notes: about(/notes? |fold sheet/), claim: about(/claim|a\.ts|b\.ts|c\.md/) })
-        .toEqual({ messages: [], notes: [], claim: [] });
-    } finally { await app.close(); s.db.close(); }
+      try {
+        s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
+        s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(id);
+        s.setLaneArm(CONTINUITY_LANE, 'live', 1);
+        registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
+          gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
+          cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
+          operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
+        // Delivery ids stand apart from every other id, so one in a question can only be a sent message.
+        s.db.exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('mail_deliveries', 900)");
+        const sent = send(4, 10);
+        must(s.claimAttempt({ project: 'project-a', paths: ['server/a.ts', 'pwa/b.ts', 'docs/c.md'], sessionId: id, uuid, runId: null, intent: 'i', now: wall }).ok, 'a claim is held');
+        begin('startup');
+        // Past a size, the card's closing block names the notes by id only: long notes pass it, three short ones do not.
+        const long = cut === 'short notes' ? '' : ` ${'é'.repeat(470)}`; const count = cut === 'all but three notes' ? 8 : 3;
+        const written: { id: number; next: string }[] = [];
+        const write = (): void => { for (let i = 0; i < count; i += 1) {
+          wall += 1_000;
+          const next = `fold sheet ${'abcdefghijklmnop'[written.length]}.`;
+          const r = s.appendNote({ identity: id, sessionId: id, generationId: live()?.id ?? null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: `w${long}`, next: `${next}${long}`, revises: null, closes: false, at: wall });
+          written.push({ id: r.ok ? r.id : 0, next });
+        } };
+        write();
+        // Items another session raised fill the part of the card that is always kept, until the notes named above are cut.
+        let text = ''; let items = 0;
+        const kept = () => written.filter((x) => text.includes(`Note ${x.id} (`));
+        for (let more = count === 3 ? 60 : 20; more > 0 && items < 70; more = kept().length > 3 ? 1 : 0) {
+          for (; more > 0; more -= 1) {
+            items += 1;
+            s.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: `t${items} ${'y'.repeat(1_000)}`, why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
+          }
+          text = await readCard();
+        }
+        // What the card last read left out, and what it must have for this cut to be the one named.
+        const lostNow = () => {
+          const lost = { messages: sent.filter((x) => !text.includes(`Mail delivery ${x} `)).map(String), notes: written.filter((x) => !kept().includes(x)), claim: !text.includes('Claims you hold') };
+          must(sent.join() === '901,902,903,904' && written.every((x) => x.id > 0), 'the messages and the notes are written');
+          if (count === 3) must(text.includes('mail:904') && lost.messages.includes('904') && lost.claim, 'the card names the newest message as left out, and leaves out the claim');
+          must(kept().map((x) => x.id).join() === (count === 3 ? '' : written.slice(-3).map((x) => x.id).join()), `${cut}: the card keeps the three newest notes, or none`);
+          must(lost.notes.every((x) => text.includes(x.next) === (cut === 'short notes')), 'the closing next steps repeat the words of a short note only');
+          return lost;
+        };
+        let lost = lostNow();
+        const look = (check: string): void => {
+          const about = (row: (q: ReturnType<typeof asked>[number], words: string) => boolean) => asked().filter((q) => row(q, [q.expected, ...(q.choices ?? [])].join(' '))).map((q) => [q.question, q.expected.slice(0, 20)]);
+          named.push({ cut, check, messages: about((_, words) => lost.messages.some((x) => words.split(' ').includes(x))),
+            notes: about((q, words) => /notes? /.test(q.question) && lost.notes.some((x) => `${q.question} ${words}`.split(' ').includes(String(x.id)) || words.includes(x.next))),
+            claim: about((q, words) => lost.claim && /claim|a\.ts|b\.ts|c\.md/.test(`${q.question} ${words}`)) });
+        };
+        pass(); pass();
+        must(live()?.state === 'probing', 'the check is open');
+        const fair = () => asked().some((q) => q.question.startsWith('What did the operator rule on item')) && (count === 3 || asked().some((q) => q.question.startsWith('What does your note')));
+        must(fair(), 'an item the card shows is asked about, and a note where it shows any');
+        look('start');
+        must(await answer() === 'passed', 'the right answers pass'); pass();
+        reads('compaction'); pass();
+        must(asked().every((q) => q.kind === 'compaction') && fair(), 'the same is asked after a compaction');
+        look('compaction'); await answer(); pass();
+        // A check on the spot draws on what was written since: as many notes again, and the card read again cuts them in the same way.
+        write(); text = await readCard(); lost = lostNow();
+        reads('spot'); pass(); look('spot');
+        must(count === 3 || asked().length > 0, 'a check on the spot is open where the card shows a note');
+      } finally { await app.close(); s.db.close(); }
+    }
+    expect(named).toEqual(['long notes', 'short notes', 'all but three notes'].flatMap((cut) => ['start', 'compaction', 'spot'].map((check) => ({ cut, check, messages: [], notes: [], claim: [] }))));
   });
 
   // @promise OVD-S217
@@ -337,7 +392,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
     const asked = () => { const r = s.openProbeRound(id); return r.ok ? r.rows : []; };
     const note = (next: string, revises: number | null = null): number => {
       wall += 1_000;
-      const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+      const live = s.liveGenerations();
+      const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
       return r.ok ? r.id : 0;
     };
     const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -429,7 +485,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       };
       const note = (next: string, revises: number | null = null): number => {
         wall += 1_000;
-        const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+        const live = s.liveGenerations();
+        const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
         return r.ok ? r.id : 0;
       };
       const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -444,11 +501,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
           operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
         const unbuilt = FLEET_ROLES.overlord.probeSet.filter((k) => !['fact', 'temporal', 'abstention', 'continuation'].includes(k));
         must(unbuilt.length > 0, 'kinds that nothing composes are named for an Overlord');
-        if (fair) for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(next);
+        // Three notes with one next act between them give one question, which was written last: one fair question is enough.
+        if (fair) for (let i = 0; i < 3; i += 1) note('merge the wave');
         begin('startup');
         await readCard(); pass(); pass();
         must(asked().every((q) => !unbuilt.includes(q.cls)), 'no such kind is asked');
-        must(asked().length > 0 === fair, 'a question is asked exactly when the card shows the notes');
+        must(asked().length === (fair ? 1 : 0), 'one question is asked when the card shows the notes, and none when it does not');
         if (fair) { must(await answer((q) => q.expected) === 'passed', 'the right answers pass'); pass(); }
         // Holds today: beside a right answer, a kind that nothing composes is no failure.
         if (fair) must(now().state === 'active' && now().proven === true, 'a session that answers rightly is verified');
@@ -504,7 +562,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       };
       const note = (next: string): boolean => {
         wall += 1_000;
-        return s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises: null, closes: false, at: wall }).ok;
+        return s.appendNote({ identity: id, sessionId: id, generationId: generation()?.id ?? null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises: null, closes: false, at: wall }).ok;
       };
       // What the fleet frame says of the session's generation, assembled over a registry of this one session held in memory.
       const frame = async (): Promise<{ readonly kind?: string; readonly notVerified?: { readonly why: string } }> => {
@@ -527,6 +585,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
     const overlord = (r: ReturnType<typeof rig>) => r.s.db.exec(`INSERT INTO overlord_designation (id, sessionId, generation, term, designatedTerm, model, accountPools, actor, updatedAt)
       VALUES (1, 'overlord-quiet-otter', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
     const open: ReturnType<typeof rig>[] = [];
+    // Every arm runs, with its controls, before the one comparison at the end.
+    const seen: Record<string, unknown> = {}; const why = async (r: ReturnType<typeof rig>): Promise<boolean> => /\S/.test((await r.frame()).notVerified?.why ?? '');
     const fresh = (id: string): ReturnType<typeof rig> => { const r = rig(id); open.push(r); return r; };
     try {
       const a = fresh('overlord-quiet-otter'); overlord(a);
@@ -545,19 +605,15 @@ describe('a renewal check asks only what the session was shown (strict expected 
       // Holds today: nothing is asked, the session is back at work, and no failure item or safeguard is raised.
       must(after.asked === 0 && after.state === 'active' && a.now().state === 'active', 'nothing is asked and the session is back at work');
       must(!a.acts.includes('raise-item') && a.latches.length === 0, 'no failure item and no safeguard is raised');
-      expect({ after, later: a.now(), items: a.acts.filter((x) => x === 'raise-item'), latches: a.latches })
-        .toEqual({ after: { asked: 0, state: 'active', proven: false }, later: { state: 'active', proven: false }, items: [], latches: [] });
-      // It settles nothing the earlier failure left.
-      expect(earlier()).toEqual({ items: [null], safeguards: [null], settling: [] });
-      // The fleet frame says that the session is not verified, and why.
-      expect((await a.frame()).notVerified?.why ?? '').toMatch(/\S/);
+      // It settles nothing the earlier failure left, and the fleet frame says that the session is not verified, and why.
+      seen['nothing fair'] = { after, later: a.now(), raised: [...a.acts.filter((x) => x === 'raise-item'), ...a.latches], earlier: earlier(), why: await why(a) };
 
       // The same frame says nothing of the kind for a session whose check passed.
       const b = fresh('overlord-quiet-otter'); overlord(b);
       for (const next of ['merge the wave', 'ask the operator', 'send the review']) must(b.note(next), 'a note is written');
       b.begin('startup'); await b.readCard(); b.pass(); b.pass();
       must(await b.answer((q) => q.expected) === 'passed', 'the right answers pass'); b.pass();
-      expect({ ...b.now(), kind: (await b.frame()).kind, says: 'notVerified' in await b.frame() }).toEqual({ state: 'active', proven: true, kind: 'live', says: false });
+      seen['passed'] = { ...b.now(), kind: (await b.frame()).kind, says: 'notVerified' in await b.frame() };
 
       // A coordinator carries on in the same way: its held message is let through, it is woken to its work, and nothing is raised.
       const c = fresh('lane-a-project-a');
@@ -574,9 +630,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const through = { asked: c.asked().length, held: held() };
       c.s.markDelivered(delivery, c.at()); c.pass();
       c.later(3_600_000); c.pass();
-      expect({ through, ...c.now(), resumed: c.acts.includes('resume-work'), woken: c.acts.includes('wake'), raised: c.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), latches: c.latches })
-        .toEqual({ through: { asked: 0, held: false }, state: 'active', proven: false, resumed: true, woken: true, raised: [], latches: [] });
-      expect((await c.frame()).notVerified?.why ?? '').toMatch(/\S/);
+      seen['a coordinator'] = { through, ...c.now(), resumed: c.acts.includes('resume-work'), woken: c.acts.includes('wake'),
+        raised: [...c.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...c.latches], why: await why(c) };
 
       // What the card was drawn from cannot be read: the check waits and tries again, and only its time limit ends it.
       for (const mended of [true, false]) {
@@ -586,16 +641,20 @@ describe('a renewal check asks only what the session was shown (strict expected 
         const facts = d.s.db.prepare('SELECT facts FROM continuity_snapshots').get()?.['facts'] as string;
         d.s.db.exec("UPDATE continuity_snapshots SET facts = '{'");
         d.pass(); d.pass(); d.pass();
-        expect({ asked: d.asked().length, ...d.now() }).toEqual({ asked: 0, state: 'probing', proven: false });
-        if (mended) {
-          d.s.db.prepare('UPDATE continuity_snapshots SET facts = ?').run(facts); d.pass();
-          expect(d.asked().length).toBeGreaterThan(0);
-        } else {
-          d.later(3_600_000); d.pass(); d.pass();
-          expect({ asked: d.asked().length, ...d.now(), items: d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), latches: d.latches })
-            .toEqual({ asked: 0, state: 'active', proven: false, items: [], latches: [] });
-        }
+        const waits = { asked: d.asked().length, ...d.now() };
+        if (mended) { d.s.db.prepare('UPDATE continuity_snapshots SET facts = ?').run(facts); d.pass(); }
+        else { d.later(3_600_000); d.pass(); d.pass(); }
+        seen[mended ? 'unread, then read' : 'never read'] = { waits, asks: d.asked().length > 0, ...d.now(), raised: [...d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...d.latches] };
       }
+      const waits = { asked: 0, state: 'probing', proven: false };
+      expect(seen).toEqual({
+        'nothing fair': { after: { asked: 0, state: 'active', proven: false }, later: { state: 'active', proven: false }, raised: [],
+          earlier: { items: [null], safeguards: [null], settling: [] }, why: true },
+        passed: { state: 'active', proven: true, kind: 'live', says: false },
+        'a coordinator': { through: { asked: 0, held: false }, state: 'active', proven: false, resumed: true, woken: true, raised: [], why: true },
+        'unread, then read': { waits, asks: true, state: 'probing', proven: false, raised: [] },
+        'never read': { waits, asks: false, state: 'active', proven: false, raised: [] },
+      });
     } finally { for (const r of open) await r.close(); }
   });
 
@@ -641,7 +700,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
     };
     const note = (next: string, revises: number | null = null): number => {
       wall += 1_000;
-      const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+      const live = s.liveGenerations();
+      const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
       return r.ok ? r.id : 0;
     };
     const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -683,11 +743,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
   it.fails('a fair question answered wrongly still fails the renewal when the next round has nothing fair to ask', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     // The first start round rests on the card read that opened the check. The second is drawn from the card as it was read again, so
-    // here it has nothing fair to ask, although the first read still holds the notes (ruled for this slice, 2026-12-26).
+    // here it has nothing fair to ask, although the first read still holds the notes (ruled for this slice, 2026-12-26). In the last arm the notes
+    // are still there, and it is the answer to the second round that cannot be judged: that measures nothing either.
     const ended: { state: string | undefined; proven: boolean | undefined }[] = [];
     const still: { asked: number; state: string | undefined; proven: boolean | undefined }[] = [];
-    for (const [seed, answered] of [[1, false], [1, true]] as const) {
-      let chance: number = seed;
+    for (const second of ['left alone', 'answered', 'not judged'] as const) {
+      let chance = 1;
       const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
       const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
       let wall = 1_786_000_000_000; let ids = 0; let starts = 0;
@@ -723,7 +784,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       };
       const note = (next: string, revises: number | null = null): number => {
         wall += 1_000;
-        const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+        const live = s.liveGenerations();
+        const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
         return r.ok ? r.id : 0;
       };
       const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -736,6 +798,11 @@ describe('a renewal check asks only what the session was shown (strict expected 
           gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
           cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
           operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
+        // Four sent messages, which this card never shows: no check may fall back on them, at any reading.
+        for (let i = 0; i < 4; i += 1) {
+          wall += 1_000;
+          s.queueDelivery(s.insertMail({ fromId: 'lane-c-project-a', fromUuid: 'u', toId: id, runId: null, kind: 'status', subject: `s${i}`, body: 'b', artifacts: [] }).id, id, '<mail/>');
+        }
         const written = ['merge the wave', 'ask the operator', 'send the review'].map((next) => note(next));
         must(written.every((x) => x > 0), 'three notes are written');
         begin('startup');
@@ -743,23 +810,25 @@ describe('a renewal check asks only what the session was shown (strict expected 
         pass(); pass();
         must(asked().length > 0 && await answer(() => 'wrong') === 'failed', 'a fair question is answered wrongly');
         pass();
-        for (const x of written) note('done', x);
-        must(!(await readCard()).includes('merge the wave'), 'the card read again shows no note');
+        if (second === 'not judged') note('close the round'); else for (const x of written) note('done', x);
+        must((await readCard()).includes('merge the wave') === (second === 'not judged'), 'the card read again shows the notes in the last arm only');
         pass(); pass();
+        if (second === 'not judged') must(await answer(() => SECRET_MASK) === 'unmeasured', 'the second round is graded not measured');
         // Whatever the next round still asks is answered rightly: a right answer to an unfair question must not undo the failure.
-        if (answered && asked().length > 0) await answer((q) => q.expected);
+        if (second === 'answered' && asked().length > 0) await answer((q) => q.expected);
         pass();
         wall += 3_600_000; pass();
         // Holds today: with nothing answered in the next round, the wrong answer fails the renewal.
-        if (!answered) must(now().state === 'degraded' && now().proven === false, 'the renewal fails when the next round is left alone');
+        if (second === 'left alone') must(now().state === 'degraded' && now().proven === false, 'the renewal fails when the next round is left alone');
         else ended.push(now());
+        if (second === 'not judged') continue;
         // Read again an hour later, the card still shows nothing that can be asked fairly: that proves nothing, so it stays failed.
         must(!(await readCard()).includes('merge the wave'), 'the card read a third time shows no note');
         pass(); pass(); pass();
         still.push({ asked: asked().length, ...now() });
       } finally { await app.close(); s.db.close(); }
     }
-    expect(ended).toEqual([{ state: 'degraded', proven: false }]);
+    expect(ended).toEqual([{ state: 'degraded', proven: false }, { state: 'degraded', proven: false }]);
     expect(still).toEqual([{ asked: 0, state: 'degraded', proven: false }, { asked: 0, state: 'degraded', proven: false }]);
   });
 
@@ -802,7 +871,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
     };
     const note = (next: string, revises: number | null = null): number => {
       wall += 1_000;
-      const r = s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+      const live = s.liveGenerations();
+      const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
       return r.ok ? r.id : 0;
     };
     const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -855,7 +925,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const uuids = new Map([[first, '11111111-1111-4111-8111-111111111111']]); const latches: string[] = []; const answers: RenewResult[] = []; const renewed: string[] = [];
       const levels: string[] = []; const checks: string[] = [];
       copies += 1; const own = path.join(dir, `arm-${copies}.db`); copyFileSync(migrated, own);
-      const s = new CoordStore(openCoordDb(own)); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
+      let s = new CoordStore(openCoordDb(own)); let app = Fastify(); let proc = 1; const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
       const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % n; },
         uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
       const retried = new Set<number>(); const emptyTries: EmptyTries = new Map(); const memo = new Set<string>();
@@ -867,7 +937,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const pass = (times = 1): void => {
         for (let i = 0; i < times; i += 1) {
           wall += 1_000;
-          planned = generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries,
+          planned = generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: `p${proc}`, log: () => undefined, retried, emptyTries,
             latch: (cause) => { latches.push(cause); return { ok: true }; } },
           { registry: [...uuids].map(([i2, uuid]) => ({ id: i2, uuid, lane: 'lane-a', child: { kind: 'none' as const } })), canRenew: true, listedAt: wall + 1,
             readings: new Map(due ? rows().map((g) => [g.id, full] as const) : []) }).planned;
@@ -888,7 +958,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const readCard = async (fair: boolean): Promise<string> => {
         for (let i = 0; fair && i < 3; i += 1) {
           wall += 1_000; notes += 1;
-          s.appendNote({ identity: id, sessionId: id, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next: `act ${notes}`, revises: null, closes: false, at: wall });
+          s.appendNote({ identity: id, sessionId: id, generationId: rows().find((g) => g.sessionId === id)?.id ?? null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next: `act ${notes}`, revises: null, closes: false, at: wall });
         }
         wall += 1_000;
         let text = ''; let hash = '';
@@ -901,15 +971,17 @@ describe('a renewal check asks only what the session was shown (strict expected 
         pass(); if (asked().length === 0) pass();
         return text;
       };
-      const answer = async (): Promise<void> => {
+      /** The open check answered, rightly unless `say` is given: its grade, or `none` when no check is open or the door refuses it. */
+      const send = async (say?: string): Promise<string> => {
         const open2 = asked(); wall += 1_000;
-        if (open2.length === 0) { checks.push('none'); return; }
+        if (open2.length === 0) return 'none';
         const res = await app.inject({ method: 'POST', url: `/api/sessions/${id}/probe`, headers,
-          payload: { byId: id, byUuid: uuids.get(id), roundId: open2[0]?.roundId, answers: open2.map((q) => ({ id: q.qid, answer: q.expected })) } });
-        checks.push((res.json() as { verdict: string }).verdict);
+          payload: { byId: id, byUuid: uuids.get(id), roundId: open2[0]?.roundId, answers: open2.map((q) => ({ id: q.qid, answer: say ?? q.expected })) } });
+        return (res.json() as { verdict?: string }).verdict ?? 'none';
       };
-      /** A fair check: the card read again, its question answered rightly, and the lane's next passes. */
-      const check = async (): Promise<void> => { await readCard(true); await answer(); pass(2); };
+      const answer = async (say?: string): Promise<void> => { checks.push(await send(say)); };
+      /** A fair check: the card read again, its question answered, and the lane's next passes. */
+      const check = async (say?: string): Promise<void> => { await readCard(true); await answer(say); pass(2); };
       const words = ['overlord-route-v1', 'overlord-answer-v1']; const lifted = () => 'lifted' as const;
       const level = (): string => {
         const r = ladderRead(s, { ...ladderConditionInputs({ coord: s, serverCaps: words }), 'off-model': lifted, 'launch-profile-unengaged': lifted, 'rung-word-missing': lifted,
@@ -926,15 +998,20 @@ describe('a renewal check asks only what the session was shown (strict expected 
       s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
       s.db.exec("INSERT INTO overlord_ladder (id, operatorRung, actor, updatedAt, recordSequence) VALUES (1, 'full', 'actor', 1, 7)");
       turn(renewal); designate(first); bind();
-      registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
+      const serve = (): void => registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
         gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
         cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
         operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
-      return { s, now: () => wall, begin, pass, act, readCard, asked, answer, check, look, watch, turn, designate, bind, rows, renewed,
+      serve();
+      return { db: () => s.db, now: () => wall, begin, pass, act, readCard, asked, send, answer, check, look, watch, turn, designate, bind, rows, renewed,
         as: (who: string): void => { id = who; }, say: (what: string): void => { checks.push(what); }, cap: (on: boolean): void => { capped = on; }, later: (ms: number): void => { wall += ms; },
         /** A renewal falls due, and the host will answer it so. */
         renewalDue: (say: RenewResult): void => { answers.push(say); due = true; pass(); must(rows()[0]?.state === 'draining', `${arm}: a renewal began`); },
         renewalOver: (): void => { due = false; },
+        /** The server stops, and starts again on its database file with nothing kept in memory. */
+        restart: async (): Promise<void> => { await app.close(); s.db.close(); s = new CoordStore(openCoordDb(own)); app = Fastify(); serve(); proc += 1; retried.clear(); emptyTries.clear(); memo.clear(); },
+        /** The safeguard a start that failed twice raises, as today; the operator clears it. */
+        cleared: (): void => { must(latches.splice(0).join() === 'probes-failed-twice', `${arm}: a start that fails twice raises its safeguard`); },
         move: (who: string): void => { must(s.rebindPending({ sessionId: who, deadlineAt: wall + 1e9, actor, at: wall }).ok, 'a move is recorded'); id = who; },
         retire: (): void => { ops += 1; must(s.retire(journal, { actor, at: wall, opKey: `op-${ops}` }).ok, 'the Overlord is retired'); },
         done: async (): Promise<void> => { read.push({ arm, levels: levels.join(' '), checks: checks.join(' ') }); await app.close(); s.db.close(); } };
@@ -961,17 +1038,34 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const b = await verified('only rehearsed', 'shadow'); b.watch(); b.turn('live'); b.watch(); b.turn('shadow'); b.watch(); await b.done();
       const c = open('only rehearsed, nothing fair to ask', 'shadow'); c.begin(); c.look(); await c.readCard(false); c.watch(); await c.done();
       // A check whose question and answer span a change of the switch does not count, and another one is opened: also when the switch
-      // moved off and on in the very millisecond of the question, before the lane's next pass. With no change the same answer counts.
+      // moved off and on in the very millisecond of the question, before the lane's next pass, and when it moved between the answer and
+      // the pass that records it. A change may also close the open round, so what a question answered across one is told is not asserted.
+      // With no change the same answer counts.
       for (const of of ['the start', 'a later check']) {
-        for (const change of ['a change', 'a change at once', 'off at the answer', 'no change']) {
+        for (const change of ['a change', 'a change at once', 'off at the answer', 'a change after the answer', 'off when it is recorded', 'no change']) {
           const f = of === 'the start' ? open(`${change} during ${of}`, 'live') : await unverified(`${change} during ${of}`); if (of === 'the start') f.begin();
           await f.readCard(true); const at = f.asked()[0]?.askedAt; const step = change === 'a change at once' ? 0 : 1_000;
           if (at !== f.now()) f.say('no question at this moment');
-          if (change !== 'no change') { f.turn('shadow', step); if (change === 'off at the answer') await f.answer(); f.turn('live', step); }
-          if (change !== 'off at the answer') await f.answer();
+          const across = async (): Promise<void> => { const told = await f.send(); if (told !== 'passed' && told !== 'none') f.say(told); };
+          const answered = change === 'no change' || change === 'a change after the answer' || change === 'off when it is recorded'; if (answered) await f.answer();
+          if (change !== 'no change') { f.turn('shadow', step); if (change === 'off at the answer') await across(); if (change === 'off when it is recorded') f.pass(); f.turn('live', step); }
+          if (!answered && change !== 'off at the answer') await across();
           f.watch(); if (change !== 'no change') { await f.check(); f.look(); } await f.done();
         }
       }
+      // A live check that is answered and not passed ends nothing: wrong, or not to be judged, at the start and later. A right one then does.
+      for (const [say, how] of [['wrong', 'answered wrongly'], [SECRET_MASK, 'not judged']] as const) {
+        const f = await unverified(`a later check ${how}`); await f.check(say); f.watch(); f.turn('shadow'); f.watch(); f.turn('live'); f.pass(); await f.check(); f.look(); await f.done();
+      }
+      const g = open('the start not judged', 'live'); g.begin(); await g.check(SECRET_MASK); g.watch(); g.turn('shadow'); g.watch(); g.turn('live'); g.pass(); await g.check(); g.look(); await g.done();
+      const h = open('the start answered wrongly, then rightly', 'live'); h.begin(); await h.check('wrong'); h.look(); await h.check(); h.look(); await h.done();
+      // A start that failed: once its safeguard is cleared the check is still owed, and a later right answer ends the debt.
+      const k = open('the start failed', 'live'); k.begin(); await k.check('wrong'); k.look(); await k.check('wrong'); k.cleared(); k.watch(); k.turn('shadow'); k.watch(); k.turn('live'); k.pass(); await k.check(); k.look(); await k.done();
+      // The server restarts: while the start runs, once it ended not verified, and once the old conversation ended.
+      const r1 = open('a server restart during the start', 'live'); r1.begin(); await r1.restart(); r1.look(); r1.turn('shadow'); r1.watch(); r1.turn('live'); r1.pass(); await r1.check(); r1.look(); await r1.done();
+      const r2 = await unverified('a server restart after the start'); await r2.restart(); r2.look(); r2.turn('shadow'); await r2.restart(); r2.watch(); r2.begin(); r2.watch(); await r2.done();
+      const r3 = await verified('a server restart after the old conversation ended'); r3.renewalDue({ kind: 'started' }); r3.pass(); await r3.act();
+      must(r3.renewed.length === 1 && r3.rows()[0]?.hostEnded === true, 'the host ended the old conversation'); r3.renewalOver(); await r3.restart(); r3.look(); r3.turn('shadow'); r3.watch(); r3.begin(); r3.watch(); await r3.done();
       // A live renewal that ended the old conversation, and no new one came: off, then a start by hand.
       for (const off of ['at once', 'after it failed']) {
         const f = await verified(`the old conversation ended, off ${off}`); f.renewalDue({ kind: 'started' }); f.pass(); f.look(); await f.act();
@@ -995,7 +1089,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       }
       // Beside a verified Overlord a coordinator goes back to work not verified: that is not the Overlord's, so its level stays.
       const e = await verified('a coordinator beside it'); const other = 'lane-a-project-a'; e.as(other);
-      for (const wave of [1, 2]) e.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
+      for (const wave of [1, 2]) e.db().prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
       e.begin(); must((await e.readCard(false)).includes('role coordinator'), 'the coordinator reads its own card'); e.watch();
       const beside = e.rows().find((g) => g.sessionId === other); e.say(`${beside?.state} ${beside?.proven}`); await e.done();
       const d = await verified('a verified Overlord moved'); d.turn('shadow'); d.pass(); d.move(second); d.begin(); d.bind(); d.watch(); await d.done();
@@ -1010,14 +1104,26 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'a new start while off: clear', levels: `${chat(7)} full`, checks: 'passed passed' },
       { arm: 'only rehearsed', levels: `${full(4)} ${chat(3)} ${full(3)}`, checks: 'passed' },
       { arm: 'only rehearsed, nothing fair to ask', levels: full(4), checks: '' },
-      { arm: 'a change during the start', levels: `${chat(3)} full`, checks: 'passed passed' },
-      { arm: 'a change at once during the start', levels: `${chat(3)} full`, checks: 'passed passed' },
-      { arm: 'off at the answer during the start', levels: `${chat(3)} full`, checks: 'passed passed' },
+      { arm: 'a change during the start', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'a change at once during the start', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'off at the answer during the start', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'a change after the answer during the start', levels: `${chat(3)} full`, checks: 'passed passed' },
+      { arm: 'off when it is recorded during the start', levels: `${chat(3)} full`, checks: 'passed passed' },
       { arm: 'no change during the start', levels: 'chat full full', checks: 'passed' },
-      { arm: 'a change during a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
-      { arm: 'a change at once during a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
-      { arm: 'off at the answer during a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
+      { arm: 'a change during a later check', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'a change at once during a later check', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'off at the answer during a later check', levels: `${chat(3)} full`, checks: 'passed' },
+      { arm: 'a change after the answer during a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
+      { arm: 'off when it is recorded during a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
       { arm: 'no change during a later check', levels: 'chat full full', checks: 'passed' },
+      { arm: 'a later check answered wrongly', levels: `${chat(6)} full`, checks: 'failed passed' },
+      { arm: 'a later check not judged', levels: `${chat(6)} full`, checks: 'unmeasured passed' },
+      { arm: 'the start not judged', levels: `${chat(6)} full`, checks: 'unmeasured passed' },
+      { arm: 'the start answered wrongly, then rightly', levels: 'chat full', checks: 'failed passed' },
+      { arm: 'the start failed', levels: `${chat(7)} full`, checks: 'failed failed passed' },
+      { arm: 'a server restart during the start', levels: `${chat(4)} full`, checks: 'passed' },
+      { arm: 'a server restart after the start', levels: chat(7), checks: '' },
+      { arm: 'a server restart after the old conversation ended', levels: `full ${chat(7)}`, checks: 'passed' },
       { arm: 'the old conversation ended, off at once', levels: `${full(2)} ${chat(6)}`, checks: 'passed' },
       { arm: 'the old conversation ended, off after it failed', levels: `${full(2)} ${chat(6)}`, checks: 'passed' },
       { arm: 'stopped before the end: refused', levels: full(7), checks: 'passed' },
