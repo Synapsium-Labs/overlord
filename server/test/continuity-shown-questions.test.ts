@@ -987,7 +987,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
     /** One installation: a designated Overlord whose chosen level is full, every cause but the generation's own lifted. */
     const open = (arm: string, renewal: 'live' | 'shadow') => {
       let chance = 2; let wall = 1_786_000_000_000; let ids = 0; let starts = 0; let notes = 0; let ops = 0;
-      let id = first; let due = false; let capped = false; let planned: ReturnType<typeof generationsPass>['planned'] = [];
+      let id = first; let due = false; let given: GenReadings | null = null; let capped = false; let planned: ReturnType<typeof generationsPass>['planned'] = [];
       const uuids = new Map([[first, '11111111-1111-4111-8111-111111111111']]); const latches: string[] = []; const answers: RenewResult[] = []; const renewed: string[] = [];
       const levels: string[] = []; const checks: string[] = []; let items = 0;
       copies += 1; const own = path.join(dir, `arm-${copies}.db`); copyFileSync(migrated, own);
@@ -1006,14 +1006,15 @@ describe('a renewal check asks only what the session was shown (strict expected 
           planned = generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: `p${proc}`, log: () => undefined, retried, emptyTries,
             latch: (cause) => { latches.push(cause); return { ok: true }; } },
           { registry: [...uuids].map(([i2, uuid]) => ({ id: i2, uuid, lane: 'lane-a', child: { kind: 'none' as const } })), canRenew: true, listedAt: wall + 1,
-            readings: new Map(due ? rows().map((g) => [g.id, full] as const) : []) }).planned;
+            readings: new Map(due || given !== null ? rows().map((g) => [g.id, given ?? full] as const) : []) }).planned;
           items += planned.filter((p) => p.act.kind === 'raise-item').length;
         }
       };
-      /** Take the planned acts on a host that answers a renewal from `answers`; no new conversation ever comes of one. */
-      const act = async (lasting = false): Promise<void> => { await runRenewalActs({ coord: s, now: () => wall, log: () => undefined, memo, mail: () => true,
+      /** Take the planned acts on a host that answers a renewal from `answers`; no new conversation ever comes of one. `during` happens while
+       *  the host is still answering. */
+      const act = async (lasting = false, during = (): void => undefined): Promise<void> => { await runRenewalActs({ coord: s, now: () => wall, log: () => undefined, memo, mail: () => true,
         ...(lasting ? { beforeRenew: async () => ({ ok: false as const, step: 'designation' as const, detail: 'd', lasting }) } : {}),
-        host: { renew: async (who: string) => { renewed.push(who); return answers.shift() ?? { kind: 'started' }; }, deliver: async () => ({ kind: 'sent' }),
+        host: { renew: async (who: string) => { renewed.push(who); during(); return answers.shift() ?? { kind: 'started' }; }, deliver: async () => ({ kind: 'sent' }),
           contextUsage: async () => ({ kind: 'unmeasured', why: 'unread' }), receipt: async () => ({ kind: 'none' }) } as never }, planned); };
       const begin = (source = 'startup'): void => {
         starts += 1; wall += 1_000;
@@ -1080,6 +1081,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
         /** A renewal falls due, and the host will answer it so. */
         renewalDue: (say: RenewResult): void => { answers.push(say); due = true; pass(); must(rows()[0]?.state === 'draining', `${arm}: a renewal began`); },
         renewalOver: (): void => { due = false; },
+        /** What the lane reads of every session from now on, or nothing. */
+        give: (reading: GenReadings | null): void => { given = reading; },
         /** The server stops, and starts again on its database file with nothing kept in memory. */
         restart: async (): Promise<void> => { await app.close(); s.db.close(); s = new CoordStore(openCoordDb(own)); app = Fastify(); serve(); proc += 1; retried.clear(); emptyTries.clear(); memo.clear(); },
         /** The safeguard a start that failed twice raises, as today; the operator clears it. */
@@ -1112,6 +1115,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const z = await unverified('a rehearsed later check'); z.turn('shadow'); z.pass(); await z.check(); z.watch(); z.turn('live'); z.pass(); z.look(); await z.check(); z.look(); await z.done();
       // The debt alone opens the next one too, when the rehearsed pass left nothing else on the record; a second pass ends no more than the first.
       const z2 = await unverified('a second later check while off'); z2.turn('shadow'); z2.pass(); await z2.check(); await z2.check(); z2.watch(); await z2.done();
+      // Nor does a check of another kind, asked after a compaction and passed while renewal is off.
+      const cp = await unverified('a compaction check passed in a rehearsal'); cp.turn('shadow'); cp.pass(); await cp.check();
+      const line = { at: cp.now() + 1_000, trigger: 'auto', transcript: null, scope: 'main' };
+      cp.give({ usage: { kind: 'absent' }, turn: { ok: false, reason: 'absent' }, behind: { kind: 'measured', value: false }, drain: { held: false },
+        compactions: { kind: 'lines', lines: [{ ...line, phase: 'pre' }, { ...line, phase: 'post' }], skipped: 0, eventsAbsent: false } } as unknown as GenReadings);
+      cp.later(5_000); cp.pass(2); must(cp.asked()[0]?.kind === 'compaction', 'a check after a compaction is open');
+      await cp.readCard(true); await cp.answer(); cp.pass(2); cp.give(null); cp.look(); cp.begin(); cp.watch(); await cp.done();
       // Nor does what follows a rehearsed pass, once or twice: a server restart, a new start, a move, or a retirement and a new designation.
       // Once a live check has paid the debt, none of them brings it back.
       for (const next of ['restart', 'a new start', 'a move', 'a retirement']) {
@@ -1164,10 +1174,16 @@ describe('a renewal check asks only what the session was shown (strict expected 
           f.watch(); await f.check(); f.look(); await f.done();
         }
       }
+      // Nor does one that spans a change and a server restart, with the question open over both.
+      const cr = open('a change and a restart with a question open', 'live'); cr.begin(); await cr.readCard(true); cr.turn('shadow'); cr.turn('live'); await cr.restart();
+      await cr.send(); cr.pass(2); cr.look(); cr.turn('shadow'); cr.watch(); cr.begin(); cr.watch(); await cr.done();
       // A live check that is answered and not passed ends nothing: wrong, or not to be judged, at the start and later. A right one then does.
       for (const [say, how] of [['wrong', 'answered wrongly'], [SECRET_MASK, 'not judged']] as const) {
         const f = await unverified(`a later check ${how}`); await f.check(say); f.watch(); f.turn('shadow'); f.watch(); f.turn('live'); f.pass(); await f.check(); f.look(); await f.done();
       }
+      // Nor does a live answer that cannot be judged when a rehearsed pass came before it.
+      const nj = await unverified('not judged after a rehearsed pass'); nj.turn('shadow'); nj.pass(); await nj.check(); nj.turn('live'); nj.pass(); await nj.check(SECRET_MASK); nj.look();
+      nj.turn('shadow'); nj.watch(); nj.begin(); nj.watch(); await nj.done();
       // Nor does a start that is not measured for either other reason: its read has no record of the sections it showed, as a build before this
       // change stored it, or what its card was drawn from could not be read before the time limit.
       for (const why of ['no record of what was shown', 'facts never readable']) {
@@ -1211,6 +1227,9 @@ describe('a renewal check asks only what the session was shown (strict expected 
         if (off === 'after it failed') { f.later(600_000); f.pass(); must(f.rows()[0]?.state === 'degraded', 'the renewal failed'); }
         f.turn('shadow'); f.look(); if (off === 'with a new start in the same pass') f.begin(); else { f.pass(); f.look(); } f.begin(); f.watch(); await f.done();
       }
+      // The same when renewal is turned off while the host is still answering: the renewal that ends the conversation is a live one.
+      const hs = await verified('off while the host answers'); hs.renewalDue({ kind: 'started' }); hs.pass(); await hs.act(false, () => hs.turn('shadow'));
+      must(hs.renewed.length === 1, 'the host was asked once'); hs.renewalOver(); hs.look(); hs.pass(); hs.look(); hs.begin(); hs.watch(); await hs.done();
       // Nor did one come when the host answers that the old conversation ended and that it could not wake a fresh one.
       for (const kind of ['wake-failed', 'wake-unrestored'] as const) {
         const f = await verified(`the old conversation ended, ${kind}`); f.renewalDue({ kind }); f.pass(); await f.act(); must(f.renewed.length === 1, 'the host was asked once');
@@ -1222,11 +1241,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
         if (stopped === 'refused') { f.pass(); await f.act(); must(f.renewed.length === 1, 'the host was asked once'); }
         f.renewalOver(); f.pass(); f.turn('shadow'); f.watch(); f.begin(); f.watch(); await f.done();
       }
-      // Nor does it end a debt that already stands, also on a record that a rehearsed pass left proven.
+      // Nor does it end a debt that already stands, after a rehearsed pass. The new start is what shows it where a stopped renewal fails the
+      // session, which then holds Chat only by itself.
       for (const stopped of ['refused', 'switched off', 'refused for good']) {
         const f = await unverified(`standing debt, renewal ${stopped}`); f.turn('shadow'); f.pass(); await f.check(); f.turn('live'); f.pass(); f.look();
         f.renewalDue({ kind: 'refused', reason: 'busy' }); if (stopped !== 'switched off') { f.pass(); await f.act(stopped === 'refused for good'); }
-        f.renewalOver(); f.pass(); f.turn('shadow'); f.watch(); if (stopped === 'refused for good') { f.begin(); f.look(); } await f.done();
+        f.renewalOver(); f.pass(); if (stopped === 'refused for good') must(f.rows()[0]?.state === 'degraded', 'a lasting refusal fails the renewal');
+        f.turn('shadow'); f.watch(); f.begin(); f.look(); await f.done();
       }
       // The debt is the Overlord's: on another session, or designated again after a retire, it is still owed.
       for (const how of ['moved', 'moved before its start', 'retired']) {
@@ -1249,12 +1270,17 @@ describe('a renewal check asks only what the session was shown (strict expected 
       for (const wave of [1, 2]) e.db().prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
       e.begin(); must((await e.readCard(false)).includes('role coordinator'), 'the coordinator reads its own card'); e.watch();
       const beside = e.rows().find((g) => g.sessionId === other); e.say(`${beside?.state} ${beside?.proven}`); await e.done();
+      // Nor is another session's passed live check the Overlord's: the Overlord still owes its own.
+      const ot = await unverified('another session passes a live check'); ot.as(other);
+      for (const wave of [1, 2]) ot.db().prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
+      ot.begin(); await ot.check(); ot.as(first); ot.look(); ot.turn('shadow'); ot.watch(); await ot.done();
       // A verified Overlord's next live start owes a check of its own, and passing it pays the debt in full, whichever way it began: at
       // the end of the old conversation, or with a start by hand.
       const n1 = await verified('a verified Overlord renewed'); n1.renewalDue({ kind: 'started' }); n1.pass(); await n1.act();
       must(n1.renewed.length === 1 && n1.rows()[0]?.hostEnded === true, 'the host ended the old conversation'); n1.renewalOver(); n1.look();
       n1.begin('clear'); n1.look(); await n1.check(); n1.look(); n1.turn('shadow'); n1.watch(); await n1.done();
       const n2 = await verified('a verified Overlord started by hand'); n2.begin(); n2.look(); n2.turn('shadow'); n2.watch(); n2.turn('live'); n2.pass(); await n2.check(); n2.look(); await n2.done();
+      const byHand = await verified('a verified Overlord cleared by hand'); byHand.begin('clear'); byHand.look(); byHand.turn('shadow'); byHand.watch(); byHand.begin(); byHand.watch(); await byHand.done();
       const d = await verified('a verified Overlord moved'); d.turn('shadow'); d.pass(); d.move(second); d.begin(); d.bind(); d.watch(); await d.done();
       const d2 = await verified('a verified Overlord retired'); d2.turn('shadow'); d2.pass(); d2.retire(); d2.pass(); d2.as(second); d2.designate(second); d2.begin(); d2.bind(); d2.watch(); await d2.done();
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -1271,6 +1297,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'a new start while off: resume', levels: `${chat(7)} full`, checks: 'passed passed' },
       { arm: 'a rehearsed later check', levels: `${chat(4)} full`, checks: 'passed passed' },
       { arm: 'a second later check while off', levels: chat(3), checks: 'passed passed' },
+      { arm: 'a compaction check passed in a rehearsal', levels: chat(4), checks: 'passed passed' },
       { arm: 'restart after a rehearsed pass', levels: `${chat(3)} ${full(2)}`, checks: 'passed passed' },
       { arm: 'a new start after a rehearsed pass', levels: `${chat(3)} ${full(2)}`, checks: 'passed passed' },
       { arm: 'a move after a rehearsed pass', levels: `${chat(3)} ${full(2)}`, checks: 'passed passed' },
@@ -1302,8 +1329,10 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'asked while off, answered live: a later check', levels: `${chat(3)} full`, checks: 'passed' },
       { arm: 'asked while off, live at once: a later check', levels: `${chat(3)} full`, checks: 'passed' },
       { arm: 'answered while off, recorded live: a later check', levels: `${chat(3)} full`, checks: 'passed passed' },
+      { arm: 'a change and a restart with a question open', levels: chat(7), checks: '' },
       { arm: 'a later check answered wrongly', levels: `${chat(6)} full`, checks: 'failed passed' },
       { arm: 'a later check not judged', levels: `${chat(6)} full`, checks: 'unmeasured passed' },
+      { arm: 'not judged after a rehearsed pass', levels: chat(7), checks: 'passed unmeasured' },
       { arm: 'the start not measured: no record of what was shown', levels: chat(4), checks: '' },
       { arm: 'the start not measured: facts never readable', levels: chat(4), checks: '' },
       { arm: 'two wrong later answers', levels: `${chat(4)} full`, checks: 'failed failed active false passed' },
@@ -1320,12 +1349,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'the old conversation ended, off at once', levels: `${full(2)} ${chat(6)}`, checks: 'passed' },
       { arm: 'the old conversation ended, off after it failed', levels: `${full(2)} ${chat(6)}`, checks: 'passed' },
       { arm: 'the old conversation ended, off with a new start in the same pass', levels: `${full(2)} ${chat(5)}`, checks: 'passed' },
+      { arm: 'off while the host answers', levels: `full ${chat(5)}`, checks: 'passed' },
       { arm: 'the old conversation ended, wake-failed', levels: `full ${chat(3)}`, checks: 'passed' },
       { arm: 'the old conversation ended, wake-unrestored', levels: `full ${chat(3)}`, checks: 'passed' },
       { arm: 'stopped before the end: refused', levels: full(7), checks: 'passed' },
       { arm: 'stopped before the end: switched off', levels: full(7), checks: 'passed' },
-      { arm: 'standing debt, renewal refused', levels: chat(4), checks: 'passed' },
-      { arm: 'standing debt, renewal switched off', levels: chat(4), checks: 'passed' },
+      { arm: 'standing debt, renewal refused', levels: chat(5), checks: 'passed' },
+      { arm: 'standing debt, renewal switched off', levels: chat(5), checks: 'passed' },
       { arm: 'standing debt, renewal refused for good', levels: chat(5), checks: 'passed' },
       { arm: 'the Overlord moved', levels: `${chat(6)} full`, checks: 'passed passed' },
       { arm: 'the Overlord moved before its start', levels: `${chat(6)} full`, checks: 'passed passed' },
@@ -1334,10 +1364,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'a verified Overlord retired while live', levels: `full ${chat(4)}`, checks: 'passed' },
       { arm: 'host ended, off, retire, designate', levels: `full ${chat(3)}`, checks: 'passed' },
       { arm: 'a coordinator beside it', levels: full(4), checks: 'passed active false' },
+      { arm: 'another session passes a live check', levels: chat(4), checks: 'passed' },
       { arm: 'a verified Overlord renewed', levels: `full ${chat(2)} ${full(4)}`, checks: 'passed passed' },
       { arm: 'a verified Overlord started by hand', levels: `full ${chat(4)} full`, checks: 'passed passed' },
+      { arm: 'a verified Overlord cleared by hand', levels: `full ${chat(7)}`, checks: 'passed' },
       { arm: 'a verified Overlord moved', levels: full(4), checks: 'passed' },
       { arm: 'a verified Overlord retired', levels: full(4), checks: 'passed' },
     ]);
-  });
+    // Its own time limit: under a strict expected failure a run that is only slow would read as the failure.
+  }, 120_000);
 });
