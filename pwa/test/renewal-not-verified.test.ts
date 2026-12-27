@@ -11,7 +11,8 @@
 //
 // The case is whole in itself, as the review gate reads a new test file. `must` holds its controls: a control that reads false
 // is an unhandled rejection, which fails the run with the marker or without it. A fixture that throws is not told apart from the
-// expected failure while the marker stands, so the case was also run with the marker off, where it stops on its last assertion. The
+// expected failure while the marker stands, so the case was also run with the marker off, where it stops on the first of its two
+// closing assertions, what each row reads; the second, that two words read differently, is first reached by an implementation. The
 // renew door and the Overlord's reads are replaced by a `vi.fn` for the case and put back after it; nothing is renewed. Fixture
 // ids only.
 import { createElement, Fragment } from 'react';
@@ -68,7 +69,10 @@ describe('a renewal whose session is not verified (strict expected failure until
 
       const read: { role: string; why: string; notVerified: boolean; reason: boolean; plain: boolean; renewed: boolean; notRestored: boolean }[] = [];
       const reasons: Record<string, string[]> = { coordinator: [], overlord: [] };
+      const wordsOf = (text: string): string[] => text.toLowerCase().match(/[a-z']+/g) ?? [];
       for (const role of ['coordinator', 'overlord']) {
+        // The words the row reads when nothing is wrong: what it reads beyond them is what it says of the check.
+        let usual = new Set<string>();
         // The control first: the same page and press, and a new generation whose frame does not say it is not verified. Then the
         // word this slice sends, and one a later server might send, which this build cannot know.
         for (const why of [null, 'nothing-fair', 'zqx-later-word']) {
@@ -88,13 +92,15 @@ describe('a renewal whose session is not verified (strict expected failure until
           const words = rowWords();
           if (why === null) {
             must(/Renewed/.test(words) && !/not verified|Not restored/.test(words), `the ${role} reads Renewed after the same press`);
+            usual = new Set(wordsOf(words));
           } else {
             const rest = words.replace(/Renewed, not verified/g, '');
-            // The reason is what stands between "Renewed, not verified" and the generation's own words: at least three words of a
-            // sentence, and neither the code word, whole or with its hyphens spaced, nor the text of a missing value.
-            const reason = /Renewed, not verified\W+(?!generation\b)([a-z']+(?: [a-z']+){2,})/i.exec(words)?.[1] ?? '';
-            reasons[role]?.push(reason);
-            read.push({ role, why, notVerified: /Renewed, not verified/.test(words), reason: reason !== '',
+            // The reason is what the row reads beyond "Renewed, not verified" and its usual words, in any wording and with any
+            // punctuation: at least three words, and neither the code word, whole or with its hyphens spaced, nor the text of a
+            // missing value.
+            const reason = wordsOf(rest).filter((w) => !usual.has(w));
+            reasons[role]?.push(rest.split(id).join(''));
+            read.push({ role, why, notVerified: /Renewed, not verified/.test(words), reason: new Set(reason).size >= 3,
               plain: !words.includes(why) && !/zqx|later.word|undefined|null|\[object/i.test(words),
               renewed: /Renewed/.test(rest), notRestored: /Not restored/.test(rest) });
           }
@@ -104,7 +110,7 @@ describe('a renewal whose session is not verified (strict expected failure until
       const wanted = { notVerified: true, reason: true, plain: true, renewed: false, notRestored: false };
       expect(read).toEqual([{ role: 'coordinator', why: 'nothing-fair', ...wanted }, { role: 'coordinator', why: 'zqx-later-word', ...wanted },
         { role: 'overlord', why: 'nothing-fair', ...wanted }, { role: 'overlord', why: 'zqx-later-word', ...wanted }]);
-      // Two different words read differently, for either role.
+      // Two different words read differently, for either role: the two rows differ in nothing else, so they are compared whole.
       expect(Object.values(reasons).map((r) => new Set(r).size)).toEqual([2, 2]);
     } finally {
       api.renewNow = real.renewNow; api.serverCaps = real.serverCaps; api.overlordLadder = real.overlordLadder;

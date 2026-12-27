@@ -7,8 +7,9 @@
 // check door, generations lane, authority reader and fleet assembly over synthetic sessions in a database of their own. They read
 // what those answer today: the questions asked, the generation's `state` and `proven`, the acts planned and the authority.
 // `active` with `proven` false is what the specification calls running and not verified. One field is new: the fleet frame's
-// `notVerified`, `{ why }`, ruled for this slice and typed here by hand. No case names anything else that the implementation has
-// yet to choose, so where a check that asked nothing after a compaction or on the spot is recorded is not asserted here.
+// `notVerified`, `{ why }`, which this slice names and which is typed here by hand. No case names anything else that the
+// implementation has yet to choose, so where a check that asked nothing after a compaction or on the spot is recorded is not
+// asserted here.
 //
 // `must` holds a case's control: one that reads false is an unhandled rejection, which fails the run with the marker or without
 // it. A fixture that throws is not told apart from the expected failure while the marker stands, so the cases were also run with
@@ -49,7 +50,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       let chance: number = seed;
       const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
       const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
-      let wall = 1_786_000_000_000; let ids = 0; let starts = 0; let readings = new Map<number, GenReadings>();
+      let wall = 1_786_000_000_000; let ids = 0; let starts = 0; let depth = 0; let readings = new Map<number, GenReadings>();
       const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % n; },
         uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
       const retried = new Set<number>(); const emptyTries: EmptyTries = new Map();
@@ -58,11 +59,11 @@ describe('a renewal check asks only what the session was shown (strict expected 
         generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries },
         { registry: [{ id, uuid, lane: 'lane-a', child: { kind: 'none' } }], readings, listedAt: wall + 1 });
       };
-      // What the lane reads of a session that has just compacted, or of an idle one deep enough in its context for a spot check.
+      // What the lane reads of a session that has just compacted, or of an idle one a step deeper in its context: a check is due.
       const reads = (what: string): void => {
-        wall += 1_000;
+        wall += 1_000; depth += 60_000;
         const line = { at: wall, trigger: 'auto', transcript: null, scope: 'main' };
-        const usage = { ts: wall / 1_000, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null, ctxTokens: 60_000, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false };
+        const usage = { ts: wall / 1_000, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null, ctxTokens: depth, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false };
         const r = s.liveGenerations();
         readings = new Map([[r.ok ? r.rows[0]?.id ?? 0 : 0, { behind: { kind: 'measured', value: false }, ...(what === 'compaction'
           ? { usage: { kind: 'absent' }, turn: { ok: false, reason: 'absent' }, compactions: { kind: 'lines', lines: [{ ...line, phase: 'pre' }, { ...line, phase: 'post' }], skipped: 0, eventsAbsent: false } }
@@ -95,10 +96,10 @@ describe('a renewal check asks only what the session was shown (strict expected 
           payload: { byId: id, byUuid: uuid, roundId: rows[0]?.roundId, answers: rows.map((q) => ({ id: q.qid, answer: say(q) })) } });
         return (res.json() as { verdict: string }).verdict;
       };
-      const note = (next: string): number => {
+      const note = (next: string, revises: number | null = null): number => {
         wall += 1_000;
         const live = s.liveGenerations();
-        const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises: null, closes: false, at: wall });
+        const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
         return r.ok ? r.id : 0;
       };
       const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
@@ -122,9 +123,11 @@ describe('a renewal check asks only what the session was shown (strict expected 
           s.raiseItem({ program: 'prog-a', runId: null, raisedBy: id, kind: 'do', title, why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
         }
         // A check midway needs a session at work, so its start check has the notes to ask about and is answered rightly.
-        const three = (): void => { for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(`${next} ${wall}`); };
+        const three = (): number[] => ['merge the wave', 'ask the operator', 'send the review'].map((next) => note(`${next} ${wall}`));
         const midway = check === 'compaction' || check === 'spot';
-        if (midway) three();
+        // The notes are the only rows this card shows, so they are all a question may be about.
+        const look = (): void => { unseen[check]?.push(...asked().map((q) => q.question).filter((q) => !/^(Which of these notes|What does your note) /.test(q))); };
+        const first = midway ? three() : [];
         begin('startup');
         let text = await readCard();
         must(text.includes('role overlord') && !/Mail delivery|Runs you|Claims you|Open items/.test(text), 'the card is the Overlord\'s and shows none of the rows');
@@ -134,6 +137,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
           if (asked().length > 0) await answer((q) => q.expected);
           pass();
           if (midway) must(now().state === 'active' && now().proven === true, 'the session is at work');
+          if (check === 'spot') {
+            // A check on the spot asks one question, so which kind is drawn is chance. Here only one kind can be: the notes are closed
+            // and four messages are new, so whatever is asked is about a message, and this card shows none.
+            wall += 200_000; send(4, 10); for (const x of first) note('done', x);
+            must(!/merge the wave|Mail delivery|Runs you|Claims you|Open items/.test(await readCard()), 'the card read again shows no note and none of the rows');
+            reads('spot'); pass(); look();
+          }
           // Four more messages and three more notes since, and the card read again shows the notes and no message.
           wall += 200_000; send(4, 10); three();
           text = await readCard();
@@ -141,8 +151,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
           if (midway) { reads(check); pass(); must(asked().length > 0 && asked().every((q) => q.kind === check), `a ${check} check is open`); }
           else { pass(); pass(); if (asked().length === 0) unseen['later']?.push('no later check'); }
         }
-        // The notes are the only rows this card shows, so they are all a question may be about.
-        unseen[check]?.push(...asked().map((q) => q.question).filter((q) => !/^(Which of these notes|What does your note) /.test(q)));
+        look();
       } finally { await app.close(); s.db.close(); }
     }
     expect({ start: [...new Set(unseen['start'])], compaction: [...new Set(unseen['compaction'])], spot: [...new Set(unseen['spot'])], later: [...new Set(unseen['later'])] })
@@ -399,6 +408,15 @@ describe('a renewal check asks only what the session was shown (strict expected 
       return r.ok ? r.id : 0;
     };
     const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
+    // What the fleet frame says of the session's generation, assembled over a registry of this one session held in memory.
+    const frame = async (): Promise<{ readonly kind?: string; readonly notVerified?: { readonly why: string } }> => {
+      const cfg = loadConfig({ CCRC_HOME: '/nonexistent/fixture', CCRC_ACCOUNTS: path.resolve('../deploy/accounts.default.json') });
+      const kept = new Map(Object.entries({ uuid, wrapper: 'lane-a', project: 'project-a', workdir: '/nonexistent/fixture/project-a', started: '1' }).map(([k, v]) => [path.join(cfg.registryDir, `${id}.${k}`), v]));
+      const io = { ...localIO, readdir: async (p: string) => (p === cfg.registryDir ? [...kept.keys()].map((k) => path.basename(k)) : localIO.readdir(p)),
+        readFileMeasured: async (p: string) => { const content = kept.get(p); return content === undefined ? localIO.readFileMeasured(p) : { ok: true as const, content }; } };
+      const rows = await assembleFleet(io, cfg, new Tmux(async () => ({ ran: true, code: 1, stdout: '', stderr: '' })), liveStateReaderOver(io), Math.floor(wall / 1_000), { coord: s });
+      return (rows.find((x) => x.id === id)?.generation ?? {}) as { kind?: string; notVerified?: { why: string } };
+    };
     try {
       s.db.exec(`INSERT INTO overlord_designation (id, sessionId, generation, term, designatedTerm, model, accountPools, actor, updatedAt)
         VALUES (1, '${id}', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
@@ -408,6 +426,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
         gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
         cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
         operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
+      // An earlier renewal of this session failed, and its item is open.
+      s.raiseItem({ program: 'overlord', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: renewalItemPrefix(id, 1), why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
       const written = ['merge the wave', 'ask the operator', 'send the review'].map((next) => note(next));
       must(written.every((x) => x > 0), 'three notes are written');
       begin('startup');
@@ -421,7 +441,9 @@ describe('a renewal check asks only what the session was shown (strict expected 
       forget();
       pass(); pass();
       must(now().state !== 'carded', 'the old read is taken as a read of the current card');
-      expect({ asked: asked().map((q) => q.question), ...now() }).toEqual({ asked: [], state: 'active', proven: false });
+      // Nothing is asked, the fleet frame says that the session is not verified, and why, and the earlier failure is left as it was.
+      expect({ asked: asked().map((q) => q.question), ...now(), why: /\S/.test((await frame()).notVerified?.why ?? ''), acts: acts.filter((a) => a === 'raise-item' || a === 'settle-item'), latches })
+        .toEqual({ asked: [], state: 'active', proven: false, why: true, acts: [], latches: [] });
 
       // Read again with its sections on record, the same card is asked about, and the right answers verify the session.
       note('close the round'); await readCard(); pass(); pass();
@@ -593,7 +615,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
     try {
       const a = fresh('overlord-quiet-otter'); overlord(a);
       // An earlier renewal of this session failed: its item is open and its safeguard stands.
-      a.s.raiseItem({ program: 'overlord', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: renewalItemPrefix('overlord-quiet-otter', 1), why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, a.at());
+      const failedBefore = (r: ReturnType<typeof rig>): void => { r.s.raiseItem({ program: 'overlord', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: renewalItemPrefix('overlord-quiet-otter', 1), why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, r.at()); };
+      failedBefore(a);
       a.s.db.exec("INSERT INTO overlord_latches (cause, cap, detail, raisedAt, raisedBy) VALUES ('probes-failed-twice', 'chat', 'd', 1, 'lane')");
       const earlier = () => ({ items: a.s.db.prepare('SELECT closedAt FROM operator_items').all().map((x) => x['closedAt']),
         safeguards: a.s.db.prepare('SELECT clearedAt FROM overlord_latches').all().map((x) => x['clearedAt']), settling: a.acts.filter((x) => x === 'settle-item') });
@@ -632,12 +655,13 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const through = { asked: c.asked().length, held: held() };
       c.s.markDelivered(delivery, c.at()); c.pass();
       c.later(3_600_000); c.pass();
-      seen.push({ arm: 'a coordinator', through, ...c.now(), resumed: c.acts.includes('resume-work'), woken: c.acts.includes('wake'),
+      // The wake is what carries a coordinator on: a planned `resume-work` types nothing for its role, so it is not asked for.
+      seen.push({ arm: 'a coordinator', through, ...c.now(), woken: c.acts.includes('wake'),
         raised: [...c.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...c.latches], why: await why(c) });
 
       // What the card was drawn from cannot be read: the check waits and tries again, and only its time limit ends it.
       for (const mended of [true, false]) {
-        const d = fresh('overlord-quiet-otter'); overlord(d);
+        const d = fresh('overlord-quiet-otter'); overlord(d); failedBefore(d);
         for (const next of ['merge the wave', 'ask the operator', 'send the review']) must(d.note(next), 'a note is written');
         d.begin('startup'); await d.readCard();
         const facts = d.s.db.prepare('SELECT facts FROM continuity_snapshots').get()?.['facts'] as string;
@@ -646,16 +670,17 @@ describe('a renewal check asks only what the session was shown (strict expected 
         const waits = { asked: d.asked().length, ...d.now() };
         if (mended) { d.s.db.prepare('UPDATE continuity_snapshots SET facts = ?').run(facts); d.pass(); }
         else { d.later(3_600_000); d.pass(); d.pass(); }
-        seen.push({ arm: mended ? 'unread, then read' : 'never read', waits, asks: d.asked().length > 0, ...d.now(), raised: [...d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...d.latches] });
+        const ends = { waits, asks: d.asked().length > 0, ...d.now(), raised: [...d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...d.latches] };
+        seen.push(mended ? { arm: 'unread, then read', ...ends } : { arm: 'never read', ...ends, why: await why(d) });
       }
       const waits = { asked: 0, state: 'probing', proven: false };
       expect(seen).toEqual([
         { arm: 'nothing fair', after: { asked: 0, state: 'active', proven: false }, later: { state: 'active', proven: false }, raised: [],
           earlier: { items: [null], safeguards: [null], settling: [] }, why: true },
         { arm: 'passed', state: 'active', proven: true, kind: 'live', says: false },
-        { arm: 'a coordinator', through: { asked: 0, held: false }, state: 'active', proven: false, resumed: true, woken: true, raised: [], why: true },
+        { arm: 'a coordinator', through: { asked: 0, held: false }, state: 'active', proven: false, woken: true, raised: [], why: true },
         { arm: 'unread, then read', waits, asks: true, state: 'probing', proven: false, raised: [] },
-        { arm: 'never read', waits, asks: false, state: 'active', proven: false, raised: [] },
+        { arm: 'never read', waits, asks: false, state: 'active', proven: false, raised: [], why: true },
       ]);
     } finally { for (const r of open) await r.close(); }
   });
@@ -707,6 +732,15 @@ describe('a renewal check asks only what the session was shown (strict expected 
       return r.ok ? r.id : 0;
     };
     const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
+    // What the fleet frame says of the session's generation, assembled over a registry of this one session held in memory.
+    const frame = async (): Promise<{ readonly kind?: string; readonly notVerified?: { readonly why: string } }> => {
+      const cfg = loadConfig({ CCRC_HOME: '/nonexistent/fixture', CCRC_ACCOUNTS: path.resolve('../deploy/accounts.default.json') });
+      const kept = new Map(Object.entries({ uuid, wrapper: 'lane-a', project: 'project-a', workdir: '/nonexistent/fixture/project-a', started: '1' }).map(([k, v]) => [path.join(cfg.registryDir, `${id}.${k}`), v]));
+      const io = { ...localIO, readdir: async (p: string) => (p === cfg.registryDir ? [...kept.keys()].map((k) => path.basename(k)) : localIO.readdir(p)),
+        readFileMeasured: async (p: string) => { const content = kept.get(p); return content === undefined ? localIO.readFileMeasured(p) : { ok: true as const, content }; } };
+      const rows = await assembleFleet(io, cfg, new Tmux(async () => ({ ran: true, code: 1, stdout: '', stderr: '' })), liveStateReaderOver(io), Math.floor(wall / 1_000), { coord: s });
+      return (rows.find((x) => x.id === id)?.generation ?? {}) as { kind?: string; notVerified?: { why: string } };
+    };
     try {
       s.db.exec(`INSERT INTO overlord_designation (id, sessionId, generation, term, designatedTerm, model, accountPools, actor, updatedAt)
         VALUES (1, '${id}', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
@@ -716,6 +750,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
         gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
         cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
         operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
+      // An earlier renewal of this session failed, and its item is open.
+      s.raiseItem({ program: 'overlord', runId: null, raisedBy: 'lane-b-project-a', kind: 'do', title: renewalItemPrefix(id, 1), why: 'w', how: ['h'], options: null, neededBy: 'soon', soonLabel: 'l', secretSlot: null, operatorClass: 'O5' }, wall);
       const written = ['merge the wave', 'ask the operator', 'send the review'].map((next) => note(next));
       must(written.every((x) => x > 0), 'three notes are written');
       begin('startup');
@@ -727,7 +763,9 @@ describe('a renewal check asks only what the session was shown (strict expected 
       pass();
       must(now().proven === false, 'the round does not count as passed');
       wall += 3_600_000; pass();
-      expect({ ...now(), items: acts.filter((a) => a === 'raise-item'), latches }).toEqual({ state: 'active', proven: false, items: [], latches: [] });
+      // No item is raised and the earlier failure's is not settled, and the fleet frame says that the session is not verified, and why.
+      const items = () => acts.filter((a) => a === 'raise-item' || a === 'settle-item'); const why = async (): Promise<boolean> => /\S/.test((await frame()).notVerified?.why ?? '');
+      expect({ ...now(), items: items(), latches, why: await why() }).toEqual({ state: 'active', proven: false, items: [], latches: [], why: true });
       // The way to be verified stays open: the card is read again, a fair check follows it, and the right answers verify the session.
       // A later answer that cannot be judged either leaves the session as it was.
       expect(asked().length).toBe(0);
@@ -737,6 +775,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
         expect(await answer((q) => say || q.expected)).toBe(verdict);
         pass();
         expect(now()).toEqual({ state: 'active', proven });
+        if (!proven) expect({ items: items(), latches, why: await why() }).toEqual({ items: [], latches: [], why: true });
       }
     } finally { await app.close(); s.db.close(); }
   });
@@ -744,9 +783,11 @@ describe('a renewal check asks only what the session was shown (strict expected 
   // @promise OVD-S221
   it.fails('a fair question answered wrongly still fails the renewal when the next round has nothing fair to ask', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
-    // The first start round rests on the card read that opened the check. The second is drawn from the card as it was read again, so
-    // here it has nothing fair to ask, although the first read still holds the notes (ruled for this slice, 2026-12-26). In the last arm the notes
-    // are still there, and it is the answer to the second round that cannot be judged: that measures nothing either.
+    // The first start round rests on the card read that opened the check. The second takes account of the card as it was read again:
+    // the specification has a wrong answer followed by a round with nothing fair to ask, and since the first read had a fair question
+    // and does not change, only a newer read can leave none. So here the second round has nothing fair to ask, although the first
+    // read still holds the notes. In the last arm the notes are still there, and it is the answer to the second round that cannot be
+    // judged: that measures nothing either.
     const ended: { state: string | undefined; proven: boolean | undefined }[] = [];
     const still: { asked: number; state: string | undefined; proven: boolean | undefined }[] = [];
     for (const second of ['left alone', 'answered', 'not judged'] as const) {
@@ -800,10 +841,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
           gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
           cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
           operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
-        // Four sent messages, which this card never shows: no check may fall back on them, at any reading.
+        // Four sent messages, a second apart, which this card never shows: no check may fall back on them, at any reading.
         for (let i = 0; i < 4; i += 1) {
           wall += 1_000;
-          s.queueDelivery(s.insertMail({ fromId: 'lane-c-project-a', fromUuid: 'u', toId: id, runId: null, kind: 'status', subject: `s${i}`, body: 'b', artifacts: [] }).id, id, '<mail/>');
+          const m = s.insertMail({ fromId: 'lane-c-project-a', fromUuid: 'u', toId: id, runId: null, kind: 'status', subject: `s${i}`, body: 'b', artifacts: [] });
+          s.db.prepare('UPDATE mail SET at = ? WHERE id = ?').run(wall, m.id);
+          s.queueDelivery(m.id, id, '<mail/>');
         }
         const written = ['merge the wave', 'ask the operator', 'send the review'].map((next) => note(next));
         must(written.every((x) => x > 0), 'three notes are written');
@@ -837,76 +880,97 @@ describe('a renewal check asks only what the session was shown (strict expected 
   // @promise OVD-S222
   it.fails('a session that is running and not verified is verified by a later fair check that passes', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
-    let chance = 1;
-    const id = 'overlord-quiet-otter'; const uuid = '11111111-1111-4111-8111-111111111111';
-    const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
-    let wall = 1_786_000_000_000; let ids = 0; let starts = 0;
-    const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % n; },
-      uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
-    const retried = new Set<number>(); const emptyTries: EmptyTries = new Map();
-    const pass = (): void => {
-      wall += 1_000;
-      generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries },
-      { registry: [{ id, uuid, lane: 'lane-a', child: { kind: 'none' } }], readings: new Map(), listedAt: wall + 1 });
-    };
-    const begin = (source: string): void => {
-      starts += 1; wall += 1_000;
-      s.insertStart({ sessionId: id, reportId: `report-${starts}`, uuid, source, model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt: wall, receivedAt: wall });
-      pass();
-    };
-    const readCard = async (): Promise<string> => {
-      wall += 1_000;
-      let text = ''; let hash = '';
-      for (let page = 1, pages = 1; page <= pages; page += 1) {
-        const q = new URLSearchParams({ byId: id, byUuid: uuid, page: String(page), ...(hash === '' ? {} : { hash }) });
-        const b = (await app.inject({ method: 'GET', url: `/api/sessions/${id}/card?${q}`, headers })).json() as { pages: number; hash: string; text: string };
-        pages = b.pages; hash = b.hash; text += b.text;
-      }
-      return text;
-    };
-    const asked = () => { const r = s.openProbeRound(id); return r.ok ? r.rows : []; };
-    const answer = async (say: (q: { readonly expected: string }) => string): Promise<string> => {
-      const rows = asked(); wall += 1_000;
-      const res = await app.inject({ method: 'POST', url: `/api/sessions/${id}/probe`, headers,
-        payload: { byId: id, byUuid: uuid, roundId: rows[0]?.roundId, answers: rows.map((q) => ({ id: q.qid, answer: say(q) })) } });
-      return (res.json() as { verdict: string }).verdict;
-    };
-    const note = (next: string, revises: number | null = null): number => {
-      wall += 1_000;
-      const live = s.liveGenerations();
-      const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
-      return r.ok ? r.id : 0;
-    };
-    const now = () => { const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; return { state: g?.state, proven: g?.proven }; };
-    try {
-      s.db.exec(`INSERT INTO overlord_designation (id, sessionId, generation, term, designatedTerm, model, accountPools, actor, updatedAt)
-        VALUES (1, '${id}', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
-      s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
-      s.setLaneArm(CONTINUITY_LANE, 'live', 1);
-      registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
-        gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
-        cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
-        operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
-      begin('startup');
-      await readCard(); pass(); pass();
-      const before = now();
-      // Read again with nothing fair on it, the card proves nothing, and a month does not either: the way to be verified has no time limit.
-      await readCard(); pass(); pass(); wall += 30 * 86_400_000; pass();
-      const nothing = { asked: asked().length, ...now() };
-      // A fair check answered wrongly leaves the session at work and not verified, and one reading of the card opens one check.
-      for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(next);
-      must((await readCard()).includes('merge the wave'), 'the card read again shows three notes');
-      pass(); pass();
-      const verdict = asked().length > 0 ? await answer(() => 'wrong') : 'no check';
-      pass(); pass();
-      const wrong = { verdict, asked: asked().length, ...now() };
-      note('close the round'); await readCard(); pass(); pass();
-      const later = asked().length > 0 ? await answer((q) => q.expected) : 'no check';
-      pass();
-      expect({ before, later, after: now() }).toEqual({ before: { state: 'active', proven: false }, later: 'passed', after: { state: 'active', proven: true } });
-      expect(nothing).toEqual({ asked: 0, state: 'active', proven: false });
-      expect(wrong).toEqual({ verdict: 'failed', asked: 0, state: 'active', proven: false });
-    } finally { await app.close(); s.db.close(); }
+    // Both roles that are checked take the same way: an Overlord, whose live check is owed, and a coordinator, which owes none.
+    const seen: unknown[] = [];
+    for (const role of ['overlord', 'coordinator'] as const) {
+      let chance = 1;
+      const id = role === 'overlord' ? 'overlord-quiet-otter' : 'lane-a-project-a'; const uuid = '11111111-1111-4111-8111-111111111111';
+      const s = new CoordStore(openCoordDb(':memory:')); const app = Fastify(); const headers = { 'x-ccrc-mail-token': 'f'.repeat(64) };
+      let wall = 1_786_000_000_000; let ids = 0; let starts = 0;
+      const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { chance = (chance * 48_271) % 2_147_483_647; return chance % n; },
+        uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
+      const retried = new Set<number>(); const emptyTries: EmptyTries = new Map();
+      const pass = (): void => {
+        wall += 1_000;
+        generationsPass({ coord: s, clock: { wall: () => wall, mono: () => wall }, entropy, proc: 'p1', log: () => undefined, retried, emptyTries },
+        { registry: [{ id, uuid, lane: 'lane-a', child: { kind: 'none' } }], readings: new Map(), listedAt: wall + 1 });
+      };
+      const begin = (source: string): void => {
+        starts += 1; wall += 1_000;
+        s.insertStart({ sessionId: id, reportId: `report-${starts}`, uuid, source, model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt: wall, receivedAt: wall });
+        pass();
+      };
+      const readCard = async (): Promise<string> => {
+        wall += 1_000;
+        let text = ''; let hash = '';
+        for (let page = 1, pages = 1; page <= pages; page += 1) {
+          const q = new URLSearchParams({ byId: id, byUuid: uuid, page: String(page), ...(hash === '' ? {} : { hash }) });
+          const b = (await app.inject({ method: 'GET', url: `/api/sessions/${id}/card?${q}`, headers })).json() as { pages: number; hash: string; text: string };
+          pages = b.pages; hash = b.hash; text += b.text;
+        }
+        return text;
+      };
+      const asked = () => { const r = s.openProbeRound(id); return r.ok ? r.rows : []; };
+      const answer = async (say: (q: { readonly expected: string }) => string): Promise<string> => {
+        const rows = asked(); wall += 1_000;
+        const res = await app.inject({ method: 'POST', url: `/api/sessions/${id}/probe`, headers,
+          payload: { byId: id, byUuid: uuid, roundId: rows[0]?.roundId, answers: rows.map((q) => ({ id: q.qid, answer: say(q) })) } });
+        return (res.json() as { verdict: string }).verdict;
+      };
+      const note = (next: string, revises: number | null = null): number => {
+        wall += 1_000;
+        const live = s.liveGenerations();
+        const r = s.appendNote({ identity: id, sessionId: id, generationId: live.ok ? live.rows[0]?.id ?? null : null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'w', next, revises, closes: revises !== null, at: wall });
+        return r.ok ? r.id : 0;
+      };
+      // What the fleet frame says of the session's generation, assembled over a registry of this one session held in memory.
+      const frame = async (): Promise<{ readonly kind?: string; readonly notVerified?: { readonly why: string } }> => {
+        const cfg = loadConfig({ CCRC_HOME: '/nonexistent/fixture', CCRC_ACCOUNTS: path.resolve('../deploy/accounts.default.json') });
+        const kept = new Map(Object.entries({ uuid, wrapper: 'lane-a', project: 'project-a', workdir: '/nonexistent/fixture/project-a', started: '1' }).map(([k, v]) => [path.join(cfg.registryDir, `${id}.${k}`), v]));
+        const io = { ...localIO, readdir: async (p: string) => (p === cfg.registryDir ? [...kept.keys()].map((k) => path.basename(k)) : localIO.readdir(p)),
+          readFileMeasured: async (p: string) => { const content = kept.get(p); return content === undefined ? localIO.readFileMeasured(p) : { ok: true as const, content }; } };
+        const rows = await assembleFleet(io, cfg, new Tmux(async () => ({ ran: true, code: 1, stdout: '', stderr: '' })), liveStateReaderOver(io), Math.floor(wall / 1_000), { coord: s });
+        return (rows.find((x) => x.id === id)?.generation ?? {}) as { kind?: string; notVerified?: { why: string } };
+      };
+      // The session's state, and whether the frame says that it is not verified.
+      const now = async () => {
+        const r = s.liveGenerations(); const g = r.ok ? r.rows[0] : undefined; const f = await frame();
+        return { state: g?.state, proven: g?.proven, frame: f.kind, says: 'notVerified' in f };
+      };
+      try {
+        if (role === 'overlord') s.db.exec(`INSERT INTO overlord_designation (id, sessionId, generation, term, designatedTerm, model, accountPools, actor, updatedAt)
+          VALUES (1, '${id}', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
+        s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
+        // Two open runs of one programme make the other session its coordinator, and are not enough for a question.
+        if (role === 'coordinator') for (const wave of [1, 2]) s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, id);
+        s.setLaneArm(CONTINUITY_LANE, 'live', 1);
+        registerContinuityRoutes(app, { coord: s, mailToken: () => 'f'.repeat(64), attribute: async () => ({ ok: true }), attributeReader: async () => ({ ok: true }), wall: () => wall,
+          gate: async () => ({ kind: 'pass', caller: {} as never, generation: null }), setterStamp: async () => ({ kind: 'measured', incarnation: 'inc-1' }),
+          cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: async () => ({ kind: 'value', v: 'inc-1' }), declaredIntent: () => false },
+          operatorModel: () => ({ unsettledFacts: () => ({ kind: 'measured', value: [] }), messageSessionOf: () => ({ kind: 'unmeasured', why: 'no store' }) }) });
+        begin('startup');
+        must((await readCard()).includes(`role ${role}`), `the ${role} reads its own card`); pass(); pass();
+        const before = await now();
+        // Read again with nothing fair on it, the card proves nothing, and a month does not either: the way to be verified has no time limit.
+        await readCard(); pass(); pass(); wall += 30 * 86_400_000; pass();
+        const nothing = { asked: asked().length, ...await now() };
+        // A fair check answered wrongly leaves the session at work and not verified, and one reading of the card opens one check.
+        for (const next of ['merge the wave', 'ask the operator', 'send the review']) note(next);
+        must((await readCard()).includes('merge the wave'), `the ${role}'s card read again shows three notes`);
+        pass(); pass();
+        const verdict = asked().length > 0 ? await answer(() => 'wrong') : 'no check';
+        pass(); pass();
+        const wrong = { verdict, asked: asked().length, ...await now() };
+        note('close the round'); await readCard(); pass(); pass();
+        const later = asked().length > 0 ? await answer((q) => q.expected) : 'no check';
+        pass();
+        seen.push({ role, before, nothing, wrong, later, after: await now() });
+      } finally { await app.close(); s.db.close(); }
+    }
+    const unverified = { state: 'active', proven: false, frame: 'live', says: true };
+    // Once the later check has passed, the frame no longer says that the session is not verified.
+    expect(seen).toEqual(['overlord', 'coordinator'].map((role) => ({ role, before: unverified, nothing: { asked: 0, ...unverified },
+      wrong: { verdict: 'failed', asked: 0, ...unverified }, later: 'passed', after: { state: 'active', proven: true, frame: 'live', says: false } })));
   });
 
   // @promise OVD-S224
@@ -1094,6 +1158,12 @@ describe('a renewal check asks only what the session was shown (strict expected 
       for (const wave of [1, 2]) e.db().prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, other);
       e.begin(); must((await e.readCard(false)).includes('role coordinator'), 'the coordinator reads its own card'); e.watch();
       const beside = e.rows().find((g) => g.sessionId === other); e.say(`${beside?.state} ${beside?.proven}`); await e.done();
+      // A verified Overlord's next live start owes a check of its own, and passing it pays the debt in full, whichever way it began: at
+      // the end of the old conversation, or with a start by hand.
+      const n1 = await verified('a verified Overlord renewed'); n1.renewalDue({ kind: 'started' }); n1.pass(); await n1.act();
+      must(n1.renewed.length === 1 && n1.rows()[0]?.hostEnded === true, 'the host ended the old conversation'); n1.renewalOver(); n1.look();
+      n1.begin('clear'); n1.look(); await n1.check(); n1.look(); n1.turn('shadow'); n1.watch(); await n1.done();
+      const n2 = await verified('a verified Overlord started by hand'); n2.begin(); n2.look(); n2.turn('shadow'); n2.watch(); n2.turn('live'); n2.pass(); await n2.check(); n2.look(); await n2.done();
       const d = await verified('a verified Overlord moved'); d.turn('shadow'); d.pass(); d.move(second); d.begin(); d.bind(); d.watch(); await d.done();
     } finally { rmSync(dir, { recursive: true, force: true }); }
 
@@ -1134,6 +1204,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'the Overlord moved before its start', levels: `${chat(6)} full`, checks: 'passed passed' },
       { arm: 'the Overlord retired', levels: `${chat(6)} full`, checks: 'passed passed' },
       { arm: 'a coordinator beside it', levels: full(4), checks: 'passed active false' },
+      { arm: 'a verified Overlord renewed', levels: `full ${chat(2)} ${full(4)}`, checks: 'passed passed' },
+      { arm: 'a verified Overlord started by hand', levels: `full ${chat(4)} full`, checks: 'passed passed' },
       { arm: 'a verified Overlord moved', levels: full(4), checks: 'passed' },
     ]);
   });
