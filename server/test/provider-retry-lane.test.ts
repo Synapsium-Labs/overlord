@@ -505,3 +505,212 @@ describe('the failure snapshot the adaptive cap reads', () => {
     expect(laneOf(r).failureSnapshot()!.at).toBe(FAIL_AT + MIN);
   }, 60_000);
 });
+
+// The Overlord's mail notice (spec 2026-12-25-overlord-start-and-mail-prompts-design.md), through the real mail pass: four sessions
+// with plain mail due, in two rounds. In the first one Overlord is live and the next one pending; in the second only the pending
+// one is left. Every text is a literal. `must` holds what is already true today: a control that breaks fails the run by itself.
+// @promise TBD-overlord-mail
+it.fails('the live Overlord is typed its own mail notice; a pending one, a coordinator and a worker the general one', async () => {
+  const broken: string[] = [];
+  const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
+  const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
+  const general = (id: string): string => 'ccrc-mail: you have new mail. Use the client, never curl or raw HTTP: '
+    + `~/.local/bin/ccrc-api mail list --to ${id} ; then per row use its deliveryId, NOT id: `
+    + '~/.local/bin/ccrc-api mail fetch <deliveryId> and ~/.local/bin/ccrc-api mail ack <deliveryId> --json - '
+    + `with body {"fromId":"${id}","fromUuid":"<your uuid>"}. Invoke by that exact path — ~/.local/bin is not on this unit's PATH. `
+    + 'The client resolves the server address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl. '
+    + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
+  const LIVE = 'lane-a-overlord';
+  const NEXT = 'lane-b-overlord';
+  const LEAD = 'lane-c-project-a';
+  const CREW = 'lane-d-project-a';
+  const sessions = [LIVE, NEXT, LEAD, CREW].map((id, i) => ({ id, pid: 5001 + i, box: '', typed: [] as string[], keys: [] as string[] }));
+  const start = FAIL_AT;
+  const RULE = '─'.repeat(60);
+  at(start);
+  const home = mkTmp('ccrc-overlord-mail-');
+  mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+  mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+  const run: Runner = async (_cmd, args) => {
+    const s = sessions.find((x) => args.some((a) => a.includes(`cc-${x.id}`)));
+    if (s === undefined) return { ran: true as const, code: 1, stdout: '', stderr: '' };
+    if (args[0] === 'send-keys' && args[3] === '-l') { s.typed.push(args[5]!); s.box += args[5]!; }
+    else if (args[0] === 'send-keys') { s.keys.push(args[3]!); if (args[3] === 'Enter') s.box = ''; }
+    const stdout = args[0] === 'list-panes' ? `${s.pid}\n` : args[0] === 'capture-pane' ? `${RULE}\n❯ ${s.box}\n${RULE}\n` : '';
+    return { ran: true as const, code: 0, stdout, stderr: '' };
+  };
+  const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  const w = quietAtTestEnd(new FleetWatcher(withFakeClock({ ...testDeps(home, run), coord } as Deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
+  await w.tick();
+  for (const s of sessions) {
+    seed(home, s.id);
+    writeFileSync(path.join(home, '.claude', 'sessions', `${s.pid}.json`), JSON.stringify({ pid: s.pid, sessionId: UUID, cwd: '/w/demo', name: null,
+      nameSource: null, status: 'idle', statusUpdatedAt: start - H, version: '2.1.332', startedAt: start - 24 * H }));
+  }
+  const opened = coord.openRun({ program: 'demo-program', title: 'demo-program', project: 'demo', wave: 1, waveOf: 1, claimedBy: LEAD });
+  must('id' in opened, 'the coordinator claims an open run');
+  writeFileSync(path.join(home, '.cc-sessions', `${CREW}.child`), '1');
+  const pending = { sessionId: NEXT, kind: 'rebind', deadlineAt: start + 24 * H, since: start, actor: 'operator', generation: null };
+  const row = { bound: { sessionId: LIVE, generation: 'g-1' }, pending, term: 1, designatedTerm: 1, stopsOwed: [] };
+  const queue = (toId: string): number => coord.queueDelivery(coord.insertMail({ fromId: 'lane-z-project-a', fromUuid: 'u-z', toId, runId: null,
+    kind: 'status', subject: 'plain mail', body: 'b', artifacts: [] }).id, toId, 'payload').id;
+  const stateOf = (id: number): string => (coord.db.prepare('SELECT state FROM mail_deliveries WHERE id = ?').get(id) as { state: string }).state;
+
+  coord.designationRead = () => ({ kind: 'designated', sessionId: LIVE, term: 1, row }) as never;
+  const first = sessions.map((s) => queue(s.id));
+  await w.sweepMail();
+  const round1 = sessions.map((s) => s.typed.splice(0));
+  must(first.every((id) => stateOf(id) === 'delivered'), 'round 1 delivers all four');
+  must(round1.every((t) => t.length === 1), 'round 1 types one line into each box');
+  must(round1[1]![0] === general(NEXT), 'a pending Overlord beside a live one reads the general notice');
+  must(round1[2]![0] === general(LEAD), 'a coordinator reads the general notice');
+  must(round1[3]![0] === general(CREW), 'a worker reads the general notice');
+
+  // Past every pace's cooldown and inside the replay window, so only the new mail is typed.
+  at(start + 5 * MIN);
+  coord.designationRead = () => ({ kind: 'not-designated', row: { ...row, bound: null, pending: { ...pending, kind: 'designate' } } }) as never;
+  const second = queue(NEXT);
+  await w.sweepMail();
+  must(stateOf(second) === 'delivered', 'round 2 delivers');
+  must(sessions[1]!.typed.length === 1 && sessions[1]!.typed[0] === general(NEXT), 'a pending Overlord with none live reads the general notice');
+  must(sessions.every((s) => s.keys.every((k) => k === 'Enter') && s.box === ''), 'each notice is submitted and nothing else is pressed');
+
+  expect(round1[0], 'the live Overlord\'s notice names its inbox and no command').toEqual([OWN]);
+  expect(broken, 'every other session reads the general notice').toEqual([]);
+}, 60_000);
+
+// The parked notice: the Overlord's own notice stands unsent in its box, the mail is parked on it, and the lane comes to the same
+// mail again. It must know the text as its own and send it once. The control is a worker in the same state with the general notice.
+// @promise TBD-overlord-parked
+it.fails('the Overlord\'s own notice standing unsent in its box is known as the lane\'s own and sent once', async () => {
+  const broken: string[] = [];
+  const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
+  const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
+  const LIVE = 'lane-a-overlord';
+  const CREW = 'lane-d-project-a';
+  const GENERAL = 'ccrc-mail: you have new mail. Use the client, never curl or raw HTTP: '
+    + `~/.local/bin/ccrc-api mail list --to ${CREW} ; then per row use its deliveryId, NOT id: `
+    + '~/.local/bin/ccrc-api mail fetch <deliveryId> and ~/.local/bin/ccrc-api mail ack <deliveryId> --json - '
+    + `with body {"fromId":"${CREW}","fromUuid":"<your uuid>"}. Invoke by that exact path — ~/.local/bin is not on this unit's PATH. `
+    + 'The client resolves the server address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl. '
+    + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
+  const sessions = [{ id: LIVE, notice: OWN }, { id: CREW, notice: GENERAL }].map((s, i) => ({ ...s, pid: 5001 + i, box: s.notice, sent: [] as string[] }));
+  const start = FAIL_AT;
+  const RULE = '─'.repeat(60);
+  at(start);
+  const home = mkTmp('ccrc-overlord-parked-');
+  mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+  mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+  // `sent` holds every key and every typed text, in order.
+  const run: Runner = async (_cmd, args) => {
+    const s = sessions.find((x) => args.some((a) => a.includes(`cc-${x.id}`)));
+    if (s === undefined) return { ran: true as const, code: 1, stdout: '', stderr: '' };
+    if (args[0] === 'send-keys' && args[3] === '-l') { s.sent.push(args[5]!); s.box += args[5]!; }
+    else if (args[0] === 'send-keys') { s.sent.push(args[3]!); if (args[3] === 'Enter') s.box = ''; }
+    const stdout = args[0] === 'list-panes' ? `${s.pid}\n` : args[0] === 'capture-pane' ? `${RULE}\n❯ ${s.box}\n${RULE}\n` : '';
+    return { ran: true as const, code: 0, stdout, stderr: '' };
+  };
+  const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  const w = quietAtTestEnd(new FleetWatcher(withFakeClock({ ...testDeps(home, run), coord } as Deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
+  await w.tick();
+  coord.designationRead = () => ({ kind: 'designated', sessionId: LIVE, term: 1,
+    row: { bound: { sessionId: LIVE, generation: 'g-1' }, pending: null, term: 1, designatedTerm: 1, stopsOwed: [] } }) as never;
+  const mailIds = sessions.map((s) => {
+    seed(home, s.id);
+    writeFileSync(path.join(home, '.claude', 'sessions', `${s.pid}.json`), JSON.stringify({ pid: s.pid, sessionId: UUID, cwd: '/w/demo', name: null,
+      nameSource: null, status: 'idle', statusUpdatedAt: start - H, version: '2.1.332', startedAt: start - 24 * H }));
+    const id = coord.queueDelivery(coord.insertMail({ fromId: 'lane-z-project-a', fromUuid: 'u-z', toId: s.id, runId: null,
+      kind: 'status', subject: 'plain mail', body: 'b', artifacts: [] }).id, s.id, 'payload').id;
+    must(coord.parkDelivery(id, 'enter-ignored', s.notice, start, start + 10 * MIN).changed, 'the mail is parked on the notice');
+    return id;
+  });
+  const rowOf = (id: number): { state: string; lastGate: string | null } =>
+    coord.db.prepare('SELECT state, lastGate FROM mail_deliveries WHERE id = ?').get(id) as never;
+
+  // Before the retry nothing is pressed; at the retry the notice is sent; a later pass sends nothing more.
+  at(start + 5 * MIN);
+  await w.sweepMail();
+  must(sessions.every((s) => s.sent.length === 0), 'nothing is pressed before the retry');
+  at(start + 10 * MIN + 1_000);
+  await w.sweepMail();
+  at(start + 11 * MIN);
+  await w.sweepMail();
+  must(rowOf(mailIds[1]!).state === 'delivered' && sessions[1]!.sent.join('|') === 'Enter', 'a worker\'s own standing notice is sent once');
+
+  expect({ sent: sessions[0]!.sent, box: sessions[0]!.box, state: rowOf(mailIds[0]!).state }, 'the lane knows the notice as its own')
+    .toEqual({ sent: ['Enter'], box: '', state: 'delivered' });
+  expect(broken, 'and a worker\'s is sent as today').toEqual([]);
+}, 60_000);
+
+// An older general notice stands unsent while the session's current notice is the Overlord's: `becomes`, the lane itself typed and
+// parked it before the session was designated; `update`, it was parked before the server that knows the new text started. The box
+// would take an Enter, so a pass that pressed one is seen. Then someone clears the old line.
+// @promise TBD-overlord-old-notice
+it.fails('an older general notice in the Overlord\'s box is left alone, and the current one is typed once the box changes', async () => {
+  const broken: string[] = [];
+  const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
+  const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
+  const LIVE = 'lane-a-overlord';
+  const OLD = 'ccrc-mail: you have new mail. Use the client, never curl or raw HTTP: '
+    + `~/.local/bin/ccrc-api mail list --to ${LIVE} ; then per row use its deliveryId, NOT id: `
+    + '~/.local/bin/ccrc-api mail fetch <deliveryId> and ~/.local/bin/ccrc-api mail ack <deliveryId> --json - '
+    + `with body {"fromId":"${LIVE}","fromUuid":"<your uuid>"}. Invoke by that exact path — ~/.local/bin is not on this unit's PATH. `
+    + 'The client resolves the server address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl. '
+    + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
+  const start = FAIL_AT;
+  const RULE = '─'.repeat(60);
+  const seen: { arm: string; held: string[]; box: string; state: string; gate: string | null; after: string[]; end: string }[] = [];
+  for (const arm of ['becomes', 'update']) {
+    at(start);
+    const s = { pid: 5001, box: '', takesEnter: false, sent: [] as string[] };
+    const home = mkTmp('ccrc-overlord-old-notice-');
+    mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+    mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+    // `sent` holds every key and every typed text, in order.
+    const run: Runner = async (_cmd, args) => {
+      if (!args.some((a) => a.includes(`cc-${LIVE}`))) return { ran: true as const, code: 1, stdout: '', stderr: '' };
+      if (args[0] === 'send-keys' && args[3] === '-l') { s.sent.push(args[5]!); s.box += args[5]!; }
+      else if (args[0] === 'send-keys') { s.sent.push(args[3]!); if (args[3] === 'Enter' && s.takesEnter) s.box = ''; }
+      const stdout = args[0] === 'list-panes' ? `${s.pid}\n` : args[0] === 'capture-pane' ? `${RULE}\n❯ ${s.box}\n${RULE}\n` : '';
+      return { ran: true as const, code: 0, stdout, stderr: '' };
+    };
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const w = quietAtTestEnd(new FleetWatcher(withFakeClock({ ...testDeps(home, run), coord } as Deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
+    await w.tick();
+    seed(home, LIVE);
+    writeFileSync(path.join(home, '.claude', 'sessions', `${s.pid}.json`), JSON.stringify({ pid: s.pid, sessionId: UUID, cwd: '/w/demo', name: null,
+      nameSource: null, status: 'idle', statusUpdatedAt: start - H, version: '2.1.332', startedAt: start - 24 * H }));
+    const id = coord.queueDelivery(coord.insertMail({ fromId: 'lane-z-project-a', fromUuid: 'u-z', toId: LIVE, runId: null,
+      kind: 'status', subject: 'plain mail', body: 'b', artifacts: [] }).id, LIVE, 'payload').id;
+    const rowOf = (): { state: string; lastGate: string | null; parkReason: string | null; parkBox: string | null } =>
+      coord.db.prepare('SELECT state, lastGate, parkReason, parkBox FROM mail_deliveries WHERE id = ?').get(id) as never;
+    if (arm === 'becomes') {
+      await w.sweepMail();
+      must(s.sent[0] === OLD && s.sent.slice(1).every((k) => k === 'Enter'), 'before the designation the lane types the general notice');
+    } else {
+      s.box = OLD;
+      coord.parkDelivery(id, 'enter-ignored', OLD, start, start + 10 * MIN);
+    }
+    must(s.box === OLD && rowOf().parkReason === 'enter-ignored' && rowOf().parkBox === OLD, `${arm}: the mail is parked on the old notice`);
+
+    s.sent = [];
+    s.takesEnter = true;
+    coord.designationRead = () => ({ kind: 'designated', sessionId: LIVE, term: 1,
+      row: { bound: { sessionId: LIVE, generation: 'g-1' }, pending: null, term: 1, designatedTerm: 1, stopsOwed: [] } }) as never;
+    for (const n of [1, 2, 3]) { at(start + n * (10 * MIN + 1_000)); await w.sweepMail(); }
+    const held = { held: s.sent, box: s.box, state: rowOf().state, gate: rowOf().lastGate };
+
+    // Someone clears the old line: the next look finds the box changed, and the current notice is typed once.
+    s.sent = [];
+    s.box = '';
+    for (const n of [1, 2, 3]) { at(start + 31 * MIN + n * MIN); await w.sweepMail(); }
+    seen.push({ arm, ...held, after: s.sent, end: rowOf().state });
+  }
+
+  for (const o of seen) {
+    expect(o.held, `${o.arm}: no Enter, no clearing and no typing while the old notice stands`).toEqual([]);
+    expect({ box: o.box, state: o.state, gate: o.gate }, `${o.arm}: the old line stays and the mail stays held`).toEqual({ box: OLD, state: 'queued', gate: 'parked' });
+    expect({ after: o.after, end: o.end }, `${o.arm}: the current notice is typed once after the box changes`).toEqual({ after: [OWN, 'Enter'], end: 'delivered' });
+  }
+  expect(broken, 'each arm began with the mail parked on the old notice').toEqual([]);
+}, 120_000);
