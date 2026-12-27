@@ -1100,6 +1100,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
         const f = await unverified(`a new start while off: ${source}`); f.turn('shadow'); f.pass(); f.begin(source); f.look(); await f.check(); f.watch();
         f.turn('live'); f.watch(); await f.check(); f.look(); await f.done();
       }
+      // A later check while renewal is off opens because of the debt, and its pass is a rehearsal's: the debt stands until a live one.
+      const z = await unverified('a rehearsed later check'); z.turn('shadow'); z.pass(); await z.check(); z.watch(); z.turn('live'); z.pass(); z.look(); await z.check(); z.look(); await z.done();
       // Only ever rehearsed: nothing is owed. While renewal is on it is not verified, and off again before a live start the level is read again.
       const b = await verified('only rehearsed', 'shadow'); b.watch(); b.turn('live'); b.watch(); b.turn('shadow'); b.watch(); await b.done();
       const c = open('only rehearsed, nothing fair to ask', 'shadow'); c.begin(); c.look(); await c.readCard(false); c.watch(); await c.done();
@@ -1123,6 +1125,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       for (const [say, how] of [['wrong', 'answered wrongly'], [SECRET_MASK, 'not judged']] as const) {
         const f = await unverified(`a later check ${how}`); await f.check(say); f.watch(); f.turn('shadow'); f.watch(); f.turn('live'); f.pass(); await f.check(); f.look(); await f.done();
       }
+      // A second wrong later answer is no failed start: it raises no safeguard, so a right one still gives the level back by itself.
+      const y = await unverified('two wrong later answers'); await y.check('wrong'); y.look(); await y.check('wrong'); y.watch(); await y.check(); y.look(); await y.done();
       const g = open('the start not judged', 'live'); g.begin(); await g.check(SECRET_MASK); g.watch(); g.turn('shadow'); g.watch(); g.turn('live'); g.pass(); await g.check(); g.look(); await g.done();
       const h = open('the start answered wrongly, then rightly', 'live'); h.begin(); await h.check('wrong'); h.look(); await h.check(); h.look(); await h.done();
       // A start that failed: once its safeguard is cleared the check is still owed, and a later right answer ends the debt.
@@ -1174,7 +1178,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'off during a start: a question open', levels: chat(7), checks: 'passed' },
       { arm: 'a new start while off: startup', levels: `${chat(7)} full`, checks: 'passed passed' },
       { arm: 'a new start while off: clear', levels: `${chat(7)} full`, checks: 'passed passed' },
-      { arm: 'only rehearsed', levels: `${full(4)} ${chat(3)} ${full(3)}`, checks: 'passed' },
+      { arm: 'a rehearsed later check', levels: `${chat(4)} full`, checks: 'passed passed' },
+      { arm: 'only rehearsed', levels:`${full(4)} ${chat(3)} ${full(3)}`, checks: 'passed' },
       { arm: 'only rehearsed, nothing fair to ask', levels: full(4), checks: '' },
       { arm: 'a change during the start', levels: `${chat(3)} full`, checks: 'passed' },
       { arm: 'a change at once during the start', levels: `${chat(3)} full`, checks: 'passed' },
@@ -1190,7 +1195,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       { arm: 'no change during a later check', levels: 'chat full full', checks: 'passed' },
       { arm: 'a later check answered wrongly', levels: `${chat(6)} full`, checks: 'failed passed' },
       { arm: 'a later check not judged', levels: `${chat(6)} full`, checks: 'unmeasured passed' },
-      { arm: 'the start not judged', levels: `${chat(6)} full`, checks: 'unmeasured passed' },
+      { arm: 'two wrong later answers', levels: `${chat(4)} full`, checks: 'failed failed passed' },
+      { arm: 'the start not judged', levels:`${chat(6)} full`, checks: 'unmeasured passed' },
       { arm: 'the start answered wrongly, then rightly', levels: 'chat full', checks: 'failed passed' },
       { arm: 'the start failed', levels: `${chat(7)} full`, checks: 'failed failed passed' },
       { arm: 'a server restart during the start', levels: `${chat(4)} full`, checks: 'passed' },
