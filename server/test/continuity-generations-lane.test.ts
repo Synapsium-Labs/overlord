@@ -1301,6 +1301,19 @@ describe('the probes (the probes piece, PR B, Tasks 5 and 6)', () => {
     expect(graded[0]!.grade).toBe('pass');
   });
 
+  it('a check with no recorded card read behind it is no read that failed: it is asked nothing, once, and the spot check has its turn (#5670)', () => {
+    const f = active();
+    f.s.db.exec('DELETE FROM continuity_card_reads');
+    const due = (): Map<number, GenReadings> => { const now = f.t.ports.clock.wall(); return at(f, usage(60_000, 1_000_000, false, Math.ceil(now / 1000)), turn('idle'), compaction(now - 600, now - 500)); };
+    f.t.advance(5_000);
+    const passes = [1, 2, 3, 4].map(() => { const before = f.logs.length; const r = f.pass(due());
+      return [r.roundsOpened, r.unread, f.logs.slice(before).filter((l) => l.includes('no question to ask')).length]; });
+    expect(passes).toEqual([[0, null, 1], [0, null, 1], [0, null, 0], [0, null, 0]]); // the compaction check, then the spot check
+    f.t.advance(5_000); readCardOf(f);
+    expect(f.pass(due())).toMatchObject({ roundsOpened: 1, unread: null });
+    expect(rounds(f.s).map((x) => x.kind)).toEqual(['start', 'compaction']);
+  });
+
   it('a compaction round waits while the newest card read cannot be read: no round over a guessed snapshot (review 2063 F2)', () => {
     const f = active();
     f.s.db.prepare("UPDATE continuity_card_reads SET hash = x'07' WHERE id = (SELECT max(id) FROM continuity_card_reads)").run();

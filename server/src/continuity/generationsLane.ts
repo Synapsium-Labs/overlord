@@ -98,7 +98,7 @@ import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 import { shownFactsOf, snapshotFactsOf } from './card.js';
 import { probeRound } from './probes.js';
 import {
-  compactionWindowStart, emptyRoundFeed, emptyTryKey, laterCheckSince, probeSchedule, roundSnapshotOf, roundsOf, spotFactsOf, startNoticeOf, startPassedEvent,
+  compactionWindowStart, emptyRoundFeed, emptyTryKey, laterCheckWanted, probeSchedule, roundSnapshotOf, roundsOf, spotFactsOf, startNoticeOf, startPassedEvent,
   unmeasuredWordOf, type CtxReading, type ProbeScheduleInput,
 } from './probeSchedule.js';
 import type { StartRow } from '../../../shared/continuity.js';
@@ -672,7 +672,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     const events: FedEvent[] = [];
     // #5670: the Overlord's passed start rounds, each offered to the owed live check once its own proof is written below.
     const passes: { readonly genId: number; readonly roundId: string }[] = [];
-    // A lost record is dated before any pass is offered, so no check that passed before the loss pays for it.
+    // A lost record is stored as a debt before any pass is offered, so no check that passed before the loss pays for it.
     if (coord.settleLiveCheck(now).changed) deps.log('ccrc-server: generations: the record of the Overlord\'s live check was lost, so a live check is owed from now');
     for (const g of forProbes.rows) {
       const rows = coord.probeRows(g.id);
@@ -690,7 +690,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const lastStart = rounds.filter((r) => r.kind === 'start').at(-1);
       if (check !== null && lastStart?.verdict === 'passed') passes.push({ genId: g.id, roundId: lastStart.roundId });
       // A degraded generation takes the late proof's own path; what it is told here is only that a live check is owed.
-      const laterSince = eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed') ? laterCheckSince(g.proven, g.id, live, check) : null;
+      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(g.proven, g.id, live, check);
       const s = probeSchedule({
         state: eff.state, probeRounds: g.probeRounds, rounds,
         cardReadAt: card.ok ? { kind: 'measured', value: card.read?.at ?? null } : later(card.detail),
@@ -699,7 +699,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         // Wave 356: a degraded generation's late proof is scheduled over its stay and a read of its current card.
         degradedSince: g.enteredAt, cardReadCurrent: card.ok && card.read?.current === true,
         // #5670: a running generation that is not verified, or an Overlord that owes a live check, is asked again on its next read.
-        ...(laterSince === null ? {} : { later: { since: laterSince, proven: g.proven,
+        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven: g.proven,
           stalled: compSnap.kind === 'measured' && tried?.get('start') === tryKey(newestId, emptyTryKey('start', compSnap.value, null, null)) } }),
       });
       probeFailed.set(g.id, s.probeFailedUnfixed);
@@ -740,13 +740,14 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         if (!starting || !beforeDeadline(now, eff.deadlineAt)) return false;
         emptyStarts.unmeasured += 1;
         events.push({ gen: g, event: { kind: 'probes-unmeasured', why }, card: null });
-        deps.log(`ccrc-server: generations: generation ${g.id}'s start check was not measured (${why}), so its session is not verified`);
+        deps.log(`ccrc-server: generations: generation ${g.id}'s start check was not measured (${why}), so ${g.probeRounds >= 1 ? 'its renewal fails: its earlier answer was wrong' : 'its session is not verified'}`);
         return true;
       };
-      // The facts first: ones that do not read are tried again until the time limit, whatever else is missing.
-      const stored = storedFactsOf(coord, g, base.read?.snapshotId ?? null, now);
+      // The facts first: ones that do not read are tried again until the time limit, whatever else is missing. No recorded read is
+      // none that failed: it holds no record of what was shown.
+      const stored = base.read === null ? null : storedFactsOf(coord, g, base.read.snapshotId, now);
       if (typeof stored === 'string') { unread('probes', stored); continue; }
-      if (shown === null) {
+      if (stored === null || shown === null) {
         const key = tryKey(readId, emptyTryKey(s.open.kind, snap.value, s.open.depthTokens, null));
         if (tried?.get(s.open.kind) === key) continue;
         emptyRounds += 1;

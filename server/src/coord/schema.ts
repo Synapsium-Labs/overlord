@@ -6071,8 +6071,9 @@ export const MIGRATIONS: readonly string[] = [
   // `continuity_generations.notVerified`: why a generation that is `active` without a passed check is not verified, a word of
   // `shared/sessionGeneration.ts#NOT_VERIFIED_WORDS`, null for every other generation. Written with the step (`stepGeneration`).
   // `continuity_probes.askedLive`: 1 when renewal was live as the round was asked (`openRound`); `switchChanged`: 1 when the
-  // renewal switch was changed after it, written in the switch's own transaction (`noteSwitchChanged`). An earlier row reads 0
-  // in both: asked in a rehearsal, as far as this record knows.
+  // renewal switch was changed after it, written in the switch's own transaction (`noteSwitchChanged`); `beforeDebt`: 1 when a
+  // live check became owed after it, written in the debt's own transaction (`owedCheckStore.ts#oweLiveCheckInTx`). An earlier row reads 0
+  // in all three: asked in a rehearsal, as far as this record knows, so it verifies nobody.
   // `overlord_live_check`: ONE ROW, the live check the Overlord owes (`continuity/owedCheckStore.ts`, its one writer): `state`,
   // `owed`, `none` (nothing owed) or `passed`, `generationId`, the generation whose check passed, and `at`, when it last changed.
   // The row is seeded `none` only where the renewal switch was never changed on this installation (`lane_arm_settings.updatedAt`
@@ -6087,6 +6088,7 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE continuity_generations ADD COLUMN notVerified TEXT;
   ALTER TABLE continuity_probes ADD COLUMN askedLive INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE continuity_probes ADD COLUMN switchChanged INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE continuity_probes ADD COLUMN beforeDebt INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE overlord_live_check (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, generationId INTEGER, at INTEGER NOT NULL);
   INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1,
     CASE WHEN EXISTS (SELECT 1 FROM lane_arm_settings WHERE lane = 'continuity' AND updatedAt = 0) THEN 'none' ELSE 'owed' END, NULL, 0);

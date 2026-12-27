@@ -395,7 +395,9 @@ describe(TABLES_PIN, () => {
       continuity_handovers: ['server/src/continuity/continuityStore.ts#putHandover'],
       // The probes (Overlord W1a): one writer per fact, the lane's round and the door's answers; the card and note GETs' stamp.
       // #5670: `noteSwitchChanged` marks the rounds a change of the renewal switch spans, in the switch's own transaction.
-      continuity_probes: ['answerRound', 'noteSwitchChanged', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+      // `oweLiveCheckInTx` marks the rounds asked before a debt began, in the debt's own transaction.
+      continuity_probes: [...['answerRound', 'noteSwitchChanged', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+        'server/src/continuity/owedCheckStore.ts#oweLiveCheckInTx'],
       continuity_reads: ['server/src/continuity/continuityStore.ts#stampContinuityRead'],
       // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call.
       continuity_checkpoints: ['server/src/continuity/continuityStore.ts#putCheckpoint'],

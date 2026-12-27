@@ -71,7 +71,7 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
-    first.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown; ALTER TABLE continuity_generations DROP COLUMN notVerified; ALTER TABLE continuity_probes DROP COLUMN askedLive; ALTER TABLE continuity_probes DROP COLUMN switchChanged; DROP TABLE overlord_live_check;'); // 195, fair renewal checks (#5670)
+    first.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown; ALTER TABLE continuity_generations DROP COLUMN notVerified; ALTER TABLE continuity_probes DROP COLUMN askedLive; ALTER TABLE continuity_probes DROP COLUMN switchChanged; ALTER TABLE continuity_probes DROP COLUMN beforeDebt; DROP TABLE overlord_live_check;'); // 195, fair renewal checks (#5670)
     first.exec('DROP TABLE kit_twg_records;'); // 194, the twg arm's records (Kit wave 23 PR B)
     first.exec('DROP TABLE kit_gateway_calls;'); // 193, the gateway's cli call record (Kit wave 23; its index goes with it)
     first.exec('DROP TABLE kit_package_templates; DROP INDEX kit_installs_by_at; DROP TABLE kit_installs;'); // 191, Kit W25 package install (D-9956)

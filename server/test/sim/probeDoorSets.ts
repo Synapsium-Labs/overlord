@@ -438,7 +438,7 @@ const base = (over: Partial<Input> = {}): Input => ({
 function C(tokens: number, at = AT): Input['ctx'] { return M({ tokens, at }); }
 const DONE = (id: string, kind: ProbeRoundKind, verdict: Round['verdict'], over: Partial<Round> = {}) =>
   round(id, kind, { verdict, ...over });
-const OPENR = (id: string, kind: ProbeRoundKind) => round(id, kind, { answeredAt: null, verdict: null });
+const OPENR = (id: string, kind: ProbeRoundKind, over: Partial<RoundSummary> = {}) => round(id, kind, { answeredAt: null, verdict: null, ...over });
 const K = SPOT_PROBE_EVERY_TOKENS;
 
 export function probeScheduleCases(m: ProbeScheduleModule): Record<string, SuiteCase> {
@@ -531,11 +531,31 @@ export function probeScheduleCases(m: ProbeScheduleModule): Record<string, Suite
       expect(go({ ...stay, cardReadAt: M(7_001), rounds: [spanned] })).toMatchObject({ feed: null, open: { kind: 'start' } });
       expect(go({ ...stay, cardReadAt: M(7_000), rounds: [spanned] })).toMatchObject({ feed: null, open: null });
       const plain = DONE('r1', 'start', 'unmeasured', { askedAt: 6_500, answeredAt: 7_000 });
-      expect(go({ ...stay, cardReadAt: M(7_001), rounds: [plain], later: { since: 0, proven: false, stalled: false } })).toMatchObject({ open: { kind: 'start' } });
+      expect(go({ ...stay, cardReadAt: M(7_001), rounds: [plain], later: { owed: true, proven: false, stalled: false } })).toMatchObject({ open: { kind: 'start' } });
+    },
+    'degraded, a round that passed before a live check began to be owed proves nothing, and gives way to the next read (#5670)': () => {
+      const before = DONE('r1', 'start', 'passed', { askedAt: 6_500, answeredAt: 7_000, beforeDebt: true });
+      const stay = { state: 'degraded' as const, degradedSince: 5_000, cardReadCurrent: true, rounds: [before] }; const later = { owed: true, proven: false, stalled: false };
+      expect(go({ ...stay, cardReadAt: M(7_000), later })).toMatchObject({ feed: null, open: null });
+      expect(go({ ...stay, cardReadAt: M(7_001), later })).toMatchObject({ feed: null, open: { kind: 'start' } });
+      expect(go({ ...stay, cardReadAt: M(7_001) })).toMatchObject({ feed: { passed: true }, open: null });
+    },
+    'a round left open as a live check began to be owed gives way to the next read; one of a session that owes nothing does not (#5670)': () => {
+      const later = { owed: true, proven: true, stalled: false }; const read = { cardReadCurrent: true, cardReadAt: M(6_001) };
+      for (const kind of ['start', 'compaction'] as const) {
+        const open = [OPENR('r2', kind, { askedAt: 6_000, beforeDebt: true })];
+        for (const state of [{}, { state: 'degraded' as const, degradedSince: 5_000 }]) {
+          expect(go({ ...state, ...read, later, rounds: open })).toMatchObject({ feed: null, open: { kind: 'start', supersedes: 'r2' } });
+          expect(opens({ ...state, ...read, later, rounds: [OPENR('r2', kind, { askedAt: 6_000 })] })).toBeNull();
+          expect(opens({ ...state, ...read, cardReadAt: M(null), later, rounds: open })).toBeNull();
+          expect(opens({ ...state, ...read, cardReadAt: M(6_000), later, rounds: open })).toBeNull();
+        }
+        expect(opens({ ...read, later: { ...later, owed: false }, rounds: open })).toBeNull();
+      }
     },
     // ---- active, the later check (#5670)
     'active, a later check opens on a read of the current card newer than the last start round\'s answer, over an open spot round only (#5670)': () => {
-      const later = { since: 0, proven: false, stalled: false };
+      const later = { owed: false, proven: false, stalled: false };
       const last = DONE('r1', 'start', 'unmeasured', { answeredAt: 5_000 });
       const want = { later, cardReadCurrent: true, rounds: [last] };
       expect(go({ ...want, cardReadAt: M(5_001) })).toMatchObject({ feed: null, open: { kind: 'start', depthTokens: null, supersedes: null } });
@@ -549,7 +569,7 @@ export function probeScheduleCases(m: ProbeScheduleModule): Record<string, Suite
       expect(opens({ ...want, cardReadAt: M(9_000), rounds: [last, OPENR('s1', 'spot')] })).toEqual({ kind: 'start', depthTokens: null, supersedes: 's1' });
     },
     'active, a later check that read a wrong answer opens another on the next read; a passed one proves only a generation that is not proven (#5670)': () => {
-      const later = { since: 100, proven: false, stalled: false };
+      const later = { owed: true, proven: false, stalled: false };
       const failed = DONE('r2', 'start', 'failed', { askedAt: 6_000, answeredAt: 7_000 });
       expect(go({ later, cardReadCurrent: true, cardReadAt: M(6_500), rounds: [failed] })).toMatchObject({ feed: null, open: null });
       expect(go({ later, cardReadCurrent: true, cardReadAt: M(7_001), rounds: [failed] })).toMatchObject({ feed: null, open: { kind: 'start' } });
@@ -557,17 +577,22 @@ export function probeScheduleCases(m: ProbeScheduleModule): Record<string, Suite
       expect(go({ later, cardReadCurrent: true, cardReadAt: M(5_500), rounds: [passed] }))
         .toMatchObject({ feed: { passed: true, lateProof: { readAt: 5_500, passedAt: 7_000 } }, open: null });
       expect(go({ later: { ...later, proven: true }, cardReadCurrent: true, cardReadAt: M(5_500), rounds: [passed] })).toMatchObject({ feed: null, open: null });
-      expect(go({ later: { ...later, since: 6_001 }, cardReadCurrent: true, cardReadAt: M(5_500), rounds: [passed] })).toMatchObject({ feed: null, open: null });
+      // Asked before the live check that is owed began to be: it proves nothing, whatever its time says, and the next read asks again.
+      const before = { ...passed, beforeDebt: true as const };
+      expect(go({ later, cardReadCurrent: true, cardReadAt: M(5_500), rounds: [before] })).toMatchObject({ feed: null, open: null });
+      expect(go({ later, cardReadCurrent: true, cardReadAt: M(7_001), rounds: [before] })).toMatchObject({ feed: null, open: { kind: 'start' } });
+      // Nothing is owed of this session, so another's debt says nothing of its round.
+      expect(go({ later: { ...later, owed: false }, cardReadCurrent: true, cardReadAt: M(5_500), rounds: [before] })).toMatchObject({ feed: { passed: true } });
     },
     'active, a check after a compaction opens first and supersedes an unanswered later round; without a later check wanted it waits (#5670)': () => {
-      const later = { since: 0, proven: false, stalled: false };
+      const later = { owed: false, proven: false, stalled: false };
       const waiting = [DONE('r1', 'start', 'unmeasured'), OPENR('r2', 'start')];
       expect(opens({ later, rounds: waiting, compactionsSince: M(1), ctx: C(K) })).toEqual({ kind: 'compaction', depthTokens: K, supersedes: 'r2' });
       expect(opens({ rounds: waiting, compactionsSince: M(1), ctx: C(K) })).toBeNull();
       expect(opens({ later, rounds: waiting, idle: M(true), ctx: C(3 * K) })).toBeNull();
     },
     'active, a later check over a read already found to hold nothing fair opens none, and holds no spot check back (#5670)': () => {
-      const later = { since: 0, proven: false, stalled: true };
+      const later = { owed: false, proven: false, stalled: true };
       const at = { later, cardReadCurrent: true, cardReadAt: M(AT + 2 * MIN), rounds: [DONE('r1', 'start', 'unmeasured')] };
       expect(opens(at)).toBeNull();
       expect(opens({ ...at, idle: M(true), ctx: C(K) })).toEqual({ kind: 'spot', depthTokens: K, supersedes: null });
@@ -1239,18 +1264,26 @@ const SCHEDULE_SET: MutantSet<ProbeScheduleModule> = {
     { id: 'C38 a read of another card opens it', old: ' && i.cardReadCurrent === true ? read.value', new: ' ? read.value' },
     { id: 'C39 a round before the stay counts', old: "r.kind === 'start' && r.askedAt >= since", new: "r.kind === 'start'" },
     { id: 'C40 a failed late round fed as passed', old: "last.verdict === 'passed') {", new: "last.verdict !== null) {" },
-    { id: 'C41 a late round again without a re-read', old: " || !(readAt > last.answeredAt!))) return none;", new: ')) return none;' },
-    { id: 'C42 a late round opened while one is open', old: "if (readAt === null || i.rounds.some((r) => r.answeredAt === null)) return none;", new: 'if (readAt === null) return none;' },
+    { id: 'C41 a late round again without a re-read', old: ' || !(readAt > askedOver(last, open))) return none;', new: ') return none;' },
+    { id: 'C42 a late round opened while one is open', old: 'if (readAt === null || (open !== undefined && !spent(i.later, open))) return none;', new: 'if (readAt === null) return none;' },
     // #5670: the round that was not measured, and the later check.
     { id: 'C43 an unmeasured start round waits', old: "return target.verdict === 'unmeasured' ? { ...none, feed: { unmeasured: target.roundId } } : none;", new: 'return none;' },
     { id: 'C44 a degraded round over a switch change stops the path', old: "last.switchChanged === true || i.later !== undefined", new: 'i.later !== undefined' },
     { id: 'C45 a degraded round not measured stops the path while a check is owed', old: "last.switchChanged === true || i.later !== undefined", new: 'last.switchChanged === true' },
     { id: 'C46 any unmeasured degraded round gives way', old: "last.switchChanged === true || i.later !== undefined", new: 'true' },
-    { id: 'C47 a later check over the read it already answered', old: '!(read > last.answeredAt!)', new: 'false' },
+    { id: 'C47 a later check over the read it already answered', old: '!(read > askedOver(last, open))', new: 'false' },
     { id: 'C48 a later check on a card that was replaced', old: 'i.cardReadCurrent !== true || later.stalled', new: 'later.stalled' },
     { id: 'C49 a stalled later check asked again', old: 'i.cardReadCurrent !== true || later.stalled', new: 'i.cardReadCurrent !== true' },
-    { id: 'C50 a later check while another round is open', old: "(open !== undefined && open.kind !== 'spot') || ", new: '' },
-    { id: 'C51 a pass from before the check was wanted counts', old: ' && last.askedAt >= later.since', new: '' },
+    { id: 'C50 a later check while another round is open', old: "(open !== undefined && open.kind !== 'spot' && !spent(later, open)) || ", new: '' },
+    { id: 'C60 an open round from before the debt blocks the next', old: " && !spent(later, open)) || ", new: ') || ' },
+    { id: 'C61 and blocks the way back', old: '(open !== undefined && !spent(i.later, open))', new: 'open !== undefined' },
+    { id: 'C62 an open round from before the debt stops the way back once it is the last', old: 'last === open || ', new: '' },
+    { id: 'C63 the read that opened it opens the next', old: "open === undefined || open.kind === 'spot' ? -Infinity : open.askedAt", new: '-Infinity' },
+    { id: 'C64 a degraded one left open under the next', old: "kind: 'start', depthTokens: null, supersedes: open?.roundId ?? null } };\n}\n\n/** The machine", new: "kind: 'start', depthTokens: null, supersedes: null } };\n}\n\n/** The machine" },
+    { id: 'C51 a pass from before the debt counts', old: ' && !spent(later, last)', new: '' },
+    { id: 'C57 a pass from before the debt proves a degraded one', old: ' && !spent(i.later, last)', new: '' },
+    { id: 'C58 a mark holds a session that owes nothing', old: 'later?.owed === true && ', new: '' },
+    { id: 'C59 a pass from before the debt stops the way back', old: " || last?.verdict === 'passed' ||", new: ' ||' },
     { id: 'C52 a proven generation takes the late proof', old: '!later.proven && last?.verdict', new: 'last?.verdict' },
     { id: 'C53 a later check blocks the compaction check', old: 'waiting === undefined ? i : { ...i, rounds: i.rounds.filter((r) => r !== waiting) }', new: 'i' },
     { id: 'C54 an open later round left open under a compaction check', old: 'supersedes: waiting?.roundId ?? today.open.supersedes', new: 'supersedes: today.open.supersedes' },

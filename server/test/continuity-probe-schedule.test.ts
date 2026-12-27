@@ -69,15 +69,15 @@ describe('startNoticeOf and emptyRoundFeed (wave 350)', () => {
   });
 
   it('#5670: when a running generation wants a later check: not verified always; the Overlord while it owes one, or its live pass was another\'s', () => {
-    const since = schedule.laterCheckSince;
-    expect([since(true, 7, true, null), since(false, 7, true, null), since(false, 7, false, null)]).toEqual([null, 0, 0]);
-    expect(since(true, 7, false, { state: 'owed', generationId: null, at: 900 })).toBe(900);
-    expect(since(true, 7, true, { state: 'passed', generationId: 7, at: 900 })).toBeNull();
-    expect(since(true, 7, true, { state: 'passed', generationId: 6, at: 900 })).toBe(0);
-    expect(since(true, 7, true, { state: 'none', generationId: null, at: 0 })).toBe(0);
+    const wants = schedule.laterCheckWanted;
+    expect([wants(true, 7, true, null), wants(false, 7, true, null), wants(false, 7, false, null)]).toEqual([false, true, true]);
+    expect(wants(true, 7, false, { state: 'owed', generationId: null })).toBe(true);
+    expect(wants(true, 7, true, { state: 'passed', generationId: 7 })).toBe(false);
+    expect(wants(true, 7, true, { state: 'passed', generationId: 6 })).toBe(true);
+    expect(wants(true, 7, true, { state: 'none', generationId: null })).toBe(true);
     // With renewal off, an Overlord that owes nothing is asked again only while its own record is not verified.
-    expect(since(true, 7, false, { state: 'none', generationId: null, at: 0 })).toBeNull();
-    expect(since(false, 7, false, { state: 'none', generationId: null, at: 0 })).toBe(0);
+    expect(wants(true, 7, false, { state: 'none', generationId: null })).toBe(false);
+    expect(wants(false, 7, false, { state: 'none', generationId: null })).toBe(true);
   });
 
   it('#5670: the word for a start round that was not measured: the switch first, then an answer that was not judged, else unread facts', () => {

@@ -777,7 +777,9 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
  *  writer (wave 358, migration 170): any other step keeps it, so a retry in `clearing` keeps the walk's entry, and the next
  *  walk's entry overwrites it. The seal reads it as its window's start (`checkpointedEntryOf`).
  *  #5670: `ended` is the machine's word that the step records the end of the old conversation (`endsConversation`): on a live
- *  step of the Overlord's generation the owed live check begins in this transaction. `notVerified` is written with the view. */
+ *  step of the Overlord's generation the owed live check begins in this transaction. `notVerified` is written with the view, but a
+ *  shadow step that leaves the generation unproven keeps the word that stands: the walk was a rehearsal, so however it ends it says
+ *  nothing of the conversation, and `clearShadowWalk` must still find it. */
 export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, next: GenView, live: boolean, now: number,
   card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null, ended = false): StepResult {
   if (next.state === 'ended' || !GENERATION_STATES.includes(next.state)) return { changed: false };
@@ -800,7 +802,7 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
       const was = stmt(db, 'SELECT identity, proven FROM continuity_generations WHERE id = ?').get(id) as { identity: unknown; proven: unknown } | undefined;
       const proves = mode === 'live' && provesConversation(current, next.state, intOrNull(was?.proven) === 1, next.proven);
       const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ${mode === 'shadow' && !next.proven ? 'COALESCE(notVerified, ?)' : '?'}${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
       if (w.changed && mode === 'live' && ended && was?.identity === 'overlord') oweLiveCheckInTx(db, now);
@@ -1756,11 +1758,13 @@ export interface ProbeRow extends ProbeInsertQuestion {
   readonly answeredAt: number | null; readonly answer: string | null; readonly grade: ProbeGrade | null; readonly book: BookState | null;
   /** The renewal switch was changed after the round was asked (#5670, `noteSwitchChanged`). */
   readonly switchChanged: boolean;
+  /** The Overlord began to owe a live check after the round was asked (#5670, `owedCheckStore.ts#oweLiveCheckInTx`). */
+  readonly beforeDebt: boolean;
 }
 export type ProbeRowsRead = { ok: true; rows: ProbeRow[] } | { ok: false; detail: string };
 
 const PROBE_COLUMNS = 'id, roundId, qid, sessionId, generationId, kind, cls, question, choices, expected, snapshotId, depthTokens, '
-  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book, switchChanged';
+  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book, switchChanged, beforeDebt';
 
 function choicesOf(v: unknown): readonly string[] | null | undefined {
   if (v === null) return null;
@@ -1788,7 +1792,7 @@ function probeRowOf(raw: Record<string, unknown>): ProbeRow | string {
     question: raw.question, choices, expected: raw.expected, snapshotId: strOrNull(raw.snapshotId), depthTokens: intOrNull(raw.depthTokens),
     modelClass: strOrNull(raw.modelClass), roundUnmeasured: intOrNull(raw.roundUnmeasured) === 1, askedAt,
     answeredAt: intOrNull(raw.answeredAt), answer: strOrNull(raw.answer), grade: raw.grade as ProbeGrade | null, book: raw.book as BookState | null,
-    switchChanged: intOrNull(raw.switchChanged) === 1,
+    switchChanged: intOrNull(raw.switchChanged) === 1, beforeDebt: intOrNull(raw.beforeDebt) === 1,
   };
 }
 function probeRowsOf(raws: readonly Record<string, unknown>[]): ProbeRowsRead {
@@ -1808,7 +1812,7 @@ class RoundHeld extends Error {}
 /** The lane's writer: every question of one round, in ONE transaction. `open` when the generation already has a round with
  *  no answer (one open round at a time, compared and set here, so two passes never open two); a round with no question is
  *  never written (`empty`). A round that supersedes an unanswered spot round, or a running generation's later start round
- *  (#5670), closes it first, in the same transaction, every question graded `unmeasured` with no answer (review 2063 F3): it was
+ *  or any round asked before the live check that is owed began to be (#5670), closes it first, in the same transaction, every question graded `unmeasured` with no answer (review 2063 F3): it was
  *  never the session's to answer, so it never fails. */
 export function openRound(db: DatabaseSync, r: RoundInsert): { ok: true } | { ok: false; kind: 'open' | 'empty' | 'write-failed' } {
   if (r.questions.length === 0) return { ok: false, kind: 'empty' };
@@ -1816,9 +1820,9 @@ export function openRound(db: DatabaseSync, r: RoundInsert): { ok: true } | { ok
     return tx(db, () => {
       if (r.supersedes !== null) {
         // A start round gives way only on a generation that was already running when it was asked (a later check, #5670): the
-        // start check that decides a renewal is never closed for another.
+        // start check that decides a renewal is never closed for another. One asked before a debt began can pay nothing, so it does.
         stmt(db, "UPDATE continuity_probes SET answeredAt = ?, answer = NULL, grade = 'unmeasured', book = 'unmeasured' "
-          + "WHERE roundId = ? AND generationId = ? AND answeredAt IS NULL AND (kind = 'spot' OR (kind = 'start' AND EXISTS (SELECT 1 "
+          + "WHERE roundId = ? AND generationId = ? AND answeredAt IS NULL AND (kind = 'spot' OR beforeDebt = 1 OR (kind = 'start' AND EXISTS (SELECT 1 "
           + "FROM continuity_generations g WHERE g.id = generationId AND g.state = 'active' AND askedAt >= g.enteredAt)))").run(r.askedAt, r.supersedes, r.generationId);
       }
       if (stmt(db, 'SELECT 1 FROM continuity_probes WHERE generationId = ? AND answeredAt IS NULL LIMIT 1').get(r.generationId) !== undefined) {

@@ -151,7 +151,7 @@ function renewWords(row: RenewRow): { readonly text: string; readonly title: str
         : 'Renewed: the new generation is live.' };
     case 'not-verified': {
       const why = isNotVerifiedWord(row.why) ? NOT_VERIFIED_REASONS[row.why] : NOT_VERIFIED_UNKNOWN;
-      return { text: `Renewed, not verified · ${why}`, title: `The new conversation is at work, and nothing has checked it yet: ${why}. A later check can still verify it.` };
+      return { text: `Renewed, not verified · ${why}`, title: `The new conversation is at work, and no check has verified it: ${why}. A later check can still verify it.` };
     }
     case 'not-restored': {
       // A rung read after the renewal says what is true now, whatever binds it, and never blames the renewal for a cause that

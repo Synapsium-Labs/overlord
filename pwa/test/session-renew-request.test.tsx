@@ -728,4 +728,11 @@ describe('a renewed session that is not verified (#5670)', () => {
     for (const bad of [{}, { why: 7 }, true, 'nothing-fair']) expect(said(bad), JSON.stringify(bad)).toBe(unknown);
     expect(said(undefined)).toBe('Renewed');
   });
+
+  it('its longer words are true for every reason, one where a check ran and could not be judged included', () => {
+    for (const why of [...NOT_VERIFIED_WORDS, 'later-word']) {
+      const title = renewLine(null, drawn({ kind: 'renewed', press: 1, term: 1, n: 6 }, frame({ notVerified: { why } }), 0, null))!.title;
+      expect(title, why).toMatch(/no check has verified it: /); expect(title, why).not.toMatch(/nothing has checked/);
+    }
+  });
 });
