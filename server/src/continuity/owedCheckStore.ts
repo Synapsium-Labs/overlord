@@ -57,13 +57,15 @@ export function oweLiveCheckInTx(db: DatabaseSync, at: number): void {
   writeLiveCheckInTx(db, { state: 'owed', generationId: null, at });
 }
 
-/** A lost record becomes a debt dated `at`, so only a check asked after the loss was seen can pay it. A record that reads is left
+/** A lost record becomes a debt dated `at`, and in any case after every question asked so far, whatever the clock did since: only a
+ *  check asked after the loss was seen can pay it. A record that reads is left
  *  alone, and so is one whose read fails: it may read again, and it is owed until then. */
 export function settleLiveCheck(db: DatabaseSync, at: number): { changed: boolean } {
   try {
     return tx(db, () => {
       if (readLiveCheck(db) !== 'lost') return { changed: false };
-      oweLiveCheckInTx(db, at);
+      const { last } = db.prepare('SELECT max(askedAt) AS last FROM continuity_probes').get() as { last: number | null };
+      oweLiveCheckInTx(db, Math.max(at, (last ?? 0) + 1));
       return { changed: true };
     });
   } catch { return { changed: false }; }

@@ -281,11 +281,19 @@ describe('a record of a passed check that is lost', () => {
       if (seen) { f.s.db.exec(edit); f.pass(3); }
       await f.close(); if (!seen) editing(file, edit);
       const g = installation(file); const idle = [g.level()]; for (let i = 0; i < 4; i += 1) { g.pass(); idle.push(g.level()); }
-      const asked = g.asked().length; await g.readCard(true);
+      const asked = g.asked().length; g.wait(60_000); await g.readCard(true);
       read[name] = { idle, asked, again: [g.level(), await g.answer(), g.level()] }; names.push(name);
       await g.close();
     }
     expect(read).toEqual(Object.fromEntries(names.map((n) => [n, { idle: Array(5).fill('chat'), asked: 0, again: ['chat', 'passed', 'full'] }])));
+  });
+
+  it('is not paid by the older pass where the clock stepped back before the loss was seen', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+    expect(await f.answer()).toBe('passed'); f.s.db.exec('DELETE FROM overlord_live_check');
+    f.wait(-600_000); f.pass(3); expect([f.level(), f.asked().length]).toEqual(['chat', 0]);
+    f.wait(660_000); await f.readCard(true); expect([f.level(), await f.answer(), f.level()]).toEqual(['chat', 'passed', 'full']);
+    await f.close();
   });
 
   it('a pass whose recording failed over a known debt is offered again, and pays it with no new question', async () => {
