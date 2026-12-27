@@ -1,0 +1,31 @@
+{
+  "base": "6ac28737e7bceeafbdef1dd089d4443f2a73b05f",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "overlord-instructions",
+      "id": "OVIN-1",
+      "tbd": "TBD-overlord-texts"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S225",
+      "tbd": "TBD-overlord-start"
+    },
+    {
+      "id": "OVD-S226",
+      "tbd": "TBD-overlord-mail"
+    },
+    {
+      "id": "OVD-S227",
+      "tbd": "TBD-overlord-parked"
+    },
+    {
+      "id": "OVD-S228",
+      "tbd": "TBD-overlord-old-notice"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-25-overlord-start-and-mail-prompts-design.md"
+}
