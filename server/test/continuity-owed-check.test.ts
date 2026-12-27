@@ -262,6 +262,42 @@ describe('a record of a passed check that is lost', () => {
     expect(read).toEqual(Object.fromEntries(names.map((n) => [n, want])));
   });
 
+  it('stays owed over a restart, and over one on a migrated database, until a new fair live check passes', async () => {
+    const LOST = 'DELETE FROM overlord_live_check'; const UNKNOWN = "UPDATE overlord_live_check SET state = 'waived'";
+    const read: Record<string, unknown> = {}; const names: string[] = [];
+    for (const [name, edit, migrated, seen] of [
+      ['a lost row, seen before the restart', LOST, false, true],
+      ['a lost row, lost while closed', LOST, false, false],
+      ['an unknown word, seen before the restart', UNKNOWN, false, true],
+      ['an unknown word, written while closed', UNKNOWN, false, false],
+      ['a lost row on a migrated database', LOST, true, false],
+      ['an unknown word on a migrated database', UNKNOWN, true, false],
+    ] as const) {
+      let file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+      if (migrated) { file = await used(false); beforeTheRule(file); }
+      const f = installation(file);
+      if (migrated) { f.turn('live'); f.pass(); } else { f.designate(); f.turn('live'); f.begin(); }
+      await f.readCard(true); expect(await f.answer(), name).toBe('passed'); expect(f.level(), name).toBe('full'); expect(f.s.liveCheck().state, name).toBe('passed');
+      if (seen) { f.s.db.exec(edit); f.pass(3); }
+      await f.close(); if (!seen) editing(file, edit);
+      const g = installation(file); const idle = [g.level()]; for (let i = 0; i < 4; i += 1) { g.pass(); idle.push(g.level()); }
+      const asked = g.asked().length; await g.readCard(true);
+      read[name] = { idle, asked, again: [g.level(), await g.answer(), g.level()] }; names.push(name);
+      await g.close();
+    }
+    expect(read).toEqual(Object.fromEntries(names.map((n) => [n, { idle: Array(5).fill('chat'), asked: 0, again: ['chat', 'passed', 'full'] }])));
+  });
+
+  it('a pass whose recording failed over a known debt is offered again, and pays it with no new question', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+    f.s.db.exec("CREATE TRIGGER stuck BEFORE UPDATE ON overlord_live_check BEGIN SELECT RAISE(ABORT, 'not now'); END");
+    const debt = f.s.liveCheck(); expect(debt.state).toBe('owed'); expect(debt.at).toBeGreaterThan(0);
+    expect(await f.answer()).toBe('passed'); f.pass(3); expect(f.level()).toBe('chat'); expect(f.s.liveCheck()).toEqual(debt);
+    f.s.db.exec('DROP TRIGGER stuck'); f.pass();
+    expect([f.level(), f.s.liveCheck().state, f.asked().length]).toEqual(['full', 'passed', 0]);
+    await f.close();
+  });
+
   it('is not lost by a read that fails once: the record stands when it reads again', async () => {
     const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
     expect(await f.answer()).toBe('passed'); const stood = f.s.liveCheck();
