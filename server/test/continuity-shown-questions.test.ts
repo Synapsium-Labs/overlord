@@ -588,7 +588,7 @@ describe('a renewal check asks only what the session was shown (strict expected 
       VALUES (1, 'overlord-quiet-otter', 'generation-a', 1, 1, 'opus', '{"pools":["pool-a"],"untagged":false}', 'actor', 1)`);
     const open: ReturnType<typeof rig>[] = [];
     // Every arm runs, with its controls, before the one comparison at the end.
-    const seen: Record<string, unknown> = {}; const why = async (r: ReturnType<typeof rig>): Promise<boolean> => /\S/.test((await r.frame()).notVerified?.why ?? '');
+    const seen: unknown[] = []; const why = async (r: ReturnType<typeof rig>): Promise<boolean> => /\S/.test((await r.frame()).notVerified?.why ?? '');
     const fresh = (id: string): ReturnType<typeof rig> => { const r = rig(id); open.push(r); return r; };
     try {
       const a = fresh('overlord-quiet-otter'); overlord(a);
@@ -608,14 +608,14 @@ describe('a renewal check asks only what the session was shown (strict expected 
       must(after.asked === 0 && after.state === 'active' && a.now().state === 'active', 'nothing is asked and the session is back at work');
       must(!a.acts.includes('raise-item') && a.latches.length === 0, 'no failure item and no safeguard is raised');
       // It settles nothing the earlier failure left, and the fleet frame says that the session is not verified, and why.
-      seen['nothing fair'] = { after, later: a.now(), raised: [...a.acts.filter((x) => x === 'raise-item'), ...a.latches], earlier: earlier(), why: await why(a) };
+      seen.push({ arm: 'nothing fair', after, later: a.now(), raised: [...a.acts.filter((x) => x === 'raise-item'), ...a.latches], earlier: earlier(), why: await why(a) });
 
       // The same frame says nothing of the kind for a session whose check passed.
       const b = fresh('overlord-quiet-otter'); overlord(b);
       for (const next of ['merge the wave', 'ask the operator', 'send the review']) must(b.note(next), 'a note is written');
       b.begin('startup'); await b.readCard(); b.pass(); b.pass();
       must(await b.answer((q) => q.expected) === 'passed', 'the right answers pass'); b.pass();
-      seen['passed'] = { ...b.now(), kind: (await b.frame()).kind, says: 'notVerified' in await b.frame() };
+      seen.push({ arm: 'passed', ...b.now(), kind: (await b.frame()).kind, says: 'notVerified' in await b.frame() });
 
       // A coordinator carries on in the same way: its held message is let through, it is woken to its work, and nothing is raised.
       const c = fresh('lane-a-project-a');
@@ -632,8 +632,8 @@ describe('a renewal check asks only what the session was shown (strict expected 
       const through = { asked: c.asked().length, held: held() };
       c.s.markDelivered(delivery, c.at()); c.pass();
       c.later(3_600_000); c.pass();
-      seen['a coordinator'] = { through, ...c.now(), resumed: c.acts.includes('resume-work'), woken: c.acts.includes('wake'),
-        raised: [...c.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...c.latches], why: await why(c) };
+      seen.push({ arm: 'a coordinator', through, ...c.now(), resumed: c.acts.includes('resume-work'), woken: c.acts.includes('wake'),
+        raised: [...c.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...c.latches], why: await why(c) });
 
       // What the card was drawn from cannot be read: the check waits and tries again, and only its time limit ends it.
       for (const mended of [true, false]) {
@@ -646,17 +646,17 @@ describe('a renewal check asks only what the session was shown (strict expected 
         const waits = { asked: d.asked().length, ...d.now() };
         if (mended) { d.s.db.prepare('UPDATE continuity_snapshots SET facts = ?').run(facts); d.pass(); }
         else { d.later(3_600_000); d.pass(); d.pass(); }
-        seen[mended ? 'unread, then read' : 'never read'] = { waits, asks: d.asked().length > 0, ...d.now(), raised: [...d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...d.latches] };
+        seen.push({ arm: mended ? 'unread, then read' : 'never read', waits, asks: d.asked().length > 0, ...d.now(), raised: [...d.acts.filter((x) => x === 'raise-item' || x === 'settle-item'), ...d.latches] });
       }
       const waits = { asked: 0, state: 'probing', proven: false };
-      expect(seen).toEqual({
-        'nothing fair': { after: { asked: 0, state: 'active', proven: false }, later: { state: 'active', proven: false }, raised: [],
+      expect(seen).toEqual([
+        { arm: 'nothing fair', after: { asked: 0, state: 'active', proven: false }, later: { state: 'active', proven: false }, raised: [],
           earlier: { items: [null], safeguards: [null], settling: [] }, why: true },
-        passed: { state: 'active', proven: true, kind: 'live', says: false },
-        'a coordinator': { through: { asked: 0, held: false }, state: 'active', proven: false, resumed: true, woken: true, raised: [], why: true },
-        'unread, then read': { waits, asks: true, state: 'probing', proven: false, raised: [] },
-        'never read': { waits, asks: false, state: 'active', proven: false, raised: [] },
-      });
+        { arm: 'passed', state: 'active', proven: true, kind: 'live', says: false },
+        { arm: 'a coordinator', through: { asked: 0, held: false }, state: 'active', proven: false, resumed: true, woken: true, raised: [], why: true },
+        { arm: 'unread, then read', waits, asks: true, state: 'probing', proven: false, raised: [] },
+        { arm: 'never read', waits, asks: false, state: 'active', proven: false, raised: [] },
+      ]);
     } finally { for (const r of open) await r.close(); }
   });
 
