@@ -35,13 +35,16 @@ export function liveCheckOf(db: DatabaseSync): LiveCheck {
   } catch { return OWED_UNREAD; }
 }
 
-const WRITE = 'INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1, ?, ?, ?) '
-  + 'ON CONFLICT (id) DO UPDATE SET state = excluded.state, generationId = excluded.generationId, at = excluded.at';
+/** The row's one write, inside the caller's transaction. */
+function writeLiveCheckInTx(db: DatabaseSync, c: LiveCheck): void {
+  db.prepare('INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1, ?, ?, ?) '
+    + 'ON CONFLICT (id) DO UPDATE SET state = excluded.state, generationId = excluded.generationId, at = excluded.at').run(c.state, c.generationId, c.at);
+}
 
 /** The debt begins at `at`, INSIDE the caller's transaction, so it is stored at the moment the conversation ended or began. A
  *  debt that already stands is dated again: a round asked in the conversation before this one never pays for this one. */
 export function oweLiveCheckInTx(db: DatabaseSync, at: number): void {
-  db.prepare(WRITE).run('owed', null, at);
+  writeLiveCheckInTx(db, { state: 'owed', generationId: null, at });
 }
 
 /** The debt ends, in one transaction that reads everything it rests on again: the round is a start round of the Overlord's
@@ -60,7 +63,7 @@ export function recordLivePass(db: DatabaseSync, generationId: number, roundId: 
         + 'AND askedLive = 1 AND switchChanged = 0 AND askedAt >= ?) AS fair FROM continuity_probes WHERE roundId = ? AND generationId = ?')
         .get(held.state === 'owed' ? held.at : 0, roundId, generationId) as { n: number; fair: number | null };
       if (r.n === 0 || r.fair !== r.n) return { changed: false };
-      db.prepare(WRITE).run('passed', generationId, at);
+      writeLiveCheckInTx(db, { state: 'passed', generationId, at });
       return { changed: true };
     });
   } catch (e) {

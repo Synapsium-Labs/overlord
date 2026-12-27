@@ -125,7 +125,7 @@ import { lifecycleLaneRowsSince, type LifecycleLaneRow } from './lifecycleLaneRo
 import type { CollectNewClassStopRead } from '../collectNewClassStop.js';
 import { heldDeliveryIdsOf, renderEnvelope } from './envelope.js';
 import { decideClaim, heldWithin, lapseWindowStart, ownLapsesUnder, rechainTargets, type ClaimRow, type LivenessVerdict } from './claims.js';
-import { OVERLORD_IDENTITY } from '../roleOf.js';
+import { OVERLORD_IDENTITY, designationFactFrom, designationFactOf } from '../roleOf.js';
 import { LEDGER_ROUTE_REFUSALS, type OverlordRefusal } from '../../../shared/refusal.js';
 import { runsPage as runsPageQuery, type RunsPage } from './runsPage.js';
 import { runFind as runFindQuery, runsReviewing, type RunFindParsed } from './runFind.js';
@@ -6205,8 +6205,8 @@ export class CoordStore {
     // reported, before the lane mints its generation. A compaction keeps the conversation, and a fork is another one.
     const owes = (): boolean => {
       if (row.source === 'compact' || row.source === 'fork' || this.renewalSwitch() === 'off') return false;
-      const d = this.designationRead();
-      return d.kind === 'designated' && d.sessionId === row.sessionId;
+      const d = designationFactFrom(this.designationRead());
+      return d !== 'unmeasured' && designationFactOf(row.sessionId, d) === 'live';
     };
     const write = (): StartInsertResult => {
       const r = insertStart(this.db, row);
