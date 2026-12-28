@@ -43,6 +43,26 @@ manual: none - Update the existing console security and lost-device manual in pl
 - Invalidate outstanding challenges and prior sessions when protection changes. Preserve passkey credentials. Serialize competing updates against the current generation. On uncertain storage or revocation outcomes, refuse new privileged access and reconcile before retrying. A restored backup must not reopen spent codes or stale sessions.
 - Keep secrets, QR contents, submitted codes, passphrases and transaction handles out of logs, telemetry, exports, screenshots, browser history, caches and persistent UI state. Use no-store responses and generic failure messages. Audit event type and outcome without credential material. No third-party QR service.
 
+## Authority and refusal decisions
+
+These are proposed enforcement points. Each row needs a positive test and a refusal test before activation.
+
+| Operation and existing boundary | Required authority | What must fail closed |
+| --- | --- | --- |
+| Passphrase login in `server/src/server.ts` | Current passphrase and, when enrolled, a consumed second proof in the same transaction | Do not call `authStore.create` on partial success. Recheck both passphrase and factor generations after asynchronous work. |
+| Passkey assertion in `server.ts` | Existing verified user assertion against a still-enrolled credential and current challenge | Invalidate outstanding challenges on protection changes. Never let a pending login or recovery ticket authorize this path. |
+| Session use in `auth/gate.ts` and `auth/sessions.ts` | Check both generations before `verifyMeasured` updates last use and wherever `livenessOf` authorizes continued access | Expire stale cookies. An idle refresh never refreshes step-up. Logout and revocation remain available without an additional proof. |
+| Artifact capabilities in `artifacts/liveness.ts` and WebSocket connections | Require current session authority on capability use and socket upgrade. Invalidate active connections when protection changes. | An unreadable generation ends capability access. Test an already connected client during rotation, including pending writes. |
+| Same-session confirmation in `auth/stepup.ts` | Existing passkey rule takes priority. Only when the store is readable and empty may passphrase plus any required app proof stamp the requesting session. | Refuse a changed session, changed credential set or unreadable store before stamping. Never issue another cookie. |
+| Passkey registration and deletion in `server.ts` | For operators with an active authenticator, require fresh same-session confirmation at mutation, including first registration and last removal. Bind registration to the initiating session. | Recheck authority at finish. A recovery ticket cannot manage keys. Do not leave the operator without a usable sign-in path. |
+| Authenticator setup, removal and code rotation | Fresh same-session confirmation and current generation, plus verified replacement and saved-code proof when replacing | Serialize commits with passkey changes. Refuse crossed transactions and invalidate prior sessions and challenges on commit. |
+| Lost-device recovery | Current passphrase and atomic exchange of one unused code for replacement-only authority | No console session, step-up or passkey changes. Cancellation burns the exchanged code and leaves old protection active. |
+| Host passphrase reset in `auth/secret.ts` and `ccd/ccrc` | Host authority rotates the passphrase generation only | Preserve active factor policy and passkeys. Refuse a reset that would erase protected state. No online all-methods-lost shortcut. |
+| Machine credentials in `auth/gate.ts` | Existing route-specific machine authority only | No machine token, provider credential or attribution header grants console access or factor management. |
+| Startup, restore and configuration changes | Verify active protection against separately held durable state before serving requests | Refuse to serve an enrolled installation with authentication disabled, incompatible binaries or stale restored state. Require host reconciliation when the state cannot be established. |
+
+The review must cover the migration impact of requiring fresh confirmation for passkey changes, including access when the only registered key is unavailable. Do not enable enrolment until host recovery and the supported upgrade and restore paths have been demonstrated.
+
 ## Acceptance examples
 
 | Scenario | Given | When | Then |
