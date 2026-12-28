@@ -5,10 +5,11 @@
 # value, resets one to its default, or both).
 _tba_fields() {   # <sub>
   case "${1-}" in
-    status|read|probe|preflight|cancel|repair|apply-release|key-rotate|key-revoke|tools-home) ;;
+    status|read|probe|preflight|cancel|key-rotate|key-revoke|tools-home) ;;
     key) printf '%s\n' '--address address 1 0' '--port port 0 0' '--login user 0 0' '--source address 0 0' ;;
     pin) printf '%s\n' '--fingerprint fingerprint 1 0' ;;
-    connect) printf '%s\n' '--set setting-box 1 1' '--repo repo 1 1' ;;
+    connect) printf '%s\n' '--set setting-box 1 1' '--repo repo 1 1' '--server-key server-key 0 0' ;;
+    repair|apply-release) printf '%s\n' '--server-key server-key 0 0' ;;
     settings-fleet) printf '%s\n' '--set setting-fleet + 1' '--unset unset-fleet + 1' ;;
     settings-box) printf '%s\n' '--set setting-box + 1' '--unset unset-box + 1' '--when-idle true 0 0' ;;
     parity) printf '%s\n' '--pr pr 0 1' ;;

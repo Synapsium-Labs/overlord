@@ -13420,7 +13420,7 @@ const childDenyHeads = (prog: string): readonly string[] =>
   CHILD_DENY_PATH_QUALIFIED ? [prog, `*/${prog}`, `~/.local/bin/${prog}`] : [prog];
 
 /** The deny list for a box whose roster's upstream id is `upstreamId` (D-5696, spec §7.6): the forbidden `ccd` verbs
- *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9), `sizing apply` (wave 3), `settings set` and `settings apply` (settings S5: the operator's writes of the box's ccrc.env; bare `settings`, its flags and `settings export` only read and are no rule), then `testbox-admin kit-pull` under every name (Kit wave 25; after `settings apply`, before the claude rows), then Claude
+ *  (`roll` and the operator's `claude …` switches among them), then the child-scope verbs (`ws-add`, D-8978), then `ccrc update`, `rollback`, `rollout`, `setup` (the operator's terminal finish, effortless install wave 9), `sizing apply` (wave 3), `settings set` and `settings apply` (settings S5: the operator's writes of the box's ccrc.env; bare `settings`, its flags and `settings export` only read and are no rule), `pair preflight`, `pair status` and `pair connect` (host pairing, pair-step: the installer verb that pairs the two boxes), then `testbox-admin kit-pull` under every name (Kit wave 25; after `pair connect`, before the claude rows), then Claude
  *  Code's own `install` and `update` under its name and, when the roster names the upstream account otherwise, under
  *  that id too. `upstreamId` is a roster id `parseRoster` has already admitted, or `null` for no roster. The bash twin
  *  reads the id from the generated roster (`CCRC_UPSTREAM`) and is held equal to this by iteration. */
@@ -13429,7 +13429,7 @@ export function childDenyRules(upstreamId: string | null): readonly string[] {
   return [
     ...CHILD_DENY_CCD_VERBS.flatMap((v) => commandNames('ccd').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
     ...CHILD_SCOPE_DENY_CCD_VERBS.flatMap((v) => commandNames('ccd').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
-    ...['update', 'rollback', 'rollout', 'setup', 'sizing apply', 'settings set', 'settings apply'].flatMap((v) => commandNames('ccrc').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
+    ...['update', 'rollback', 'rollout', 'setup', 'sizing apply', 'settings set', 'settings apply', 'pair preflight', 'pair status', 'pair connect'].flatMap((v) => commandNames('ccrc').flatMap(childDenyHeads).map((h) => `Bash(${h} ${v}:*)`)),
     // Kit wave 25: `kit-pull` is the operator's (an accident guard on every session; the hook's `CCD_KITPULL_RE` is the other layer).
     ...[...commandNames('ccrc').map((n) => `${n} testbox-admin`), 'ccrc-testbox-admin'].flatMap(childDenyHeads).map((h) => `Bash(${h} kit-pull:*)`),
     ...claudes.flatMap((p) => ['install', 'update'].flatMap((v) => childDenyHeads(p).map((h) => `Bash(${h} ${v}:*)`))),

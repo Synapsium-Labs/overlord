@@ -555,6 +555,19 @@
   text-decoration: none;
   text-align: start;
 }
+/* RENEW NOW'S WORDS (wave 410, plan step 5; fix round 1 of review 6536): the generation's words after the label are the longest a
+   door row carries (a request's outcome, the generation, a due and a hold-off), so on that row the label keeps its width and
+   the words take the rest and wrap inside the row: "Renew now" is never cut to an ellipsis, and the words never run past the
+   card (`browser/renew-control-look.browser.test.ts`). */
+.overview .insp-doors .insp-link--worded .insp-row-label {
+  flex: none;
+}
+.overview .insp-doors .insp-link--worded .insp-switch-word {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-block: var(--sp-1);
+  overflow-wrap: anywhere;
+}
 .overview .insp-doors .insp-link:focus-visible,
 .overview .helpers-strip .helper-open:focus-visible {
   color: var(--ink-primary);

@@ -7,6 +7,7 @@ import { LEDGER_REFUSAL_TEXT } from '../src/lib/refusalWords';
 import { RECLAIM_REFUSE_CODES } from '../../shared/api';
 import {
   END_CHOICES, END_TEXT, HAND_OVER_REFUSAL_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, boundCoordinatorOf, edgeStepsUp, endBody, endOffered,
+  COORDINATOR_START_REFUSAL_TEXT, coordinatorLineOfRow, coordinatorStartOffer, coordinatorStartRefusalText,
   handOverChoices, handOverOffered, handOverRefusalText, lifecycleOf, lifecycleOffer, lifecycleWord,
 } from '../src/screens/programmeLifecycleWords';
 import { PROGRAMME_STATE_EDGES } from '../../shared/programmeLifecycle';
@@ -21,9 +22,9 @@ describe('the lifecycle reader', () => {
     expect(lifecycleOf(null)).toBeNull();
   });
 
-  it('offers Pause on an open, active or idle programme, Resume on a paused one, Reopen on an ended one, and nothing on an unknown one', () => {
+  it('offers Pause on an open, active or idle programme, Reopen on an ended one, and nothing on a paused or unknown one', () => {
     const offers = Object.fromEntries(PROGRAMME_LIFECYCLES.map((l) => [l, lifecycleOffer(l)]));
-    expect(offers).toEqual({ open: 'pause', active: 'pause', idle: 'pause', paused: 'resume', done: 'reopen', abandoned: 'reopen', unknown: null });
+    expect(offers).toEqual({ open: 'pause', active: 'pause', idle: 'pause', paused: null, done: 'reopen', abandoned: 'reopen', unknown: null });
     expect(lifecycleOffer(null)).toBeNull();
   });
 
@@ -190,5 +191,29 @@ describe('Hand over', () => {
       .toBe(`${HAND_OVER_REFUSAL_TEXT['owns-another-programme']} — prog-b`);
     expect(handOverRefusalText({ ok: false, refused: 'claimant-alive', by: '' })).toBe(HAND_OVER_REFUSAL_TEXT['claimant-alive']);
     expect(handOverRefusalText({ ok: false, refused: 'claimant-alive', by: 7 })).toBe(HAND_OVER_REFUSAL_TEXT['claimant-alive']);
+  });
+});
+
+describe('Resume and Start coordinator', () => {
+  it('offers Resume on a paused programme whatever its coordinator, and Start only where a live one has none', () => {
+    for (const line of ['led', 'no-coordinator', 'unmeasured', null] as const) expect(coordinatorStartOffer('paused', line)).toBe('resume');
+    for (const l of PROGRAMME_LIFECYCLES) {
+      expect(coordinatorStartOffer(l, 'no-coordinator'), l).toBe(l === 'paused' ? 'resume' : ['open', 'active', 'idle'].includes(l) ? 'start' : null);
+      if (l !== 'paused') for (const line of ['led', 'unmeasured', null] as const) expect(coordinatorStartOffer(l, line), `${l} ${line}`).toBeNull();
+    }
+    expect(coordinatorStartOffer(null, 'no-coordinator')).toBeNull();
+  });
+  it('reads the row\'s line, and null for an older server or a word it does not hold', () => {
+    expect(coordinatorLineOfRow({ coordinatorLine: 'no-coordinator' })).toBe('no-coordinator');
+    for (const r of [{}, { coordinatorLine: 'new-word' }, null]) expect(coordinatorLineOfRow(r)).toBeNull();
+  });
+  it('says each refusal as a sentence, with who holds it, the box\'s words and a session left running', () => {
+    for (const [w, t] of Object.entries(COORDINATOR_START_REFUSAL_TEXT)) { expect(t).toMatch(/^[A-Z].*[.]$/); expect(t).not.toContain(w); }
+    expect(coordinatorStartRefusalText({ error: 'programme-has-coordinator', by: 'lane-a' })).toContain('It is lane-a.');
+    const t = coordinatorStartRefusalText({ error: 'workspace-not-started', detail: 'no account available', session: 'project-a-prog-a' });
+    expect(t).toContain('The fleet box said: no account available');
+    expect(t).toContain('project-a-prog-a is running');
+    expect(coordinatorStartRefusalText({ error: 'registry-unmeasurable' })).toBe(HAND_OVER_REFUSAL_TEXT['registry-unmeasurable']);
+    expect(coordinatorStartRefusalText({ error: 'step-up-required' })).toBeNull();
   });
 });

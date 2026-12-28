@@ -568,3 +568,119 @@ describe('the route field (Task 3)', () => {
     expect(spawnSync('bash', ['-c', `source "${CCD}"; _route_any ${ID}`], { env: ghContainedEnv(h.home, h.env(), { systemd: true, tmux: true }), cwd: h.home }).status).toBe(0);
   });
 });
+
+// The Overlord's start line (spec 2026-12-25-overlord-start-and-mail-prompts-design.md): ccd composes each launch itself, the pane
+// command it composed is run, and a stand-in for the account's launcher runs the real session hook in that environment, once per
+// start source. The test names no variable of the launch, so what decides the line is what ccd set. Every text is a literal.
+// `must` holds what is already true today: a control that breaks fails the run by itself.
+// @promise OVD-S225
+it('a start ccd makes with the Overlord\'s profile reads the Overlord\'s line; every other start reads today\'s', () => {
+  const broken: string[] = [];
+  const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
+  const OWN_FRESH = 'ccrc-role: You are the Overlord. Load the `ccrc-overlord` skill now, before anything else, and act as it says: '
+    + 'read your card, then take your work from your inbox door, in its order.';
+  const OWN_AGAIN = 'ccrc-role: You are still the Overlord. If the `ccrc-overlord` skill is not loaded in this context, load it now.';
+  const LEAD_FRESH = 'ccrc-role: You are this project\'s coordinator from your first turn. Load the `ccrc-coordinator` skill now, before anything else, '
+    + 'and act as it says. When your work belongs to a programme, read its goals and definition of done in its ledger '
+    + '(`docs/superpowers/programs/<slug>.md`) before you plan or ask. Your children\'s questions and permission prompts come to you first; '
+    + 'your own you work out from the programme\'s goals first; only operator-only decisions go to the operator.';
+  const LEAD_AGAIN = 'ccrc-role: You are still this project\'s coordinator. If the `ccrc-coordinator` skill is not loaded in this context, load it now. '
+    + 'Your children\'s questions and permission prompts come to you first; your own you work out from the programme\'s goals first; '
+    + 'only operator-only decisions go to the operator.';
+  const FRESH = ['startup', 'clear'];
+  const SOURCES = [...FRESH, 'resume', 'fork', 'compact'];
+  const HOOK = path.resolve(__dirname, '../../ccd/session-hook.sh');
+  const pane = path.join(h.home, 'pane');
+  fs.mkdirSync(path.join(pane, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(pane, 'bin', 'tmux'), `#!/bin/sh\necho 'cc-${ID}'\n`, { mode: 0o755 });
+  for (const source of SOURCES) {
+    fs.writeFileSync(path.join(pane, `${source}.json`), JSON.stringify({ session_id: UUID, transcript_path: path.join(pane, `${UUID}.jsonl`),
+      cwd: wsDir(), hook_event_name: 'SessionStart', source, model: 'claude-model-a' }));
+  }
+  fs.writeFileSync(path.join(h.home, '.local', 'bin', 'claude'),
+    `#!/bin/sh\nfor s in ${SOURCES.join(' ')}; do bash '${HOOK}' < '${pane}'/"$s".json > '${pane}'/"$s".out || echo "exit $?" > '${pane}'/"$s".out; done\n`, { mode: 0o755 });
+
+  // The committed profiles plus two surfaced rows with the Overlord's own surface: another role's word, and one that only starts with its word.
+  const pre = altFile((rows) => ({ ...rows, coordinator: { ...rows.overlord }, overlords: { ...rows.overlord } }));
+  const digestOf = (profile: string): string => createHash('sha256')
+    .update(execFileSync('jq', ['-cS', `.${profile}`, path.join(h.home, 'alt-profiles.json')], { encoding: 'utf8' })).digest('hex');
+  /** The start line of each source, in `SOURCES` order: what the hook handed the session, or what it answered instead. */
+  const startsOf = (profile: string, surfaced: boolean): string[] => {
+    for (const f of ['profile', 'profiledigest']) fs.rmSync(path.join(h.home, '.cc-sessions', `${ID}.${f}`), { force: true });
+    for (const source of SOURCES) fs.rmSync(path.join(pane, `${source}.out`), { force: true });
+    fs.rmSync(wsDir(), { recursive: true, force: true });   // a surface links its own entries into the workspace: each start gets a fresh one
+    seed(surfaced ? [['profile', profile], ['profiledigest', digestOf(profile)]] : [['profile', profile]]);
+    const { lines, status, err } = spawn('new', pre);
+    must(status === 0 && lines.length === 1, `${profile}: ccd starts one pane (${err})`);
+    const line = lines[0] ?? '';
+    const contained = ghContainedEnv(h.home, h.env(), { systemd: true, tmux: true, net: true });
+    const r = spawnSync('sh', ['-c', line.slice(line.indexOf('cd \''))], { cwd: h.home, encoding: 'utf8',
+      env: { ...contained, PATH: `${path.join(pane, 'bin')}:${contained.PATH}`, TMUX_PANE: '%1', CLAUDE_CODE_SESSION_ID: UUID, CLAUDE_PID: '4242' } });
+    must(r.status === 0, `${profile}: the pane command runs (${r.stderr})`);
+    return SOURCES.map((source) => {
+      const out = fs.existsSync(path.join(pane, `${source}.out`)) ? fs.readFileSync(path.join(pane, `${source}.out`), 'utf8').trim() : 'no answer';
+      if (!out.startsWith('{')) return out;
+      return (JSON.parse(out) as { hookSpecificOutput?: { additionalContext: string } }).hookSpecificOutput?.additionalContext ?? 'nothing said';
+    });
+  };
+  const today = SOURCES.map((s) => (FRESH.includes(s) ? LEAD_FRESH : LEAD_AGAIN));
+  const same = (a: string[], b: string[]): boolean => a.join('\n') === b.join('\n');
+
+  const overlord = startsOf('overlord', true);
+  must(same(startsOf('coordinator', true), today), 'another profile reads today\'s lines');
+  must(same(startsOf('overlords', true), today), 'a word that only starts with the Overlord\'s reads today\'s lines');
+  must(same(startsOf('coordinator', false), today), 'a start with no profile word reads today\'s lines');
+  must(same(startsOf('overlord', false), today), 'an Overlord started without a profile word reads today\'s lines');
+  must(same(startsOf('researcher', true), SOURCES.map(() => 'nothing said')), 'a researcher is told nothing');
+
+  expect(overlord, 'the Overlord\'s line names its own skill').toEqual(SOURCES.map((s) => (FRESH.includes(s) ? OWN_FRESH : OWN_AGAIN)));
+  expect(overlord.join('\n'), 'and never the coordinator\'s').not.toContain('ccrc-coordinator');
+  expect(broken, 'every other start reads what it reads today').toEqual([]);
+}, 180_000);
+
+// Section 2.2 of the same spec: the Overlord's start line gives way where every start line does. ccd composes each launch over the
+// standing marker, and the pane command it composed runs the real hook on a fresh start and on a resume.
+describe('the Overlord\'s start line still gives way (#5345)', () => {
+  const HOOK = path.resolve(__dirname, '../../ccd/session-hook.sh');
+  const roleLines = (mark: string | null): { fresh: string; again: string } => {
+    const pane = path.join(h.home, 'pane');
+    fs.mkdirSync(path.join(pane, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pane, 'bin', 'tmux'), `#!/bin/sh\necho 'cc-${ID}'\n`, { mode: 0o755 });
+    for (const source of ['startup', 'resume']) {
+      fs.writeFileSync(path.join(pane, `${source}.json`), JSON.stringify({ session_id: UUID, transcript_path: path.join(pane, `${UUID}.jsonl`),
+        cwd: wsDir(), hook_event_name: 'SessionStart', source, model: 'claude-model-a' }));
+    }
+    fs.writeFileSync(path.join(h.home, '.local', 'bin', 'claude'),
+      `#!/bin/sh\nfor s in startup resume; do bash '${HOOK}' < '${pane}'/"$s".json > '${pane}'/"$s".out; echo "exit $?" >> '${pane}'/"$s".out; done\n`, { mode: 0o755 });
+    seed(OVERLORD);
+    if (mark !== null) {
+      const f = path.join(h.home, mark);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '1');
+    }
+    const { lines, status, err } = spawn('new');
+    expect(status, err).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(` CCRC_LAUNCH_PROFILE=overlord:${DIGEST} CCRC_LAUNCH_OWN_LINE=on `);
+    const contained = ghContainedEnv(h.home, h.env(), { systemd: true, tmux: true, net: true });
+    const r = spawnSync('sh', ['-c', lines[0]!.slice(lines[0]!.indexOf('cd \''))], { cwd: h.home, encoding: 'utf8',
+      env: { ...contained, PATH: `${path.join(pane, 'bin')}:${contained.PATH}`, TMUX_PANE: '%1', CLAUDE_CODE_SESSION_ID: UUID, CLAUDE_PID: '4242' } });
+    expect(r.status, r.stderr).toBe(0);
+    const [fresh, again] = ['startup', 'resume'].map((s) => fs.readFileSync(path.join(pane, `${s}.out`), 'utf8'));
+    for (const out of [fresh!, again!]) expect(out, 'the hook ran to its end').toMatch(/exit 0\n$/);
+    return { fresh: fresh!, again: again! };
+  };
+  it('control: with no marker the same launch is told its role on both starts', () => {
+    const { fresh, again } = roleLines(null);
+    expect(fresh).toContain('ccrc-role: You are the Overlord.');
+    expect(again).toContain('ccrc-role: You are still the Overlord.');
+  }, 60_000);
+  for (const [name, mark] of [['that is held', `.cc-sessions/${ID}.hold`], ['that is a child', `.cc-sessions/${ID}.child`],
+    ['whose start line is switched off', '.ccrc/ccrc-card-off']] as const) {
+    it(`an Overlord ${name} is told no role on either start`, () => {
+      const { fresh, again } = roleLines(mark);
+      expect(fresh).not.toContain('ccrc-role:');
+      expect(again).not.toContain('ccrc-role:');
+    }, 60_000);
+  }
+});

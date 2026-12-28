@@ -89,6 +89,23 @@ export interface BoundedStdinSpawnOptions {
 /** Every account-op outcome but `refused`, which the builder answers before any spawn. */
 export type BoundedStdinSpawnOutcome = Exclude<AccountOpOutcome, { kind: 'refused' }>;
 
+/** The options with stderr kept (Kit wave 23, Decision 6): the first `maxStderrBytes` bytes of stderr ride the exited answer. */
+export interface BoundedStdinSpawnStderrOptions extends BoundedStdinSpawnOptions {
+  maxStderrBytes: number;
+}
+
+/** The outcomes when stderr is kept: an exited answer carries `stderr` and `stderrCut` (whether more came than the cap). */
+export type BoundedStdinSpawnStderrOutcome =
+  | Exclude<BoundedStdinSpawnOutcome, { kind: 'exited' }>
+  | (Extract<BoundedStdinSpawnOutcome, { kind: 'exited' }> & { stderr: string; stderrCut: boolean });
+
+/**
+ * Run `file argv` as its own process group with `stdin` written exactly then EOF, TERM then KILL to the group at the
+ * bound, stdout capped, and stderr kept up to `maxStderrBytes`. See `shared/spawn.mjs` for the rule.
+ */
+export function boundedStdinSpawn(
+  host: StdinSpawnHost, file: string, argv: readonly string[], stdin: Uint8Array | null, opts: BoundedStdinSpawnStderrOptions,
+): Promise<BoundedStdinSpawnStderrOutcome>;
 /**
  * Run `file argv` as its own process group with `stdin` written exactly then EOF, TERM then KILL to the group at the
  * bound, stdout capped. See `shared/spawn.mjs` for the rule.

@@ -19,7 +19,7 @@ function headingCrumb(el: HTMLElement): HTMLElement | null {
  *  otherwise have no way to be read. Read in a layout effect when `el` changes (before paint) and on every callback of
  *  one `ResizeObserver` on each of the two boxes. An uncut box is its text's width, so a longer text, or a narrower row,
  *  resizes the box at the moment it becomes cut, and a cut box resizes when the row widens or the text shortens below
- *  it. No heading observer and no `MutationObserver`.
+ *  it. A typed rename can hit the exact width before the next letter overflows.
  *
  *  `crumbKey` names the crumb's node: the caller changes it when React replaces or inserts that node while the title's
  *  node stays (a deep link's fallback crumb, a plain span, becomes the row's typed label when the row arrives). It is a
@@ -45,7 +45,13 @@ export function useTitleCut(el: HTMLElement | null, open: boolean, crumbKey: str
     const ro = new ResizeObserver(() => setCut(read()));
     ro.observe(el);
     if (crumb !== null) ro.observe(crumb);
-    return () => ro.disconnect();
+    // A typed title can grow past the fixed width without resizing its box.
+    // Watch just that label until it becomes a toggle or the header leaves.
+    const label = el.querySelector('.chat-title-typed');
+    const typing = label && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => setCut(read())) : null;
+    if (label) typing?.observe(label, { childList: true, characterData: true, subtree: true });
+    return () => { ro.disconnect(); typing?.disconnect(); };
   }, [el, open, crumbKey]);
   return cut;
 }

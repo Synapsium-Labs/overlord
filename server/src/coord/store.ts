@@ -6015,6 +6015,8 @@ export class CoordStore {
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). */
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). `onReleased` (W2) runs
    *  inside it with the coordinator an end released, so its mail is queued with the end or not at all. */
+  /** `decideInTx` for a caller already inside this store's transaction (the coordinator start, in the reclaim's `onMoved`). */
+  decideProgrammeInTx(input: Parameters<typeof lifecycle.decideInTx>[1], now: number): lifecycle.DecideResult { return lifecycle.decideInTx(this.db, input, now); }
   decideProgramme(input: Parameters<typeof lifecycle.decideInTx>[1], now: number, onReleased?: (session: string) => void): lifecycle.DecideResult {
     return tx(this.db, () => { const d = lifecycle.decideInTx(this.db, input, now); if (d.ok && d.released !== null) onReleased?.(d.released); return d; });
   }
@@ -6034,6 +6036,8 @@ export class CoordStore {
   /** One page of the story with checkpoints, items and calls (programme console C4): `acts.historyPageOf`. */
   programmeHistoryPage(slug: string, q: Parameters<typeof acts.historyPageOf>[2]): ReturnType<typeof acts.historyPageOf> { return acts.historyPageOf(this.db, slug, q); }
   programmeOpenRunIds(slug: string): number[] { return acts.openRunIdsOf(this.db, slug); }
+  programmeOpenClaimants(slug: string): string[] { return acts.openClaimantsOf(this.db, slug); }
+  programmeStartFacts(slug: string): acts.ProgrammeStartFacts { return acts.startFactsOf(this.db, slug); }
   programmeLifecycleRows(): ReturnType<typeof acts.lifecycleRowsOf> { return acts.lifecycleRowsOf(this.db); }
   coordinatorsWithoutProgramme(): ReturnType<typeof acts.coordinatorsWithoutProgrammeOf> { return acts.coordinatorsWithoutProgrammeOf(this.db); }
   remeasureProgrammesAtBoot(now: number): lifecycle.RemeasureReport { return tx(this.db, () => lifecycle.remeasureAtBootInTx(this.db, now)); }

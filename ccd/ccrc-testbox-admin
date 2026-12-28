@@ -65,6 +65,9 @@ TBA_HERE="$(cd "${TBA_HERE%/*}" && pwd)"
 # The kit install's delivery sub, `kit-pull` (Kit wave 25): its own file, read here.
 # shellcheck source=testbox-kit-pull
 . "$TBA_HERE/testbox-kit-pull" || { echo "ccrc testbox-admin: cannot load $TBA_HERE/testbox-kit-pull" >&2; exit 1; }
+# The server's public key on the box (Kit wave 23, slice twg-box-key): its own file, read here.
+# shellcheck source=testbox-box-key
+. "$TBA_HERE/testbox-box-key" || { echo "ccrc testbox-admin: cannot load $TBA_HERE/testbox-box-key" >&2; exit 1; }
 PROG="ccrc testbox-admin"
 
 TBA_DIR="$HOME/.ccrc"
@@ -235,9 +238,10 @@ _tba_repo_ok() {   # <base64url>
 
 # ── the argument check: the bash twin of buildTestboxAdminArgv ──────────────────────────────────────────────────
 # `_tba_parse <sub> [word]...` -> rc 0 and TBA_FROM, TBA_WORDS (the sub's own words, as checked, in the order
-# given), TBA_WHENIDLE; or rc 1 and TBA_BAD naming the flag (or `sub`, or `word`), never a value.
+# given), TBA_WHENIDLE, TBA_SERVER_KEY; or rc 1 and TBA_BAD naming the flag (or `sub`, or `word`), never a value.
+# shellcheck disable=SC2034  # TBA_SERVER_KEY is read by ccd/testbox-box-key
 _tba_parse() {
-  TBA_FROM=cli; TBA_WORDS=(); TBA_BAD=""; TBA_WHENIDLE=0
+  TBA_FROM=cli; TBA_WORDS=(); TBA_BAD=""; TBA_WHENIDLE=0; TBA_SERVER_KEY=""
   local sub="${1-}" rows w name val flag gram req rep k v seen_from=0 n
   local -A cnt=() keys=()
   shift || :
@@ -266,6 +270,7 @@ _tba_parse() {
       fingerprint) _tba_word_ok "$val" && _tba_is_fingerprint "$val" || { TBA_BAD="$name"; return 1; } ;;
       true) [ "$val" = true ] || { TBA_BAD="$name"; return 1; }; [ "$name" != --when-idle ] || TBA_WHENIDLE=1 ;;
       version) _tba_word_ok "$val" && _tba_is_claude_version "$val" || { TBA_BAD="$name"; return 1; } ;;
+      server-key) _tba_word_ok "$val" && _tba_is_server_key "$val" || { TBA_BAD="$name"; return 1; }; TBA_SERVER_KEY="$val" ;;
       install-id|sha256|commit) _tba_kit_hex_ok "$gram" "$val" || { TBA_BAD="$name"; return 1; } ;;
       pr)
         _tba_is_pr "$val" || { TBA_BAD="$name"; return 1; }
@@ -1515,6 +1520,7 @@ _tba_cx_pair() {
   _tba_cx_out sh -c "$TBA_TOKEN_PUT_SH" sh "$svc_tok" "${CX_VAL[SVC]}" "$TBA_TOKEN_WRITE_SH" < <(printf '%s' "$tok")
   tok=""
   [ "$CX_RC" = 0 ] || { _tba_cx_fail "$CX_RC" pair-failed; _tba_log "connect: the token was not placed (rc $CX_RC: $(_tba_box_word))"; return 1; }
+  _tba_server_key_put pair-failed || return 1   # before the restart; nothing when this Connect carries no key
   _tba_cx_out systemctl restart ccrc-testbox.service
   [ "$CX_RC" = 0 ] || { _tba_cx_fail "$CX_RC" pair-failed; return 1; }
   port="${CX_VAL[LISTEN]##*:}"
@@ -1637,8 +1643,10 @@ _tba_box_tools() {
 # The fleet host's own `ccd`, for the one verb the switch is behind.
 _tba_ccd() { if [ -n "${TBA_CCD:-}" ]; then "$TBA_CCD" "$@"; else bash "$TBA_HERE/ccd" "$@"; fi; }
 
-# `_tba_cx_reapply <installer arg>...` — the installed tree's installer, as root, on the box. rc 0, or rc 1 with TBA_CODE.
+# `_tba_cx_reapply <installer arg>...` — the installed tree's installer, as root, on the box. rc 0, or rc 1 with TBA_CODE. The
+# server's key, when the act carries one, is placed first: the installer may find nothing to do. A settings edit carries none.
 _tba_cx_reapply() {
+  _tba_server_key_put install-failed || return 1
   _tba_cx_out sh -c 'exec bash "$@" 2>&1' sh "$(_tba_box_tools)/release/installed/deploy/testbox/install.sh" "$@"
   _tba_cx_map_installer
 }

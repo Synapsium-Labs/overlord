@@ -36,7 +36,7 @@ const MOVES = [{ by: -1, word: 'up', label: 'Up' }, { by: 1, word: 'down', label
 
 const refusalWords = (err: unknown): string => refusalText(err, LEDGER_REFUSAL_TEXT) ?? apiErrorText(err);
 
-export function PortfolioStrip({ now = Date.now }: { readonly now?: () => number }): ReactNode {
+export function PortfolioStrip({ now = Date.now, onProgrammes }: { readonly now?: () => number; readonly onProgrammes?: (slugs: string[]) => void }): ReactNode {
   const [read, setRead] = useState<ReadState<PortfolioView>>({ state: 'loading' });
   const [edit, setEdit] = useState<{ readonly revision: number; readonly draft: StripDraft } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -52,6 +52,9 @@ export function PortfolioStrip({ now = Date.now }: { readonly now?: () => number
   }, [now]);
   useEffect(() => { void load(); }, [load]);
 
+  useEffect(() => {
+    if (read.state === 'answered') onProgrammes?.(read.value.programmes.map(p => p.slug));
+  }, [read, onProgrammes]);
   const view = stripView(read);
   // The draft belongs to the revision it was made on: a read that brings another revision drops it.
   const draft = useMemo<StripDraft | null>(() => {

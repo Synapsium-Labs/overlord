@@ -15,7 +15,7 @@ import { parseBuildInfo } from '../../../shared/buildinfo.js';
 import { validCapWords } from '../../../shared/api.js';
 import type { Runner } from '../exec.js';
 import { FleetIdentityCell } from '../fleetidentity.js';
-import { recordCcdVerbs, type FleetState } from '../fleetstate.js';
+import { recordCcdVerbs, recordRosterFp, type FleetState } from '../fleetstate.js';
 import type { FleetIO } from '../io.js';
 import type { SpawnPty } from '../pty.js';
 import { createRunner } from './runner.js';
@@ -478,8 +478,7 @@ export class FleetClient {
     // evidence, which must not read as disagreement. Reset on every ready so a
     // reconnect to a redeployed fleet host cannot keep answering with the
     // digest of the roster it used to have.
-    this.state.rosterFp = typeof frame.rosterFp === 'string' && frame.rosterFp.length > 0
-      ? frame.rosterFp : null;
+    recordRosterFp(this.state, { from: 'ready', fp: frame.rosterFp });
     // THE SINGLE READER of `frame.observedEpoch` — still literally true
     // (nothing else touches this wire FRAME field) after item 1 (wave-1 fix
     // round A), but no longer the whole story: this handler populates

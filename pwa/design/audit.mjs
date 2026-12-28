@@ -638,6 +638,12 @@ export const SELF_GROUNDED_EXEMPT = {
  *  is hand-written (a parser cannot recover it); the COLOUR is read from the
  *  stylesheet, so retinting the rule re-measures it. */
 export const INHERITED_GROUNDS = {
+  '.ovs-recovery .ovs-generation': { under: ['var(--bg-surface)'], why: 'Generation status sits inside the recovery panel.' },
+  '.ovs-section details:has(:is([role=alert], [data-latch], [data-account-hold], [data-settings-owed], [data-decision-hold], [data-decision-offered], [data-settings-unread])) > summary .ovs-attention': { under: ['var(--bg-page)', 'var(--bg-surface)'], why: 'Attention is displayed in the settings summary at rest, on hover and expanded.' },
+  '.ovs-section > details > summary svg': { under: ['var(--bg-page)', 'var(--bg-surface)'], why: 'Settings group icons follow the summary in its folded and expanded states.' },
+  ':is(.oc-reply-text, .tm-event .tm-proof) li::marker': { under: ['var(--bg-page)', 'var(--bg-surface)', 'var(--bg-raised)'], why: 'Reply list markers sit on thread, review, quote or evidence surfaces.' },
+  '.tm-reference': { under: ['var(--bg-page)', 'var(--bg-surface)', 'var(--bg-raised)'], why: 'Inert references appear in reply prose, quotations and opened evidence.' },
+  '.tm-event .tm-row .tm-byline': { under: ['var(--bg-surface)', 'var(--bg-raised)'], why: 'Timeline metadata sits on the rail and its selected row.' },
   '.conversation-trail': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The programme separator appears on the session header and the overview panel or sheet.' },
   '.conversation-trail .conversation-project': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The project link inherits the header or overview background.' },
   '.conversation-trail .conversation-programme': { under: ['var(--bg-surface)', 'var(--bg-sheet)', 'var(--bg-page)'], why: 'The programme link inherits the header or overview background.' },

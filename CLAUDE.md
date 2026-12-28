@@ -203,7 +203,13 @@ real values: `deploy/reference-fleet.md` (gitignored).
 - **In tests, use FIXTURE HOMEs only — never run `ccd` or `ovd` against the live `$HOME`.** `HOME` is the single isolation
   boundary the whole ccd suite relies on. Harness: `makeCcdHarness(prefix)` (`server/test/ccdWsHelpers.ts`);
   cleanup in `tmpHelpers.ts`, inside one per-run `$TMPDIR/ccrc-testrun-*` parent that teardown or a signal removes at once and a later run under
-  the same TMPDIR removes, once quiet, after a SIGKILL (`server/test/run-tmp.globalsetup.mjs`, #316; the agent suite wires the same module). Second boundary: `ghContainedEnv()` plants
+  the same TMPDIR removes, once quiet, after a SIGKILL (`server/test/run-tmp.globalsetup.mjs`, #316; the agent suite wires the same module).
+  A case whose subject is a path's length (a socket path) takes its home from `mkShortTmp` instead: each run also opens
+  one short root, `/tmp/ccrcs-XXXXXX` at mode 0700 (`openShort`, `SHORT_PREFIX`), which its teardown and its signal arm
+  remove only while it is still the directory the run made (`condemnOwned` with `openRun`'s recorded identity), and a
+  later run sweeps a quiet dead one of its own uid by that exact name only (`reapRuns` with `SHORT_NAME_RE`). Each short
+  fixture is bound to its directory identity, so the cleanup refuses one whose root or self was replaced, rather than
+  removing through it (#5724). Second boundary: `ghContainedEnv()` plants
   a poisoned `gh` on PATH so a stray real `gh` (which carries a `gho_` repo-WRITE token) can't fire — containment is per-test, not structural.
 - **NEVER print secret file CONTENTS.** The box/mail token is one shared secret per box
   (`~/.cc-secrets/ccrc-mail.token` on fleet host, `~/.ccrc/mail.token` on server), minted and rotated by
@@ -790,7 +796,9 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   portfolio B: the operator ratifies one goals version, behind the account gate, so it refuses while sign-in is dark), and the
   programme lifecycle's doors (W2, D-8987, D-8992, D-8993) `POST /api/programmes` (the start, behind the account gate),
   `POST /api/programmes/:slug/state` (pause works while sign-in is dark and records `flag-off`; resume, end, reopen and repair
-  take the step-up) and `POST /api/programmes/:slug/coordinator` (the hand-over, behind the step-up), and its backfill door
+  take the step-up) and `POST /api/programmes/:slug/coordinator` (the hand-over, behind the step-up) and `POST /api/programmes/:slug/coordinator/start`
+  (the console's Resume and Start coordinator, behind the step-up: it keeps a live coordinator, else starts a workspace in the
+  programme's home project, and binds, resumes and briefs it in one transaction), and its backfill door
   `POST /api/programmes/decisions` (W3, D-8990: previews the operator's private decisions file, and applies it behind the
   step-up), consult no box token
   either: the tick queues the operator's answer as system mail to the programme's coordinator in the move's own transaction,
@@ -876,6 +884,14 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   so each refuses `auth-off` while sign-in is dark; Confirm takes the step-up when it trusts the source or when a layer or a
   flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
   which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
+  The console doors of the server's own Atlassian CLI (Kit wave 23), `POST /api/kit/twg/binary`, `POST /api/kit/twg/sign-in`,
+  `GET /api/kit/twg/sign-in`, `POST /api/kit/twg/sign-in/cancel`, `POST /api/kit/twg/check` and `POST /api/kit/twg/sign-out`,
+  are session-gated when armed and consult no box token. Each asks the account gate, the binary's placement and the sign-in with
+  a step-up and the others without one, so each refuses `auth-off` while sign-in is dark. The placement downloads the one pinned
+  build from its pinned address and keeps it only when its bytes are the pin's; no address, version or hash comes from the console.
+  The device address and code go once to the console session that started the sign-in, never to its state read, a log line, a feed
+  row or a notice. None is EXEMPT. They register from `server/src/kit/twgRoutes.ts`, which the census checks against a hand-kept
+  `KIT_TWG_DOORS` in both directions, outside the coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
   settings CLI's `overlord settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with

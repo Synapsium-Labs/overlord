@@ -521,6 +521,14 @@ describe('the Shadow lanes rows\' writer', () => {
     expect(armed.coord.laneArmSetting('kit-launch-worker')).toMatchObject({ kind: 'row', choice: 'shadow' });
   });
 
+  it('Kit wave 23: the Atlassian CLI row\'s live line is never measured here either: refused as unreadable, shadow still passes', async () => {
+    const armed = await rig({ authEnabled: true });
+    const cli = 'retiring.lanes.kit-gateway-cli';
+    expect((await writerOf(armed.writers, cli).check(change(cli, null, 'live'))).refusal).toEqual({ word: 'state-unreadable', detail: LANE_ARM_TEXT.twgNotMeasured });
+    expect((await writerOf(armed.writers, cli).check(change(cli, null, 'shadow'))).refusal).toBeNull();
+    expect(armed.coord.laneArmSetting('kit-gateway-cli'), 'the row is unseeded, and nothing wrote it').toEqual({ kind: 'absent' });
+  });
+
   it('shadow is written through the shared act, records the door\'s feed row naming the actor, and a repeat or a moved from writes none', async () => {
     const t = await rig({ authEnabled: true });
     t.coord.setLaneArm('roster-card', 'live', 5);

@@ -22,7 +22,7 @@
 // `credentialBodyRoute`'s fixed body-error words, and the address is never echoed, logged or put in a feed row.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { KIT_REMOTE_SERVICES } from '../../../shared/gateway.js';
-import { signInHomesOf, type CensusHome, type KitServicesAnswer, type SignInService } from '../../../shared/kit.js';
+import { signInHomesOf, type CensusHome, type KitServicesAnswer, type SignInService, type TwgServiceView } from '../../../shared/kit.js';
 import { credentialBodyRoute, type AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CallbackQuery } from './oauthPolicy.js';
@@ -38,6 +38,8 @@ export interface KitOAuthRouteDeps {
   /** `CCRC_ORIGIN`, or null when it is unset (the callback mode then refuses `origin-unset`). */
   readonly origin: () => string | null;
   readonly homes: KitOAuthHomes;
+  /** The Atlassian CLI's row (`twgWiring.ts`), measured when the Kit page asks. Absent: the answer has no `twg`. */
+  readonly twg?: () => Promise<TwgServiceView>;
 }
 
 /** The console's Kit route, where the callback sends the browser back. */
@@ -110,7 +112,10 @@ export function registerKitOAuthRoutes(app: FastifyInstance, deps: KitOAuthRoute
         : { state: 'signed-out' as const, signedInAt: null, expiresAt: null, tools: null, dropped: 0 };
       return { service: name, host, adapter, ...view, homes: homes === null ? null : signInHomesOf(homes, host) };
     });
-    return { v: 1, services } satisfies KitServicesAnswer;
+    // The Atlassian CLI's row (Kit wave 23), beside the OAuth services and never one of them; a reading that throws leaves the row
+    // out, so it never takes the services' answer with it.
+    const twg = await deps.twg?.().catch(() => { console.warn('ccrc-server: twg: the Kit page\'s row could not be read'); return undefined; });
+    return { v: 1, services, ...(twg === undefined ? {} : { twg }) } satisfies KitServicesAnswer;
   });
 
   app.post('/api/kit/services/:service/sign-in', async (req, reply) => {

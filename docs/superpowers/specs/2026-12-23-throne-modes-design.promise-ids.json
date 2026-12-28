@@ -1,0 +1,39 @@
+{
+  "base": "e69349f8daa0d59f8b6bb49bc9febdb636f8788a",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "throne-modes",
+      "id": "OTRM-1",
+      "tbd": "TBD-modes"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S155",
+      "tbd": "TBD-switch"
+    },
+    {
+      "id": "OVD-S156",
+      "tbd": "TBD-activity"
+    },
+    {
+      "id": "OVD-S157",
+      "tbd": "TBD-queue"
+    },
+    {
+      "id": "OVD-S158",
+      "tbd": "TBD-review"
+    },
+    {
+      "id": "OVD-S159",
+      "tbd": "TBD-confirm"
+    },
+    {
+      "id": "OVD-S160",
+      "tbd": "TBD-fit"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-throne-modes-design.md"
+}

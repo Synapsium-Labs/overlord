@@ -4,12 +4,14 @@
 // which door it offers `programmeLifecycleWords.ts`' (the one reader in the console). Today's head facts (the lamp word, the
 // needs-you marker, the wave counts, the coordinator and its Resume) are the screen's `children`, drawn under the counters.
 //
-// PAUSE AND RESUME go through the programme lifecycle's state door (`api.programmeState`), with the why it requires, asked on a
-// small sheet. A pause works while sign-in is dark; a resume takes the account gate's step-up (`useStepUp`, as Ratify and Remove
-// do), so a `step-up-required` refusal shows the step and the act is tapped again. Nothing is drawn for a row with no lifecycle
-// (an older server). A refusal is said in the sheet in the state door's own sentences (`PROGRAMME_STATE_REFUSAL_TEXT`, review
-// 4952 F3), never in the item doors' words and never as success. REOPEN, on an ended programme, is the same door and sheet,
-// behind the step-up as Resume is (`edgeStepsUp`).
+// PAUSE goes through the programme lifecycle's state door (`api.programmeState`), with the why it requires, asked on a small
+// sheet; it works while sign-in is dark. REOPEN, on an ended programme, is the same door and sheet behind the account gate's
+// step-up (`useStepUp`, as Ratify and Remove do), so a `step-up-required` refusal shows the step and the act is tapped again.
+// Nothing is drawn for a row with no lifecycle (an older server). A refusal is said in the sheet in the state door's own
+// sentences (`PROGRAMME_STATE_REFUSAL_TEXT`, review 4952 F3), never in the item doors' words and never as success.
+//
+// RESUME, on a paused programme, and START COORDINATOR, on a live one with none, are one act (`api.programmeStartCoordinator`):
+// the server keeps or starts the coordinator, makes the programme active and briefs it, and the header opens that session.
 //
 // END goes through the same state door, behind the step-up, on a sheet of its own that asks the outcome (`END_CHOICES`: Done,
 // Abandoned, or Abandoned over its open runs, which the server abandons first) and the why, and says plainly what the server
@@ -21,16 +23,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Icon, Popover, PopoverContent, PopoverTrigger, RadioFieldset, RoleBadge, Select, Sheet, TextInput, cn } from '@overlord/ui';
 import type { FleetSession } from '../../../shared/api';
-import type { ProgrammeLifecycle } from '../../../shared/programmeLifecycle';
+import type { CoordinatorLine, ProgrammeLifecycle } from '../../../shared/programmeLifecycle';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
 import { useStepUp, type StepUpDeps } from '../accounts/useStepUp';
 import { inAppClick } from '../fleet/settingsText';
 import { ApiError, api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { apiErrorText, refusalText } from '../lib/refusalWords';
-import { ALL_PROGRAMMES_PATH, programmePath, projectPath } from '../lib/routes';
+import { navigate } from '../lib/router';
+import { ALL_PROGRAMMES_PATH, programmePath, projectPath, sessionPath } from '../lib/routes';
 import {
-  END_CHOICES, END_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, edgeStepsUp, endBody, endOffered, handOverChoices, handOverOffered,
+  COORDINATOR_START_TEXT, coordinatorStartOffer, coordinatorStartRefusalText, END_CHOICES, END_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT, edgeStepsUp, endBody, endOffered, handOverChoices, handOverOffered,
   handOverRefusalText, lifecycleOffer, lifecycleWord, type EndChoice, type LifecycleOfferEdge, type ProgrammeStateBody,
 } from '../screens/programmeLifecycleWords';
 import type { Counter, CounterTab, PickerModel, PickerRow } from './programmeHeadWords';
@@ -43,18 +46,14 @@ export const HEADER_TEXT = {
   stalled: 'stalled',
   refresh: 'Refresh',
   pause: 'Pause',
-  resume: 'Resume',
   reopen: 'Reopen',
   pauseTitle: (title: string) => `Pause ${title}?`,
-  resumeTitle: (title: string) => `Resume ${title}?`,
   reopenTitle: (title: string) => `Reopen ${title}?`,
   pauseConsequence: 'No new wave is dispatched while it is paused. Runs already going keep going.',
-  resumeConsequence: 'Its coordinator may dispatch new waves again.',
-  reopenConsequence: 'It runs again, with no coordinator until you hand it over. Runs its end abandoned stay abandoned.',
+  reopenConsequence: 'It runs again, with no coordinator until you start one or hand it over. Runs its end abandoned stay abandoned.',
   why: 'Why',
   whyHint: 'One line, kept with the change.',
   cancel: 'Cancel',
-  stepUpSubject: 'resuming a programme',
   reopenStepUpSubject: 'reopening a programme',
 } as const;
 
@@ -63,8 +62,6 @@ const EDGE_WORDS: Readonly<Record<LifecycleOfferEdge, {
   label: string; title: (t: string) => string; consequence: string; stepUpSubject: string | null; variant: 'primary' | 'danger';
 }>> = {
   pause: { label: HEADER_TEXT.pause, title: HEADER_TEXT.pauseTitle, consequence: HEADER_TEXT.pauseConsequence, stepUpSubject: null, variant: 'danger' },
-  resume: { label: HEADER_TEXT.resume, title: HEADER_TEXT.resumeTitle, consequence: HEADER_TEXT.resumeConsequence,
-    stepUpSubject: HEADER_TEXT.stepUpSubject, variant: 'primary' },
   reopen: { label: HEADER_TEXT.reopen, title: HEADER_TEXT.reopenTitle, consequence: HEADER_TEXT.reopenConsequence,
     stepUpSubject: HEADER_TEXT.reopenStepUpSubject, variant: 'primary' },
 };
@@ -147,11 +144,12 @@ function DoorButton({ edge, label, title, onOpen }: { edge: string; label: strin
   );
 }
 
-/** The lifecycle door: Pause, Resume or Reopen as the row offers, the why sheet, and the step-up where the edge asks it. */
-function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: {
-  slug: string; title: string; lifecycle: ProgrammeLifecycle | null; onChanged: () => void; call: ProgrammeStateCall; stepUpDeps: StepUpDeps;
+/** A door that asks only a why: its button, its sheet, and the step-up when the act takes one. `act` rejects with the door's
+ *  `ApiError`; `refused` words it. A `step-up-required` refusal shows the step, and the act is tapped again. */
+function WhyDoor({ edge, label, name, heading, consequence, stepUpSubject, variant, busyText, act, refused, onDone, stepUpDeps }: {
+  edge: string; label: string; name: string; heading: string; consequence: string; stepUpSubject: string | null; variant: 'primary' | 'danger';
+  busyText?: string; act: (why: string) => Promise<void>; refused: (err: unknown) => string | null; onDone: () => void; stepUpDeps: StepUpDeps;
 }): ReactNode {
-  const edge = lifecycleOffer(lifecycle);
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState('');
   const [busy, setBusy] = useState(false);
@@ -160,50 +158,80 @@ function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: 
   const mounted = useRef(true);
   const whyId = useId();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (edge === null) return null;
-  const words = EDGE_WORDS[edge];
-  const label = words.label;
   const submit = async (): Promise<void> => {
     const text = why.trim();
     if (text === '') return;
     setBusy(true);
     setRefusal(null);
     try {
-      const act = async (): Promise<void> => { await call(slug, { edge, why: text }); };
-      // A pause never asks for the step; a resume or reopen runs through it (`edgeStepsUp`), so a `step-up-required` refusal
-      // shows the step. Every other refusal throws (runAct rethrows it), so reaching the line below means the door took it.
-      if (edgeStepsUp(edge)) {
-        const outcome = await stepUp.runAct(act);
+      // Every refusal but `step-up-required` throws (runAct rethrows it), so reaching the lines below means the door took it.
+      if (stepUpSubject !== null) {
+        const outcome = await stepUp.runAct(() => act(text));
         if (outcome === 'step-up') return;
       } else {
-        await act();
+        await act(text);
       }
       if (!mounted.current) return;
       setAsking(false);
       setWhy('');
-      onChanged();
+      onDone();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
-      if (mounted.current) setRefusal(refusalText(err, PROGRAMME_STATE_REFUSAL_TEXT) ?? apiErrorText(err));
+      if (mounted.current) setRefusal(refused(err) ?? apiErrorText(err));
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
   return (
     <>
-      <DoorButton edge={edge} label={label} title={title} onOpen={() => { setRefusal(null); setAsking(true); }} />
-      <Sheet open={asking} onClose={() => setAsking(false)} title={words.title(title)}>
+      <DoorButton edge={edge} label={label} title={name} onOpen={() => { setRefusal(null); setAsking(true); }} />
+      <Sheet open={asking} onClose={() => setAsking(false)} title={heading}>
         <form className="ph-sheet" onSubmit={(ev) => { ev.preventDefault(); void submit(); }}>
-          <p className="ph-consequence">{words.consequence}</p>
+          <p className="ph-consequence">{consequence}</p>
           <label htmlFor={whyId} className="ph-why-label">{HEADER_TEXT.why}</label>
           <TextInput id={whyId} value={why} onChange={(ev) => setWhy(ev.target.value)} placeholder={HEADER_TEXT.whyHint} required />
-          {words.stepUpSubject !== null && <ConfirmItsYou stepUp={stepUp} subject={words.stepUpSubject} />}
+          {stepUpSubject !== null && <ConfirmItsYou stepUp={stepUp} subject={stepUpSubject} />}
+          {busy && busyText !== undefined && <p className="ph-consequence" role="status">{busyText}</p>}
           {refusal !== null && <p className="ph-refusal" role="alert">{refusal}</p>}
-          <SheetActions onCancel={() => setAsking(false)} act={label} variant={words.variant}
-            disabled={busy || why.trim() === ''} />
+          <SheetActions onCancel={() => setAsking(false)} act={label} variant={variant} disabled={busy || why.trim() === ''} />
         </form>
       </Sheet>
     </>
+  );
+}
+
+/** The lifecycle door: Pause or Reopen as the row offers, through the state door. */
+function LifecycleDoor({ slug, title, lifecycle, onChanged, call, stepUpDeps }: {
+  slug: string; title: string; lifecycle: ProgrammeLifecycle | null; onChanged: () => void; call: ProgrammeStateCall; stepUpDeps: StepUpDeps;
+}): ReactNode {
+  const edge = lifecycleOffer(lifecycle);
+  if (edge === null) return null;
+  const words = EDGE_WORDS[edge];
+  return (
+    <WhyDoor key={edge} edge={edge} label={words.label} name={title} heading={words.title(title)} consequence={words.consequence}
+      stepUpSubject={edgeStepsUp(edge) ? words.stepUpSubject : null} variant={words.variant} act={async (why) => { await call(slug, { edge, why }); }}
+      refused={(err) => refusalText(err, PROGRAMME_STATE_REFUSAL_TEXT)} onDone={onChanged} stepUpDeps={stepUpDeps} />
+  );
+}
+
+/** Resume and Start coordinator: one act, two names (`coordinatorStartOffer`). The session it answers is opened, unless the
+ *  operator has left this page meanwhile. */
+export type CoordinatorStartCall = (slug: string, why: string) => Promise<{ readonly session: string }>;
+const callCoordinatorStart: CoordinatorStartCall = (slug, why) => api.programmeStartCoordinator(slug, why);
+function CoordinatorStartDoor({ slug, title, lifecycle, line, onChanged, call, stepUpDeps }: {
+  slug: string; title: string; lifecycle: ProgrammeLifecycle | null; line: CoordinatorLine | null; onChanged: () => void;
+  call: CoordinatorStartCall; stepUpDeps: StepUpDeps;
+}): ReactNode {
+  const session = useRef<string | null>(null);
+  const offer = coordinatorStartOffer(lifecycle, line);
+  if (offer === null) return null;
+  const words = COORDINATOR_START_TEXT[offer];
+  return (
+    <WhyDoor edge={offer === 'resume' ? 'resume' : 'start-coordinator'} label={words.label} name={title} heading={words.title(title)}
+      consequence={COORDINATOR_START_TEXT.consequence} stepUpSubject={words.stepUpSubject} variant="primary" busyText={COORDINATOR_START_TEXT.busy}
+      act={async (why) => { session.current = (await call(slug, why)).session; }}
+      refused={(err) => (err instanceof ApiError ? coordinatorStartRefusalText(err.body) : null)}
+      onDone={() => { onChanged(); if (session.current !== null) navigate(sessionPath(session.current)); }} stepUpDeps={stepUpDeps} />
   );
 }
 
@@ -333,7 +361,8 @@ function HandOverDoor({ slug, title, lifecycle, coordinator, sessions, project, 
 }
 
 export function ProgrammeHeader({ parent, slug, title, hue, counters, picker, lifecycle, onOpenTab, onRefresh, onChanged, back, children,
-  coordinator = null, sessions = NO_SESSIONS, project = null, call = callState, handOver = callHandOver, stepUpDeps = NO_STEP_UP_DEPS }: {
+  coordinator = null, coordinatorLine = null, sessions = NO_SESSIONS, project = null, call = callState, handOver = callHandOver,
+  startCoordinator = callCoordinatorStart, stepUpDeps = NO_STEP_UP_DEPS }: {
   parent?: { id: number; name: string } | null | undefined;
   slug: string; title: string; hue: string;
   counters: readonly Counter[];
@@ -350,12 +379,15 @@ export function ProgrammeHeader({ parent, slug, title, hue, counters, picker, li
   children?: ReactNode;
   /** The session the programme is bound to (`boundCoordinatorOf`), which the Hand over sheet starts on; null names none. */
   coordinator?: string | null;
+  /** The row's coordinator line, which offers Start coordinator when it reads `no-coordinator`; null when the row carries none. */
+  coordinatorLine?: CoordinatorLine | null;
   /** The fleet's sessions, which the Hand over sheet lists (`handOverChoices` keeps the ones not dead and not archived). */
   sessions?: readonly HandOverSession[];
   /** The programme's project, when its runs name one: the Hand over sheet lists only that project's sessions. */
   project?: string | null;
   call?: ProgrammeStateCall;
   handOver?: ProgrammeHandOverCall;
+  startCoordinator?: CoordinatorStartCall;
   stepUpDeps?: StepUpDeps;
 }): ReactNode {
   return (
@@ -389,6 +421,8 @@ export function ProgrammeHeader({ parent, slug, title, hue, counters, picker, li
             <Icon name="refresh-cw" />
           </Button>
           <LifecycleDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
+          <CoordinatorStartDoor slug={slug} title={title} lifecycle={lifecycle} line={coordinatorLine} onChanged={onChanged}
+            call={startCoordinator} stepUpDeps={stepUpDeps} />
           <EndDoor slug={slug} title={title} lifecycle={lifecycle} onChanged={onChanged} call={call} stepUpDeps={stepUpDeps} />
           <HandOverDoor slug={slug} title={title} lifecycle={lifecycle} coordinator={coordinator} sessions={sessions} project={project}
             onChanged={onChanged} call={handOver} stepUpDeps={stepUpDeps} />

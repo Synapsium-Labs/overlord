@@ -169,11 +169,11 @@ describe('processSpawnSites — every process spawner in server/src, agent/src a
     expect(processSpawnSites(root).map((s) => s.key)).toEqual(['agent/src/e.ts#<module>']);
   });
 
-  it('real tree: the spawners (10 at ccba6f9b6, 9 once C8c folded the update pair into shared/spawn.mjs; C8e adds boundedStdinSpawn, then folds the account-op pair onto it)', () => {
+  it('real tree: the spawners (10 at ccba6f9b6, 9 once C8c folded the update pair into shared/spawn.mjs; C8e adds boundedStdinSpawn, then folds the account-op pair onto it; Kit wave 23 moves the server pty call into ptySpawn, still one)', () => {
     expect(processSpawnSites().map((s) => s.key)).toEqual([
       'server/src/exec.ts#realRunner',
       'server/src/localcaps.ts#execCapped',
-      'server/src/pty.ts#attachPty',
+      'server/src/pty.ts#ptySpawn',
       'agent/src/pty.ts#spawnFleetPty',
       'agent/src/server.ts#runExec',
       'agent/src/tokensync.ts#makeTokenSyncSpawn',

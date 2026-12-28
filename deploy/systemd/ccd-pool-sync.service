@@ -1,5 +1,7 @@
 [Unit]
 Description=Pull the account-pool projection (leased cache; absence means never-synced)
+# An unpaired fleet box has no agent.env until the pairing step writes it: the run is skipped, not failed, until then.
+ConditionPathExists=%h/.ccrc/agent.env
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/ccd-pool-sync

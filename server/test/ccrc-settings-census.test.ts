@@ -209,6 +209,7 @@ const SERVER_SETTINGS: Record<string, string> = {
   CCRC_AUTH: 'the server\'s sign-in switch, from either file as ccrc.service reads it',
   CCRC_AGENT_URL: 'the server\'s link to the agent, from ccrc.env',
   CCRC_AGENT_TOKEN: 'the server\'s link token, from ccrc.env',
+  CCRC_PAIR_ID: 'the pairing\'s id, which `ccrc pair connect` writes into ccrc.env beside the link token and `pair status` and the re-check read back; the server itself does not read it',
   CCRC_MAIL_TOKEN_PATH: 'the server\'s box-token path override, from ccrc.env',
   CCRC_AUTH_SECRET_PATH: 'the server\'s auth-secret path override, read through `_box_path_for`',
   CCRC_SESSIONS_PATH: 'the server\'s session-store path override, read through `_box_path_for`',

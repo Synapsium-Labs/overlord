@@ -35,6 +35,12 @@
   background: var(--bg-surface); color: var(--ink-primary);
 }
 
+/* The Atlassian CLI's one-time code (Kit wave 23): what the machine says, so mono, and large enough to copy by eye. */
+.kit-code {
+  margin: 0; font-family: var(--family-mono); font-size: var(--fs-lg); overflow-wrap: anywhere; user-select: all;
+  background: var(--bg-surface); color: var(--ink-primary);
+}
+
 /* M1: the chip's button never wraps its label; the name beside it is the part that wraps. */
 .kit-chip > span { min-width: 0; }
 .kit-chip > button { white-space: nowrap; flex: none; }

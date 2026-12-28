@@ -173,6 +173,9 @@ describe('GET/POST /api/coord/lane-arm (D-8274)', () => {
     }, {
       lane: 'kit-gateway-oauth', stored: 'shadow', detail: null, live: false, updatedAt: 0, imported: null, marker: null,
     }, {
+      // Kit wave 23: the Atlassian CLI row is unseeded, so it is listed by its vocabulary and reads shadow (Decision 3)
+      lane: 'kit-gateway-cli', stored: 'absent', detail: null, live: false, updatedAt: null, imported: null, marker: null,
+    }, {
       lane: 'ask-class', stored: 'shadow', detail: null, live: false, updatedAt: 0, imported: null, marker: null,
     }, {
       lane: 'cap-adaptive', stored: 'shadow', detail: null, live: false, updatedAt: 0, imported: null, marker: null,
@@ -280,7 +283,7 @@ describe('GET/POST /api/coord/lane-arm (D-8274)', () => {
     expect((await post(app, { lane: 'continuity', choice: 'shadow' })).statusCode).toBe(200);
     // The gate mechanism stays for a row that needs one; approvals PR 3's park row has one until PR 3v.
     // Kit W2 PR B Task 5: the kit-launch row's gate is lifted (ccd's live arm ships; the mint reads `kit-live-v1`), so it joins them.
-    for (const lane of ['roster-card', 'continuity', 'launch-profile', 'anchor-slot', 'working-idle-sleep', 'cap-counts-working', 'invariants', 'kit-launch', 'kit-launch-worker', 'kit-launch-plain', 'kit-launch-overlord', 'kit-gateway', 'kit-gateway-oauth', 'ask-class'] as const) expect(laneArmGate(lane)).toBeNull();
+    for (const lane of ['roster-card', 'continuity', 'launch-profile', 'anchor-slot', 'working-idle-sleep', 'cap-counts-working', 'invariants', 'kit-launch', 'kit-launch-worker', 'kit-launch-plain', 'kit-launch-overlord', 'kit-gateway', 'kit-gateway-oauth', 'kit-gateway-cli', 'ask-class'] as const) expect(laneArmGate(lane)).toBeNull();
     expect(laneArmGate('approval-park')).not.toBeNull();
     // Overlord W2r PR 3: the research row is gated until the research lane's last pull request (spec §3.9 C95).
     expect(laneArmGate('overlord-research')).not.toBeNull();

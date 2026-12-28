@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type {
-  AccountOpAnswer,
+  AccountOpAnswer, AccountOpWire,
   AccountOpReq,
   TestboxAdminOpAnswer,
   TestboxAdminReq,
@@ -59,6 +59,8 @@ import type { FleetRole } from '../../shared/fleetRoles.js';
 import { isFramesPart } from '../../shared/framesResult.js';
 import { isOwnListsRole } from '../../shared/ownListsResult.js';
 import { answerWitness, readHeldWitness } from './witness.js';
+import { adoptPairing, type PairingRead } from './pairing.js';
+import { readPairingFile } from './pairingFile.js';
 import { parseWitnessTuple } from '../../shared/authorityWitness.js';
 import { createHistoryOp, realHistoryOpSeams, type HistoryOp, type HistoryOpSeams } from './historyOp.js';
 import { readOverlordHistoryRequest, type OverlordHistoryRequestRefusal } from '../../shared/overlordHistory.js';
@@ -116,7 +118,10 @@ import { canonicalize, checkCcrcSwitchStat, checkPath, checkReadTarget, checkSte
 export interface AgentOpts {
   host?: string;            // default 127.0.0.1 — NEVER 0.0.0.0/::
   port?: number;            // default 7789
-  token: string;            // bearer token every connection must present in `hello`
+  token: string | null;     // bearer token every connection must present in `hello`; null: not paired, every hello is refused
+  // While unpaired, each connection asks this once and adopts a committed token (pairing.ts, call 7215); default: the
+  // measured read of the configured home's `.ccrc/agent.env`. Never asked once a token is held.
+  readPairing?: () => PairingRead;
   home?: string;             // whitelist root for .cc-sessions/.cc-limits/.cc-clips/.claude* — default os.homedir()
   projectsRoot?: string;    // whitelist root for fleet project checkouts
   helloTimeoutMs?: number;  // default 3000 — override for fast tests only
@@ -893,13 +898,13 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       // whitelist, and nothing may. The log line names the op, the sub and the lane, never `stdinB64` or a field.
       const stdin = decodeAccountStdin(req.stdinB64);
       const built = buildAccountArgv(req.sub, req.laneId, req.fields, stdin.ok && stdin.bytes !== null);
-      let outcome: AccountOpAnswer;
+      let outcome: AccountOpWire;
       if (!stdin.ok) outcome = accountRefusal(ctx.cfg.home, 'key-charset');
       else if (!built.ok) outcome = accountRefusal(ctx.cfg.home, built.why);
       else {
         const file = updateLauncherPath(ctx.cfg.home);
         const spawned = await ctx.spawnAccount(file, built.argv, stdin.bytes, accountSpawnBounds(req.sub));
-        outcome = { ...spawned, fleetIdentity: readFleetIdentity(ctx.cfg.home) };
+        outcome = { ...spawned, fleetIdentity: readFleetIdentity(ctx.cfg.home), rosterFp: readRosterFp(ctx.cfg.home) ?? null };
       }
       console.warn(`ccrc-agent: account ${req.sub} ${req.laneId ?? '-'} -> ${outcome.kind}`);
       send(ws, ok(req.id, outcome));
@@ -1002,6 +1007,17 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
 function isHelloShaped(msg: unknown): msg is { t: 'hello'; token: unknown } {
   return typeof msg === 'object' && msg !== null && (msg as { t?: unknown }).t === 'hello';
 }
+
+/** The one decision on a connection's first frame (host pairing, pair-step): a hello whose token is the one this agent
+ *  holds. An agent that holds none (`null`: started before its pairing was committed) and an empty one accept nothing,
+ *  so a hello with no token, an empty one or any other is refused alike. */
+export function helloAccepted(held: string | null, msg: unknown): boolean {
+  return held !== null && held !== '' && isHelloShaped(msg) && msg.token === held;
+}
+
+/** The token this agent process holds: ONE per process, shared by every connection. Null until a pairing is held; once
+ *  set it never changes (pairing.ts's `adoptPairing`). */
+interface PairingHold { held: string | null }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
@@ -1325,9 +1341,10 @@ async function readCcdVerbs(home: string): Promise<string[] | null> {
  * Read fresh on every `ready`, synchronously, rather than cached the way
  * `VerbCache` caches `ccd caps`. The two are not the same problem. `ccd caps`
  * is an EXEC — a bash fork per server tick, tens of thousands a day — so it
- * earns a stat-gated cache. This is one ~2 KB file read, and only on the
- * authenticated `ready` path, so at most once per WS connection to a link
- * that stays up for days. Paying it inline buys the absence of a staleness
+ * earns a stat-gated cache. This is one ~2 KB file read, on the
+ * authenticated `ready` path (once per WS connection, to a link that stays
+ * up for days) and after each `account` op that ran, since the verb may have
+ * regenerated the file under that link. Paying it inline buys the absence of a staleness
  * question entirely, and keeps `ready` synchronous — an async read here would
  * let request frames overtake the handshake.
  *
@@ -1574,9 +1591,13 @@ async function refreshVerbs(cache: VerbCache, home: string): Promise<string[]> {
 function handleConnection(
   ws: WebSocket, opts: Required<Omit<AgentOpts, 'helloTimeoutMs'>>, helloTimeoutMs: number, verbCache: VerbCache,
   updateGate: UpdateGate, tokenSyncGate: TokenSyncGate, modelsGate: ModelsGate, testboxCaptureGate: TestboxCaptureGate, historyOp: HistoryOp,
-  settingsWriteGate: SettingsWriteGate,
+  settingsWriteGate: SettingsWriteGate, pairing: PairingHold,
 ): void {
   let authed = false;
+  // An unpaired agent reads its env file once for this connection; a held token is kept and nothing is read.
+  const wasUnpaired = pairing.held === null;
+  pairing.held = adoptPairing(pairing.held, opts.readPairing);
+  if (wasUnpaired && pairing.held !== null) console.error('ccrc-agent: paired: the committed token is now held for the life of this process');
   const ctx: ConnCtx = {
     cfg: { home: opts.home, projectsRoot: opts.projectsRoot },
     tails: new Map(),
@@ -1601,6 +1622,7 @@ function handleConnection(
     testboxSeams: opts.testboxSeams,
     historyOp,
   };
+  const held = pairing.held;
 
   const helloTimer = setTimeout(() => {
     if (!authed) ws.close(AUTH_CLOSE_CODE, 'hello-timeout');
@@ -1616,7 +1638,7 @@ function handleConnection(
     }
 
     if (!authed) {
-      if (!isHelloShaped(msg) || msg.token !== opts.token) {
+      if (held === null || !helloAccepted(held, msg)) {
         clearTimeout(helloTimer);
         ws.close(AUTH_CLOSE_CODE, 'unauthorized');
         return;
@@ -1653,7 +1675,7 @@ function handleConnection(
         t: 'ready', v: 1, ccdVerbs: verbCache.verbs, observedEpoch: readObservedEpoch(opts.home), ops: [UPDATE_OP, TOKEN_SYNC_OP, ACCOUNT_OP, DISK_OP, PRESSURE_OP, TESTBOX_OP, TESTBOX_TOOLS_SYNC_OP, TESTBOX_ADMIN_OP, BACKUP_OP, READDIR_MTIMES_OP, MODELS_OP, TESTBOX_CAPTURE_OP, TESTBOX_KIT_OP, WITNESS_OP, SETTINGS_WRITE_OP],
         // `host` (Overlord W1, the isolation word, §7.4): this process's uid and its host ids digested under the bearer this
         // connection just proved, measured on every ready; the raw ids never leave this process.
-        host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), opts.token),
+        host: hostReportOf(readHostIds(opts.hostRoots), process.getuid?.(), held),
         // `boxNames` (Overlord W2r PR 4): this box's host name and interface addresses, read on every ready, for the research
         // fetcher's fleet names and own addresses. A seam that throws is `'unmeasured'`, never an empty list.
         boxNames: boxNamesOrUnmeasured(opts.boxNames),
@@ -1788,6 +1810,7 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
     host,
     port: rawOpts.port ?? 7789,
     token: rawOpts.token,
+    readPairing: rawOpts.readPairing ?? (() => readPairingFile(path.join(rawOpts.home ?? os.homedir(), '.ccrc', 'agent.env'))),
     home: rawOpts.home ?? os.homedir(),
     projectsRoot: resolveProjectsRoot(rawOpts.projectsRoot),
     spawnPty: rawOpts.spawnPty ?? spawnFleetPty,
@@ -1837,7 +1860,9 @@ export async function startAgent(rawOpts: AgentOpts): Promise<RunningAgent> {
   const testboxCaptureGate: TestboxCaptureGate = { spawning: false };
   // ONE overlord-history op per agent process, its one slot shared by every connection (Overlord W1).
   const historyOp = createHistoryOp({ ...realHistoryOpSeams(), ...opts.historySeams });
-  wss.on('connection', (ws) => handleConnection(ws, opts, helloTimeoutMs, verbCache, updateGate, tokenSyncGate, modelsGate, testboxCaptureGate, historyOp, settingsWriteGate));
+  // ONE pairing hold per agent process (call 7215): started with the boot token, or unpaired until a connection adopts one.
+  const pairing: PairingHold = { held: opts.token };
+  wss.on('connection', (ws) => handleConnection(ws, opts, helloTimeoutMs, verbCache, updateGate, tokenSyncGate, modelsGate, testboxCaptureGate, historyOp, settingsWriteGate, pairing));
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once('error', reject);

@@ -946,6 +946,13 @@ export type AccountOpOutcome =
  *  answer was built, `null` when absent, unreadable or malformed: every answer carries it (spec §13.2). */
 export type AccountOpAnswer = AccountOpOutcome & { fleetIdentity: string | null };
 
+/** The payload as the agent sends it for an op it spawned: `rosterFp` is `AgentReady.rosterFp` measured again after the
+ *  verb ended, because a verb can regenerate `~/.ccrc/accounts.sh` and the ready frame is sent once per connection.
+ *  `null` is "no projection to read"; ABSENT is an older agent, or a refusal (nothing ran, so nothing changed). It is link
+ *  state, not the op's outcome: `readAccountOpAnswer` leaves it out, and the server records it through
+ *  `recordRosterFp` (`server/src/fleetstate.ts`). */
+export type AccountOpWire = AccountOpAnswer & { rosterFp?: string | null };
+
 /** THE ONE READER of an `account` op's answer. `null` is "no answer to trust" (a field off its grammar), never an
  *  outcome: the caller reads it as unknown. */
 export function readAccountOpAnswer(raw: unknown): AccountOpAnswer | null {

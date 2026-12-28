@@ -100,6 +100,9 @@ export interface KitRouteDeps {
    *  composition's `catalogFailed` beside it when a service's last catalog fetch failed; a rig that wires none gets an answer with
    *  no `gatewayOAuth` field (absent, never an empty record). */
   readonly gatewayOAuth?: () => GatewayRecordView;
+  /** The Atlassian CLI's record (Kit wave 23; `gatewayRoutes.ts`'s `cliRing.view`), the `kit-gateway-cli` row's line, answered as
+   *  `gatewayCli`; a rig that wires none gets no such field. */
+  readonly gatewayCli?: () => GatewayRecordView;
   /** The box token `GET /api/kit/route` checks (`checkMailToken`); null when this server was given none (`unconfigured`). */
   readonly mailToken: () => string | BoxTokenHolder | null;
   /** The Flows store's readers (Kit wave 19): what `GET /api/kit` and the drift read to show the flow layer, a programme's pinned flow
@@ -172,6 +175,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
       ok: true, seeded: seededOf(view), seededAt: view.seededAt,
       packages: [...view.packages.values()], sources: [...view.sources.values()], layers: view.layers, gateway: deps.gateway(),
       ...(deps.gatewayOAuth === undefined ? {} : { gatewayOAuth: deps.gatewayOAuth() }),
+      ...(deps.gatewayCli === undefined ? {} : { gatewayCli: deps.gatewayCli() }),
       ...(flowReads === undefined ? {} : { flowLayers: pinnedFlowLayersOf(flowReads, view) }),
     } satisfies KitStoreAnswer;
     return { ...answer, events: kitEvents(db, KIT_EVENTS_SHOWN) };

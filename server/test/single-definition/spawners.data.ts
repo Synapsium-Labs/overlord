@@ -22,8 +22,9 @@ export const PROCESS_SPAWNERS: EntrySet = {
     reason: 'the one account-op spawner (D-7057, OA-C8a (a)): the secret on stdin (D-5513), an explicit env, TERM to the group, KILL after the grace',
     since: '2026-10-27',
   },
-  'server/src/pty.ts#attachPty': {
-    reason: "the terminal drawer's local tmux attach through node-pty: an interactive pty, not a bounded read",
+  'server/src/pty.ts#ptySpawn': {
+    reason: "the server's one node-pty spawner: the terminal drawer's local tmux attach (`attachPty`) and, since Kit wave 23, the "
+      + "twg sign-in's device grant, each an interactive pty, not a bounded read",
     since: '2026-10-27',
   },
   'agent/src/pty.ts#spawnFleetPty': {

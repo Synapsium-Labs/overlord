@@ -21,7 +21,7 @@ import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { ghContainedEnv } from './ccdWsHelpers.js';
 import {
   TESTBOX_ADMIN_CODES, TESTBOX_ADMIN_DEADLINE_S, TESTBOX_ADMIN_PHASES, TESTBOX_ADMIN_SUBS, TESTBOX_ADMIN_SUB_MAP, TESTBOX_BOX_KEYS,
-  TESTBOX_FLEET_EDITABLE, buildTestboxAdminArgv, isBoxAddress, isHostKeyFingerprint, isLoginUser, isPrNumber, isSshPort,
+  TESTBOX_FLEET_EDITABLE, buildTestboxAdminArgv, isBoxAddress, isHostKeyFingerprint, isLoginUser, isPrNumber, isServerPublicKey, isSshPort,
   readTestboxAdminStatus, readTestboxBusyHolder, testboxAdminIsLong, type TestboxAdminSub,
 } from '../../shared/testbox-admin.js';
 
@@ -225,6 +225,10 @@ describe('the bash argument check is the twin of buildTestboxAdminArgv (D-8166)'
   const users = ['root', 'deploy', '_x', 'a-b_c', 'Root', '1a', '', 'a'.repeat(32), 'a'.repeat(33), 'a b', 'x;y'];
   const fps = [FP, `SHA256:${'a+/'.repeat(14)}ab`, 'SHA256:short', `SHA256:${'A'.repeat(44)}`, `MD5:${'A'.repeat(43)}`, '', `SHA256:${'A'.repeat(42)}=`];
   const prs = ['1', '999999', '1000000', '0', '01', 'x', '', '12'];
+  // The server's public key (Kit wave 23, slice twg-box-key): the SPKI form of an Ed25519 key, one word.
+  const KEY = `MCowBQYDK2VwAyEA${Buffer.alloc(32, 0xfb).toString('base64')}`;
+  const keys = [KEY, `MCowBQYDK2VwAyEA${'A'.repeat(42)}w=`, `MCowBQYDK2VwAyEA${'A'.repeat(42)}B=`, KEY.slice(0, -1), `${KEY}=`, `${KEY}A`, ` ${KEY}`,
+    KEY.replace('MCowBQYDK2Vw', 'MCowBQYDK2Vu'), KEY.replaceAll('+', '-').replaceAll('/', '_'), KEY.toLowerCase(), 'A'.repeat(60), ''];
 
   it('every connection-field grammar agrees with shared/testbox-admin.ts on one corpus', () => {
     const h = fixture();
@@ -234,6 +238,7 @@ describe('the bash argument check is the twin of buildTestboxAdminArgv (D-8166)'
       ...users.map((v): [string, string, boolean] => ['_tba_is_user', v, isLoginUser(v)]),
       ...fps.map((v): [string, string, boolean] => ['_tba_is_fingerprint', v, isHostKeyFingerprint(v)]),
       ...prs.map((v): [string, string, boolean] => ['_tba_is_pr', v, isPrNumber(v)]),
+      ...keys.map((v): [string, string, boolean] => ['_tba_is_server_key', v, isServerPublicKey(v)]),
     ];
     writeFileSync(join(h.home, 'cases'), cases.map(([fn, v]) => `${fn}${US}${v}`).join('\n') + '\n');
     const r = sh(h, SRC('linux') + 'while IFS=$\'\\037\' read -r fn v; do "$fn" "$v" && echo y || echo n; done <"$1"', [VERB, join(h.home, 'cases')]);
@@ -263,6 +268,8 @@ describe('the bash argument check is the twin of buildTestboxAdminArgv (D-8166)'
     { sub: 'settings-box', fields: { settings: { CCRC_TESTBOX_RUNS: '3' }, unset: ['CCRC_TESTBOX_TMPFS', 'CCRC_TESTBOX_WORKERS'] } },
     { sub: 'parity', fields: {} }, { sub: 'parity', fields: { prs: [12, 345] } },
     { sub: 'disconnect', fields: {} }, { sub: 'disconnect', fields: { replace: true } },
+    { sub: 'connect', fields: { settings: { CCRC_TESTBOX_RUNS: '3' }, repos: [ROW], serverKey: KEY } },
+    { sub: 'repair', fields: { serverKey: KEY } }, { sub: 'apply-release', fields: { serverKey: KEY } },
   ];
   const GOODROW = rowArg(ROW);
   const BAD: Bad[] = [
@@ -315,6 +322,12 @@ describe('the bash argument check is the twin of buildTestboxAdminArgv (D-8166)'
     { sub: 'disconnect', fields: { replace: 'x' }, words: ['--replace=x'] },
     { sub: 'disconnect', fields: { force: true }, words: ['--force=true'] },
     { sub: 'nonsense', fields: {}, words: [] },
+    ...keys.slice(2).map((k): Bad => ({ sub: 'repair', fields: { serverKey: k }, words: [`--server-key=${k}`] })),
+    { sub: 'apply-release', words: [`--server-key=${KEY}`, `--server-key=${KEY}`] },
+    ...['settings-box', 'disconnect', 'preflight', 'parity', 'key-rotate', 'tools-home'].map((s): Bad => ({
+      sub: s, fields: { ...(s === 'settings-box' ? { settings: { CCRC_TESTBOX_RUNS: '3' } } : {}), serverKey: KEY },
+      words: [...(s === 'settings-box' ? ['--set=CCRC_TESTBOX_RUNS=3'] : []), `--server-key=${KEY}`],
+    })),
   ];
   const wordsOf = (sub: string, fields: unknown): string[] | null => {
     const built = buildTestboxAdminArgv(sub, fields);

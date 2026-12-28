@@ -7,7 +7,8 @@ import { substrateFault, type FleetSession } from '../../../shared/api';
 import { substrateFaultText } from '../fleet/substrateWords';
 import { sessionDocsHref } from '../docs/docsLinks';
 import { isPutAway, restoreReachesEnsure } from '../fleet/archivePutAway';
-import { coordinatorRole } from '../fleet/sessionFacts';
+import { sessionGenerationOf } from '../../../shared/sessionGeneration';
+import { RENEW_ROW_NONE, renewBlocks, type RenewRow } from './renewRequest';
 
 /** One of the session's acts (an item of the ⋯ menu until wave 232): its command, its words, and whether it is offered
  *  enabled. */
@@ -24,8 +25,9 @@ export interface SessionMenuEntry {
 }
 
 /** The session's acts for `session`, in the menu's old order: the one reader of every act's gate, which the overview
- *  card's rows and chips render and the commands' `when` asks. `null` is a deep link before its first fleet frame. */
-export function sessionMenu(session: FleetSession | null): SessionMenuEntry[] {
+ *  card's rows and chips render and the commands' `when` asks. `null` is a deep link before its first fleet frame. `renew` is
+ *  what the Renew now row says of this session's request (`renewRequest.ts#renewRowOf`); none when not given. */
+export function sessionMenu(session: FleetSession | null, renew: RenewRow = RENEW_ROW_NONE): SessionMenuEntry[] {
   // The substrate gate (spec §4): under a standing fault the console cannot SEE this session, so Archive (and a main
   // checkout's Restore) — an offer to act on a pane nobody can measure — refuses, disabled with the reason on
   // `title` (the chip's own `tmux unreachable — <reason>`, from `substrateWords.ts`). Read through `substrateFault`:
@@ -56,10 +58,12 @@ export function sessionMenu(session: FleetSession | null): SessionMenuEntry[] {
   // and SwapSheet's confirm fires api.swap with no substrate check of its own — so an ungated door here was a swap
   // reachable with no gate anywhere.
   entries.push({ id: 'session-swap', label: 'Move to another account', enabled: fault === null, title: faultTitle });
-  // Renew now (Overlord W1a hand-offs): a long-lived session's own act, offered for the one long-lived role the fleet frame
-  // names today (a coordinator), gated like Move: under a substrate fault the console cannot see the pane it would renew.
-  if (session !== null && coordinatorRole(session)) {
-    entries.push({ id: 'session-renew', label: 'Renew now', enabled: fault === null, title: faultTitle });
+  // Renew now (Overlord W1a hand-offs; wave 410): offered where the renew door accepts it, a session whose generation reads
+  // live (`sessionGenerationOf`), the Overlord's included, and never from a list of roles. Gated like Move: under a substrate
+  // fault the console cannot see the pane it would renew. While this session's request waits (`renew`, the row
+  // `renewRequest.ts` decides) it stays disabled, so a waiting request is never sent twice.
+  if (session !== null && sessionGenerationOf(session).kind === 'live') {
+    entries.push({ id: 'session-renew', label: 'Renew now', enabled: fault === null && !renewBlocks(renew), title: faultTitle });
   }
   // Archive for every session, Restore for one already put away (workspace lifecycle §5.2) — never both. Archive is
   // gated like Move above: it ends the pane. It needs the row to choose its words, so a deep link that has not seen

@@ -21,6 +21,7 @@ import type { PushPayload } from '../src/push.js';
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { doorInsOf } from './questionDoorIns.js';
+import { quietAtTestEnd } from './laneQuiet.js';
 
 const T0 = 1_786_000_000_000;
 const A = 'project-a-quiet-basin';
@@ -94,7 +95,8 @@ function fixture() {
     ...testDeps(home, runner), coord, notifyLog, io: localIO,
     push: { notify: async (p: PushPayload) => { sent.push(p); } } as never,
   };
-  const watcher = (): FleetWatcher => new FleetWatcher(withFakeClock(deps), new Bus(), 10_000);
+  // Quieted when its test ends (#1275): a tick's delegation pass, never awaited, wrote its compaction lines after the file's end.
+  const watcher = (): FleetWatcher => quietAtTestEnd(new FleetWatcher(withFakeClock(deps), new Bus(), 10_000));
   const writeHook = (child: string, ask: unknown, state = 'waiting'): void => {
     writeFileSync(path.join(reg, `${child}.hookstate.json`), JSON.stringify({
       v: 1, state, sessionId: `u-${child}`, pid: 1, updatedAt: Date.now(), ask, subagents: [],

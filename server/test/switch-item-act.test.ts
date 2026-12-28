@@ -16,6 +16,7 @@ import { laneArmItemAction } from '../../shared/ledgers.js';
 import { KIT_HOMES_CAP } from '../src/ccdargv.js';
 import type { RunCcd } from '../src/coord/ports.js';
 import { applySeed, setLayer } from '../src/kit/kitStore.js';
+import { TWG_ARM_CAUSE_TEXT } from '../src/kit/twgArm.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -266,6 +267,25 @@ describe('the operator\'s tap on a switch item', () => {
     errors.push((a.json() as { error: string }).error);
     expect(errors).toEqual(['lane-gated', 'baseline-missing', 'confirm-required', 'state-unreadable']);
     expect(r.coord.itemById(kit)!.state).toBe('open');
+  });
+
+  // Kit wave 23: the Atlassian CLI's row asks its own facts (`kit/twgArm.ts`) at both doors, composed by `buildServer` itself, so a
+  // door handed no reading would answer `state-unreadable` here. The Kit page shows the same facts.
+  it('Live on the Atlassian CLI row is refused lane-gated, naming why, at both doors with the right key; the Kit page shows the row', async () => {
+    const r = await rig();
+    const id = await raised(r, 'kit-gateway-cli', 'live');
+    const key = 'kit-gateway-cli:shadow:0';
+    const a = await tap(r, id, { confirm: key });
+    const d = await door(r, { lane: 'kit-gateway-cli', choice: 'live', confirm: key });
+    expect([a.statusCode, a.json()]).toEqual([d.statusCode, d.json()]);
+    expect([a.statusCode, a.json()]).toEqual([409, { ok: false, error: 'lane-gated', detail: expect.stringContaining(TWG_ARM_CAUSE_TEXT['twg-staging-unpassed']) }]);
+    expect((a.json() as { detail: string }).detail).toContain(TWG_ARM_CAUSE_TEXT['twg-binary-unplaced']);
+    expect(r.coord.itemById(id)!.state).toBe('open');
+    expect(stored(r, 'kit-gateway-cli'), 'the row is unseeded, and nothing wrote it').toEqual({ kind: 'absent' });
+    const services = await r.app.inject({ method: 'GET', url: '/api/kit/services', headers: signedIn(r) });
+    expect(services.json()).toMatchObject({ twg: { binary: 'unplaced', link: 'local', signIn: 'twg-sessions-here' } });
+    const kit = await r.app.inject({ method: 'GET', url: '/api/kit', headers: signedIn(r) });
+    expect(kit.json()).toHaveProperty('gatewayCli');
   });
 
   it('is refused while sign-in is dark (auth-off), and nothing moves', async () => {
