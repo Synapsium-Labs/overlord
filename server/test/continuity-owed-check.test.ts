@@ -806,7 +806,7 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     const read: Record<string, unknown> = {};
     for (const say of [null, { kind: 'refused', reason: 'busy' }, { kind: 'capability-missing' }, { kind: 'kill-failed' }] as const) {
       const f = await clearing();
-      if (say !== null) { unfed(f); await (await f.send())(say); f.s.db.exec('DROP TRIGGER unfed'); expect(f.gen()!.state).toBe('clearing'); }
+      if (say !== null) { unfed(f); const answer = await f.send(); await answer(say); f.s.db.exec('DROP TRIGGER unfed'); expect(f.gen()!.state).toBe('clearing'); }
       expect(answers(f)).toEqual(say === null ? [] : [say.kind]);
       f.turn('shadow'); const off = seen(f); f.begin(); read[say?.kind ?? 'no call'] = [off, seen(f)];
       await f.close();
