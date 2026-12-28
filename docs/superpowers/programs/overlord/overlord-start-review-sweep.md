@@ -1,10 +1,11 @@
-# Overlord wave 406: the wave 404 and wave 405 reviews swept, the Overlord's start line and its mail nudge
+# Overlord wave 406: the wave 404 and wave 405 reviews swept
 
 Task note for the Overlord programme. It sweeps the findings of the wave 404 review (F1 to F8) and the wave 405 review (F1,
-F2, F4, F5, F7 and F8, as ruled), and fixes two lines an Overlord body is typed that name things it does not have: the start
-hook's role line and the mail nudge. The ledger fold is the coordinator's. The wave 404 note
-(`overlord-start-no-ccrc-mount.md`) and the wave 405 note (`overlord-first-prompt-before-go-live.md`) are not edited; their
-corrections are below. Issued deviation numbers: 10005 and 10006. Neither was needed.
+F2, F4, F5, F7 and F8, as ruled). The Overlord's own start line and mail notice were first built on this branch too; they
+landed on main by their own spec and plan (#5842, #5851, #5860, #5876), and nothing of them is left here. The ledger fold is
+the coordinator's. The wave 404 note (`overlord-start-no-ccrc-mount.md`) and the wave 405 note
+(`overlord-first-prompt-before-go-live.md`) are not edited; their corrections are below. Issued deviation numbers: 10005 and
+10006. Neither was needed.
 
 ## Task 1: the wave 404 review
 
@@ -53,67 +54,23 @@ corrections are below. Issued deviation numbers: 10005 and 10006. Neither was ne
   9994 at the line.
 - **F5 and F7** are corrections to the wave 405 note (below), and F8's ledger half is under "For the ledger fold".
 
-## Task 3: the start hook's role line
-
-Measured: an Overlord body is made by the designation's own workspace add, with no `.child` marker and no hold, so the
-session hook's role card (`_hook_role_card`, `ccd/session-hook.sh`) took the coordinator's arm and told it to load the
-`ccrc-coordinator` skill, which its launch row does not stage (its tools are `Agent`, `Skill` and the door's; its staged
-skill is `ccrc-overlord`). The role card now reads the launch profile's role word (`${CCRC_LAUNCH_PROFILE%%:*}`, the form the
-hook's other profile readers use) and gives an Overlord body its own line:
-
-- a fresh start: "You are the Overlord. Load the `ccrc-overlord` skill now, before anything else, and act as it says: read
-  your card, then take your work from your inbox door, in its order.";
-- a resume, a fork or a compact: "You are still the Overlord. If the `ccrc-overlord` skill is not loaded in this context, load
-  it now."
-
-Every other row's line is unchanged. The silences hold as before (the card-off marker, a child, a hold). No spec change was
-needed: the Overlord design names its skill and its inbox door. Cases in `session-hook-role-card`: the two lines, a plain
-profile and a look-alike role word keeping the coordinator's line, a held row silent, and the length bound.
-
-## Task 4: the mail nudge
-
-Measured: the generic nudge (`renderMailNudge`) tells its reader to run the `ccrc-api` client's mail commands. The Overlord
-has no shell and no mail verb (the Overlord design, §3.8; its skill's `starting.md`: "`inbox` is your own door"), so the line
-names commands it cannot run. The mail lane now chooses the nudge by the recipient's role: when the recipient is the
-designated session, a mail the fixed-line table has no row for types `renderOverlordMailNudge()`:
-
-> ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.
-
-The role is read through the reader the table's `designatedOnly` rows already use, the sweep's designation read
-(`SweepDesignation`); its one test is now named, `isDesignatedRecipient`, and both the table and the nudge ask it. No second
-reader. The line keeps the generic head, so the lane's 24-character echo needle and the prefix resume (`resumeRuleOf`) treat
-it as they treat the generic nudge. Every other recipient's text, under any designation, is byte for byte the generic one:
-`injected-prompts-characterization` pins both texts whole.
-
-The Overlord's fixtures were changed deliberately in a commit of their own, before the code: seven cases in
-`overlord-timer-line-lane`, `fixed-line-mail` (through `sim/fixedLineMailSets.ts`) and `mail-prompt-forms` that typed an
-ordinary mail to the designated session. The full run of the `overlord*` suites found an eighth, case 4a of
-`overlord-report-hold`, which a second fixture-only commit changes the same way.
-
 ## Red-first runs
 
 All through `ccrc test --`, vitest `--maxWorkers=2`.
 
 | task | run on | result |
 |---|---|---|
-| 3 | the new role-card cases against main's `ccd/session-hook.sh` | 2 failed, 15 passed: a fresh start and a resume got the coordinator's line |
-| 1 (F3) | the count assertion against main's `ccd/ccd` (`ccd-kit-roles`, `-t F3`) | 1 failed (the Overlord shadow record), 2 passed |
-| 4 | the fixture commit and the new cases against main's `envelope.ts` | 9 failed, 53 passed: the seven moved fixtures and two new cases |
-| 4 | `overlord-report-hold` with the code but not its fixture | 1 failed (case 4a), found by the full `overlord*` run |
+| 1 (F3) | the count assertion against `ccd/ccd` as main had it (`ccd-kit-roles`, `-t F3`) | 1 failed (the Overlord shadow record), 2 passed |
 | 2 | the three new cases pin behaviour wave 405 shipped, so they pass on main; each goes red under its mutant (M5 to M7) | |
 | 1 (F2) | the rig's probe pins a fixture; it goes red under M8 | |
 
 ## Mutant table
 
-Each mutant was made in a scratch worktree at this branch's tip, one at a time, its file restored after. The baselines were
-green: 112 passed (the role card, mail, lane and go-live files) and 240 passed, 1 skipped (`ccd-kit-roles`,
-`delegation-rig-w0`).
+Measured again after main (08d1763760) was merged in: one mutant at a time, its file restored after. The baseline was green, 263
+passed and 1 skipped (`overlord-first-prompt-go-live`, `ccd-kit-roles`, `delegation-rig-w0`).
 
 | id | mutant | killed by |
 |---|---|---|
-| M1 | the role card never takes the Overlord's branch | the fresh-start and the resume cases (2) |
-| M2 | the generic nudge for every recipient | the seven moved fixtures and two new cases (9) |
-| M3 | any designation reads every recipient as the Overlord | the coordinator's own timer mail; the `designatedOnly` rows (timer, pair, spot probe, wake) for another session; the three new task 4 cases (9) |
 | M4 | the shadow line counts the route's entries again | the Overlord shadow record's count (1) |
 | M5 | the hold narrowed to a designate attempt | F1's rebind case (1) |
 | M6 | an unreadable designation holds | F2's case and the re-nudge given back at go-live (2) |
@@ -169,22 +126,8 @@ green: 112 passed (the role card, mail, lane and go-live files) and 240 passed, 
 
 ## Departures
 
-- One edit to `ccd/session-hook.sh` (the role card's `local lp` line) was made with a short script rather than the file
-  tools. The result was read back and is the line shown in the commit.
-- Task 4 leaves one pre-existing limit as it was: a generic mail to the Overlord still cannot be acknowledged by the Overlord
-  (it has no mail verb), so it is replayed until the replay cap parks it, as before this wave. The line now tells it where
-  its work is instead of naming commands it cannot run.
-- The task 3 and task 4 lines are the Overlord's only; no spec change was needed and none was made.
-- The run/session census (ARCH-62) pins the designated-recipient comparison by its text. The comparison moved into
-  `isDesignatedRecipient`, so its row's text and reason now name the moved site. Its count is unchanged (one), and no row
-  was added.
-- The mutation floors' set for `fixedLineMailOf` named the same comparison by its text, and the pull request's first CI run
-  found it: its mutants F2 to F8 were refused as invalid, their old text gone. They now name the moved text, the recipient
-  test in `isDesignatedRecipient` and its one call in `fixedLineMailOf`: the same seven mutants, every one killed, and the
-  floor unchanged. The local runs had not included the mutation floors suite.
-- `shellcheck-ratchet` was killed by the test slice's memory cap twice (exit 143) and is unmeasured here; shellcheck on the
-  hook, this branch against main, reports the same four findings, shifted by the new hunk. The `ccd/ccd` change adds no
-  construct.
+- `shellcheck-ratchet` was killed by the test slice's memory cap twice (exit 143) and is unmeasured here. The `ccd/ccd` change
+  is one counted array's name in an existing line, and comments; it adds no construct.
 
 ## For the ledger fold
 
@@ -193,9 +136,6 @@ green: 112 passed (the role card, mail, lane and go-live files) and 240 passed, 
 - 9994 has a follow-up to file: the re-stamp's `CASE` for which walk is `carded` is a second statement of
   `effectiveGeneration`'s walk-to-column mapping, in the same family as `clearShadowWalk`'s `atRest`. Straightening it means
   one owner for that mapping. Not done here (no behaviour change was in scope).
-- An Overlord body is now told to load its own skill at start (task 3) and is typed a mail line naming its inbox door
-  (task 4). Both reach the live Overlord only once a build carrying them is on both boxes (the hook on the fleet box, the
-  nudge on the server box), and the operator renews or restarts it.
 - 10005 and 10006 were not needed.
 
 ## Waves left
