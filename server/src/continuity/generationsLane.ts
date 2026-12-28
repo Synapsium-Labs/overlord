@@ -835,7 +835,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       // could not read holds nothing. The one reader of "is this the pending attempt" is `designationFactOf`.
       // FAIL-OPEN, by ruling (Overlord wave 406): such a pass at or after the `carded` deadline feeds `deadline` and the body
       // degrades, which the go-live cannot undo (it restarts only a row still `carded`). Holding on an unreadable read would hold
-      // every `carded` generation of every session; main fed the deadline on every pass, so this is no regression.
+      // every `carded` generation of every session; before wave 405 every pass fed the deadline, so this is no regression.
       pending: designation !== 'unmeasured' && designationFactOf(g.sessionId, designation) === 'pending',
       // Wave 356: the clearing deadline re-measures the half against the process that runs now.
       processStartedAt: r?.processStartedAt, episodeFrom: g.enteredAt, hibernatedAt: r?.hibernatedAt,

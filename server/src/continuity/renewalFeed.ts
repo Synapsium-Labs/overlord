@@ -52,9 +52,11 @@ export const RENUDGE_PROMPT_OF_ROLE = (role: FleetRole): RenewalPrompt => (role 
 /** Overlord wave 405: the first prompt the settle types into a fresh Overlord body at its go-live (`routes.ts#settleLoads`). The
  *  first prompt typed at the mint lands while the designation still waits on the body. For a `designate` attempt its card door
  *  refuses every recorded read until the go-live (`renewing`, step 9 of `overlordGate.ts`), and the go-live comes only from that
- *  first turn's Stop. A rebind's body could read its card before, but its clock is held all the same (by ruling, Overlord wave
- *  406), so it is owed the line too. It is owed when the go-live restarted a live walk's `carded` clock
- *  (`continuityStore.ts#restampOverlordGeneration`): the body has taken no card. A shadow walk types nothing. */
+ *  first turn's Stop. The line is owed when the go-live restarted a live walk's `carded` clock
+ *  (`continuityStore.ts#restampOverlordGeneration`): the lane has applied no card read of the body's. A rebind's body can read its
+ *  card before its go-live, so it is owed the line only while its generation is still `carded` (Overlord wave 406): once the lane
+ *  has applied its read it is owed nothing, and a go-live that comes before the lane applies the read types the line into a body
+ *  that did read its card. A shadow walk types nothing. */
 export function goLivePromptOwed(recarded: 'live' | 'shadow' | null | undefined): boolean {
   return recarded === 'live';
 }
@@ -148,8 +150,10 @@ export interface FeedFacts {
   readonly disarmed: boolean;
   /** The designation waits on this generation's session (Overlord wave 405), as a `designate` or a rebind attempt: its `carded`
    *  clock counts from the go-live, which restarts it (`continuityStore.ts#restampOverlordGeneration`). A `designate` body's card
-   *  door refuses every recorded read until then; a rebind's body can read its card, and is held all the same, by ruling (Overlord
-   *  wave 406), bounded by the attempt's own deadline. Absent: not pending. */
+   *  door refuses every recorded read until then. A rebind's body can read its card, and is held, by ruling (Overlord wave 406),
+   *  only while its generation is still `carded`: once the lane applies the read, the next state's own deadline runs and the go-live
+   *  restarts nothing. The attempt's own deadline bounds the hold; the deadline sweep acts on it only while renewal is live
+   *  (`generationsLane.ts#generationsPass`; in shadow it only records). Absent: not pending. */
   readonly pending?: boolean;
   /** In `clearing` (wave 356): when the session's running process started, read this pass (null: not measured), and when this
    *  `clearing` episode began. Absent: not read, which feeds nothing. */
@@ -238,8 +242,8 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
   // A live walk whose row was switched off ends at once, whatever else this pass read (review 2149 F13).
   if (f.disarmed && RENEWING_STATES.has(f.state)) return [{ kind: 'disarmed' }];
   // Wave 405: a pending body's `carded` clock counts from its go-live. Until then neither the re-nudge nor the deadline is fed (a
-  // `designate` body cannot read its card; a rebind's can, and is held by ruling, wave 406); the attempt's own deadline
-  // (`PENDING_DEADLINE_MS`) still ends a body that never goes live.
+  // `designate` body cannot read its card; a rebind's can, and is held by ruling until the lane applies its read, wave 406); the
+  // attempt's own deadline (`PENDING_DEADLINE_MS`) still ends a body that never goes live, while renewal is live.
   if (f.state === 'carded' && f.pending === true) return [];
   const stamped: Stamped[] = [];
   if (f.due !== null && (f.state === 'active' || (f.state === 'degraded' && f.due.cls === 'hard'))) {

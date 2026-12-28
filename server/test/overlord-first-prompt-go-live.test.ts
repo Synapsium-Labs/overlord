@@ -49,7 +49,9 @@ interface Typed { readonly at: number; readonly id: string; readonly prompt: str
 /** Each session's pane as these tests drive it. A line sent while that session's turn runs is refused `turn-running`, as the
  *  renewal host's sends are (`renewalWiring.ts`, `refuseIfTurnRunning`); a line that lands starts a turn, which runs until the test
  *  ends it (`endTurn`). A line typed into a body the designation binds reads its card `READ_AFTER_MS` later, and the door records
- *  that read; one typed into a body the designation still waits on is refused `renewing` at step 9 and records nothing. */
+ *  that read; the pane records none for a body the designation still waits on. That is the door's own answer for a `designate` body,
+ *  whose reads are refused `renewing` at step 9. A rebind's pending body has its reads served, so a case that wants one adds it to
+ *  `reads` itself. */
 interface Pane { readonly turns: Set<string>; readonly typed: Typed[]; readonly refused: number[]; readonly reads: { at: number; id: string }[] }
 
 interface Rig {
@@ -406,15 +408,21 @@ function walksOf(g: PassRig, id = NEW_ID): { state: string; shadowState: string 
     + 'WHERE sessionId = ? ORDER BY id DESC LIMIT 1').get(id) as never;
 }
 
+/** A body the bound Overlord's rebind waits on, its attempt bound to the body's generation as the rebind door's create does; the card
+ *  it will be served is the session's newest snapshot. */
+async function rebound(): Promise<Rig> {
+  const r = await rig();
+  bindOld(r.g.r);
+  expect(r.g.r.coord.rebindPending({ sessionId: NEW_ID, deadlineAt: T0 + 300_000, actor: OPERATOR, at: T0 })).toEqual({ ok: true, changed: true });
+  expect(r.g.r.coord.bindPendingGeneration(NEW_ID, GEN, T0)).toMatchObject({ ok: true });
+  expect(r.g.r.coord.designationRead()).toMatchObject({ kind: 'designated', sessionId: OLD_ID, row: { pending: { kind: 'rebind', sessionId: NEW_ID } } });
+  expect(r.g.r.coord.insertSnapshot({ id: 'snap-1', sessionId: NEW_ID, at: T0, facts: '{}', hash: HASH }).ok).toBe(true);
+  return r;
+}
+
 describe('the wave 405 review\'s rulings (Overlord wave 406)', () => {
   it('F1: a rebind\'s pending body is held too: no re-nudge and no deadline until its go-live, which restarts the clock and types the line', async () => {
-    const r = await rig();
-    bindOld(r.g.r);
-    expect(r.g.r.coord.rebindPending({ sessionId: NEW_ID, deadlineAt: T0 + 300_000, actor: OPERATOR, at: T0 })).toEqual({ ok: true, changed: true });
-    // The rebind door's create binds the attempt to the body's generation, as the start pass does for a designate.
-    expect(r.g.r.coord.bindPendingGeneration(NEW_ID, GEN, T0)).toMatchObject({ ok: true });
-    expect(r.g.r.coord.designationRead()).toMatchObject({ kind: 'designated', sessionId: OLD_ID, row: { pending: { kind: 'rebind', sessionId: NEW_ID } } });
-    expect(r.g.r.coord.insertSnapshot({ id: 'snap-1', sessionId: NEW_ID, at: T0, facts: '{}', hash: HASH }).ok).toBe(true);
+    const r = await rebound();
     const startAt = T0 + 1_000;
     const start = reportStart(r.g, startAt);
     expect((await lanePass(r, T0 + 30_000)).minted).toBe(1);
@@ -431,6 +439,29 @@ describe('the wave 405 review\'s rulings (Overlord wave 406)', () => {
     const liveAt = T0 + 95_000;
     expect(genOf(r.g)).toMatchObject({ state: 'carded', enteredAt: liveAt, deadlineAt: liveAt + CARDED_MS, renudged: 0 });
     expect(boundLines(r.pane)).toEqual([{ at: liveAt, id: NEW_ID, prompt: PROMPT, standing: 'bound' }]);
+  });
+
+  it('F1: a rebind\'s pending body whose card read the lane applied before go-live is held no longer: the go-live keeps its clock and types no line', async () => {
+    const r = await rebound();
+    const startAt = T0 + 1_000;
+    const start = reportStart(r.g, startAt);
+    expect((await lanePass(r, T0 + 30_000)).minted).toBe(1);
+    endTurn(r);
+    // The first prompt's turn reads the card (a rebind's reads are served), and the next pass applies the read, the attempt still pending.
+    r.pane.reads.push({ at: T0 + 40_000, id: NEW_ID });
+    await lanePass(r, T0 + 50_000);
+    expect(r.g.r.coord.designationRead()).toMatchObject({ sessionId: OLD_ID, row: { pending: { kind: 'rebind', sessionId: NEW_ID } } });
+    const before = genOf(r.g);
+    expect(before).toMatchObject({ state: 'probing', enteredAt: T0 + 50_000, deadlineAt: T0 + 50_000 + STATE_DEADLINE_S.probing * 1000 });
+    const base = portOf(r);
+    const answers: unknown[] = [];
+    const port: SandboxSettlePort = { ...base, goLive: (id, gen, at) => { const x = base.goLive(id, gen, at); answers.push(x); return x; } };
+    reportLoads(r.g, startAt, T0 + 55_000);
+    expect(await settleAt(r, start, T0 + 55_000, port)).toBe('go-live');
+    expect(boundTo(r.g.r.coord, NEW_ID)).toBe(true);
+    expect(answers).toEqual([expect.objectContaining({ ok: true, recarded: null })]);
+    expect(genOf(r.g)).toEqual(before);
+    expect(r.pane.typed.map((t) => t.standing)).toEqual(['pending']);
   });
 
   it('F2: a pass that cannot read the designation at or after the carded deadline feeds it: the pending body degrades (fail-open, by ruling), and the go-live leaves it so', async () => {

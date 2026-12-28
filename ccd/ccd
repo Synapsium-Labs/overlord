@@ -27640,7 +27640,8 @@ _kit_spawn_compose() {   # id wrapper launchflags -> KIT_SPAWN_FLAGS; the pin at
   if [[ -n "${KIT_KEEP_SRC-}" ]]; then flags="--setting-sources $KIT_KEEP_SRC (the profile's own)"; else flags="--setting-sources project,local"; fi
   for pkg in "${dirs[@]}"; do flags+=" --plugin-dir $pkg"; done; [[ -z "${KIT_CARRIES_MD-}" ]] || flags+=" --append-system-prompt-file $REG/kit/run/$id.instructions.md"
   # `<n>` is the directories the record names, the live journal's `KIT_LIVE_NOTE` count, never the route's entries (Overlord wave
-  # 406: a row that keeps its own sources holds `ccrc=builtin` and mounts no ccrc directory, so the two counts part there).
+  # 406: the two counts part for a row that keeps its own sources, which holds `ccrc=builtin` and mounts no ccrc directory, and for
+  # a row whose route holds a gateway service's entry (`KIT_SERVICE_ENTRIES`), which has no directory either).
   echo "$(date '+%F %T') kit-shadow $id: would carry ${#dirs[@]} packages (${digest:0:12}): $flags ; settings: env $envkeys keys, $sl, $hk" >> "$REG/swap.log"
 }
 # THE ROLE'S COMPACTION TEXT (Overlord W1a compaction, spec §3.3.9 C51): the row's `compactText`, which

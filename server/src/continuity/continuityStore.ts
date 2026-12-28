@@ -717,8 +717,9 @@ const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
  *  column. While the designation waits on the body the lane feeds that generation neither its re-nudge nor its deadline
  *  (`renewalFeed.ts#renewalFeed`'s `pending`), whatever the attempt's kind. For a `designate` attempt the card door refuses every
  *  recorded read until the go-live (`renewing`, step 9 of `overlordGate.ts`). A rebind's pending body has no place in the gate, so
- *  its reads are served; it is held all the same, by ruling (Overlord wave 406): its clock counts from its go-live too, and the
- *  attempt's own deadline bounds it. So the clock counts from the go-live at `at`: entered again then, its deadline
+ *  its reads are served; it is held too, by ruling (Overlord wave 406), but only while its generation is still `carded`: a read
+ *  the lane applies before the go-live moves it on, and it then keeps its clock. The attempt's own deadline bounds the hold, and
+ *  the deadline sweep acts on it only while renewal is live. So a held clock counts from the go-live at `at`: entered again then, its deadline
  *  `STATE_DEADLINE_S.carded` from then and its re-nudge unspent. This is the one exception to setting a deadline only on entry
  *  (slug deadline-set-once-rounds-fit-inside, departure 9994): an attempt's `carded` is no renewal's, so it spends no renewal
  *  budget. A generation past `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names
