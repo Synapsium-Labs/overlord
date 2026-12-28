@@ -75,11 +75,11 @@ interface TwgStagingUnitReport {
 }
 interface TwgStagingReport extends TwgStagingUnitReport { jobId: string; dropped: number | null; removed: boolean }
 
+/** The box's own paths, with the two the slice adds: the staging unit's runtime directory, and the server's public key. */
+const boxPaths = BOX_PATHS as typeof BOX_PATHS & { twgStagingDir?: string; serverKeyFile?: string };
 /** The files between the unit and the service. `state` is in the unit's runtime directory, which the system manager removes when the
  *  unit stops. `report` is the unit's standard output and `dropped` the root helper's two counts, both under `<root>/out/twg-staging`,
  *  beside every other unit's. `input` is under `<root>/specs`: the start's five values, one `key<TAB>value` line each. */
-/** The box's own paths, with the two the slice adds: the staging unit's runtime directory, and the server's public key. */
-const boxPaths = BOX_PATHS as typeof BOX_PATHS & { twgStagingDir?: string; serverKeyFile?: string };
 const TWG_STAGING_FILES = { state: 'state.json', report: 'stdout', dropped: 'dropped', input: 'twg-staging', out: 'twg-staging' } as const;
 const STAGING_UNIT = 'ccrc-testbox-twg-staging.service';
 /** The agent's operation, and its two requests on one box connection: the first opens it and answers its handle. */
@@ -91,7 +91,7 @@ type TestboxTwgReq = { act: 'value' } | { act: 'send'; handle: string; signed: s
 const T0 = Date.parse('2026-12-23T12:00:00Z');
 const RELEASE = 'v1.2.3';
 const BOX_TOKEN = 'fixture-box-token';
-const START: TwgStagingStart = { run: 'full', site: 'project-a.atlassian.net', project: 'PROJA', space: '4242', hidden: 'PROJB-7' };
+const START: TwgStagingStart = { run: 'full', site: 'project-a.atlassian.net', project: 'PROJA', space: '4242424242', hidden: 'PROJB-7' };
 const PROMPT: TwgStagingPrompt = { url: 'https://auth.atlassian.com/oauth/activate?user_code=WXYZ-2345', code: 'WXYZ-2345', expiresAt: T0 + 300_000 };
 const jobOf = (n: number): string => String(n).padStart(32, '0');
 const keyPair = () => {

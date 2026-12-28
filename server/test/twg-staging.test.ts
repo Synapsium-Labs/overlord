@@ -109,7 +109,7 @@ interface TwgStagingSeams { twgConnect: (host: string) => Promise<boolean>; twgP
 
 const PASS = 'correct horse battery staple';
 const FAST: ScryptParams = { n: 1024, r: 8, p: 1, keylen: 32 };
-const START: TwgStagingStart = { run: 'full', site: 'project-a.atlassian.net', project: 'PROJA', space: '4242', hidden: 'PROJB-7' };
+const START: TwgStagingStart = { run: 'full', site: 'project-a.atlassian.net', project: 'PROJA', space: '4242424242', hidden: 'PROJB-7' };
 const CODE = 'WXYZ-2345';
 const HOSTS = ['<site>', 'api.atlassian.com', 'auth.atlassian.com', 'teamwork-graph.atlassian.com'];
 const OPS = Object.keys(TWG_MANIFEST.ops) as TwgOpName[];
