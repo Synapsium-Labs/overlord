@@ -213,15 +213,23 @@ describe('the passphrase-only notice (D-161)', () => {
   };
 
   it('says NOTHING on a box with no gate — CCRC_AUTH is off by default', async () => {
-    // THE GUARD THAT MATTERS MOST. This fixture is otherwise identical to the
-    // one below — signed in, zero passkeys — so `mode: 'off'` is the only
-    // thing keeping the line off the screen. Every default OSS install is
-    // this box, and "add a passkey" on a box with no gate at all is advice
-    // about a lock that does not exist.
+    // The default install reports no gate and omits setup readiness.
     supportBrowser();
     stubFetch({ authed: true, passkeysEnrolled: 0, mode: 'off' });
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
+    await settle();
+    expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
+  });
+
+  // Contradictory responses isolate each guard even when setup looks possible.
+  it.each([
+    ['gate off', { ...PASSPHRASE_ONLY, mode: 'off' }],
+    ['signed out', { ...PASSPHRASE_ONLY, authed: false }],
+  ])('ignores positive setup readiness when %s', async (_reason, status) => {
+    supportBrowser();
+    stubFetch(status);
+    renderFleet(<FleetScreen store={makeStore()} />);
     await settle();
     expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
   });

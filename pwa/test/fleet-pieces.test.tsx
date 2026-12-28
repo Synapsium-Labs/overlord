@@ -194,6 +194,8 @@ describe('each banner draws exactly when its check says it shows', () => {
       cleanup();
     }
     expect(statuses.map(passkeyNoticeShows)).toEqual([false, false, false, true]);
+    expect(passkeyNoticeShows({ ...ready, mode: 'off' })).toBe(false);
+    expect(passkeyNoticeShows({ ...ready, authed: false })).toBe(false);
   });
 });
 
