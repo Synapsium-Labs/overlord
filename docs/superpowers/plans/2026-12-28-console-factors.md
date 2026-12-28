@@ -6,9 +6,9 @@
 
 ```horkos-slices
 slice: factor-state
-  scenarios: TBD-factor-stage, TBD-factor-commit, TBD-factor-fault
+  scenarios: TBD-factor-stage, TBD-factor-commit, TBD-factor-fault, TBD-factor-inventory, TBD-factor-restore
 slice: factor-authentication
-  scenarios: TBD-factor-login, TBD-factor-replay, TBD-factor-policy
+  scenarios: TBD-factor-login, TBD-factor-replay, TBD-factor-policy, TBD-factor-budget
 slice: factor-recovery
   scenarios: TBD-factor-recover, TBD-factor-rotate
 slice: factor-experience
@@ -16,6 +16,8 @@ slice: factor-experience
 ```
 
 ## Security review first
+
+Before this sequence, separately specify, review and verify passkey mutation confirmation and operator-only host recovery. Verify that a changed session, expired confirmation or concurrent key change cannot finish a registration. Rehearse a lost sole key without granting a session or weakening confirmation. Keep the existing readiness read independent of these policy changes.
 
 Map every session issuance, refresh, passphrase check, passkey change, CLI reset, machine credential and recovery operation to a specific authority and failure mode. Record the decision for each in the specification before marking it ready. Resolve key storage, durable activation, restore and downgrade protection, dependency approval, throttling and expiry. Require review of both enrolment and lockout recovery. Do not issue credentials as part of this review.
 
