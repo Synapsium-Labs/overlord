@@ -18,6 +18,7 @@ import { localIO } from '../src/io.js';
 import { okAsk, okAsks } from './coordReadHelpers.js';
 import { questionsTestView } from '../src/coord/questions.js';
 import { doorInsOf } from './questionDoorIns.js';
+import { quietAtTestEnd } from './laneQuiet.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -90,8 +91,10 @@ function fixture() {
   const sent: PushPayload[] = [];
   const push = { notify: async (p: PushPayload) => { sent.push(p); } };
   const deps = { ...testDeps(home, runner), push: push as never, coord, io: localIO };
+  // Quieted when its test ends (#1275), so both watchers of a restart live through the whole case: a tick's delegation
+  // pass, never awaited, wrote its recovery and compaction lines after the file's end.
   const watcher = (withCoord = true): FleetWatcher =>
-    new FleetWatcher(withFakeClock(withCoord ? deps : { ...deps, coord: undefined }), new Bus(), 10_000);
+    quietAtTestEnd(new FleetWatcher(withFakeClock(withCoord ? deps : { ...deps, coord: undefined }), new Bus(), 10_000));
   const writeHook = (ask: unknown, state = 'waiting'): void => {
     writeFileSync(path.join(reg, `${CHILD}.hookstate.json`), JSON.stringify({
       v: 1, state, sessionId: `u-${CHILD}`, pid: 1, updatedAt: Date.now(), ask, subagents: [],
