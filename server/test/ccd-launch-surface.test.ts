@@ -675,9 +675,9 @@ describe('the Overlord\'s start line still gives way (#5345)', () => {
     expect(fresh).toContain('ccrc-role: You are the Overlord.');
     expect(again).toContain('ccrc-role: You are still the Overlord.');
   }, 60_000);
-  for (const [name, mark] of [['held', `.cc-sessions/${ID}.hold`], ['a child', `.cc-sessions/${ID}.child`],
-    ['one with its start line switched off', '.ccrc/ccrc-card-off']] as const) {
-    it(`an Overlord that is ${name} is told no role on either start`, () => {
+  for (const [name, mark] of [['that is held', `.cc-sessions/${ID}.hold`], ['that is a child', `.cc-sessions/${ID}.child`],
+    ['whose start line is switched off', '.ccrc/ccrc-card-off']] as const) {
+    it(`an Overlord ${name} is told no role on either start`, () => {
       const { fresh, again } = roleLines(mark);
       expect(fresh).not.toContain('ccrc-role:');
       expect(again).not.toContain('ccrc-role:');
