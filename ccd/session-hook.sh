@@ -3796,6 +3796,16 @@ case "$event" in
       [ -e "$CCRC_CARD_OFF" ] && return 0
       { [ -e "$REG/$id.child" ] || [ -L "$REG/$id.child" ]; } && return 0
       [ -e "$REG/$id.hold" ] && return 0
+      # THE OVERLORD'S OWN LINE (#5345), switched off until ccd sets `CCRC_LAUNCH_OWN_LINE=on` beside the launch profile. The
+      # switch says only "on": who the Overlord is stays the profile's role word, compared whole. Without both, the texts below.
+      local lp="${CCRC_LAUNCH_PROFILE:-}"
+      if [[ "${CCRC_LAUNCH_OWN_LINE:-}" == on && "${lp%%:*}" == overlord ]]; then
+        case "$src" in
+          resume|fork|compact) CARD_ROLE="ccrc-role: You are still the Overlord. If the \`ccrc-overlord\` skill is not loaded in this context, load it now." ;;
+          *) CARD_ROLE="ccrc-role: You are the Overlord. Load the \`ccrc-overlord\` skill now, before anything else, and act as it says: read your card, then take your work from your inbox door, in its order." ;;
+        esac
+        return 0
+      fi
       case "$src" in
         # compact keeps the short reminder: Claude Code re-attaches skills already invoked, so reloading would only spend tokens.
         resume|fork|compact) CARD_ROLE="ccrc-role: You are still this project's coordinator. If the \`ccrc-coordinator\` skill is not loaded in this context, load it now. Your children's questions and permission prompts come to you first; your own you work out from the programme's goals first; only operator-only decisions go to the operator." ;;
