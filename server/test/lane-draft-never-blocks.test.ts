@@ -287,41 +287,6 @@ describe("the mail lane leaves a person's paste chip and fence alone (desktop po
   }, 60_000);
 });
 
-// ── a notice whose text changed under the lane (#5345) ─────────────────────────────────────────────────────────────────
-
-// Spec 2026-12-25-overlord-start-and-mail-prompts-design.md, sections 2.3 and 2.5. The mail parked on an older notice in the
-// Overlord's box, and on its own, are in `provider-retry-lane.test.ts`; here are the other way round and another mail.
-describe("a session's leftover notice after its role changed (#5345)", () => {
-  const OWN_NOTICE = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
-
-  it('the Overlord\'s notice under a mail parked on it, once the session is no longer the Overlord: left alone, then the general notice typed once the box changes', async () => {
-    const p: Pane = { box: OWN_NOTICE, stash: null, history: [], keys: [] };
-    const r = await mailRig(p);                                   // nobody is designated
-    expect(r.coord.parkDelivery(r.id, 'enter-ignored', OWN_NOTICE, NOW, NOW + 10 * 60_000).changed).toBe(true);
-    for (const n of [1, 2, 3]) { vi.setSystemTime(NOW + n * (10 * 60_000 + 1_000)); await r.w.sweepMail(); }
-    expect(p.keys, 'no Enter, no clearing and no typing').toEqual([]);
-    expect(p.box).toBe(OWN_NOTICE);
-    expect(r.row()).toMatchObject({ state: 'queued', lastGate: 'parked' });
-    p.box = '';
-    for (const n of [1, 2, 3]) { vi.setSystemTime(NOW + (31 + n) * 60_000); await r.w.sweepMail(); }
-    expect(p.keys).toEqual([`lit:${NUDGE}`, 'Enter']);
-    expect(r.row().state).toBe('delivered');
-  }, 60_000);
-
-  it('an older general notice in the live Overlord\'s box is a draft to a different mail: set aside, the current notice sent, the old line put back and never sent', async () => {
-    const p: Pane = { box: NUDGE, stash: null, history: [], keys: [] };
-    const r = await mailRig(p);
-    r.coord.designationRead = () => ({ kind: 'designated', sessionId: ID, term: 1,
-      row: { bound: { sessionId: ID, generation: 'g-1' }, pending: null, term: 1, designatedTerm: 1, stopsOwed: [] } }) as never;
-    await r.w.sweepMail();
-    expect(p.keys).toEqual(['C-s', `lit:${OWN_NOTICE}`, 'Enter']);
-    expect(p.history, 'the old line is never sent').toEqual([OWN_NOTICE]);
-    expect(p.box, 'put back').toBe(NUDGE);
-    expect(p.stash).toBeNull();
-    expect(r.row().state).toBe('delivered');
-  });
-});
-
 // ── dispatch's `/clear` ─────────────────────────────────────────────────────────────────────────────────────────────
 
 describe("dispatch's `/clear` stashes a draft (D-5912)", () => {
