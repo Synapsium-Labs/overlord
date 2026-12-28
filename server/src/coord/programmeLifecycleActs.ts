@@ -146,6 +146,30 @@ export function openRunIdsOf(db: DatabaseSync, slug: string): number[] {
     .map((r) => r.id);
 }
 
+/** The sessions that claim an open run of the programme, one each, by id. */
+export function openClaimantsOf(db: DatabaseSync, slug: string): string[] {
+  return (db.prepare(`SELECT DISTINCT claimedBy AS s FROM runs WHERE program = ? AND claimedBy IS NOT NULL AND state NOT IN ${TERMINAL_SQL} ORDER BY claimedBy`)
+    .all(slug) as { s: string }[]).map((r) => r.s);
+}
+
+/** What a coordinator start needs of the programme: where its session is started, its title, and where its runs and plan stand. */
+export interface ProgrammeStartFacts {
+  readonly title: string;
+  readonly homeProject: string | null;
+  readonly lastWave: number | null;
+  readonly plan: { readonly epics: number; readonly tickets: number; readonly ticketsDone: number };
+}
+export function startFactsOf(db: DatabaseSync, slug: string): ProgrammeStartFacts {
+  const p = db.prepare('SELECT title, homeProject FROM programs WHERE slug = ?').get(slug) as { title: string; homeProject: string | null } | undefined;
+  if (p === undefined) throw new Error(`startFactsOf: no programme ${slug}`);
+  const { w } = db.prepare('SELECT max(wave) AS w FROM runs WHERE program = ?').get(slug) as { w: number | null };
+  // Dropped epics and tickets are not work the coordinator is asked to read.
+  const { e } = db.prepare("SELECT count(*) AS e FROM plan_epics WHERE program = ? AND state <> 'dropped'").get(slug) as { e: number };
+  const t = db.prepare("SELECT count(*) AS n, coalesce(sum(state = 'done'), 0) AS d FROM plan_tickets WHERE program = ? AND state <> 'dropped'")
+    .get(slug) as { n: number; d: number };
+  return { title: p.title, homeProject: p.homeProject, lastWave: w, plan: { epics: e, tickets: t.n, ticketsDone: t.d } };
+}
+
 // ── reads ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // The story's two sources, read by the whole story (`historyOf`) and by its pages (`historyPageOf`) alike: one SELECT and one

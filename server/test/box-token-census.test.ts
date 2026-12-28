@@ -257,6 +257,8 @@ const LEDGER_OPERATOR_DOORS = ['/api/waiting', '/api/items/:id', '/api/items/:id
   // Programme lifecycle W2: the operator's start, state and hand-over doors; the start takes the account gate, the state door's
   // pause works dark (`flag-off`) and its other edges and the hand-over take the step-up.
   '/api/programmes', '/api/programmes/:slug/state', '/api/programmes/:slug/coordinator',
+  // The coordinator start: the console's Resume and Start coordinator, behind the step-up.
+  '/api/programmes/:slug/coordinator/start',
   // Programme lifecycle W3: the backfill door; it previews with the session alone and applies behind the step-up.
   '/api/programmes/decisions',
   // Programme console C3: the Decisions tab's read, the programme's calls and the asks measure; session only, no box token.
