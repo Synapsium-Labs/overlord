@@ -675,7 +675,7 @@ describe('the four claimant rows send the question door family, and refuse local
       ['programme', 'remaining', 'prog-a', '--json', '-'],
       ['programme', 'outcome', 'prog-a', '--json', '-'],
       // Kit W3 PR B: the hand run's kit read.
-      ['kit', 'route', '--role', 'plain', '--project', 'project-a'],
+      ['kit', 'route', '--role', 'plain', '--project', 'project-a'], ['kit', 'show'],
       // Kit W4, Task 11: the credential gateway's two rows.
       ['gateway', 'tools'], ['gateway', 'call', '--service', 'linear', '--tool', 'linear_issue', '--json', '-'],
       ['work-state', 'set', '--json', '-'], ['work-state', 'show'],

@@ -111,6 +111,7 @@ import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
+import { registerKitDocumentRoutes } from './kit/documentRoutes.js';
 import { flowNeedsPortOf, routeWithKit } from './kit/kitDispatch.js';
 import { packageTemplateSourceOf } from './kit/templateSource.js';
 import { kitArmReadFor } from './kit/kitArmRead.js';
@@ -457,6 +458,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/kit', '/api/kit/drift', '/api/kit/seed', '/api/kit/installs',
   // The hand run's kit read (Kit W3 PR B): package names an operator wrote; a masked change fails `ccd kit-run`'s digest check.
   '/api/kit/route',
+  // The kit as one JSON document (Kit W26): the same names, locations and versions. Its digest is taken before this hook.
+  '/api/kit/document',
   // The console sign-in's reads (Kit W5): a sign-in view's `detail` is the store's own words; the callback's 303 carries a word
   // and no body. Neither holds a token, but the one hook masks them like every kit read.
   '/api/kit/services', '/api/kit/oauth/callback',
@@ -3471,6 +3474,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     masker: deps.masker ?? SHAPE_ONLY_MASKER });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
+  // The kit as one JSON document (Kit W26): one read, a session or the box token.
+  registerKitDocumentRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null, db: () => deps.coord?.db });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.
   // The hand run's kit read (Kit W3 PR B, `GET /api/kit/route`) checks the box token.
   registerKitRoutes(app, { gate: accountGate, db: () => deps.coord?.db, runCcd: deps.runCcd, fleetState: () => deps.fleetState,
