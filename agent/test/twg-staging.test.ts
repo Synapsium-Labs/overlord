@@ -513,7 +513,7 @@ declare -A TBK=([CCRC_TESTBOX_UNIT_MAX]=2h [CCRC_TESTBOX_RUN_MEMORY_MAX]=8G [CCR
   [CCRC_TESTBOX_OS_MIRROR]=http://mirror.example.invalid/)
 . "$TREE/deploy/testbox/box-steps"
 _tb_release_base() { KNOB=https://release.example.invalid/a; }
-SVC=ccrc-tb-svc PUSH=ccrc-tb-push PREFIX=ccrc-tb- RUNS=2 LISTEN_IP=192.0.2.1 LISTEN_FAM=4 LISTEN_PORT=7790 PROXY_IP=127.0.0.1 PROXY_FAM=4
+SVC=box-svc PUSH=box-push PREFIX=box- RUNS=2 LISTEN_IP=192.0.2.1 LISTEN_FAM=4 LISTEN_PORT=7790 PROXY_IP=127.0.0.1 PROXY_FAM=4
 tbs_egress_names
 tbs_users
 tbs_run_root_dirs
@@ -614,7 +614,7 @@ describe('the installed box, whatever the staging unit adds', () => {
     const box = await installedBox();
     expect(box.polkit()).toContain(`if (/${UNIT_NAME.source}/.test(unit) && `);
     expect(box.units()).toContain('ccrc-testbox-twg-capture.service');
-    expect(box.unit('ccrc-testbox-twg-capture.service').last('User')).toBe('ccrc-tb-twg');
+    expect(box.unit('ccrc-testbox-twg-capture.service').last('User')).toBe('box-twg');
     expect(boxPaths.runtimeDir).toBe(`/run/${box.unit('ccrc-testbox.service').last('RuntimeDirectory')!.split(/\s+/)[0]!}`);
     expect(box.names().map(([row]) => row)).toContain('twg');
     for (const [row] of box.names()) for (const v of ['v4', 'v6']) expect(Object.keys(box.held()), `${String(row)}_${v}`).toContain(`${String(row)}_${v}`);
