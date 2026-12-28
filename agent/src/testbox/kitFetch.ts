@@ -26,12 +26,15 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { TESTBOX_KIT_DEADLINE_MS } from '../../../shared/agent-protocol.js';
-import { checkKitTree, KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, type KitTree, type KitTreeEntry } from '../../../shared/kitCheck.js';
+import { checkKitTree, KIT_INSTALL_MAX_BYTES, KIT_INSTALL_MAX_FILES, type KitCheckResult, type KitTree, type KitTreeEntry } from '../../../shared/kitCheck.js';
 import {
-  isShowableName, KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitStateFrame,
+  KIT_CHECK_LIMITS, kitListingText, readKitCheck, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitRepoInstallSource, type KitStateFrame,
 } from '../../../shared/kitInstall.js';
 import { SERVICE_PATH, type Exec, type ExecResult } from './exec.js';
+import { Refuse, sayable, showablePath } from './kitRefuse.js';
 import { realGit, type Git } from './mirror.js';
+import { captureTwg, type TwgDeps } from './twgCapture.js';
+import { twgContentId } from './twgPackage.js';
 
 /** The per-file write cap on every git process: a pack or a checked-out file past it stops the process (decision 13). */
 export const KIT_FETCH_MAX_FILE_BYTES = 256 * 1024 * 1024;
@@ -75,19 +78,9 @@ export interface KitFetchDeps {
   readonly deadlineMs?: number;
   /** A test seam: also allow the `file` protocol, so a fixture repository can be fetched. Never set by the service. */
   readonly allowFile?: boolean;
+  /** The Atlassian CLI's release source (Kit wave 23); absent, that source is refused and a repository is fetched as before. */
+  readonly twg?: TwgDeps;
 }
-
-class Refuse extends Error {
-  constructor(readonly refusal: KitFetchRefusal, readonly detail: string) { super(detail); }
-}
-
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/g;
-/** A detail the frame reader takes: one line of at most 1000 characters, no control character. */
-const sayable = (s: string): string => s.replace(CONTROL, ' ').trim().slice(0, 1000);
-/** A repository path the operator is shown in a detail: one that fails the shared showable rule (a bidi override, an invisible
- *  filler, an unassigned code point) is named by that fact, never echoed. */
-const showablePath = (p: string): string => (isShowableName(p) ? p : '(a path with an unshowable character)');
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbb53904';
@@ -217,24 +210,97 @@ async function sha256File(file: string): Promise<string> {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
+type Verdict = Extract<KitCheckResult, { ok: true }>;
+type Packed = Pick<KitCheck, 'tarSha256' | 'tarBytes' | 'listing' | 'listingSha256'>;
+
+/** The checked packages of a tree in ONE tar, with fixed times, owners and order, and the listing of exactly what it holds. */
+async function packTree(deps: KitFetchDeps, dir: string, work: string, tree: KitTree, verdict: Verdict, isExpired: () => boolean): Promise<Packed> {
+  // The packages' directories, `pkg/<name>/…`, and the listing of exactly those directories.
+  const pkg = path.join(dir, 'pkg');
+  mkdirSync(pkg, { mode: 0o755 });
+  // The tar's `./` is this directory: its mode is the build's, never the process umask's.
+  chmodSync(pkg, 0o755);
+  const perPackage: { name: string; lines: string[] }[] = [];
+  for (const p of verdict.packages) {
+    const dest = path.join(pkg, p.name);
+    // The check decided where each package lives; the build never re-derives it.
+    const root = Object.hasOwn(verdict.roots, p.name) ? verdict.roots[p.name]! : null;
+    if (root === null) throw new Refuse('fetch-failed', `the check names no directory for ${p.name}`);
+    buildPackageDir(work, dest, root, tree.entries, p.wrapped ? { skill: p.plugin, version: p.version } : null);
+    perPackage.push({ name: p.name, lines: listingLinesOf(dest) });
+  }
+  const listing = kitListingText(perPackage);
+
+  const tarFile = path.join(dir, 'package.tar');
+  const packed = await (async (): Promise<ExecResult> => {
+    if (isExpired()) throw new Refuse('fetch-failed', 'the fetch passed its time bound');
+    return deps.tar('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--format=gnu', '-cf', tarFile, '-C', pkg, '.']);
+  })();
+  if (packed.status !== 0 || packed.killed) throw new Refuse('fetch-failed', `tar failed: ${sayable(packed.stderr).slice(-300)}`);
+  chmodSync(tarFile, 0o640);
+  const tarSha256 = await sha256File(tarFile);
+  const tarBytes = statSync(tarFile).size;
+  return { tarSha256, tarBytes, listing, listingSha256: createHash('sha256').update(listing).digest('hex') };
+}
+
+/** The check held to the server's own reader, then the install left as the desk expects it: the tar, and when it was checked. */
+function settle(deps: KitFetchDeps, dir: string, check: KitCheck): void {
+  // The server reads a check through the same reader; one it would refuse is refused here, with the word that says why.
+  if (readKitCheck(check) === null) throw new Refuse('unholdable', `the check is outside the bounds the server reads (a line over ${KIT_CHECK_LIMITS.lineChars} characters, or a name it does not hold)`);
+
+  for (const d of ['work', 'home', 'pkg']) rmSync(path.join(dir, d), { recursive: true, force: true });
+  writeFileSync(path.join(dir, 'checked-at'), `${deps.now()}\n`, { mode: 0o640 });
+}
+
+/** The Atlassian CLI's release (Kit wave 23): captured, laid out as a tree, then judged and packed as a repository's is. The id is a hash
+ *  over the archive, so the tree is judged once to know what to pack, and again under the id the archive gave. */
+async function twgBody(deps: KitFetchDeps, twg: TwgDeps, dir: string, installId: string, manifest: string, signal: AbortSignal): Promise<KitStateFrame> {
+  const { files, record } = await captureTwg(twg, deps.tar, deps.root, dir, manifest, signal);
+  const work = path.join(dir, 'work');
+  for (const f of files) {
+    const to = path.join(work, f.path);
+    mkdirSync(path.dirname(to), { recursive: true, mode: 0o750 });
+    writeFileSync(to, f.bytes, { flag: 'wx', mode: 0o640 });
+  }
+  const tree = readKitTree(work);
+  const source = { kind: 'twg-release', manifest } as const;
+  const judged = (commit: string): Verdict => {
+    const v = checkKitTree(source, commit, tree);
+    if (!v.ok) throw new Refuse(v.refusal, v.detail);
+    return v;
+  };
+  const packed = await packTree(deps, dir, work, tree, judged('0'.repeat(40)), () => signal.aborted);
+  const commit = twgContentId(record.manifest, record.sha256, packed.tarSha256);
+  const verdict = judged(commit);
+  const check: KitCheck = { commit, source: { name: verdict.sourceName, location: manifest }, packages: verdict.packages, ...packed, twg: record };
+  settle(deps, dir, check);
+  return { t: 'kit.state', installId, state: 'ended', refusal: null, detail: verdict.detail === null ? null : sayable(verdict.detail), check };
+}
+
 /** Fetch, check and pack one source. Answers an `ended` state carrying a check, or one carrying a refusal; it never throws for a
  *  refusal. The whole run is bounded by `deps.deadlineMs`. */
 export async function runKitFetch(deps: KitFetchDeps, installId: string, source: KitInstallSource): Promise<KitStateFrame> {
   const ended = (refusal: KitFetchRefusal | null, detail: string | null, check: KitCheck | null): KitStateFrame =>
     ({ t: 'kit.state', installId, state: 'ended', refusal, detail: detail === null ? null : sayable(detail), check });
   if (!KIT_INSTALL_ID_RE.test(installId)) return ended('fetch-failed', 'the install id is not an id', null);
+  // A service wired without the release's parts (an ordinary checkout, a test) takes no such source: said, never a repository fetch.
+  const twg = deps.twg;
+  if (source.kind === 'twg-release' && twg === undefined) return ended('fetch-failed', 'this service is not wired to capture the Atlassian CLI', null);
   const dir = kitInstallDir(deps.root, installId);
   let expired = false;
+  const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   const bound = new Promise<KitStateFrame>((resolve) => {
-    timer = setTimeout(() => { expired = true; resolve(ended('fetch-failed', 'the fetch passed its time bound', null)); }, deps.deadlineMs ?? TESTBOX_KIT_DEADLINE_MS);
+    timer = setTimeout(() => { expired = true; stop.abort(); resolve(ended('fetch-failed', 'the fetch passed its time bound', null)); }, deps.deadlineMs ?? TESTBOX_KIT_DEADLINE_MS);
     timer.unref();
   });
   const task = (async (): Promise<KitStateFrame> => {
     try {
       mkdirSync(kitDirsRoot(deps.root), { recursive: true, mode: 0o750 });
       try { mkdirSync(dir, { mode: 0o750 }); } catch { return ended('fetch-failed', 'that install id is already in use', null); }
-      const done = await body(deps, dir, installId, source, () => expired);
+      const done = source.kind === 'twg-release'
+        ? await twgBody(deps, twg!, dir, installId, source.manifest, stop.signal)
+        : await body(deps, dir, installId, source, () => expired);
       if (done.refusal !== null) rmSync(dir, { recursive: true, force: true });
       return done;
     } catch (e) {
@@ -250,10 +316,9 @@ export async function runKitFetch(deps: KitFetchDeps, installId: string, source:
   }
 }
 
-async function body(deps: KitFetchDeps, dir: string, installId: string, source: KitInstallSource, isExpired: () => boolean): Promise<KitStateFrame> {
+async function body(deps: KitFetchDeps, dir: string, installId: string, source: KitRepoInstallSource, isExpired: () => boolean): Promise<KitStateFrame> {
   const work = path.join(dir, 'work');
   const home = path.join(dir, 'home');
-  const pkg = path.join(dir, 'pkg');
   mkdirSync(work, { mode: 0o750 });
   mkdirSync(home, { mode: 0o700 });
   const blocks = String(Math.ceil(deps.maxFileBytes / KIT_ULIMIT_BLOCK_BYTES));
@@ -358,42 +423,9 @@ async function body(deps: KitFetchDeps, dir: string, installId: string, source: 
   const verdict = checkKitTree(source, commit, tree);
   if (!verdict.ok) throw new Refuse(verdict.refusal, verdict.detail);
 
-  // The packages' directories, `pkg/<name>/…`, and the listing of exactly those directories.
-  mkdirSync(pkg, { mode: 0o755 });
-  // The tar's `./` is this directory: its mode is the build's, never the process umask's.
-  chmodSync(pkg, 0o755);
-  const perPackage: { name: string; lines: string[] }[] = [];
-  for (const p of verdict.packages) {
-    const dest = path.join(pkg, p.name);
-    // The check decided where each package lives; the build never re-derives it.
-    const root = Object.hasOwn(verdict.roots, p.name) ? verdict.roots[p.name]! : null;
-    if (root === null) throw new Refuse('fetch-failed', `the check names no directory for ${p.name}`);
-    buildPackageDir(work, dest, root, tree.entries, p.wrapped ? { skill: p.plugin, version: p.version } : null);
-    perPackage.push({ name: p.name, lines: listingLinesOf(dest) });
-  }
-  const listing = kitListingText(perPackage);
-
-  const tarFile = path.join(dir, 'package.tar');
-  const packed = await (async (): Promise<ExecResult> => {
-    if (isExpired()) throw new Refuse('fetch-failed', 'the fetch passed its time bound');
-    return deps.tar('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner', '--format=gnu', '-cf', tarFile, '-C', pkg, '.']);
-  })();
-  if (packed.status !== 0 || packed.killed) throw new Refuse('fetch-failed', `tar failed: ${sayable(packed.stderr).slice(-300)}`);
-  chmodSync(tarFile, 0o640);
-  const tarSha256 = await sha256File(tarFile);
-  const tarBytes = statSync(tarFile).size;
-
-  const check: KitCheck = {
-    commit, source: { name: verdict.sourceName, location: source.repo }, packages: verdict.packages, tarSha256, tarBytes, listing,
-    listingSha256: createHash('sha256').update(listing).digest('hex'),
-  };
-  // The server reads a check through the same reader; one it would refuse is refused here, with the word that says why.
-  if (readKitCheck(check) === null) throw new Refuse('unholdable', `the check is outside the bounds the server reads (a line over ${KIT_CHECK_LIMITS.lineChars} characters, or a name it does not hold)`);
-
-  rmSync(work, { recursive: true, force: true });
-  rmSync(home, { recursive: true, force: true });
-  rmSync(pkg, { recursive: true, force: true });
-  writeFileSync(path.join(dir, 'checked-at'), `${deps.now()}\n`, { mode: 0o640 });
+  const packed = await packTree(deps, dir, work, tree, verdict, isExpired);
+  const check: KitCheck = { commit, source: { name: verdict.sourceName, location: source.repo }, packages: verdict.packages, ...packed };
+  settle(deps, dir, check);
 
   const notes = [
     ...(gitlinks.length === 0 ? [] : [`Left out: ${gitlinks.length} submodule${gitlinks.length === 1 ? '' : 's'} (${gitlinks.slice(0, 5).map(showablePath).join(', ')}${gitlinks.length > 5 ? ', …' : ''}) are not fetched.`]),

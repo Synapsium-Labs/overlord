@@ -77,10 +77,10 @@ describe('the gateway tools (Kit W4 Task 1)', () => {
         issuer: 'https://mcp.atlassian.com', lane: 'kit-gateway-oauth',
       },
       // Kit wave 23: a store package, so it is not among the built-in service packages (D-9983)
-      twg: { kind: 'cli', package: 'ccrc-twg', tool: 'twg', lane: 'kit-gateway-cli' },
+      twg: { kind: 'cli', package: 'ccrc-twg@twg-release', tool: 'twg', lane: 'kit-gateway-cli' },
     });
     expect(GATEWAY_SERVICE_PACKAGES).toEqual(['ccrc-linear', 'ccrc-atlassian']);
-    expect(isGatewayServicePackage('ccrc-twg')).toBe(false);
+    expect(isGatewayServicePackage('ccrc-twg@twg-release')).toBe(false);
     expect(isGatewayServicePackage('ccrc-atlassian')).toBe(true);
     expect(LAUNCH_CREDENTIAL_HEADER).toBe('x-ccrc-launch-credential');
   });

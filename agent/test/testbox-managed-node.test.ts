@@ -182,6 +182,7 @@ function units(fx: Fx, o: { toolsExit?: number } = {}) {
     },
     async stop() { /* nothing to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
   return { sys, ran, toolsStarts, started, release: () => release() };
 }
@@ -201,6 +202,7 @@ function heldTools(fx: Fx, report: string = 'result\tnoop\n') {
     },
     async stop() { /* nothing to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
   return { sys, starts, release: (): void => { gates.shift()?.(); } };
 }

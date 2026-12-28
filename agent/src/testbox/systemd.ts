@@ -6,7 +6,7 @@
 import type { Exec } from './exec.js';
 
 /** The polkit rule's regex (TB7's `deploy/testbox/polkit/50-ccrc-testbox.rules` spells the same one). */
-export const UNIT_NAME = /^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools)\.service$/;
+export const UNIT_NAME = /^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools|twg-capture)\.service$/;
 
 export class UnitRefusal extends Error {}
 
@@ -27,6 +27,7 @@ export const units = {
   clean: (k: number | 'install'): string => checkUnit(`ccrc-testbox-clean@${k === 'install' ? k : slot(k)}.service`),
   install: (): string => checkUnit('ccrc-testbox-install.service'),
   tools: (): string => checkUnit('ccrc-testbox-tools.service'),
+  twgCapture: (): string => checkUnit('ccrc-testbox-twg-capture.service'),
 };
 
 /** How a unit's main process ended: its exit, a signal as 128 plus its number, the shell's reading. */
@@ -37,6 +38,9 @@ export interface SystemManager {
   run(unit: string): Promise<UnitEnd>;
   stop(unit: string): Promise<void>;
   active(unit: string): Promise<boolean>;
+  /** Whether the system manager has the unit at all (`LoadState`; `active` answers a missing unit and a stopped one alike). Null when
+   *  it did not say: a manager that does not answer is never read as a unit that is not there. Needs no root. */
+  loaded(unit: string): Promise<boolean | null>;
 }
 
 /** `show`'s `Key=Value` lines to a map. */
@@ -110,6 +114,12 @@ export function systemctlManager(short: Exec, long: Exec, systemctl = 'systemctl
       const r = await exec(systemctl, ['show', '-p', 'ActiveState', checkUnit(unit)]);
       const s = parseShow(r.stdout).get('ActiveState');
       return s === 'active' || s === 'activating' || s === 'deactivating' || s === 'reloading';
+    },
+    async loaded(unit) {
+      const r = await exec(systemctl, ['show', '-p', 'LoadState', checkUnit(unit)]);
+      const s = parseShow(r.stdout).get('LoadState');
+      if (r.status !== 0 || r.killed || s === undefined || s === '') return null;
+      return s === 'loaded';
     },
   };
 }

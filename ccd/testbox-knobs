@@ -219,8 +219,8 @@ _tb_box_policy() {
   done
   svc="${TBK[CCRC_TESTBOX_SERVICE_USER]-}"; push="${TBK[CCRC_TESTBOX_PUSH_USER]-}"; pre="${TBK[CCRC_TESTBOX_RUN_USER_PREFIX]-}"
   if [ "$svc" = "$push" ]; then TB_POLICY_WHY="the service user and the push user are the same account ($svc)"; return 1; fi
-  for k in "$svc" "$push"; do   # a run user (`<prefix>install` or `<prefix><n>`) runs a pull request's code: it is neither of the two
-    if [ "$k" = "${pre}install" ] || { [[ "$k" == "$pre"* ]] && [[ "${k#"$pre"}" =~ ^[0-9]+$ ]]; }; then
+  for k in "$svc" "$push"; do   # a run user (`<prefix>install` or `<prefix><n>`) runs a pull request's code, `<prefix>twg` a vendor's: neither of the two is one
+    if [ "$k" = "${pre}install" ] || [ "$k" = "${pre}twg" ] || { [[ "$k" == "$pre"* ]] && [[ "${k#"$pre"}" =~ ^[0-9]+$ ]]; }; then
       TB_POLICY_WHY="the service user and the push user are not run users: $k is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes"; return 1
     fi
   done

@@ -141,6 +141,9 @@ tbs_egress_names() {
     done < <(cat -- "$SYSROOT/etc/apt/sources.list" "$SYSROOT"/etc/apt/sources.list.d/*.list "$SYSROOT"/etc/apt/sources.list.d/*.sources 2>/dev/null | grep -E '^[[:space:]]*(deb|URIs:)[[:space:]]' | grep -Eo '[a-z]+://[^[:space:]]+')
   fi
 
+  # The Atlassian CLI's release origin (Kit wave 23): the one host the service fetches the pinned release from.
+  EGRESS+=("twg"$'\t'"teamwork-graph.atlassian.com")
+
   # Each name once: package sources name one host on several lines (a release, its updates, its backports), and the
   # egress resolver reads every line.
   declare -A seen_egress=()
@@ -191,7 +194,7 @@ tbs_users_ok() {
   # A user name the box file names is an account this installer made, or none yet: a name that is already an account of
   # something else (root, a person, another service) is refused, because the name is written into the polkit rule, the box
   # file's group, the token's owner and the run users' units. The installer marks the accounts it makes with TBI_USER_MARK.
-  for u in "$SVC" "$PUSH" "${PREFIX}install" $(for ((i = 1; i <= RUNS; i++)); do printf '%s%s ' "$PREFIX" "$i"; done); do
+  for u in "$SVC" "$PUSH" "${PREFIX}install" "${PREFIX}twg" $(for ((i = 1; i <= RUNS; i++)); do printf '%s%s ' "$PREFIX" "$i"; done); do
     entry=$(_sys getent passwd "$u" 2>/dev/null) || continue
     IFS=: read -r _ _ _ _ gecos _ <<<"$entry"
     [ "$gecos" = "$TBI_USER_MARK" ] || refuse "the user $u already exists and this installer did not make it; name an account of the test box's own in the box file"
@@ -256,6 +259,8 @@ tbs_users() {
   user "$PUSH" "$SYSROOT/var/lib/$PUSH" /usr/bin/git-shell
   for ((i = 1; i <= RUNS; i++)); do user "$PREFIX$i" /nonexistent /usr/sbin/nologin; done
   user "${PREFIX}install" /nonexistent /usr/sbin/nologin
+  # The Atlassian CLI's own user (Kit wave 23): it owns nothing and joins no other group.
+  user "${PREFIX}twg" /nonexistent /usr/sbin/nologin
   _sys usermod -a -G "$TBI_GIT_GROUP" "$SVC" || fail "cannot add $SVC to $TBI_GIT_GROUP"
   _sys usermod -a -G "$TBI_GIT_GROUP" "$PUSH" || fail "cannot add $PUSH to $TBI_GIT_GROUP"
   # The box file: root's, the service user's group, 0640, so the run users cannot read it (D-7451). Never a value.
@@ -274,6 +279,8 @@ tbs_run_root_dirs() {
   for d in results logs out registry handover captures; do dir 0750 "$SVC" "$SVC" "$ROOT/$d"; done
   for ((i = 1; i <= RUNS; i++)); do dir 0750 "$SVC" "$SVC" "$ROOT/out/$i"; done
   dir 0750 "$SVC" "$SVC" "$ROOT/out/install"
+  # The Atlassian CLI's checked binary (Kit wave 23): the service places it, and the capture's user reads and runs it.
+  dir 0755 "$SVC" "$SVC" "$ROOT/twg"
 }
 
 # Phase 5: the push user's one authorized_keys line, and the forced command's link in git-shell-commands.
@@ -346,6 +353,8 @@ tbs_units() {
   dropin ccrc-testbox-clean@.service $'[Service]\n'"RuntimeMaxSec=$max"
   # The install unit is a oneshot (its last step runs after npm ci exits), whose bound is TimeoutStartSec= (D-8964).
   dropin ccrc-testbox-install.service $'[Service]\n'"User=${PREFIX}install"$'\n'"IPAddressAllow=$proxy_net"$'\n'"TimeoutStartSec=$max"
+  # The Atlassian CLI's capture (Kit wave 23): its own user. Its five minutes are the unit's, not the box file's.
+  dropin ccrc-testbox-twg-capture.service $'[Service]\n'"User=${PREFIX}twg"
   caps=$'[Slice]\n'"MemoryMax=$(k CCRC_TESTBOX_RUN_MEMORY_MAX)"$'\n'"MemorySwapMax=$(k CCRC_TESTBOX_RUN_SWAP_MAX)"$'\n'"CPUQuota=$(k CCRC_TESTBOX_RUN_CPU_QUOTA)"
   dropin ccrc-testbox-run-.slice "$caps"
   dropin ccrc-testbox-install.slice "$caps"

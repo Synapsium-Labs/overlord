@@ -15,7 +15,7 @@ import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, awaitsOperator, commitOf, detailLineOf, hookLineOf, installReadWords, installRefusalText, manifestNameLineOf, newestInstallOf,
+  EMPTY_FORM, INSTALL_WORDS as IW, SOURCE_CHOICES, TWG_CAPTURE_SOURCE, awaitsOperator, commitOf, detailLineOf, hookLineOf, installReadWords, installRefusalText, manifestNameLineOf, newestInstallOf,
   partRowsOf, startsLineOf, pollMsOf, refusalSentenceOf, showsTrustBox, sizeOf, sourceLineOf, sourceOfForm, trustLabelOf, unreadLineOf, updateLineOf,
   wrappedLineOf, type InstallForm, type SourceChoice,
 } from './kitInstallWords';
@@ -83,6 +83,10 @@ export function KitInstallPart({ ctx, seeded }: { readonly ctx: SectionCtx; read
     setNoSource(false);
     void door.run(() => api.startKitInstall(source), () => [], reread);
   };
+  const capture = (): void => {
+    setNoSource(false);
+    void door.run(() => api.startKitInstall(TWG_CAPTURE_SOURCE), () => [], reread);
+  };
   const trustKey = newest === null ? '' : `${newest.id}:${newest.revision}`;
   const trusting = newest !== null && showsTrustBox(newest) && trust.key === trustKey && trust.on;
   const confirm = (v: KitInstallView): void => {
@@ -129,6 +133,12 @@ export function KitInstallPart({ ctx, seeded }: { readonly ctx: SectionCtx; read
           <Button variant="primary" size="fit" disabled={off || seeded === false} onClick={start}>{door.busy ? IW.checking : IW.check}</Button>
         </div>
       </fieldset>
+      <div data-kit-install-capture>
+        <p className="kit-note">{IW.twgCaptureNote}</p>
+        <div className="kit-actions">
+          <Button variant="ghost" size="fit" disabled={off || seeded === false} onClick={capture}>{door.busy ? IW.twgCapturing : IW.twgCapture}</Button>
+        </div>
+      </div>
       {seeded === false && <p className="kit-warning" role="status" data-kit-install-seedfirst>{IW.seedFirst}</p>}
       {noSource && <p className="kit-warning" role="status" data-kit-install-nosource>{IW.noSource}</p>}
       {read === null && kept === null ? <p className="kit-note" role="status">{W.loading}</p> : readNote !== null && <p className="kit-note" role="status" data-kit-unread="install">{readNote}</p>}

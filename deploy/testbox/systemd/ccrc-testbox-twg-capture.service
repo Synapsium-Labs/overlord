@@ -1,0 +1,30 @@
+# The Atlassian CLI's capture (Kit wave 23, slice 3; spec docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md,
+# sections 3.3 and 5.1): it runs the pinned release the service has checked, and leaves the commands it reports and the
+# skills it installs for the service to read. Started by the service only, once per capture.
+#
+# The vendor's program runs here as a user of its own, whose name the installer writes into
+# ccrc-testbox-twg-capture.service.d/50-ccrc-testbox.conf: no network, no credential, nothing of the service's, and the
+# install unit's memory and processor caps (its slice). It writes under its runtime directory and nowhere else. That
+# directory is kept after the unit stops, so the service can read what is in it, as data nobody vouches for; the next
+# capture empties it first. Five minutes at most, whatever the box file allows the other units.
+[Unit]
+Description=ccrc test box: the Atlassian CLI capture
+
+[Service]
+Type=exec
+User=ccrc-tb-twg
+Slice=ccrc-testbox-install.slice
+ExecStart=@@TOOLS@@/current/node @@TREE@@/server/dist/server/src/kit/twgCaptureProgram.js @@ROOT@@/twg
+RuntimeDirectory=ccrc-testbox-twg-capture
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+RuntimeMaxSec=5min
+UMask=0022
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectProc=invisible
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RemoveIPC=yes
+ProtectSystem=strict

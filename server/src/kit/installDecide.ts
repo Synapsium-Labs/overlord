@@ -1,9 +1,13 @@
 // L1 policy, context C12 (Kit): `installActOf`, what the operator's Confirm or Decline of one install may do (Kit W25, plan
 // Decisions 6 and 12). Pure: the install as the console read it, the act, the body, the clock and the facts arrive as arguments.
 // The doors read, ask this, and act on the verdict; they decide nothing.
+import { createHash } from 'node:crypto';
 import type { KitSource } from '../../../shared/kit.js';
 import { seededOf } from './decideKit.js';
-import { KIT_INSTALL_TTL_MS, type KitCheck, type KitInstallSource, type KitInstallView } from '../../../shared/kitInstall.js';
+import {
+  KIT_INSTALL_TTL_MS, KIT_TWG_PLUGIN, KIT_TWG_SOURCE_NAME, type KitCheck, type KitFetchRefusal, type KitInstallSource, type KitInstallView,
+} from '../../../shared/kitInstall.js';
+import { TWG_MANIFEST } from '../../../shared/twgManifest.js';
 
 export type InstallAct = 'confirm' | 'decline';
 export type InstallActRefusal = 'not-checked' | 'expired' | 'stale-revision' | 'fleet-not-ready' | 'busy';
@@ -66,24 +70,45 @@ export function installStartRefusalOf(
 
 // ─── The source's name (plan Decision 3), the delivery's rule and the box's answers ───────────────────────────────────
 
+/** The source row a check's packages are stored under. A repository is a `github` row at its `owner/repo`. The Atlassian CLI's
+ *  release is an `other` row at the address the release is served from, which stays the same when a later manifest pins a later
+ *  release (the manifest's id does not), so an update is never read as another source. */
+export function sourceRowOf(source: { name: string; location: string }): Pick<KitSource, 'kind' | 'location'> {
+  return source.name === KIT_TWG_SOURCE_NAME
+    ? { kind: 'other', location: new URL(TWG_MANIFEST.release.addresses.binary).origin }
+    : { kind: 'github', location: source.location };
+}
+
 /** True when a source row of the check's name already stands as another repository: another kind, or another location. A
  *  GitHub repository's owner and name are case-insensitive, so the location is compared without regard to case and the kind
  *  exactly. Its packages and its trust must never go to that row, so the check refuses `source-name-taken` when it is recorded,
  *  and `recordInstall` asks it again inside its transaction (a row may appear between the two). The ONE definition of both. */
 export function sourceNameTakenOf(source: { name: string; location: string }, held: Pick<KitSource, 'kind' | 'location'> | undefined): boolean {
-  return held !== undefined && (held.kind !== 'github' || held.location.toLowerCase() !== source.location.toLowerCase());
+  const row = sourceRowOf(source);
+  return held !== undefined && (held.kind !== row.kind || held.location.toLowerCase() !== row.location.toLowerCase());
 }
 
 /** Whether the box's check is of what the operator asked for (final review I3): the check's repository is the one typed (an
  *  `owner/repo` is case-insensitive), and its packages fit the kind asked. A plugin request yields exactly that plugin and
  *  nothing wrapped; a repository request yields exactly one package; a whole marketplace yields at least one plugin, none of
  *  them a wrapped skill. The box is trusted code, but the trust and the source row the server writes come from the check, so the
- *  server binds them to what the operator read on the screen. The `detail` is what the console shows beside the refusal word. */
+ *  server binds them to what the operator read on the screen. The `detail` is what the console shows beside the refusal word.
+ *
+ *  The Atlassian CLI's release is bound to this server's own pins (`twgCheckMatches`), and its source name is its own alone: a
+ *  repository's or a marketplace's check that carries it is refused whatever else it says. */
 export function checkMatchesSource(
-  check: Pick<KitCheck, 'source' | 'packages'>, asked: KitInstallSource,
-): { ok: true } | { ok: false; detail: string } {
-  if (check.source.location.toLowerCase() !== asked.repo.toLowerCase()) return { ok: false, detail: 'the check names another repository than the one asked for' };
-  const bad = (why: string): { ok: false; detail: string } => ({ ok: false, detail: `the check's packages do not fit what was asked for: ${why}` });
+  check: Pick<KitCheck, 'source' | 'packages'> & Partial<Pick<KitCheck, 'commit' | 'tarSha256' | 'twg'>>, asked: KitInstallSource,
+): { ok: true } | { ok: false; refusal: Extract<KitFetchRefusal, 'check-mismatch' | 'source-name-taken'>; detail: string } {
+  const other = (detail: string) => ({ ok: false as const, refusal: 'check-mismatch' as const, detail });
+  if (asked.kind === 'twg-release') {
+    const why = twgCheckMatches(check, asked.manifest);
+    return why === null ? { ok: true } : other(why);
+  }
+  if (check.source.name === KIT_TWG_SOURCE_NAME) {
+    return { ok: false, refusal: 'source-name-taken', detail: `the source name ${KIT_TWG_SOURCE_NAME} is kept for the Atlassian CLI's own release` };
+  }
+  if (check.source.location.toLowerCase() !== asked.repo.toLowerCase()) return other('the check names another repository than the one asked for');
+  const bad = (why: string) => other(`the check's packages do not fit what was asked for: ${why}`);
   const pkgs = check.packages;
   if (asked.kind === 'marketplace-plugin') {
     if (pkgs.length !== 1 || pkgs[0]!.plugin !== asked.plugin || pkgs[0]!.wrapped) return bad(`not exactly the plugin ${asked.plugin}`);
@@ -91,6 +116,29 @@ export function checkMatchesSource(
     if (pkgs.length !== 1) return bad('not exactly one package');
   } else if (pkgs.length < 1 || pkgs.some((p) => p.wrapped)) return bad('no plugin, or a wrapped skill among them');
   return { ok: true };
+}
+
+/** The content id of a captured release (spec 2026-12-23-kit-twg-test-box §4.2): forty hex characters over the manifest's id, the
+ *  binary's SHA-256 and the archive's, and the package's version is the first twelve. The box works it out the same way
+ *  (`agent/src/testbox/twgPackage.ts#twgContentId`) and the server never takes the box's word for it. */
+export const twgContentIdOf = (manifest: string, binarySha256: string, tarSha256: string): string =>
+  createHash('sha256').update([manifest, binarySha256, tarSha256].join('\n')).digest('hex').slice(0, 40);
+
+/** Why a capture's check is not of this server's own pinned release, or null when it is: the manifest asked for and the one the
+ *  contract names are this server's, so are the version and the binary's hash, the package is the one plugin under the reserved
+ *  name, and the id is the one worked out here. */
+function twgCheckMatches(check: Pick<KitCheck, 'source' | 'packages'> & Partial<Pick<KitCheck, 'commit' | 'tarSha256' | 'twg'>>, asked: string): string | null {
+  const { id, release } = TWG_MANIFEST;
+  if (asked !== id || check.source.location !== id) return 'the check is of another manifest than this server pins';
+  const [pkg] = check.packages;
+  if (check.source.name !== KIT_TWG_SOURCE_NAME || check.packages.length !== 1 || pkg === undefined || pkg.plugin !== KIT_TWG_PLUGIN || pkg.wrapped) {
+    return `the check does not hold exactly the package ${KIT_TWG_PLUGIN}@${KIT_TWG_SOURCE_NAME}`;
+  }
+  const { twg } = check;
+  if (twg === undefined || twg.manifest !== id || twg.version !== release.version || twg.sha256 !== release.sha256) return 'the recorded contract is of another release than this server pins';
+  const commit = twgContentIdOf(id, release.sha256, check.tarSha256 ?? '');
+  if (check.commit !== commit || pkg.version !== commit.slice(0, 12)) return 'the package\'s id is not the one this server works out for it';
+  return null;
 }
 
 /** The install's package names a flow draws on, from the flow layers the Kit page reads (`pinnedFlowLayersOf`): a met name in a

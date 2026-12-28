@@ -158,6 +158,7 @@ class FakeManager implements SystemManager {
   }
 
   async active(unit: string): Promise<boolean> { return this.running.has(unit) || this.forceActive.has(unit); }
+  async loaded(): Promise<boolean> { return true; }
 }
 
 class Sink implements Conn {
@@ -504,6 +505,18 @@ describe('systemd.ts: the static unit names only, the polkit rule\'s regex', () 
     const stdout = args[0] === 'show' ? (args.includes('ActiveState') ? 'ActiveState=active\n' : 'ExecMainCode=2\nExecMainStatus=15\nResult=signal\n') : '';
     return { status: 0, stdout, stderr: '', killed: killedStart && args[0] === 'start' };
   };
+  it('`loaded` tells a unit that is there from one that is not, and answers null when the system manager did not say (Kit wave 23)', async () => {
+    const asked: string[][] = [];
+    const answer = (r: { status: number; stdout: string; killed?: boolean }) => systemctlManager(
+      async (file, args) => { asked.push([file, ...args]); return { stderr: '', killed: false, ...r }; }, async () => { throw new Error('the long bound is for a start'); }, 'systemctl');
+    expect(await answer({ status: 0, stdout: 'LoadState=loaded\n' }).loaded(units.twgCapture())).toBe(true);
+    for (const s of ['not-found', 'masked', 'error']) expect(await answer({ status: 0, stdout: `LoadState=${s}\n` }).loaded(units.twgCapture()), s).toBe(false);
+    expect(await answer({ status: 1, stdout: 'LoadState=not-found\n' }).loaded(units.twgCapture()), 'a call that failed').toBeNull();
+    expect(await answer({ status: 0, stdout: 'LoadState=not-found\n', killed: true }).loaded(units.twgCapture()), 'a call that was stopped').toBeNull();
+    expect(await answer({ status: 0, stdout: '' }).loaded(units.twgCapture()), 'no answer').toBeNull();
+    expect(new Set(asked.map((x) => x.join(' ')))).toEqual(new Set(['systemctl show -p LoadState ccrc-testbox-twg-capture.service']));
+    await expect(answer({ status: 0, stdout: 'LoadState=loaded\n' }).loaded('ccrc-agent.service')).rejects.toThrow(/not a test box unit/);
+  });
   it('runs `systemctl start --wait` under the long bound, `show` and `stop` under the short one, and a refused name reaches no exec', async () => {
     const short: string[][] = [];
     const long: string[][] = [];

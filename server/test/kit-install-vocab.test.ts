@@ -99,7 +99,8 @@ describe('the refusal vocabularies', () => {
 
   it('keeps the words the plan names', () => {
     expect(KIT_FETCH_REFUSAL_SENTENCE['over-size']).toBe('The package is larger than the store takes (64 MiB or 2,000 files).');
-    expect(KIT_FETCH_REFUSALS).toHaveLength(15);
+    // 15, and the Atlassian CLI release's two (Kit wave 23): the release that fails a check, and the box not applied yet.
+    expect(KIT_FETCH_REFUSALS).toHaveLength(17);
     expect(KIT_DELIVERY_REFUSALS).toHaveLength(17);
     // M7 (check-mismatch, store-unreadable), M3 (kit-disk-full) and D-9971 (seed-first): each has its own sentence
     for (const w of ['check-mismatch', 'store-unreadable'] as const) expect(KIT_FETCH_REFUSAL_SENTENCE[w].length).toBeGreaterThan(10);

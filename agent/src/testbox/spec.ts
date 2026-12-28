@@ -19,6 +19,10 @@
 // `Z` a doomed pristine key the privileged first step removes, and `C`, `E`, `A` for `runner` (`npm ci` from the
 // lockfile alone, in `build/<package>`, HOME `install/run/home`).
 //
+// Kit wave 23 (spec 2026-12-23-kit-twg-test-box-design.md, section 5.1): an install spec that builds the terminal module of the box's
+// own release has no `Y`. It names the release's tag, `L`, and the Node version, `Q`, instead, and `install-post` then places that
+// one file in that release's tree and makes no pristine install.
+//
 // The environment is built from empty (spec §2.3): `PATH` with the box's tools first (the set current when the spec
 // is built, TB6), `HOME` the run's empty home, `TMPDIR` = `CCRC_TESTBOX_RUN_TMPDIR`, `LANG`, `TERM`, the three worker
 // names, `CCRC_CHROME` (the current set's, read when each prepare starts, TB6), `CI` only when the local invocation
@@ -219,7 +223,9 @@ function records(recs: readonly string[]): Buffer {
 
 /** The install unit's spec (spec §2.2 "Pristine installs"). */
 export interface InstallSpec {
+  /** What the build is for: an install key's pristine install, or the terminal module of a release (`terminalModule.ts`). */
   readonly key: string;
+  readonly release?: { readonly tag: string; readonly node: string };
   readonly runDir: string;
   readonly installUser: string;
   readonly out: string;
@@ -252,8 +258,16 @@ export function buildInstallSpec(
   };
 }
 
+/** `specs/install` for the terminal module of the release `tag`, built under `node`. */
+export function buildTerminalSpec(
+  key: string, pkg: string, tag: string, node: string, inputs: readonly InstallInput[], s: SpecSettings,
+): InstallSpec {
+  return { ...buildInstallSpec(key, pkg, inputs, [], s), release: { tag, node } };
+}
+
 export function encodeInstallSpec(spec: InstallSpec): Buffer {
-  const recs: string[] = [SPEC_HEADER, `Y${spec.key}`, `D${spec.runDir}`, `U${spec.installUser}`, `O${spec.out}`,
+  const what = spec.release === undefined ? [`Y${spec.key}`] : [`L${spec.release.tag}`, `Q${spec.release.node}`];
+  const recs: string[] = [SPEC_HEADER, ...what, `D${spec.runDir}`, `U${spec.installUser}`, `O${spec.out}`,
     `M${spec.reportMaxBytes}`, `S${spec.serviceUser}`, `P${spec.package}`];
   for (const i of spec.inputs) recs.push(`T${i.path}`, `V${Buffer.from(i.bytes).toString('base64')}`);
   for (const k of spec.doomed) recs.push(`Z${k}`);

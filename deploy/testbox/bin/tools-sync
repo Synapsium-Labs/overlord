@@ -23,7 +23,8 @@
 #   4. Chrome for Testing linux64 at the measured version over HTTPS, unpacked to `<tools>/chrome/<version>`, its
 #      system libraries (the build's own `deb.deps`) from the OS mirror; no hash is compared (D-7422), the download's
 #      sha256 is recorded in the report;
-#   5. python3, git and tmux at the measured versions, strace and jq at the distribution's, through the package
+#   5. python3, git and tmux at the measured versions, strace, jq, make and g++ (the last two build the release's
+#      terminal module, `install-post`) at the distribution's, through the package
 #      manager and its own signature check (never an option that skips it), from the spec's OS mirror (D-7423);
 #   6. the new set staged whole (a directory of links under `<tools>/sets/`) and the verified release copied to
 #      `<tools>/release/<tag>` (root's, no group or other write) with its server/ and agent/ production dependencies
@@ -483,8 +484,8 @@ _tbt_main() {
     _tbt_apt_pins "$t" "${TBT_V[$t]}" || _tbt_fail "$t" "the OS mirror has no $t ${TBT_V[$t]}"
     pins+=("${TBT_PINS[@]}")
   done
-  _tbt_apt install -y --no-install-recommends --allow-downgrades "${pins[@]}" strace jq >/dev/null \
-    || _tbt_fail python3 "the package manager refused ${pins[*]} strace jq"
+  _tbt_apt install -y --no-install-recommends --allow-downgrades "${pins[@]}" strace jq make g++ >/dev/null \
+    || _tbt_fail python3 "the package manager refused ${pins[*]} strace jq make g++"
   _tbt_step switch
   _tbt_make_set || _tbt_fail switch "$TBT_WHY"
   if [ "$inst" != "$TBT_REL" ]; then
