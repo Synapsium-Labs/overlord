@@ -901,7 +901,7 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
   it('one held while it was only planned, and renewal switched on again before the next pass, goes back at its time limit and owes nothing', async () => {
     const f = await clearing(); f.turn('shadow'); await f.act(); f.turn('live');
     // Until the limit the walk stands, and no second call is planned for it.
-    for (let i = 0; i < 3; i += 1) { f.pass(); await f.act(); }
+    for (let i = 0; i < 3; i += 1) { f.pass(); expect(f.planned().filter((p) => p.act.kind === 'renew'), `pass ${i + 1}`).toEqual([]); await f.act(); }
     expect([f.calls(), answers(f), f.gen()!.state, f.level(), f.s.liveCheck().state]).toEqual([0, ['refused'], 'clearing', 'full', 'passed']);
     f.wait(3_600_000); f.pass();
     expect(f.gen()).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false });

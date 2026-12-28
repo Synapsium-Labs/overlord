@@ -58,8 +58,9 @@ export function causeWords(cause: string): { readonly text: string; readonly kno
 
 /** What the session's frame says of the renewal behind `generation-degraded` (#5670): it stopped, it is under way, or the session
  *  runs: `unverified` where the frame carries the reason (`marked`), else `running`, which is a session never checked or a
- *  verified one whose level on the page is an old answer. `unknown`: no frame says, or the walk is a rehearsal (the lane is in
- *  shadow), which starts no renewal; the cause's own sentence is drawn then. */
+ *  verified one whose level on the page is an old answer; a rehearsal sends no phase, so it reads as the running session it is.
+ *  `unknown`: no frame says, or a live renewal has not ended yet after renewal was switched off (`renewing` with the lane in
+ *  shadow); the cause's own sentence is drawn then. */
 export type RenewalHold = 'stopped' | 'renewing' | 'unverified' | 'running' | 'unknown';
 export function renewalHoldOf(g: SessionGenerationView | null, marked: boolean): RenewalHold {
   if (g === null || g.kind !== 'live') return 'unknown';
@@ -68,15 +69,21 @@ export function renewalHoldOf(g: SessionGenerationView | null, marked: boolean):
   return marked ? 'unverified' : 'running';
 }
 
-/** The cause in the recovery panel, by that state. `renewing` is true whether the call is refused, and the session goes on as it
- *  was, or a new conversation waits for its check: it claims neither, and no outcome. */
+/** The cause in the recovery panel, by that state. None says when Chat ends: another limit may stay after the check passes or the
+ *  renewal ends. `renewing` is true whether the call is refused, and the session goes on as it was, or a new conversation waits
+ *  for its check: it claims neither, and no outcome. */
 export const renewalHoldWords: Readonly<Record<RenewalHold, string>> = {
   stopped: 'The last renewal stopped before the session was ready.',
-  renewing: 'A renewal is in progress. The session has Chat only for now.',
-  unverified: 'The session is not verified yet. It has Chat only until a live check passes.',
-  running: 'The session has Chat only for now.',
+  renewing: 'A renewal is in progress. The session has Chat only.',
+  unverified: 'This session still needs a live check.',
+  running: 'The session has Chat only.',
   unknown: ladderCauseWords['generation-degraded'],
 };
+
+/** The two-failures safeguard (`probes-failed-twice`) in the recovery panel: a line of its own, whatever the renewal does, since
+ *  only the operator's Clear removes it. */
+export const PROBES_SAFEGUARD_WORDS = 'Two renewal checks failed. A safeguard limits this session to chat. Neither a renewal nor a live check '
+  + 'clears it. Check the renewal result and review the safeguard under Authority before clearing it.';
 
 /** What a condition's effect does, in words. An effect kind this build does not know is drawn by its kind. */
 export function effectWords(effect: LadderEffect): string {

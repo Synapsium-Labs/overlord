@@ -5,7 +5,7 @@ import { heardSessions } from '../../fleet/useHeard';
 import { useFleetStore } from '../../stores/fleet';
 import { useLadder, useOverlordStore } from '../../stores/overlord';
 import { overlordGateOf } from '../../overlord/overlordSettingsWords';
-import { causeWords, renewalHoldOf, renewalHoldWords, rungLabel } from '../../overlord/ladderWords';
+import { PROBES_SAFEGUARD_WORDS, causeWords, renewalHoldOf, renewalHoldWords, rungLabel } from '../../overlord/ladderWords';
 import { generationLine, renewLine } from '../../session/generationWords';
 import { requestRenewal } from '../../session/requestRenewal';
 import { useRenewRow, useRenewWatch } from '../../session/renewRequestStore';
@@ -41,18 +41,18 @@ export function OverlordRecovery({ id }: { id: string }) {
       <div className="ovs-level" data-limited={hold === 'stopped' || cause || held}><Icon name="history" size={20} />Session status
         <span>{level ? level.effectiveRung === 'chat' ? 'Chat only' : rungLabel(level.effectiveRung) : 'Authority unavailable'}</span>
       </div>
-      {causes.map(c => <p key={c.cause}>{c.cause === 'generation-degraded' ? renewalHoldWords[hold]
-        : c.cause === 'probes-failed-twice' ? 'Two renewal checks failed. A safeguard limits this session to chat.'
-        : causeWords(c.cause).text}</p>)}
+      {causes.filter(c => c.cause !== 'probes-failed-twice').map(c =>
+        <p key={c.cause}>{c.cause === 'generation-degraded' ? renewalHoldWords[hold] : causeWords(c.cause).text}</p>)}
+      {/* The safeguard's own line, with its guidance: the next step below speaks of the renewal only, and never clears it. */}
+      {held && <p>{PROBES_SAFEGUARD_WORDS}</p>}
       <p>{!action ? 'Renewal is unavailable until Fleet confirms a live session.'
         : !action.enabled && action.title ? action.title
-        : hold === 'renewing' ? 'Nothing to do while the renewal runs. The result shows here when it ends.'
+        : hold === 'renewing' ? 'When the renewal ends, its result shows here.'
         : !action.enabled ? 'Waiting for Fleet to confirm the request.'
         : shadow ? 'Shadow mode records a request without starting a renewal.'
         : hold === 'stopped' ? 'Renew the session to repeat the checks. Existing safeguards stay in place.'
         : cause && hold === 'unverified' ? 'The session is checked again when it next reads its card. A renewal also starts a new check.'
         : cause ? 'If a live check is still owed, it runs when the session next reads its card.'
-        : held ? 'Check the renewal result and review the safeguard under Authority before clearing it.'
         : 'Renew to start a fresh session with a handover of the current work.'}</p>
       {status && <p role="status" className="ovs-generation" title={status.title ?? undefined}>{status.text}</p>}
     </div>
