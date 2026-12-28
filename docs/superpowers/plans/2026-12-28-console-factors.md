@@ -1,0 +1,33 @@
+# Deliver authenticator sign-in and protected recovery
+
+[Issue #5889](https://github.com/Synapsium-Labs/overlord/issues/5889) · [Specification](../specs/2026-12-28-console-factors-design.md)
+
+## Slices
+
+```horkos-slices
+slice: factor-state
+  scenarios: TBD-factor-stage, TBD-factor-commit, TBD-factor-fault
+slice: factor-authentication
+  scenarios: TBD-factor-login, TBD-factor-replay, TBD-factor-policy
+slice: factor-recovery
+  scenarios: TBD-factor-recover, TBD-factor-rotate
+slice: factor-experience
+  scenarios: TBD-factor-privacy
+```
+
+## Security review first
+
+Map every session issuance, refresh, passphrase check, passkey change, CLI reset, machine credential and recovery operation to a specific authority and failure mode. Record the decision for each in the specification before marking it ready. Resolve key storage, durable activation, restore and downgrade protection, dependency approval, throttling and expiry. Require review of both enrolment and lockout recovery. Do not issue credentials as part of this review.
+
+## Delivery
+
+For each slice use a fresh main after the previous merge. Coordinate IDs and rehearse Promise generation. Open a tests-only PR, prove each new expected failure without its marker and preserve existing controls. Only after the tests merge, implement and sync the register with the kit on a new branch. Require exact-head preflight, technical review, hosted checks and normal queue validation throughout. Keep all issuance unreachable until all dependent controls are present.
+
+1. Test the domain with disposable encrypted storage and an injected clock. Inject failures on each persistence boundary. Prove that an interrupted activation cannot create an unprotected account. Verify old clients and downgrade handling before enabling writes.
+2. Exercise the real request gate, login and same-session confirmation using isolated fixtures. Run concurrent submissions, stale generations, browser swaps, replay after restart and clock changes. Check that a partial proof cannot mint a privileged cookie.
+3. Test restricted recovery independently against every protected route. Verify spent-code races, interrupted replacement and rotation. Exercise restore, loss of key material and operator recovery without changing any real session.
+4. Connect the reviewed controls to Security and login. Check screen reader announcements, keyboard navigation, paste, QR and manual entry, cancellation, expiry and return on phone and desktop. Update the manual and rehearse loss of the only device on a disposable installation.
+
+## Release boundary
+
+Require independent security review and explicit release authorization. Stop if any access becomes weaker, a replay succeeds, an enrolled operator can be silently downgraded or a secret reaches an unintended surface. Disable new enrolments on failure while retaining verification for existing enrolments. Never roll back to a build that cannot enforce active protection.
