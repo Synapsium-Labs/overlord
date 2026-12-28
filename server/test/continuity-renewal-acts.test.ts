@@ -27,6 +27,7 @@ import type { AttemptAction } from '../../shared/overlord-designation.js';
 import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
 import { CARDED_NUDGE_AT_MS, HOLD_OFF_MS, LEAST_AGE_MS, RENEWAL_BUDGET_S, RENEWAL_LANE_PERIOD_MS, STATE_DEADLINE_S } from '../../shared/continuity.js';
 import { fakeTime, FAKE_T0, type FakeTime } from './fakeTime.js';
+import { cardShown } from './sim/cardShown.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -165,7 +166,7 @@ function readCard(f: Fx, at = f.t.ports.clock.wall(), facts: CardFacts = SNAPSHO
   snaps += 1;
   const id = `snap-r${snaps}`; const hash = `${'c'.repeat(60)}${String(1000 + snaps)}`;
   if (!f.s.insertSnapshot({ id, sessionId: COORD, at, facts: snapshotFactsJson(facts), hash }).ok) throw new Error('snapshot');
-  if (!f.s.insertCardRead({ sessionId: COORD, uuid: f.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at }).ok) throw new Error('read');
+  if (!f.s.insertCardRead({ sessionId: COORD, uuid: f.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at, shown: cardShown(snapshotFactsJson(facts)) }).ok) throw new Error('read');
 }
 /** Answer the open round with every question graded `grade`. */
 function answer(f: Fx, grade: 'pass' | 'fail'): void {
@@ -2513,19 +2514,18 @@ describe('wave 356, the late proof: a degraded generation that proves itself lea
     expect(f.gen().state).toBe('degraded');
   });
 
-  // Fix round 1 (F7 b). LI: the late round's empty-compose path, fed with its proof (mutant LI, `startPassedEvent(eff.state,
-  // undefined)` there, leaves the generation degraded). LJ: only a read of the CURRENT card opens the late round (mutant LJ,
+  // Fix round 1 (F7 b). LI: the late round's empty-compose path, which proves nothing (#5670; wave 356 fed it as the proof). LJ: only a read of the CURRENT card opens the late round (mutant LJ,
   // `cardReadCurrent: true`, opens one over a superseded read).
-  it('LI: a late card with nothing to ask over a measured snapshot proves the stay on the read\'s pass: active, the item settled', async () => {
+  it('LI: a late card with nothing to ask over a measured snapshot proves nothing: degraded, its item open, and asked nothing (#5670)', async () => {
     const f = await cardedThenDegraded();
     f.t.advance(PERIOD);
     readCard(f, f.t.ports.clock.wall(), { ...SNAPSHOT_FACTS, runs: { kind: 'read', value: [] }, itemsRaised: { kind: 'read', value: [] } });
     f.t.advance(1_000);
     await f.cycle();
-    expect(f.gen()).toMatchObject({ n: 2, state: 'active', proven: true });
+    expect(f.gen()).toMatchObject({ n: 2, state: 'degraded', proven: false });
     expect(f.s.openProbeRound(COORD)).toMatchObject({ ok: true, rows: [] });
-    expect(f.s.db.prepare(ITEMS_OF(2)).all()).toEqual([{ id: expect.any(Number), state: 'done' }]);
-    expect(f.logs.some((l) => /n=2: it proved itself late, so item \d+ was settled/.test(l))).toBe(true);
+    expect(f.s.db.prepare(ITEMS_OF(2)).all()).toEqual([{ id: expect.any(Number), state: 'open' }]);
+    expect(f.logs.some((l) => /n=2: it proved itself late, so item \d+ was settled/.test(l))).toBe(false);
   });
 
   it('LJ: a read in the stay of a card that a newer one replaced opens no round: degraded with its item', async () => {
@@ -2537,7 +2537,7 @@ describe('wave 356, the late proof: a degraded generation that proves itself lea
     const newer = { id: 'snap-lj-newer', hash: `${'d'.repeat(60)}0002` };
     expect(f.s.insertSnapshot({ id: older.id, sessionId: COORD, at, facts, hash: older.hash }).ok).toBe(true);
     expect(f.s.insertSnapshot({ id: newer.id, sessionId: COORD, at: at + 1, facts, hash: newer.hash }).ok).toBe(true);
-    expect(f.s.insertCardRead({ sessionId: COORD, uuid: f.registry[0]!.uuid!, snapshotId: older.id, hash: older.hash, pages: 1, at: at + 2 }).ok).toBe(true);
+    expect(f.s.insertCardRead({ sessionId: COORD, uuid: f.registry[0]!.uuid!, snapshotId: older.id, hash: older.hash, pages: 1, at: at + 2, shown: cardShown(facts) }).ok).toBe(true);
     for (let i = 0; i < 3; i += 1) { f.t.advance(PERIOD); await f.cycle(); }
     expect(f.s.openProbeRound(COORD)).toMatchObject({ ok: true, rows: [] });
     expect(f.gen()).toMatchObject({ n: 2, state: 'degraded' });

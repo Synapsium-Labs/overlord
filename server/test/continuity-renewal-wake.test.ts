@@ -20,6 +20,7 @@ import { operatorTypedAfter, wakeKeyOf } from '../src/continuity/renewalFeed.js'
 import * as feed from '../src/continuity/renewalFeed.js';
 import { startKeyOf, MINT_START_KIND_MAP } from '../src/coord/moveScope.js';
 import { snapshotFactsJson } from '../src/continuity/card.js';
+import { cardShown } from './sim/cardShown.js';
 import type { CompactionLine } from '../src/continuity/compactions.js';
 import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
@@ -364,7 +365,7 @@ function readCard(r: Rig): void {
   const id = `snap-w${snaps}`; const hash = `${'d'.repeat(60)}${String(2000 + snaps)}`;
   const at0 = r.wall();
   if (!r.s.insertSnapshot({ id, sessionId: COORD, at: at0, facts: snapshotFactsJson(SNAPSHOT_FACTS), hash }).ok) throw new Error('fixture: snapshot');
-  if (!r.s.insertCardRead({ sessionId: COORD, uuid: r.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at: at0 }).ok) throw new Error('fixture: card read');
+  if (!r.s.insertCardRead({ sessionId: COORD, uuid: r.registry[0]!.uuid!, snapshotId: id, hash, pages: 1, at: at0, shown: cardShown(snapshotFactsJson(SNAPSHOT_FACTS)) }).ok) throw new Error('fixture: card read');
 }
 function answer(r: Rig, grade: 'pass' | 'fail'): void {
   const open = r.s.openProbeRound(COORD);

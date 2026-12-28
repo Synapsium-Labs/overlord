@@ -192,7 +192,8 @@ export class ReadinessLane {
       if (!gen.ok) return gen;
       if (gen.row === null) return { ok: true, value: null };
       const e = p.effective(gen.row);
-      return { ok: true, value: { state: e.state, deadlineAt: e.deadlineAt, proven: gen.row.proven, startReportedAt: gen.row.startReportedAt, n: gen.row.n } };
+      return { ok: true, value: { state: e.state, deadlineAt: e.deadlineAt, proven: gen.row.proven, startReportedAt: gen.row.startReportedAt, n: gen.row.n,
+        ...(gen.row.notVerified ? { notVerified: true } : {}) } };
     }, (detail) => ({ ok: false as const, detail }));
     const restarts = !identity.ok ? identity
       : safe(() => p.restartsSince(identity.value, now - READINESS_RESTART_WINDOW_MS), (detail) => ({ ok: false as const, detail }));

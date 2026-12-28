@@ -24,6 +24,13 @@ const CARD_RENDERER_MAP: Readonly<Record<CardRenderer, true>> = {
   overlord: true, coordinator: true, worker: true, reviewer: true, plain: true, none: true,
 };
 export const CARD_RENDERERS = Object.keys(CARD_RENDERER_MAP) as readonly CardRenderer[];
+export function isCardRenderer(v: unknown): v is CardRenderer {
+  return typeof v === 'string' && (CARD_RENDERERS as readonly string[]).includes(v);
+}
+
+/** What one recorded read of a card showed (#5670, spec 2026-12-26-renewal-checks-design.md section 2): the renderer that drew
+ *  it and the keys of the sections trimming kept, never their text. A renewal check asks only about these. */
+export interface CardShown { readonly card: CardRenderer; readonly kept: readonly string[] }
 
 /** The card's budget, counted as a tool result (C38: 15k tokens). */
 export const CARD_BUDGET_TOKENS = 15_000;

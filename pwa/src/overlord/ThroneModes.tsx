@@ -8,6 +8,7 @@ import type { OverlordChat } from './useOverlordChat';
 import { useThroneInbox, type Decision, type Action } from './useThroneInbox';
 import type { FleetRead, useFleetReview } from './SincePart';
 import { adviceContext, reviewEntries, type ReviewEntry } from './fleetReview';
+import { causeWords } from './ladderWords';
 import { useItemActs, LiftCapControl } from '../ledgers/ItemActs';
 import { LimitWaitRow } from '../ledgers/LimitWaitRow';
 import { sessionPath } from '../lib/routes';
@@ -142,7 +143,7 @@ function ReviewCap({ run }: { run: NonNullable<ReviewEntry['cap']> }) {
   return <><LiftCapControl run={run} acts={acts} />{sheets}</>;
 }
 
-function DecisionAuthority() {
+export function DecisionAuthority() {
   const ladder = useOverlordStore(s => s.ladder);
   if (ladder.state !== 'answered') return <p className="tm-meta">Authority unavailable. Check the original request.</p>;
   const { effectiveRung, binding = [] } = ladder.value;
@@ -152,7 +153,7 @@ function DecisionAuthority() {
     {effectiveRung === 'chat' ? 'Chat only · Discuss here, then decide in the original control.'
       : effectiveRung === 'off' ? 'Overlord is off. Use the original control.'
       : 'Chat does not submit a decision.'}
-    {degraded && ' Recovery requires a successful renewal.'}
+    {degraded && ` ${causeWords('generation-degraded').text}.`}
     {failed && ' Renewal checks failed.'}
     {(failed || degraded) && <a className="tm-all" href="/settings/overlord">Review authority <Icon name="chevron-right" /></a>}
   </p>;

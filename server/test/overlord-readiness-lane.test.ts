@@ -709,6 +709,17 @@ describe('the ready clock is the ready row\'s own session (R2)', () => {
   });
 });
 
+describe('a session that runs and is not verified (#5670)', () => {
+  it('reads ready like a verified one, where a start still being checked reads renewing: its authority is the ladder\'s to hold', async () => {
+    const h = harness();
+    h.s.gen = genRow({ state: 'active', proven: false, notVerified: 'nothing-fair' });
+    await h.pass(UP());
+    expect((await h.pass(UP(), 1_000))?.word).toBe('ready');
+    h.s.gen = genRow({ state: 'active', proven: false, notVerified: null });
+    expect((await h.pass(UP(), 1_000))?.word).toBe('renewing');
+  });
+});
+
 describe('a crash loop whose generation never proved (R3)', () => {
   it('two restarts counted over an unproved generation: restarting, then renewing, never ready; the third mint reads dead with one push', async () => {
     const h = harness();

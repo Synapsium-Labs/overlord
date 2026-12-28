@@ -15,6 +15,11 @@
 // chosen rung with no binding cause; otherwise Not restored", read as a standing condition of the row: `docs/superpowers/programs/overlord/w410-renew-control.md`). A degraded
 // renewal reported instead reads Not restored with the step it stopped at, from the frame.
 //
+// RENEWED, NOT VERIFIED (#5670). A new generation that runs and is not verified carries the frame's `notVerified` and its word
+// (`sessionNotVerifiedOf`). The row then says that, whatever the ladder answers: the Overlord is held at Chat only for that
+// reason, which is no failed step of its renewal. Once a frame no longer carries it, the outcome is read as above, for the
+// Overlord from a ladder answer issued after that frame. The server decides; this module only reads the mark.
+//
 // A PRESS ON A DEGRADED GENERATION. That failure is not this request's outcome: the request waits until a walk of it is seen
 // (a phase that is not degraded, another number, or another step), and only then does degraded read Not restored.
 //
@@ -35,6 +40,8 @@ import type { LadderWire } from '../../../shared/overlord-ladder';
 import type { RenewalTrigger } from '../../../shared/continuity';
 
 type LiveGeneration = Extract<SessionGenerationView, { kind: 'live' }>;
+/** The frame's not verified mark, as its one reader answers it (`sessionNotVerifiedOf`). */
+type NotVerified = { readonly why: string };
 
 /** The generation a press was sent on: its place in the line, whether it read degraded (at which step), and whether a walk
  *  was already in flight (`renewing`). */
@@ -57,7 +64,7 @@ export type RenewDoor = 'sent' | 'live' | 'pending';
  *     request pressed on a degraded generation; `inFlight` once a frame showed a walk in flight after the press (or the press
  *     was made mid-walk);
  *   - `verifying`: the Overlord's generation advanced to `n` and reads live; the newest ladder answer to a read numbered above
- *     `mark` decides;
+ *     `mark` decides, once no frame says it is not verified (`unverified`: the last one did);
  *   - `renewed`: a session that is not the Overlord advanced to `n` and reads live;
  *   - `stopped`: a degraded renewal was reported instead.
  * `press` numbers the press, so an answer of an earlier press never moves a later one.
@@ -65,7 +72,8 @@ export type RenewDoor = 'sent' | 'live' | 'pending';
 export type RenewRequest =
   | { readonly kind: 'waiting'; readonly press: number; readonly pressed: RenewPressed; readonly door: RenewDoor; readonly walked: boolean;
       readonly inFlight: boolean }
-  | { readonly kind: 'verifying'; readonly press: number; readonly term: number; readonly n: number; readonly mark: number }
+  | { readonly kind: 'verifying'; readonly press: number; readonly term: number; readonly n: number; readonly mark: number;
+      readonly unverified?: boolean }
   | { readonly kind: 'renewed'; readonly press: number; readonly term: number; readonly n: number }
   | { readonly kind: 'stopped'; readonly press: number };
 
@@ -92,8 +100,9 @@ function walkSeen(p: RenewPressed, g: LiveGeneration): boolean {
 /** What one frame does to a request. `overlord`: the session's role is the Overlord's. `ladderIssued`: the number of the newest
  *  ladder read issued so far (the store's `ladderIssued()`). `readLadder`: the request has just seen the Overlord's advance, so
  *  the ladder is read now (that read is numbered above the mark). `next` null: the request is over and the row says nothing. A
- *  frame with no live generation (none, unmeasured or unknown) tells nothing, and the request is kept. */
-export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord: boolean, ladderIssued: number):
+ *  frame with no live generation (none, unmeasured or unknown) tells nothing, and the request is kept. `notVerified`: the
+ *  frame's own mark, or null. */
+export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord: boolean, ladderIssued: number, notVerified: NotVerified | null = null):
   { readonly next: RenewRequest | null; readonly readLadder: boolean } {
   const keep = { next: r, readLadder: false };
   if (g.kind !== 'live') return keep;
@@ -121,7 +130,13 @@ export function observeRenew(r: RenewRequest, g: SessionGenerationView, overlord
     case 'renewed':
       if (g.phase === 'degraded') return { next: { kind: 'stopped', press: r.press }, readLadder: false };
       // Another walk, or another generation: this request's renewal is behind it.
-      return g.phase === null && sameGeneration(g, r) ? keep : { next: null, readLadder: false };
+      if (g.phase !== null || !sameGeneration(g, r)) return { next: null, readLadder: false };
+      if (r.kind === 'verifying' && notVerified !== null && r.unverified !== true) return { next: { ...r, unverified: true }, readLadder: false };
+      // Verified by a later check: the ladder's answers so far were read while it was not, so a new one decides.
+      if (r.kind === 'verifying' && notVerified === null && r.unverified === true) {
+        return { next: { kind: 'verifying', press: r.press, term: r.term, n: r.n, mark: ladderIssued }, readLadder: true };
+      }
+      return keep;
     case 'stopped':
       return g.phase === 'degraded' ? keep : { next: null, readLadder: false };
     default:
@@ -143,6 +158,7 @@ export type RenewRow =
   | { readonly kind: 'none' }
   | { readonly kind: 'requested' }
   | { readonly kind: 'renewed'; readonly overlord: boolean }
+  | { readonly kind: 'not-verified'; readonly why: string }
   | { readonly kind: 'not-restored'; readonly why: { readonly kind: 'step'; readonly step: GenerationStopStep | null }
       | { readonly kind: 'rung'; readonly ladder: LadderWire } };
 
@@ -160,10 +176,12 @@ export function serverHoldsRenew(g: SessionGenerationView): boolean {
 }
 
 /** The row for a request (null: none), the frame it is drawn with, and the ladder's newest answer. A request the server holds
- *  reads Requested whatever this page last decided (F7): a new Renew now after a local Renewed waits too. */
-export function renewRowOf(r: RenewRequest | null, g: SessionGenerationView, ladder: LadderAnswer): RenewRow {
+ *  reads Requested whatever this page last decided (F7): a new Renew now after a local Renewed waits too. `notVerified` is the
+ *  frame's own mark (#5670), which speaks before the ladder. */
+export function renewRowOf(r: RenewRequest | null, g: SessionGenerationView, ladder: LadderAnswer, notVerified: NotVerified | null = null): RenewRow {
   if (serverHoldsRenew(g)) return { kind: 'requested' };
   if (r === null) return RENEW_ROW_NONE;
+  if (notVerified !== null && (r.kind === 'renewed' || r.kind === 'verifying')) return { kind: 'not-verified', why: notVerified.why };
   switch (r.kind) {
     case 'waiting': return { kind: 'requested' };
     case 'renewed': return { kind: 'renewed', overlord: false };

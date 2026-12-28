@@ -11,7 +11,7 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { FleetSession } from '../../../shared/api';
-import { sessionGenerationOf } from '../../../shared/sessionGeneration';
+import { sessionGenerationOf, sessionNotVerifiedOf } from '../../../shared/sessionGeneration';
 import { overlordRole } from '../fleet/sessionFacts';
 import {
   RENEW_ROW_NONE, observeRenew, renewPressedOf, renewRowOf, type LadderAnswer, type RenewDoor, type RenewRequest, type RenewRow,
@@ -66,7 +66,7 @@ export function settleRenew(id: string, press: number, answer: Exclude<RenewDoor
 /** What the row says for `session` now, read outside React (the command gate, at the moment it runs). */
 export function renewRowNow(session: FleetSession | null): RenewRow {
   if (session === null) return RENEW_ROW_NONE;
-  return renewRowOf(requestOf(session.id), sessionGenerationOf(session), ladderAnswerOf(useOverlordStore.getState()));
+  return renewRowOf(requestOf(session.id), sessionGenerationOf(session), ladderAnswerOf(useOverlordStore.getState()), sessionNotVerifiedOf(session));
 }
 
 /** What the row says for `session`, for the card. */
@@ -75,7 +75,8 @@ export function useRenewRow(session: FleetSession | null): RenewRow {
   const ladder = useOverlordStore((s) => s.ladder);
   const ladderSeq = useOverlordStore((s) => s.ladderSeq);
   return useMemo(
-    () => (session === null ? RENEW_ROW_NONE : renewRowOf(request ?? null, sessionGenerationOf(session), ladderAnswerOf({ ladder, ladderSeq }))),
+    () => (session === null ? RENEW_ROW_NONE
+      : renewRowOf(request ?? null, sessionGenerationOf(session), ladderAnswerOf({ ladder, ladderSeq }), sessionNotVerifiedOf(session))),
     [session, request, ladder, ladderSeq],
   );
 }
@@ -86,7 +87,7 @@ export function useRenewWatch(session: FleetSession | null): void {
   useEffect(() => {
     if (session === null || request === undefined) return;
     const overlord = useOverlordStore.getState();
-    const step = observeRenew(request, sessionGenerationOf(session), overlordRole(session), overlord.ladderIssued());
+    const step = observeRenew(request, sessionGenerationOf(session), overlordRole(session), overlord.ladderIssued(), sessionNotVerifiedOf(session));
     if (step.next !== request) put(session.id, step.next);
     if (step.readLadder) void overlord.refresh();
   }, [session, request]);

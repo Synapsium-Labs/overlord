@@ -24,7 +24,7 @@
  */
 import {
   BYTES_PER_TOKEN, CARD_LEAD_ENDS, CARD_MAIL_MAX, CARD_PAGE_CHARS, NEXT_STEPS_CAP_BYTES, type CardCharacterName, type CardFacts, type CardGoal, type CardItem, type CardLeadEnd,
-  type CardMail, type CardMessage, type CardNextSteps, type CardReadyProgramme, type CardRenderer, type CardRun, type CardSection, type CardTimer, type CardWorkState, type Fact,
+  type CardMail, type CardMessage, type CardNextSteps, type CardReadyProgramme, type CardRenderer, type CardRun, type CardSection, type CardShown, type CardTimer, type CardWorkState, type Fact,
   cardNextStepsOf, cardReadyListOf, cardWorkStateOf,
 } from '../../../shared/continuity-card.js';
 import type { RatifiedByKind } from '../../../shared/ledgers.js';
@@ -707,6 +707,46 @@ const leftOutCount = (keys: readonly string[]): string => `Left out ${keys.lengt
  *  2026-12-12 §10.1; review 5916 F6). */
 const CLOSING_KEYS: ReadonlySet<string> = new Set([NEXT_STEPS_KEY]);
 
+/** The order `trimCard` drops the droppable sections in: the lowest rank first, and a tie in rank the later section first. */
+function dropOrder(s: readonly CardSection[]): number[] {
+  const order = s.map((_, i) => i).filter((i) => !s[i]!.keep).sort((a, b) => s[a]!.rank - s[b]!.rank || b - a);
+  return order;
+}
+
+/** The keys of the sections a card trimmed to `budgetTokens` shows, in the card's own order: every one but the first `leftOut`
+ *  of the drop order, which is what `trimCard` left out. The card's read is recorded with them (#5670). */
+export function keptSections(s: readonly CardSection[], budgetTokens: number): readonly string[] {
+  const dropped = new Set(dropOrder(s).slice(0, trimCard(s, budgetTokens).leftOut));
+  return s.filter((_, i) => !dropped.has(i)).map((x) => x.key);
+}
+
+/** The section that shows each row of a body fact a renewal check draws questions from (#5670): one section for a whole list,
+ *  or one a row. `itemsRaised` and `ledger` are drawn in `items`, whose rows are never trimmed. */
+const SHOWN_IN = {
+  runs: () => 'runs', claims: () => 'claims', items: () => 'items', messages: () => 'messages',
+  mail: (m: { readonly deliveryId: number }) => `mail:${m.deliveryId}`, note: (n: { readonly id: number }) => `note:${n.id}`,
+} as const;
+
+/** The facts a check may ask about (#5670, spec 2026-12-26-renewal-checks-design.md section 2): a snapshot's facts cut to what
+ *  the read of it showed. A fact the role's card does not draw (`BODY_FACTS`) reads as read and empty, so nothing asks about it
+ *  and a failed read of it holds no check back. A row stands only while its own section was kept. A fact the card draws and could
+ *  not read stays unmeasured. */
+export function shownFactsOf(f: CardFacts, shown: CardShown): CardFacts {
+  const draws = new Set<BodyFact>(BODY_FACTS[shown.card]);
+  const kept = new Set(shown.kept);
+  const rows = <T>(k: BodyFact, fact: Fact<readonly T[]>, keyOf: (row: T) => string): Fact<readonly T[]> => {
+    if (!draws.has(k)) return { kind: 'read', value: [] };
+    return fact.kind === 'unmeasured' ? fact : { kind: 'read', value: fact.value.filter((r) => kept.has(keyOf(r))) };
+  };
+  return {
+    ...f,
+    runs: rows('runs', f.runs, SHOWN_IN.runs), claims: rows('claims', f.claims, SHOWN_IN.claims),
+    ledger: rows('ledger', f.ledger, SHOWN_IN.items), itemsRaised: rows('itemsRaised', f.itemsRaised, SHOWN_IN.items),
+    mailOutstanding: rows('mailOutstanding', f.mailOutstanding, SHOWN_IN.mail), notes: rows('notes', f.notes, SHOWN_IN.note),
+    messages: rows('messages', messagesFactOf(f), SHOWN_IN.messages),
+  };
+}
+
 /** Drops the lowest-ranked `keep: false` sections until the text fits, then adds one line naming how many it left out,
  *  before the closing sections (`CLOSING_KEYS`). Ties in rank drop the later section first.
  *  - The kept sections are measured alone first. When they exceed the budget, every droppable section is left out and a
@@ -718,7 +758,7 @@ export function trimCard(s: readonly CardSection[], budgetTokens: number): { rea
   const untrimmed = s.map((x) => x.text).join('\n');
   if (cardTokens(untrimmed) <= budgetTokens) return { text: untrimmed, leftOut: 0 };
   const keptTokens = cardTokens(s.filter((x) => x.keep).map((x) => x.text).join('\n'));
-  const order = s.map((_, i) => i).filter((i) => !s[i]!.keep).sort((a, b) => s[a]!.rank - s[b]!.rank || b - a);
+  const order = dropOrder(s);
   const dropped = new Set<number>();
   // The card's text with trimming's notices before the closing sections, which stay last (review 5916 F6).
   const assemble = (notices: readonly string[]): string => {

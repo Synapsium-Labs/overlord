@@ -162,6 +162,9 @@ export interface FeedFacts {
   /** In `clearing` (wave 356 fix round 1, F1): the registry's hibernated marker time (`SessionRecord.hibernatedAt`), measured
    *  `null` when the row carries no marker; unmeasured when the row was not read. Absent: not read, which feeds nothing. */
   readonly hibernatedAt?: Reading<number | null>;
+  /** In `probing` (#5670): the first start check was never asked, because what it is drawn from could not be read, this pass
+   *  included. At the time limit it ends not measured, never failed. Absent: not so. */
+  readonly startUnread?: boolean;
 }
 
 /** Did no try of this renewal end the session's conversation (wave 356)? `ccd hibernate --roll --fresh` always replaces the
@@ -269,6 +272,9 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
   if (f.state === 'clearing' && f.deadlineAt !== null && f.now >= f.deadlineAt && processKept(f.processStartedAt, f.episodeFrom, f.hibernatedAt)) {
     events.push({ kind: 'host-kept' });
   }
+  if (f.state === 'probing' && f.startUnread === true && f.deadlineAt !== null && f.now >= f.deadlineAt) {
+    return [...events, { kind: 'probes-unmeasured', why: 'facts-unread' }];
+  }
   if (f.deadlineAt !== null && f.now >= f.deadlineAt) events.push({ kind: 'deadline' });
   return events;
 }
@@ -285,6 +291,16 @@ export function renewAnswerEvent(r: RenewResult): GenEvent {
     case 'wake-unrestored': case 'unproven': case 'unreachable': return { kind: 'host-failed', afterEnd: true };
     default: { const never: never = r; return never; }
   }
+}
+
+/** Can a renewal's calls have ended the old conversation, for all they say (#5670)? Yes for a call with no answer, for an answer
+ *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them), and for calls
+ *  that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
+export function callsMayHaveEnded(calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false }): boolean {
+  return !calls.ok || calls.calls.some(({ answer }) => {
+    const e = answer === null ? null : renewAnswerEvent({ kind: answer } as RenewResult);
+    return !(e?.kind === 'host-failed' && e.afterEnd === false);
+  });
 }
 
 /** The try a generation owes a `renew` call for: its current try (`attempts`) while it is `clearing` and no call was
@@ -420,6 +436,7 @@ function afterStepOf(next: GenerationState): KillAfter | null {
 export function degradeWhy(from: GenerationState, event: GenEvent, about?: ItemAbout): string {
   if (event.kind === 'host-failed' && about === 'kill-failed') return KILL_FAILED_WHY;
   if (event.kind === 'probes') return 'its second probe round failed';
+  if (event.kind === 'probes-unmeasured') return 'it answered its first check wrongly, and its second check could not be measured';
   if (event.kind === 'host-gave-up') return 'ccd could not wake the fresh conversation';
   if (event.kind === 'disarmed') return 'the continuity row was switched off during the renewal';
   // Wave 361: the refusal's own words, which step refused and its detail (`renewalPreCall.ts#refusedBeforeCallEvent`).
@@ -451,6 +468,9 @@ export function actsOfStep(actions: readonly GenAction[], from: GenerationState,
   for (const a of actions) {
     if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });
     else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event, about), about, event.kind === 'refused-before-call' && event.lasting));
+    // #5670: a generation proven late from `active` was running and not verified, never degraded, so an item it settles is an
+    // earlier renewal's, in the words a later healthy renewal settles it with.
+    else if (a === 'settle-item' && event.kind === 'late-proof' && from === 'active') out.push({ kind: a, why: RENEWED_PROOF_WORDS, quiet: true });
     else if (a === 'settle-item' && event.kind === 'late-proof') out.push({ kind: 'settle-item', why: lateProofWords(event.readAt, event.passedAt) });
     else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });
   }

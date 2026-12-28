@@ -9,7 +9,7 @@
 import type { FleetSession } from '../../../shared/api';
 import { isRenewalTrigger, renewalTriggerWords } from '../../../shared/continuity';
 import {
-  sessionGenerationOf, type GenerationPhase, type GenerationStopStep, type SessionGenerationView,
+  isNotVerifiedWord, sessionGenerationOf, type GenerationPhase, type GenerationStopStep, type NotVerifiedWord, type SessionGenerationView,
 } from '../../../shared/sessionGeneration';
 import type { LadderWire } from '../../../shared/overlord-ladder';
 import { causeWords, rungLabel } from '../overlord/ladderWords';
@@ -119,6 +119,17 @@ export const STOP_STEP_WORDS: Readonly<Record<GenerationStopStep, string>> = {
 /** A degraded renewal whose step the server did not name, or named in a word this build does not know. */
 export const STEP_NOT_RECORDED = 'step not recorded';
 
+/** Why a renewed session is not verified (#5670), in fixed plain words: one per word the server sends. */
+export const NOT_VERIFIED_REASONS: Readonly<Record<NotVerifiedWord, string>> = {
+  'nothing-fair': 'its card held nothing fair to ask about',
+  'no-record': 'no record says what its card showed',
+  'not-judged': 'its answer could not be judged',
+  'facts-unread': 'what its card showed could not be read',
+  'switch-changed': 'the renewal switch was changed during the check',
+};
+/** A reason from a newer server, in a word this build does not know. */
+export const NOT_VERIFIED_UNKNOWN = 'the check was not measured, and this page does not know the reason';
+
 /** Why the Overlord's renewed generation did not restore its rung: held below the chosen rung, or a cause binds it. */
 function rungHeldWords(l: LadderWire): string {
   if (l.effectiveRung !== l.operatorRung) {
@@ -138,6 +149,10 @@ function renewWords(row: RenewRow): { readonly text: string; readonly title: str
       return { text: 'Renewed', title: row.overlord
         ? 'Renewed: the new generation is live and the Overlord\'s rung is back where you set it.'
         : 'Renewed: the new generation is live.' };
+    case 'not-verified': {
+      const why = isNotVerifiedWord(row.why) ? NOT_VERIFIED_REASONS[row.why] : NOT_VERIFIED_UNKNOWN;
+      return { text: `Renewed, not verified · ${why}`, title: `The new conversation is at work, and no check has verified it: ${why}. A later check can still verify it.` };
+    }
     case 'not-restored': {
       // A rung read after the renewal says what is true now, whatever binds it, and never blames the renewal for a cause that
       // came later (review 6536 F6, D-10036); a degraded renewal is the renewal's own failure.

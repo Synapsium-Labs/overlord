@@ -14,7 +14,8 @@ export function designationReadOf(coord: Pick<CoordStore, 'designationRead'>): D
   try { return designationFactFrom(coord.designationRead()); } catch { return 'unmeasured'; }
 }
 
-/** The identity's live generation, as the one accessor reads it (`effectiveGeneration`), or what kept it from being read. */
+/** The identity's live generation, as the one accessor reads it (`effectiveGeneration`), or what kept it from being read. `live`
+ *  is the renewal switch this call read the state by. */
 export function liveGenerationOf(
   coord: Pick<CoordStore, 'liveGenerations' | 'designationRead' | 'laneArmSetting'>, id: string,
   continuityGate?: (lane: typeof CONTINUITY_LANE) => string | null,
@@ -25,5 +26,5 @@ export function liveGenerationOf(
   const row = identityGenerationOf(gens.rows, fact, id);
   if (row === undefined) return 'no-generation' as const;
   const live = laneArmRowViewOf(CONTINUITY_LANE, coord.laneArmSetting(CONTINUITY_LANE), (continuityGate ?? laneArmGate)(CONTINUITY_LANE)).live;
-  return { row, state: effectiveGeneration(row, live).state };
+  return { row, state: effectiveGeneration(row, live).state, live };
 }

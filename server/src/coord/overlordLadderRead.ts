@@ -2,7 +2,7 @@
 import { LADDER_CAUSE_MAP, LADDER_CAUSES, RUNGS, rungNeeds, type ConditionReading, type LadderConditionCause, type LadderWire, type NarrowingState } from '../../../shared/overlord-ladder.js';
 import type { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { liveGenerationOf } from '../continuity/liveGeneration.js';
-import { degradedReading, effectiveRung, latchKnown, narrowingState, offModelReading, rungAvailable, rungWordReading, type EffectiveRung } from './overlordLadder.js';
+import { degradedReading, effectiveRung, latchKnown, narrowingState, offModelReading, renewalReading, rungAvailable, rungWordReading, type EffectiveRung } from './overlordLadder.js';
 import { offModelOf, type SidecarClass } from '../continuity/hookReports.js';
 import { profileEngagedOf } from '../continuity/sandboxCheck.js';
 import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
@@ -53,13 +53,23 @@ export const NO_WITNESS_YET: NarrowingWitness = { heldFor: () => 'not-yet' };
 export type SidecarOf = (sessionId: string) => Pick<SessionUsage, 'class' | 'stale'> | null | undefined;
 const sidecarClassOf = (u: ReturnType<SidecarOf>): SidecarClass => (u === null || u === undefined ? { kind: 'absent' } : u.stale ? { kind: 'stale' } : { kind: 'fresh', class: u.class });
 
-export function ladderConditionInputs(deps: { coord: InputStore & Partial<Pick<CoordStore, 'modelSwitchesOf' | 'startLoadsOfNewestStart'>>; serverCaps: readonly string[]; continuityGate?: (lane: typeof CONTINUITY_LANE) => string | null; sidecar?: SidecarOf; isolation?: { read(): IsolationRead }; accountFacts?: () => AccountFacts | null; noWitnessSinceBoot?: () => ConditionReading }): LadderConditionInputs {
+/** The two reads of the Overlord's live check (#5670): a store has both or neither, so none can offer the debt without the call. */
+type LiveCheckReads = Pick<CoordStore, 'liveCheck' | 'overlordRenewMayHaveEnded'> | { readonly liveCheck?: undefined };
+
+export function ladderConditionInputs(deps: { coord: InputStore & Partial<Pick<CoordStore, 'modelSwitchesOf' | 'startLoadsOfNewestStart'>> & LiveCheckReads; serverCaps: readonly string[]; continuityGate?: (lane: typeof CONTINUITY_LANE) => string | null; sidecar?: SidecarOf; isolation?: { read(): IsolationRead }; accountFacts?: () => AccountFacts | null; noWitnessSinceBoot?: () => ConditionReading }): LadderConditionInputs {
   return {
     'generation-degraded': () => {
       try {
         const designation = deps.coord.designationRead();
         const live = designation.kind === 'designated' ? liveGenerationOf(deps.coord, designation.sessionId, deps.continuityGate) : 'no-generation';
-        return degradedReading(designation, live);
+        // The live check the Overlord owes (#5670); a store without the reads has no such record, and reads as before.
+        const { coord } = deps;
+        if (coord.liveCheck === undefined) return degradedReading(designation, live);
+        const check = coord.liveCheck();
+        return renewalReading(designation, live, {
+          owed: check.state === 'owed', mayHaveEnded: designation.kind === 'designated' && coord.overlordRenewMayHaveEnded(),
+          unverifiedLive: typeof live === 'object' && live.live && !(live.row.proven && check.state === 'passed' && check.generationId === live.row.id),
+        });
       } catch { return 'unmeasured'; }
     },
     // The designated live generation's model class against the designation's, from the generation's start model, the model

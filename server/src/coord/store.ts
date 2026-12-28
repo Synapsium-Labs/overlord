@@ -125,7 +125,7 @@ import { lifecycleLaneRowsSince, type LifecycleLaneRow } from './lifecycleLaneRo
 import type { CollectNewClassStopRead } from '../collectNewClassStop.js';
 import { heldDeliveryIdsOf, renderEnvelope } from './envelope.js';
 import { decideClaim, heldWithin, lapseWindowStart, ownLapsesUnder, rechainTargets, type ClaimRow, type LivenessVerdict } from './claims.js';
-import { OVERLORD_IDENTITY } from '../roleOf.js';
+import { OVERLORD_IDENTITY, designationFactFrom, designationFactOf } from '../roleOf.js';
 import { LEDGER_ROUTE_REFUSALS, type OverlordRefusal } from '../../../shared/refusal.js';
 import { runsPage as runsPageQuery, type RunsPage } from './runsPage.js';
 import { runFind as runFindQuery, runsReviewing, type RunFindParsed } from './runFind.js';
@@ -165,8 +165,9 @@ import { STALL_SETTINGS_SEED, stallPatchIsNoOp } from './stallsettings.js';
 import type { StallObservationRow, StallSettingsPatch, StallSettingsRead } from './stallsettings.js';
 import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
-import { decideLaneArmImport, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
-import { FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
+import { decideLaneArmImport, laneArmRowViewOf, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
+import { liveCheckOf, oweLiveCheckInTx, recordLivePass, settleLiveCheck, type LiveCheck } from '../continuity/owedCheckStore.js';
+import { CONTINUITY_LANE, FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
 /** The `run_close_settings` column each group's choice lives in. */
@@ -6125,7 +6126,7 @@ export class CoordStore {
   designatePending(j: designation.AuthorityAppender, i: designation.DesignateInput): designation.DesignateResult { return designation.designatePending(this.db, j, i); }
   bindPendingGeneration(sessionId: string, generation: string, at: number): designation.BindResult { return designation.bindPendingGeneration(this.db, sessionId, generation, at); }
   rebindPending(i: designation.RebindInput): designation.RebindResult { return designation.rebindPending(this.db, i); }
-  goLive(j: designation.AuthorityAppender, sessionId: string, generation: string, at: number): designation.GoLiveResult { return designation.goLive(this.db, j, sessionId, generation, at, (to, from) => this.repointOverlordMail(to, from)); }
+  goLive(j: designation.AuthorityAppender, sessionId: string, generation: string, at: number): designation.GoLiveResult { return designation.goLive(this.db, j, sessionId, generation, at, (to, from) => this.repointOverlordMail(to, from), () => this.renewalSwitch() !== 'off'); }
   failPending(sessionId: string, outcome: AttemptOutcome, at: number, owesStop: boolean, stop?: designation.SettledStop): designation.FailResult { return designation.failPending(this.db, sessionId, outcome, at, owesStop, stop); }
   attemptFindings(sessionId: string): StopFindings | null { return designation.attemptFindings(this.db, sessionId); }
   retire(j: designation.AuthorityAppender, i: designation.RetireInput): designation.RetireResult { return designation.retire(this.db, j, i); }
@@ -6203,7 +6204,31 @@ export class CoordStore {
   /** IN-TX seam: Confirm calls this inside its existing transaction after appending the Confirm record. */
   applyRestore(stricter: ladder.StricterLadder, confirmSequence: number, at: number): void { ladder.applyRestoreInTx(this.db, stricter, confirmSequence, at); }
   /** Overlord §3.3.11: the start report's one writer, idempotent on the hook's report id (`continuityStore.ts`). */
-  insertStart(row: StartInsert): StartInsertResult { return insertStart(this.db, row); }
+  insertStart(row: StartInsert): StartInsertResult {
+    // #5670: a start that opens a new conversation of the Overlord while renewal is live owes a live check from the moment it is
+    // reported, before the lane mints its generation. A compaction keeps the conversation, and a fork is another one.
+    const owes = (): boolean => {
+      if (row.source === 'compact' || row.source === 'fork' || this.renewalSwitch() === 'off') return false;
+      const d = designationFactFrom(this.designationRead());
+      return d !== 'unmeasured' && designationFactOf(row.sessionId, d) === 'live';
+    };
+    const write = (): StartInsertResult => {
+      const r = insertStart(this.db, row);
+      if (r.ok && r.fresh && owes()) oweLiveCheckInTx(this.db, row.receivedAt);
+      return r;
+    };
+    if (this.db.isTransaction) return write();
+    try { return tx(this.db, write); } catch { return { ok: false, kind: 'write-failed' }; }
+  }
+  /** #5670: the live check the Overlord owes (`continuity/owedCheckStore.ts`): its read, and the lane's record of a pass, which
+   *  counts only while the switch reads live inside the write's own transaction. */
+  liveCheck(): LiveCheck { return liveCheckOf(this.db); }
+  /** #5670: does a call of the Overlord's running renewal leave open that its conversation ended (`openRenewMayHaveEnded`)? */
+  overlordRenewMayHaveEnded(): boolean { return probes.openRenewMayHaveEnded(this.db); }
+  settleLiveCheck(at: number): { changed: boolean } { return settleLiveCheck(this.db, at); }
+  recordLivePass(generationId: number, roundId: string, at: number): { changed: boolean } {
+    return recordLivePass(this.db, generationId, roundId, () => this.renewalSwitch() === 'live', at);
+  }
   insertStartLoads(sessionId: string, r: StartLoadsReport, receivedAt: number): StartLoadsInsertResult { return insertStartLoads(this.db, sessionId, r, receivedAt); }
   startLoadsOfNewestStart(sessionId: string): NewestStartLoadsRead { return startLoadsOfNewestStart(this.db, sessionId); }
   /** Overlord §3.3.11: every reported start after an id, the generations lane's read (`continuityStore.ts`). */
@@ -6221,14 +6246,14 @@ export class CoordStore {
   /** One step of a generation's walk (`continuityStore.ts#stepGeneration`). `registryOf`, given by the generations lane, is the
    *  registry's reading of a session at this pass: with it, a live step that proves the generation's conversation (`probing` to
    *  `active`, or the late proof out of `degraded`) carries the session's programme binding to that conversation in the step's own transaction
-   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. */
+   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. `ended` is `endsConversation`'s word (#5670). */
   stepGeneration(id: number, e: GenExpect, next: GenView, live: boolean, now: number, card: { hash: string; snapshotId: string } | null = null,
-    registryOf?: (sessionId: string) => RegistryReading): StepResult & { readonly rebound?: SessionRebind } {
+    registryOf?: (sessionId: string) => RegistryReading, ended = false): StepResult & { readonly rebound?: SessionRebind } {
     let rebound: SessionRebind | undefined;
     const onProven = registryOf === undefined ? null : (): void => {
       rebound = rebind.goLiveRebindInTx(this.db, id, registryOf, now, (n) => `went live (generation ${n} read its card and passed its probes)`);
     };
-    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven);
+    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven, ended);
     return r.changed && rebound !== undefined ? { ...r, rebound } : r;
   }
 
@@ -6259,7 +6284,7 @@ export class CoordStore {
    *  generation's card read, and the card's read of declared coordinator intent. */
   insertSnapshot(s: SnapshotInsert): { ok: true; fresh: boolean } | { ok: false } { return insertSnapshot(this.db, s); }
   insertCardRead(r: CardReadInsert): { ok: true; id: number } | { ok: false } { return insertCardRead(this.db, r); }
-  cardReadOfStart(startId: number): CardReadRead { return cardReadOfStart(this.db, startId); }
+  cardReadOfStart(startId: number, through: Parameters<typeof cardReadOfStart>[2] = null): CardReadRead { return cardReadOfStart(this.db, startId, through); }
   /** Overlord §3.3.12 (the timers piece, `continuityStore.ts`): one writer per move of `TIMER_TRANSITIONS`, and the reads. */
   insertTimer(row: timers.TimerInsert): { ok: true; id: number } | { ok: false; kind: 'write-failed' } { return timers.insertTimer(this.db, row); }
   cancelTimer(id: number, actor: TimerActor, reason: TimerCancelReason, at: number): { changed: boolean } { return timers.cancelTimer(this.db, id, actor, reason, at); }
@@ -7473,16 +7498,33 @@ export class CoordStore {
     }
   }
 
-  /** A row's one choice writer: an upsert of the lane's row, in one statement, then the read back. Its callers are
+  /** A row's one choice writer: an upsert of the lane's row, in one transaction, then the read back. Its callers are
    *  `POST /api/coord/lane-arm`, the replay quiz's Live door, and the start lane's arm under the consent
    *  (`armLaneUnderConsent`, through `overlordAutoStartStore.ts#armLaneUnderConsentInTx`); each has validated `lane` and
    *  `choice`. The import columns are left as they are. */
   setLaneArm(lane: LaneArmLane, choice: LaneArmChoice, at: number): LaneArmRead {
-    this.db.prepare(
-      'INSERT INTO lane_arm_settings (lane, choice, updatedAt) VALUES (?, ?, ?) '
-      + 'ON CONFLICT(lane) DO UPDATE SET choice = excluded.choice, updatedAt = excluded.updatedAt',
-    ).run(lane, choice, at);
+    const write = (): void => {
+      const was = this.laneArmSetting(lane);
+      this.db.prepare(
+        'INSERT INTO lane_arm_settings (lane, choice, updatedAt) VALUES (?, ?, ?) '
+        + 'ON CONFLICT(lane) DO UPDATE SET choice = excluded.choice, updatedAt = excluded.updatedAt',
+      ).run(lane, choice, at);
+      // #5670: a change of the renewal switch, in either direction, marks the checks already asked in its own transaction. The
+      // same word written again changes nothing; a word that could not be read may have changed.
+      if (lane !== CONTINUITY_LANE || (was.kind === 'row' && was.choice === choice)) return;
+      probes.noteSwitchChanged(this.db, at);
+      // Switched off over a renewal whose call may have ended the Overlord's old conversation: the live check is owed from here.
+      if (choice !== 'live') probes.oweForOpenRenewInTx(this.db, at);
+    };
+    if (this.db.isTransaction) write(); else tx(this.db, write);
     return this.laneArmSetting(lane);
+  }
+
+  /** The renewal switch, for the live check the Overlord owes (#5670): `live`, `off`, or `unread`, which begins a debt as `live`
+   *  does and never ends one. The renewal's acts read it too, just before a call (`renewalPreCall.ts#renewalSwitchVerdict`). */
+  renewalSwitch(): 'live' | 'off' | 'unread' {
+    const v = laneArmRowViewOf(CONTINUITY_LANE, this.laneArmSetting(CONTINUITY_LANE));
+    return v.stored === 'unreadable' ? 'unread' : v.live ? 'live' : 'off';
   }
 
   /** THE ONE-TIME IMPORT of a lane's retired marker (R-6), called only by the watcher with a registry listing it measured:

@@ -11,7 +11,12 @@
 // passed round, or by `back()` for a generation that was proven before its renewal began. `ended` is terminal. The
 // operator's Renew now reaches the machine as a hard `due` (`renewalDue`'s `operator` row); the machine has no event of its
 // own for it (wave 354 retired the unsent `renew-now`).
+//
+// #5670 (spec 2026-12-26-renewal-checks-design.md section 2) adds one way into `active` that proves nothing: a start check that
+// was not measured (`probes-unmeasured`) leaves the generation running and NOT VERIFIED, `active` with `proven` false and the
+// reason's word on `notVerified`. Only a later proof (`late-proof`) verifies it.
 import type { GenerationState, TriggerClass } from '../../../shared/continuity.js';
+import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 
 export type GenEvent =
   | { readonly kind: 'due'; readonly cls: TriggerClass }       // from active, or from degraded when hard
@@ -23,6 +28,8 @@ export type GenEvent =
   | { readonly kind: 'started'; readonly resumed: boolean }     // a SessionStart that is not a compaction
   | { readonly kind: 'card-read'; readonly hashMatches: boolean }
   | { readonly kind: 'probes'; readonly passed: boolean }
+  // #5670: the start check was not measured, and no answer of this `probing` was wrong. `why` is the reason's word.
+  | { readonly kind: 'probes-unmeasured'; readonly why: NotVerifiedWord }
   | { readonly kind: 'nudge-due' }                              // carded's nudge point passed (set once on entry)
   | { readonly kind: 'deadline' }                               // the state's stored deadline passed (set once on entry)
   | { readonly kind: 'disarmed' }                               // the row was switched off while this live walk was in flight
@@ -55,6 +62,9 @@ export interface GenView {
    *  not outlive the conversation: a renewal that degrades after the receipt's first half leaves it false (review
    *  1912, F5). */
   readonly proven: boolean;
+  /** Why a running generation is not verified (#5670); absent for every other view. It rides an unproven `active` and the walk
+   *  that leaves it, and every edge that proves the generation or degrades it drops it. */
+  readonly notVerified?: NotVerifiedWord;
 }
 
 /** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a late proof and a
@@ -117,6 +127,9 @@ const startedHere = (g: GenView): Move => to(g, 'ended', ['end-this', 'mint-next
 const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Move>> = {
   active: (g, e) => {
     if (e.kind === 'due') return drain(g, e.cls);
+    // #5670: a generation that is running and not verified is proven by a later start round, as a degraded one is (wave 356). It
+    // was at work already, so nothing is released or resumed, and it settles the session's open renewal items, as every proof does.
+    if (e.kind === 'late-proof' && !g.proven) return to(GEN_ACTIVE, 'active', ['settle-item']);
     if (e.kind === 'started') return startedHere(g);
     return same(g);
   },
@@ -173,6 +186,13 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
       if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);
       return g.probeRounds >= 1 ? degrade(g) : to(g, 'probing', ['renudge-card', 'start-probes'], { probeRounds: 1 });
     }
+    // #5670: nothing was measured. A wrong answer already given stands, since a round that measured nothing cannot erase it, so
+    // the renewal fails as a second wrong answer fails it. With none given the session goes back to work, not verified: its
+    // deliveries are released and its work resumes, and it raises no item and settles none.
+    if (e.kind === 'probes-unmeasured') {
+      return g.probeRounds >= 1 ? degrade(g)
+        : to({ ...GEN_ACTIVE, proven: false, notVerified: e.why }, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);
+    }
     if (e.kind === 'deadline') return degrade(g);
     if (e.kind === 'started') return startedHere(g);
     return same(g);
@@ -195,15 +215,25 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
  *  renewal item is not in that transaction: it is a planned act (`settle-item`), taken after the pass.
  *  `back()` to `active` keeps the conversation it had, and a degrade proves nothing. The store asks it to know when a live step
  *  may carry the session's programme binding to the generation's conversation; the rebind's own proof is still the lineage's
- *  card reads (`decideIncarnationRebind`), never this edge alone. */
-export function provesConversation(from: GenerationState, to: GenerationState): boolean {
-  return to === 'active' && (from === 'probing' || from === 'degraded');
+ *  card reads (`decideIncarnationRebind`), never this edge alone.
+ *  #5670: a step into `active` that leaves the generation unproven proves nothing, and the late proof of a generation that was
+ *  running and not verified (`active` to `active`, unproven to proven) proves it as the one out of `degraded` does. `was` and
+ *  `is` are the two views' `proven`. */
+export function provesConversation(from: GenerationState, to: GenerationState, was = true, is = true): boolean {
+  return to === 'active' && is && (from === 'probing' || from === 'degraded' || (from === 'active' && !was));
+}
+
+/** Does this step record that the old conversation ended, or that nothing says it did not (#5670)? The first half of a live
+ *  clear (`hostEnded`), a try whose answer cannot rule the end out (`host-failed` past the end), and the give-up, which leaves
+ *  `clearing` on the same step that learns of it. The store asks it for the live check the Overlord owes from that moment. */
+export function endsConversation(e: GenEvent, next: GenView): boolean {
+  return next.hostEnded || e.kind === 'host-gave-up';
 }
 
 /** Every field of a view, so `changed` compares the whole of it: a record over `keyof GenView`, so a new field is a compile
  *  error here until it is listed. */
 const VIEW_FIELDS: Readonly<Record<keyof GenView, true>> = {
-  state: true, tries: true, cls: true, renudged: true, probeRounds: true, hostEnded: true, proven: true,
+  state: true, tries: true, cls: true, renudged: true, probeRounds: true, hostEnded: true, proven: true, notVerified: true,
 };
 const VIEW_KEYS = Object.keys(VIEW_FIELDS) as readonly (keyof GenView)[];
 

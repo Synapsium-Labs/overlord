@@ -10,11 +10,14 @@ import {
   RUNG_WORDS_NOT_YET_SHIPPED, isRung, rungRank,
   type ConditionReading, type LadderCause, type LadderEffect, type LadderWire, type NarrowingState, type NarrowingWhy,
 } from '../../../shared/overlord-ladder';
+import type { SessionGenerationView } from '../../../shared/sessionGeneration';
 import type { ReadState } from './readState';
 
 /** One sentence per cause of Table 7.5a (`LADDER_CAUSE_MAP`), in the operator's words. */
 export const ladderCauseWords: Readonly<Record<LadderCause, string>> = {
-  'generation-degraded': 'A generation of The Overlord degraded',
+  // The cause stands for three states (#5670): a renewal that stopped, a session not verified yet, and a renewal under way, whose
+  // call may still be refused. Its words are true of each and name none.
+  'generation-degraded': 'The Overlord\'s renewal or live check is not complete',
   'off-model': 'A generation ran on a model other than the designated one',
   'rung-word-missing': 'Your rung is above what this server advertises',
   'shared-user': 'The server shares its user with other work',
@@ -52,6 +55,35 @@ const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.c
 export function causeWords(cause: string): { readonly text: string; readonly known: boolean } {
   return has(ladderCauseWords, cause) ? { text: ladderCauseWords[cause as LadderCause], known: true } : { text: cause, known: false };
 }
+
+/** What the session's frame says of the renewal behind `generation-degraded` (#5670): it stopped (`renewal-stopped`: the
+ *  renewal's state, never the session's), it is under way, or the session runs: `unverified` where the frame carries the reason
+ *  (`marked`), else `running`, which is a session never checked or a verified one whose level on the page is an old answer; a
+ *  rehearsal sends no phase, so it reads as the running session it is. `unknown`: no frame says, or a live renewal has not ended
+ *  yet after renewal was switched off (`renewing` with the lane in shadow); the cause's own sentence is drawn then. */
+export type RenewalHold = 'renewal-stopped' | 'renewing' | 'unverified' | 'running' | 'unknown';
+export function renewalHoldOf(g: SessionGenerationView | null, marked: boolean): RenewalHold {
+  if (g === null || g.kind !== 'live') return 'unknown';
+  if (g.phase === 'degraded') return 'renewal-stopped';
+  if (g.phase === 'renewing') return g.lane === 'shadow' ? 'unknown' : 'renewing';
+  return marked ? 'unverified' : 'running';
+}
+
+/** The cause in the recovery panel, by that state. None says when Chat ends: another limit may stay after the check passes or the
+ *  renewal ends. `renewing` is true whether the call is refused, and the session goes on as it was, or a new conversation waits
+ *  for its check: it claims neither, and no outcome. */
+export const renewalHoldWords: Readonly<Record<RenewalHold, string>> = {
+  'renewal-stopped': 'The last renewal stopped before the session was ready.',
+  renewing: 'A renewal is in progress. The session has Chat only.',
+  unverified: 'This session still needs a live check.',
+  running: 'The session has Chat only.',
+  unknown: ladderCauseWords['generation-degraded'],
+};
+
+/** The two-failures safeguard (`probes-failed-twice`) in the recovery panel: a line of its own, whatever the renewal does, since
+ *  only the operator's Clear removes it. */
+export const PROBES_SAFEGUARD_WORDS = 'Two renewal checks failed. A safeguard limits this session to chat. Neither a renewal nor a live check '
+  + 'clears it. Check the renewal result and review the safeguard under Authority before clearing it.';
 
 /** What a condition's effect does, in words. An effect kind this build does not know is drawn by its kind. */
 export function effectWords(effect: LadderEffect): string {

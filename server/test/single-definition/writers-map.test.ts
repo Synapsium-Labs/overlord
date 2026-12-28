@@ -325,7 +325,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'flow_hidden_templates', 'work_state_entries',
   'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
-  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption'] as const;
+  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption', 'overlord_live_check'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -394,7 +394,10 @@ describe(TABLES_PIN, () => {
       continuity_notes: ['server/src/continuity/continuityStore.ts#appendNote'],
       continuity_handovers: ['server/src/continuity/continuityStore.ts#putHandover'],
       // The probes (Overlord W1a): one writer per fact, the lane's round and the door's answers; the card and note GETs' stamp.
-      continuity_probes: ['answerRound', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+      // #5670: `noteSwitchChanged` marks the rounds a change of the renewal switch spans, in the switch's own transaction.
+      // `oweLiveCheckInTx` marks the rounds asked before a debt began, in the debt's own transaction.
+      continuity_probes: [...['answerRound', 'noteSwitchChanged', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+        'server/src/continuity/owedCheckStore.ts#oweLiveCheckInTx'],
       continuity_reads: ['server/src/continuity/continuityStore.ts#stampContinuityRead'],
       // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call.
       continuity_checkpoints: ['server/src/continuity/continuityStore.ts#putCheckpoint'],
@@ -440,6 +443,8 @@ describe(TABLES_PIN, () => {
       // The ladder (Overlord W1, C5): the rung row's two writers (the doors' and Confirm's) and the catch-up's stamp; each latch row's
       // raise, clear, Confirm's insert and stamp, and the catch-up's stamp.
       overlord_ladder: ['applyRestoreInTx', 'journalPendingInTx', 'setRungInTx'].map((f) => `server/src/coord/overlordLadderStore.ts#${f}`),
+      // The live check the Overlord owes (#5670): the migration's one row, then one write, which its two writers share.
+      overlord_live_check: ['server/src/continuity/owedCheckStore.ts#writeLiveCheckInTx', 'server/src/coord/schema.ts#(module)'],
       overlord_latches: ['applyRestoreInTx', 'clearLatchInTx', 'journalPendingInTx', 'raiseLatchInTx']
         .map((f) => `server/src/coord/overlordLadderStore.ts#${f}`),
       // The response record (Overlord W1 responses A): the sender's insert and verdict, which is also the deleter by the

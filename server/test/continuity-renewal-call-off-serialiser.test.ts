@@ -20,7 +20,7 @@ import { endOverlordGeneration, genExpectOf, genViewOf, restampOverlordGeneratio
 import { GEN_ACTIVE, generationStep } from '../src/continuity/generationMachine.js';
 import { generationsPass, type GenReadings, type GenerationsDeps, type PlannedAct, type RegistryFacts } from '../src/continuity/generationsLane.js';
 import { renewalActsOf } from '../src/continuity/renewalWiring.js';
-import { heldCallAnswer, heldCallFeeds, preCallVerdict, renewCallHoldsSerialiser, type HeldCall, type PreCallClaims, type PreCallGeneration } from '../src/continuity/renewalPreCall.js';
+import { heldCallAnswer, heldCallFeeds, preCallVerdict, renewalSwitchVerdict, renewCallHoldsSerialiser, type HeldCall, type PreCallClaims, type PreCallGeneration } from '../src/continuity/renewalPreCall.js';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
 import type { CcdResult } from '../src/coord/ports.js';
@@ -383,6 +383,23 @@ describe('the pre-call re-read (wave 360, D-7552\'s step for the renewal)', () =
     await w.app.close();
   });
 
+  it('a try that both moved and was switched off between the turns is held for the move: that reason is logged, and the try is fed (#5670)', async () => {
+    const w = world(false);
+    const planned = await atTry2(w);
+    w.beforeQueueTurn = (n) => {
+      if (n === 2) void w.queue.run(COORD, async () => { expect(restampGoLive(w)).toBe(true); w.s.setLaneArm(CONTINUITY_LANE, 'shadow', w.t.ports.clock.wall()); });
+    };
+    const r = await w.run(planned);
+    expect(w.s.renewalSwitch(), 'control: renewal is off as the call\'s turn reads it').toBe('off');
+    expect(w.calls.map((c) => c.argv[0]), 'try 1 only: try 2 was held').toEqual(['hibernate']);
+    expect(r).toMatchObject({ renewed: 0, skipped: 1, failed: 0 });
+    const held = w.logs.filter((l) => l.includes('try 2 not made: '));
+    expect(held).toHaveLength(1);
+    expect(held[0]).toContain(`the generation is now overlord's on ${COORD}`);
+    expect(w.gen(), 'fed, as a move is; a hold for the switch alone feeds nothing').toMatchObject({ identity: 'overlord', state: 'clearing', attempts: 3 });
+    await w.app.close();
+  });
+
   it('F4: a held call whose claim answer cannot be written is counted failed and logged', async () => {
     const w = world(false);
     const planned = w.owedRenew('coordinator');
@@ -568,6 +585,13 @@ describe('the call\'s two rules (L1, `renewalPreCall.ts`)', () => {
     const held = (why: HeldCall['why']): HeldCall => ({ go: false, why, detail: 'd' });
     expect(Object.fromEntries((['unread', 'moved', 'gone', 'claim'] as const).map((why) => [why, heldCallFeeds(held(why))])))
       .toEqual({ unread: true, moved: true, gone: false, claim: false });
+  });
+
+  it('no call goes out once renewal is off or while its switch does not read, and one held for a switch that is off is not fed (#5670)', () => {
+    const off = { go: false, why: 'off', detail: 'renewal was switched off' } as const;
+    expect([renewalSwitchVerdict('live'), renewalSwitchVerdict('off'), renewalSwitchVerdict('unread')])
+      .toEqual([{ go: true }, off, { go: false, why: 'unread', detail: 'the renewal switch could not be read' }]);
+    expect([heldCallFeeds(off), heldCallAnswer(off)]).toEqual([false, { kind: 'refused', reason: 'held before the call: renewal was switched off' }]);
   });
 
   it('a held call answers `refused`, its reason saying it was held (F5)', () => {

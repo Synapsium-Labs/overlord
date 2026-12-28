@@ -1,0 +1,102 @@
+// L3 adapter, context C3 (Session Conversation): the live check the Overlord owes (#5670, spec
+// `docs/superpowers/specs/2026-12-26-renewal-checks-design.md` section 2, "A live check stays owed until it is passed"), the one
+// row of `overlord_live_check` (migration 195). This file is the row's ONE writer: `oweLiveCheckInTx` begins the debt inside the
+// transaction that ends the Overlord's conversation or opens a new one while renewal is live, and `recordLivePass` ends it, for
+// a start round that was asked and passed while renewal was live and its switch was not touched. `settleLiveCheck` stores a record
+// that was lost as a debt from the moment it is seen.
+//
+// WHICH QUESTIONS CAME FIRST IS MARKED, NEVER COMPARED BY TIME. A debt that begins, begins again or is stored for a lost record
+// marks every question asked until then (`continuity_probes.beforeDebt`), in its own transaction, as a change of the switch does.
+// A stored time cannot say it: the wall clock can step back, and a start can be reported out of order. `at` is only when.
+//
+// The debt is the Overlord's and not a session's, so the row names no session: a restart, a new generation, a move, and a
+// retirement with a new designation all leave it. Nothing here ends it but the pass.
+//
+// THE READ NEVER GUESSES A PASS. A lost row, a word this build does not know, a row whose fields do not fit its word and a read
+// that fails all answer `owed`. A check that passed before the loss pays none of them: nothing says when that debt began.
+import type { DatabaseSync } from 'node:sqlite';
+import { tx } from '../coord/tx.js';
+
+/** `owed`: a live check is due. `none`: nothing was ever owed here. `passed`: the last debt was paid. */
+export const LIVE_CHECK_STATES = ['owed', 'none', 'passed'] as const;
+export type LiveCheckState = (typeof LIVE_CHECK_STATES)[number];
+const isLiveCheckState = (v: unknown): v is LiveCheckState => typeof v === 'string' && (LIVE_CHECK_STATES as readonly string[]).includes(v);
+
+export interface LiveCheck {
+  readonly state: LiveCheckState;
+  /** The generation whose live check passed last, or null: while renewal is live, only that generation is verified. */
+  readonly generationId: number | null;
+  /** When it last changed, by the wall clock. It decides nothing: `continuity_probes.beforeDebt` says what was asked before a debt. */
+  readonly at: number;
+}
+
+const OWED_UNREAD: LiveCheck = { state: 'owed', generationId: null, at: 0 };
+
+/** The row, or `lost` for one that is gone or that no writer here could have written: a word it does not know, a time that is no
+ *  whole number from 0, or a generation where the word names none, and none where `passed` must. The migration's row is dated 0.
+ *  THROWS where the read itself fails, which says nothing of the row. */
+function readLiveCheck(db: DatabaseSync): LiveCheck | 'lost' {
+  const whole = (column: string, from: number): string => `CASE WHEN typeof(${column}) = 'integer' AND ${column} BETWEEN ${from} AND ${Number.MAX_SAFE_INTEGER} THEN ${column} END`;
+  const r = db.prepare(`SELECT state, generationId IS NULL AS unnamed, ${whole('generationId', 1)} AS gen, ${whole('at', 0)} AS since FROM overlord_live_check WHERE id = 1`)
+    .get() as { state: unknown; unnamed: number; gen: number | null; since: number | null } | undefined;
+  if (r === undefined || !isLiveCheckState(r.state) || r.since === null) return 'lost';
+  if (r.state === 'passed' ? r.gen === null : r.unnamed !== 1) return 'lost';
+  return { state: r.state, generationId: r.gen, at: r.since };
+}
+
+/** The debt as stored; anything this build cannot read is owed. */
+export function liveCheckOf(db: DatabaseSync): LiveCheck {
+  try { const r = readLiveCheck(db); return r === 'lost' ? OWED_UNREAD : r; } catch { return OWED_UNREAD; }
+}
+
+/** The row's one write, inside the caller's transaction. */
+function writeLiveCheckInTx(db: DatabaseSync, c: LiveCheck): void {
+  db.prepare('INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1, ?, ?, ?) '
+    + 'ON CONFLICT (id) DO UPDATE SET state = excluded.state, generationId = excluded.generationId, at = excluded.at').run(c.state, c.generationId, c.at);
+}
+
+/** The debt begins at `at`, INSIDE the caller's transaction, so it is stored at the moment the conversation ended or began. Every
+ *  question asked until now is marked with it, so none of them ever pays, whatever the clock said then or says now. A debt that
+ *  already stands begins again: a round asked in the conversation before this one never pays for this one. */
+export function oweLiveCheckInTx(db: DatabaseSync, at: number): void {
+  db.prepare('UPDATE continuity_probes SET beforeDebt = 1 WHERE beforeDebt = 0').run();
+  writeLiveCheckInTx(db, { state: 'owed', generationId: null, at });
+}
+
+/** A lost record becomes a debt that begins now: only a check asked after the loss was seen can pay it. A record that reads is left
+ *  alone, and so is one whose read fails: it may read again, and it is owed until then. */
+export function settleLiveCheck(db: DatabaseSync, at: number): { changed: boolean } {
+  try {
+    return tx(db, () => {
+      if (readLiveCheck(db) !== 'lost') return { changed: false };
+      oweLiveCheckInTx(db, at);
+      return { changed: true };
+    });
+  } catch { return { changed: false }; }
+}
+
+/** The debt ends, in one transaction that reads everything it rests on again: the round is a start round of the Overlord's
+ *  generation, every question of it was asked while renewal was live, answered and graded `pass`, none was made short by a
+ *  failed read, the switch was not changed since the ask (`switchChanged`), no debt began since it (`beforeDebt`), and the
+ *  generation is running and proven. A lost record is never paid: `settleLiveCheck` stores its debt first. `live` is the caller's reading of the switch, asked inside the transaction. */
+export function recordLivePass(db: DatabaseSync, generationId: number, roundId: string, live: () => boolean, at: number): { changed: boolean } {
+  try {
+    return tx(db, () => {
+      if (!live()) return { changed: false };
+      const held = readLiveCheck(db);
+      if (held === 'lost') return { changed: false };
+      if (held.state === 'passed' && held.generationId === generationId) return { changed: false };
+      const g = db.prepare("SELECT 1 FROM continuity_generations WHERE id = ? AND identity = 'overlord' AND state = 'active' AND proven = 1").get(generationId);
+      if (g === undefined) return { changed: false };
+      const r = db.prepare("SELECT count(*) AS n, sum(kind = 'start' AND grade = 'pass' AND answeredAt IS NOT NULL AND roundUnmeasured = 0 "
+        + 'AND askedLive = 1 AND switchChanged = 0 AND beforeDebt = 0) AS fair FROM continuity_probes WHERE roundId = ? AND generationId = ?')
+        .get(roundId, generationId) as { n: number; fair: number | null };
+      if (r.n === 0 || r.fair !== r.n) return { changed: false };
+      writeLiveCheckInTx(db, { state: 'passed', generationId, at });
+      return { changed: true };
+    });
+  } catch (e) {
+    console.warn(`ccrc-server: continuity: the live check of generation ${generationId} could not be recorded as passed: ${e instanceof Error ? e.message : String(e)}`);
+    return { changed: false };
+  }
+}

@@ -33,7 +33,7 @@
 // The predicates read only the sequence's lines: generation rows and the fake clock, never sweep phases.
 import { DatabaseSync } from 'node:sqlite';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
-import type { CardFacts } from '../../../shared/continuity-card.js';
+import type { CardFacts, CardNote } from '../../../shared/continuity-card.js';
 import { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { LEAST_AGE_MS, RENEWAL_BUDGET_S, RENEWAL_LANE_PERIOD_MS, SOFT_BUDGET, STATE_DEADLINE_S } from '../../../shared/continuity.js';
 import { MIGRATIONS } from '../../src/coord/schema.js';
@@ -50,6 +50,7 @@ import type { Reading } from '../../src/continuity/renewalDue.js';
 import { runRenewalActs, type RenewalActsDeps } from '../../src/continuity/renewalActs.js';
 import { RENEWAL_HANDOVER_SUBJECT, RENEWING_STATES, renewalHoldsMail } from '../../src/continuity/renewalFeed.js';
 import { snapshotFactsJson } from '../../src/continuity/card.js';
+import { cardShown } from './cardShown.js';
 import type { DeliverResult, ReceiptRead, RenewResult, SessionHost } from '../../src/continuity/sessionHost.js';
 import type { Scenario } from './run.js';
 import type { Invariant, SequenceLine, Violation } from './sequence.js';
@@ -80,7 +81,9 @@ export const GEN_DAY_EDGES = ['soft-renewal', 'hard-renewal', 'renewed', 'crash-
   'renew-refused', 'renew-after-half-failed', 'renew-late-start', 'renew-hang', 'link-drop', 'retry-skipped-by-receipt',
   'crash-before-acts', 'crash-at-port-call', 'mail-held',
   // wave 356
-  'late-proof'] as const;
+  'late-proof',
+  // #5670: a start check that was not measured, and a running generation verified by a later one.
+  'not-verified', 'verified-later'] as const;
 export type GenDayEdge = (typeof GEN_DAY_EDGES)[number];
 
 const START = Date.parse('2026-11-13T00:00:00Z');
@@ -127,21 +130,26 @@ function dayDb(): DatabaseSync {
   }
   arm(DISARMED);
   simDb.exec(DAY_TABLES.map((t) => `DELETE FROM ${t};`).join('\n'));
+  // The one row the migration seeds (#5670), as a new installation has it: an earlier seed's debt is not this one's.
+  simDb.exec("UPDATE overlord_live_check SET state = 'none', generationId = NULL, at = 0");
   return simDb;
 }
 interface Facts {
   ctx: number; compactions: number; compLines: { at: number }[]; idleSince: number | null; readers: number;
 }
 
-/** The card the world's sessions read: facts the probes can be drawn from, for the role. */
-function cardFactsOf(who: string, role: FleetRole): CardFacts {
+/** The card the world's sessions read: facts the probes can be drawn from, for the role. The Overlord's card draws no run and no
+ *  item (`BODY_FACTS`), so it holds three notes; `bare` leaves them out, which leaves nothing fair to ask it (#5670). */
+function cardFactsOf(who: string, role: FleetRole, bare: boolean): CardFacts {
+  const notes: CardNote[] = role !== 'overlord' || bare ? [] : [1, 2, 3].map((id) => ({ id, at: id, kind: 'thread', key: `run ${id}`, keyFact: 'live',
+    waitsOn: 'the review', next: `next ${id}` }));
   return {
     sessionId: who, role, roleWhy: 'sim', at: 0,
     runs: { kind: 'read', value: [{ id: 41, programme: 'prog-a', wave: 1, waveOf: 99, state: 'working', planPath: null, kind: 'work' }] },
     ledger: { kind: 'read', value: [] }, claims: { kind: 'read', value: [] }, intent: { kind: 'read', value: true },
     itemsRaised: { kind: 'read', value: [{ id: 7, programme: 'prog-a', kind: 'decide', state: 'open', neededBy: 'soon', at: 1, text: 'i',
       everTicked: false, held: false }] },
-    mailOutstanding: { kind: 'read', value: [] }, mailMore: false, notes: { kind: 'read', value: [] }, checkpoint: { kind: 'read', value: null },
+    mailOutstanding: { kind: 'read', value: [] }, mailMore: false, notes: { kind: 'read', value: notes }, checkpoint: { kind: 'read', value: null },
     history: { kind: 'read', value: { verb: 'ccrc history describe', node: null } }, timers: { kind: 'read', value: [] },
   };
 }
@@ -221,13 +229,26 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         const who = before.identity; const id = idOf(who, before.n);
         if (next.renudged && !prev.renudged) cover('renudge');
         if (prev.state === 'probing' && next.state === 'probing' && next.probeRounds > prev.probeRounds) cover('probe-retry');
+        // #5670: the later proof of a generation that was running and not verified, held to G1 as the late proof's is.
+        if (prev.state === 'active' && next.state === 'active' && !prev.proven && next.proven) {
+          line('card', id, lateCard.get(id) === true ? 'match' : 'mismatch', 'lane');
+          lateCard.delete(id);
+          line('probes', id, lastGrade.get(who) === true ? 'passed' : 'failed', 'lane');
+          lastGrade.delete(who);
+          line('verified', id, 'later', 'lane');
+          cover('verified-later');
+        }
         if (next.state === prev.state) return;
         const from = prev.state;
         if (from === 'carded' && next.state === 'probing' && card !== null) {
           const uuid = startUuid(before.startId);
           line('card', id, uuid !== undefined && cardReadHash.get(uuid) === servedHash.get(who) ? 'match' : 'mismatch', 'lane');
         }
-        if (from === 'probing' && next.state === 'active') {
+        if (from === 'probing' && next.state === 'active' && !next.proven) {
+          line('probes', id, 'unmeasured', 'lane');
+          lastGrade.delete(who);
+          cover('not-verified');
+        } else if (from === 'probing' && next.state === 'active') {
           line('probes', id, lastGrade.get(who) === true ? 'passed' : 'failed', 'lane');
           lastGrade.delete(who);
           cover('renewed');
@@ -306,7 +327,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         openRound: (...a: Parameters<CoordStore['openRound']>) => {
           const g = rowById(a[0].generationId);
           const w = store.openRound(...a);
-          if (w.ok && g !== undefined && g.state === 'degraded' && a[0].kind === 'start') {
+          if (w.ok && g !== undefined && (g.state === 'degraded' || g.state === 'active') && a[0].kind === 'start') {
             const uuid = startUuid(g.startId);
             lateCard.set(idOf(g.identity, g.n), uuid !== undefined && cardReadHash.get(uuid) === servedHash.get(g.identity));
           }
@@ -386,7 +407,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       /** The session reads its card, a match or not (a card served after its read makes the read a stale one). */
       const readCard = (who: string, matches: boolean): void => {
         snaps += 1;
-        const facts0 = snapshotFactsJson(cardFactsOf(who, roleOfWho(who)));
+        const facts0 = snapshotFactsJson(cardFactsOf(who, roleOfWho(who), snaps % 4 === 0));
         const put = (suffix: string, at: number): string => {
           const id = `snap-${snaps}${suffix}`; const hash = `${'c'.repeat(59)}${String(1000 + snaps)}${suffix}`.slice(-64);
           if (!store.insertSnapshot({ id, sessionId: who, at, facts: facts0, hash }).ok) throw new Error('generation-day: a snapshot was not stored');
@@ -395,7 +416,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         };
         const id = put('a', wall());
         const hash = servedHash.get(who)!;
-        if (!store.insertCardRead({ sessionId: who, uuid: uuids.get(who)!, snapshotId: id, hash, pages: 1, at: wall() }).ok) {
+        if (!store.insertCardRead({ sessionId: who, uuid: uuids.get(who)!, snapshotId: id, hash, pages: 1, at: wall(), shown: cardShown(facts0, roleOfWho(who)) }).ok) {
           throw new Error('generation-day: a card read was not stored');
         }
         cardReadHash.set(uuids.get(who)!, hash);
@@ -566,8 +587,20 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           if (w.ok) lastGrade.set(who, plan.grade === 'pass');
         }
       };
+      // #5670: a session that runs and is not verified reads its card again every ten minutes, so its later check can open. No
+      // draw is made for it, so every other draw of a seed keeps its place.
+      const lateReadAt = new Map<string, number>();
+      const readAgain = (now: number): void => {
+        for (const [who] of WHO) {
+          const g = genViewOf(row(who), live);
+          if (world.isDown() || frozen() || g.state !== 'active' || g.proven || now - (lateReadAt.get(who) ?? 0) < 10 * MIN) continue;
+          lateReadAt.set(who, now);
+          doorWrite(() => readCard(who, true));
+        }
+      };
       const worldBeat = (): void => {
         const now = server.clock.wall();
+        readAgain(now);
         if (now >= operatorFlipAt) { operatorHere = !operatorHere; operatorFlipAt = now + between(10, operatorHere ? 90 : 120) * MIN; }
         const operatorWrites = chance(entropy, 0.3);
         if (operatorHere && operatorWrites) operatorPending = true;
@@ -800,14 +833,16 @@ const H1 = 3_600_000;
 const num = (state: string, key: string): number => Number(new RegExp(`${key}=(-?\\d+)`).exec(state)?.[1] ?? Number.NaN);
 
 export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
-  { name: 'G1', says: 'no generation is active without a read card hash and a passed round',
+  { name: 'G1', says: 'no generation is active without a read card hash and a passed round, or, never verified, a check that was not measured (#5670)',
     check(lines) {
-      const minted = new Set<string>(); const card = new Set<string>(); const passed = new Set<string>();
+      const minted = new Set<string>(); const card = new Set<string>(); const passed = new Set<string>(); const unverified = new Set<string>();
       for (const l of lines) {
         if (l.kind === 'gen' && l.actor === 'mint') minted.add(l.id);
         if (l.kind === 'card' && l.state === 'match') card.add(l.id);
         if (l.kind === 'probes' && l.state === 'passed' && card.has(l.id)) passed.add(l.id);
-        if (l.kind === 'gen' && l.state === 'active' && minted.has(l.id) && !(card.has(l.id) && passed.has(l.id))) {
+        if (l.kind === 'probes' && l.state === 'unmeasured' && card.has(l.id)) unverified.add(l.id);
+        if (l.kind === 'verified' && !(card.has(l.id) && passed.has(l.id))) return violation('G1', l, `${l.id} verified without a read card and a passed round`);
+        if (l.kind === 'gen' && l.state === 'active' && minted.has(l.id) && !(card.has(l.id) && (passed.has(l.id) || unverified.has(l.id)))) {
           return violation('G1', l, `${l.id} active without a read card and a passed round`);
         }
       }

@@ -270,6 +270,7 @@ describe('the migrations from a database at the face-names version (review 4869 
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
     db.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // 187, run notice provenance
     db.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
+    db.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown; ALTER TABLE continuity_generations DROP COLUMN notVerified; ALTER TABLE continuity_probes DROP COLUMN askedLive; ALTER TABLE continuity_probes DROP COLUMN switchChanged; ALTER TABLE continuity_probes DROP COLUMN beforeDebt; DROP TABLE overlord_live_check;'); // 195, fair renewal checks (#5670)
     db.exec('DROP TABLE kit_twg_records;'); // 194, the twg arm's records (Kit wave 23 PR B)
     db.exec('DROP TABLE kit_gateway_calls;'); // 193, the gateway's cli call record (Kit wave 23; its index goes with it)
     db.exec('ALTER TABLE overlord_account_holds DROP COLUMN checks; ALTER TABLE overlord_designation DROP COLUMN attemptFindings;'); // 192, an account hold's failed launch checks and a stopped attempt's findings (#5570)
