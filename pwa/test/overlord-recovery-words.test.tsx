@@ -177,7 +177,7 @@ const level = (rows: readonly Bound[]): LadderWire => ({ ...held, effectiveRung:
 
 /** The five holds: the frame that makes each, its sentence, and what is next, with the cause binding and without it. */
 const HOLDS = {
-  stopped: { frame: { phase: 'degraded', stoppedAt: 'checks-failed' }, says: 'The last renewal stopped before the session was ready.',
+  'renewal-stopped': { frame: { phase: 'degraded', stoppedAt: 'checks-failed' }, says: 'The last renewal stopped before the session was ready.',
     next: 'Renew the session to repeat the checks. Existing safeguards stay in place.', free: 'Renew the session to repeat the checks. Existing safeguards stay in place.' },
   renewing: { frame: { phase: 'renewing' }, says: 'A renewal is in progress. The session has Chat only.', next: RESULT, free: RESULT },
   unverified: { frame: { notVerified: { why: 'nothing-fair' } }, says: 'This session still needs a live check.',
@@ -193,15 +193,15 @@ const OLD_LEVEL = 'only while the level on the page is an older answer';
 /** Each set of limits, and the holds the server cannot send with it, with why: a stopped renewal always holds the generation cause. A
  *  session not verified need not: a rehearsal that was not measured leaves the mark and owes nothing. */
 const LIMITS: readonly { name: string; rows: readonly Bound[]; not: Partial<Record<HoldName, string>>; never?: string }[] = [
-  { name: 'nothing binds', rows: [], not: { stopped: OLD_LEVEL } },
+  { name: 'nothing binds', rows: [], not: { 'renewal-stopped': OLD_LEVEL } },
   { name: 'the generation cause', rows: [GENERATION], not: {} },
-  { name: 'the safeguard', rows: [PROBES], not: { stopped: OLD_LEVEL } },
+  { name: 'the safeguard', rows: [PROBES], not: { 'renewal-stopped': OLD_LEVEL } },
   { name: 'the safeguard, then the generation cause', rows: [PROBES, GENERATION], not: {} },
   { name: 'the generation cause, then the safeguard', rows: [GENERATION, PROBES], not: {}, never: 'it lists a safeguard first' },
   { name: 'the generation cause and the load line', rows: [GENERATION, LOAD_LINE], not: {} },
   { name: 'a restore and the generation cause', rows: [RESTORED, GENERATION], not: {} },
   { name: 'both, with a restore and the load line', rows: [PROBES, RESTORED, GENERATION, LOAD_LINE], not: {} },
-  { name: 'the load line', rows: [LOAD_LINE], not: { stopped: OLD_LEVEL } },
+  { name: 'the load line', rows: [LOAD_LINE], not: { 'renewal-stopped': OLD_LEVEL } },
 ];
 const has = (rows: readonly Bound[], cause: string): boolean => rows.some((r) => r.cause === cause);
 /** The sentences of the limits that are not the safeguard, in the server's order; the safeguard's own line comes after them, once. */
@@ -213,7 +213,7 @@ const limitLines = (rows: readonly Bound[], says: string): string[] => [
 const PENDING = { due: { kind: 'due', why: 'operator', cls: 'hard' } };
 const AROUND: readonly { name: string; more: Record<string, unknown>; row?: Record<string, unknown>; holds: readonly HoldName[]; next: (h: HoldName) => string | null }[] = [
   { name: 'as it is', more: {}, holds: HOLD_NAMES, next: () => null },
-  { name: 'the lane in shadow', more: { lane: 'shadow' }, holds: ['stopped', 'unverified', 'running'], next: () => SHADOW },
+  { name: 'the lane in shadow', more: { lane: 'shadow' }, holds: ['renewal-stopped', 'unverified', 'running'], next: () => SHADOW },
   { name: 'a request pending', more: PENDING, holds: ['renewing', 'unverified', 'running'],
     next: (h) => (h === 'renewing' ? RESULT : 'Waiting for Fleet to confirm the request.') },
   { name: 'the session out of sight, so Renew now is off and says why', more: {}, row: { substrate: { at: 1, text: 'no server' } }, holds: HOLD_NAMES, next: () => FAULT },
@@ -248,7 +248,7 @@ describe('Settings, under every combination of limits', () => {
       const got = drawn(level(limit.rows), [sessionOf({ ...hold.frame, ...around.more }, around.row)]);
       expect(got.lines).toEqual([...limitLines(limit.rows, hold.says), around.next(name) ?? (bound ? hold.next : hold.free)]);
       expect(got.level).toBe(limit.rows.length === 0 ? 'Full' : 'Chat only');
-      expect(got.limited).toBe(String(name === 'stopped' || bound || has(limit.rows, 'probes-failed-twice')));
+      expect(got.limited).toBe(String(name === 'renewal-stopped' || bound || has(limit.rows, 'probes-failed-twice')));
       expect([...got.lines, got.status].join(' ')).not.toMatch(WHEN_CHAT_ENDS);
       expect(got.button).toBe(around.next(name) !== UNAVAILABLE);
     });
@@ -266,7 +266,7 @@ describe('Settings, under every combination of limits', () => {
   it('a level that was not read names no limit, and only a stopped renewal is marked', () => {
     for (const name of HOLD_NAMES) {
       const got = drawn(null, [sessionOf(HOLDS[name].frame)]);
-      expect([got.level, got.limited, got.lines], name).toEqual(['Authority unavailable', String(name === 'stopped'), [HOLDS[name].free]]);
+      expect([got.level, got.limited, got.lines], name).toEqual(['Authority unavailable', String(name === 'renewal-stopped'), [HOLDS[name].free]]);
     }
   });
 });

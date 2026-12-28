@@ -38,7 +38,7 @@ export function OverlordRecovery({ id }: { id: string }) {
   };
   return <section className="ovs-recovery" aria-label="The Overlord recovery panel">
     <div>
-      <div className="ovs-level" data-limited={hold === 'stopped' || cause || held}><Icon name="history" size={20} />Session status
+      <div className="ovs-level" data-limited={hold === 'renewal-stopped' || cause || held}><Icon name="history" size={20} />Session status
         <span>{level ? level.effectiveRung === 'chat' ? 'Chat only' : rungLabel(level.effectiveRung) : 'Authority unavailable'}</span>
       </div>
       {causes.filter(c => c.cause !== 'probes-failed-twice').map(c =>
@@ -50,7 +50,7 @@ export function OverlordRecovery({ id }: { id: string }) {
         : hold === 'renewing' ? 'When the renewal ends, its result shows here.'
         : !action.enabled ? 'Waiting for Fleet to confirm the request.'
         : shadow ? 'Shadow mode records a request without starting a renewal.'
-        : hold === 'stopped' ? 'Renew the session to repeat the checks. Existing safeguards stay in place.'
+        : hold === 'renewal-stopped' ? 'Renew the session to repeat the checks. Existing safeguards stay in place.'
         : cause && hold === 'unverified' ? 'The session is checked again when it next reads its card. A renewal also starts a new check.'
         : cause ? 'If a live check is still owed, it runs when the session next reads its card.'
         : 'Renew to start a fresh session with a handover of the current work.'}</p>

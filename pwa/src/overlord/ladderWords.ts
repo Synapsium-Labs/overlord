@@ -56,15 +56,15 @@ export function causeWords(cause: string): { readonly text: string; readonly kno
   return has(ladderCauseWords, cause) ? { text: ladderCauseWords[cause as LadderCause], known: true } : { text: cause, known: false };
 }
 
-/** What the session's frame says of the renewal behind `generation-degraded` (#5670): it stopped, it is under way, or the session
- *  runs: `unverified` where the frame carries the reason (`marked`), else `running`, which is a session never checked or a
- *  verified one whose level on the page is an old answer; a rehearsal sends no phase, so it reads as the running session it is.
- *  `unknown`: no frame says, or a live renewal has not ended yet after renewal was switched off (`renewing` with the lane in
- *  shadow); the cause's own sentence is drawn then. */
-export type RenewalHold = 'stopped' | 'renewing' | 'unverified' | 'running' | 'unknown';
+/** What the session's frame says of the renewal behind `generation-degraded` (#5670): it stopped (`renewal-stopped`: the
+ *  renewal's state, never the session's), it is under way, or the session runs: `unverified` where the frame carries the reason
+ *  (`marked`), else `running`, which is a session never checked or a verified one whose level on the page is an old answer; a
+ *  rehearsal sends no phase, so it reads as the running session it is. `unknown`: no frame says, or a live renewal has not ended
+ *  yet after renewal was switched off (`renewing` with the lane in shadow); the cause's own sentence is drawn then. */
+export type RenewalHold = 'renewal-stopped' | 'renewing' | 'unverified' | 'running' | 'unknown';
 export function renewalHoldOf(g: SessionGenerationView | null, marked: boolean): RenewalHold {
   if (g === null || g.kind !== 'live') return 'unknown';
-  if (g.phase === 'degraded') return 'stopped';
+  if (g.phase === 'degraded') return 'renewal-stopped';
   if (g.phase === 'renewing') return g.lane === 'shadow' ? 'unknown' : 'renewing';
   return marked ? 'unverified' : 'running';
 }
@@ -73,7 +73,7 @@ export function renewalHoldOf(g: SessionGenerationView | null, marked: boolean):
  *  renewal ends. `renewing` is true whether the call is refused, and the session goes on as it was, or a new conversation waits
  *  for its check: it claims neither, and no outcome. */
 export const renewalHoldWords: Readonly<Record<RenewalHold, string>> = {
-  stopped: 'The last renewal stopped before the session was ready.',
+  'renewal-stopped': 'The last renewal stopped before the session was ready.',
   renewing: 'A renewal is in progress. The session has Chat only.',
   unverified: 'This session still needs a live check.',
   running: 'The session has Chat only.',
