@@ -15,7 +15,7 @@ import {
   type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type StartSource, type TriggerClass,
 } from '../../../shared/continuity.js';
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
-import { isNotVerifiedWord, type NotVerifiedWord } from '../../../shared/sessionGeneration.js';
+import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.js';
 import { oweLiveCheckInTx } from './owedCheckStore.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
@@ -1006,16 +1006,17 @@ export type CardReadRead = { ok: true; read: CardReadOfStart | null } | { ok: fa
  *  uuid, so a read made before the lane minted the generation still counts and no cursor can pass over it, and bounded to
  *  reads made at or after the start's `receivedAt` (both the server's wall clock), so a resumed conversation, which keeps
  *  its uuid, never counts a read of its previous generation (review 2023 F3).
- *  `through` (#5670) asks instead for the read that moved the generation out of `carded`: the newest one of that card, made at or
- *  before the step that recorded it, so a re-read of the same card never stands in for it. */
-export function cardReadOfStart(db: DatabaseSync, startId: number, through: { readonly hash: string; readonly snapshotId: string; readonly by: number } | null = null): CardReadRead {
+ *  `through` (#5670) asks instead for the read that moved the generation out of `carded`, by row order and never by time: the
+ *  step follows a read this same query finds and no code deletes one, so the first read of that card was there before the step
+ *  whatever the clock did, and a later re-read never stands in for it. */
+export function cardReadOfStart(db: DatabaseSync, startId: number, through: { readonly hash: string; readonly snapshotId: string } | null = null): CardReadRead {
   try {
     const row = stmt(db,
       'SELECT r.id AS id, r.hash AS hash, r.snapshotId AS snapshotId, r.at AS at, r.shown AS shown, '
       + '(r.hash = (SELECT c.hash FROM continuity_snapshots c WHERE c.sessionId = r.sessionId ORDER BY c.served DESC LIMIT 1)) AS current '
       + 'FROM continuity_starts s JOIN continuity_card_reads r ON r.sessionId = s.sessionId AND r.uuid = s.uuid '
-      + `WHERE s.id = ? AND r.at >= s.receivedAt ${through === null ? '' : 'AND r.hash = ? AND r.snapshotId = ? AND r.at <= ? '}ORDER BY r.id DESC LIMIT 1`,
-    ).get(startId, ...(through === null ? [] : [through.hash, through.snapshotId, through.by])) as Record<string, unknown> | undefined;
+      + `WHERE s.id = ? AND r.at >= s.receivedAt ${through === null ? 'ORDER BY r.id DESC' : 'AND r.hash = ? AND r.snapshotId = ? ORDER BY r.id ASC'} LIMIT 1`,
+    ).get(startId, ...(through === null ? [] : [through.hash, through.snapshotId])) as Record<string, unknown> | undefined;
     if (row === undefined) return { ok: true, read: null };
     const id = intOrNull(row.id); const at = intOrNull(row.at);
     if (id === null || at === null || typeof row.hash !== 'string' || typeof row.snapshotId !== 'string') {

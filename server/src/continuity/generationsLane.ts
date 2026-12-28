@@ -724,11 +724,17 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const starting = s.open.kind === 'start' && eff.state === 'probing';
       const first = starting && g.probeRounds === 0;
       const base = !first ? card : g.cardHash === null || g.snapshotId === null ? { ok: true as const, read: null }
-        : coord.cardReadOfStart(g.startId, { hash: g.cardHash, snapshotId: g.snapshotId, by: g.enteredAt });
+        : coord.cardReadOfStart(g.startId, { hash: g.cardHash, snapshotId: g.snapshotId });
       const unread = (what: 'card-reads' | 'probes', why: string): void => { if (first) startUnread.add(g.id); fail(what, why, waits); };
       if (!base.ok) { unread('card-reads', base.detail); continue; }
-      // A start check with no read behind it at all is a card never read: it waits, and the time limit fails it as before.
-      if (starting && base.read === null) continue;
+      // A start check with no read behind it at all is a card never read: it waits, said once, and the time limit fails it as before.
+      if (starting && base.read === null) {
+        if (tried?.get('start') !== NO_READ_BEHIND) {
+          deps.emptyTries.set(g.id, new Map(tried).set('start', NO_READ_BEHIND));
+          deps.log(`ccrc-server: generations: generation ${g.id}'s start check found no card read behind it, so it waits, and its time limit fails it unless one is found`);
+        }
+        continue;
+      }
       const snap = roundSnapshotOf(s.open.kind, g.snapshotId, newestRead, !first);
       if (snap.kind !== 'measured') { unread('card-reads', snap.why); continue; }
       const readId = base.read?.id;
@@ -1532,6 +1538,9 @@ function ctxReading(r: GenReadings | undefined): Reading<CtxReading> {
   if (tokens.kind !== 'measured' || r?.usage.kind !== 'reading') return tokens.kind === 'measured' ? later('usage unread') : tokens;
   return { kind: 'measured', value: { tokens: tokens.value, at: r.usage.usage.ts * 1000 } };
 }
+
+/** The remembered start try of a generation whose card read was not found: no `tryKey` is this, so it only keeps the log to one line. */
+const NO_READ_BEHIND = 'no read';
 
 /** The facts of the snapshot a check's card read carried, or what kept them from being read. */
 function storedFactsOf(coord: Pick<GenerationsCoord, 'snapshotFacts'>, g: GenRow, snapshotId: string | null, now: number): CardFacts | string {

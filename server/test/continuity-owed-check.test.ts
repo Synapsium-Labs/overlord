@@ -189,52 +189,40 @@ async function used(switched: boolean): Promise<string> {
 }
 
 describe('the live check the Overlord owes, over a database from before the rule', () => {
-  it('a record from before the rule is owed, unless the renewal switch was never changed on that installation', async () => {
+  // One database file a case, here and for the restarts below: building one is most of the time, and a slow disk takes seconds over it.
+  for (const [name, switched, edit, want] of [
+    ['never changed there, so nothing is owed', false, '', ['none', 'full', 'full']],
+    ['changed, and off again', true, '', ['owed', 'chat', 'chat']],
+    ['changed, and live', true, "UPDATE lane_arm_settings SET choice = 'live' WHERE lane = 'continuity'", ['owed', 'chat', 'chat']],
+    ['no record of the switch', false, "DELETE FROM lane_arm_settings WHERE lane = 'continuity'", ['owed', 'chat', 'chat']],
+  ] as const) it(`a record from before the rule is owed, unless the renewal switch was never changed on that installation: ${name}`, async () => {
     expect(SLOT).toBeGreaterThan(1);
-    const read: Record<string, unknown> = {};
-    for (const [name, switched, edit] of [
-      ['never changed', false, ''],
-      ['changed, and off again', true, ''],
-      ['changed, and live', true, "UPDATE lane_arm_settings SET choice = 'live' WHERE lane = 'continuity'"],
-      ['no record of the switch', false, "DELETE FROM lane_arm_settings WHERE lane = 'continuity'"],
-    ] as const) {
-      const file = await used(switched);
-      beforeTheRule(file, (db) => { if (edit !== '') db.exec(edit); });
-      const f = installation(file);
-      const at = f.s.liveCheck(); const first = f.level(); f.pass(3);
-      read[name] = [at.state, first, f.level()];
-      await f.close();
-    }
-    expect(read).toEqual({
-      'never changed': ['none', 'full', 'full'],
-      'changed, and off again': ['owed', 'chat', 'chat'],
-      'changed, and live': ['owed', 'chat', 'chat'],
-      'no record of the switch': ['owed', 'chat', 'chat'],
-    });
+    const file = await used(switched);
+    beforeTheRule(file, (db) => { if (edit !== '') db.exec(edit); });
+    const f = installation(file);
+    const at = f.s.liveCheck(); const first = f.level(); f.pass(3);
+    expect([at.state, first, f.level()]).toEqual(want);
+    await f.close();
   });
 
-  it('a record this build cannot read is owed, and a fair live check pays it', async () => {
-    const read: Record<string, unknown> = {};
-    for (const [name, edit] of [
-      ['as migrated', ''],
-      ['a word this build does not know', "UPDATE overlord_live_check SET state = 'waived'"],
-      ['a word in another case', "UPDATE overlord_live_check SET state = 'None'"],
-      ['a time that is no number', "UPDATE overlord_live_check SET at = 'never'"],
-      ['a lost row', 'DELETE FROM overlord_live_check'],
-    ] as const) {
-      const file = await used(false); beforeTheRule(file);
-      const g = installation(file); expect(g.s.liveCheck().state).toBe('none'); await g.close(); // the migration has run
-      if (edit !== '') editing(file, edit);
-      const f = installation(file); const first = f.level(); f.pass(3); const later = f.level();
-      f.turn('live'); f.pass(); await f.readCard(true); const verdict = await f.answer(); const paid = f.level(); f.turn('shadow'); f.pass();
-      read[name] = [first, later, verdict, paid, f.level()];
-      await f.close();
-    }
-    const owed = ['chat', 'chat', 'passed', 'full', 'full'];
-    expect(read).toEqual({ 'as migrated': ['full', 'full', 'passed', 'full', 'full'], 'a word this build does not know': owed, 'a word in another case': owed,
-      'a time that is no number': owed, 'a lost row': owed });
+  for (const [name, edit] of [
+    ['as migrated, the control', ''],
+    ['a word this build does not know', "UPDATE overlord_live_check SET state = 'waived'"],
+    ['a word in another case', "UPDATE overlord_live_check SET state = 'None'"],
+    ['a time that is no number', "UPDATE overlord_live_check SET at = 'never'"],
+    ['a lost row', 'DELETE FROM overlord_live_check'],
+  ] as const) it(`a record this build cannot read is owed, and a fair live check pays it: ${name}`, async () => {
+    const file = await used(false); beforeTheRule(file);
+    const g = installation(file); expect(g.s.liveCheck().state).toBe('none'); await g.close(); // the migration has run
+    if (edit !== '') editing(file, edit);
+    const f = installation(file); const first = f.level(); f.pass(3); const later = f.level();
+    f.turn('live'); f.pass(); await f.readCard(true); const verdict = await f.answer(); const paid = f.level(); f.turn('shadow'); f.pass();
+    const owed = edit === '' ? 'full' : 'chat';
+    expect([first, later, verdict, paid, f.level()]).toEqual([owed, owed, 'passed', 'full', 'full']);
+    await f.close();
+  });
 
-    // A table that does not read at all is owed too.
+  it('a record this build cannot read is owed: the whole table does not read', async () => {
     const file = await used(false); editing(file, 'DROP TABLE overlord_live_check');
     const f = installation(file); expect([f.s.liveCheck().state, f.level()]).toEqual(['owed', 'chat']); await f.close();
   });
@@ -270,30 +258,26 @@ describe('a record of a passed check that is lost', () => {
     expect(read).toEqual(Object.fromEntries(names.map((n) => [n, want])));
   });
 
-  it('stays owed over a restart, and over one on a migrated database, until a new fair live check passes', async () => {
-    const LOST = 'DELETE FROM overlord_live_check'; const UNKNOWN = "UPDATE overlord_live_check SET state = 'waived'";
-    const read: Record<string, unknown> = {}; const names: string[] = [];
-    for (const [name, edit, migrated, seen] of [
-      ['a lost row, seen before the restart', LOST, false, true],
-      ['a lost row, lost while closed', LOST, false, false],
-      ['an unknown word, seen before the restart', UNKNOWN, false, true],
-      ['an unknown word, written while closed', UNKNOWN, false, false],
-      ['a lost row on a migrated database', LOST, true, false],
-      ['an unknown word on a migrated database', UNKNOWN, true, false],
-    ] as const) {
-      let file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
-      if (migrated) { file = await used(false); beforeTheRule(file); }
-      const f = installation(file);
-      if (migrated) { f.turn('live'); f.pass(); } else { f.designate(); f.turn('live'); f.begin(); }
-      await f.readCard(true); expect(await f.answer(), name).toBe('passed'); expect(f.level(), name).toBe('full'); expect(f.s.liveCheck().state, name).toBe('passed');
-      if (seen) { f.s.db.exec(edit); f.pass(3); }
-      await f.close(); if (!seen) editing(file, edit);
-      const g = installation(file); const idle = [g.level()]; for (let i = 0; i < 4; i += 1) { g.pass(); idle.push(g.level()); }
-      const asked = g.asked().length; g.wait(60_000); await g.readCard(true);
-      read[name] = { idle, asked, again: [g.level(), await g.answer(), g.level()] }; names.push(name);
-      await g.close();
-    }
-    expect(read).toEqual(Object.fromEntries(names.map((n) => [n, { idle: Array(5).fill('chat'), asked: 0, again: ['chat', 'passed', 'full'] }])));
+  const LOST = 'DELETE FROM overlord_live_check'; const UNKNOWN = "UPDATE overlord_live_check SET state = 'waived'";
+  for (const [name, edit, migrated, seen] of [
+    ['a lost row, seen before the restart', LOST, false, true],
+    ['a lost row, lost while closed', LOST, false, false],
+    ['an unknown word, seen before the restart', UNKNOWN, false, true],
+    ['an unknown word, written while closed', UNKNOWN, false, false],
+    ['a lost row on a migrated database', LOST, true, false],
+    ['an unknown word on a migrated database', UNKNOWN, true, false],
+  ] as const) it(`stays owed over a restart, and over one on a migrated database, until a new fair live check passes: ${name}`, async () => {
+    let file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+    if (migrated) { file = await used(false); beforeTheRule(file); }
+    const f = installation(file);
+    if (migrated) { f.turn('live'); f.pass(); } else { f.designate(); f.turn('live'); f.begin(); }
+    await f.readCard(true); expect(await f.answer(), name).toBe('passed'); expect(f.level(), name).toBe('full'); expect(f.s.liveCheck().state, name).toBe('passed');
+    if (seen) { f.s.db.exec(edit); f.pass(3); }
+    await f.close(); if (!seen) editing(file, edit);
+    const g = installation(file); const idle = [g.level()]; for (let i = 0; i < 4; i += 1) { g.pass(); idle.push(g.level()); }
+    const asked = g.asked().length; g.wait(60_000); await g.readCard(true);
+    expect({ idle, asked, again: [g.level(), await g.answer(), g.level()] }).toEqual({ idle: Array(5).fill('chat'), asked: 0, again: ['chat', 'passed', 'full'] });
+    await g.close();
   });
 
   it('is not paid by the older pass where the clock stepped back before the loss was seen', async () => {
@@ -747,6 +731,55 @@ describe('what ends the debt: the store decides, whatever it is offered', () => 
   });
 });
 
+describe('whose check the record names', () => {
+  /** A designated Overlord whose live start check passed, at the operator's full level. */
+  const verified = async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
+    expect(await f.answer()).toBe('passed'); expect([f.level(), f.s.liveCheck()]).toEqual(['full', expect.objectContaining({ state: 'passed', generationId: f.gen()!.id })]);
+    return f;
+  };
+
+  it('a pass recorded for another generation leaves this one at Chat, read at once and before any pass of the lane', async () => {
+    const other = 'UPDATE overlord_live_check SET generationId = generationId + 1';
+    const edited = await verified(); edited.s.db.exec(other); expect(edited.level()).toBe('chat');
+    // Its own pass still stands, asked live since any debt, so the lane records it again.
+    edited.pass(3); expect(edited.level()).toBe('full'); await edited.close();
+    // The control: the same record, and questions asked before a debt, which nothing can record again.
+    const marked = await verified(); marked.s.db.exec(`${other}; UPDATE continuity_probes SET beforeDebt = 1`); expect(marked.level()).toBe('chat');
+    marked.pass(3); expect(marked.level()).toBe('chat'); await marked.close();
+  });
+
+  it('a live pass of the conversation before, and a rehearsed one of its own, leave it at Chat once renewal is on again', async () => {
+    const f = await verified(); const before = f.gen()!.id; f.turn('shadow'); f.pass();
+    f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+    expect(f.gen()).toMatchObject({ state: 'active', proven: true }); expect(f.gen()!.id).not.toBe(before);
+    expect([f.level(), f.s.liveCheck()]).toEqual(['full', expect.objectContaining({ state: 'passed', generationId: before })]); // only rehearsed, and renewal is off
+    f.turn('live'); const on = [f.level()]; for (let i = 0; i < 3; i += 1) { f.pass(); on.push(f.level()); }
+    expect(on).toEqual(Array(4).fill('chat'));
+    await f.readCard(true); expect([f.level(), await f.answer(), f.level()]).toEqual(['chat', 'passed', 'full']);
+    await f.close();
+  });
+
+  it('a generation that is not proven stays at Chat, though the record names it as passed', async () => {
+    const f = await verified(); f.s.db.exec('UPDATE continuity_generations SET proven = 0'); // no writer leaves the two so
+    expect(f.s.liveCheck()).toMatchObject({ state: 'passed', generationId: f.gen()!.id }); expect(f.level()).toBe('chat');
+    await f.close();
+  });
+
+  it('an open start question asked before its session began to run is not closed for another, and one asked since is', async () => {
+    const read: Record<string, unknown> = {};
+    for (const by of [-1, 0]) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(false); await f.readCard(true);
+      const g = f.gen()!; const [q] = f.asked(); expect([g.state, q!.kind]).toEqual(['active', 'start']);
+      f.s.db.prepare('UPDATE continuity_probes SET askedAt = ?').run(g.enteredAt + by);
+      const w = f.s.openRound({ roundId: 'r-next', sessionId: OVERLORD, generationId: g.id, kind: 'start', snapshotId: null, depthTokens: null, modelClass: null, roundUnmeasured: false,
+        askedAt: f.now(), supersedes: q!.roundId, askedLive: true, questions: [{ qid: 'p1', cls: q!.cls, question: 'another', choices: null, expected: 'x' }] });
+      read[by] = [w, f.asked()[0]!.roundId === q!.roundId]; await f.close();
+    }
+    expect(read).toEqual({ '-1': [{ ok: false, kind: 'open' }, true], 0: [{ ok: true }, false] });
+  });
+});
+
 describe('a session that is not verified', () => {
   it('is told of its later check by one mail, once the check has stood a lane period, and only while renewal is live', async () => {
     for (const [id, body] of [[OVERLORD, OVERLORD_SPOT_PROBE_BODY], [COORDINATOR, SPOT_PROBE_BODY]] as const) {
@@ -777,6 +810,68 @@ describe('a session that is not verified', () => {
     f.s.db.exec("INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at, shown) SELECT sessionId, uuid, snapshotId, hash, pages, at + 60000, NULL FROM continuity_card_reads");
     f.wait(60_000); f.s.db.exec('UPDATE continuity_snapshots SET facts = substr(facts, 2)'); f.pass();
     expect(f.why()).toBe(null); expect(f.asked().length).toBeGreaterThan(0);
+    await f.close();
+  });
+
+  it('is first asked from the read that moved it on wherever the clock stepped to in between, and never from a later one', async () => {
+    const read: Record<string, unknown> = {}; const names: string[] = [];
+    // The read that moved it on is marked by what it showed: one with no record is asked nothing, whatever a later read holds.
+    const again = "INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at, shown) SELECT sessionId, uuid, snapshotId, hash, pages, at + 1, ";
+    for (const step of [0, -1, -5_000]) {
+      for (const [name, reread, shown] of [['read once', false, true], ['and read again', true, true], ['with no record, and read again with one', true, false]] as const) {
+        const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+        await f.readCard(true, () => {
+          f.wait(step - 1_000); // the pass that follows adds the second back
+          if (!shown) f.s.db.exec('UPDATE continuity_card_reads SET shown = NULL');
+          f.s.db.exec("UPDATE continuity_snapshots SET facts = '{' || facts"); // not readable yet, so the step comes before the question
+        });
+        const { enteredAt } = f.gen()!; const { at } = f.s.db.prepare('SELECT at FROM continuity_card_reads').get() as { at: number };
+        expect([f.gen()!.state, enteredAt - at], name).toEqual(['probing', step]);
+        if (reread) f.s.db.exec(`${again}${shown ? 'NULL' : "'{\"card\":\"overlord\",\"kept\":[]}'"} FROM continuity_card_reads`);
+        f.s.db.exec('UPDATE continuity_snapshots SET facts = substr(facts, 2)'); f.pass();
+        const n = `${name}, ${step}`; names.push(n);
+        read[n] = [f.asked().length > 0, f.why()];
+        await f.close();
+      }
+    }
+    expect(read).toEqual(Object.fromEntries(names.map((n) => [n, n.startsWith('with no record') ? [false, 'no-record'] : [true, null]])));
+  });
+
+  it('is asked from the first of two reads of the same card made before it moved on, and asks the same question either way', async () => {
+    const twice = (shown: string): string => 'INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at, shown) SELECT sessionId, uuid, snapshotId, hash, pages, at + 1, '
+      + `${shown} FROM continuity_card_reads`;
+    const read: Record<string, unknown> = {};
+    for (const [name, sql] of [
+      ['read once', ''], ['read twice', twice('shown')], ['the second with no record', twice('NULL')],
+      ['the first with no record', `${twice('shown')}; UPDATE continuity_card_reads SET shown = NULL WHERE id = (SELECT min(id) FROM continuity_card_reads)`],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+      await f.readCard(true, () => { if (sql !== '') f.s.db.exec(sql); });
+      read[name] = [f.gen()!.state, f.why(), f.level(), f.asked().map((q) => [q.cls, q.question, q.choices, q.expected])]; await f.close();
+    }
+    const [, , , questions] = read['read once'] as [string, null, string, unknown[]]; expect(questions.length).toBeGreaterThan(0);
+    const asked = ['probing', null, 'chat', questions];
+    // A first read with no record leaves the start check not measured. The second is then what the later check asks from, and until that is answered the session is not verified.
+    expect(read).toEqual({ 'read once': asked, 'read twice': asked, 'the second with no record': asked, 'the first with no record': ['active', 'no-record', 'chat', questions] });
+  });
+
+  it('is asked from the read of its own card, not from an earlier one of another text or of other facts', async () => {
+    const other = "INSERT INTO continuity_snapshots (id, sessionId, at, facts, hash, served) SELECT 'other', sessionId, at, facts, 'other', 0 FROM continuity_snapshots ORDER BY served DESC LIMIT 1";
+    const own = 'UPDATE continuity_card_reads SET id = id + 10';
+    for (const [name, snapshot, hash] of [['another text', 'snapshotId', "'other'"], ['other facts', "'other'", 'hash']] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+      await f.readCard(true, () => { f.s.db.exec(`${other}; ${own}; INSERT INTO continuity_card_reads (id, sessionId, uuid, snapshotId, hash, pages, at, shown) SELECT 1, sessionId, uuid, ${snapshot}, ${hash}, pages, at, NULL FROM continuity_card_reads`); });
+      expect([f.gen()!.state, f.why(), f.asked().length > 0], name).toEqual(['probing', null, true]);
+      await f.close();
+    }
+  });
+
+  it('says once that no card read stands behind its first question, and waits', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+    await f.readCard(true, () => f.s.db.exec("UPDATE continuity_snapshots SET facts = '{' || facts")); expect(f.gen()!.state).toBe('probing');
+    f.s.db.exec('DELETE FROM continuity_card_reads'); f.s.db.exec('UPDATE continuity_snapshots SET facts = substr(facts, 2)'); f.pass(4);
+    expect([f.gen()!.state, f.asked().length, f.why()]).toEqual(['probing', 0, null]);
+    expect(f.logs.filter((l) => l.includes('no card read'))).toEqual([expect.stringContaining('its time limit fails it')]);
     await f.close();
   });
 
