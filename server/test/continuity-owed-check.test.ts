@@ -28,7 +28,7 @@ import { shownFactsOf } from '../src/continuity/card.js';
 import { fleetGenerationOf } from '../src/continuity/fleetGeneration.js';
 import { generationsPass, type GenReadings } from '../src/continuity/generationsLane.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
-import { endOverlordGeneration, restampOverlordGeneration } from '../src/continuity/continuityStore.js';
+import { endOverlordGeneration, genExpectOf, genViewOf, restampOverlordGeneration } from '../src/continuity/continuityStore.js';
 import { OVERLORD_SPOT_PROBE_BODY, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT } from '../src/continuity/renewalFeed.js';
 import { registerContinuityRoutes } from '../src/continuity/routes.js';
 import type { RenewResult } from '../src/continuity/sessionHost.js';
@@ -77,11 +77,14 @@ function installation(file: string, id = OVERLORD) {
       for (const p of planned) if (p.act.kind === 'raise-item' && p.act.standing !== true) degraded.push(p.act.why);
     }
   };
-  const act = async (lasting = false): Promise<void> => {
+  let calls = 0;
+  /** `between` runs after the call is claimed and before its own turn, as whatever else is on the session's queue does. */
+  const act = async (lasting = false, between = (): void => undefined): Promise<void> => {
     await runRenewalActs({ coord: s, now: () => wall, log: () => undefined, memo,
+      turns: { locked: (_id: string, fn: () => Promise<unknown>) => fn(), call: (_id: string, _hold: boolean, fn: () => Promise<unknown>) => { between(); return fn(); } },
       mail: (to: string, subject: string, body: string) => { mails.push({ to, subject, body }); return true; },
       ...(lasting ? { beforeRenew: async () => ({ ok: false as const, step: 'designation' as const, detail: 'd', lasting }) } : {}),
-      host: { renew: async () => { if (held === null) return answers.shift() ?? { kind: 'started' }; held.called = true; return held.answer; }, deliver: async () => ({ kind: 'sent' }),
+      host: { renew: async () => { calls += 1; if (held === null) return answers.shift() ?? { kind: 'started' }; held.called = true; return held.answer; }, deliver: async () => ({ kind: 'sent' }),
         contextUsage: async () => ({ kind: 'unmeasured', why: 'unread' }), receipt: async () => ({ kind: 'none' }) } } as never, planned);
   };
   /** The renew call goes out and hangs: what it answers, once it does. A server that stops never hears it. */
@@ -127,6 +130,8 @@ function installation(file: string, id = OVERLORD) {
     /** The old conversation's process is still running, whatever the host answered. */
     foundAlive: (): void => { kept = true; },
     planned: () => planned,
+    /** How many renew calls reached the host. */
+    calls: () => calls,
     turn: (to: 'live' | 'shadow'): void => { wall += 1_000; s.setLaneArm(CONTINUITY_LANE, to, wall); },
     /** The first designation of a new installation; `pending` runs while it waits to go live. */
     designate: (pending = (): void => undefined): void => {
@@ -557,6 +562,15 @@ describe('what begins the debt, and what does not', () => {
       'while renewal is off': 'passed' });
   });
 
+  it('does not begin again with a report the hook sends a second time', async () => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+    const { reportId, uuid } = f.s.db.prepare('SELECT reportId, uuid FROM continuity_starts ORDER BY id DESC LIMIT 1').get() as { reportId: string; uuid: string };
+    expect(f.s.insertStart({ sessionId: OVERLORD, reportId, uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: 'inc-1', reportedAt: f.now(), receivedAt: f.now() }))
+      .toMatchObject({ ok: true, fresh: false });
+    expect([f.s.liveCheck().state, f.level()]).toEqual(['passed', 'full']); f.pass(2); expect(f.level()).toBe('full');
+    await f.close();
+  });
+
   it('begins when a session becomes the Overlord while renewal is live, and where the switch cannot be read', () => {
     const read: Record<string, unknown> = {};
     for (const [name, edit] of [['off', ''], ['live', "UPDATE lane_arm_settings SET choice = 'live' WHERE lane = 'continuity'"],
@@ -718,6 +732,8 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
   const seen = (f: Made, n = 3): unknown[] => { const l = [f.level()]; for (let i = 0; i < n; i += 1) { f.pass(); l.push(f.level()); } return [...l, f.s.liveCheck().state]; };
   const CHAT = ['chat', 'chat', 'chat', 'chat', 'owed']; const FULL = ['full', 'full', 'full', 'full', 'passed'];
   const unfed = (f: Made): void => f.s.db.exec("CREATE TRIGGER unfed BEFORE UPDATE ON continuity_generations BEGIN SELECT RAISE(ABORT, 'not now'); END");
+  /** The claim of the renewal's current try, stored with no answer and no call behind it. */
+  const claimed = (f: Made): void => { const g = f.gen()!; expect(f.s.claimRenewCall({ generationId: g.id, episode: g.enteredAt, try: g.attempts }, f.now())).toEqual({ ok: true, claimed: true }); };
   const lost = 'ALTER TABLE continuity_renew_calls RENAME TO calls_lost';
   const answers = (f: Made): unknown[] => (f.s.db.prepare('SELECT answer FROM continuity_renew_calls ORDER BY try').all() as { answer: unknown }[]).map((r) => r.answer);
 
@@ -737,9 +753,20 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
 
   it('an answer that the conversation ended, written and never fed: Chat from the switch-off on, and through the new start', async () => {
     const f = await clearing(); unfed(f); await f.act(); f.s.db.exec('DROP TRIGGER unfed');
-    expect([answers(f), f.gen()!.state, f.gen()!.hostEnded, f.level()]).toEqual([['started'], 'clearing', false, 'full']);
+    expect([answers(f), f.gen()!.state, f.gen()!.hostEnded, f.level()]).toEqual([['started'], 'clearing', false, 'chat']);
     f.turn('shadow'); expect(seen(f)).toEqual(CHAT); f.begin(); expect(seen(f)).toEqual(CHAT);
     await f.close();
+  });
+
+  it('an answer that does not say whether the conversation ended, written and never fed: Chat from the switch-off on', async () => {
+    const read: Record<string, unknown> = {};
+    for (const say of [{ kind: 'unproven', detail: 'd' }, { kind: 'unreachable', detail: 'd' }, { kind: 'wake-unrestored', detail: 'd' }] as const) {
+      const f = await clearing(); unfed(f); const answer = await f.send(); await answer(say as RenewResult); f.s.db.exec('DROP TRIGGER unfed');
+      expect([answers(f), f.gen()!.state, f.s.liveCheck().state]).toEqual([[say.kind], 'clearing', 'passed']);
+      f.turn('shadow'); read[say.kind] = seen(f);
+      await f.close();
+    }
+    expect(read).toEqual({ unproven: CHAT, unreachable: CHAT, 'wake-unrestored': CHAT });
   });
 
   it('calls that cannot be read at the switch-off, or a row of them that does not read: Chat, from the switch-off on', async () => {
@@ -761,6 +788,25 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
       await f.close();
     }
     expect(read).toEqual({ 'refused, null': CHAT, 'null, refused': CHAT, 'refused, started': CHAT, 'refused, refused': FULL });
+  });
+
+  it('a switch row that is gone or holds no word, written live again in the middle of a check, is a change: the question asked before it pays nothing', async () => {
+    const levels: string[] = [];
+    for (const row of ["DELETE FROM lane_arm_settings WHERE lane = 'continuity'", "UPDATE lane_arm_settings SET choice = x'00' WHERE lane = 'continuity'", ''] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(f.asked().length).toBeGreaterThan(0);
+      if (row !== '') f.s.db.exec(row);
+      f.turn('live'); const verdict = await f.answer(); levels.push(`${verdict} ${f.level()}`); await f.close();
+    }
+    expect(levels).toEqual(['none chat', 'none chat', 'passed full']); // the control: the row reads, and the same word is no change
+  });
+
+  it('a rehearsed step begins no debt, whatever it says of the old conversation', async () => {
+    const f = installation(':memory:'); f.designate(); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+    f.renewalStands(); f.pass(); f.renewalOver();
+    const g = f.gen()!; expect(g.walk).toBe('shadow'); const before = f.s.liveCheck().state;
+    expect(f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, false), state: 'clearing', tries: 1, hostEnded: true }, false, f.now(), null, undefined, true)).toEqual({ changed: true });
+    expect([before, f.s.liveCheck().state, f.level()]).toEqual(['none', 'none', 'full']);
+    await f.close();
   });
 
   it('another lane switched in the middle of such a call marks no question and begins no debt', async () => {
@@ -814,20 +860,61 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     expect(read).toEqual({ 'no call': [FULL, FULL], refused: [FULL, FULL], 'capability-missing': [FULL, FULL], 'kill-failed': [FULL, FULL] });
   });
 
-  it('a call first claimed after the switch-off, before the walk is ended, is owed for as the walk ends; so are calls that do not read then', async () => {
+  it('a call that stands claimed after the switch-off, before the walk is ended, is Chat at once and owed for as the walk ends; so are calls that do not read then', async () => {
     const f = await clearing(); f.turn('shadow'); expect([f.level(), f.s.liveCheck().state]).toEqual(['full', 'passed']); // no call yet
-    await f.send(); expect(seen(f).slice(1)).toEqual(CHAT.slice(1)); expect(f.gen()).toMatchObject({ state: 'active', walk: null });
+    // No call goes out now, so the claim is written as a server that died before the switch-off was seen would leave it.
+    claimed(f); expect(seen(f)).toEqual(CHAT); expect(f.gen()).toMatchObject({ state: 'active', walk: null });
     await f.close();
-    const h = await clearing(); h.turn('shadow'); await h.send(); h.begin(); expect(seen(h)).toEqual(CHAT); await h.close(); // and its new start came first
-    const g = await clearing(); g.turn('shadow'); g.s.db.exec(lost); expect(seen(g).slice(1)).toEqual(CHAT.slice(1)); expect(g.gen()!.state).toBe('active');
+    const h = await clearing(); h.turn('shadow'); claimed(h); h.begin(); expect(seen(h)).toEqual(CHAT); await h.close(); // and its new start came first
+    const g = await clearing(); g.turn('shadow'); g.s.db.exec(lost); expect(seen(g)).toEqual(CHAT); expect(g.gen()!.state).toBe('active');
     await g.close();
   });
 
-  it('the time limit ends the walk the same way: an answer never fed, or a call claimed only past the limit, is owed for', async () => {
+  it('while renewal is live, a call that is out is Chat until it answers: a definite refusal gives the level back and owes nothing, any other answer owes', async () => {
+    const read: Record<string, unknown> = {};
+    for (const say of [{ kind: 'refused', reason: 'busy' }, { kind: 'capability-missing' }, { kind: 'kill-failed' }, { kind: 'started' }, { kind: 'unreachable', detail: 'd' }] as const) {
+      const f = await clearing(); const planned = f.level(); const answer = await f.send();
+      const out = [f.level(), f.s.liveCheck().state]; await answer(say);
+      read[say.kind] = [planned, out, seen(f)];
+      await f.close();
+    }
+    const back = ['full', ['chat', 'passed'], FULL]; const gone = ['full', ['chat', 'passed'], CHAT];
+    expect(read).toEqual({ refused: back, 'capability-missing': back, 'kill-failed': back, started: gone, unreachable: gone });
+  });
+
+  it('a call that stands claimed while its answer cannot be read, renewal live, is Chat', async () => {
+    const f = await clearing(); await f.send(); f.s.db.exec(lost); expect([f.gen()!.state, f.level()]).toEqual(['clearing', 'chat']); await f.close();
+  });
+
+  it('no call goes out once renewal is off: one planned before the switch-off is answered as refused, nothing is owed and the walk ends on the next pass', async () => {
+    for (const id of [OVERLORD, COORDINATOR]) {
+      const f = await clearing(':memory:', id); f.turn('shadow'); await f.act();
+      expect([f.calls(), answers(f), f.gen()!.state, f.gen()!.hostEnded], id).toEqual([0, ['refused'], 'clearing', false]);
+      if (id === OVERLORD) expect(seen(f)).toEqual(FULL); else f.pass();
+      expect(f.gen(), id).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false }); expect(f.degraded).toEqual([]);
+      await f.close();
+    }
+  });
+
+  it('one claimed before the switch-off does not go out either; the switch-off could not know that, so the check it owed stays owed', async () => {
+    const f = await clearing(); await f.act(false, () => { expect(answers(f)).toEqual([null]); f.turn('shadow'); });
+    expect([f.calls(), answers(f)]).toEqual([0, ['refused']]); expect(seen(f)).toEqual(CHAT); expect(f.gen()).toMatchObject({ state: 'active', walk: null });
+    await f.close();
+  });
+
+  it('no call goes out while the switch cannot be read, and the renewal goes back as after a refusal', async () => {
+    const f = await clearing(); f.s.db.exec('ALTER TABLE lane_arm_settings RENAME TO lane_arm_lost'); await f.act();
+    expect([f.calls(), answers(f)]).toEqual([0, ['refused']]);
+    f.s.db.exec('ALTER TABLE lane_arm_lost RENAME TO lane_arm_settings');
+    expect(f.gen()).toMatchObject({ state: 'active', proven: true, hostEnded: false }); expect(seen(f)).toEqual(FULL);
+    await f.close();
+  });
+
+  it('the time limit ends the walk the same way: an answer never fed, or a call claimed only past the limit, is Chat at once and owed for', async () => {
     const f = await clearing(); unfed(f); await f.act(); f.s.db.exec('DROP TRIGGER unfed'); f.wait(3_600_000);
-    expect(seen(f).slice(1)).toEqual(CHAT.slice(1)); expect(f.gen()!.state).toBe('active'); await f.close();
+    expect(seen(f)).toEqual(CHAT); expect(f.gen()!.state).toBe('active'); await f.close();
     const g = await clearing(); g.wait(3_600_000); await g.send();
-    expect(seen(g).slice(1)).toEqual(CHAT.slice(1)); expect(g.gen()!.state).toBe('active'); await g.close();
+    expect(seen(g)).toEqual(CHAT); expect(g.gen()!.state).toBe('active'); await g.close();
     // The control: no call was ever made.
     const h = await clearing(); h.wait(3_600_000); h.renewalOver(); h.pass(); expect([h.gen()!.state, h.level(), h.s.liveCheck().state]).toEqual(['active', 'full', 'passed']); await h.close();
   });
@@ -1061,6 +1148,23 @@ describe('a session that is not verified', () => {
       expect([f.gen()!.state, f.why(), f.asked().length > 0], name).toEqual(['probing', null, true]);
       await f.close();
     }
+  });
+
+  it('whose stored rows never read is not failed at the time limit: it is left not verified, whether they were first asked about before it or only then', async () => {
+    const unread = `UPDATE continuity_snapshots SET facts = json_set(facts, '$.notes', json('{"kind":"unmeasured","why":"the notes did not read"}'))`;
+    const read: Record<string, unknown> = {};
+    for (const first of ['before the limit', 'only at the limit'] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+      // Facts that are no JSON are not composed from at all, so the first question over them waits until they are mended.
+      await f.readCard(true, () => f.s.db.exec(first === 'before the limit' ? unread : "UPDATE continuity_snapshots SET facts = '{' || facts"));
+      expect([f.gen()!.state, f.asked()]).toEqual(['probing', []]);
+      f.wait(3_600_000);
+      if (first === 'only at the limit') f.s.db.exec(`UPDATE continuity_snapshots SET facts = substr(facts, 2); ${unread}`);
+      f.pass(); read[first] = [f.gen()!.state, f.why(), f.level(), f.degraded];
+      await f.close();
+    }
+    const left = ['active', 'facts-unread', 'chat', []];
+    expect(read).toEqual({ 'before the limit': left, 'only at the limit': left });
   });
 
   it('says once that no card read stands behind its first question, and waits', async () => {

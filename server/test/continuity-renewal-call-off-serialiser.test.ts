@@ -20,7 +20,7 @@ import { endOverlordGeneration, genExpectOf, genViewOf, restampOverlordGeneratio
 import { GEN_ACTIVE, generationStep } from '../src/continuity/generationMachine.js';
 import { generationsPass, type GenReadings, type GenerationsDeps, type PlannedAct, type RegistryFacts } from '../src/continuity/generationsLane.js';
 import { renewalActsOf } from '../src/continuity/renewalWiring.js';
-import { heldCallAnswer, heldCallFeeds, preCallVerdict, renewCallHoldsSerialiser, type HeldCall, type PreCallClaims, type PreCallGeneration } from '../src/continuity/renewalPreCall.js';
+import { heldCallAnswer, heldCallFeeds, preCallVerdict, renewalSwitchVerdict, renewCallHoldsSerialiser, type HeldCall, type PreCallClaims, type PreCallGeneration } from '../src/continuity/renewalPreCall.js';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
 import type { CcdResult } from '../src/coord/ports.js';
@@ -568,6 +568,13 @@ describe('the call\'s two rules (L1, `renewalPreCall.ts`)', () => {
     const held = (why: HeldCall['why']): HeldCall => ({ go: false, why, detail: 'd' });
     expect(Object.fromEntries((['unread', 'moved', 'gone', 'claim'] as const).map((why) => [why, heldCallFeeds(held(why))])))
       .toEqual({ unread: true, moved: true, gone: false, claim: false });
+  });
+
+  it('no call goes out once renewal is off or while its switch does not read, and one held for a switch that is off is not fed (#5670)', () => {
+    const off = { go: false, why: 'off', detail: 'renewal was switched off' } as const;
+    expect([renewalSwitchVerdict('live'), renewalSwitchVerdict('off'), renewalSwitchVerdict('unread')])
+      .toEqual([{ go: true }, off, { go: false, why: 'unread', detail: 'the renewal switch could not be read' }]);
+    expect([heldCallFeeds(off), heldCallAnswer(off)]).toEqual([false, { kind: 'refused', reason: 'held before the call: renewal was switched off' }]);
   });
 
   it('a held call answers `refused`, its reason saying it was held (F5)', () => {

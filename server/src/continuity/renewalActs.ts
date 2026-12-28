@@ -19,7 +19,8 @@
 // serialiser and then the session's queue (`RenewTurns.locked`); that turn re-reads nothing, so they can land on a row a door
 // ended while the act waited for the serialiser. The call runs in a turn of its own: on the session's queue only, or on the
 // serialiser too for a role `renewCallHoldsSerialiser` (L1) names, the Overlord. In that same turn, just before the call, the
-// generation row and this episode's claim rows are read again (`preCallVerdict`, L1); nothing else is (the roll's re-ask
+// generation row, this episode's claim rows and the renewal switch (#5670) are read again (`preCallVerdict` and
+// `renewalSwitchVerdict`, L1); nothing else is (the roll's re-ask
 // reads the session's own state, this one does not: a send between the turns is left to ccd's `session-busy`). A held call
 // is not made: its claim is answered `refused` (`heldCallAnswer`, L1), and the try is fed to the machine as a ccd refusal
 // is when `heldCallFeeds` says so, keyed to the held try, so a generation that ended or moved to another try is left alone.
@@ -53,7 +54,7 @@ import {
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewCallHoldsSerialiser, type BeforeRenewAnswer, type HeldCall,
+  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
@@ -66,7 +67,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 /** The store members the acts reach, declared by this consumer. */
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
-  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf'>;
+  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -324,7 +325,8 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
-    const v = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), deps.coord.renewCallsOf(t.genId, t.episode));
+    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), deps.coord.renewCallsOf(t.genId, t.episode));
+    const v = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
     if (!v.go) return { called: false, held: v };
     return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
   };

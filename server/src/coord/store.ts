@@ -6219,6 +6219,8 @@ export class CoordStore {
   /** #5670: the live check the Overlord owes (`continuity/owedCheckStore.ts`): its read, and the lane's record of a pass, which
    *  counts only while the switch reads live inside the write's own transaction. */
   liveCheck(): LiveCheck { return liveCheckOf(this.db); }
+  /** #5670: does a call of the Overlord's running renewal leave open that its conversation ended (`openRenewMayHaveEnded`)? */
+  overlordRenewMayHaveEnded(): boolean { return probes.openRenewMayHaveEnded(this.db); }
   settleLiveCheck(at: number): { changed: boolean } { return settleLiveCheck(this.db, at); }
   recordLivePass(generationId: number, roundId: string, at: number): { changed: boolean } {
     return recordLivePass(this.db, generationId, roundId, () => this.renewalSwitch() === 'live', at);
@@ -7515,8 +7517,8 @@ export class CoordStore {
   }
 
   /** The renewal switch, for the live check the Overlord owes (#5670): `live`, `off`, or `unread`, which begins a debt as `live`
-   *  does and never ends one. */
-  private renewalSwitch(): 'live' | 'off' | 'unread' {
+   *  does and never ends one. The renewal's acts read it too, just before a call (`renewalPreCall.ts#renewalSwitchVerdict`). */
+  renewalSwitch(): 'live' | 'off' | 'unread' {
     const v = laneArmRowViewOf(CONTINUITY_LANE, this.laneArmSetting(CONTINUITY_LANE));
     return v.stored === 'unreadable' ? 'unread' : v.live ? 'live' : 'off';
   }

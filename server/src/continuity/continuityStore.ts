@@ -757,14 +757,21 @@ export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, t
   return { changed: rows.length === 1, recarded: walks.includes('live') ? 'live' : walks.includes('shadow') ? 'shadow' : null };
 }
 
-/** #5670: the Overlord's live renewal is cut short by something other than an answer, INSIDE the transaction that does it: renewal
- *  switched off (`CoordStore.setLaneArm`), or its generation retired. Nobody asks for its calls again, so if one of them may have
- *  ended the old conversation (`callsMayHaveEnded`) the live check is owed from here. The lane's own steps out of `clearing` ask
- *  the same rule. Only a live walk writes `clearing` to `state`. `sessionId`: only that session's generation. */
-export function oweForOpenRenewInTx(db: DatabaseSync, at: number, sessionId: string | null = null): void {
+/** #5670: does the Overlord's live renewal stand in `clearing` with a call that may have ended the old conversation
+ *  (`callsMayHaveEnded`): one that is out, one whose answer does not deny it, or calls that do not read? The authority reader asks
+ *  it on every read (`overlordLadderRead.ts`), since no lane pass runs while a call is out. Only a live walk writes `clearing` to
+ *  `state`. `sessionId`: only that session's generation. A read that throws is the caller's to take as not measured. */
+export function openRenewMayHaveEnded(db: DatabaseSync, sessionId: string | null = null): boolean {
   const g = stmt(db, "SELECT id, enteredAt FROM continuity_generations WHERE identity = 'overlord' AND state = 'clearing' AND sessionId = coalesce(?, sessionId)")
     .get(sessionId) as { id: number; enteredAt: number } | undefined;
-  if (g !== undefined && callsMayHaveEnded(renewCallsOf(db, g.id, g.enteredAt))) oweLiveCheckInTx(db, at);
+  return g !== undefined && callsMayHaveEnded(renewCallsOf(db, g.id, g.enteredAt));
+}
+
+/** #5670: that renewal is cut short by something other than an answer, INSIDE the transaction that does it: renewal switched off
+ *  (`CoordStore.setLaneArm`), or its generation retired. Nobody asks for its calls again, so if one of them may have ended the old
+ *  conversation the live check is owed from here. The lane's own steps out of `clearing` ask the same rule. */
+export function oweForOpenRenewInTx(db: DatabaseSync, at: number, sessionId: string | null = null): void {
+  if (openRenewMayHaveEnded(db, sessionId)) oweLiveCheckInTx(db, at);
 }
 
 /** Retire's writer (Overlord designation A, F4): end the live `overlord` generation of `sessionId` with outcome `retired`, as a mint

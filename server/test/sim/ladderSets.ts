@@ -501,23 +501,25 @@ export function degradedReadingCases(m: LadderModule): Record<string, SuiteCase>
 /** #5670: the live check beside the degraded reading. */
 export function renewalReadingCases(m: LadderModule): Record<string, SuiteCase> {
   const designated = { kind: 'designated', sessionId: 'lane-a', term: 1, row: null } as unknown as Parameters<LadderModule['renewalReading']>[0];
-  const none = { owed: false, unverifiedLive: false };
+  const none = { owed: false, mayHaveEnded: false, unverifiedLive: false }; const all = { owed: true, mayHaveEnded: true, unverifiedLive: true };
   return {
     'an owed live check stands, whatever the generation reads and with none at all': () => {
       for (const live of [{ state: 'active' as const }, 'no-generation' as const, 'unmeasured' as const]) {
         expect(m.renewalReading(designated, live, { ...none, owed: true })).toBe('standing');
       }
     },
+    'a renewal call that may have ended the conversation stands, before any check is owed': () =>
+      expect(m.renewalReading(designated, { state: 'clearing' }, { ...none, mayHaveEnded: true })).toBe('standing'),
     'a generation that is not verified while renewal is live stands': () =>
       expect(m.renewalReading(designated, { state: 'active' }, { ...none, unverifiedLive: true })).toBe('standing'),
-    'with neither, the degraded reading decides': () => {
+    'with none of them, the degraded reading decides': () => {
       expect(m.renewalReading(designated, { state: 'active' }, none)).toBe('lifted');
       expect(m.renewalReading(designated, { state: 'degraded' }, none)).toBe('standing');
       expect(m.renewalReading(designated, 'unmeasured', none)).toBe('unmeasured');
     },
     'with nobody designated it lifts, owed or not, and an unreadable designation stays unmeasured': () => {
-      expect(m.renewalReading({ kind: 'not-designated', row: null }, 'no-generation', { owed: true, unverifiedLive: true })).toBe('lifted');
-      expect(m.renewalReading({ kind: 'unmeasured', why: 'x' }, 'no-generation', { owed: true, unverifiedLive: true })).toBe('unmeasured');
+      expect(m.renewalReading({ kind: 'not-designated', row: null }, 'no-generation', all)).toBe('lifted');
+      expect(m.renewalReading({ kind: 'unmeasured', why: 'x' }, 'no-generation', all)).toBe('unmeasured');
     },
   };
 }
@@ -639,8 +641,9 @@ const DEGRADED_SET = set(degradedReadingCases, [
 ]);
 
 const RENEWAL_SET = set(renewalReadingCases, [
-  { id: 'O1 an owed check ignored', old: 'check.owed || check.unverifiedLive', new: 'check.unverifiedLive' },
-  { id: 'O2 an unverified live generation ignored', old: 'check.owed || check.unverifiedLive', new: 'check.owed' },
+  { id: 'O1 an owed check ignored', old: 'check.owed || check.mayHaveEnded', new: 'check.mayHaveEnded' },
+  { id: 'O2 an unverified live generation ignored', old: 'check.mayHaveEnded || check.unverifiedLive', new: 'check.mayHaveEnded' },
+  { id: 'O5 a call that may have ended the conversation ignored', old: 'check.owed || check.mayHaveEnded', new: 'check.owed' },
   { id: 'O3 it stands with nobody designated', old: "designation.kind === 'designated' && (check.owed", new: '(check.owed' },
   { id: 'O4 the degraded reading dropped', old: '  return degradedReading(designation, live);', new: "  return 'lifted';" },
 ]);

@@ -40,7 +40,7 @@ import { localIO } from '../src/io.js';
 import { liveStateReaderOver } from '../src/livestate.js';
 import { scaled } from './timeScale.js';
 
-describe('a renewal check asks only what the session was shown (strict expected failures until the implementation PR)', () => {
+describe('a renewal check asks only what the session was shown', () => {
   // @promise OVD-S214
   it('an Overlord whose card shows no sent message, run, claim or item is asked about none of them', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
