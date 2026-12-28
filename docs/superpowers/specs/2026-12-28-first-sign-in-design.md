@@ -35,7 +35,15 @@ Keep the plain response and anonymous projection unchanged. Mark the new key pri
 
 ## Fleet and Security
 
-Reuse the status reader, sharing a single result per existing read. Ask for the option on the signed-in surfaces. Keep the login screen independent. A pure presentation decision combines an armed session, current result, browser enrolment support and the existing count. Show the Fleet invitation only for a verified zero count with both capabilities. In Security, allow another passkey with a positive count. Keep existing devices, revocation, the count and warnings accessible regardless of enrolment availability. The installer hands off to this same console page and never receives credentials.
+Reuse the status reader, sharing a single result per existing read. Ask for the option on the signed-in surfaces. Keep the login screen independent. A pure presentation decision combines an armed session, current result, browser enrolment support and the existing count. Show the Fleet invitation only for a verified zero count with both capabilities. In Security, allow another passkey with a positive count. Keep existing devices, revocation, the count and warnings accessible regardless of enrolment availability.
+
+## Installation and return
+
+The terminal setup can offer Claude and optional GitHub sign-in before printing the console address. A fresh console can have sign-in disabled. Keep the terminal instructions available in either state. Guide the operator to configure console sign-in before offering passkey setup or Accounts. Never enable sign-in on the operator's behalf.
+
+Offer Accounts for supported named accounts only after sign-in and the existing access checks. Preserve the default account's terminal path and respect the fleet host's platform restrictions, including macOS. Do not infer host support from the browser's operating system. A skipped provider can be connected later through the applicable path.
+
+Connecting a named account does not prove that the terminal's default Claude setup succeeded. Leave that checklist step tied to its setup record. Do not depend on a first-run record on a separate server host. No installer or checklist changes in these slices.
 
 | Situation | What the user sees |
 | --- | --- |
