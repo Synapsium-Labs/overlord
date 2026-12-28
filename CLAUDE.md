@@ -796,7 +796,9 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   portfolio B: the operator ratifies one goals version, behind the account gate, so it refuses while sign-in is dark), and the
   programme lifecycle's doors (W2, D-8987, D-8992, D-8993) `POST /api/programmes` (the start, behind the account gate),
   `POST /api/programmes/:slug/state` (pause works while sign-in is dark and records `flag-off`; resume, end, reopen and repair
-  take the step-up) and `POST /api/programmes/:slug/coordinator` (the hand-over, behind the step-up), and its backfill door
+  take the step-up) and `POST /api/programmes/:slug/coordinator` (the hand-over, behind the step-up) and `POST /api/programmes/:slug/coordinator/start`
+  (the console's Resume and Start coordinator, behind the step-up: it keeps a live coordinator, else starts a workspace in the
+  programme's home project, and binds, resumes and briefs it in one transaction), and its backfill door
   `POST /api/programmes/decisions` (W3, D-8990: previews the operator's private decisions file, and applies it behind the
   step-up), consult no box token
   either: the tick queues the operator's answer as system mail to the programme's coordinator in the move's own transaction,

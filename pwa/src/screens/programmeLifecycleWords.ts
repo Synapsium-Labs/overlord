@@ -1,13 +1,13 @@
 // The console's ONE reader of a programme's lifecycle (programme lifecycle spec §15: "read by one PWA reader (W6)"; built
 // early by desktop polish wave 234 under the name and home W6 planned, by the coordinator's ruling). Ring L1: pure, no store,
-// no component. It holds only what the programme screen's header needs: the shown state as a word, which of Pause, Resume or
-// Reopen is offered, End (below) and Hand over (below). W6 extends this file (Repair, History); nothing else reads `lifecycle`.
+// no component. It holds only what the programme screen's header needs: the shown state as a word, which of Pause or
+// Reopen is offered, End, Hand over and the coordinator start behind Resume (all below). W6 extends this file (Repair, History); nothing else reads `lifecycle`.
 //
 // `GET /api/programmes` adds `lifecycle` to a row additively, so an older server sends none: that, and a word this build does
 // not hold, read as null, which offers no door and draws no state word. Never folded into a lifecycle.
 import { isArchivedRow, type FleetSession, type ReclaimRefuseCode } from '../../../shared/api';
 import {
-  PROGRAMME_LIFECYCLES, type ProgrammeDoorRefusal, type ProgrammeEndOutcome, type ProgrammeLifecycle, type ProgrammeStateEdge,
+  COORDINATOR_LINES, PROGRAMME_LIFECYCLES, type CoordinatorLine, type ProgrammeDoorRefusal, type ProgrammeEndOutcome, type ProgrammeLifecycle, type ProgrammeStateEdge,
 } from '../../../shared/programmeLifecycle';
 import { presenceOf } from '../fleet/presence';
 import { isOneOf, isRecord } from '../lib/wire';
@@ -21,16 +21,16 @@ export function lifecycleOf(row: unknown): ProgrammeLifecycle | null {
  *  its why, and for an end its outcome and whether to abandon the open runs first. `abandonRuns` rides only an Abandoned end,
  *  because the decider (`programmeEdgePolicy.ts#endOver`) refuses a Done end over open runs whatever it says. Repair is W6's. */
 export type ProgrammeStateBody =
-  | { readonly edge: Extract<ProgrammeStateEdge, 'pause' | 'resume' | 'reopen'>; readonly why: string }
+  | { readonly edge: Extract<ProgrammeStateEdge, 'pause' | 'reopen'>; readonly why: string }
   | { readonly edge: 'end'; readonly outcome: Extract<ProgrammeEndOutcome, 'done'>; readonly why: string }
   | { readonly edge: 'end'; readonly outcome: Extract<ProgrammeEndOutcome, 'abandoned'>; readonly abandonRuns?: boolean; readonly why: string };
 
-/** The one-edge door the header offers for a lifecycle (spec §5's pause, resume and reopen rows): Pause while the programme can
- *  still run, Resume while it is paused, Reopen once it has ended, and nothing while its stored state is unreadable (repair is
+/** The one-edge door the header offers for a lifecycle (spec §5's pause and reopen rows): Pause while the programme can
+ *  still run, nothing while it is paused (Resume is the coordinator start's, `coordinatorStartOffer`), Reopen once it has ended, and nothing while its stored state is unreadable (repair is
  *  W6's). End is a door of its own (`endOffered`, below), drawn beside this one. */
-export type LifecycleOfferEdge = Extract<ProgrammeStateEdge, 'pause' | 'resume' | 'reopen'>;
+export type LifecycleOfferEdge = Extract<ProgrammeStateEdge, 'pause' | 'reopen'>;
 const OFFER: Readonly<Record<ProgrammeLifecycle, LifecycleOfferEdge | null>> = {
-  open: 'pause', active: 'pause', idle: 'pause', paused: 'resume', done: 'reopen', abandoned: 'reopen', unknown: null,
+  open: 'pause', active: 'pause', idle: 'pause', paused: null, done: 'reopen', abandoned: 'reopen', unknown: null,
 };
 export const lifecycleOffer = (l: ProgrammeLifecycle | null): LifecycleOfferEdge | null =>
   l === null || !Object.hasOwn(OFFER, l) ? null : OFFER[l];
@@ -115,6 +115,65 @@ const WORD: Readonly<Record<ProgrammeLifecycle, string>> = {
   open: 'Open', active: 'Active', idle: 'Idle', paused: 'Paused', done: 'Done', abandoned: 'Abandoned', unknown: 'State unknown',
 };
 export const lifecycleWord = (l: ProgrammeLifecycle): string => (Object.hasOwn(WORD, l) ? WORD[l] : l);
+
+// RESUME, AND START COORDINATOR: the header's door to `POST /api/programmes/:slug/coordinator/start`, behind the step-up. One press
+// keeps the programme's live coordinator or starts one, makes it active and briefs it; the console then opens that session.
+
+/** Which of the two names the door wears, or null for none: Resume on a paused programme; Start coordinator on one that can run
+ *  and has no coordinator. A line that is `led`, unmeasured or absent (an older server) offers no start: never a guess. */
+export type CoordinatorStartOffer = 'resume' | 'start';
+const CAN_START: Readonly<Record<ProgrammeLifecycle, boolean>> = {
+  open: true, active: true, idle: true, paused: false, done: false, abandoned: false, unknown: false,
+};
+export function coordinatorStartOffer(l: ProgrammeLifecycle | null, line: CoordinatorLine | null): CoordinatorStartOffer | null {
+  if (l === 'paused') return 'resume';
+  return l !== null && line === 'no-coordinator' && Object.hasOwn(CAN_START, l) && CAN_START[l] ? 'start' : null;
+}
+
+/** A row's coordinator line, or null when it carries none this build can read. */
+export function coordinatorLineOfRow(row: unknown): CoordinatorLine | null {
+  return isRecord(row) && isOneOf(COORDINATOR_LINES, row.coordinatorLine) ? row.coordinatorLine : null;
+}
+
+export const COORDINATOR_START_TEXT = {
+  resume: { label: 'Resume', title: (t: string) => `Resume ${t}?`, stepUpSubject: 'resuming a programme' },
+  start: { label: 'Start coordinator', title: (t: string) => `Start a coordinator for ${t}?`, stepUpSubject: 'starting a coordinator' },
+  consequence: 'Its coordinator picks the work up again. If it has none running, a new session is started for it, which uses '
+    + 'account quota. It is told your reason, and opens here when it is ready.',
+  busy: 'Starting. A new session can take a minute.',
+} as const;
+
+/** The door's refusals, one sentence per word it answers. The hand-over's sentences carry the reclaim ladder's words. */
+export const COORDINATOR_START_REFUSAL_TEXT: Readonly<Record<
+  | Extract<ProgrammeDoorRefusal, 'why-required' | 'programme-provisional' | 'programme-unknown' | 'unknown-programme' | 'programme-has-coordinator'
+    | 'coordinator-starting' | 'no-home-project' | 'workspace-not-started'>
+  | 'programme-ended' | 'coordinator-unmeasured' | 'auth-off' | 'not-configured' | 'bad-request', string>> = {
+  'why-required': 'Say in one line why, then try again.',
+  'programme-provisional': 'This programme is still a placeholder, so it cannot be resumed. File it first.',
+  'programme-unknown': 'This programme\'s stored state cannot be read, so it cannot be resumed until it is repaired.',
+  'unknown-programme': 'There is no programme by this name any more. Go back to Fleet and open it again.',
+  'programme-has-coordinator': 'A running session already holds this programme. Open it, or use Hand over to move the programme.',
+  'coordinator-starting': 'Its coordinator is already being started. Wait a moment, then refresh.',
+  'no-home-project': 'This programme names no project, so there is nowhere to start a session. Start one yourself, then use Hand over.',
+  'workspace-not-started': 'Its coordinator could not be started, so the programme is as it was.',
+  'programme-ended': 'This programme has ended. Reopen it first.',
+  'coordinator-unmeasured': 'This console could not tell whether its coordinator is still running, so it started nothing. Try again.',
+  'auth-off': 'Resuming a programme needs sign-in, which is off on this console.',
+  'not-configured': 'This console cannot start a coordinator: its coordination store is not running.',
+  'bad-request': 'This console asked for something the server does not do here. Refresh and try again.',
+};
+
+/** The sentence for a refused start, with what the operator needs beside it: who holds the programme (`by`), the box's own words
+ *  for a session that did not start, and a session that did start but coordinates nothing yet. */
+export function coordinatorStartRefusalText(body: unknown): string | null {
+  if (!isRecord(body) || typeof body.error !== 'string' || !Object.hasOwn(COORDINATOR_START_REFUSAL_TEXT, body.error)) return handOverRefusalText(body);
+  const sentence = COORDINATOR_START_REFUSAL_TEXT[body.error as keyof typeof COORDINATOR_START_REFUSAL_TEXT];
+  const parts = [sentence];
+  if (typeof body.by === 'string' && body.by !== '') parts.push(`It is ${body.by}.`);
+  if (sentence === COORDINATOR_START_REFUSAL_TEXT['workspace-not-started'] && typeof body.detail === 'string' && body.detail !== '') parts.push(`The fleet box said: ${body.detail}`);
+  if (typeof body.session === 'string' && body.session !== '') parts.push(`The session ${body.session} is running: use Hand over to give it the programme, or archive it.`);
+  return parts.join(' ');
+}
 
 // HAND OVER (D-9495): the header's door to `POST /api/programmes/:slug/coordinator`, the
 // operator's hand-over, behind the account gate's step-up. Handing a programme to the session it is already bound to is the

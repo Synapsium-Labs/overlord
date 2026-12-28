@@ -6,7 +6,7 @@
 //
 // THE CREDENTIAL RULE (spec §14) is `doorCredential`'s table: pause and decline work while sign-in is dark and record actor
 // `unmeasured` with `flag-off`; the start takes the account gate; resume, end, reopen, repair, the hand-over, the
-// confirm and the apply of a decisions file (W3) take its step-up, so they refuse while sign-in is dark.
+// confirm and the apply of a decisions file (W3) take its step-up, so they refuse while sign-in is dark, as the coordinator start does.
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { refuseReclaim, refuseRoute, refuseRun } from '../refuse.js';
 import { END_REQUEST_REFUSALS } from '../../../shared/refusal.js';
@@ -38,6 +38,7 @@ import { withLifecycleFields } from './programmeLifecycleView.js';
 import { decisionsAnswer, entryPlan, entryRow, parseDecisions, repeatedSlugs } from './programmeDecisionsPolicy.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
 import type { ProgrammesAnswer } from '../../../shared/api.js';
+import { startCoordinator as startCoordinatorAct, type MintCoordinatorWorkspace, type StartsInFlight } from './coordinatorStart.js';
 
 /** What the operator's lifecycle doors need beyond the ledger operator deps: the reclaim ladder's ports (the start naming a
  *  session, the hand-over), the coordination serialiser, and one registry reading of a session. Absent (a narrow test, or
@@ -55,6 +56,8 @@ export interface ProgrammeDoorPorts {
    *  tick binds only while the row is the incarnation the item is about, and a row recreated between the two reads is
    *  unmeasured, never one row's incarnation paired with another's uuid (review F3). */
   readonly registryRowOf: (session: string) => Promise<{ readonly registry: RegistryUuidRead; readonly registryIncarnation: IncarnationRead }>;
+  /** The console's named workspace create, for the coordinator start; absent (a narrow test), that door is `not-configured`. */
+  readonly mint?: MintCoordinatorWorkspace;
 }
 
 export interface ProgrammeDoorDeps {
@@ -275,6 +278,22 @@ export function programmeDoors(deps: ProgrammeDoorDeps) {
     });
   }
 
+  const startsInFlight: StartsInFlight = new Set();
+  /** `POST /api/programmes/:slug/coordinator/start {why}`: Resume, and Start coordinator (`coordinatorStart.ts`). */
+  async function startCoordinator(req: FastifyRequest, reply: FastifyReply) {
+    const cred = credential(req, reply, 'start-coordinator');
+    if (cred === null) return reply;
+    const coord = deps.coord;
+    const ports = deps.ports;
+    if (!coord || ports === undefined || ports.mint === undefined) return refuseRoute(reply, 'not-configured');
+    const b = isObject(req.body) ? req.body : null;
+    if (b === null) return bad(reply, 'the body is an object');
+    const why = text(b['why'], ITEM_TEXT_MAX);
+    if (why === null) return refuseRoute(reply, 'why-required', { detail: `a coordinator start needs a why of 1 to ${ITEM_TEXT_MAX} characters` });
+    return startCoordinatorAct({ coord, ports, mint: ports.mint, now: deps.now, changed: deps.changed, sendReclaimRefusal }, startsInFlight, reply,
+      { slug: slugOf(req), why, actor: cred.actor, device: deviceActor(deps.sessionAuth(req).device) });
+  }
+
   /** `POST /api/programmes/decisions {decisions: [{slug, to, why}], apply?}` (spec §13, R9; W3, D-8990): the operator's private
    *  list. It previews unless `apply` is true, which takes the step-up. Each entry is measured, decided
    *  (`programmeDecisionsPolicy.ts`, L1) and written through `decideInTx` in a transaction of its own, with actor kind
@@ -457,7 +476,7 @@ export function programmeDoors(deps: ProgrammeDoorDeps) {
     return { ok: true };
   };
 
-  return { start, state, handOver, decisions, confirm, decline, history, sessionProgramme, lastRunEndActor, lastRunEndRefusal, endWithLastRun };
+  return { start, state, handOver, startCoordinator, decisions, confirm, decline, history, sessionProgramme, lastRunEndActor, lastRunEndRefusal, endWithLastRun };
 }
 
 /** The proposal door's body (spec §8): `{byId, byUuid, outcome, why, evidence[]}`. */

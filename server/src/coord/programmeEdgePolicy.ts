@@ -104,7 +104,7 @@ export function endOver(open: number, outcome: ProgrammeEndOutcome, abandonRuns:
 export const OPERATOR_DOOR_CREDENTIALS: Readonly<Record<ProgrammeDoorAct, Exclude<DoorCredential, 'rung'>>> = {
   pause: 'dark-ok', 'decline-end': 'dark-ok',
   start: 'gate',
-  resume: 'step-up', end: 'step-up', reopen: 'step-up', repair: 'step-up', 'hand-over': 'step-up', 'confirm-end': 'step-up',
+  resume: 'step-up', end: 'step-up', reopen: 'step-up', repair: 'step-up', 'hand-over': 'step-up', 'start-coordinator': 'step-up', 'confirm-end': 'step-up',
   'apply-decisions': 'step-up',
 };
 
