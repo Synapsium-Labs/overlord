@@ -26,7 +26,7 @@ import type { IsolationReader } from '../src/isolationFacts.js';
 import type { LinkFacts } from '../src/isolationWord.js';
 import type { TwgArmCause } from '../src/kit/twgArm.js';
 import { ensureTwgSlot, twgBinaryPathOf, twgSlotOf } from '../src/kit/twgBinary.js';
-import { twgRunDigestOf } from '../src/kit/twgPolicy.js';
+import { twgArgvOf, twgRunDigestOf } from '../src/kit/twgPolicy.js';
 import { twgRecordsOf } from '../src/kit/twgRecords.js';
 import { twgWiringOf, type TwgWiringDeps } from '../src/kit/twgWiring.js';
 import { NotifyLog } from '../src/notifylog.js';
@@ -136,7 +136,7 @@ async function until<T>(fn: () => T | Promise<T>, what: string, ms = 20_000): Pr
 const reportOf = (jobId: string, over: Partial<TwgStagingReport> = {}): TwgStagingReport => ({
   v: 1, jobId, manifest: TWG_MANIFEST.id, sha256: TWG_MANIFEST.release.sha256, runDigest: twgRunDigestOf(),
   signIn: { completed: true, sites: 1, scopes: 4, processLeft: false },
-  slot: [{ file: 'auth_default.conf', mode: '600', keys: ['access_token', 'expires_at', 'refresh_token'] }],
+  slot: [{ file: 'auth_<profile>.conf', mode: '600', keys: ['access_token', 'expires_at', 'refresh_token'] }],
   calls: OPS.map((op) => ({ op, fits: true, exit: 0, code: null, bytes: 40 })),
   cursors: OPS.filter((op) => TWG_MANIFEST.ops[op].inputs.some((i) => i.name === 'cursor')).map((op) => ({ op, seen: 1, fitting: 1 })),
   errors: { missing: { exit: 1, code: 'NOT_FOUND' }, hidden: { exit: 1, code: 'FORBIDDEN' } },
@@ -182,10 +182,11 @@ function scriptedBox(keyFile: string) {
       const state = (over: Partial<TwgStagingState>): TestboxTwgReply =>
         ({ reply: { t: 'twg.state', jobId: '', refusal: null, known: false, step: null, prompt: null, end: null, report: null, ...over } });
       const key = createPublicKey(createPrivateKey(readFileSync(keyFile, 'utf8')) as unknown as Parameters<typeof createPublicKey>[0]);
-      if (!verify(null, Buffer.from(`${TWG_STAGING_DOMAIN}\n${req.signed}`, 'utf8'), key, Buffer.from(req.signature, 'base64'))) return state({ refusal: 'twg-frame-refused' });
+      // The key's name first, which chooses the word alone; then the signature.
       const f = JSON.parse(req.signed) as TwgStagingSigned;
-      if (f.value !== given.value || f.expiresAt !== given.expiresAt) return state({ jobId: f.jobId, refusal: 'twg-frame-refused' });
       if (f.key !== createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex')) return state({ jobId: f.jobId, refusal: 'twg-box-key-mismatch' });
+      if (!verify(null, Buffer.from(`${TWG_STAGING_DOMAIN}\n${req.signed}`, 'utf8'), key, Buffer.from(req.signature, 'base64'))) return state({ refusal: 'twg-frame-refused' });
+      if (f.value !== given.value || f.expiresAt !== given.expiresAt) return state({ jobId: f.jobId, refusal: 'twg-frame-refused' });
       box.frames.push(f);
       if (f.act === 'start') {
         if (box.refusal !== null) return state({ jobId: f.jobId, refusal: box.refusal });
@@ -333,12 +334,16 @@ async function stagingServer(o: RigOptions = {}) {
 
 // ── The staging program ────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The stand-in for the CLI. It finds its folder from its own place, `<root>/twg/<manifest>/twg`: `knobs.json` there is the case's, and
- *  `events.jsonl` keeps every run's words, folder, token, resolved names, connections and files. Tokens behave as an OAuth grant's do:
- *  a refresh token works once, a due token is renewed, and a `logout` ends the grant. No answer is the vendor's. */
+/** The stand-in for the CLI. It finds its folder `standin` above its own place, from the box's checked copy or from one in a slot:
+ *  `knobs.json` there is the case's, and `events.jsonl` keeps every run's words, folder, token, resolved names, connections and files. Tokens behave as an OAuth grant's do:
+ *  a refresh token works once, a due token is renewed, and a `logout` ends the grant. No answer is the vendor's, and
+ *  the ONE ENTRY OF ITS PROFILE LIST IS INVENTED: the list was measured empty before a sign-in (docs/superpowers/programs/kit/
+ *  w5a-twg-measure.md, row 3b), and what it holds after one is what the staging run itself is to measure. No case leans on its names. */
 const TWG = String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const cp = require('node:child_process');
-const S = path.resolve(path.dirname(fs.realpathSync(process.argv[1])), '../../../standin');
+let S = path.dirname(fs.realpathSync(process.argv[1]));
+while (!fs.existsSync(S + '/standin/knobs.json') && S !== path.dirname(S)) S = path.dirname(S);
+S += '/standin';
 const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const knobs = read(S + '/knobs.json', {});
 const ev = (o) => fs.appendFileSync(S + '/events.jsonl', JSON.stringify({ pid: process.pid, ...o }) + '\n');
@@ -347,8 +352,8 @@ const C = process.env.TWG_CONFIG_DIR; const file = C + '/auth.conf';
 const auth = read(file, null); const grant = read(S + '/grant.json', { n: 0, live: false });
 const until = auth === null || auth.expires_at === undefined ? null : typeof auth.expires_at === 'number' ? auth.expires_at * (auth.expires_at < 1e11 ? 1000 : 1) : Date.parse(auth.expires_at);
 const due = until !== null && !(until > Date.now());
-const seen = fs.existsSync(S + '/events.jsonl') ? fs.readFileSync(S + '/events.jsonl', 'utf8').split('\n').filter((l) => l.includes('"words":' + JSON.stringify(words))).length : 0;
-ev({ words, args, config: C, env: Object.keys(process.env).sort(), signedIn: auth !== null, due, token: auth && auth.access_token });
+const seen = fs.existsSync(S + '/events.jsonl') ? fs.readFileSync(S + '/events.jsonl', 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l).words).filter((w) => w !== undefined) : [];
+ev({ words, args, bin: fs.realpathSync(process.argv[1]), config: C, env: Object.keys(process.env).sort(), signedIn: auth !== null, due, token: auth && auth.access_token });
 const write = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); fs.chmodSync(f, 0o600); ev({ wrote: f }); };
 const reach = (host) => ev({ host });
 const end = (code, body) => { if (body !== undefined) process.stdout.write(JSON.stringify(body) + '\n'); process.exitCode = code; };
@@ -361,7 +366,8 @@ const save = (n) => {
 };
 const renew = () => { if (!grant.live || auth.refresh_token !== 'fixture-refresh-' + grant.n) return false; save(grant.n + 1); return true; };
 for (const r of knobs.reach || []) if (words.startsWith(r.when)) reach(r.host);
-const act = (knobs.on || []).find((r) => words.startsWith(r.when) && (r.nth === undefined || r.nth === seen));
+if (knobs.outside && words.startsWith(knobs.outside)) write(S + '/stray/left.txt', 'a file outside the slot\n');
+const act = (knobs.on || []).find((r) => words.startsWith(r.when) && (r.nth === undefined || r.nth === seen.filter((w) => w.startsWith(r.when)).length));
 if (act && act.do === 'hang') { ev({ hanging: words }); setInterval(() => {}, 1000); }
 else if (act && act.do === 'fail') { process.stderr.write('the fixture fails here\n'); process.exitCode = 1; }
 else if (words === 'login') {
@@ -373,7 +379,7 @@ else if (words === 'login') {
     const look = setInterval(() => {
       if (knobs.approve === false && !fs.existsSync(S + '/approved')) return;
       clearInterval(look);
-      write(C + '/auth-profiles.json', '{"version":1,"profiles":[]}\n'); save(grant.n + 1); process.exit(0);
+      write(C + '/auth-profiles.json', JSON.stringify({ version: 1, profiles: [{ name: 'default', site: knobs.site, scopes: ['read:fixture', 'write:fixture'] }] }) + '\n'); save(grant.n + 1); process.exit(0);
     }, 50);
   });
 } else if (words === 'logout') {
@@ -392,7 +398,8 @@ else {
   else if (knobs.readOnly && / (add|create|transition) /.test(words + ' ') && !/ list/.test(words)) refuse('FORBIDDEN', 403, 1);
   else {
     const one = (n) => ({ key: 'PROJA-' + n, id: String(100 + n), name: 'To do', title: 'one' });
-    const paged = args.includes('--limit') && !args.includes('--cursor');
+    const has = (f) => args.some((a) => a === f || a.startsWith(f + '='));
+    const paged = has('--limit') && !has('--cursor');
     end(0, { ok: true, data: / (list|search|children) ?/.test(words + ' ') ? [one(1)] : one(1), ...(paged ? { nextCursor: 'ZmljdHVyZQ==' } : {}) });
   }
 }
@@ -408,7 +415,11 @@ const S = path.dirname(fs.realpathSync(process.argv[1]));
 const read = (f, d) => { try { return fs.readFileSync(f, 'utf8'); } catch { return d; } };
 const knobs = JSON.parse(read(S + '/knobs.json', '{}'));
 const argv = process.argv.slice(2); const o = {}; const filters = []; let i = 0;
-const LONG = { output: 'o', trace: 'e', 'string-limit': 's', env: 'E', user: 'u', interruptible: 'I', attach: 'p', 'follow-forks': '-f', 'output-separately': '-F', 'decode-fds': 'y' };
+const LONG = {
+  output: 'o', trace: 'e', 'string-limit': 's', env: 'E', user: 'u', interruptible: 'I', attach: 'p', 'trace-path': 'P', columns: 'a', signal: '', status: '', abbrev: '', verbose: '', raw: '', read: '', write: '',
+  inject: '', fault: '', 'detach-on': 'b', 'summary-sort-by': 'S', 'summary-columns': 'U', 'summary-syscall-overhead': 'O', 'const-print-style': 'X', argv0: '', 'syscall-limit': '',
+  'follow-forks': '-f', 'output-separately': '-F', 'decode-fds': 'y',
+};
 const set = (k, v) => { if (k === 'e') filters.push(v); else o[k] = v; };
 for (; i < argv.length; i++) {
   const a = argv[i];
@@ -416,8 +427,9 @@ for (; i < argv.length; i++) {
   if (a.startsWith('--')) {
     const [name, ...rest] = a.slice(2).split('='); const k = LONG[name];
     if (k === '-f') o.f = 1; else if (k === '-F') o.sep = true; else if (k === 'y') o.y = rest.join('=') === 'path' || rest.length === 0 ? 1 : 2;
+    else if (/^(absolute-)?timestamps$/.test(name)) { const w = rest.join('='); o.t = /unix/.test(w) ? 3 : /(ms|us|ns)/.test(w) ? 2 : 1; }
     else if (/^strings-in-hex/.test(name)) o.x = /non-ascii/.test(rest.join('')) ? 1 : 2;
-    else if (k !== undefined) set(k, (k === 'e' && name === 'trace' ? 'trace=' : '') + (rest.length > 0 ? rest.join('=') : argv[++i]));
+    else if (k !== undefined) { const v = rest.length > 0 ? rest.join('=') : argv[++i]; if (k !== '') set(k, (k === 'e' ? 'trace=' : '') + v); }
     continue;
   }
   if (!/^-./.test(a)) break;
@@ -450,12 +462,17 @@ const full = (p) => { const was = o.s; const b = Buffer.from(p); return o.x >= 2
 const name = (host) => Buffer.concat([...host.split('.').map((l) => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)])), Buffer.from([0])]);
 const query = (host) => Buffer.concat([Buffer.from([18, 52, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]), name(host), Buffer.from([0, 1, 0, 1])]);
 const answer = (host, ip) => Buffer.concat([Buffer.from([18, 52, 129, 128, 0, 1, 0, 1, 0, 0, 0, 0]), name(host), Buffer.from([0, 1, 0, 1, 192, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...ip.split('.').map(Number)])]);
-const CLASSES = { network: ['socket', 'connect', 'sendto', 'recvfrom'], file: ['execve', 'openat', 'unlink'], process: ['execve', 'clone', 'exit_group'], desc: ['openat', 'close'] };
-const asked = filters.filter((f) => !/^(signal|status|quiet|verbose|abbrev|raw|read|write|inject|fault|decode-fds|decode-pids)=/.test(f)).flatMap((f) => f.replace(/^(trace|t)=/, '').split(','));
-const wanted = asked.length === 0 || asked.includes('all') ? null : new Set(asked.flatMap((f) => CLASSES[f.replace(/^[%?]/, '')] || [f.replace(/^\?/, '')]));
+const NETWORK = ['socket', 'connect', 'sendto', 'recvfrom'];
+const CLASSES = { network: NETWORK, net: NETWORK, file: ['execve', 'openat', 'unlink'], process: ['execve', 'clone', 'exit_group'], desc: ['openat', 'close'] };
+const asked = filters.filter((f) => !/^(signal|signals|s|status|quiet|silent|silence|q|verbose|v|abbrev|a|raw|x|read|reads|r|write|writes|w|inject|fault|decode-fds|decode-fd|decode-pids|decode-pid|kvm)=/.test(f)).map((f) => f.replace(/^(trace|t)=/, ''));
+const named = (f) => f.split(',').flatMap((x) => CLASSES[x.replace(/^\??%?/, '')] || [x.replace(/^\?/, '')]);
+// One set for each filter: the calls it names, or with a leading "!" every call but those.
+const sets = asked.map((f) => (f.startsWith('!') ? { but: new Set(named(f.slice(1))) } : { only: new Set(named(f)) }));
+const wants = (call) => sets.length === 0 || sets.some((s) => (s.but ? !s.but.has(call) && !s.but.has('all') : s.only.has(call) || s.only.has('all')));
 const lines = []; let clock = 1766491200;
 const put = (pid, call, text) => {
-  if (call !== null && wanted !== null && !wanted.has(call)) return;
+  // Without -f only the first process is followed.
+  if ((!o.f && pid !== child.pid) || (call !== null && !wants(call))) return;
   clock += 0.001; const d = new Date(clock * 1000).toISOString().slice(11, 19);
   const stamp = o.t === undefined ? '' : (o.t >= 3 ? clock.toFixed(6) : o.t === 2 ? d + '.' + clock.toFixed(6).split('.')[1] : d) + ' ';
   lines.push([pid, stamp + text]);
@@ -470,7 +487,7 @@ child.on('exit', (code, signal) => {
     if (e.words !== undefined) {
       live.push(e.pid);
       put(main, 'clone', 'clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f00) = ' + e.pid);
-      put(e.pid, 'execve', 'execve(' + full(knobs.binary) + ', [' + [knobs.binary, ...e.args].map(str).join(', ') + '], 0x7ffd /* 7 vars */) = 0');
+      put(e.pid, 'execve', 'execve(' + full(e.bin) + ', [' + [e.bin, ...e.args].map(str).join(', ') + '], 0x7ffd /* 7 vars */) = 0');
     }
     if (e.host !== undefined) {
       if (!addresses.has(e.host)) addresses.set(e.host, '192.0.2.' + (10 + addresses.size));
@@ -504,7 +521,7 @@ child.on('exit', (code, signal) => {
 
 /** One event of the stand-in CLI: a run's words and what it was given, a host it reached, or a file it wrote or removed. */
 interface TwgEvent {
-  pid: number; words?: string; args?: string[]; config?: string; env?: string[]; signedIn?: boolean; due?: boolean; token?: string | null;
+  pid: number; words?: string; args?: string[]; bin?: string; config?: string; env?: string[]; signedIn?: boolean; due?: boolean; token?: string | null;
   host?: string; wrote?: string; removed?: string; hanging?: string;
 }
 interface TwgKnobs {
@@ -512,6 +529,8 @@ interface TwgKnobs {
   on?: { when: string; nth?: number; do: 'hang' | 'fail' }[];
   /** A host a run also tries. */
   reach?: { when: string; host: string }[];
+  /** A run whose words begin so also writes a file outside its slot. */
+  outside?: string;
   /** Hosts reached with no question to the resolver. */
   unnamed?: string[];
   /** False: the sign-in waits until `approve()`. */
@@ -569,7 +588,7 @@ function programBox(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) 
   symlinkSync(process.execPath, path.join(tools, 'current', 'node'));
   const given = { ...START, ...start };
   writeFileSync(path.join(root, 'specs', 'twg-staging'), Object.entries(given).map(([k, v]) => `${k}\t${v}\n`).join(''));
-  const tell = (k: TwgKnobs): void => writeFileSync(path.join(standin, 'knobs.json'), JSON.stringify({ ...k, binary, hidden: given.hidden }));
+  const tell = (k: TwgKnobs): void => writeFileSync(path.join(standin, 'knobs.json'), JSON.stringify({ ...k, binary, hidden: given.hidden, site: given.site }));
   tell(knobs);
   const jsonl = <T,>(f: string): T[] => (existsSync(path.join(standin, f)) ? readFileSync(path.join(standin, f), 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as T) : []);
   return { dir, root, runtime, standin, tools, binary, tell, jsonl, events: (): TwgEvent[] => jsonl<TwgEvent>('events.jsonl') };
@@ -580,7 +599,10 @@ function programBox(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) 
 async function stagingProgram(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) {
   const tree = await releaseTree();
   const { dir, root, runtime, standin, tools, tell, jsonl, events } = programBox(knobs, start);
-  const lines = readFileSync(STAGING_UNIT_FILE, 'utf8').split('\n').map((l) => l.trim())
+  const written = readFileSync(STAGING_UNIT_FILE, 'utf8').split('\n').map((l) => l.trim());
+  // The unit's own runtime directory, by the name the unit gives it.
+  const own = written.filter((l) => l.startsWith('RuntimeDirectory=')).at(-1)?.slice('RuntimeDirectory='.length).trim() ?? '';
+  const lines = written.map((l) => (own === '' ? l : l.replaceAll(`%t/${own}`, runtime)))
     .map((l) => l.replaceAll('@@TOOLS@@', tools).replaceAll('@@TREE@@', tree).replaceAll('@@ROOT@@', root).replaceAll('%t', dir));
   const all = (key: string): string[] => lines.filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1).trim());
   const [file, ...args] = all('ExecStart').at(-1)!.replace(/^[-+!:@]*/, '').split(/\s+/);
@@ -592,11 +614,10 @@ async function stagingProgram(knobs: TwgKnobs = {}, start: Partial<TwgStagingSta
   child.stderr.on('data', (d) => { err += String(d); });
   let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
   child.on('close', (code, signal) => { exit = { code, signal }; });
-  /** Every process of the unit that still runs, as its cgroup would hold them: those whose command line names this fixture's own folder.
-   *  Read afresh each time, never from a number noted earlier, which may be another process's by now. */
-  const alive = (): number[] => readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d)).map(Number).filter((pid) => {
-    try { return readFileSync(`/proc/${String(pid)}/cmdline`, 'utf8').includes(dir); } catch { return false; }
-  });
+  /** Every process of the unit that still runs, as its cgroup would hold them: those whose command line or environment names this fixture's own folder,
+   *  and never this process. Read afresh each time, never from a number noted earlier, which may be another process's by now. */
+  const names = (pid: number, what: 'cmdline' | 'environ'): boolean => { try { return readFileSync(`/proc/${String(pid)}/${what}`, 'utf8').includes(dir); } catch { return false; } };
+  const alive = (): number[] => readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d)).map(Number).filter((pid) => pid !== process.pid && (names(pid, 'cmdline') || names(pid, 'environ')));
   const signalAll = (sig: NodeJS.Signals): void => { for (const pid of alive()) try { process.kill(pid, sig); } catch { /* it has gone */ } };
   closing.push(() => { signalAll('SIGKILL'); });
   const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : []);
@@ -641,11 +662,13 @@ describe('the server, whatever the staging run adds', () => {
 
   it('Live names each thing that stands against it, and a pass and a contract that count take theirs away', async () => {
     const s = await stagingServer({ contract: false });
-    expect(await s.causes()).toEqual(['twg-binary-unplaced', 'twg-contract-unmeasured', 'twg-policy-unmeasured', 'twg-staging-unpassed']);
+    // Whether a missing pass also says that the network is not measured is left open: the spec names that cause for a pass alone.
+    const causes = async (): Promise<string[]> => (await s.causes()).filter((c) => String(c) !== 'twg-network-unmeasured');
+    expect(await causes()).toEqual(['twg-binary-unplaced', 'twg-contract-unmeasured', 'twg-policy-unmeasured', 'twg-staging-unpassed']);
     expect(await s.live()).toMatchObject({ status: 409 });
     await s.place();
     s.records.write('contract', s.contract);
-    expect(await s.causes()).toEqual(['twg-policy-unmeasured', 'twg-staging-unpassed']);
+    expect(await causes()).toEqual(['twg-policy-unmeasured', 'twg-staging-unpassed']);
     s.pass();
     expect(await s.causes()).not.toContain('twg-staging-unpassed');
   }, 60_000);
@@ -700,7 +723,42 @@ describe('the server, whatever the staging run adds', () => {
     put(2, '2001-01-01T00:00:00Z');
     expect([await twg(['jira', 'project', 'list', '-o', 'json']), token()], 'a read renews too').toEqual([0, 'fixture-access-3']);
 
+    // Its options come as the live code writes them, one word each.
+    const page = async (inputs: Record<string, string>) => JSON.parse((await promisify(execFile)(box.binary, twgArgvOf({ kind: 'op', op: 'jira.project.list', inputs }), { env })).stdout) as { ok: boolean; nextCursor?: string };
+    const first = await page({ limit: '1' });
+    expect(first).toMatchObject({ ok: true, nextCursor: expect.any(String) as string });
+    expect(await page({ limit: '1', cursor: first.nextCursor! }), 'the last page').not.toHaveProperty('nextCursor');
+    const strays = (): string[] => box.events().flatMap((e) => (e.wrote === undefined || e.wrote.startsWith(slot) ? [] : [e.wrote]));
+    expect(strays()).toEqual([]);
+    box.tell({ outside: 'jira project get' });
+    expect(await twg(['jira', 'project', 'get', START.project])).toBe(0);
+    expect(strays().filter((f) => existsSync(f)), 'a file outside its slot').toHaveLength(1);
+    box.tell({ unnamed: ['quiet.example.invalid'], reach: [{ when: 'jira project list', host: 'quiet.example.invalid' }] });
+
+    // It runs from a copy in a slot, where the live sign-in keeps its binary, and a sign-in leaves one profile.
+    const copy = path.join(box.runtime, 'first', 'bin', '1', 'twg');
+    mkdirSync(path.dirname(copy), { recursive: true });
+    writeFileSync(copy, TWG);
+    chmodSync(copy, 0o700);
+    const fresh = path.join(box.runtime, 'first', 'config');
+    expect(await new Promise<number>((done) => {
+      const child = spawn(copy, ['login'], { env: { PATH: env.PATH, TWG_CONFIG_DIR: fresh }, stdio: ['pipe', 'ignore', 'ignore'] });
+      child.on('close', (code) => { done(code ?? -1); });
+      child.stdin.write('n\n');
+    }), 'a sign-in from a copy').toBe(0);
+    expect(box.events().at(-1)!.wrote).toBe(path.join(fresh, 'auth.conf'));
+    expect((JSON.parse(readFileSync(path.join(fresh, 'auth-profiles.json'), 'utf8')) as { profiles: unknown[] }).profiles, 'the invented entry').toHaveLength(1);
+    writeFileSync(path.join(box.standin, 'grant.json'), '{"n":3,"live":true}');
+
     const trace = path.join(box.dir, 'trace');
+    // A child's lines are there with -f alone; `net`, a set of all but a name, and a long option with its value apart are read too.
+    const shell = ['/bin/sh', '-c', '"$0" jira project list; "$0" jira project get PROJA', box.binary];
+    for (const [options, reached] of [
+      [[], false], [['-f'], true], [['-f', '-e', 'trace=%net'], true], [['-f', '-e', 'trace=!futex'], true], [['-f', '-e', 'trace=!%net'], false], [['--follow-forks', '--signal', 'none', '--trace', '%network'], true],
+    ] as const) {
+      expect(await new Promise<number>((done) => { spawn(path.join(box.standin, 'strace'), [...options, '-o', trace, ...shell], { env, stdio: 'ignore' }).on('close', (code) => { done(code ?? -1); }); }), options.join(' ')).toBe(0);
+      expect(/htons\(443\)/.test(readFileSync(trace, 'utf8')), `a child's connection with ${options.join(' ')}`).toBe(reached);
+    }
     for (const [options, plain, whole] of [
       [['-f', '-o', trace], true, false], [[`--output=${trace}`, '--follow-forks', '-s', '512', '-e', 'trace=%network'], true, true], [[`-fo${trace}`, '-tt', '-xx', '-yy', '-s512'], false, true],
     ] as const) {

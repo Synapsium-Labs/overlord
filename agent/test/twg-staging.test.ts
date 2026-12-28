@@ -12,8 +12,10 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { TWG_MANIFEST, type TwgOpName } from '../../shared/twgManifest.js';
+import { modelsEnv } from '../src/modelsop.js';
 import type { RunningAgent } from '../src/server.js';
 import { boundedExec } from '../src/testbox/exec.js';
+import { BOX_PATHS } from '../src/testbox/boxFiles.js';
 import type { TestboxConfig } from '../src/testbox/config.js';
 import { drainerOf } from '../src/testbox/drainer.js';
 import { serviceFor, startTestboxServer, type RunningTestbox, type ServiceSeams } from '../src/testbox/main.js';
@@ -76,6 +78,8 @@ interface TwgStagingReport extends TwgStagingUnitReport { jobId: string; dropped
 /** The files between the unit and the service. `state` is in the unit's runtime directory, which the system manager removes when the
  *  unit stops. `report` is the unit's standard output and `dropped` the root helper's two counts, both under `<root>/out/twg-staging`,
  *  beside every other unit's. `input` is under `<root>/specs`: the start's five values, one `key<TAB>value` line each. */
+/** The box's own paths, with the two the slice adds: the staging unit's runtime directory, and the server's public key. */
+const boxPaths = BOX_PATHS as typeof BOX_PATHS & { twgStagingDir?: string; serverKeyFile?: string };
 const TWG_STAGING_FILES = { state: 'state.json', report: 'stdout', dropped: 'dropped', input: 'twg-staging', out: 'twg-staging' } as const;
 const STAGING_UNIT = 'ccrc-testbox-twg-staging.service';
 /** The agent's operation, and its two requests on one box connection: the first opens it and answers its handle. */
@@ -115,7 +119,7 @@ const gate = (): { shut: Promise<void>; open: () => void } => {
 const unitReport = (over: Partial<TwgStagingUnitReport> = {}): TwgStagingUnitReport => ({
   v: 1, manifest: TWG_MANIFEST.id, sha256: TWG_MANIFEST.release.sha256, runDigest: 'd'.repeat(64),
   signIn: { completed: true, sites: 1, scopes: 4, processLeft: false },
-  slot: [{ file: 'auth_default.conf', mode: '600', keys: ['access_token', 'expires_at', 'refresh_token'] }],
+  slot: [{ file: 'auth_<profile>.conf', mode: '600', keys: ['access_token', 'expires_at', 'refresh_token'] }],
   calls: (Object.keys(TWG_MANIFEST.ops) as TwgOpName[]).map((op) => ({ op, fits: true, exit: 0, code: null, bytes: 40 })),
   cursors: (Object.keys(TWG_MANIFEST.ops) as TwgOpName[]).filter((op) => TWG_MANIFEST.ops[op].inputs.some((i) => i.name === 'cursor')).map((op) => ({ op, seen: 1, fitting: 1 })),
   errors: { missing: { exit: 1, code: 'NOT_FOUND' }, hidden: { exit: 1, code: 'FORBIDDEN' } },
@@ -141,7 +145,8 @@ interface BoxOptions {
 
 /** A box: the real service as the entry point composes it, on a loopback port, over a fixture root and a stand-in system manager. The
  *  staging unit is the case's to play: `unit.say` writes its step and prompt, `unit.leave` its report, `unit.end` stops it, and what the
- *  system manager and the root helper do at a stop is done then. Every other unit ends at once, unless the case holds it. */
+ *  system manager and the root helper do at a stop is done then. Nothing here clears what an earlier run left in `out`: the service does,
+ *  before it starts the unit. Every other unit ends at once, unless the case holds it. */
 async function stagingBox(o: BoxOptions = {}) {
   const dir = mkTmp('ccrc-twg-staging-box-');
   const root = path.join(dir, 'box');
@@ -197,12 +202,14 @@ async function stagingBox(o: BoxOptions = {}) {
     say: (step: TwgStagingStep, prompt: TwgStagingPrompt | null = null): void => put(path.join(runtime, TWG_STAGING_FILES.state), `${JSON.stringify({ step, prompt })}\n`, 0o600),
     leave: (report: unknown): void => put(path.join(out, TWG_STAGING_FILES.report), typeof report === 'string' ? report : `${JSON.stringify(report)}\n`),
     counts,
+    /** True: the stop leaves the runtime directory behind. */
+    keeps: false,
     /** What a stop asked for does; the case may replace it. */
     onStop: (): void => unit.end(0, 'success'),
     end: (exit = 0, result = exit === 0 ? 'success' : 'exit-code'): void => {
       if (!live) return;
       live = false;
-      rmSync(runtime, { recursive: true, force: true });
+      if (!unit.keeps) rmSync(runtime, { recursive: true, force: true });
       put(path.join(out, TWG_STAGING_FILES.dropped), (['before', 'after'] as const).flatMap((k) => (counts[k] === null ? [] : [`${k}\t${String(counts[k])}\n`])).join(''));
       const done = ending;
       ending = null;
@@ -220,7 +227,6 @@ async function stagingBox(o: BoxOptions = {}) {
         units.started.push(checkUnit(name));
         if (name === STAGING_UNIT) {
           live = true;
-          for (const f of [TWG_STAGING_FILES.report, TWG_STAGING_FILES.dropped]) rmSync(path.join(out, f), { force: true });
           mkdirSync(runtime, { recursive: true });
           return heard(await new Promise<UnitEnd>((r) => { ending = r; }));
         }
@@ -488,14 +494,14 @@ async function installedBox() {
   const tools = path.join(dir, 'tools');
   const etc = path.join(dir, 'etc');
   const tree = path.join(tools, 'release', 'installed');
-  for (const d of [path.dirname(tree), path.join(dir, 'work'), etc, path.join(root, 'specs'), path.join(root, 'out', TWG_STAGING_FILES.out)]) mkdirSync(d, { recursive: true });
+  for (const d of [path.dirname(tree), path.join(dir, 'work'), etc, root]) mkdirSync(d, { recursive: true });
   symlinkSync(path.resolve('..'), tree);
   put(path.join(dir, 'system.cjs'), SYSTEM);
   put(path.join(dir, 'box.env'), '', 0o640);
   const sys = path.join(dir, 'sys');
   put(sys, `#!/bin/sh\nexec '${process.execPath}' '${path.join(dir, 'system.cjs')}' "$@"\n`, 0o755);
   const env = {
-    PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C', FX: dir, TB_SYS: sys, TREE: tree, TOOLS: tools, ROOT: root, ETC: etc,
+    PATH: modelsEnv(dir).PATH, LANG: 'C', FX: dir, TB_SYS: sys, TREE: tree, TOOLS: tools, ROOT: root, ETC: etc,
     SYSROOT: path.join(dir, 'system'), WORK: path.join(dir, 'work'), BOXFILE: path.join(dir, 'box.env'),
   };
   const bash = (script: string, more: Record<string, string> = {}) => boundedExec({ ...env, ...more }, 60_000)('bash', ['-c', script]);
@@ -510,6 +516,7 @@ _tb_release_base() { KNOB=https://release.example.invalid/a; }
 SVC=ccrc-tb-svc PUSH=ccrc-tb-push PREFIX=ccrc-tb- RUNS=2 LISTEN_IP=192.0.2.1 LISTEN_FAM=4 LISTEN_PORT=7790 PROXY_IP=127.0.0.1 PROXY_FAM=4
 tbs_egress_names
 tbs_users
+tbs_run_root_dirs
 tbs_units
 tbs_rule_firewall
 "$TREE/deploy/testbox/bin/firewall" "$ETC/ccrc-testbox.nft"`);
@@ -543,7 +550,11 @@ tbs_rule_firewall
     unreadable: (yes: boolean): void => { if (yes) put(path.join(dir, 'unreadable'), ''); else rmSync(path.join(dir, 'unreadable'), { force: true }); },
     /** The unit's input, as the service writes it. */
     input: (s: TwgStagingStart): void => put(path.join(root, 'specs', TWG_STAGING_FILES.input), Object.entries(s).map(([k, v]) => `${k}\t${v}\n`).join('')),
-    sh: (command: string, runtime: string) => bash(command.replace(/^[-+!:@]*/, ''), { RUNTIME_DIRECTORY: runtime }),
+    sh: (command: string, runtime: string) => {
+      const file = path.join(placed, STAGING_UNIT);
+      const own = existsSync(file) ? /^RuntimeDirectory=(.+)$/m.exec(readFileSync(file, 'utf8'))?.[1]?.trim() : undefined;
+      return bash((own === undefined ? command : command.replaceAll(`%t/${own}`, runtime)).replace(/^[-+!:@]*/, ''), { RUNTIME_DIRECTORY: runtime });
+    },
   };
 }
 
@@ -604,6 +615,7 @@ describe('the installed box, whatever the staging unit adds', () => {
     expect(box.polkit()).toContain(`if (/${UNIT_NAME.source}/.test(unit) && `);
     expect(box.units()).toContain('ccrc-testbox-twg-capture.service');
     expect(box.unit('ccrc-testbox-twg-capture.service').last('User')).toBe('ccrc-tb-twg');
+    expect(boxPaths.runtimeDir).toBe(`/run/${box.unit('ccrc-testbox.service').last('RuntimeDirectory')!.split(/\s+/)[0]!}`);
     expect(box.names().map(([row]) => row)).toContain('twg');
     for (const [row] of box.names()) for (const v of ['v4', 'v6']) expect(Object.keys(box.held()), `${String(row)}_${v}`).toContain(`${String(row)}_${v}`);
   }, 60_000);
