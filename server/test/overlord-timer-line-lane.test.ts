@@ -18,6 +18,8 @@ import { timerLineHold } from '../src/coord/overlordGateRun.js';
 import { genExpectOf } from '../src/continuity/continuityStore.js';
 import { GEN_ACTIVE } from '../src/continuity/generationMachine.js';
 import { TIMER_MAIL_SENDER } from '../../shared/continuity-timers.js';
+import { operatorMessageSubject } from '../../shared/operatorMessages.js';
+import { INBOX_WAKE_SUBJECT, renderInboxWakeBody } from '../../shared/overlordInbox.js';
 import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -34,6 +36,8 @@ const SUBJECT = 'timer: 2 due';
 const emptyBox = '❯ \n';
 const echoedBox = (text: string): string => `❯ ${text}\n`;
 const TIMER_LINE = renderTimerFiredLine(SUBJECT);
+/** The live Overlord's own notice of plain mail (#5345), a literal. */
+const OWN_NOTICE = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); removeTmpFixtures(); });
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
@@ -186,8 +190,8 @@ describe('a timer mail that is not the role\'s', () => {
     expect(rowOf(coord, id).state).toBe('delivered');              // the recipient's own ack, never the lane's first-delivery ack
   });
 
-  it('the same session-keyed mail to the designated session itself is still the generic nudge: the row matches the mail\'s recipient, not the delivery\'s', async () => {
-    const nudge = renderMailNudge(ID);
+  it('the same session-keyed mail to the designated session itself is still plain mail, typed as the Overlord\'s own notice: the row matches the mail\'s recipient, not the delivery\'s', async () => {
+    const nudge = OWN_NOTICE;
     const { h, coord, w } = await primed([emptyBox, echoedBox(nudge), emptyBox]);
     designate(coord, ID);                                          // no generation, no card: a role mail would hold
     const id = queueTimer(coord, ID, ID);
@@ -250,7 +254,7 @@ describe('a held timer line claims nothing (review 3841 F1)', () => {
     const held = queueTimer(coord);
     const mail = plain(coord);
     await w.sweepMail();
-    expect(literalSends(h.calls)).toEqual([renderMailNudge(ID)]);
+    expect(literalSends(h.calls)).toEqual([OWN_NOTICE]);
     expect(rowOf(coord, mail).state).toBe('delivered');
     expect(rowOf(coord, held)).toEqual({ state: 'queued', attempts: 0 });
     expect(gateOf(coord, mail)).not.toBe('same-sweep');
@@ -267,17 +271,17 @@ describe('a held timer line claims nothing (review 3841 F1)', () => {
     const after = plain(coord);
     await w.sweepMail();
     // Both wait on the same card, so the second holds for the same reason the first does; the plain mail behind them goes.
-    expect(literalSends(h.calls)).toEqual([renderMailNudge(ID)]);
+    expect(literalSends(h.calls)).toEqual([OWN_NOTICE]);
     for (const id of [first, second]) expect(rowOf(coord, id)).toEqual({ state: 'queued', attempts: 0 });
     readCard(coord, 's1', 'h1');
     const later = async (): Promise<void> => { vi.setSystemTime(Date.now() + 2 * MAIL_QUIET_MS); await w.sweepMail(); };   // past the quiet after a send
     await later();
     expect(gateOf(coord, first)).toBeNull();
-    expect(literalSends(h.calls)).toEqual([renderMailNudge(ID), TIMER_LINE]);
+    expect(literalSends(h.calls)).toEqual([OWN_NOTICE, TIMER_LINE]);
     expect(rowOf(coord, first).state).toBe('acked');
     expect(gateOf(coord, second)).toBe('same-sweep');              // one message per session per sweep, as for any mail
     await later();
-    expect(literalSends(h.calls)).toEqual([renderMailNudge(ID), TIMER_LINE, TIMER_LINE]);
+    expect(literalSends(h.calls)).toEqual([OWN_NOTICE, TIMER_LINE, TIMER_LINE]);
     expect(rowOf(coord, second).state).toBe('acked');
   });
 
@@ -290,8 +294,28 @@ describe('a held timer line claims nothing (review 3841 F1)', () => {
     const mail = plain(coord);
     await w.sweepMail();
     expect(rowOf(coord, once).state).toBe('acked');
-    expect(literalSends(h.calls)).toEqual([renderMailNudge(ID)]);
+    expect(literalSends(h.calls)).toEqual([OWN_NOTICE]);
     expect(rowOf(coord, mail).state).toBe('delivered');
+  });
+
+  // Spec 2026-12-25-overlord-start-and-mail-prompts-design.md section 2.2: a mail with a line of its own keeps it. Every line is a
+  // literal; the plain mail is the control that this session is the one that reads the Overlord's own notice.
+  it('a live Overlord\'s mail with a line of its own keeps that line; its plain mail reads the Overlord\'s notice', async () => {
+    const cases: [string, string, string, string][] = [
+      ['operator', operatorMessageSubject(7), 'b', 'ccrc-mail: you have new mail. Operator message 7: read it with your messages door.'],
+      ['operator', INBOX_WAKE_SUBJECT, renderInboxWakeBody({ keys: [], waiting: 2, firstDue: { kind: 'by', at: NOW + 140_000 } }),
+        'ccrc-mail: you have new mail. 2 waiting in your inbox, the first lapses in 140 s: read it with your inbox door.'],
+      ['lane-b-project-a', 'hi', 'b', OWN_NOTICE],
+    ];
+    const typed: string[][] = [];
+    for (const [fromId, subject, body] of cases) {
+      const { h, coord, w } = await primedLive();
+      designate(coord, ID);
+      coord.queueDelivery(coord.insertMail({ fromId, fromUuid: fromId, toId: ID, runId: null, kind: 'status', subject, body, artifacts: [] }).id, ID, 'ccrc-mail test payload');
+      await w.sweepMail();
+      typed.push(literalSends(h.calls));
+    }
+    expect(typed).toEqual(cases.map(([, , , line]) => [line]));
   });
 });
 

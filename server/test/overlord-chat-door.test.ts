@@ -509,6 +509,44 @@ describe('GET /api/overlord/chat: the server\'s answer mask (MASKED_GET_ROUTES)'
 describe('GET /api/overlord/chat: the Overlord\'s replies, their response rows and the older pages', () => {
   const STAMP = { boot: { kind: 'measured', epoch: 1 }, restore: { kind: 'measured', n: 0 } } as const;
   const uuidOf = (n: number): string => `0f1e2d3c-4b5a-4968-8776-${String(n).padStart(12, '0')}`;
+  // @promise OVD-S156
+  it.fails('a newly masked reply drops its work boundary even when it lands on another paragraph', async () => {
+    const secret = 'Zq7'.repeat(12);
+    const db = openCoordDb(path.join(mkTmp('ccrc-chat-read-mask-'), '.ccrc', 'coord.db'));
+    const masker = new SecretMasker({ db, token: () => BOX_TOKEN, log: () => {} });
+    try {
+      const r = await rig({ masker });
+      seedReadiness(r, 'ready', T - 9_000);
+      const prefix = 'Checking ' + secret + '\n\n';
+      const work = { answerAt: prefix.length, toolCount: 1 };
+      // After masking, the old offset would skip the warning and still pass a blank-line check.
+      const answer = 'Warning: check role\n\nDetails';
+      const control = 'C'.repeat(secret.length);
+      for (const [i, label] of [control, secret].entries()) {
+        const at = T - 3_000 + i;
+        const input = { at, turnAt: at, sessionId: LANE_A, term: 1, entryUuid: uuidOf(i + 1),
+          text: prefix.replace(secret, label) + answer, work, answers: [], answersCut: false,
+          opener: 'prompt' as const, carries: [], droppedBefore: null };
+        expect(r.store.recordReply(input)).toMatchObject({ ok: true });
+      }
+      const read = async () => {
+        const res = await get(r, THREAD);
+        expect(res.statusCode).toBe(200);
+        return (res.json() as ChatThread).entries.flatMap(e => e.kind === 'reply' ? [e.row] : []);
+      };
+      const before = await read();
+      expect(before).toHaveLength(2);
+      expect(before[1]?.text).toBe(prefix + answer);
+      expect(masker.ingestSecret('lane-a', secret)).toBe('masked');
+      const after = await read();
+      expect(after[1]?.text).not.toContain(secret);
+      expect(after[1]?.text).toContain(answer);
+      expect(after[1]?.text.slice(work.answerAt)).toBe('Details');
+      expect(before).toMatchObject([{ work }, { work }]);
+      expect(after[0]).toEqual(before[0]);
+      expect(after[1]).not.toHaveProperty('work');
+    } finally { db.close(); }
+  });
   /** A reply through the store's one writer (its id from the one issued-id sequence), with or without its response row. */
   function seedReply(r: Rig, n: number, at: number, withRow: boolean): number {
     const w = r.store.recordReply({ at, turnAt: at, sessionId: LANE_A, term: 1, entryUuid: uuidOf(n), text: `fixture reply ${n}`, answers: [], answersCut: false,
