@@ -77,7 +77,8 @@ describe('overlord kit show (a strict expected failure until the implementation 
       };
       const before = { files: standing(), events: kitEvents(coord.db, 50) };
       const env = { PATH: `${bin}:${modelsEnv(home).PATH}`, LANG: 'C', HOME: home, TMPDIR: path.join(home, 'tmp') };
-      for (const [where, extra] of [['inside a session', { CLAUDECODE: '1' }], ['outside one', {}]] as [string, Record<string, string>][]) {
+      const places: { where: string; extra: Record<string, string> }[] = [{ where: 'inside a session', extra: { CLAUDECODE: '1' } }, { where: 'outside one', extra: {} }];
+      for (const { where, extra } of places) {
         for (const name of ['overlord', 'ccrc']) {
           const shown = await boundedExec({ ...env, ...extra }, 60_000)(path.join(bin, name), ['kit', 'show']);
           expect(shown.status, `${name} kit show, ${where}: ${shown.stderr}`).toBe(0);
