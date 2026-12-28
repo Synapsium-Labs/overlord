@@ -27165,8 +27165,8 @@ _fleet_spawn_compose() {   # id launchflags -> sets FLEET_SPAWN_FLAGS; never fai
 # `profile` names, as `jq -cS` prints it, hashes to the field), and the row's `flags` (each word checked by shape, the
 # `--agents` value only for a quote, then single-quoted), `surfaceSettings` (merged after `settings` and
 # `compactionSettings`) and `remoteControl` (`off` strips the `--remote-control '<id>'` the launch flags open with) are
-# rendered, with CCRC_LAUNCH_PROFILE=<role>:<digest> and CCRC_LAUNCH_RC=on|off (read from the final flags) in the
-# environment. Any step that fails refuses the spawn (rc 1 here, one `launch-profile-refused` line in swap.log, and
+# rendered, with CCRC_LAUNCH_PROFILE=<role>:<digest>, CCRC_LAUNCH_OWN_LINE=on (the start line of the profile's role, #5345:
+# it never says which role) and CCRC_LAUNCH_RC=on|off (read from the final flags) in the environment. Any step that fails refuses the spawn (rc 1 here, one `launch-profile-refused` line in swap.log, and
 # `_spawn_start` dies on it, its only failure mode, D-300): the field,
 # never a role word, makes a spawn fail closed. A route without the field takes the W1a path above, fail-open included.
 # The program's output is read with the unit separator, which is not IFS whitespace, so an empty field keeps its place.
@@ -27293,7 +27293,7 @@ _profile_spawn_compose() {   # id launchflags -> sets PROFILE_SPAWN_FLAGS, PROFI
   [[ "$prc" != off ]] || { PROFILE_SPAWN_FLAGS="${PROFILE_SPAWN_FLAGS#"--remote-control '$id'"}"; PROFILE_SPAWN_FLAGS="${PROFILE_SPAWN_FLAGS# }"; }
   PROFILE_SPAWN_FLAGS="${PROFILE_SPAWN_FLAGS:+$PROFILE_SPAWN_FLAGS }$pflags"
   [[ "$PROFILE_SPAWN_FLAGS" == *"--remote-control "* ]] && prc=on || prc=off
-  PROFILE_SPAWN_ENV="${penv:+$penv }CCRC_LAUNCH_PROFILE=$p:$d CCRC_LAUNCH_RC=$prc"
+  PROFILE_SPAWN_ENV="${penv:+$penv }CCRC_LAUNCH_PROFILE=$p:$d CCRC_LAUNCH_OWN_LINE=on CCRC_LAUNCH_RC=$prc"
   _door_spawn "$id" || { _profile_refused "$id" "door process: $DOOR_SPAWN_WHY"; return 1; }
 }
 # THE COORDINATOR ADVISOR (plan 2026-11-23-coordinator-advisor, D-8967, D-8968): the route's lane-only `advisor` adds

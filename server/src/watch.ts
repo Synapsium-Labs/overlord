@@ -264,7 +264,7 @@ import { isInboxWakeMail } from '../../shared/overlordInbox.js';
 import { isProviderRetryMail } from '../../shared/provider-retry.js';
 import { isOperatorMessageMail } from '../../shared/operatorMessages.js';
 import { mailPaceOf } from './coord/mailPace.js';
-import { identityOf, roleFactsOf, roleOf } from './roleOf.js';
+import { designationFactOf, identityOf, roleFactsOf, roleOf } from './roleOf.js';
 import { DesignationEpisode } from './continuity/designationEpisode.js';
 import { configDirFor } from './config.js';
 import { refusalSentence } from './wsaudit.js';
@@ -9343,9 +9343,11 @@ export class FleetWatcher {
         // attempted before: no attempt count makes a chip ours, so none opens a
         // clear.
         // An operator message's nudge types its own fixed line and resumes only that line (`mailNudgeOf`, the private store's
-        // mail branch); every other mail is the id-agnostic line above, as before.
+        // mail branch); every other mail is the id-agnostic line above, or the live Overlord's own notice (#5345). `toOverlord` goes
+        // to both calls: a park probe comparing one text while the send types the other would hold the lane's own notice as a draft.
         const origin = store.mailOrigin(d.mailId);
-        const nudge = await operatorNudgeFor((id) => readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, id), d.toId, origin, sweepDesignationOf(designation), now);
+        const toOverlord = designationFactOf(d.toId, designation) === 'live';
+        const nudge = await operatorNudgeFor((id) => readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, id), d.toId, origin, sweepDesignationOf(designation), now, toOverlord);
         // A fixed line delivered once whose ack never landed is acked, never typed twice (review 3389 F1). The Overlord's timer
         // line waits until its live generation has read its card (W1, C62): no attempt is spent while it holds.
         if (finishFixedLineAck({ coord: store, now, warn: (l) => { console.warn(l); } }, d, nudge) || (nudge.hold === 'card' && !timerLineHold(gens, identityOf(d.toId, designation), (id) => store.cardReadOfStart(id), (l) => { console.warn(l); }))) continue;
@@ -9400,7 +9402,7 @@ export class FleetWatcher {
         // `esc to interrupt`. It is best-effort: blind below `READER_MIN_COLS`,
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
-        const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now).line,
+        const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now, toOverlord).line,
           { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {
