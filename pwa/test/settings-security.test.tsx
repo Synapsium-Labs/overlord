@@ -253,7 +253,10 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     let mode = startMode;
     const f = vi.fn(async (url: unknown, init?: RequestInit): Promise<Response> => {
       const u = String(url);
-      if (u === '/api/auth/status') return json(200, { authed: true, passkeysEnrolled: keys.length, mode });
+      if (u === '/api/auth/status') return json(200, {
+        authed: true, passkeysEnrolled: keys.length, mode,
+        ...(mode === 'off' ? {} : { passkeySetupReady: true }),
+      });
       if (u === '/api/auth/passkeys') return json(200, { credentials: keys, storeUnreadable: false });
       if (u.startsWith('/api/auth/passkey/') && init?.method === 'DELETE') {
         const id = decodeURIComponent(u.slice('/api/auth/passkey/'.length));

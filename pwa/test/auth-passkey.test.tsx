@@ -532,7 +532,7 @@ describe('PasskeySection', () => {
   } = {}) => vi.fn(async (url: unknown, init?: RequestInit) => {
     const u = String(url);
     if (u.startsWith('/api/auth/status')) {
-      return json(200, opts.status ?? { authed: true, passkeysEnrolled: 1, mode: 'passphrase' });
+      return json(200, opts.status ?? { authed: true, passkeysEnrolled: 1, mode: 'passphrase', passkeySetupReady: true });
     }
     if (u === '/api/auth/passkeys') return new Response(opts.list ?? listBody(), { status: 200 });
     // BEFORE the `/api/auth/passkey/` DELETE arm would ever see it, and on its
@@ -604,7 +604,7 @@ describe('PasskeySection', () => {
     // read, destroying the keys inside it.
     supportBrowser();
     vi.stubGlobal('fetch', screenFetch({
-      status: { authed: true, passkeysEnrolled: 0, mode: 'passphrase' },
+      status: { authed: true, passkeysEnrolled: 0, mode: 'passphrase', passkeySetupReady: true },
       list: listBody({ storeUnreadable: true }),
     }));
     renderSecurity();
