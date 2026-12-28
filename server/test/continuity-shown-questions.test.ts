@@ -1,20 +1,16 @@
 // A renewal check asks only what the session was shown, and a check with nothing fair to ask is not measured (spec
 // `docs/superpowers/specs/2026-12-26-renewal-checks-design.md` section 2, plan
-// `docs/superpowers/plans/2026-12-26-renewal-checks.md`, slice `shown-questions`): strict expected failures, one per
-// scenario, each under its issued id. The implementation PR removes only the `.fails` markers.
+// `docs/superpowers/plans/2026-12-26-renewal-checks.md`, slice `shown-questions`), one case per scenario,
+// each under its issued id. They were strict expected failures until the rule was built.
 //
 // Each case is whole in itself, as the review gate reads a new test file. Between them they drive the real store, card door,
 // check door, generations lane, authority reader and fleet assembly over synthetic sessions in a database of their own. They read
 // what those answer today: the questions asked, the generation's `state` and `proven`, the acts planned and the authority.
-// `active` with `proven` false is what the specification calls running and not verified. One field is new: the fleet frame's
-// `notVerified`, `{ why }`, which this slice names and which is typed here by hand. No case names anything else that the
-// implementation has yet to choose, so where a check that asked nothing after a compaction or on the spot is recorded is not
+// `active` with `proven` false is what the specification calls running and not verified. The fleet frame's `notVerified`,
+// `{ why }`, is typed here by hand. Where a check that asked nothing after a compaction or on the spot is recorded is not
 // asserted here.
 //
-// `must` holds a case's control: one that reads false is an unhandled rejection, which fails the run with the marker or without
-// it. A fixture that throws is not told apart from the expected failure while the marker stands, so the cases were also run with
-// the markers off, where each stops on its own assertion. That assertion comes first, and what stands after it in a case is
-// first reached by an implementation.
+// `must` holds a case's control: one that reads false is an unhandled rejection, which fails the run.
 import { describe, expect, it } from 'vitest';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1372,6 +1368,6 @@ describe('a renewal check asks only what the session was shown', () => {
       { arm: 'a verified Overlord moved', levels: full(4), checks: 'passed' },
       { arm: 'a verified Overlord retired', levels: full(4), checks: 'passed' },
     ]);
-    // Its own time limit: under a strict expected failure a run that is only slow would read as the failure.
+    // Its own time limit: the case drives many arms, and a run that is only slow is no failure.
   }, scaled(120_000));
 });

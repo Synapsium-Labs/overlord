@@ -742,6 +742,8 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
       const file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
       const before = await clearing(file); await before.send(); expect(answers(before)).toEqual([null]); await before.close();
       const f = installation(file); expect(answers(f)).toEqual([null]);
+      // The first reading of the store opened again, renewal still live and no pass run yet.
+      expect([f.level(), f.s.renewalSwitch(), f.s.liveCheck().state]).toEqual(['chat', 'live', 'passed']);
       if (order === 'before the switch-off') f.begin();
       f.turn('shadow'); const off = f.level();
       if (order !== 'after it, before any pass') expect(seen(f)).toEqual(CHAT);
@@ -894,6 +896,17 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
       expect(f.gen(), id).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false }); expect(f.degraded).toEqual([]);
       await f.close();
     }
+  });
+
+  it('one held while it was only planned, and renewal switched on again before the next pass, goes back at its time limit and owes nothing', async () => {
+    const f = await clearing(); f.turn('shadow'); await f.act(); f.turn('live');
+    // Until the limit the walk stands, and no second call is planned for it.
+    for (let i = 0; i < 3; i += 1) { f.pass(); await f.act(); }
+    expect([f.calls(), answers(f), f.gen()!.state, f.level(), f.s.liveCheck().state]).toEqual([0, ['refused'], 'clearing', 'full', 'passed']);
+    f.wait(3_600_000); f.pass();
+    expect(f.gen()).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false });
+    expect([f.calls(), f.degraded, seen(f)]).toEqual([0, [], FULL]);
+    await f.close();
   });
 
   it('one claimed before the switch-off does not go out either; the switch-off could not know that, so the check it owed stays owed', async () => {

@@ -383,6 +383,23 @@ describe('the pre-call re-read (wave 360, D-7552\'s step for the renewal)', () =
     await w.app.close();
   });
 
+  it('a try that both moved and was switched off between the turns is held for the move: that reason is logged, and the try is fed (#5670)', async () => {
+    const w = world(false);
+    const planned = await atTry2(w);
+    w.beforeQueueTurn = (n) => {
+      if (n === 2) void w.queue.run(COORD, async () => { expect(restampGoLive(w)).toBe(true); w.s.setLaneArm(CONTINUITY_LANE, 'shadow', w.t.ports.clock.wall()); });
+    };
+    const r = await w.run(planned);
+    expect(w.s.renewalSwitch(), 'control: renewal is off as the call\'s turn reads it').toBe('off');
+    expect(w.calls.map((c) => c.argv[0]), 'try 1 only: try 2 was held').toEqual(['hibernate']);
+    expect(r).toMatchObject({ renewed: 0, skipped: 1, failed: 0 });
+    const held = w.logs.filter((l) => l.includes('try 2 not made: '));
+    expect(held).toHaveLength(1);
+    expect(held[0]).toContain(`the generation is now overlord's on ${COORD}`);
+    expect(w.gen(), 'fed, as a move is; a hold for the switch alone feeds nothing').toMatchObject({ identity: 'overlord', state: 'clearing', attempts: 3 });
+    await w.app.close();
+  });
+
   it('F4: a held call whose claim answer cannot be written is counted failed and logged', async () => {
     const w = world(false);
     const planned = w.owedRenew('coordinator');
