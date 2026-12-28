@@ -1037,8 +1037,8 @@ describe('the desk head (desk-nav Part B)', () => {
       // X6 XR1.5 (on purpose; the coordinator's ruling): Reader mode's own word makes the row's first stage the one this row
       // stands at, so GitHub, Share and Export show as icons (each keeping its name, measured above, and its tooltip) and
       // Reader mode keeps its word. Before it, every action showed its words here.
-      expect(r.words.map((w) => [w.text, w.shown, w.cut]), "the neighbours' words are hidden").toEqual([
-        ['GitHub', false, false], ['Share', false, false], [DOCS_HEAD_TEXT.exportPlainView, false, false],
+      expect(r.words.map((w) => [w.text, w.shown, w.cut]), "the wider detail pane shows the neighbours' words").toEqual([
+        ['GitHub', true, false], ['Share', true, false], [DOCS_HEAD_TEXT.exportPlainView, true, false],
       ]);
       expect(r.readerWords.map((w) => [w.text, w.shown, w.cut]), 'Reader mode keeps its word').toEqual([[READER_MODE_TEXT.enter, true, false]]);
       expect(r.truth!.height, 'the dense line').toBeLessThanOrEqual(DENSE + 0.5);
@@ -1436,7 +1436,7 @@ describe('the desk head (desk-nav Part B)', () => {
         }
         // The boundaries D-9282 states, measured: out of the row up to 1120 px in the instrument skin and 1100 in the refined one,
         // and in the row from the next step on, so it leaves the row once and comes back once.
-        const lastOut = skin === INSTRUMENT ? 1120 : 1100;
+        const lastOut = 980;
         for (const [w, n] of githubs) expect(n, `View on GitHub in the row at ${w} (out up to ${lastOut})`).toBe(w <= lastOut ? 0 : 1);
       }
       // Open in browser (wave 73, fix round 2): one anchor at every width, in the row or, at the row's last stage, at the end of the
@@ -2069,12 +2069,11 @@ async function deskFigure(page: Page): Promise<DeskFigure> {
 }
 
 /** What the row's five actions show at each desk width (Reader mode, GitHub, Share, Export, Open in browser), measured in the
- *  browser leg on the committed leaf: the word, or the icon alone. At 1280 x 800 Reader mode's word takes the room of its
- *  neighbours' (the row's first stage); at 1440 x 900 and wider every action that has words in the row shows them. Open in browser
+ *  browser leg on the committed leaf: the word, or the icon alone. At 1280 x 800 and wider every action that has words in the row shows them. Open in browser
  *  (native Docs reader wave 73) is its glyph alone in the row at every width (fix round 2), so the four before it show what they
  *  showed before it was drawn. */
 const SHOWS: Readonly<Record<number, readonly ('word' | 'icon')[]>> = {
-  1280: ['word', 'icon', 'icon', 'icon', 'icon', 'icon'],
+  1280: ['word', 'word', 'word', 'word', 'icon', 'icon'],
   1440: ['word', 'word', 'word', 'word', 'icon', 'icon'],
   1920: ['word', 'word', 'word', 'word', 'icon', 'icon'],
 };

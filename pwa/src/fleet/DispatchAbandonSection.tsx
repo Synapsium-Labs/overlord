@@ -50,22 +50,25 @@ function DispatchAbandonBody({ view, stale, poll }: { view: DispatchAbandonView;
     if (busy) return;   // the disabled fieldset stops a finger; this stops a second call
     setBusy(true);
     line.clear();
+    const isCurrent = poll.beginSave?.();
     void api.setDispatchAbandon({ choice })
       .then(
         (answer) => {
+          if (isCurrent?.() === false) return;
           const reply = answer === 'unreadable' ? null : asDispatchAbandonView(answer);
           if (reply !== null) { settle(reply); return; }
           line.say(UNCONFIRMED_TEXT);
           reload();
         },
         (err: unknown) => {
+          if (isCurrent?.() === false) return;
           const r = dispatchAbandonWriteRefusal(err);
           if (r.kind === 'refused') line.say(`${T.refused} (${r.detail})`, 'refusal');
           else line.say(r.detail === null ? T.unanswered : `${T.unanswered} (${r.detail})`);
           reload();
         },
       )
-      .finally(() => { setBusy(false); });
+      .finally(() => { if (isCurrent?.() !== false) setBusy(false); });
   };
   return (
     <>

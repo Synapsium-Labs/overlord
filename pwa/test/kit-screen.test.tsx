@@ -73,11 +73,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-describe('the four parts, in order, from the three reads', () => {
-  it('draws Drift, Layers, Packages and sources and Seed, in that order, while unseeded', async () => {
+describe('the five parts, in order (the install part reads its own list)', () => {
+  it('draws Drift, Layers, Install, Packages and sources and Seed, in that order, while unseeded', async () => {
     await open({ store: storeOf({ seeded: false }), seed: preview() });
     const names = Array.from(document.querySelectorAll('[data-kit-part]')).map((e) => e.getAttribute('data-kit-part'));
-    expect(names).toEqual(['drift', 'layers', 'packages', 'seed']);
+    expect(names).toEqual(['drift', 'layers', 'install', 'packages', 'seed']);
     expect(screen.getByRole('heading', { level: 1, name: 'Kit' })).toBeInTheDocument();
   });
 

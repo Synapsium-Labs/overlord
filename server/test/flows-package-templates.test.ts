@@ -11,7 +11,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { decideCreate, decideTemplateHidden } from '../src/flows/doors.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
 import {
-  findTemplate, packageTemplatesOf, templateCatalogueOf, FLOW_TEMPLATES, type PackageTemplateFile,
+  findTemplate, packageTemplatesOf, templateCatalogueOf, FLOW_TEMPLATES, type CatalogueRead, type PackageTemplateFile, type TemplateCatalogue,
 } from '../src/flows/templates.js';
 import { FLOW_LIMITS, skeletonFlowDoc, validateFlow, type FlowAnswer, type FlowDoc, type FlowsListAnswer } from '../../shared/flows.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -25,6 +25,8 @@ const file = (stem: string, text: string, pkg = 'package-a', version = '1.0.0'):
   ({ package: pkg, version, path: `flows/${stem}.json`, text });
 const fileOf = (stem: string, extra: object | undefined, doc: FlowDoc = good(), pkg = 'package-a', version = '1.0.0'): PackageTemplateFile =>
   file(stem, JSON.stringify(extra === undefined ? doc : { ...doc, template: extra }), pkg, version);
+
+const read = (catalogue: TemplateCatalogue): CatalogueRead => ({ kind: 'read', catalogue });
 
 describe('packageTemplatesOf', () => {
   it('lists a valid file with its template key, id, version and package', () => {
@@ -156,12 +158,12 @@ describe('templateCatalogueOf and findTemplate', () => {
 
   it('the doors decide over the catalogue they are given', () => {
     const c = templateCatalogueOf([fileOf('t', { version: 2 })]);
-    const created = decideCreate({ template: 'package-a:t' }, c);
+    const created = decideCreate({ template: 'package-a:t' }, () => read(c));
     expect(created).toMatchObject({ ok: true, source: { template: 'package-a:t', version: 2 } });
-    expect(decideCreate({ template: 'package-a:t' }, templateCatalogueOf([]))).toMatchObject({ ok: false, refusal: 'not-found' });
-    expect(decideTemplateHidden({ template: 'package-a:t', hidden: true }, c)).toMatchObject({ ok: true });
-    expect(decideTemplateHidden({ template: 'package-a:t', hidden: true }, templateCatalogueOf([]))).toMatchObject({ ok: false, refusal: 'not-found' });
-    expect(decideTemplateHidden({ template: 'package-a:t', hidden: false }, templateCatalogueOf([]))).toMatchObject({ ok: true });
+    expect(decideCreate({ template: 'package-a:t' }, () => read(templateCatalogueOf([])))).toMatchObject({ ok: false, refusal: 'not-found' });
+    expect(decideTemplateHidden({ template: 'package-a:t', hidden: true }, () => read(c))).toMatchObject({ ok: true });
+    expect(decideTemplateHidden({ template: 'package-a:t', hidden: true }, () => read(templateCatalogueOf([])))).toMatchObject({ ok: false, refusal: 'not-found' });
+    expect(decideTemplateHidden({ template: 'package-a:t', hidden: false }, () => read(templateCatalogueOf([])))).toMatchObject({ ok: true });
   });
 });
 
@@ -169,7 +171,7 @@ describe('the Flows doors over a package-template port', () => {
   const open = async (files?: () => readonly PackageTemplateFile[]): Promise<{ app: FastifyInstance; coord: CoordStore }> => {
     const coord = new CoordStore(openCoordDb(path.join(mkTmp('ccrc-flows-pkg-'), '.ccrc', 'coord.db')));
     const app = Fastify({ logger: false });
-    registerFlowsRoutes(app, { coord, gate: PASS, ...(files ? { packageTemplateFiles: files } : {}) });
+    registerFlowsRoutes(app, { coord, gate: PASS, ...(files ? { packageTemplateFiles: () => ({ kind: 'read' as const, files: files() }) } : {}) });
     await app.ready();
     return { app, coord };
   };

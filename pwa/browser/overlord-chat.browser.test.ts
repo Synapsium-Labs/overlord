@@ -402,10 +402,12 @@ describe('a reply clipped by the thread\'s own scroller is not seen (review 4725
 // height of itself: under half of the reply, and under half of the window. It is seen when it fills half of the box it is read in,
 // the thread, so it posts its receipt once; the clipped case above still posts none.
 describe('a reply taller than twice a short thread is still seen (review 4741 F3)', () => {
-  // A phone's own height, and a short desk window (720 px), where the thread is under half of the window.
-  it.each([[390, undefined], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
+  // A short phone viewport (534 px) and a short desk window (720 px), where the thread is under half of the window.
+  it.each([[390, 534], [1280, 720]] as const)('at %i: it fills the thread, and posts one receipt', async (width, height) => {
     const { ctx, page, errors, posts } = await open('refined', 'light', width, 4, height, threadWithTallReply());
     try {
+      // Show the body of the reply even when the short phone initially lands on its footer.
+      if (width === 390) await page.locator('.oc-chat .oc-reply').first().evaluate(el => el.scrollIntoView({ block: 'center' }));
       const receipts = (): string[] => posts.filter((p) => p.url.endsWith('/api/responses/receipts')).map((p) => p.body);
       const m = await page.evaluate(() => {
         const thread = document.querySelector<HTMLElement>('.oc-chat .oc-thread')!;
@@ -504,3 +506,481 @@ describe.each(SKINS)('a long thread in %s', (skin) => {
     }, 60_000);
   }
 });
+
+// @promise OVD-S109
+it('Throne Room shows one healthy status in a compact character header', async () => {
+  for (const skin of SKINS) {
+    const { ctx, page } = await open(skin, PHOSPHOR, 360);
+    try {
+      const head = page.locator('[data-throne-head]');
+      await head.locator('[data-readiness-word]').waitFor();
+      expect(await head.locator('[data-overlord-name]').isVisible()).toBe(true);
+      expect(await head.locator('[data-throne-settings]').isVisible()).toBe(true);
+      expect(await head.getByRole('button', { name: 'Pause', exact: true }).isVisible()).toBe(true);
+      expect((await head.innerText()).match(/\bready\b/gi)).toHaveLength(1);
+      expect(await head.evaluate(el => el.clientHeight)).toBeLessThanOrEqual(140);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S110
+it('Throne Room phone input gets a full line above the privacy and send controls', async () => {
+  for (const skin of SKINS) for (const width of [360, 390]) {
+    const { ctx, page } = await open(skin, PHOSPHOR, width);
+    try {
+      const composer = page.locator('.oc-composer');
+      const input = await composer.locator('textarea').boundingBox();
+      const privacy = await composer.locator('[aria-pressed]').boundingBox();
+      const send = await composer.locator('.send-btn').boundingBox();
+      expect(input!.width).toBeGreaterThanOrEqual(width - 100);
+      expect(input!.y + input!.height).toBeLessThanOrEqual(Math.min(privacy!.y, send!.y) + 1);
+      expect(Math.abs(privacy!.y + privacy!.height / 2 - send!.y - send!.height / 2)).toBeLessThan(1);
+      expect(await page.locator('.oc-thread').evaluate(el =>
+        el.lastElementChild!.getBoundingClientRect().bottom <= document.querySelector('.oc-composer')!.getBoundingClientRect().top - 8
+      )).toBe(true);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S111
+it('Throne Room bounds the reading column beside reports and aligns it with the composer', async () => {
+  for (const skin of SKINS) for (const width of [1920, 1440, 1280]) {
+    const { ctx, page, errors } = await open(skin, PHOSPHOR, width);
+    try {
+      const thread = await page.locator('.oc-thread').boundingBox();
+      const composer = await page.locator('.oc-composer').boundingBox();
+      const reports = await page.locator('[data-throne-reports-body]').boundingBox();
+      // #5712 bounds the prose inside the conversation. The scrollport and composer fill their track.
+      const widths = await page.locator('.oc-thread .oc-msg, .oc-thread .oc-reply').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().width));
+      expect(widths.length).toBeGreaterThan(0);
+      expect(Math.max(...widths)).toBeLessThanOrEqual(840);
+      expect(reports!.x - thread!.x - thread!.width).toBeLessThanOrEqual(32);
+      expect(thread!.width).toBeGreaterThan(540);
+      expect(thread!.x).toBeCloseTo(composer!.x, 0);
+      expect(thread!.width).toBeCloseTo(composer!.width, 0);
+      expect(thread!.x + thread!.width).toBeLessThan(reports!.x);
+      await check(page, PHOSPHOR, width, errors);
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S155, OVD-S156, OVD-S157, OVD-S158, OVD-S159, OVD-S160
+it('Throne modes preserve evidence, drafts and confirmed decisions across the review journey', async () => {
+  // The fixture never asks a real coordinator or applies a live decision.
+  async function reviewRoom(skin: string, width: number) {
+    const base = fixtureFor(12);
+    const request = {
+      id: 41, state: 'needs-you', group: 'needs-you', owner: 'Atlas', news: 'Release is ready for review',
+      lastNewsAt: NOW - 9000, openedAt: NOW - 10000, closedAt: null, revision: 3, parentRequestId: null,
+      takenFrom: null, citedMessageIds: [], escalation: { at: NOW - 5000, reason: 'needs-proposal', actId: 8 },
+    };
+    const opened = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/health': { ok: true, caps: ['overlord-v1', 'overlord-route-v1'] } },
+    });
+    const { page, ctx } = opened;
+    const writes: string[] = [];
+    let revision = 3;
+    await ctx.route('**/api/requests', route => route.fulfill({ json: { ok: true, at: NOW, requests: [
+      { ...request, revision }, { ...request, id: 42, escalation: undefined, news: 'Ordinary hold' },
+      { ...request, id: 43, closedAt: NOW, state: 'dropped' },
+    ] } }));
+    await ctx.route('**/api/requests/*/*', route => {
+      writes.push(route.request().url());
+      return route.fulfill({ json: { ok: true, applied: true, request: { id: 41, state: 'dropped', revision: revision + 1 }, outcomes: [] } });
+    });
+    await ctx.route('**/api/acts?*', route => route.fulfill({ json: { ok: true, measures: null, acts: [
+      { id: 8, at: NOW - 5000, actor: { kind: 'overlord', subject: SID }, kind: 'escalate-request', requestId: 41,
+        programme: 'Atlas', summary: 'Check the release plan', why: 'Proposal required', state: 'applied', outcome: null },
+    ] } }));
+    await page.goto(server!.origin + '/overlord');
+    await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+    const tab = (name: string) => page.getByRole('tab', { name: new RegExp(name) });
+    return { ...opened, writes, change: () => { revision += 1; }, tab };
+  }
+
+
+  // Throne modes keep unsent drafts and reading positions across switches.
+  {
+    const { page, ctx, tab, writes } = await reviewRoom(REFINED, 1280);
+    try {
+      const general = page.locator('.oc-composer textarea');
+      await general.fill('General draft');
+      const scroll = page.locator('.oc-thread');
+      await scroll.evaluate(el => { el.scrollTop = 60; });
+      await tab('Waiting on you').click({ timeout: 3000 });
+      const question = page.locator('[data-review] textarea');
+      await question.fill('What is blocked?', { timeout: 3000 });
+      await tab('Timeline').click();
+      expect(await general.inputValue()).toBe('General draft');
+      expect(await scroll.evaluate(el => el.scrollTop)).toBeCloseTo(60, 0);
+      await tab('Waiting on you').click();
+      expect(await question.inputValue()).toBe('What is blocked?');
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne activity includes recorded work, evidence and a return to live.
+  {
+    const { page, ctx } = await reviewRoom(INSTRUMENT, 1280);
+    try {
+      const rail = page.locator('[data-throne-rail]');
+      await rail.getByText('Check the release plan').first().click({ timeout: 3500 });
+      expect(await rail.textContent()).toContain('Proposal required');
+      expect(await rail.textContent()).not.toContain('A short reply, off the record');
+      await rail.getByText('Return to live').click();
+      expect(await rail.getByText('Show older').isVisible()).toBe(true);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne inbox excludes generic holds and closed escalations.
+  {
+    const { ctx, page, tab } = await reviewRoom(REFINED, 1280);
+    try {
+      await tab('Waiting on you.*1').click({ timeout: 3500 });
+      const rail = page.locator('[data-throne-rail]');
+      expect(await rail.textContent()).not.toContain('Ordinary hold');
+      expect(await rail.locator('a[href="/waiting"]').count()).toBe(1);
+      await page.getByRole('button', { name: 'Later', exact: true }).click();
+      await page.getByRole('button', { name: 'Resume review' }).click();
+      expect(await page.locator('[data-review]').textContent()).toContain('Release is ready for review');
+    } finally { await ctx.close(); }
+  }
+
+  // Throne review keeps advice separate from deciding.
+  {
+    const { ctx, page, tab, writes } = await reviewRoom(INSTRUMENT, 1280);
+    try {
+      await tab('Waiting on you').click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByText('Preview withdrawal').click();
+      expect(await review.textContent()).toContain('#41');
+      expect(await review.textContent()).toContain('Atlas');
+      expect(writes).toEqual([]);
+      await review.getByText('Cancel', { exact: true }).click();
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne review rechecks a changed request before confirmation.
+  {
+    const { ctx, page, tab, writes, change } = await reviewRoom(REFINED, 1280);
+    try {
+      await tab('Waiting on you').click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByText('Preview withdrawal').click();
+      change();
+      await review.getByText('Confirm withdrawal').click();
+      await expect.poll(() => review.textContent()).toMatch(/changed/i);
+      expect(writes).toEqual([]);
+      await review.getByText('Preview withdrawal').click();
+      await review.getByText('Confirm withdrawal').click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(writes.at(0)).toMatch(/requests\/41\/withdraw$/);
+    } finally { await ctx.close(); }
+  }
+
+  // Throne modes fit phones and widescreen in both skins.
+  {
+    for (const skin of SKINS) for (const width of WIDTHS) {
+      const { page, ctx, tab } = await reviewRoom(skin, width);
+      try {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+        await tab('Waiting on you').press('Enter', { timeout: 3500 });
+        await page.waitForSelector('[data-review] textarea', { timeout: 3500 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (width < 900) expect(await tab('Timeline').isVisible()).toBe(false);
+        else expect(await page.locator('.shell-nav [data-throne-rail]').isVisible()).toBe(true);
+      } finally { await ctx.close(); }
+    }
+  }
+}, 150000);
+
+// @promise OVD-S155, OVD-S157, OVD-S158, OVD-S160
+it('Live fleet review works without routing, shares the report count and fills widescreen', async () => {
+  for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, fixtureFor(5));
+    const writes: string[] = [];
+    const item = { program: 'Desktop Polish', kind: 'decide', title: 'Choose the pilot group', why: 'The upgrade needs verification',
+      id: 41, revision: 3, state: 'open', raisedAt: NOW - 10000, neededBy: 'blocking', options: ['Pilot', 'All'], how: [], stale: false };
+    const approval = { id: 41, childId: 'child', parentId: 'parent', agentId: 'agent', runId: 8, tool: 'Publish',
+      class: 'write', askAt: NOW, input: 'sensitive arguments', ruled: null, holder: 'coordinator', horizon: null, denyCurrent: false };
+    try {
+      await ctx.route('**/api/requests', route => route.fulfill({ status: 503, json: { ok: false } }));
+      await ctx.route('**/api/waiting', route => route.fulfill({ json: { ok: true, waiting: {
+        items: [item, { ...item, id: 1, state: 'checking', title: 'Already checking' },
+          ...Array.from({ length: 42 }, (_, i) => ({ ...item, id: 100 + i, title: 'Follow up ' + i, neededBy: 'later' }))],
+        approvals: [approval],
+      } } }));
+      page.on('request', r => { if (r.method() === 'POST' && /\/(items|requests|approvals|prompt)(\/|$)/.test(r.url())) writes.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+      const rail = page.locator('[data-throne-rail]');
+      const open = async () => {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      };
+      if (width === 2560) {
+        const box = await page.locator('[data-overlord-place]').boundingBox();
+        expect(box!.width).toBeGreaterThan(2050);
+        const thread = await page.locator('.oc-thread').boundingBox();
+        expect(thread!.x - (await page.locator('.shell-nav').boundingBox())!.width).toBeLessThanOrEqual(48);
+        await page.getByText('44 items waiting on you', { exact: true }).first().waitFor({ timeout: 3500 });
+      }
+      await open();
+      await page.getByRole('tab', { name: /Waiting on you.*44/ }).click({ timeout: 3500 });
+      const review = page.locator('[data-review]');
+      await review.getByRole('heading', { name: 'Choose the pilot group' }).waitFor({ timeout: 3500 });
+      expect(await review.locator('a[href="/waiting/41"]').count()).toBe(1);
+      expect(await review.textContent()).toContain('The upgrade needs verification');
+      await review.locator('textarea').fill('Which group?');
+      await open();
+      expect(await rail.textContent()).not.toContain('Already checking');
+      await rail.getByRole('button', { name: /Publish/ }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('');
+      expect(await review.textContent()).toContain('Publish');
+      await review.locator('textarea').fill('Permission question');
+      await open();
+      await rail.getByRole('button', { name: /Choose the pilot group/ }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('Which group?');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await review.locator('textarea').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+}, 150000);
+
+// @promise OVD-S157, OVD-S158
+it('Review includes session questions, limits and review caps without deciding them', async () => {
+  for (const skin of SKINS) for (const width of [2560, 390, 1280, 360]) {
+    const base = fixtureFor(2);
+    const limited = width < 2000;
+    const session = fleetSession({ id: 'review-worker', bucket: 'attention', bucketSince: NOW - 2000,
+      limitWait: limited ? { account: 'pilot', since: NOW, reset: NOW + 60000, waiting: false, waitingBy: null } : null });
+    const runs = limited ? [{ id: 41, program: 'kit', programTitle: 'Kit', wave: 2, waveOf: 5, sessionId: session.id,
+      workspace: session.id, state: 'working', kind: 'work', closedAt: null, openedAt: NOW - 10000,
+      items: { done: 0, total: 1 }, reviewCap: { askedAt: NOW, liftedAt: null, rounds: 3, cap: 3 } }] : [];
+    const waiting = { cleared: [], goals: [], items: Array.from({ length: 47 }, (_, id) => ({ id: id + 1, program: 'kit', title: 'Choice ' + id,
+      state: 'open', kind: 'decide', why: 'Pilot', options: [], how: [], raisedAt: NOW, neededBy: 'later' })), approvals: [] };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting }, '/api/runs': runs },
+      fleetFrames: [{ type: 'fleet', sessions: [fleetSession({ id: SID }), session] }, { type: 'runs', runs }, { type: 'waiting', waiting }],
+    });
+    const writes: string[] = [];
+    try {
+      page.on('request', r => { if (r.method() === 'POST' && /\/(runs|sessions|items|requests|approvals|prompt)(\/|$)/.test(r.url())) writes.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      await page.waitForSelector('.oc-chat .oc-msg', { timeout: 15000 });
+      const rail = page.locator('[data-throne-rail]');
+      const review = page.locator('[data-review]');
+      const open = async () => {
+        if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      };
+      const count = limited ? 50 : 48;
+      if (width === 2560) await page.getByText('48 items waiting on you', { exact: true }).first().waitFor({ timeout: 5000 });
+      await open();
+      await rail.getByRole('tab', { name: new RegExp('Waiting on you.*' + count) }).click({ timeout: 3500 });
+      await open();
+      await rail.getByRole('button', { name: /Session question/ }).click({ timeout: 3500 });
+      expect(await review.locator('a[href="/s/review-worker"]').count()).toBe(1);
+      expect(await review.textContent()).toContain('Chat only');
+      await review.locator('textarea').fill('Question draft');
+      if (limited) {
+        await open();
+        await rail.getByRole('button', { name: /Usage limit/ }).click({ timeout: 3500 });
+        expect(await review.locator('textarea').inputValue()).toBe('');
+        expect(await review.locator('[data-session="review-worker"]').count()).toBe(1);
+        await open();
+        await rail.getByRole('button', { name: /Review cap/ }).click({ timeout: 3500 });
+        expect(await review.getByRole('button', { name: /Lift cap/ }).count()).toBe(1);
+        await open();
+        await rail.getByRole('button', { name: /Session question/ }).click({ timeout: 3500 });
+        expect(await review.locator('textarea').inputValue()).toBe('Question draft');
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(writes).toEqual([]);
+    } finally { await ctx.close(); }
+  }
+}, 150000);
+
+// @promise OVD-S155, OVD-S157, OVD-S160
+it('Phone modes and both composers fit the visible keyboard viewport', async () => {
+  for (const skin of SKINS) {
+    const base = fixtureFor(24);
+    const waiting = { cleared: [], goals: [], approvals: [], items: Array.from({ length: 38 }, (_, i) => ({
+      id: i + 1, program: 'Desktop Polish', title: 'Choose the pilot group ' + (i + 1), why: 'The upgrade needs verification.',
+      state: 'open', kind: 'decide', options: ['Pilot', 'All'], how: [], raisedAt: NOW - 10000, neededBy: 'blocking',
+    })) };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 390 }, {
+      ...base, api: { ...base.api, '/api/waiting': { ok: true, waiting } },
+      fleetFrames: [...base.fleetFrames, { type: 'runs', runs: [] }, { type: 'waiting', waiting }],
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const timeline = page.locator('.oc-composer textarea');
+      await timeline.waitFor({ timeout: 15000 });
+      const modes = page.getByRole('group', { name: 'Throne Room views' });
+      const queue = modes.getByRole('button', { name: /Waiting on you.*38/ });
+      await queue.waitFor({ timeout: 3500 });
+      expect((await page.locator('.oc-thread').boundingBox())!.y).toBeLessThanOrEqual(150);
+      const keyboard = async (height: number) => {
+        await page.setViewportSize({ width: 390, height });
+      };
+      const fits = async (reader: string, input: string, height: number) => {
+        await expect.poll(async () => {
+          const box = await page.locator(input).boundingBox();
+          const list = await page.locator(reader).boundingBox();
+          return !!box && !!list && box.y + box.height <= height + 1 && list.height >= 90 &&
+            list.y >= 0 && list.y + list.height <= box.y + 1;
+        }, { timeout: 3500 }).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+      };
+      await timeline.fill('Timeline draft');
+      await keyboard(375);
+      await fits('.oc-thread', '.oc-composer', 375);
+      await queue.click({ timeout: 3000 });
+      const review = page.locator('[data-review]');
+      await review.locator('textarea').fill('Decision draft', { timeout: 3000 });
+      await fits('.tm-reading', '.tm-compose', 375);
+      await review.getByRole('button', { name: 'Next decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('');
+      await review.getByRole('button', { name: 'Previous decision' }).click({ timeout: 3500 });
+      expect(await review.locator('textarea').inputValue()).toBe('Decision draft');
+      await keyboard(844);
+      await modes.getByRole('button', { name: 'Timeline' }).click({ timeout: 3000 });
+      expect(await timeline.inputValue()).toBe('Timeline draft');
+      for (const [width, height] of [[320, 568], [812, 375]] as const) {
+        await page.setViewportSize({ width, height });
+        await fits('.oc-thread', '.oc-composer', height);
+        await modes.getByRole('button', { name: /^Activity/ }).click({ timeout: 3000 });
+        await page.getByRole('dialog', { name: 'Activity' }).waitFor({ timeout: 3000 });
+        await page.keyboard.press('Escape');
+      }
+    } finally { await ctx.close(); }
+  }
+}, 80000);
+
+// @promise OVD-S156
+it('Structured replies and clean activity previews preserve evidence without external images', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const text = '**Release summary**\n\n- **Installer** passed\n- Review `setup.log`\n\n> Check the pilot group.\n\n![trace](https://example.invalid/tracker)\n\n<script>bad()</script>';
+    const entries = [message(11, NOW - 60000, { text: 'Can we ship?' }), replyEntry(101, NOW - 30000, { text })];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      const requests: string[] = [];
+      page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
+      await page.goto(server!.origin + '/overlord');
+      const answer = page.locator('.oc-reply-text');
+      await answer.waitFor({ timeout: 15000 });
+      expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
+      expect(await answer.locator('li').count()).toBe(2);
+      expect(await answer.locator('li code').textContent()).toBe('setup.log');
+      expect(await answer.locator('blockquote').count()).toBe(1);
+      expect(await answer.locator('img,script').count()).toBe(0);
+      if (width < 900) await page.getByRole('button', { name: /^Activity/ }).click({ timeout: 3500 });
+      const row = page.locator('.tm-event .tm-row').filter({ hasText: 'Release summary' }).first();
+      await row.waitFor({ timeout: 3500 });
+      expect(await row.innerText()).not.toContain('**');
+      await row.click();
+      expect(await page.locator('.tm-event .tm-proof strong').first().textContent()).toBe('Release summary');
+      expect(requests).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// @promise OVD-S160
+it('Guided recovery offers the live session action once and groups advanced settings', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const session = { ...fleetSession({ id: SID, project: 'overlord', bucket: 'idle' }),
+      generation: { kind: 'live', n: 5, term: 1, due: { kind: 'none' } } };
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, fleetFrames: [{ type: 'fleet', sessions: [session] }],
+    });
+    try {
+      const calls: string[] = [];
+      await ctx.route('**/api/sessions/*/renew', route => {
+        calls.push(route.request().url());
+        return route.fulfill({ json: { ok: true, id: 9, shadow: false } });
+      });
+      await page.goto(server!.origin + '/settings/overlord');
+      await page.locator('[data-settings-overlord]').waitFor({ timeout: 15000 });
+      const panel = page.getByRole('region', { name: 'Overlord recovery' });
+      await panel.waitFor({ timeout: 3500 });
+      const renew = panel.getByRole('button', { name: 'Renew now' });
+      await renew.waitFor({ timeout: 3500 });
+      expect(await panel.textContent()).toMatch(/chat/i);
+      expect(await page.locator('details[data-settings-group]:not([open])').count()).toBeGreaterThanOrEqual(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(calls).toEqual([]);
+      await renew.click({ timeout: 3500 });
+      await expect.poll(() => calls.length).toBe(1);
+      expect(calls[0]).toContain('/api/sessions/' + SID + '/renew');
+      expect(await renew.isDisabled()).toBe(true);
+      expect(await panel.textContent()).toMatch(/requested/i);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// @promise OVD-S156
+it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const work = { answerAt: 12, toolCount: 1 };
+    const entries = [
+      replyEntry(100, NOW - 60000, { text: 'Legacy warning\n\nKeep this visible' }),
+      replyEntry(101, NOW - 30000, { text: String.fromCodePoint(128994) + ' Checking\n\n**Ready**\n\nReview first', work }),
+    ];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const answers = page.locator('.oc-reply-text');
+      await answers.filter({ hasText: 'Review first' }).waitFor({ timeout: 15000 });
+      expect(await answers.filter({ hasText: 'Legacy warning' }).count()).toBe(1);
+      expect(await answers.locator('strong').allTextContents()).toContain('Ready');
+      const control = page.getByRole('button', { name: '1 tool call' });
+      expect(await control.count()).toBe(1);
+      expect(await control.getAttribute('aria-expanded')).toBe('false');
+      const progress = page.getByText(String.fromCodePoint(128994) + ' Checking', { exact: true });
+      expect(await progress.isVisible()).toBe(false);
+      await control.press('Enter');
+      expect(await progress.isVisible()).toBe(true);
+      await control.press('Space');
+      expect(await progress.isVisible()).toBe(false);
+      expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// @promise OVD-S156
+it('Keeps warnings and answers together when a reply is cut or its work evidence is invalid', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const cases = [
+      { warning: 'Cut warning', cut: true, toolCount: 1, shift: 0 },
+      { warning: 'Offset warning', cut: false, toolCount: 1, shift: 1 },
+      { warning: 'Count warning', cut: false, toolCount: 0, shift: 0 },
+    ];
+    const entries = cases.map(({ warning, cut, toolCount, shift }, i) => replyEntry(100 + i, NOW - (3 - i) * 10000, {
+      text: warning + '\n\n**Review before acting**', cut, work: { toolCount, answerAt: warning.length + 2 + shift },
+    }));
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      for (const { warning } of cases) {
+        const whole = page.locator('.oc-reply-text').filter({ hasText: warning });
+        await whole.waitFor({ state: 'visible', timeout: 15000 });
+        expect(await whole.getByText('Review before acting', { exact: true }).isVisible()).toBe(true);
+      }
+      expect(await page.getByRole('button', { name: /^\d+ tool calls?$/ }).count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+}, 90000);

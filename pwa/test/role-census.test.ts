@@ -307,6 +307,7 @@ const APP_ROLE_RULES: Readonly<Record<string, Readonly<Record<string, TypeRole>>
     '.chat-banner--missing .banner-path': META,
     '.pending-error': META,
     '.msg-plain-note': META,
+    '.chat-load-status': META,
     '.msg-working': META,
     '.draft-copy, .dlg-copy': UI,
     '.draft-cancel, .dlg-later': UI,

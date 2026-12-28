@@ -73,8 +73,8 @@ get wrong when editing `src/whitelist.ts`.
   registry or catalogue becomes readable again.
 - `ptyOpen` only ever spawns `tmux attach -t =cc-<sessionId>:` (exact — `tmuxTarget`, D-3525) with `sessionId` sanitized to `[A-Za-z0-9_-]+` —
   never an arbitrary command.
-- The **`update` op** (design 2026-09-20 §10) is one of the SIX wire-triggered spawn classes outside the exec whitelist
-  (the others are `token-sync`, `account`, `testbox`, `testbox-admin` and `models`, below). It spawns
+- The **`update` op** (design 2026-09-20 §10) is one of the SEVEN wire-triggered spawn classes outside the exec whitelist
+  (the others are `token-sync`, `account`, `testbox`, `testbox-admin`, `models` and `settings-write`, below). It spawns
   exactly one of two argv templates — `$HOME/.local/bin/ccrc update|rollback --to <tag> --detach --from pwa`, built by
   `updateLauncherPath` + `updateSpawnArgv` (`shared/agent-protocol.ts`), `tag` the only variable token — validated by
   `isReleaseTag` in `validateReq` BEFORE any case body runs (`bad-tag`/`bad-kind`, never `bad-request`, which from this
@@ -122,7 +122,15 @@ get wrong when editing `src/whitelist.ts`.
   adds one field, `role`, a closed vocabulary `validateReq` checks with `ownListsResult.ts#isOwnListsRole` (the fleet
   roles with a launch surface); like the build, it is used only inside that one `capture.submit` frame and reaches no
   spawn, no path, no argv and no environment. `server/test/whitelist-subset.test.ts`'s
-  layer 4c reds the day any of the three cases reaches an exec path.
+  layer 4c reds the day any of the three cases reaches an exec path. The class's fourth op, **`testbox-kit`** (Kit W25,
+  D-9954, `src/testboxKitOp.ts`), takes a typed request, a fetch (a closed-vocabulary source), a release or a drop (an
+  install id and a tar hash), which `validateReq` reads through `readTestboxKitReq` before any case body
+  (`bad-request` otherwise). It reuses this class's settings read and connection helpers, sends one `kit.submit` or
+  `kit.act` frame and waits for that install's `refused`/`ended` state (`TESTBOX_KIT_DEADLINE_MS`) or its `kit.acted`
+  (`TESTBOX_KIT_ACT_DEADLINE_MS`). The source, id and hash are used only inside that one frame and reach no spawn, path,
+  argv or environment; the only spawn is the same fixed settings printer. It never throws: its answer is the box's frame
+  or a `reason` (`timeout`, `transport`, `box-unsupported`). `agent/test/testbox-kit-op.test.ts`'s source scan holds the
+  no-exec rule (it has no `whitelist-subset` 4c row, which would count the body as a second caller).
 - The **`testbox-admin` op** (test box connect spec §2.1, §2.11, plan TC11, D-8166) is the fifth. It spawns the absolute
   launcher (`updateLauncherPath`) with `testbox-admin <sub> [--name=value…] --from agent`, the words built ONLY by
   `buildTestboxAdminArgv` (`shared/testbox-admin.ts`, the one builder the server's local arm calls too) from typed
@@ -145,6 +153,25 @@ get wrong when editing `src/whitelist.ts`.
   never parses the verb's JSON (the server reads it), and `bad-request` from it means the agent predates it.
   `test/models-op.test.ts`'s source scan and `server/test/whitelist-subset.test.ts`'s layer 4e red the day it reaches
   an exec path.
+- The **`settings-write` op** (settings plan 2026-12-13, wave S6; D-9991) is the seventh. It spawns the absolute launcher
+  (`updateLauncherPath`) with exactly `settings --json` (sub `show`) or `settings set <KEY> <VALUE> --expect <old> --from
+  console` (sub `set`, with `--unset` in place of the value), built ONLY by `buildSettingsWriteArgv`
+  (`shared/settings-write.ts`), which `validateReq`, the case body (through `runSettingsWriteOp`) and the server's local
+  arm each call. Its variable tokens are typed fields, checked in this order: the sub (`bad-sub`; `show` with any field
+  is `bad-shape`); the key, `CCRC_` and 1 to 64 of `[A-Z0-9_]` (`bad-key`; the verb holds the settable list itself);
+  exactly one of a value or `unset: true` (`bad-shape`); the value, 1 to 480 printable ASCII bytes not starting with `-`
+  (`bad-value`); and `expect`, always required, 0 to 480 printable ASCII bytes (`bad-expect`), so the console writes only
+  over the value it read. A builder refusal answers `ok: true` with `kind: 'refused'`, its word and the node's identity,
+  and spawns nothing; a frame with a key beyond `t`, `id`, `op`, `sub`, `key`, `value`, `unset` and `expect` is
+  `bad-request`, which from this op means the agent predates it. It takes **no stdin**. Its port (`src/settingsOp.ts`)
+  is `modelsop.ts`'s shape through `boundedStdinSpawn`: the explicit `{HOME, PATH, LANG}` of `modelsEnv` (the agent's
+  own `node` first on PATH), never `process.env`, a 256 KiB stdout cap (`too-large`) with stderr dropped, 40 s and then
+  SIGTERM to the group and SIGKILL 5 s later. Its own gate, one per agent process, answers a second op `busy`. Every
+  answer is `ok: true` with a `kind` and `fleetIdentity`; the agent never parses the verb's output (the server reads it
+  through `readSettingsWriteAnswer` and `readSettingsSetLine`), and the log line names the op, the sub and the key, never
+  a value or an expect. `settings-write` is in the ready frame's `ops`. It never calls `isExecAllowed`, `runExec` or
+  `resolveSpawnCmd`: `test/settings-write-wire.test.ts`'s source scan and `server/test/whitelist-subset.test.ts`'s
+  layer 4f red the day it reaches an exec path.
 - The **`overlord-history` op** (Overlord W1, `docs/superpowers/plans/2026-11-14-overlord-w1/w1-board-history.md`) spawns
   NO process. It runs `ccd/history/overlord-worker.mjs` in a `node:worker_threads` worker (`src/historyOp.ts`) with
   `env: {}` and both streams drained, one slot per agent process freed only on the worker's `exit`, and a 20 s deadline.

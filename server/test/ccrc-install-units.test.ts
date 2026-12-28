@@ -841,12 +841,13 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
   });
 
   it('does NOT install ccrc-agent.service — a required EnvironmentFile with no file', () => {
-    // The one unit in deploy's set this verb refuses to place. Its
-    // `EnvironmentFile=%h/.ccrc/agent.env` has no leading `-`, so systemd
-    // REQUIRES the file; a single box in local mode has no agent and no
-    // agent.env, and installing the unit would manufacture one that can only
-    // fail — visible for ever in `systemctl --user` and in doctor's own
-    // `services` check, describing something nobody asked for.
+    // The one unit in deploy's set this verb refuses to place on this role. Its
+    // `EnvironmentFile=%h/.ccrc/agent.env` had no leading `-` when this case was
+    // written, so systemd REQUIRED the file; since host pairing's pair-step it is
+    // `EnvironmentFile=-` (an unpaired fleet agent starts with no file), and the
+    // gate is the ROLE alone: a single box in local mode runs no agent, so the
+    // unit would be a process nobody asked for, visible for ever in
+    // `systemctl --user` and in doctor's own `services` check.
     const { home } = units;
     expect(existsSync(unitDir(home, 'ccrc-agent.service'))).toBe(false);
     expect(existsSync(unitDir(home, 'ccrc-agent.service.d'))).toBe(false);
@@ -868,6 +869,16 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     expect(systemctlCalls(home).map((c) => c.argv).join('\n')).not.toContain('ccd-update-sync');
     expect(existsSync(join(home, '.local', 'bin', 'ccd-update-sync')),
       'the puller binary is missing on the default role').toBe(true);
+  });
+
+  it.each(['ccd-pool-sync.service', 'ccd-update-sync.service'])('%s waits for agent.env by its condition: an unpaired fleet box skips the run, never fails it (host pairing, call 7286)', (unit) => {
+    // A fleet install writes no agent.env since host pairing's pair-step; the pairing step is its one writer. Each
+    // puller refuses without the file (exit 1, "cannot read"), so with no condition an unpaired box fails the oneshot
+    // every 60 seconds, the same answer as a real read error. The condition skips the run while the file is absent
+    // (a skipped condition is not a failed state), and a file that stands but cannot be read still fails the run.
+    const src = readFileSync(join(REPO, 'deploy', 'systemd', unit), 'utf8');
+    const unitSection = /^\[Unit\]\n([\s\S]*?)(?=^\[)/m.exec(src)?.[1] ?? '';
+    expect(unitSection.split('\n').filter((l) => l.startsWith('Condition'))).toEqual(['ConditionPathExists=%h/.ccrc/agent.env']);
   });
 
   it('reloads and enables in that order, and only after every unit file landed', () => {

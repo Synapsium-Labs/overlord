@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# testbox-box-key — the server's public key on the test box (Kit wave 23 PR B, slice `twg-box-key`; spec
+# docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md §5.4). SOURCED by ccd/ccrc-testbox-admin, never run: it defines
+# the word's grammar, the box's program and the one step two of the verb's acts take. It is a file of its own because the verb
+# sits at its growth cap.
+#
+# WHAT IT IS FOR. The server signs each frame of a staging run, and the box's service checks the signature with this key. The key
+# is public, so it may ride a word on this host; the box gets it on ssh's standard input, as it gets the service's token.
+#   who carries it  Connect (`_tba_cx_pair`, before the service restarts), Apply release and Repair (`_tba_cx_reapply`, before the
+#                   installer runs, so it does not depend on what the installer finds to do). No other sub takes the word
+#                   (`_tba_fields`), and an act that carries none asks the box nothing: a settings edit, or an older server.
+#   where it lands  `server-key.pub` beside the box's settings file: one line, root's, mode 0644, so the service reads it and
+#                   nobody but root writes it. It is outside the release tree, so a tool sync leaves it.
+#   whole or not    a temporary file in that same folder, then one rename. Until the rename the key placed earlier stands.
+#   its end         `deploy/testbox/install.sh --unpair` removes it with the service's token.
+
+# The base64 of an Ed25519 public key in its SPKI form, one word of 60 characters: the form's fixed first twelve bytes, then the
+# key's 32 (the last sign before the pad carries four bits, so only sixteen signs can stand there). Written for `[[ =~ ]]` and for
+# `grep -E` alike; shared/testbox-admin.ts#isServerPublicKey is this rule, held equal by server/test/testbox-admin-verb.test.ts.
+TBA_SERVER_KEY_RE='^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+_tba_is_server_key() { local LC_ALL=C; [[ "${1-}" =~ $TBA_SERVER_KEY_RE ]]; }
+
+# ── BOX-SIDE COMMANDS (begin) ── they run on the test box over ssh, never on this host: the box runs the fleet host's own
+# distribution release (the preflight's `os` check), so its userland is GNU. The macOS scan
+# (server/test/macos-platform.test.ts) cuts this region and pins what is in it.
+# The placement, as root: $1 the key's file, $2 the grammar above; stdin the key. The key is checked here again, so one that
+# arrives cut short places nothing: its length first, which leaves no room for a second line, then its shape. The folder is the
+# settings file's, root's and made by the installer or by Connect's settings step; it is never made here. The new file is root's
+# and 0644 before the rename gives it the name, and the rename never treats the name as a directory. A refusal is one word on
+# stdout (for this host's log) and exit 1, with no temporary file left and the key placed earlier as it was.
+# One line: `_tba_ssh` quotes each word with `%q`, and a newline would reach the box's login shell as bash's `$'...'`.
+# shellcheck disable=SC2016  # expanded by the box's sh, not here
+TBA_SERVER_KEY_PUT_SH='umask 077; f=$1; k=$(head -c 128); if [ "${#k}" != 60 ] || ! printf "%s\n" "$k" | LC_ALL=C grep -Eq -- "$2"; then echo key-shape; exit 1; fi; t=$(mktemp "${f%/*}/.server-key.XXXXXXXX") || { echo key-temp; exit 1; }; if printf "%s\n" "$k" >"$t" && chown root:root "$t" && chmod 0644 "$t" && mv -fT -- "$t" "$f"; then exit 0; fi; rm -f -- "$t"; echo key-write; exit 1'
+# ── BOX-SIDE COMMANDS (end) ──────────────────────────────────────────────────────────────────────────────────────
+
+# `_tba_server_key_put <code>` — place the key this act carries (TBA_SERVER_KEY, set by `_tba_parse` alone), or do nothing when it
+# carries none. rc 1 with TBA_CODE: the caller's own code, or ssh's for a box that was not reached (D-10072).
+_tba_server_key_put() {
+  [ -n "${TBA_SERVER_KEY-}" ] || return 0
+  _tba_cx_out sh -c "$TBA_SERVER_KEY_PUT_SH" sh "${TBA_BOX_ENV_PATH%/*}/server-key.pub" "$TBA_SERVER_KEY_RE" < <(printf '%s\n' "$TBA_SERVER_KEY")
+  [ "$CX_RC" != 0 ] || return 0
+  _tba_cx_fail "$CX_RC" "$1"
+  _tba_log "server key: not placed (rc $CX_RC: $(_tba_box_word))"
+  return 1
+}

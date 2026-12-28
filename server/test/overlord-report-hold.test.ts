@@ -109,9 +109,7 @@ describe('a report to the Overlord is held by the mail sweep', () => {
 
 describe('what is not held', () => {
   it('4a. an ordinary peer mail to the same session in the same sweep is typed as today, beside the untouched held report', async () => {
-    // Overlord wave 406, task 4: the session is the designated Overlord, which has no mail verb, so an ordinary mail types the
-    // Overlord's nudge, naming its inbox door, never the generic one's client commands.
-    const nudge = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
+    const nudge = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';   // the live Overlord's own (#5345)
     const { h, coord, w } = await primed([emptyBox, echoedBox(nudge), emptyBox]);
     designate(coord, ID);
     const report = queueReport(coord);

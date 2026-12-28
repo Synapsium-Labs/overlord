@@ -12,12 +12,14 @@ import type { DelegationAdoptView } from '../../../shared/delegation-adopt';
 import { api } from '../lib/api';
 import { settingsReadFailure, type SettingsReadFailure } from '../lib/notAvailable';
 import { usePoll } from '../lib/usePoll';
+import { useSaveOrder } from './useSaveOrder';
 import { asDelegationAdoptView } from './delegationAdoptWords';
 
 /** The read's cadence: once a minute, `useScopeSweepView`'s beat; the switch and the last pass change slowly. */
 export const DELEGATION_ADOPT_POLL_MS = 60_000;
 
 export interface DelegationAdoptPoll {
+  beginSave?: ReturnType<typeof useSaveOrder>;
   /** The LAST GOOD answer: a failed read keeps it; a not-available answer drops it. */
   view: DelegationAdoptView | null;
   /** The latest poll's failure; null after a good answer or a settle. */
@@ -31,6 +33,7 @@ export interface DelegationAdoptPoll {
 }
 
 export function useDelegationAdoptView(pollMs: number = DELEGATION_ADOPT_POLL_MS): DelegationAdoptPoll {
+  const beginSave = useSaveOrder();
   const [state, setState] = useState<{ view: DelegationAdoptView | null; failure: SettingsReadFailure | null; landed: number }>(
     { view: null, failure: null, landed: 0 });
   // The newest issue a `reload()` asked for and that has not landed yet; 0 when none is waited for.
@@ -64,5 +67,5 @@ export function useDelegationAdoptView(pollMs: number = DELEGATION_ADOPT_POLL_MS
     supersede();
     setState((prev) => ({ view, failure: null, landed: prev.landed }));
   }, [supersede]);
-  return { view: state.view, failure: state.failure, reload, landed: state.landed, settle };
+  return { beginSave, view: state.view, failure: state.failure, reload, landed: state.landed, settle };
 }

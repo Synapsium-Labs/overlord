@@ -429,7 +429,7 @@ describe("Refined's desk tabs with the Overlord's", () => {
       mount('/fleet');
       const label = `${width} ${words.length > 0 ? 'with the Overlord' : 'no Overlord'}`;
       const names = within(tabs()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-      expect(names, label).toEqual(words.length > 0 ? ['Projects', 'Throne Room', 'Machinery'] : ['Projects', 'Machinery']);
+      expect(names, label).toEqual(words.length > 0 ? ['Programmes', 'Throne Room', 'Machinery'] : ['Programmes', 'Machinery']);
       const fresh = document.querySelector<HTMLElement>('header .ref-bar-new')!;
       expect(fresh.textContent!.trim(), label).toBe('+New session');
       cleanup();

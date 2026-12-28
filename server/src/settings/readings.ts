@@ -5,9 +5,11 @@
 // Each value has ONE reader, its owner's: the coordination store's getters, the roster with the central pool edges through
 // `resolvedAccountPool`, the update intent's fleet row, the decision model's rows, the Overlord's designation and consent,
 // and the registry listing through `readSwitches` and `readCcrcFileSwitches` (the readers `GET /api/fleet/overrides`
-// shares). A box key's value comes through the `BoxSettingsSource` port, which `server.ts` fills from the inventory's held
-// box-settings reads (`boxSourceOf`); this file never imports the L4 lane. It has no test box reader (G17), so Export makes
-// no test-box round trip.
+// shares). A box key's value comes through the `BoxSettingsSource` port. Export, Check and Apply fill it from a FRESH `show` per
+// box (`update/boxSettingsFresh.ts`, settings-3b), so the document they read carries the box's file layer as it is now;
+// the inventory's held five-minute file stays for the Box settings card only, and `boxSourceOf` is its filling of the port. Both read a
+// row through `boxKeyOfDoc`; this file never imports the L4 lane. It has no test box reader (G17), so Export makes no
+// test-box round trip.
 //
 // A key whose owner has no reader this file can call yet answers `unreadable` with that reason, never a default: Export
 // shows it as `{"unreadable":true}` and lists it under `measured.unreadable` (G24). S1's task note lists them.
@@ -21,7 +23,7 @@ import type { FleetIO } from '../io.js';
 import type { CoordStore } from '../coord/store.js';
 import type { DecisionArmingReads } from '../coord/decisionModelPort.js';
 import type { BoxSettingsHeld } from '../update/boxSettings.js';
-import type { BoxSettingSource, ProjectPoolWire } from '../../../shared/api.js';
+import type { BoxSettingSource, BoxSettingsDoc, ProjectPoolWire } from '../../../shared/api.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { ceilingOf } from '../coord/caps.js';
 import { measureCollectLaneRow } from '../collectLane.js';
@@ -64,13 +66,25 @@ export function boxSourceOf(
       const h = held()?.get(nodeId);
       if (h === undefined) return { unmeasured: 'this box\'s settings have not been read yet' };
       if (h.read.state !== 'ok') return { unmeasured: `this box's settings read ${h.read.state}` };
-      const row = (h.read.doc.settings as readonly { key: string; state: string; from?: BoxSettingSource; value?: string; why?: string }[])
-        .find((r) => r.key === key);
-      if (row === undefined) return { unmeasured: 'this box\'s build does not report it' };
-      if (row.state !== 'ok' || row.from === undefined) return { unmeasured: row.state === 'refused' ? 'refused by its check' : 'unmeasured on the box' };
-      return { value: row.value ?? null, from: row.from };
+      return boxKeyOfDoc(h.read.doc, key);
     },
   };
+}
+
+/** One row of a box's settings document, by its key, as it reads on either version of the document; undefined for a key the
+ *  document does not list. */
+export type BoxDocRow = { readonly key: string; readonly state: string; readonly from?: BoxSettingSource; readonly value?: string; readonly why?: string };
+export function boxRowOfDoc(doc: BoxSettingsDoc, key: string): BoxDocRow | undefined {
+  return (doc.settings as readonly BoxDocRow[]).find((r) => r.key === key);
+}
+
+/** THE ONE ROW READER: what one key's row in a box's settings document says, the held five-minute file's (`boxSourceOf`) and a
+ *  fresh `show`'s (`update/boxSettingsFresh.ts`) alike. A refused row and an unmeasured row stay apart in their words. */
+export function boxKeyOfDoc(doc: BoxSettingsDoc, key: string): BoxKeyRead {
+  const row = boxRowOfDoc(doc, key);
+  if (row === undefined) return { unmeasured: 'this box\'s build does not report it' };
+  if (row.state !== 'ok' || row.from === undefined) return { unmeasured: row.state === 'refused' ? 'refused by its check' : 'unmeasured on the box' };
+  return { value: row.value ?? null, from: row.from };
 }
 
 export interface SettingsReadDeps {

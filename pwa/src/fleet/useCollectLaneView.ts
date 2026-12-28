@@ -22,6 +22,7 @@ import {
 import { ApiError, api, apiErrorText } from '../lib/api';
 import { settingsReadFailure, type SettingsReadFailure } from '../lib/notAvailable';
 import { usePoll } from '../lib/usePoll';
+import { useSaveOrder } from './useSaveOrder';
 import { forget, peek, put, settingsKey } from '../lib/screenCache';
 import { isRecord } from '../lib/wire';
 import { asCollectLaneConfirm, asCollectLaneView } from './collectLaneRead';
@@ -40,6 +41,8 @@ export type CollectLaneReadFailure =
   | { kind: 'state-unmeasurable'; detail: string };
 
 export interface CollectLanePoll {
+  /** A successful reply may settle only while its write still owns the choice. */
+  beginSave?: ReturnType<typeof useSaveOrder>;
   /** The LAST GOOD answer. A failed read keeps it; a not-available or unmeasurable answer drops it. */
   view: CollectLaneView | null;
   /** The latest poll's failure; null after a good answer or a settle. */
@@ -111,7 +114,10 @@ const readFailureOf = (err: unknown): CollectLaneReadFailure => {
  * authoritative: an older in-flight answer, good or bad, never overwrites a newer request's answer, nor a settled
  * write's. `pollMs <= 0` is the injected mode: no request, no interval, no listener; `settle` still installs.
  */
+// @promise ASET-2
 export function useCollectLaneView(pollMs: number = COLLECT_LANE_POLL_MS): CollectLanePoll {
+  // A safety stop takes precedence over earlier saves even when the stored generation is unchanged.
+  const claimSettlement = useSaveOrder();
   const [state, setState] = useState<{ view: CollectLaneView | null; failure: CollectLaneReadFailure | null }>(
     () => ({ view: asCollectLaneView(peek(CACHE_KEY)?.raw), failure: null }));
   const { reload: load, supersede } = usePoll({
@@ -120,13 +126,17 @@ export function useCollectLaneView(pollMs: number = COLLECT_LANE_POLL_MS): Colle
     onOutcome: (outcome) => {
       if (outcome.ok) {
         const view = asCollectLaneView(outcome.raw);
+        if (view?.effective.state === 'safety-stopped') claimSettlement();
         if (view !== null) put(CACHE_KEY, outcome.raw, Date.now());
         setState((prev) => (view === null ? { view: prev.view, failure: { kind: 'failed' } } : { view, failure: null }));
       } else {
         const failure = readFailureOf(outcome.err);
         // The server saying the switch is not here, or cannot be measured, drops the landed view; a read that did
         // not land keeps it. A dropped view is forgotten too, so the next mount never draws it.
-        if (failure.kind !== 'failed') forget(CACHE_KEY);
+        if (failure.kind !== 'failed') {
+          claimSettlement();
+          forget(CACHE_KEY);
+        }
         setState((prev) => ({ view: failure.kind === 'failed' ? prev.view : null, failure }));
       }
     },
@@ -142,5 +152,5 @@ export function useCollectLaneView(pollMs: number = COLLECT_LANE_POLL_MS): Colle
     forget(CACHE_KEY);   // the kept answer is from before the write; the next read keeps the new one
     setState({ view, failure: null });
   }, [supersede]);
-  return { view: state.view, failure: state.failure, reload, settle };
+  return { beginSave: claimSettlement, view: state.view, failure: state.failure, reload, settle };
 }

@@ -19,8 +19,7 @@
 #     CCRC_FLEET=local is the default, HOME holds ~/.ccrc (coord.db, mail token, build.json). An ABSENT mail
 #     token file is tolerated, a PLACEHOLDER one refuses to boot, so this script seeds a random one the way a
 #     real install does. Entry: server/dist/server/src/index.js. Health: GET /health.
-#   agent: CCRC_AGENT_TOKEN is required. Without it the agent prints
-#     "ccrc-agent: CCRC_AGENT_TOKEN is required" and exits 1. Entry: agent/dist/agent/src/index.js.
+#   agent: an empty home and no token start the unpaired listener. Use an ephemeral port and require clean shutdown.
 set -uo pipefail
 
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
@@ -152,27 +151,45 @@ wait "$server_pid" > /dev/null 2>&1
 server_pid=""
 echo "bundle-smoke: stage 4 ok (server answered /health on port $port)"
 
-# --- 5. the agent refuses its missing config by name -----------------------------------------------------------
+# --- 5. an unpaired agent listens on loopback until pairing --------------------------------------------------
 agt_home="$scratch/home-agent"
 mkdir -p "$agt_home" "$scratch/tmp-agent"
 (
   cd "$tree/agent" || exit 1
   exec env -i PATH="$PATH" HOME="$agt_home" TMPDIR="$scratch/tmp-agent" TMUX_TMPDIR="$scratch/tmp-agent" \
-    node dist/agent/src/index.js
+    CCRC_AGENT_PORT=0 node dist/agent/src/index.js
 ) > "$scratch/agent.log" 2>&1 &
 agent_pid=$!
-exited=""
+agent_port=""
 for _ in $(seq 1 "$AGENT_WAIT_S"); do
-  if ! kill -0 "$agent_pid" > /dev/null 2>&1; then exited=1; break; fi
+  kill -0 "$agent_pid" > /dev/null 2>&1 || fail "the agent exited before unpaired readiness"
+  agent_port="$(sed -n 's/^ccrc-agent on 127[.]0[.]0[.]1:\([1-9][0-9]*\)$/\1/p' "$scratch/agent.log")"
+  [ -n "$agent_port" ] && break
   sleep 1
 done
-[ -n "$exited" ] || fail "the agent did not exit within ${AGENT_WAIT_S}s with no token (a hang)"
+[ -n "$agent_port" ] || fail "the agent did not report its loopback port within ${AGENT_WAIT_S}s"
+grep -Fq 'ccrc-agent: not paired (no CCRC_AGENT_TOKEN)' "$scratch/agent.log" || fail "missing unpaired CCRC_AGENT_TOKEN diagnostic"
+# A readiness line alone cannot prove the socket opened. Use the runner's node and no external network.
+node -e '
+  const socket = require("node:net").connect(Number(process.argv[1]), "127.0.0.1");
+  const timer = setTimeout(() => process.exit(1), 3000);
+  socket.on("error", () => process.exit(1));
+  socket.once("connect", () => { clearTimeout(timer); socket.destroy(); });
+' "$agent_port" || fail "the unpaired agent is not listening on loopback"
+kill "$agent_pid" || fail "the unpaired agent exited before shutdown"
+for _ in $(seq 1 "$AGENT_WAIT_S"); do
+  kill -0 "$agent_pid" > /dev/null 2>&1 || break
+  sleep 1
+done
+if kill -0 "$agent_pid" > /dev/null 2>&1; then
+  kill -KILL "$agent_pid" 2>/dev/null || true
+  fail "the unpaired agent did not stop on SIGTERM"
+fi
 wait "$agent_pid"
 agent_rc=$?
 agent_pid=""
-[ "$agent_rc" -ne 0 ] || fail "the agent exited 0 with no token"
-grep -q 'CCRC_AGENT_TOKEN is required' "$scratch/agent.log" || fail "the agent's refusal does not name CCRC_AGENT_TOKEN"
-echo "bundle-smoke: stage 5 ok (agent exit $agent_rc, names CCRC_AGENT_TOKEN)"
+[ "$agent_rc" -eq 0 ] || fail "agent shutdown exited $agent_rc"
+echo "bundle-smoke: stage 5 ok (unpaired agent listening on loopback, clean shutdown)"
 
 # --- 6. nothing reached a compiler or npm ----------------------------------------------------------------------
 if [ -s "$calls" ]; then fail "a stub was called"; fi

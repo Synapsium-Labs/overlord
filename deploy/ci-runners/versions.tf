@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.6.0"
+  # 1.11 is the first with write-only arguments (ssm.tf).
+  required_version = ">= 1.11.0"
 
   required_providers {
     aws = {

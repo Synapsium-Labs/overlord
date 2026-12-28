@@ -1,6 +1,6 @@
 // Projects P1 (plan `docs/superpowers/plans/2026-12-16-projects-p1.md`, Task 3): the operator's six project doors over an
 // inject. Neutral names only.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished } from 'vitest';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
@@ -16,13 +16,58 @@ function appWith(db: DatabaseSync | undefined): FastifyInstance {
   registerProductsRoutes(app, { store: () => (db === undefined ? undefined : productsStoreOver(db)), now: () => 42 });
   return app;
 }
-const fresh = (): DatabaseSync => openCoordDb(path.join(mkTmp('ccrc-products-routes-'), '.ccrc', 'coord.db'));
+const fresh = (): DatabaseSync => {
+  const db = openCoordDb(path.join(mkTmp('ccrc-products-routes-'), '.ccrc', 'coord.db'));
+  onTestFinished(() => db.close());
+  return db;
+};
 const post = async (app: FastifyInstance, url: string, payload: unknown) => {
   const r = await app.inject({ method: 'POST', url, payload: payload as object });
   return { status: r.statusCode, body: r.json() as Record<string, unknown> };
 };
 
 describe('the project doors (Projects P1)', () => {
+  it('rolls up programme history once per repository, including before assignment and across moves', () => {
+    const db = fresh();
+    const store = productsStoreOver(db);
+    const a = store.create('alpha', ['configured'], 1);
+    const b = store.create('beta', [], 1);
+    if (!a.ok || !b.ok) throw Error('fixture');
+    db.exec("INSERT INTO programs (slug, title, createdAt, state, homeProject) VALUES ('p','P',1,'active','shared'),('q','Q',1,'active','shared')");
+    db.exec("INSERT INTO runs (program, wave, project, state, openedAt, dispatchedAt) VALUES ('p',1,'used','done',1,2),('p',2,'used','done',3,4),('p',3,'planned','open',5,NULL)");
+    db.exec('BEGIN');
+    db.exec("UPDATE runs SET inPlace = 1 WHERE project = 'planned'");
+    expect(store.list().unassigned[0]?.repositories).toEqual(['planned', 'shared', 'used']);
+    db.exec('ROLLBACK');
+    expect(store.list().unassigned[0]?.repositories).toEqual(['shared', 'used']);
+    store.assign('p', a.product.id);
+    store.assign('q', a.product.id);
+    expect(store.list().products[0]?.trackedRepositories).toEqual(['shared', 'used']);
+    expect(productRepositoriesOf(db, a.product.id)).toEqual(['configured', 'shared', 'used']);
+    store.assign('p', b.product.id);
+    expect(store.list().products.map(p => p.trackedRepositories)).toEqual([['shared'], ['shared', 'used']]);
+    expect(productRepositoriesOf(db, a.product.id)).toEqual(['configured', 'shared']);
+  });
+
+  it('checks the current project and open runs before removing only its grouping', async () => {
+    const db = fresh();
+    const app = appWith(db);
+    const a = ((await post(app, '/api/products', { name: 'alpha', repositories: ['repo-a'] })).body as unknown as ProductAnswer).product;
+    const url = `/api/products/${a.id}/delete`;
+    db.prepare("INSERT INTO programs (slug, title, createdAt, state, product) VALUES ('prog', 'A', 1, 'active', ?)").run(a.id);
+    expect((await post(app, url, {})).status).toBe(400);
+    expect((await post(app, url, { name: 'old' })).status).toBe(400);
+    db.prepare("INSERT INTO runs (program, wave, project, state, openedAt) VALUES ('prog', 1, 'repo-a', 'working', 1)").run();
+    expect((await post(app, url, { name: 'alpha' })).status).toBe(400);
+    expect(productRepositoriesOf(db, a.id)).toEqual(['repo-a']);
+    db.prepare("UPDATE runs SET state = 'done' WHERE program = 'prog'").run();
+    expect((await post(app, url, { name: 'alpha' })).body).toEqual({ ok: true });
+    expect(productsStoreOver(db).list().products).toEqual([]);
+    expect(productsStoreOver(db).list().unassigned.map(p => p.slug)).toEqual(['prog']);
+    expect(db.prepare("SELECT state FROM runs WHERE program = 'prog'").get()?.state).toBe('done');
+    expect((await post(app, url, { name: 'alpha' })).status).toBe(404);
+  });
+
   it('create, list, rename, add and remove a repository', async () => {
     const db = fresh();
     db.prepare("INSERT INTO programs (slug, title, createdAt, state) VALUES ('programme-a', 'A', 1, 'active')").run();
@@ -113,6 +158,7 @@ describe('the project doors (Projects P1)', () => {
     const app = appWith(undefined);
     expect((await app.inject({ method: 'GET', url: '/api/products' })).statusCode).toBe(503);
     expect((await post(app, '/api/products', { name: 'product-a' })).status).toBe(503);
+    expect((await post(app, '/api/products/1/delete', { name: 'product-a' })).status).toBe(503);
     expect((await post(app, '/api/programmes/programme-a/product', { product: 1 })).status).toBe(503);
   });
 });

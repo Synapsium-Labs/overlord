@@ -164,6 +164,40 @@ function hashTree(dir: string): string[] {
   return out.sort();
 }
 
+/** The summed apparent bytes of the regular files under `dir` (links and directories count 0), every file, whatever its name. */
+function regularBytes(dir: string): number {
+  let n = 0;
+  const walk = (d: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) n += fs.statSync(p).size;
+    }
+  };
+  walk(dir);
+  return n;
+}
+
+/** A directory holding a `stat` that answers the BSD forms the darwin arm asks (`-f '%N %z'`, `-f '%N -> %Y'`, `-f '%z'`) from the
+ *  box's GNU `stat -c %s` and `readlink`; anything else goes to the real `stat`. First on a PATH, it lets `CCD_OS=darwin` run here. */
+function bsdStatDir(): string {
+  const real = (process.env.PATH ?? '').split(':').map((d) => path.join(d, 'stat')).find((p) => fs.existsSync(p));
+  if (real === undefined) throw new Error('stat is not on the PATH');
+  const dir = mkTmp('kit-bsdstat-');
+  fs.writeFileSync(path.join(dir, 'stat'), [
+    '#!/bin/bash',
+    `REAL=${JSON.stringify(real)}`,
+    '[ "$1" = -f ] || exec "$REAL" "$@"',
+    'fmt="$2"; shift 2',
+    'for f in "$@"; do',
+    '  out="$fmt"; out="${out//%N/$f}"; out="${out//%z/$("$REAL" -c %s -- "$f")}"; out="${out//%Y/$(readlink -- "$f")}"',
+    '  printf \'%s\\n\' "$out"',
+    'done',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  return dir;
+}
+
 /** What the spec's digest is: sha256 over the sorted `<path> <sha256>` lines of the files, the top-level markers left out. */
 function expectedDigest(dir: string): string {
   const lines: string[] = [];
@@ -680,6 +714,91 @@ describe('_inst_kit_store', () => {
       expect(cp.calls()).toBe(0);
     });
 
+    it('a staging case with a regular file named `blob -> x` reports the summary\'s staged bytes, every regular file counted (wave 24 review, F1)', () => {
+      const r = rig();
+      const dir = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { ...FILES, 'blob -> x': 'x'.repeat(3_000_000) } });
+      const o = stage(r);
+      expect(o.code, o.err).toBe(0);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$')), o.out).toBe(true);
+      expect(regularBytes(dir)).toBeGreaterThan(3_000_000);
+      expect(o.lines.at(-1)).toBe(`install: kit store: 1 staged (${regularBytes(dir)} bytes), 0 kept, 0 not staged at ~/.ccrc/kit (no home written)`);
+    });
+
+    it('a placed version whose bytes cannot be read is staged, counts no bytes, and the summary says how many went unmeasured (wave 24 review, F1)', () => {
+      const r = rig();
+      plantTwo(r);
+      // the floor reads each lane copy and passes; the read of the placed copy, under the store, fails
+      const find = stubDir('find', 'case "$*" in *"-printf %s"*) case "$(pwd -P)" in */.ccrc/kit/*) exit 1 ;; esac ;; esac');
+      const o = stage(r, 'echo "rc=$?"', find);
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$')), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', 'staged$')), o.out).toBe(true);
+      expect(o.lines.at(-2)).toBe('install: kit store: 2 staged (0 bytes, 2 unmeasured), 0 kept, 0 not staged at ~/.ccrc/kit (no home written)');
+      expect(o.out).toContain('rc=0');
+    });
+
+    it('the floor reads the free space of the store\'s own filesystem: a df that answers by its path argument stages (wave 24 review, F2)', () => {
+      const r = rig();
+      plantTwo(r);
+      // ample for a path under the store, 1000 KiB for any other path or none (a bare `df` reads `$HOME`)
+      const byPath = [
+        '#!/bin/bash',
+        'case "${@: -1}" in "$HOME"/.ccrc/kit|"$HOME"/.ccrc/kit/*) a=999999999 ;; *) a=1000 ;; esac',
+        "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfixture 1000000000 1 %s 1%% /\\n' \"$a\"",
+        '',
+      ].join('\n');
+      const o = stage(r, 'echo "rc=$?"', dfDir(byPath));
+      expect(has(o, say('pkg-a@src-a@1.0.0', 'staged$')), o.out).toBe(true);
+      expect(has(o, say('pkg-b@src-b@1.0.0', 'staged$')), o.out).toBe(true);
+      expect(o.out).toContain('rc=0');
+    });
+
+    describe('the darwin arm, run here with a `stat` stand-in (wave 24 review, F3)', () => {
+      it('entries, bytes and the summary\'s bytes agree with the linux arm for one tree holding a link and a file named like one', () => {
+        const r = rig();
+        const dir = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { ...FILES, 'blob -> x': 'x'.repeat(2000), 'sub/deep.txt': 'deep\n' } });
+        fs.symlinkSync('a.txt', path.join(dir, 'ln'));
+        const body = [
+          `d=${JSON.stringify(dir)}`,
+          'l=$( (CCD_OS=linux; _kit_tree_entries "$d") | LC_ALL=C sort ); m=$( (CCD_OS=darwin; _kit_tree_entries "$d") | LC_ALL=C sort )',
+          '[ -n "$l" ] && [ "$l" = "$m" ] && { echo entries-agree; echo "$l"; } || { echo entries-differ; echo "$l"; echo ---; echo "$m"; }',
+          'echo "bytes-linux $( (CCD_OS=linux; _kit_tree_bytes "$d") )"; echo "bytes-darwin $( (CCD_OS=darwin; _kit_tree_bytes "$d") )"',
+          'echo "list-linux $( (CCD_OS=linux; _kit_tree_listing "$d") | sha256sum )"; echo "list-darwin $( (CCD_OS=darwin; _kit_tree_listing "$d") | sha256sum )"',
+        ].join('\n');
+        const o = bash(r, body, bsdStatDir());
+        expect(o.code, o.err).toBe(0);
+        expect(o.lines.filter((l) => /^entries-/.test(l)), o.out).toEqual(['entries-agree']);
+        expect(o.out).toContain('ln -> a.txt');
+        expect(has(o, new RegExp(`^bytes-linux ${regularBytes(dir)}$`)), o.out).toBe(true);
+        expect(has(o, new RegExp(`^bytes-darwin ${regularBytes(dir)}$`)), o.out).toBe(true);
+        const sums = o.lines.filter((l) => /^list-/.test(l)).map((l) => l.replace(/^list-\w+ /, ''));
+        expect(sums).toHaveLength(2);
+        expect(sums[0]).toBe(sums[1]);
+        // the whole stage under the darwin arm: the summary carries the same bytes the linux run reports
+        const rd = rig();
+        const dd = plant(rd, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { ...FILES, 'blob -> x': 'x'.repeat(2000), 'sub/deep.txt': 'deep\n' } });
+        fs.symlinkSync('a.txt', path.join(dd, 'ln'));
+        const s = bash(rd, 'CCD_OS=darwin\n_kit_store_create && _kit_store_stage', bsdStatDir());
+        expect(has(s, say('pkg-a@src-a@1.0.0', 'staged$')), s.out).toBe(true);
+        expect(s.lines.at(-1)).toBe(`install: kit store: 1 staged (${regularBytes(dd)} bytes), 0 kept, 0 not staged at ~/.ccrc/kit (no home written)`);
+      });
+
+      it.each(['linux', 'darwin'])('a version of one 1024-byte file and a link stages when free space equals the floor and is disk-low one KiB under it; the link counts 0 bytes (%s)', (os) => {
+        const mk = (): Rig => {
+          const r = rig();
+          const d = plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0', { files: { 'f.txt': 'x'.repeat(1024) }, manifest: 'absent' });
+          fs.symlinkSync('f.txt', path.join(d, 'ln'));
+          return r;
+        };
+        const need = 1 + 2097152;   // 1024 bytes of regular file is 1 KiB; a counted link (5 bytes) would round the figure up to 2
+        const run = (avail: number): Out => bash(mk(), `CCD_OS=${os}\n_kit_store_create && _kit_store_stage`, `${bsdStatDir()}:${dfDir(dfAvail(avail))}`);
+        const at = run(need);
+        expect(has(at, say('pkg-a@src-a@1.0.0', 'staged$')), at.out).toBe(true);
+        expect(at.lines.at(-1)).toBe('install: kit store: 1 staged (1024 bytes), 0 kept, 0 not staged at ~/.ccrc/kit (no home written)');
+        const under = run(need - 1);
+        expect(has(under, say('pkg-a@src-a@1.0.0', `not staged ${DASH} disk-low$`)), under.out).toBe(true);
+      });
+    });
+
     it.each([
       ['exits 1 with no output', '#!/bin/bash\nexit 1\n'],
       ['answers a header and a line whose available field is not digits', "#!/bin/bash\nprintf 'Filesystem 1K-blocks Used Available Capacity Mounted on\\nfixture 1 1 - 1%% /\\n'\n"],
@@ -759,11 +878,11 @@ describe('condition B: no backup row copies the store or ~/.ccrc whole', () => {
 
 describe('doctor kit-store (Kit W24, Task 4)', () => {
   // the fixture df first on the PATH, so no case here depends on the test box's free space (fix round 5, F8)
-  const DOCTOR_ENV = (r: Rig): NodeJS.ProcessEnv => ({ PATH: `${dfDir(dfAvail(999_999_999))}:${process.env.PATH ?? ''}`, HOME: r.home, LC_ALL: 'C' });
+  const DOCTOR_ENV = (r: Rig, avail = 999_999_999): NodeJS.ProcessEnv => ({ PATH: `${dfDir(dfAvail(avail))}:${process.env.PATH ?? ''}`, HOME: r.home, LC_ALL: 'C' });
   /** Source ccrc and the check table in the rig's HOME and run `body`, as `ccrc doctor` does (the library loads with ccrc). */
-  function doctor(r: Rig, body: string): { lines: string[]; code: number } {
+  function doctor(r: Rig, body: string, avail?: number): { lines: string[]; code: number } {
     const p = spawnSyncGroup('bash', ['-c', `set -uo pipefail\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc'))}\n. ${JSON.stringify(path.join(ROOT, 'ccd/ccrc-doctor-checks'))}\n${body}`],
-      { encoding: 'utf8', env: DOCTOR_ENV(r), timeout: 120_000 });
+      { encoding: 'utf8', env: DOCTOR_ENV(r, avail), timeout: 120_000 });
     return { lines: (p.stdout ?? '').split('\n').filter((l) => l !== ''), code: p.status ?? -1 };
   }
   const check = (r: Rig): { lines: string[]; code: number } => doctor(r, '_check_kit-store');
@@ -785,6 +904,15 @@ describe('doctor kit-store (Kit W24, Task 4)', () => {
     expect(c.code).toBe(0);
     expect(mode(r.store)).toBe(0o700);
     expect(fs.existsSync(inStore(r, 'pkg-a@src-a', '1.0.0', 'a.txt'))).toBe(true);
+  });
+
+  it('--fix on a low disk says staging stopped, not that it could not run (wave 24 review, F9)', () => {
+    const r = rig();
+    plant(r, 'lane-a', 'pkg-a@src-a', '1.0.0');
+    const c = doctor(r, '_fix_kit-store', 1000);
+    expect(c.lines, c.lines.join('\n')).toContain(`install: kit store: pkg-a@src-a@1.0.0 not staged ${DASH} disk-low`);
+    expect(c.lines.at(-1)).toBe('FIX kit-store: made ~/.ccrc/kit (mode 0700); staging stopped, see its line above');
+    expect(fs.existsSync(path.join(r.store, 'pkg-a@src-a', '1.0.0'))).toBe(false);
   });
 
   it('a store with no roster still passes after --fix (created, nothing staged), and says why on its own line', () => {

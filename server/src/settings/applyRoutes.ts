@@ -7,9 +7,10 @@
 // sign-in is armed (it is not EXEMPT), and asks no account gate. APPLY asks the account gate first, so it refuses `auth-off`
 // while sign-in is dark, and the gate's step-up once, after the re-plan, when the plan asks it.
 //
-// THE SERIALISER CONTRACT: Apply holds the coordination serialiser for the re-plan only and releases it before the first
-// write. Each writer's act takes the serialiser itself where its door does, so no hold is ever nested (`CoordMutex.run` is
-// not re-entrant). A failed line never undoes an earlier one; each line answers its own outcome beside the live document,
+// THE SERIALISER CONTRACT: Apply takes its fresh box read (`deps.freshBox`, one `show` per box, S6) BEFORE the hold, holds the
+// coordination serialiser for the re-plan only and releases it before the first write; the answer's live document comes from a
+// new fresh read after the last write. No box round trip ever runs inside the hold. Each writer's act takes the serialiser
+// itself where its door does, so no hold is ever nested (`CoordMutex.run` is not re-entrant). A failed line never undoes an earlier one; each line answers its own outcome beside the live document,
 // read again after the last write.
 //
 // THE PASTE NEVER LEAVES THE REQUEST: neither door logs, journals or records the text or any value of it. A refusal carries
@@ -30,6 +31,7 @@ import { composeDocument, type SettingsReadings } from './compose.js';
 import type { DecisionRowsView } from './direction.js';
 import { applyRefusal, applySteps, planSettings, problemsRefusal, type OwnerCheck } from './planner.js';
 import type { SettingWriter, SettingWriters, WriteResult } from './ports.js';
+import type { BoxSettingsSource } from './readings.js';
 import type { SettingsSnapshots } from './routes.js';
 
 /** The JSON a body wraps its text in, `{"text":""}`, and room for a text a little past the cap, which then reaches the check
@@ -43,8 +45,11 @@ const BODY_BYTES_PER_UNIT = 6;
 export const SETTINGS_BODY_MAX = SETTINGS_DOC_MAX_CHARS * BODY_BYTES_PER_UNIT + BODY_ENVELOPE_BYTES;
 
 export interface SettingsApplyDeps {
-  /** Every reading Export composes (`readings.ts#gatherReadings`). Never rejects. */
-  readonly read: () => Promise<SettingsReadings>;
+  /** One fresh read of every box's settings (`update/boxSettingsFresh.ts`), as the port the readings take. Never rejects; a box
+   *  that could not be read answers its keys unmeasured. A box round trip, so it never runs inside the serialiser's hold. */
+  readonly freshBox: () => Promise<BoxSettingsSource>;
+  /** Every reading Export composes (`readings.ts#gatherReadings`), over the box source a fresh read filled. Never rejects. */
+  readonly read: (box: BoxSettingsSource) => Promise<SettingsReadings>;
   readonly snapshots: SettingsSnapshots;
   readonly writers: SettingWriters;
   readonly gate: AccountGate;
@@ -74,8 +79,10 @@ const writerOf = (writers: SettingWriters, path: string): SettingWriter | undefi
   return entry === null ? undefined : writers.get(entry.path);
 };
 
-async function planText(deps: SettingsApplyDeps, text: string): Promise<Planned> {
-  const live = composeDocument(await deps.read());
+/** Plans the text over the box source one fresh read filled. The other readings are read here, and so is each writer's `check`,
+ *  which reads the box writer's newest fresh read and takes no round trip of its own. */
+async function planText(deps: SettingsApplyDeps, text: string, box: BoxSettingsSource): Promise<Planned> {
+  const live = composeDocument(await deps.read(box));
   const checked = checkDocumentText(text, live);
   if (!checked.ok) return { kind: 'problems', problems: checked.problems, ...(checked.more === undefined ? {} : { more: checked.more }) };
   const body: SettingsPaste | SettingsChanges = 'paste' in checked ? checked.paste : checked.changes;
@@ -121,7 +128,8 @@ export function registerSettingsApplyRoutes(app: FastifyInstance, deps: Settings
     reply.header('cache-control', 'no-store');
     const text = textOf(req.body);
     if (text === null) return refuseRoute(reply, 'bad-request', { detail: 'the body is { text }, the document as text' });
-    const planned = await planText(deps, text);
+    // The fresh box read, taken first and outside any hold: Check reads each box's file layer as it is now (spec §4).
+    const planned = await planText(deps, text, await deps.freshBox());
     if (planned.kind === 'problems') return answerProblems(reply, planned);
     return reply.code(200).send({ ok: true, plan: planned.plan });
   });
@@ -131,8 +139,11 @@ export function registerSettingsApplyRoutes(app: FastifyInstance, deps: Settings
     if (!pass.pass) return reply;
     const text = textOf(req.body);
     if (text === null) return refuseRoute(reply, 'bad-request', { detail: 'the body is { text }, the document as text' });
-    // The re-plan, under the coordination serialiser, released before any write.
-    const planned = await deps.serial(() => planText(deps, text));
+    // The fresh box read comes BEFORE the hold, so no box round trip runs inside it (plan section 3's serialiser contract); the
+    // re-plan then runs under the coordination serialiser, released before any write. The box writer's `check` reads that
+    // fresh read, or a newer one.
+    const box = await deps.freshBox();
+    const planned = await deps.serial(() => planText(deps, text, box));
     if (planned.kind === 'problems') {
       const r = problemsRefusal(planned.problems);
       return r.word === 'revision-missing'
@@ -153,7 +164,9 @@ export function registerSettingsApplyRoutes(app: FastifyInstance, deps: Settings
       const writer = writerOf(deps.writers, line.path)!;
       lines.push(outcomeOf(line.path, await writer.write(planned.byPath.get(line.path)!, actor)));
     }
-    const live = composeDocument(await deps.read());
+    // The answer's live document comes from a NEW fresh read, after the last write (the spec's "reads them again after each
+    // write"), so a box key just written shows its new value and the document's revision is the one a paste of it carries.
+    const live = composeDocument(await deps.read(await deps.freshBox()));
     deps.snapshots.hold(live);
     return reply.code(200).header('cache-control', 'no-store').send({ ok: true, lines, live });
   });

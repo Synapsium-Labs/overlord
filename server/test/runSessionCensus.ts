@@ -283,6 +283,8 @@ export const NOT_BINDING_SITES: readonly NotBindingSite[] = [
     why: "a delegation checkpoint row (observation interval, bucket cursor or activity) against the owner session of the pass: the delegation lane's own records, no run is read" },
   { file: 'server/src/coord/overlordDesignationStore.ts', text: 'p.sessionId !== sessionId', count: 3,
     why: "the designation row's pending session against the session a bind, go-live or fail names: the one row's own columns (Overlord §3.3), no run is read" },
+  { file: 'server/src/coord/overlordDesignationStore.ts', text: 'raw?.sessionId === sessionId',
+    why: "the attempt a stop's recorded findings name against the attempt they are read for (`attemptFindings`, #5570): the designation row's own record, no run is read" },
   { file: 'server/src/coord/overlordDesignation.ts', text: 'settle.sessionId === p.sessionId',
     why: "the deadline sweep's settle fact against the designation row's pending session (designation B, `pendingDeadlineOf`): the row's own column and a start report's session, no run is read" },
   { file: 'server/src/coord/overlordDesignation.ts', text: 'read.sessionId === saw.sessionId',

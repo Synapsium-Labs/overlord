@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { defaultCachePath, loadSnapshot, recordCcdVerbs, saveSnapshot } from '../src/fleetstate.js';
+import { defaultCachePath, loadSnapshot, recordCcdVerbs, recordRosterFp, saveSnapshot } from '../src/fleetstate.js';
 import { reviveFleetSession, substrateFault, boardHome, repoLabel, type FleetSession, type SessionLanding } from '../../shared/api.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -878,7 +878,7 @@ describe('boardHome — the ONE reader of FleetSession.boardProject (board-place
 
 describe('repoLabel — the ONE renderer decision for ProjectRepoWire (Task 1)', () => {
   it('is the slug on `named`', () => {
-    expect(repoLabel({ state: 'named', slug: 'Synapsium-Labs/ccrc-pwa' })).toBe('Synapsium-Labs/ccrc-pwa');
+    expect(repoLabel({ state: 'named', slug: 'Synapsium-Labs/overlord' })).toBe('Synapsium-Labs/overlord');
   });
   it('is null on `absent`, on `unmeasured`, and on an absent key — three conditions, one render, stated', () => {
     expect(repoLabel({ state: 'absent' })).toBeNull();
@@ -934,5 +934,35 @@ describe('recordCcdVerbs: the one writer of FleetState.ccdVerbs (D-7079)', () =>
     let calls = 0;
     expect(recordCcdVerbs(s, { from: 'measured', verbs: ['x'], askedEpoch: 1, epochNow: () => { calls += 1; return 1; } })).toBe(true);
     expect(calls).toBe(1);
+  });
+});
+
+describe('recordRosterFp: the one writer of FleetState.rosterFp', () => {
+  it('a ready frame is taken as given: a digest, or null for anything unusable', () => {
+    const s = { rosterFp: 'old' as string | null };
+    recordRosterFp(s, { from: 'ready', fp: 'new' });
+    expect(s.rosterFp).toBe('new');
+    for (const fp of [undefined, null, '', 42]) {
+      s.rosterFp = 'old';
+      recordRosterFp(s, { from: 'ready', fp });
+      expect(s.rosterFp, String(fp)).toBeNull();
+    }
+  });
+
+  it("an account answer replaces it, null included, but an older agent's answer without the field keeps the ready's", () => {
+    const s = { rosterFp: 'old' as string | null };
+    recordRosterFp(s, { from: 'account', fp: undefined });
+    expect(s.rosterFp).toBe('old');
+    recordRosterFp(s, { from: 'account', fp: 'new' });
+    expect(s.rosterFp).toBe('new');
+    recordRosterFp(s, { from: 'account', fp: null });
+    expect(s.rosterFp).toBeNull();
+  });
+
+  it('no other server source assigns the field', () => {
+    const src = path.resolve(import.meta.dirname, '../src');
+    const writers = (readdirSync(src, { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.ts') && /\.rosterFp\s*=(?![=>])/.test(readFileSync(path.join(src, f), 'utf8')));
+    expect(writers).toEqual(['fleetstate.ts']);
   });
 });

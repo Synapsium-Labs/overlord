@@ -970,3 +970,49 @@ for (const jq of jqBinaries()) {
     });
   });
 }
+
+// @promise OVD-S156
+it.fails('Reports a scalar boundary only for complete verified work before the final message', () => {
+  const evidence = [];
+  for (const jq of jqBinaries()) {
+    const rows = [
+      user(1, 'go'),
+      asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
+        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', { private: 'omit me' })] } }),
+      toolResult(3, 'call1', 'omit output'),
+      asst(4, [text('Ready'), text('Review first')]),
+    ];
+    const readReport = (source: Rec[], limit: number, previous = '') => {
+      const f = path.join(dir, 'work-report.jsonl');
+      writeFileSync(f, jsonl(source), 'utf8');
+      const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
+        '--arg', 'previous', previous,
+        'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
+        { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(String(r.stdout)) as Rec;
+    };
+    const row = readReport(rows, 512);
+    expect(row['text']).toBe(String.fromCodePoint(128994) + ' Checking\n\nReady\n\nReview first');
+    expect(JSON.stringify(row)).not.toContain('omit');
+    expect(readReport(rows, 16)).not.toHaveProperty('work');
+    expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');
+    expect(readReport(rows.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
+    // Stop normally supplies the last reply key. Its row precedes the next
+    // prompt, whereas a key missing from the tail falls back to that prompt.
+    const prior = [user(9, 'earlier prompt'), asst(10, [text('earlier answer')])];
+    const keyed = readReport([...prior, ...rows], 512, U(10));
+    expect(keyed).toMatchObject({ entryUuid: U(4), text: row['text'], opener: 'prompt' });
+    const fallback = readReport(rows, 512, U(10));
+    expect(fallback['text']).toBe(row['text']);
+    for (const opening of [[], [user(11, 'extra'), rows[0]!], [user(2, 'duplicate id')],
+      [user(1, 'different generation', { generation: 2 })]]) {
+      const ambiguous = readReport([...prior, ...opening, ...rows.slice(1)], 512, U(10));
+      expect(ambiguous['text']).toBe(row['text']);
+      expect(ambiguous).not.toHaveProperty('work');
+    }
+    evidence.push(row['work'], keyed['work'], fallback['work']);
+  }
+  expect(evidence).toContainEqual({ answerAt: 12, toolCount: 1 });
+  for (const boundary of evidence) expect(boundary).toEqual({ answerAt: 12, toolCount: 1 });
+});

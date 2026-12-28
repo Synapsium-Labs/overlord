@@ -567,6 +567,8 @@ const CONTROLS: Record<string, string> = {
     + 'and short only vertically, and 44 would add about 15px to EVERY '
     + 'compaction marker in a transcript. Grown to 44 once on this branch (V2) '
     + 'and ruled back to main\'s size by the operator (2026-10-15).',
+  'session/ConversationProgramme.tsx <a> (computed)':
+    'VARIANT buttonVariants. Project, programme and waiting links use GHOST_ANCHOR for keyboard focus and the minimum tap target.',
   'session/SessionHeader.tsx <button> (computed)':
     'UNDER .metachip, about 19px: `padding: 3px 9px` around `--fs-2xs` (11px) '
     + 'at line-height 1, plus a hairline. BOTH meta chips, since their classes '
@@ -682,10 +684,17 @@ const CONTROLS: Record<string, string> = {
   'docs/DocLink.tsx <a> (none)':
     'INLINE. The links inside a rendered document, react-markdown\'s `a` for Docs (in-app, fragment and external). '
     + 'WCAG 2.2 SC 2.5.8 exempts a target in a sentence or block of text, as for chat\'s `lib/markdown.tsx <a> (none)`.',
+  // Kit W25 install: the source choice's radios and the trust checkbox, each inside its own label, the hit area.
+  'kit/KitInstallPart.tsx <input> (none)':
+    'SELECTOR .kit-install-choice. The three source choices (a radio each) and the one "Trust this source" checkbox, each inside '
+    + 'its own label, whose rule carries the floor (`--tap-min`), so the whole label line toggles it.',
   // Overlord W1, answer marks: each box sits inside its own label, the hit area.
   'ledgers/AnswerMarkBox.tsx <input> (none)':
     'SELECTOR .wl-mark-hit. One of the operator\'s two answer marks on a Waiting on you question: a checkbox inside its '
     + 'label, whose rule carries the floor, so the whole label line toggles it.',
+  'overlord/ThroneModes.tsx <a> tm-all': 'TOKEN. Open the full fleet queue from either review surface.',
+  'overlord/ThroneModes.tsx <dialog> tm-drawer': 'TOKEN. Full-height phone activity drawer.',
+  'overlord/ThroneModes.tsx <textarea> (none)': 'SELECTOR .tm-compose textarea. Ask about the selected request.',
   // Overlord W1 home B and C: the Overlord's account set (Start's and Settings › Overlord's one fieldset), each box inside its
   // own label, the hit area.
   'overlord/AccountSetFieldset.tsx <input> (none)':

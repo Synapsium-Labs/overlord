@@ -1,0 +1,27 @@
+{
+  "base": "ef901c0f76af1a17d75fa6b348cc049420f17bf0",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "session-continuity",
+      "id": "CTX-6",
+      "tbd": "TBD-replay"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S42",
+      "tbd": "TBD-batch"
+    },
+    {
+      "id": "OVD-S43",
+      "tbd": "TBD-mixed"
+    },
+    {
+      "id": "OVD-S44",
+      "tbd": "TBD-scope"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-gpt-batch-replay-design.md"
+}

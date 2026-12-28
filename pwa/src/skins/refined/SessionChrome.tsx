@@ -1,3 +1,4 @@
+import { ProgrammeTrail } from '../../session/ConversationProgramme';
 // Refined's session chrome (W2 Task S7c, D-5471; spec §5.3, Session, phone and laptop rows): the short header.
 //
 // Back (phone only: the desk hides every `.back-btn` in the detail pane), then ONE line (session overview card, plan wave
@@ -24,7 +25,7 @@ export function SessionChrome(): ReactNode {
       {/* The title line holds the session's name and its status beside the doors; the project is a small crumb above it
           (desktop polish T3c, D-6333), where the shared header draws it before the title. */}
       <div className="ref-session-title">
-        <HeaderCrumbText view={view} className="chat-crumb ref-session-crumb" />
+        {view.programme?.owner ? <ProgrammeTrail programme={view.programme} /> : <HeaderCrumbText view={view} className="chat-crumb ref-session-crumb" />}
         <div className="chat-title-wrap">
           <h1 className="chat-title">
             <HeaderTitleText view={view} />

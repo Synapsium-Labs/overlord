@@ -3,14 +3,18 @@
 // `ccrc install`'s Darwin arm (`_inst_units_darwin`, `ccd/ccrc`) picks the job's label from the role
 // (`app.ccrc.ccrc`, or `app.ccrc.ccrc-agent` on a fleet box) and asks `_inst_plist_server` for the bytes. The
 // generator used to write the server's launch line whatever the role, so a fleet box got a job named for the agent
-// that ran the server, and read ccrc.env rather than the agent's required agent.env. The Linux units are the
+// that ran the server, and read ccrc.env rather than the agent's own agent.env. The Linux units are the
 // reference: deploy/ccrc.service and deploy/ccrc-agent.service, read here for their ExecStart and EnvironmentFile.
+// Since host pairing's pair-step the agent's EnvironmentFile is optional (`EnvironmentFile=-`, spec 2026-12-21 section
+// 2.1, D7): a fleet install writes no agent.env, and the agent starts unpaired until the pairing step commits one. So
+// the fleet job starts with the file absent, and still exits on one that stands but is not a regular file, cannot be
+// read, or fails while it is sourced.
 //
 // The generator and the units step are portable bash, so every case runs on every leg with CCD_OS forced to darwin;
 // only `plutil -lint` needs a Mac.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghContainedEnv, seedAccountsSh } from './ccdWsHelpers.js';
@@ -90,15 +94,40 @@ describe('the launchd job each role installs (D-8388)', () => {
     }
   });
 
-  it('a fleet job whose agent.env is gone exits instead of starting the agent unconfigured, as systemd refuses a missing required EnvironmentFile', () => {
-    const home = box();
+  /** The fleet job's launch line run as launchd would, with node replaced by a marker that prints one exported value. */
+  const fleetJob = (home: string): { status: number | null; stdout: string; stderr: string } => {
     const r = run(home, 'CCD_OS=darwin; _inst_plist_server app.ccrc.ccrc-agent "$HOME/agent.log" fleet');
     expect(r.code, r.stderr).toBe(0);
-    // `&amp;` is the XML spelling the plist parser turns back into `&`; run the line as launchd would, with node
-    // replaced by a marker so nothing starts.
-    const cmd = launchLine(r.stdout).replaceAll('&amp;', '&').replace(/exec '?\S*\/ccrc-node'? .*$/, 'echo started');
+    // `&amp;` is the XML spelling the plist parser turns back into `&`; node is replaced by a child shell, so the
+    // marker shows only what the job EXPORTED, and nothing starts.
+    const cmd = launchLine(r.stdout).replaceAll('&amp;', '&')
+      .replace(/exec '?\S*\/ccrc-node'? .*$/, 'exec bash -c \'echo "started ${CCRC_SERVER_URL-unset}"\'');
     const s = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: home } });
-    expect(s.status).not.toBe(0);
-    expect(s.stdout).not.toContain('started');
+    return { status: s.status, stdout: s.stdout ?? '', stderr: s.stderr ?? '' };
+  };
+  const agentEnv = (home: string): string => join(home, '.ccrc', 'agent.env');
+
+  it('a fleet job with no agent.env starts the agent unpaired, as systemd does with the unit\'s optional EnvironmentFile=-', () => {
+    const r = fleetJob(box());
+    expect([r.status, r.stdout], r.stderr).toEqual([0, 'started unset\n']);
+  });
+
+  it('a fleet job with a readable agent.env starts the agent with its values exported', () => {
+    const home = box();
+    writeFileSync(agentEnv(home), 'CCRC_SERVER_URL=https://server-a.example.invalid\n', { mode: 0o600 });
+    const r = fleetJob(home);
+    expect([r.status, r.stdout], r.stderr).toEqual([0, 'started https://server-a.example.invalid\n']);
+  });
+
+  it.each([
+    ['cannot be read (mode 000)', (p: string) => writeFileSync(p, 'CCRC_SERVER_URL=https://server-a.example.invalid\n', { mode: 0o000 })],
+    ['fails while it is sourced (an unterminated quote)', (p: string) => writeFileSync(p, 'CCRC_SERVER_URL=\'https://server-a.example.invalid\n', { mode: 0o600 })],
+    ['is a directory', (p: string) => mkdirSync(p)],
+  ] as const)('a fleet job whose agent.env stands but %s exits, and never starts the agent unconfigured', (_why, plant) => {
+    const home = box();
+    plant(agentEnv(home));
+    const r = fleetJob(home);
+    expect(r.status, r.stderr).not.toBe(0);
+    expect(r.stdout).not.toContain('started');
   });
 });

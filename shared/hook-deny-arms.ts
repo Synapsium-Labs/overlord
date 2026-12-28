@@ -13,6 +13,7 @@ const HOOK_DENY_ARM_MAP = {
   'merge-bypass': 'an admin merge, or a merge mutation through the api, that skips the merge queue',
   'workspace-add': "a dispatched child's own workspace add",
   'kit-run': "a dispatched child's hand run with the plain kit",
+  'kit-pull': "any session's `testbox-admin kit-pull`, the operator's pull of a confirmed package into the store",
   'worker-ready': "a wave's session marking its own pull request ready, or opening one that is not a draft",
   'role-skill': "a subagent loading a role skill (the worker's, the coordinator's or the reviewer's)",
   'launch-profile': "a tool, agent type or skill the session's launch profile does not list",

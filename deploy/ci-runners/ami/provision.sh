@@ -124,10 +124,14 @@ EOF
 systemctl enable ccrc-imds-guard.service
 
 # --- the module's start script, once per boot -----------------------------------------------------------------------
+# `cloud-init clean` empties /var/lib/cloud, the per-boot scripts included, so the start script goes in after it.
+# Without it an instance boots, runs no job and never terminates itself.
+cloud-init clean --logs --seed
 install -D -o root -g root -m 0755 "$build/start-runner.sh" /var/lib/cloud/scripts/per-boot/start-runner.sh
+start=/var/lib/cloud/scripts/per-boot/start-runner.sh
+[[ -x "$start" && -s "$start" ]] || { echo "provision.sh: the start script is missing, empty or not executable" >&2; exit 1; }
 
 # --- leave nothing of the build behind ------------------------------------------------------------------------------
 rm -rf "$build"
 apt-get clean
 rm -rf /var/lib/apt/lists/*
-cloud-init clean --logs --seed

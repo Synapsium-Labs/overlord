@@ -6,6 +6,7 @@ import * as pty from 'node-pty';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, readdirSync, symlinkSync, lstatSync, readlinkSync } from 'node:fs';
 import path, { join } from 'node:path';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { scaled, platformDeadline } from './timeScale.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool } from './containedTools.js';
@@ -34,6 +35,7 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
   beforeAll(() => { fleetHome = freshBox('ccrc-install-role-fleet-'); }, scaled(60_000));
   const fleet = (): Promise<{ home: string; r: Result }> => (fleetRun ??= (async () => {
     const home = fleetHome;
+    // Host pairing (D7): a fleet install asks for nothing, so the entries are typed only if a prompt still appears.
     const r = await runInstallTty(home, ['install', '--role', 'fleet'], [FLEET_URL, FLEET_TOKEN]);
     return { home, r };
   })());
@@ -43,27 +45,21 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
     expect(r.code, r.stdout).toBe(0);
   });
 
-  it('writes ~/.ccrc/agent.env at 0600 with both keys SET', async () => {
-    const { home } = await fleet();
-    const p = dotCcrc(home, 'agent.env');
-    expect(existsSync(p)).toBe(true);
-    // 0600 under the ambient umask 022, where a plain redirect produces 0644 —
-    // so the mode can only come from the step's own chmod, and this file holds
-    // the bearer token the whole agent surface authenticates by.
-    expect(statSync(p).mode & 0o777).toBe(0o600);
-    const env = read(p);
-    expect(env).toMatch(new RegExp(`^CCRC_AGENT_TOKEN=${FLEET_TOKEN}$`, 'm'));
-    expect(env).toMatch(/^CCRC_SERVER_URL=ws:\/\/203\.0\.113\.7:7788$/m);
+  it('on a terminal, installs with no prompt, reads no token and writes no agent.env: the pairing step is its one writer (spec 2.1, D7)', async () => {
+    const { home, r } = await fleet();
+    expect(r.code, r.stdout).toBe(0);
+    // The pty types an entry only when its prompt appears, so no prompt means nothing was typed and no token was read.
+    expect(r.stdout).not.toMatch(/Server WS URL|Agent token/);
+    expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
   });
 
-  it('never echoes the token — its only destination is the 0600 file', async () => {
+  it('never echoes the token, and says the box is unpaired until the pairing step writes agent.env', async () => {
     // The pty transcript is everything a shoulder-surfer (or a pasted terminal
-    // log) sees: the URL is typed at an echoing prompt and may appear, the
-    // token was read with -s and must not — not as an echo, not in the step's
+    // log) sees: the token must not appear — not as an echo, not in the step's
     // result line, not in doctor's tail.
     const { r } = await fleet();
     expect(r.stdout).not.toContain(FLEET_TOKEN);
-    expect(r.stdout).toContain('install: agent.env: written');
+    expect(r.stdout).toMatch(/^install: agent\.env: none yet: this fleet box is unpaired until 'ccrc pair connect' runs on the server box\r?$/m);
   });
 
   it('records the role in ccrc.env\'s first write', async () => {
@@ -258,11 +254,12 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 
   itInstalls(1)('a re-run needs no terminal and keeps agent.env byte for byte (seed-once)', async () => {
     // LAST in this describe, because it re-runs the verb against the shared
-    // box. Piped stdin on purpose: the file exists, so the tty gate must not
-    // even be reached — which is what makes `ccrc update`'s non-interactive
-    // re-run of this spine possible on a converged fleet box.
+    // box. Piped stdin on purpose: what makes `ccrc update`'s non-interactive
+    // re-run of this spine possible on a converged fleet box. The file stands
+    // as the pairing step (or the box's operator) left it, at 0600.
     const { home } = await fleet();
     const p = dotCcrc(home, 'agent.env');
+    writeFileSync(p, `CCRC_SERVER_URL=${FLEET_URL}\nCCRC_AGENT_TOKEN=${FLEET_TOKEN}\n`, { mode: 0o600 });
     const before = read(p);
     const mtimeBefore = mtime(p);
     const r2 = runInstall(home, ['install', '--role', 'fleet']);
@@ -274,18 +271,15 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 });
 
 describe('ccrc install --role: the refusals and the default', () => {
-  itInstalls(1)('with no terminal on a fresh box, --role fleet refuses before prompting and writes no agent.env', () => {
-    // `cmd_passwd`'s refusal, for the same hazard: under `curl … | bash` stdin
-    // is the INSTALLER SCRIPT, so a read here would take a line of shell as
-    // the fleet's bearer token.
+  itInstalls(1)('with no terminal on a fresh box, --role fleet installs with no prompt, reads no token and writes no agent.env (spec 2.1, D7)', () => {
+    // Under `curl … | bash` stdin is the INSTALLER SCRIPT. Before host pairing this lane refused here rather than read
+    // a line of shell as the bearer token; since D7 it reads no token at all, so the same pipe installs the box.
     const home = freshBox('ccrc-install-role-piped-');
     const r = runInstall(home, ['install', '--role', 'fleet']);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/stdin is not a terminal/);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout + r.stderr).not.toMatch(/Server WS URL|Agent token|stdin is not a terminal/);
     expect(existsSync(dotCcrc(home, 'agent.env'))).toBe(false);
-    // …and the run stopped there: no unit landed, no systemd call was made.
-    expect(r.stdout).not.toMatch(/^install: units:/m);
-    expect(existsSync(join(home, 'systemctl-calls'))).toBe(false);
+    expect(r.stdout).toMatch(/^install: units:/m);
   });
 
   itInstalls(1, itLinux)('--role both is byte-identical to a plain install — same units, same calls, no agent.env', () => {
@@ -538,7 +532,8 @@ describe('install.sh: the bootstrap that hands off to ccrc install', () => {
     // cheap and this is still a runner that spawns install.sh with a planted spine.
     assertSpineFrontContained(env, home);
     assertNoRealTool(env, home);
-    const r = spawnSync(BASH, [join(root, 'install.sh')], { env, encoding: 'utf8' });
+    // Bounded inside the case's own budget, in a process group of its own, so a hang ends install.sh's whole tree.
+    const r = spawnSyncGroup(BASH, [join(root, 'install.sh')], { env, encoding: 'utf8', timeout: platformDeadline(15_000) });
     expect(r.status ?? -1, r.stderr ?? '').toBe(0);
 
     // The build order install.sh's pinned code spells: ci in server, then ci
@@ -1077,3 +1072,127 @@ describe('ccrc install: the harness contains the transient-unit launcher (Plan 2
     expect(spineRunCalls(home).join('\n')).toContain('--unit=fixture-containment-probe.service');
   });
 });
+
+// The pair-step slice of the host-pairing spec (2026-12-21, section 2.1): a first fleet install asks for no token and
+// writes none, and the pairing step on the server box pairs it afterwards. The server box is a fixture home whose recorded
+// SSH stand-ins run each remote command with the installed fleet home; its agent is a wss stand-in that accepts the token
+// the fleet home has committed.
+// @promise OVD-S141
+it('pair-step: a first --role fleet install with no terminal asks for no token and writes none, and leaves no unit that needs one to start; the status check on the server box then reads not-paired until the pairing step writes the fleet side, and paired after', async () => {
+  const fleetHome = freshBox('ccrc-install-role-pair-');
+  const r = runInstall(fleetHome, ['install', '--role', 'fleet']);
+  expect(r.code, r.stderr).toBe(0);
+  expect(r.stdout + r.stderr, 'no token was asked for').not.toMatch(/agent token|CCRC_AGENT_TOKEN|stdin is not a terminal/i);
+  expect(existsSync(dotCcrc(fleetHome, 'agent.env')), 'and none was written').toBe(false);
+  const unit = read(unitDir(fleetHome, 'ccrc-agent.service'));
+  expect(unit, 'the agent unit is placed').toMatch(/^ExecStart=/m);
+  expect(unit, 'and starts with no agent.env').not.toMatch(/^EnvironmentFile=(?!-).*agent\.env/m);
+  // The server box, and its recorded route to the fleet box just installed.
+  const nodeBin = spawnSync('bash', ['-c', 'command -v node'], { encoding: 'utf8' }).stdout.trim();
+  const peek = (p: string): string => { try { return readFileSync(p, 'utf8'); } catch { return ''; } };
+  const pki = mkTmp('pair-step-pki-');
+  const minted = spawnSync('bash', ['-c', [
+    'set -e',
+    'openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/ca.key" -out "$1/ca.pem" -days 2 -subj /CN=pair-fixture-ca',
+    'openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$1/agent.key" -out "$1/agent.csr" -subj /CN=pair-fixture-agent',
+    'printf "subjectAltName=IP:127.0.0.1\\n" > "$1/agent.ext"',
+    'openssl x509 -req -in "$1/agent.csr" -CA "$1/ca.pem" -CAkey "$1/ca.key" -CAcreateserial -out "$1/agent.pem" -days 2 -extfile "$1/agent.ext"',
+    'ssh-keygen -q -t ed25519 -N "" -C fleet-a -f "$1/host"',
+  ].join('\n'), 'mint', pki], { encoding: 'utf8' });
+  expect(minted.status, 'the fixture PKI and host key: ' + minted.stderr).toBe(0);
+  const seen = join(mkTmp('pair-step-agent-'), 'seen');
+  writeFileSync(seen, '');
+  const agent = spawn(nodeBin, ['-e', [
+    'const fs = require("fs"); const https = require("https"); const { WebSocketServer } = require("ws");',
+    'const [key, cert, envFile, seen] = process.argv.slice(1); const note = (w) => fs.appendFileSync(seen, w + "\\n");',
+    'const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => { s.writeHead(404); s.end(); });',
+    'const wss = new WebSocketServer({ server: srv });',
+    'wss.on("connection", (ws) => { note("connection"); ws.once("message", (data) => {',
+    '  let held = ""; try { held = ((/^CCRC_AGENT_TOKEN=(.*)$/m.exec(fs.readFileSync(envFile, "utf8")) || [])[1]) || ""; } catch (e) { held = ""; }',
+    '  let h = null; try { h = JSON.parse(String(data)); } catch (e) { h = null; }',
+    '  const right = held !== "" && h !== null && h.t === "hello" && h.token === held; note(right ? "right" : "wrong");',
+    '  if (right) ws.send(JSON.stringify({ t: "ready", v: 1 })); else ws.close(4401, "unauthorized"); }); });',
+    'srv.listen(0, "127.0.0.1", () => console.log(String(srv.address().port)));',
+  ].join('\n'), join(pki, 'agent.key'), join(pki, 'agent.pem'), dotCcrc(fleetHome, 'agent.env'), seen],
+  { cwd: join(REPO, 'server'), stdio: ['ignore', 'pipe', 'inherit'] });
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      agent.stdout!.once('data', (b) => resolve(Number(String(b).trim())));
+      agent.once('exit', (code) => reject(new Error('the stand-in agent exited ' + String(code))));
+    });
+    const url = 'wss://127.0.0.1:' + String(port) + '/agent';
+    const serverHome = mkTmp('pair-step-server-');
+    const rec = mkTmp('pair-step-rec-');
+    mkdirSync(join(serverHome, '.ccrc'), { recursive: true });
+    writeFileSync(join(serverHome, '.ccrc', 'ccrc.env'), 'CCRC_ROLE=server\nCCRC_FLEET=remote\nCCRC_ORIGIN=https://server-a.example.invalid\n', { mode: 0o600 });
+    mkdirSync(join(serverHome, '.ssh'), { recursive: true, mode: 0o700 });
+    const hostKey = peek(join(pki, 'host.pub')).trim().split(' ').slice(0, 2).join(' ');
+    writeFileSync(join(serverHome, '.ssh', 'known_hosts'), 'fleet-a ' + hostKey + '\n', { mode: 0o600 });
+    expect(spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'server-a', '-f', join(serverHome, '.ssh', 'id_ed25519')]).status).toBe(0);
+    const bin = join(serverHome, '.local', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'pair-transport'), [
+      '#!/usr/bin/env bash',
+      '{ set +x +a; } 2>/dev/null',
+      'REC=' + JSON.stringify(rec) + '; FLEET=' + JSON.stringify(fleetHome) + '; PRESENTED=' + JSON.stringify(hostKey),
+      'me=${0##*/}',
+      // `-G` is answered here as the real ssh answers it (review F4): the route, with no call recorded and nothing run.
+      '[[ " $* " != *" -G "* ]] || { h=${!#}; printf "hostname %s\\nport 22\\n" "${h##*@}"; exit 0; }',
+      'n=0; [ -f "$REC/count" ] && read -r n < "$REC/count"',
+      'n=$((n + 1)); echo "$n" > "$REC/count"',
+      'printf "%s\\n" "$me" > "$REC/$n.tool"; printf "%s\\n" "$@" > "$REC/$n.argv"',
+      'if [ "$me" = ssh-keyscan ]; then h=""; for a in "$@"; do h=$a; done; [ "$h" = fleet-a ] || exit 1; printf "%s %s\\n" "$h" "$PRESENTED"; exit 0; fi',
+      '[ "$me" != sftp ] || { echo "sftp: not part of this fixture" >&2; exit 1; }',
+      'strict=""; batch=""',
+      'while [ $# -gt 0 ]; do',
+      '  case "$1" in',
+      '    -o) case "${2,,}" in stricthostkeychecking=*) [ -n "$strict" ] || strict=${2#*=} ;; batchmode=*) [ -n "$batch" ] || batch=${2#*=} ;; esac; shift 2 ;;',
+      '    --) shift; break ;;',
+      '    -[BbcDEeFIiJLlmOpQRSWwP]) shift 2 ;;',
+      '    -*) shift ;;',
+      '    *) break ;;',
+      '  esac',
+      'done',
+      '{ [ "${strict,,}" = yes ] && [ "${batch,,}" = yes ]; } || : > "$REC/$n.relaxed"',
+      'if [ "$me" = ssh ]; then dest=$1; shift; else target=${!#}; dest=${target%%:*}; fi',
+      '[ "${dest##*@}" = fleet-a ] || { echo "ssh: Could not resolve hostname ${dest##*@}" >&2; exit 255; }',
+      'known=$(awk \'$1 == "fleet-a" { print $2 " " $3; exit }\' "$HOME/.ssh/known_hosts" 2>/dev/null)',
+      '[ "$known" = "$PRESENTED" ] || { echo "Host key verification failed." >&2; exit 255; }',
+      'if [ "$me" = ssh ]; then',
+      '  cat > "$REC/$n.stdin"',
+      '  cmd="$*"; [ -n "$cmd" ] || cmd="bash -s"',
+      '  env -i HOME="$FLEET" PATH="$PATH" LANG=C bash -c "$cmd" < "$REC/$n.stdin"; exit $?',
+      'fi',
+      'rpath=${target#*:}; case "$rpath" in "~/"*) rpath=${rpath#"~/"} ;; /*) exit 1 ;; esac',
+      'rc=0',
+      'for s in "${@:1:$#-1}"; do',
+      '  d="$FLEET/$rpath"; [ -d "$d" ] && d="$d/${s##*/}"',
+      '  m=$(stat -c %a "$s" 2>/dev/null) || { rc=1; continue; }',
+      '  { cat "$s" > "$d" && chmod "$m" "$d"; } 2>/dev/null || rc=1',
+      'done',
+      'exit "$rc"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    for (const t of ['ssh', 'scp', 'sftp', 'ssh-keyscan']) symlinkSync(join(bin, 'pair-transport'), join(bin, t));
+    const env = ccrcContainedEnv(serverHome, {
+      PATH: path.dirname(nodeBin) + ':/usr/local/bin:/usr/bin:/bin', LANG: 'C', CCRC_NODE: nodeBin,
+      SSL_CERT_FILE: join(pki, 'ca.pem'), NODE_EXTRA_CA_CERTS: join(pki, 'ca.pem'),
+    }, { managers: true, curl: 'poison' });
+    assertNoRealTool(env, serverHome);
+    // Each call is bounded, and its whole process group is ended with it.
+    const pair = (args: string[]) => spawnSyncGroup('bash', [join(REPO, 'ccd', 'ccrc'), 'pair', ...args], { encoding: 'utf8', env, input: '', timeout: 120_000 });
+    const before = pair(['status', 'fleet-a', '--agent-url', url, '--json']);
+    expect([before.status, before.stdout, before.stderr], 'the fleet box reads not-paired').toEqual([10, '{"status":"not-paired"}\n', '']);
+    const step = pair(['connect', 'fleet-a', '--agent-url', url]);
+    expect(step.status, step.stderr).toBe(0);
+    const fleetSide = read(dotCcrc(fleetHome, 'agent.env'));
+    expect(fleetSide, 'the step wrote the fleet side').toMatch(/^CCRC_AGENT_TOKEN=[0-9a-f]{64,}$/m);
+    expect(lstatSync(dotCcrc(fleetHome, 'agent.env')).mode & 0o777).toBe(0o600);
+    const after = pair(['status', 'fleet-a', '--agent-url', url, '--json']);
+    expect([after.status, after.stdout, after.stderr], 'and then reads paired').toEqual([0, '{"status":"paired"}\n', '']);
+    expect(peek(seen).split('\n'), 'the agent accepted the committed token').toContain('right');
+    expect(readdirSync(rec).filter((n) => n.endsWith('.relaxed')), 'host keys were checked strictly, with no prompt').toEqual([]);
+  } finally {
+    agent.kill('SIGKILL');
+  }
+}, 300_000);

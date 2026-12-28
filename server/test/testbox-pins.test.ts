@@ -352,7 +352,9 @@ describe('testboxReaders(): nothing outside docs/ reads a test box setting or th
   // and the capture op's two tests, which plant the fleet host's settings. The box frames recipe (Desktop polish wave 187) adds
   // the frames op's test, which plants them the same way, and its transport test, whose local-arm case plants them in a
   // fixture HOME (review 4069's F5). The own-lists recipe (own lists W1b) adds its op's test, which plants them the same way.
-  const CAPTURE_HOLDERS = ['agent/src/testbox/capture.ts', 'agent/src/testbox/captureDesk.ts', 'agent/test/testbox-capture-op.test.ts', 'agent/test/testbox-capture-op-delivery.test.ts', 'agent/test/testbox-capture-op-frames.test.ts', 'agent/test/testbox-capture-own-lists.test.ts', 'server/test/frames-transport.test.ts'];
+  const CAPTURE_HOLDERS = ['agent/src/testbox/capture.ts', 'agent/src/testbox/captureDesk.ts', 'agent/test/testbox-capture-op.test.ts', 'agent/test/testbox-capture-op-delivery.test.ts', 'agent/test/testbox-capture-op-frames.test.ts', 'agent/test/testbox-capture-own-lists.test.ts', 'server/test/frames-transport.test.ts', 'agent/test/testbox-kit-op.test.ts',
+    // The kit install (Kit W25): the fetch's paths and the desk's, which name the box root in comments.
+    'agent/src/testbox/kitDesk.ts', 'agent/src/testbox/kitFetch.ts'];
   // The managed node's box updater (D-8903, spec 2026-11-22 §9 PR 2) adds the installer's steps as a file of their own,
   // which reads the box keys the installer read (they moved with the code), the updater, which reads the registry
   // proxy, the upstream and the token file through the same table, the installer's characterization and its record,
@@ -367,10 +369,15 @@ describe('testboxReaders(): nothing outside docs/ reads a test box setting or th
   // The settings document's tests (settings S1): the catalogue census checks that the test box's box keys export under
   // `integrations.testBox`, and the document check's test pastes one as a retiring box key; neither reads a setting.
   const SETTINGS_DOC_HOLDERS = ['server/test/settings-catalogue-census.test.ts', 'server/test/settings-doc-check.test.ts'];
+  // The Atlassian CLI's capture on the test box (Kit wave 23): its test runs the installer's steps with four box keys set.
+  const TWG_CAPTURE_HOLDERS = ['agent/test/twg-capture.test.ts'];
+  // The server's public key on the test box (Kit wave 23): its test sends the connect and box-settings acts with one box key set.
+  const BOX_KEY_HOLDERS = ['server/test/testbox-box-key.test.ts'];
   const HOLDERS = [
     ...TB1_HOLDERS, ...TB5_HOLDERS, ...TB6_HOLDERS, ...TB4_HOLDERS, ...TB3_HOLDERS, ...TB2_HOLDERS, ...TB7_HOLDERS, ...TB8_HOLDERS,
     ...TB9_HOLDERS, ...TB10_HOLDERS, ...TB11_HOLDERS, ...BOX_SETTINGS_W2_HOLDERS, ...TC_HOLDERS, ...PROBE_HOLDERS, ...LEDGER_VALUES_HOLDERS,
-    ...CAPTURE_HOLDERS, ...MANAGED_NODE_HOLDERS, ...DEFAULTS_CENSUS_HOLDERS, ...SETTINGS_DOC_HOLDERS,
+    ...CAPTURE_HOLDERS, ...MANAGED_NODE_HOLDERS, ...DEFAULTS_CENSUS_HOLDERS, ...SETTINGS_DOC_HOLDERS, ...TWG_CAPTURE_HOLDERS,
+    ...BOX_KEY_HOLDERS,
   ].sort();
   it('the tracked readers are exactly the literal list (TB1: the settings; TB2: the switch row and its two pins; TB3: the transport; TB4: the test service; TB5: the pristine store and the proxy; TB6: the tool sync; TB7: the box package; TB8: the remote arm; TB9: the agent op, the decider and the switch verb; TB10: the Test box card\'s read hook; TB11: the doctor line, the durations timer, lifecycle and README; W2: the box settings view\'s table, value words and tests)', () => {
     const r = git(['grep', '-l', '-E', 'CCRC_TESTBOX_|testbox-remote-live', '--', '.', ':!docs/', `:!${SELF}`]);

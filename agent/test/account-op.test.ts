@@ -23,6 +23,7 @@ import { ACCOUNT_SUB_ARGV, accountSpawnBounds, makeAccountOpSpawn } from '../src
 import { tokenSyncEnv } from '../src/tokensync.js';
 import { ACCOUNT_OP_KILL_GRACE_MS, ACCOUNT_OP_OUTPUT_MAX_BYTES, ACCOUNT_SUBS } from '../../shared/api.js';
 import type { AgentReady } from '../../shared/agent-protocol.js';
+import { bodyDigest, markGenerated } from '../../shared/mark.mjs';
 import { makeFixture, boot, TestClient, type Fixture } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,7 @@ const KERNEL_MJS = path.resolve(here, '..', '..', 'shared', 'spawn.mjs');
 
 interface Res {
   t: 'res'; id: number; ok: boolean; err?: string; kind?: string; why?: string; code?: number; stdout?: string;
-  fleetIdentity?: string | null;
+  fleetIdentity?: string | null; rosterFp?: string | null;
 }
 
 /** A fixed non-secret canary, assembled at run time (no secret-shaped literal in a tracked file). */
@@ -129,7 +130,7 @@ describe('the account op', () => {
       op: 'account', sub: 'add', laneId: 'lane-a',
       fields: { provider: 'anthropic', method: 'paste', label: 'Lane A', hue: 'cyan' }, stdinB64: CANARY_B64,
     });
-    expect(res).toEqual({ t: 'res', id: 1, ok: true, kind: 'exited', code: 0, stdout: '{"ok":true}\n', fleetIdentity: NODE_ID });
+    expect(res).toEqual({ t: 'res', id: 1, ok: true, kind: 'exited', code: 0, stdout: '{"ok":true}\n', fleetIdentity: NODE_ID, rosterFp: null });
     expect(readFileSync(path.join(h, 'argv'), 'utf8')).toBe([
       path.join(h, '.local', 'bin', 'ccrc'),
       // `--credential=-`: the verb's one spelling for a secret on stdin (accounts plan Task A17).
@@ -250,7 +251,7 @@ describe('the account op', () => {
     const c = await up();
     c.send({ t: 'req', id: 2, op: 'account', sub: 'roster', laneId: null, fields: {} });
     expect(await c.waitFor<Res>((m) => (m as Res).id === 2, 15_000))
-      .toEqual({ t: 'res', id: 2, ok: true, kind: 'too-large', fleetIdentity: null });
+      .toEqual({ t: 'res', id: 2, ok: true, kind: 'too-large', fleetIdentity: null, rosterFp: null });
     // Exactly at the cap is still an answer.
     plantLauncher(h, `head -c ${ACCOUNT_OP_OUTPUT_MAX_BYTES} /dev/zero | tr '\\000' a`);
     const at = await c.req<Res>(3, { op: 'account', sub: 'roster', laneId: null, fields: {} });
@@ -272,6 +273,22 @@ describe('the account op', () => {
       'add', 'auth-cancel', 'auth-code', 'auth-start', 'check', 'credential', 'disable', 'enable', 'or-management-lower',
       'or-management-remove', 'remove', 'roster', 'set',
     ]);
+  });
+
+  it('an op that rewrote accounts.sh answers with the digest of the file as it stands after the op, not the one the ready frame carried', async () => {
+    const home = contained();
+    const [before, after] = ['CCRC_ACCOUNTS=(lane-a)\n', 'CCRC_ACCOUNTS=(lane-a lane-b)\n'];
+    mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+    const sh = path.join(home, '.ccrc', 'accounts.sh');
+    writeFileSync(sh, markGenerated(before));
+    writeFileSync(path.join(home, 'next.sh'), markGenerated(after));
+    plantLauncher(home, `cp '${home}/next.sh' '${sh}'; printf '{"ok":true}\\n'`);
+    agent = await boot(fixture!);
+    const c = new TestClient(agent.port);
+    clients.push(c);
+    expect((await c.hello() as AgentReady).rosterFp).toBe(bodyDigest(before));
+    expect(await c.req<Res>(1, { op: 'account', sub: 'set', laneId: 'lane-a', fields: { continuity: 'on' } }))
+      .toMatchObject({ kind: 'exited', code: 0, rosterFp: bodyDigest(after) });
   });
 
   it('a refusal spawns nothing, is never bad-request, and still carries fleetIdentity', async () => {
@@ -311,7 +328,7 @@ describe('the account op', () => {
     contained();
     const c = await up();
     expect(await c.req<Res>(1, { op: 'account', sub: 'roster', laneId: null, fields: {} }))
-      .toEqual({ t: 'res', id: 1, ok: true, kind: 'not-started', fleetIdentity: null });
+      .toEqual({ t: 'res', id: 1, ok: true, kind: 'not-started', fleetIdentity: null, rosterFp: null });
   });
 
   it("the ready frame names the op ('account', after 'update' and 'token-sync')", async () => {
@@ -319,7 +336,7 @@ describe('the account op', () => {
     agent = await boot(fixture!);
     const c = new TestClient(agent.port);
     clients.push(c);
-    expect((await c.hello() as AgentReady).ops).toEqual(['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'witness', 'overlord-history']);
+    expect((await c.hello() as AgentReady).ops).toEqual(['update', 'token-sync', 'account', 'disk', 'pressure', 'testbox', 'testbox-tools-sync', 'testbox-admin', 'backup', 'readdir-mtimes', 'models', 'testbox-capture', 'testbox-kit', 'witness', 'settings-write', 'overlord-history']);
   });
 
   it("the op reaches no exec path: case 'account' and the port name no exec-surface symbol, and spawn the absolute launcher", () => {

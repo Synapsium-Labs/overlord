@@ -37,6 +37,7 @@ import { registerSettingWriters, type SettingWriter } from '../src/settings/port
 import { gatherReadings } from '../src/settings/readings.js';
 import { SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
 import { seedRoster } from './helpers.js';
+import { noFreshBox } from './settingsFixture.js';
 
 const IDENTITY = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) });
 import { mkTmp } from './tmpHelpers.js';
@@ -166,9 +167,9 @@ const rig = async (o: RigOpts = {}) => {
   };
   const sessionAuth = () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }) as never;
   const snapshots = new SettingsSnapshots();
-  registerSettingsRoutes(app, { authEnabled: true, sessionAuth, mailToken: () => null, snapshots, read });
+  registerSettingsRoutes(app, { authEnabled: true, sessionAuth, mailToken: () => null, snapshots, freshBox: noFreshBox, read });
   registerSettingsApplyRoutes(app, {
-    read, snapshots, writers, gate,
+    freshBox: noFreshBox, read, snapshots, writers, gate,
     operator: (): RecordedActor => IDENTITY.operator(gateActorOf('device-a', '0123abcd')),
     serial: (fn) => fn(), authority: () => authorityFold([]), decisionRows: () => null, masker: { maskDeep: (v) => v },
   });

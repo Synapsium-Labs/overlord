@@ -536,7 +536,7 @@ export const SETTINGS_CARDS = {
   projects: {
     list: {
       scope: SETTINGS_SCOPE.fleet, title: 'Projects',
-      purpose: 'What you own and work on. A project holds repositories and the programmes that run in them; a repository may be in more than one project.',
+      purpose: 'Group programmes into projects. Each project shows the repositories its programmes use.',
     },
   },
   /** Settings plan S1 Task 5: Edit as JSON is one document and no cards; its words are `editAsJsonWords.ts`'s. */

@@ -19,7 +19,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { ts } from '../../server/test/scan/parse';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 
 const PWA = path.join(import.meta.dirname, '..');
 const DOCS_DIR = path.join(PWA, 'src', 'docs');
@@ -476,15 +476,11 @@ const TREE_COPY_TIMEOUT_MS = 30_000;
 // only what a plant changed); on a loaded merge-queue runner that has passed vitest's 5 s default, so the clause gives its
 // cases `TREE_COPY_TIMEOUT_MS`, as clause W5h-a's do.
 describe('clause W8a: the reader library has its homes (M8.10 amended, M8.21)', { timeout: TREE_COPY_TIMEOUT_MS }, () => {
-  const copies: string[] = [];
-  afterAll(() => {
-    for (const dir of copies) rmSync(dir, { recursive: true, force: true });
-  });
-
   /** A copy of `pwa/src` in a temporary directory (the scan reads the copy); returns the directory holding `src`. */
   function treeCopy(): string {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'docs-scans-'));
-    copies.push(dir);
+    // Release each tree with its test so cleanup never accumulates the whole suite in one hook.
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     cpSync(SRC_DIR, path.join(dir, 'src'), { recursive: true });
     return dir;
   }

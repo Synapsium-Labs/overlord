@@ -1,0 +1,69 @@
+{
+  "base": "0fcfae2046e84655e98a0aab21f993dba595b02b",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-1",
+      "tbd": "TBD-ask-only-shown"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-2",
+      "tbd": "TBD-unmeasured-not-passed"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-3",
+      "tbd": "TBD-unverified-overlord"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S214",
+      "tbd": "TBD-asks-only-shown"
+    },
+    {
+      "id": "OVD-S215",
+      "tbd": "TBD-listed-still-asked"
+    },
+    {
+      "id": "OVD-S216",
+      "tbd": "TBD-trimmed-summary"
+    },
+    {
+      "id": "OVD-S217",
+      "tbd": "TBD-no-shown-record"
+    },
+    {
+      "id": "OVD-S218",
+      "tbd": "TBD-unasked-not-counted"
+    },
+    {
+      "id": "OVD-S219",
+      "tbd": "TBD-nothing-fair"
+    },
+    {
+      "id": "OVD-S220",
+      "tbd": "TBD-unjudged-answer"
+    },
+    {
+      "id": "OVD-S221",
+      "tbd": "TBD-fair-failure-stands"
+    },
+    {
+      "id": "OVD-S222",
+      "tbd": "TBD-later-verified"
+    },
+    {
+      "id": "OVD-S223",
+      "tbd": "TBD-not-verified-words"
+    },
+    {
+      "id": "OVD-S224",
+      "tbd": "TBD-overlord-chat-only"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-26-renewal-checks-design.md"
+}

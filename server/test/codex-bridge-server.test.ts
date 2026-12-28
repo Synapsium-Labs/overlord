@@ -3521,3 +3521,180 @@ describe.skipIf(!PY)('a short upstream failure is absorbed before the commit poi
     }, { consts: QUICK });
   });
 });
+
+// @promise OVD-S34
+it('replay evidence suppresses only a repeatedly rejected prefix and keeps compatible history', async () => {
+  const headers = { 'x-claude-code-session-id': 'sess-replay' };
+  const item = { type: 'reasoning', id: 'rs_fx9', summary: [], encrypted_content: 'opaque-fixture' };
+  const first = created() + done(0, item) + done(1, msgItem('msg_fx1', 'Hello')) + completed();
+  const loss = { type: 'reasoning', id: item.id, action: 'removed', reason: 'prefix_mismatch' };
+  const reply = (changes: Json[]) => created() + done(0, msgItem('msg_fx2', 'Later'))
+    + completed({}, { input_transformations: changes });
+  const answers = [first, reply([loss, loss]), reply([loss]), reply([]), reply([]), reply([]), reply([])]
+    .map(sse => ({ status: 200, sse }));
+  await withBridge(answers, async ({ bridge, up, lane }) => {
+    const send = async (body: Json) => {
+      const res = await call(bridge, '/v1/messages', { body, headers });
+      expect(res.status, res.text).toBe(200);
+    };
+    const prior = messages();
+    await send(prior);
+    const follow = (start: Json, question: string) => ({ ...start, messages: [...start.messages,
+      { role: 'assistant', content: 'Hello' }, { role: 'user', content: question }] });
+    const changed = messages({ text: 'condensed earlier history' });
+    await send(follow(changed, 'one'));
+    await send(follow(changed, 'two'));
+    await send(follow(changed, 'three'));
+    await send(follow(prior, 'three'));
+    await send({ ...follow(changed, 'three'), tools: [READ_TOOL] });
+    await send({ ...follow(changed, 'three'), model: BRIDGE_MODELS[1] });
+    const inputs = up.requests.map(r => r.body!.input as Json[]);
+    expect(inputs.map(xs => xs.some(x => x.type === 'reasoning'))).toEqual([false, true, true, false, true, true, true]);
+    expect(inputs[3]).toEqual(inputs[5].filter(x => x.type !== 'reasoning'));
+    await bridge.stop();
+    expect(readStats(lane).outcomes['prefix-replay:omitted']).toBe(1);
+  });
+});
+
+// @promise OVD-S35
+it('replay evidence keeps unknown reports separate by model and session', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+out=[]
+r=dict(type="reasoning", id="rs_fx9", encrypted_content="opaque-fixture")
+b=dict(input=[r], tools=[], parallel_tool_calls=True, tool_choice="auto")
+loss=dict(type="reasoning", id=r["id"], action="removed", reason="prefix_mismatch")
+for model,key in [("a","one"),("a","one"),("b","one"),("a","two")]:
+    p.observe(dict(b,model=model,prompt_cache_key=key), [], dict(input_transformations=[loss]), out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+  expect(out.filter(s => s === 'prefix-probe:unknown')).toHaveLength(4);
+  expect(out).not.toContain('prefix-loss:first');
+  expect(JSON.stringify(out)).not.toMatch(/rs_fx9|opaque-fixture/);
+});
+
+// @promise OVD-S36
+it('replay evidence bounds unknown observations and ignores missing or duplicate reports', () => {
+  const code = `
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import PrefixProbe
+p=PrefixProbe()
+p.LIMIT=1
+out=[]
+for i,n in [("a",2),("b",0),("a",1),("b",1),("a",1)]:
+    r=dict(type="reasoning", id=i, encrypted_content="opaque-fixture")
+    b=dict(input=[r], model="a", prompt_cache_key="one", tools=[], parallel_tool_calls=True, tool_choice="auto")
+    loss=dict(type="reasoning", id=i, action="removed", reason="prefix_mismatch")
+    p.observe(b, [], dict(input_transformations=[loss]*n) if n else {}, out.append)
+print(json.dumps(out))
+`;
+  const out: string[] = JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }));
+  expect(out.filter(s => s === 'prefix-loss:responses')).toHaveLength(4);
+  expect(out.filter(s => s === 'prefix-loss:unknown-first')).toHaveLength(3);
+  expect(out.filter(s => s === 'prefix-loss:unknown-repeat')).toHaveLength(1);
+});
+
+// @promise OVD-S39
+it('tool handoff counts one bounded identity miss without recording the prompt', async () => {
+  const text = 'CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nSummarize the conversation in <summary> tags. private-fixture';
+  await withBridge([{ status: 200, sse: textReply('answer') }], async ({ bridge, lane }) => {
+    const response = await call(bridge, '/v1/messages', { body: messages({ text }) });
+    expect(response.status).toBe(200);
+    await bridge.stop();
+    const doc = readStats(lane);
+    expect(doc.outcomes).toMatchObject({ 'compact-guide:unmatched': 1, 'compact-guide-miss:identity': 1 });
+    expect(JSON.stringify(doc)).not.toContain('private-fixture');
+  });
+});
+
+// @promise OVD-S42
+it('batch replay omits all 44 rejected items together and preserves visible history', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+start=dict(role="user",content="fixture")
+end=dict(type="function_call_output",call_id="call",output="result")
+xs=[start]+[item(i) for i in range(44)]+[end]
+rows=[send(xs,range(44)) for _ in range(5)]
+print(json.dumps([[len(ids(row)) for row in rows],all(row==[start,end] for row in rows[2:])]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[44, 44, 0, 0, 0], true]);
+});
+
+// @promise OVD-S43
+it('batch replay attributes later evidence to the actual sent prefix and keeps accepted items', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b,c,d=map(item,range(4))
+xs=[a,b,c,d]
+send(xs,[0,2,3])
+send(xs,[0,2])
+rows=[ids(send(xs,[3])),ids(send(xs,[3])),ids(send(xs)),ids(send([b,d])),ids(send([a,d]))]
+print(json.dumps(rows))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[1, 3], [1, 3], [1], [1], [3]]);
+});
+
+// @promise OVD-S44
+it('batch replay isolates edited history and settings from the original rejection evidence', () => {
+  const code = `
+import json,sys
+sys.path.insert(0,sys.argv[1])
+from codexbridge.server import RejectedReplay
+cache=RejectedReplay()
+def item(i):
+    return dict(type="reasoning",id=str(i),encrypted_content="opaque-"+str(i))
+def send(xs, rejected=None, account="account", compact=False, **settings):
+    body=dict(model="a",prompt_cache_key="session",tools=[],input=xs)
+    body.update(settings)
+    sent,keys=cache.prepare(body,account,compact)
+    if rejected is not None:
+        cache.observe(keys,[dict(type="reasoning",id=str(i),action="removed",reason="prefix_mismatch") for i in rejected])
+    return sent["input"]
+def ids(xs):
+    return [int(x["id"]) for x in xs if x.get("type")=="reasoning"]
+a,b=map(item,range(2))
+xs=[a,dict(role="user",content="one"),b]
+send(xs,[0,1])
+send(xs,[0,1])
+variants=[dict(account="other"),dict(model="other"),dict(prompt_cache_key="other"),
+          dict(tools=[dict(type="function",name="new")]),dict(compact=True)]
+print(json.dumps([ids(send(xs,**v)) for v in variants]+[
+    ids(send([a,dict(role="user",content="two"),b])),ids(send(xs+[item(2)])),ids(send(xs))]))
+`;
+  expect(JSON.parse(execFileSync(PY!, ['-I', '-B', '-c', code, CCD_DIR], { encoding: 'utf8' }))).toEqual([[0, 1], [0, 1], [0, 1], [0, 1], [0, 1], [1], [2], []]);
+});

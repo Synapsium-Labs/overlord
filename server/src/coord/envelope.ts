@@ -321,15 +321,9 @@ export function renderMailNudge(toId: string): string {
     `Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.`;
 }
 
-/** The mail nudge the designated Overlord is typed for any mail the table has no row for (Overlord wave 406, task 4). The generic
- *  nudge above names `ccrc-api` commands run from a shell, and the Overlord has none: its launch profile's tools are `Agent`,
- *  `Skill` and the door process's, and it has no mail verb (spec §3.8; its skill's `starting.md`: `inbox` is its own door). So
- *  its line names the one door its work comes from. The mail nudge's head stays, so `sendPrompt`'s 24-character echo needle and
- *  the injected-prompt census are unchanged; no id, no `ccrc-api` and no mail verb. Chosen by `mailNudgeOf`, through
- *  `isDesignatedRecipient`, the one test the table's `designatedOnly` rows already ask. */
-export function renderOverlordMailNudge(): string {
-  return `${INJECTED_PROMPTS['mail-nudge'].text} You have no mail verb: take your work from your inbox door, in its order.`;
-}
+/** The mail notice for the live Overlord (#5345), which has no shell and no mail command: it names the inbox door alone. The head is
+ *  the generic nudge's, so `sendPrompt`'s 24-character echo needle holds, and it carries no id, so it resumes as that nudge does. */
+const OVERLORD_MAIL_NUDGE = `${INJECTED_PROMPTS['mail-nudge'].text} You have no mail verb: take your work from your inbox door, in its order.`;
 
 /** The operator-message nudge (open question 3, slug `message-nudge-rides-the-mail-lane`): the mail nudge's generic head, so
  *  `sendPrompt`'s 24-character echo needle and the injected-prompt census are unchanged, then the message's id and its door.
@@ -471,13 +465,6 @@ export function sweepDesignationOf(d: DesignationFact | 'unmeasured'): SweepDesi
   return d.kind === 'row' && d.live !== null ? { kind: 'designated', sessionId: d.live } : { kind: 'not-designated' };
 }
 
-/** Whether the delivery's session is the designated Overlord, by the sweep's one designation read: the mail lane's role reader.
- *  Never under an `unmeasured` designation, and never for a pending body (the read names the live binding only). The table's
- *  `designatedOnly` rows and the Overlord's mail nudge both ask it, so the two cannot disagree on who the Overlord is. */
-export function isDesignatedRecipient(toId: string, designated: SweepDesignation): boolean {
-  return designated.kind === 'designated' && designated.sessionId === toId;
-}
-
 /** The table's row for a mail, or 'generic'. A `designatedOnly` row answers only for a mail to the designated session, and
  *  never under an `unmeasured` designation. */
 export function fixedLineMailOf(
@@ -485,7 +472,7 @@ export function fixedLineMailOf(
 ): FixedLineMailRow | 'generic' {
   const row = FIXED_LINE_MAIL.find((r) => r.matches(m));
   if (row === undefined) return 'generic';
-  if (row.designatedOnly && !isDesignatedRecipient(m.toId, designated)) return 'generic';
+  if (row.designatedOnly && !(designated.kind === 'designated' && designated.sessionId === m.toId)) return 'generic';
   return row;
 }
 
@@ -502,19 +489,17 @@ export interface MailNudge {
 }
 
 /** The line the mail lane types for one due delivery. A mail the table names types its own fixed line; every other mail types the
- *  id-agnostic `renderMailNudge`, or, to the designated Overlord, `renderOverlordMailNudge` (Overlord wave 406, task 4), which is
- *  as id-agnostic and keeps the generic nudge's prefix resume. `operatorMessageId` is set exactly for an operator message, for the lane's move on the private
+ *  id-agnostic `renderMailNudge`. `operatorMessageId` is set exactly for an operator message, for the lane's move on the private
  *  store. `designated` is the sweep's one designation read (default: none designated) and `now` the mail pass's clock, read once at its start. Pure: it
- *  decides nothing about delivery. */
+ *  decides nothing about delivery. `toOverlord` (#5345) puts the Overlord's notice in the generic nudge's place; the caller sets it
+ *  from the designation it read, and no caller does yet. A mail with a fixed line of its own keeps that line. */
 export function mailNudgeOf(
   toId: string, origin: { readonly fromId: string; readonly subject: string; readonly body?: string; readonly toId?: string } | null,
-  designated: SweepDesignation = { kind: 'not-designated' }, now = 0,
+  designated: SweepDesignation = { kind: 'not-designated' }, now = 0, toOverlord = false,
 ): MailNudge {
   // `toId` is the delivery's session; the origin's `toId` is the mail row's recipient, which the table matches as `mailToId`.
   const row = origin === null ? 'generic' : fixedLineMailOf({ fromId: origin.fromId, subject: origin.subject, mailToId: origin.toId, toId }, designated);
-  if (origin === null || row === 'generic') {
-    return { line: isDesignatedRecipient(toId, designated) ? renderOverlordMailNudge() : renderMailNudge(toId), operatorMessageId: null };
-  }
+  if (origin === null || row === 'generic') return { line: toOverlord ? OVERLORD_MAIL_NUDGE : renderMailNudge(toId), operatorMessageId: null };
   const line = row.line({ subject: origin.subject, body: origin.body ?? '' }, now);
   return row.firstDelivery === 'message-delivered' ? { line, operatorMessageId: operatorMessageIdOf(origin.subject) }
     : { line, operatorMessageId: null, firstDelivery: row.firstDelivery, ...(row.draft === undefined ? {} : { draft: row.draft }),

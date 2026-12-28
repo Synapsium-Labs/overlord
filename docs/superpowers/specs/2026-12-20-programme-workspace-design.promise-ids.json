@@ -1,0 +1,43 @@
+{
+  "base": "f1f03b83c13bde6b5a9d1bb47ea015fa911cfe1f",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "programme-workspace",
+      "id": "OPWS-1",
+      "tbd": "TBD-experience"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S45",
+      "tbd": "TBD-destination"
+    },
+    {
+      "id": "OVD-S46",
+      "tbd": "TBD-priority"
+    },
+    {
+      "id": "OVD-S47",
+      "tbd": "TBD-tabs"
+    },
+    {
+      "id": "OVD-S48",
+      "tbd": "TBD-context"
+    },
+    {
+      "id": "OVD-S49",
+      "tbd": "TBD-uncertain"
+    },
+    {
+      "id": "OVD-S50",
+      "tbd": "TBD-spacing"
+    },
+    {
+      "id": "OVD-S51",
+      "tbd": "TBD-actions"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-programme-workspace-design.md"
+}

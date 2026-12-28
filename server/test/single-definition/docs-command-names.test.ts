@@ -172,7 +172,7 @@ const DOC_KEEPS: readonly DocKeep[] = [
   readmeLiteral('ssh <box> ccrc update --to vX.Y.Z', 1, BOX),
   readmeLiteral('~/.local/bin/ccrc update --to <tag> --detach --from pwa', 1, BOX),
   readmeLiteral('~/.local/bin/ccrc update', 1, BOX),
-  readme('ccrc-api', 28, API),
+  readme('ccrc-api', 30, API),   // +2 settings-3b: `overlord settings export` reads through ccrc-api, which a server-role box lacks
   readmeLiteral('~/.local/bin/ccrc-api', 3, API),
   readmeLiteral('~/.local/bin/ccrc-api peers list --of <id>', 1, API),
   readmeLiteral('~/.local/bin/ccrc-api runs list', 2, API),

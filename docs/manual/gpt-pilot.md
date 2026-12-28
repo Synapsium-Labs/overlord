@@ -30,8 +30,18 @@ Compare changes in `outcomes` between two snapshots of the same lane. The
 counters below overlap. Counting them together would inflate the failure rate.
 
 * `compact-guide:applied` counts recognized Claude Code summary requests that
-  received a soft 28,000-character target. `compact-guide:unmatched` counts
-  other requests with the broader compaction marker. Check coverage after
+  received a soft 28,000-character target. The bridge checks the entire final
+  text message, including a no-tools line split from the task across blocks.
+  A complete batch of results for the immediately preceding tool calls may
+  precede the prompt in any order. Guidance never reads result contents.
+  Quoted templates after other instructions, interleaved results and media
+  remain ineligible. The suggested budgets are 5,000
+  characters for files and 4,000 for user messages, both within the total.
+  Exact constraints and required evidence take priority. `compact-guide:unmatched` counts
+  other requests with the broader compaction marker. Each miss increments
+  one `compact-guide-miss:` counter for client identity (`identity`), output
+  or tool constraints (`contract`), block layout (`layout`) or prompt text
+  (`template`). These counters retain no prompt content. Check coverage after
   client upgrades. The bridge never clips a summary to meet the target.
 * `compact-guide:within-target` and `compact-guide:over-target` count guided
   normal stops by total emitted text, including analysis and continuations.
@@ -96,6 +106,33 @@ The first removal of a tracked item increments the first counter. Subsequent
 removals of that same item increment the repeat counter until eviction or
 restart. A high repeat count can reflect one old item replayed many times.
 These counters cannot establish how many user turns were affected.
+
+When a bridge starts after a session, it can see an item without having
+observed its creation. `prefix-loss:unknown-first` and
+`prefix-loss:unknown-repeat` separate the first observed rejection of such
+an item from repeats. These are subdivisions of `prefix-probe:unknown`.
+Do not add them to the total. They cannot identify the original reason for
+the change. The probe keeps at most 4,096 such fingerprints in memory.
+
+Independently of the probe, the bridge avoids repeatedly sending an item
+the provider has rejected twice for the same prefix. Only explicit prefix
+mismatches on completed responses count. A reported clean replay clears a
+pending strike. Duplicate entries in a response count once. The key covers
+the account, model, session and agent cache key, settings, tools, ordered
+input up to and including that item, and whether this is compaction. A new
+question after the item does not change that prefix. The original messages
+and local store stay intact. A different prefix can replay the item again.
+
+When several items were rejected together, the bridge checks both the
+original incoming history and the history remaining after earlier omissions.
+This lets it skip the whole confirmed batch in one request. New provider
+reports apply only to the history actually sent. An edit before an item
+changes its fingerprint. Missing probe data alone never triggers omission.
+
+`prefix-replay:omitted` counts prepared requests that omitted one or more
+such items. It does not count restored reasoning. Compare this with provider
+removals and resumed answer quality. The rejection cache holds at most 4,096
+keyed fingerprints and counts in memory. Eviction or restart forgets them.
 
 **Replay responses with prefix removals** separates compaction requests
 from ordinary requests using the bridge's compaction marker. Each denominator

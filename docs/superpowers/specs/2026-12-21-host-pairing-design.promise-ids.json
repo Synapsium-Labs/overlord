@@ -1,0 +1,146 @@
+{
+  "base": "69deddc9ac834287f58d42b6efa2983580fecf14",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-1",
+      "tbd": "TBD-pair-route"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-2",
+      "tbd": "TBD-pair-check"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-3",
+      "tbd": "TBD-pair-addresses"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-4",
+      "tbd": "TBD-pair-transport"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-5",
+      "tbd": "TBD-pair-step"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-6",
+      "tbd": "TBD-pair-token-private"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-7",
+      "tbd": "TBD-pair-proof"
+    },
+    {
+      "capability": "host-pairing",
+      "id": "HPAIR-8",
+      "tbd": "TBD-pair-unpaired"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S116",
+      "tbd": "TBD-pair-preflight"
+    },
+    {
+      "id": "OVD-S117",
+      "tbd": "TBD-pair-status"
+    },
+    {
+      "id": "OVD-S118",
+      "tbd": "TBD-pair-agent-down"
+    },
+    {
+      "id": "OVD-S119",
+      "tbd": "TBD-pair-status-half"
+    },
+    {
+      "id": "OVD-S120",
+      "tbd": "TBD-pair-status-unreadable"
+    },
+    {
+      "id": "OVD-S121",
+      "tbd": "TBD-pair-status-evidence"
+    },
+    {
+      "id": "OVD-S122",
+      "tbd": "TBD-pair-status-address"
+    },
+    {
+      "id": "OVD-S123",
+      "tbd": "TBD-pair-transport-plain"
+    },
+    {
+      "id": "OVD-S124",
+      "tbd": "TBD-pair-transport-redirect"
+    },
+    {
+      "id": "OVD-S125",
+      "tbd": "TBD-pair-transport-unproven"
+    },
+    {
+      "id": "OVD-S126",
+      "tbd": "TBD-pair-transport-loopback"
+    },
+    {
+      "id": "OVD-S127",
+      "tbd": "TBD-pair-transport-kept"
+    },
+    {
+      "id": "OVD-S131",
+      "tbd": "TBD-pair-first"
+    },
+    {
+      "id": "OVD-S132",
+      "tbd": "TBD-pair-keep"
+    },
+    {
+      "id": "OVD-S133",
+      "tbd": "TBD-pair-handoff"
+    },
+    {
+      "id": "OVD-S134",
+      "tbd": "TBD-pair-secret"
+    },
+    {
+      "id": "OVD-S135",
+      "tbd": "TBD-pair-resume"
+    },
+    {
+      "id": "OVD-S136",
+      "tbd": "TBD-pair-resume-none"
+    },
+    {
+      "id": "OVD-S137",
+      "tbd": "TBD-pair-resume-elsewhere"
+    },
+    {
+      "id": "OVD-S138",
+      "tbd": "TBD-pair-cleanup"
+    },
+    {
+      "id": "OVD-S139",
+      "tbd": "TBD-pair-unknown-side"
+    },
+    {
+      "id": "OVD-S140",
+      "tbd": "TBD-pair-unreadable-side"
+    },
+    {
+      "id": "OVD-S141",
+      "tbd": "TBD-pair-fleet-install"
+    },
+    {
+      "id": "OVD-S142",
+      "tbd": "TBD-pair-unpaired-agent"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-host-pairing-design.md"
+}

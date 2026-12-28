@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { positionFor, inputShape } = require('./platform.cjs');
+const { positionFor, inputShape, serverAddress } = require('./platform.cjs');
 
 test('a removed monitor cannot strand the companion off screen', () => {
   const area = { x: -1600, y: 25, width: 1600, height: 875 };
@@ -18,5 +18,13 @@ test('Linux keeps task and character targets bounded and rounds outwards', () =>
   for (const invalid of [null, [null], [{}], [controls, controls, controls],
     [{ ...controls, width: Infinity }], [{ ...controls, x: 360 }]]) {
     assert.deepEqual(inputShape(invalid), []);
+  }
+});
+
+test('only HTTPS and loopback HTTP servers are eligible for the desktop profile', () => {
+  assert.equal(serverAddress('https://example.org/path').origin, 'https://example.org');
+  assert.equal(serverAddress('http://localhost:7788').port, '7788');
+  for (const bad of ['http://example.org', 'file:///path', 'https://user:pw@example.org', 'invalid']) {
+    assert.throws(() => serverAddress(bad));
   }
 });

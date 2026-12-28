@@ -45,13 +45,8 @@ import './chat.css';
 function WorkingIndicator(): ReactNode {
   return (
     <p className="msg-working" role="status" aria-label="Claude is working">
-      <span className="msg-working-glyph" aria-hidden="true">❯</span>
+      <span className="work-pulse" aria-hidden="true" />
       <span className="msg-working-label">working</span>
-      <span className="msg-working-dots" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-      </span>
     </p>
   );
 }
@@ -151,7 +146,7 @@ function transcriptOf(
   set: SkinSet | null, items: ChatItem[], wait: LiveWait, busy: boolean, liveFrom = 0,
 ): TranscriptItem[] {
   // `liveFrom` (wave 175): the items before it are an older page's, display only (`olderPages.ts#liveFromOf`).
-  if (set?.toolActivity === 'stretches') return foldToolActivity(items, { wait, busy, liveFrom });
+  if (set?.toolActivity === 'stretches') return foldToolActivity(items, { wait, busy, liveFrom, perTurn: true });
   return set?.transcriptGrouping === 'tool-runs' ? groupToolRun(items) : items;
 }
 
@@ -881,6 +876,7 @@ class Column {
   }
 }
 
+// @promise OLCH-1
 export function ChatList(props: ChatListProps): ReactNode {
   // THE COLUMN IS READ BEFORE THE LIST OPENS: its measures price every row the
   // list opens with, so it must be laid out first. This renders the empty
@@ -1080,6 +1076,30 @@ function ChatScroller({
   const adjusted = useRef(0);
   /** The reader's last wheel, touch, pointer press or key in the list, so a settle never sets back a reader who moved. */
   const readerAt = useRef<number | null>(null);
+  // A skin can move the composer by less than the Jump band. In that case
+  // Virtuoso still reports "at bottom" and no row-height change is required.
+  const previousSkin = useRef(set);
+  useLayoutEffect(() => {
+    if (previousSkin.current === set) return;
+    previousSkin.current = set;
+    if (!pinned.current || adjusting.current) return;
+    const input = readerAt.current;
+    // The virtualizer corrects its estimate over several layouts. Read the
+    // actual scroll extent after layout, stopping once it holds steady.
+    let quiet = 0;
+    let frame = 0;
+    const settle = () => {
+      const el = scroller.current;
+      if (!el || !column.settling() || adjusting.current || readerAt.current !== input) return;
+      if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) {
+        el.scrollTop = el.scrollHeight;
+        quiet = 0;
+      } else quiet += 1;
+      if (quiet < SETTLE_FRAMES) frame = requestAnimationFrame(settle);
+    };
+    frame = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(frame);
+  }, [set, column]);
   /** Fix round 1, F1: where the list's own last instant write left the scroller (virtuoso's `scrollTo` and `scrollBy`,
    *  which `ownWrites` reads off the element), or null after a smooth one (Jump to latest) or before any. While a prepend
    *  settles, a scroll event that finds the scroller anywhere else is the list moving by something no input event says:

@@ -88,7 +88,7 @@ function prepareWindow(pip: Window): () => void {
   };
 }
 
-function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
+function Activity({ choose, floating = false }: { choose: (id: string) => void; floating?: boolean }): ReactNode {
   const { store } = useFleetChrome();
   const sessions = useHeardSessions(store);
   const connected = store(s => s.conn === 'open' && !s.linkLost);
@@ -97,17 +97,18 @@ function Activity({ choose }: { choose: (id: string) => void }): ReactNode {
   return (
     <div className="companion-tasks">
       {!connected && <p role="status">Reconnecting… Activity may be out of date.</p>}
-      {!rows ? <p>Waiting for activity…</p> : rows.length === 0 && <p>No active sessions.</p>}
+      {!rows ? <p>Waiting for activity…</p> : rows.length === 0 && !floating && <p>No active sessions.</p>}
       {rows?.map(s => {
         const detail = operatorAsk(s) ? s.askSummary || 'Needs your input' : s.tasks?.active || rowStateWord(s);
         return (
-          <BareRow key={s.id} data-ask={operatorAsk(s)} className="companion-task bg-raised" onClick={() => choose(s.id)}>
+          <BareRow key={s.id} data-ask={operatorAsk(s)} className="companion-task bg-raised"
+            title={sessionLabel(s) + " · " + s.project + " · " + detail} onClick={() => choose(s.id)}>
             <StatusDot status={s.bucket} />
             <span className="companion-copy">
               <strong>{sessionLabel(s)}</strong>
-              {operatorAsk(s) && <span className="text-status-attention-text">Needs you</span>}
-              <span className="text-ink-secondary" title={detail}>{s.project} · {detail}</span>
-              {s.tasks && s.tasks.total > 0 && (
+              {!floating && operatorAsk(s) && <span className="text-status-attention-text">Needs you</span>}
+              <span className="text-ink-secondary" title={detail}>{floating && operatorAsk(s) ? 'Needs you' : s.project} · {detail}</span>
+              {!floating && s.tasks && s.tasks.total > 0 && (
                 <>
                   <span className="companion-progress bg-surface" aria-hidden="true">
                     <span className="bg-phosphor" style={{ width: `${Math.min(100, 100 * s.tasks.done / s.tasks.total)}%` }} />
@@ -140,7 +141,7 @@ function FloatingActivity({ close }: { close: () => void }): ReactNode {
       if (desktop && event.key === 'Escape') close();
     }}>
       <div className="companion-content">
-        {expanded && <Activity choose={id => {
+        {expanded && <Activity floating={!!desktop} choose={id => {
           if (desktop) desktop.focus();
           else window.focus();
           navigate(sessionPath(id));
@@ -189,6 +190,13 @@ function FloatingActivity({ close }: { close: () => void }): ReactNode {
 function TaskPopover(): ReactNode {
   const [open, setOpen] = useState(false);
   const [pip, setPip] = useState<Window | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyServer = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setCopied(true);
+    } catch { setCopied(false); }
+  };
   const [failed, setFailed] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -234,9 +242,16 @@ function TaskPopover(): ReactNode {
           <Activity choose={id => { setOpen(false); navigate(sessionPath(id)); }} />
           {desktop || picture ? (
             <Button variant="ghost" className="companion-toggle" onClick={() => pip ? setPip(null) : void float()}>
-              <Icon name="app-window" />{pip ? 'Close floating window' : 'Float on desktop'}
+              <Icon name="app-window" />{pip ? 'Close floating window' : desktop ? 'Float on desktop' : 'Picture-in-picture'}
             </Button>
           ) : <p>Desktop floating windows are unavailable in this browser.</p>}
+          {!desktop && <>
+            <p>For a transparent character, paste this address into the Overlord desktop launcher.</p>
+            <Button variant="ghost" className="companion-toggle" onClick={() => void copyServer()}>
+              <Icon name="copy" />{copied ? 'Address copied' : 'Copy server address'}
+            </Button>
+            <p className="break-all select-all">{window.location.origin}</p>
+          </>}
           {failed && <p role="alert">Could not open the floating window. Try again from the main console tab.</p>}
         </PopoverContent>
       </Popover>

@@ -13,7 +13,7 @@ import { createContext, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { FleetHealth } from '../../../shared/api';
 import { useFleetHealth } from './useFleetHealth';
-import { useUpdatesView, type UpdatesPoll } from './useUpdatesView';
+import { useUpdatesView, type UpdatesReader } from './useUpdatesView';
 import { useProjectRows, type ProjectRowsPlane } from './useProjectRows';
 import { useActionsSheet, type ActionsSheet } from './useActionsSheet';
 import { useArchiveAll, type ArchiveAllPlane } from './ArchiveAllPlane';
@@ -28,7 +28,7 @@ export interface FleetChrome {
   /** ONE `/api/fleet/health` poll, read by the banners and `BuildLine` (spec §6). */
   health: FleetHealth | null;
   /** ONE `/api/updates` poll (centralised-update §13), handed to every reader of the inventory. */
-  updates: UpdatesPoll;
+  updates: UpdatesReader;
   /** The `/api/projects` plane: rows, class, placement readers, the `+`'s in-flight set, the pool sheet's selection. */
   projects: ProjectRowsPlane;
   /** The ··· sheet's lifecycle: which session it is about, and what it does when that session changes or vanishes. */
@@ -126,6 +126,6 @@ export function useChromeLandingLinesIfMounted(): LandingLines | undefined {
  *  overview card's Browser tools switch, which reads the box default off it, inside a session screen many suites mount
  *  alone). Inside a provider it is `useFleetChrome().updates`; outside one it is `undefined`, which the switch reads as a
  *  box default not known. It never polls. */
-export function useChromeUpdatesIfMounted(): UpdatesPoll | undefined {
+export function useChromeUpdatesIfMounted(): UpdatesReader | undefined {
   return useContext(FleetChromeContext)?.updates;
 }

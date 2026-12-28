@@ -27,7 +27,7 @@ const U = unmeasured('u');
 const verdict = (over: Partial<Record<SandboxProperty, readonly [PropertyState, boolean]>> = {}): SandboxVerdict => {
   const properties = SANDBOX_PROPERTIES.map((property) => {
     const [state, fromAccount] = over[property] ?? ['held', false];
-    return { property, state, detail: 'x', fromAccount };
+    return state === 'failed' ? { property, state, reason: 'not-in-profile' as const, detail: 'x', fromAccount } : { property, state, detail: 'x', fromAccount };
   });
   return { engaged: properties.every((p) => p.state === 'held'), properties };
 };

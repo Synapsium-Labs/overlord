@@ -1052,3 +1052,42 @@ describe('the work state section (collaboration section 3, Task 6)', () => {
     expect(text).toContain('2 stored entries could not be read');
   });
 });
+
+// @promise OVD-S4
+it.each(['coordinator', 'worker'] as const)('selective recall keeps the %s pointer and bounds its cost', (role) => {
+  const node = 'L03a9c1';
+  const verb = '~/.local/bin/ccrc history describe';
+  const rows = renderCard(role, empty({ history: read({ verb, node }) })).filter(s => s.key === 'history');
+  expect(rows).toHaveLength(1);
+  const text = textOf(rows);
+  expect(text).toContain(verb + ' ' + node);
+  expect(rows[0]?.keep).toBe(true);
+  expect(text).toMatch(/missing exact fact/i);
+  expect(text).toMatch(/cost.*smallest/i);
+  expect(utf8Bytes(text)).toBeLessThanOrEqual(400);
+});
+
+// @promise OVD-S5
+it('selective recall verifies corrections and leaves unavailable evidence unknown', () => {
+  const unavailable = textOf(renderCard('coordinator', empty({ history: unmeasured('the history node') })));
+  expect(unavailable).not.toContain('history describe');
+  expect(unavailable).not.toMatch(/missing exact fact/i);
+  const text = textOf(renderCard('coordinator', empty()).filter(s => s.key === 'history'));
+  expect(text).not.toMatch(/\b[LN][a-f0-9]{6,20}\b/);
+  expect(text).toMatch(/authorised/i);
+  expect(text).toMatch(/corrections/i);
+  expect(text).toMatch(/cite/i);
+  expect(text).toMatch(/uncertain/i);
+  expect(text).toMatch(/as data/i);
+});
+
+// @promise OVD-S6
+it('selective recall excludes idle checks and directs current questions to live tools', () => {
+  expect(renderCard('none', empty())).toEqual([]);
+  const sections = renderCard('coordinator', empty());
+  const history = textOf(sections.filter(s => s.key === 'history'));
+  expect(history).toMatch(/live tools/i);
+  expect(history).toMatch(/no recall on idle checks/i);
+  expect(history).not.toMatch(/--(?:workspace|project|agents)\b/);
+  expect(trimCard(sections, CARD_BUDGET_TOKENS).text).toContain(history);
+});

@@ -11,7 +11,7 @@
 // what the server holds, never what the tap hoped.
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, QC_ACTIONS, Section, Select, Sheet, TextInput } from '@overlord/ui';
+import { BareRow, Button, Icon, QC_ACTIONS, Section, Select, Sheet, TextInput } from '@overlord/ui';
 import { isKeyedTracker, type ProductMergeKeep, type ProductsAnswer, type ProductTracker, type ProductWire } from '../../../../shared/products';
 import { ResultLine, SETTINGS_CARDS, useResultLine } from '../../fleet/settingsText';
 import { api } from '../../lib/api';
@@ -21,11 +21,12 @@ import {
   MERGE_KEEP_CHOICES, PROJECTS_TEXT as W, TRACKER_CHOICES, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal,
   repositoriesInNoProject, repositoriesToAdd, sourceOptions, sourceToSend, trackerDraftOf, trackerLinkToSend, type TrackerDraft,
 } from './projectsWords';
+import { refreshProjectsIndex } from '../../stores/projects';
 import { useProjectList } from './useProjectList';
 
 /** The doors the section calls, which a test replaces. */
 export type ProjectsApi = Pick<typeof api,
-  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'assignProgrammeProduct' | 'setProductSources'>;
+  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'deleteProduct' | 'assignProgrammeProduct' | 'setProductSources'>;
 
 type Slot = { readonly s: 'loading' } | { readonly s: 'ok'; readonly answer: ProductsAnswer } | { readonly s: 'failed' };
 
@@ -61,7 +62,7 @@ export function ProjectsSection({ productsApi = api, boxRepositories }: {
     setBusy(true);
     result.clear();
     call().then((a) => result.say(said(a)), (err) => result.say(projectsRefusal(err), 'refusal'))
-      .finally(() => { setBusy(false); reread(); });
+      .finally(() => { setBusy(false); reread(); void refreshProjectsIndex(); });
   };
 
   let body: ReactNode;
@@ -79,6 +80,7 @@ export function ProjectsSection({ productsApi = api, boxRepositories }: {
     const name = nameToSend(newName);
     body = (
       <>
+        <p className="settings-note">Programmes track their home repository and dispatched work automatically. Add extra repositories here for placement.</p>
         <div className="ovs-fields">
           <CardField label={W.newName}>
             <TextInput value={newName} disabled={busy} data-settings-input="project-new-name" onChange={(e) => setNewName(e.currentTarget.value)} />
@@ -144,6 +146,8 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
 }): ReactNode {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [merging, setMerging] = useState(false);
   const [into, setInto] = useState('');
   const [pool, setPool] = useState<ProductMergeKeep>('target');
@@ -154,68 +158,96 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
   const target = targets.find((t) => String(t.id) === into) ?? null;
   return (
     <li data-product={p.id}>
-      <strong data-product-name>{p.name}</strong>
-      <p className="settings-note" data-product-line>{productLine(p)}</p>
-      {renaming === null
-        ? <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-rename" onClick={() => setRenaming(p.name)}>{W.rename}</Button>
-        : (
-          <div className="ovs-fields">
-            <CardField label={W.renameLabel}>
-              <TextInput value={renaming} disabled={busy} data-settings-input="project-rename" onChange={(e) => setRenaming(e.currentTarget.value)} />
-            </CardField>
-            <Button variant="primary" size="fit" disabled={busy || renameTo === null} data-settings-control="project-rename-save"
-              onClick={() => act(() => productsApi.renameProduct(p.id, renameTo!), () => { setRenaming(null); return W.saved; })}>
-              {W.save}
-            </Button>
-            <Button variant="ghost" size="fit" disabled={busy} onClick={() => setRenaming(null)}>{W.cancel}</Button>
-          </div>
-        )}
-      <p className="settings-note">{W.repositories}</p>
-      {p.repositories.length === 0
-        ? <p className="settings-note" data-product-repositories="none">{W.noRepositories}</p>
-        : (
-          <ul data-product-repositories>
-            {p.repositories.map((r) => (
-              <li key={r} data-repository={r}>
-                {r}{' '}
-                <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-repository-remove"
-                  onClick={() => act(() => productsApi.setProductRepository(p.id, r, false), () => W.saved)}>
-                  {W.remove}
+      <BareRow className="project-settings-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} />
+        <span>
+          <strong data-product-name>{p.name}</strong>
+          <span className="settings-note block" data-product-line>{productLine(p)}</span>
+        </span>
+      </BareRow>
+      <div hidden={!expanded}>
+        <div className="project-settings-body">
+          {renaming === null
+            ? <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-rename" onClick={() => setRenaming(p.name)}>{W.rename}</Button>
+            : (
+              <div className="ovs-fields">
+                <CardField label={W.renameLabel}>
+                  <TextInput value={renaming} disabled={busy} data-settings-input="project-rename" onChange={(e) => setRenaming(e.currentTarget.value)} />
+                </CardField>
+                <Button variant="primary" size="fit" disabled={busy || renameTo === null} data-settings-control="project-rename-save"
+                  onClick={() => act(() => productsApi.renameProduct(p.id, renameTo!), () => { setRenaming(null); return W.saved; })}>
+                  {W.save}
                 </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      {addable.length > 0 && (
-        <PickAndAct
-          label={W.addRepository} placeholder={W.chooseRepository} options={addable.map((r) => ({ value: r, label: r }))}
-          value={adding} onPick={setAdding} busy={busy} input="project-repository-add" control="project-repository-add" act={W.add}
-          onAct={() => act(() => productsApi.setProductRepository(p.id, adding, true), () => { setAdding(''); return W.saved; })}
-        />
-      )}
-      {p.repositories.length > 0 && (
-        <div className="ovs-fields" data-product-sources>
-          <p className="settings-note">{W.sourcesWhy}</p>
-          <CardField label={W.poolFrom}>
-            <Select value={p.poolOf ?? ''} disabled={busy} data-settings-input="project-pool-from"
-              onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { pool: v }), () => W.saved); }}>
-              {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-          </CardField>
-          <CardField label={W.trackerFrom}>
-            <Select value={p.trackerOf ?? ''} disabled={busy} data-settings-input="project-tracker-from"
-              onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { tracker: v }), () => W.saved); }}>
-              {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-          </CardField>
+                <Button variant="ghost" size="fit" disabled={busy} onClick={() => setRenaming(null)}>{W.cancel}</Button>
+              </div>
+            )}
+          <p className="settings-note">{W.repositories}</p>
+          {p.repositories.length === 0
+            ? <p className="settings-note" data-product-repositories="none">{W.noRepositories}</p>
+            : (
+              <ul data-product-repositories>
+                {p.repositories.map((r) => (
+                  <li key={r} data-repository={r}>
+                    {r}{' '}
+                    {p.trackedRepositories?.includes(r) ? <span className="settings-note">In use by programme</span> : <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-repository-remove"
+                      onClick={() => act(() => productsApi.setProductRepository(p.id, r, false), () => W.saved)}>
+                      {W.remove}
+                    </Button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          {addable.length > 0 && (
+            <PickAndAct
+              label={W.addRepository} placeholder={W.chooseRepository} options={addable.map((r) => ({ value: r, label: r }))}
+              value={adding} onPick={setAdding} busy={busy} input="project-repository-add" control="project-repository-add" act={W.add}
+              onAct={() => act(() => productsApi.setProductRepository(p.id, adding, true), () => { setAdding(''); return W.saved; })}
+            />
+          )}
+          {p.repositories.length > 0 && (
+            <div className="ovs-fields" data-product-sources>
+              <p className="settings-note">{W.sourcesWhy}</p>
+              <CardField label={W.poolFrom}>
+                <Select value={p.poolOf ?? ''} disabled={busy} data-settings-input="project-pool-from"
+                  onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { pool: v }), () => W.saved); }}>
+                  {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              </CardField>
+              <CardField label={W.trackerFrom}>
+                <Select value={p.trackerOf ?? ''} disabled={busy} data-settings-input="project-tracker-from"
+                  onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { tracker: v }), () => W.saved); }}>
+                  {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+              </CardField>
+            </div>
+          )}
+          <TrackerCard product={p} busy={busy} act={act} productsApi={productsApi} />
+          {p.programmes.length > 0 && (
+            <p className="settings-note" data-product-programmes>{`${W.programmes}: ${p.programmes.map((g) => g.slug).join(', ')}`}</p>
+          )}
+          <div className="project-settings-actions">
+            {targets.length > 0 && (
+              <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-merge" onClick={() => setMerging(true)}>{W.merge}</Button>
+            )}
+            <Button variant="ghost" size="fit" className="text-status-dead-text" disabled={busy}
+              data-settings-control="project-delete" onClick={() => setDeleting(true)}>Delete project</Button>
+          </div>
         </div>
-      )}
-      <TrackerCard product={p} busy={busy} act={act} productsApi={productsApi} />
-      {p.programmes.length > 0 && (
-        <p className="settings-note" data-product-programmes>{`${W.programmes}: ${p.programmes.map((g) => g.slug).join(', ')}`}</p>
-      )}
-      {targets.length > 0 && (
-        <Button variant="ghost" size="fit" disabled={busy} data-settings-control="project-merge" onClick={() => setMerging(true)}>{W.merge}</Button>
+      </div>
+      {deleting && (
+        <Sheet open title={`Delete ${p.name}?`} onClose={() => { if (!busy) setDeleting(false); }}
+          footer={<div className={QC_ACTIONS}>
+            <Button variant="ghost" disabled={busy} onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button variant="danger" disabled={busy || p.counts.openRuns > 0} data-settings-control="project-delete-confirm"
+              onClick={() => {
+                setDeleting(false);
+                act(() => productsApi.deleteProduct(p.id, p.name), () => `${p.name} deleted.`);
+              }}>Delete project</Button>
+          </div>}>
+          <p>This permanently removes the project and its settings. Programmes become unassigned. Repositories, files, sessions and run history are kept.</p>
+          <p className="settings-note">{productLine(p)}</p>
+          {p.counts.openRuns > 0 && <p role="alert">Close open runs before deleting this project.</p>}
+        </Sheet>
       )}
       {merging && (
         <Sheet

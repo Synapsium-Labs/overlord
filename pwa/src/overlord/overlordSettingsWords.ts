@@ -15,6 +15,7 @@
 // - an answer with a row, or a stale one: its controls, and a stale read says when it was last read.
 // A door's `not-found` means "no designation row" only after the store has answered (`storeAnswered`): any unknown `/api` route
 // also answers 404 `not-found`, so before an answer the console cannot tell an older server from a missing row.
+import { checkSaid, recordedChecksOf, type FailedCheck } from '../../../shared/launch-check';
 import { OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers';
 import { OVERLORD_ITEM_PROGRAMME } from '../../../shared/overlord-sequence';
 import { READINESS_ITEM_TEXT } from '../../../shared/overlord-readiness';
@@ -334,10 +335,16 @@ export const FACT_WORDS = {
 
 // ── The account holds ──
 
-export interface StandingHold { readonly lane: string; readonly cause: string; readonly heldAt: number }
+/** A standing hold as the console reads it. `checks` is each launch check its start failed, with whether any part of the record is
+ *  one this console cannot read, or null when none was recorded: a hold older than the record, or a server older than it. */
+export interface StandingHold {
+  readonly lane: string; readonly cause: string; readonly heldAt: number;
+  readonly checks: { readonly known: readonly FailedCheck[]; readonly unread: boolean } | null;
+}
 
 /** The one reader of the holds read's answer, or null for one it cannot read. A row it cannot read makes the whole answer
- *  unreadable: a partial list would hide a held account. */
+ *  unreadable: a partial list would hide a held account. A hold's recorded checks are read through the one redacting reader, and a
+ *  record it cannot read whole keeps the hold and says so. */
 export function holdsOf(body: unknown): readonly StandingHold[] | null {
   const b = recordOf(body);
   if (b === null || !Array.isArray(b.holds)) return null;
@@ -345,7 +352,8 @@ export function holdsOf(body: unknown): readonly StandingHold[] | null {
   for (const h of b.holds) {
     const r = recordOf(h);
     if (r === null || typeof r.lane !== 'string' || typeof r.cause !== 'string' || typeof r.heldAt !== 'number') return null;
-    out.push({ lane: r.lane, cause: r.cause, heldAt: r.heldAt });
+    const recorded = r.checks === undefined || r.checks === null ? null : recordedChecksOf(r.checks);
+    out.push({ lane: r.lane, cause: r.cause, heldAt: r.heldAt, checks: recorded === null ? null : { known: recorded.checks, unread: recorded.unread } });
   }
   return out;
 }
@@ -354,6 +362,14 @@ const HOLD_CAUSE_WORDS: Readonly<Record<string, string>> = { 'launch-profile-unm
 /** A standing hold's line: "Held: <cause>", a cause this build does not know drawn raw. */
 export const holdLineOf = (h: { readonly cause: string }): string =>
   `Held: ${Object.hasOwn(HOLD_CAUSE_WORDS, h.cause) ? HOLD_CAUSE_WORDS[h.cause] : h.cause}`;
+
+/** Since when a hold stands and the checks its start failed: "Held since <date>: tools failed (not in the profile)", or that none
+ *  was recorded, which is never a check. A part of the record this console cannot read is said as that, never drawn. */
+export function holdSinceLineOf(h: Pick<StandingHold, 'heldAt' | 'checks'>, dateOf: (ms: number) => string): string {
+  const said = h.checks === null ? ['check not recorded']
+    : [...h.checks.known.map((c) => checkSaid({ check: c.check, word: c.reason })), ...(h.checks.unread ? ['a recorded check could not be read'] : [])];
+  return `Held since ${dateOf(h.heldAt)}: ${said.length === 0 ? 'check not recorded' : said.join('; ')}`;
+}
 
 /** The lane an open Overlord hold item names, or null (plan Task 9, F17). The readiness lane raises one item per held lane,
  *  titled `<READINESS_ITEM_TEXT.hold.title>: <lane>` (L0's own grammar), in the Overlord's item programme; the lane must be an

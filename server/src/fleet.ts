@@ -18,7 +18,7 @@ import type { FleetSession, HookAsk, LifecycleInput, PrState, SessionLanding, Se
 import { readSession } from './sessionReading.js';
 import { RADAR_PROBE_FRESH_S, freshWithin, sessionBucket, sessionLifecycle, spawnVerdict } from '../../shared/api.js';
 import { designationFactFrom, designationFactOf, sessionRoleOf, type DesignationFact, type RoleFacts } from './roleOf.js';
-import { fleetGenerationOf, type FleetGenerationReads } from './continuity/fleetGeneration.js';
+import { fleetGenerationOf, type FleetGenerationReads, type GenerationLaneSample } from './continuity/fleetGeneration.js';
 import { providerRetryShown } from './coord/providerRetry.js';
 import type { ProviderRetryWire } from '../../shared/provider-retry-wire.js';
 import type { GenerationHeadroom } from '../../shared/sessionGeneration.js';
@@ -646,6 +646,11 @@ export interface AssembleFleetOptions {
    *  lane's own inputs; `FleetWatcher.currentGenerationHeadroom()`), keyed by GENERATION id. Absent on every caller the lane
    *  feeds nothing and in older tests: no row's generation then carries `headroom`. */
   generationHeadroom?: ReadonlyMap<number, GenerationHeadroom>;
+  /** Wave 410: the generations lane's sample from its last pass (`FleetWatcher.currentGenerationLane()`), which puts a standing
+   *  hold-off's end on the wall clock (`generationHoldOffOf`) and says whether the lane renews. Absent or null on every caller the
+   *  lane feeds nothing, before this process's first pass, and in older tests: no row's generation then carries `holdOff` or
+   *  `lane`. */
+  generationLane?: GenerationLaneSample | null;
   /** Console speed S1: the tick's one tmux listing. An ok one replaces the per-row `sessionVerdict` and `panePid`. */
   paneListing?: PaneListing;
   /** The limits the caller already read; absent = read here. */
@@ -687,7 +692,7 @@ export async function assembleFleetWithPanePids(
   opts: AssembleFleetOptions = {},
 ): Promise<FleetAssembly> {
   const { pendingDialogs, statuslines, taskProgress, prStates, hookStates, records, coord, usageReadings, headBranches, landings, providerRetries,
-    paneListing, limitsRead, generationHeadroom } = opts;
+    paneListing, limitsRead, generationHeadroom, generationLane } = opts;
   const panePids = new Map<string, number | null>();
   // Reached by TESTS alone (spec §2.3): every production caller passes the rows it read itself, and
   // registry-refused-census.test.ts pins all six production assemblies, so this fallback decides nothing a user
@@ -1083,7 +1088,9 @@ export async function assembleFleetWithPanePids(
       run: sessionRun.ok ? sessionRun.run : null,
       openRun: sessionRun.ok ? sessionRun.openRun : null,
       // Wave 355: the identity's live generation, `none` or `unmeasured`; no key at all when this server has no store to ask.
-      ...(generations === null ? {} : { generation: fleetGenerationOf(generations, r.id, generationHeadroom) }),
+      // Wave 410: its hold-off's end, while one stands, anchored to the generations lane's last observation (the sample), so
+      // no frame's own clock moves it; and the lane's mode at that pass.
+      ...(generations === null ? {} : { generation: fleetGenerationOf(generations, r.id, generationHeadroom, generationLane) }),
       // Wave 4b: absent means unknown, so an entry the radar no longer speaks for leaves the key out, never `null` (D-7481).
       ...(landing !== undefined && freshWithin(landing.at, RADAR_PROBE_FRESH_S, Date.now()) ? { landing } : {}),
       bucket: 'idle', bucketSince: null,   // replaced immediately below

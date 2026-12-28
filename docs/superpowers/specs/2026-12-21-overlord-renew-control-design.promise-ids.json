@@ -1,0 +1,31 @@
+{
+  "base": "c9d985d543dc154c862a0983cfce726438e00e6d",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "overlord-recovery",
+      "id": "OREC-1",
+      "tbd": "TBD-renew"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S112",
+      "tbd": "TBD-offer"
+    },
+    {
+      "id": "OVD-S113",
+      "tbd": "TBD-once"
+    },
+    {
+      "id": "OVD-S114",
+      "tbd": "TBD-wait"
+    },
+    {
+      "id": "OVD-S115",
+      "tbd": "TBD-outcome"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-overlord-renew-control-design.md"
+}

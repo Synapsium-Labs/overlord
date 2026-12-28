@@ -57,6 +57,11 @@ export interface UpdatesPoll {
   reload: () => number;
 }
 
+export interface UpdatesReader extends UpdatesPoll {
+  /** Read on entry without discarding the last good answer while the request is pending. */
+  refresh: () => number;
+}
+
 /** `not-configured` needs BOTH the status and the code: a 501 carrying any other
  *  word is a read that failed, and folding it into "this box has no control
  *  plane" would overload one value with two conditions the screen renders
@@ -78,7 +83,7 @@ const failureOf = (err: unknown): UpdatesFailure =>
  * number of the read that set `view`, and `reload()` returns the number it issued, so a caller can tell a read issued
  * after some event from one issued before it (D-4273).
  */
-export function useUpdatesView(pollMs: number = UPDATES_POLL_MS): UpdatesPoll {
+export function useUpdatesView(pollMs: number = UPDATES_POLL_MS): UpdatesReader {
   // The last answer kept from an earlier mount (console speed C2), drawn at once through the reader. `seq` stays 0: no
   // read of THIS mount has landed, so a hold waiting on a read issued after a tap keeps waiting (D-4273).
   const [state, setState] = useState<{ view: UpdatesView | null; failure: UpdatesFailure | null; seq: number }>(
@@ -106,11 +111,11 @@ export function useUpdatesView(pollMs: number = UPDATES_POLL_MS): UpdatesPoll {
   // A caller of `reload` is a write's re-read (the section's `.finally`, an unconfirmed or failed branch, an ack or a
   // move; console speed C2 fix rounds 1 and 2), with a few re-reads that follow no write (the collector's
   // marker-still-controls answer, Linear's legacy act), which cost only a Loading on the next visit. The kept answer
-  // goes first: leaving Settings before the re-read lands (which aborts it) must not bring a pre-write view back.
+  // goes first: unmounting the reader before the re-read lands must not bring a pre-write view back.
   const reload = useCallback((): number => { forget(CACHE_KEY); return load(); }, [load]);
   // Memoised (C6, D-6438): `reload` is a `useCallback` over `usePoll`'s stable one, so the plane changes only when a poll lands.
   return useMemo(
-    () => ({ view: state.view, failure: state.failure, seq: state.seq, reload }),
-    [state.view, state.failure, state.seq, reload],
+    () => ({ view: state.view, failure: state.failure, seq: state.seq, reload, refresh: load }),
+    [state.view, state.failure, state.seq, reload, load],
   );
 }

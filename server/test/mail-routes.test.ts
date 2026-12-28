@@ -816,7 +816,10 @@ describe('the rejection table is total, in both directions', () => {
       // `ccd/ccrc-setup` and `ccd/ccrc-sizing`, as their literal gate. A file name, not a mail or run refusal.
       'ccrc-setup',
       'ccrc-sizing',
-      'not-configured',      // the generic "no store wired" answer, shared with push/notifyLog
+      // Kit wave 25 (D-9959): coord/approvalguard.ts's kit-pull row names the admin sub it refuses, `ccrc testbox-admin kit-pull`,
+      // as its literal gate. A command word, not a mail or run refusal.
+      'kit-pull',
+      'not-configured',     // the generic "no store wired" answer, shared with push/notifyLog
       // D-2545 — the READ-FAILURE family, and the same family as
       // `not-configured` directly above: a fact about THIS BOX, not about the
       // request. Every one of them answers 503 and none is a refusal — nothing

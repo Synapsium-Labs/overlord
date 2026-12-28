@@ -6,7 +6,7 @@
 //   - "1600: in the card's column, not the chat; folded, nowhere; open again, the card": a 1600 window's session pane is a
 //     column's, so the card is open beside the chat and holds the section; folding it for the visit draws it nowhere (the
 //     strips do not come back at a desk);
-//   - "1280: in the floating card, opened by the button": a 1280 window's pane floats the card, closed, and the chat draws
+//   - "1152: in the floating card, opened by the button": a 1152 window's pane floats the card, closed, and the chat draws
 //     no strip; the Overview button opens the card over the chat's edge with the section in it;
 //   - "899: in the strips under the transcript, above the composer": below the desk the strip stays in the chat, at the
 //     strip's wide form (line 1 carries the elapsed time from a line of 480);
@@ -168,8 +168,8 @@ describe('the Helpers section\'s place, by width', () => {
     }
   }, 60_000);
 
-  it('1280: in the floating card, opened by the Overview button; the chat draws no strip', async () => {
-    const { ctx, page, errors } = await openSession(view(1280));
+  it('1152: in the floating card, opened by the Overview button; the chat draws no strip', async () => {
+    const { ctx, page, errors } = await openSession(view(1152));
     try {
       expect(await page.locator('.session-pane').getAttribute('data-overview')).toBe('float');
       expect(await place(page), 'closed on arrival').toEqual({ card: false, column: false, aboveComposer: false, sideScroll: 0 });

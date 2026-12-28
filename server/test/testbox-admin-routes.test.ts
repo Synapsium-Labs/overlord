@@ -53,8 +53,10 @@ const MIN: Record<TestboxAdminSub, Record<string, unknown>> = {
   'settings-fleet': { settings: { CCRC_TESTBOX_POLL: '1m' } }, 'settings-box': { settings: { CCRC_TESTBOX_WORKERS: '3' } },
   'cancel': {}, 'parity': {}, 'repair': {}, 'apply-release': {}, 'disconnect': {}, 'key-rotate': {}, 'key-revoke': {},
   'tools-home': {}, 'build-copy': { version: '2.1.330' },
+  'kit-pull': { install: 'a'.repeat(32), sha256: 'b'.repeat(64), listingSha256: 'c'.repeat(64), commit: 'd'.repeat(40) },
 };
-const POST_SUBS = (Object.keys(TESTBOX_ADMIN_SUB_MAP) as TestboxAdminSub[]).filter((s) => s !== 'status');
+// `kit-pull` is the install lane's sub: the route refuses it (server/src/testboxAdmin.ts), so it is not a console POST sub.
+const POST_SUBS = (Object.keys(TESTBOX_ADMIN_SUB_MAP) as TestboxAdminSub[]).filter((s) => s !== 'status' && s !== 'kit-pull');
 const STEP_UP_SUBS = POST_SUBS.filter((s) => TESTBOX_ADMIN_SUBS[s].stepUp);
 const SESSION_SUBS = POST_SUBS.filter((s) => !TESTBOX_ADMIN_SUBS[s].stepUp);
 
@@ -308,6 +310,18 @@ describe('the body is {fields} only and passes the builder before any op (T3)', 
     expect((await post(r, 'nonsense', { fields: {} }, cookie)).statusCode).toBe(400);
     expect((await post(r, 'nonsense', { fields: {} })).statusCode).toBe(401);
     expect(r.calls).toEqual([]);
+  });
+
+  it('kit-pull is the install lane\'s sub, never the console\'s: behind the gate it is 400 like an unknown sub, and runs no op (Kit W25)', async () => {
+    const r = await openApp();
+    const cookie = await fresh(r.app);
+    const fields = MIN['kit-pull'];
+    expect((await post(r, 'kit-pull', { fields }, cookie)).statusCode).toBe(400);
+    expect((await post(r, 'kit-pull', { fields })).statusCode).toBe(401);
+    expect(r.calls).toEqual([]);
+    expect(r.argv()).toEqual([]);
+    // the builder itself does name it, for the install lane's own caller
+    expect(buildTestboxAdminArgv('kit-pull', fields).ok).toBe(true);
   });
 
   it('a sub with no fields takes no body at all', async () => {
@@ -867,4 +881,67 @@ describe('a settings act records old and new values (D-8399, amending TC12)', ()
     ]);
     expect(JSON.stringify(staged)).not.toContain('/srv');
   });
+});
+
+// The server's own public key on the three acts that place it (kit wave 23, slice twg-box-key).
+// @promise OVD-S192
+it('the server fills the key of Connect, Apply release and Repair from its own signing key, and refuses a request that names one, with nothing run', async () => {
+  const r = await openApp({ caps: [TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'] });
+  const cookie = await fresh(r.app);
+  const wordsOf = (sub: string): string[] => r.argv().filter((l) => l.startsWith(`testbox-admin ${sub} `))
+    .flatMap((l) => l.split(' ')).filter((w) => w.startsWith('--server-key='));
+  for (const sub of ['connect', 'apply-release', 'repair'] as const) {
+    r.stub(sub, { out: { ok: true, act: ACT_ID } });
+    const res = await post(r, sub, { fields: MIN[sub] }, cookie);
+    expect(res.statusCode, `${sub}: ${res.body}`).toBe(200);
+    expect(wordsOf(sub), `${sub}: one key word`).toHaveLength(1);
+  }
+  // the key sent is the public half of the one this server signs with
+  const pem = readFileSync(path.join(r.home, '.ccrc', 'approval-signing.key'), 'utf8');
+  const der = Buffer.from(pem.split('\n').filter((l) => !l.startsWith('-----')).join(''), 'base64');
+  const jwk = await crypto.subtle.exportKey('jwk', await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, true, ['sign']));
+  const own = `MCowBQYDK2VwAyEA${Buffer.from(String(jwk.x), 'base64url').toString('base64')}`;
+  for (const sub of ['connect', 'apply-release', 'repair']) expect(wordsOf(sub), sub).toEqual([`--server-key=${own}`]);
+  // a settings edit carries none
+  r.stub('settings-box', { out: { ok: true, act: ACT_ID } });
+  expect((await post(r, 'settings-box', { fields: MIN['settings-box'] }, cookie)).statusCode).toBe(200);
+  expect(wordsOf('settings-box')).toEqual([]);
+  // a request that names a key is refused, the server's own key included
+  const [ran, called] = [r.argv(), r.calls.length];
+  for (const sub of ['connect', 'apply-release', 'repair', 'settings-box'] as const) {
+    for (const serverKey of [own, `MCowBQYDK2VwAyEA${Buffer.alloc(32, 9).toString('base64')}`, '', null]) {
+      const res = await post(r, sub, { fields: { ...MIN[sub], serverKey } }, cookie);
+      expect(res.statusCode, `${sub} ${String(serverKey)}`).toBe(400);
+      expect(res.json(), `${sub} ${String(serverKey)}`).toMatchObject({ ok: false, error: 'bad-request' });
+    }
+  }
+  expect(r.argv()).toEqual(ran);
+  expect(r.calls.length).toBe(called);
+});
+
+// @promise OVD-S193
+it('the key is sent only to a fleet box that announces the field: an older one runs Connect, Apply release and Repair as before', async () => {
+  for (const [caps, words] of [[[TESTBOX_ADMIN_CAP], 0], [[TESTBOX_ADMIN_CAP, 'testbox-server-key-v1'], 1]] as const) {
+    const r = await openApp({ caps: [...caps] });
+    const cookie = await fresh(r.app);
+    for (const sub of ['connect', 'apply-release', 'repair'] as const) {
+      const label = `${sub} with ${caps.join(' and ')}`;
+      r.stub(sub, { out: { ok: true, act: ACT_ID } });
+      const res = await post(r, sub, { fields: MIN[sub] }, cookie);
+      expect(res.statusCode, `${label}: ${res.body}`).toBe(200);
+      const ran = r.argv().filter((l) => l.startsWith(`testbox-admin ${sub} `));
+      expect(ran, label).toHaveLength(1);
+      expect(ran[0]!.split(' ').filter((w) => w.startsWith('--server-key=')), label).toHaveLength(words);
+      if (words === 0) expect(r.calls.filter((c) => c.sub === sub).map((c) => c.fields), label).toEqual([MIN[sub]]);
+    }
+    // whatever the box announces, a request that names a key is refused with nothing run
+    const [ran, called] = [r.argv(), r.calls.length];
+    for (const sub of ['connect', 'apply-release', 'repair', 'settings-box'] as const) {
+      const res = await post(r, sub, { fields: { ...MIN[sub], serverKey: `MCowBQYDK2VwAyEA${Buffer.alloc(32, 9).toString('base64')}` } }, cookie);
+      expect([res.statusCode, res.json()], `${sub} naming a key, with ${caps.join(' and ')}`).toMatchObject([400, { ok: false, error: 'bad-request' }]);
+    }
+    expect(r.argv()).toEqual(ran);
+    expect(r.calls.length).toBe(called);
+    await r.app.close();
+  }
 });

@@ -1,0 +1,23 @@
+{
+  "base": "4ba7826f7cc42f640e2707911e7f3dfe9974d955",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "settings-navigation",
+      "id": "SFOC-1",
+      "tbd": "TBD-visible"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S40",
+      "tbd": "TBD-entry"
+    },
+    {
+      "id": "OVD-S41",
+      "tbd": "TBD-return"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-settings-visible-focus-design.md"
+}

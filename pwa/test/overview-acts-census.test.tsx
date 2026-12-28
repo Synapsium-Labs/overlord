@@ -28,12 +28,14 @@ import { SessionHeaderHost, type HeaderHostProps } from './sessionHost';
 const FAULT = { at: 1, text: 'tmux socket gone' };
 const FAULT_TITLE = 'tmux unreachable — tmux socket gone';
 
-/** Sessions that between them reach every act: a live main checkout, a live workspace, a coordinator (Renew now), a
- *  workspace put away (Restore in Archive's place), and a live one under a substrate fault (Move and Archive refused). */
+/** Sessions that between them reach every act: a live main checkout, a live workspace, a coordinator with a live generation
+ *  (Renew now, which follows the generation since wave 410), a workspace put away (Restore in Archive's place), and a live
+ *  one under a substrate fault (Move and Archive refused). */
 const SESSIONS: readonly (readonly [string, FleetSession])[] = [
   ['a live main checkout', fleetSession({ id: 'lane-a-project-a', project: 'project-a', model: 'model-x', effort: 'high' })],
   ['a live workspace', fleetSession({ id: 'lane-a-project-a-ws-a', project: 'project-a', workspace: 'ws-a', model: 'model-x' })],
-  ['a coordinator', fleetSession({ id: 'lane-a-project-a-coord', project: 'project-a', role: 'coordinator' })],
+  ['a coordinator', fleetSession({ id: 'lane-a-project-a-coord', project: 'project-a', role: 'coordinator',
+    generation: { kind: 'live', term: 1, n: 2, due: { kind: 'none' } } })],
   ['a workspace put away', fleetSession({ id: 'lane-a-project-a-ws-b', project: 'project-a', workspace: 'ws-b', archivedAt: 9 })],
   ['a live session under a fault', fleetSession({ id: 'lane-a-project-a-f', project: 'project-a', substrate: FAULT })],
 ];

@@ -1,0 +1,31 @@
+{
+  "base": "4882f8dd715de979cb041dae7888a021dc40431b",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "automation-settings",
+      "id": "ASET-1",
+      "tbd": "TBD-save-order"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S30",
+      "tbd": "TBD-save-return"
+    },
+    {
+      "id": "OVD-S31",
+      "tbd": "TBD-save-read"
+    },
+    {
+      "id": "OVD-S32",
+      "tbd": "TBD-save-failure"
+    },
+    {
+      "id": "OVD-S33",
+      "tbd": "TBD-save-uncertain"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-automation-save-order-design.md"
+}

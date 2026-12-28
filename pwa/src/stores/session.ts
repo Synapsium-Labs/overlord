@@ -216,6 +216,8 @@ export interface SessionState {
   fileMeasured: boolean;
   pending: PendingSend[]; // optimistic sends
   conn: 'connecting' | 'open' | 'down';
+  /** Restored transport alone cannot vouch for the previous transcript. */
+  streamConfirmed: boolean;
   /** Desktop polish wave 175: older chat pages on this stream (`session/olderPages.ts`): the continuation in hand, the
    *  request outstanding, and what the top of the chat says. Display only: nothing else in this store reads it. */
   older: OlderPaging;
@@ -965,6 +967,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
       file: null,
       pending: [],
       conn: 'connecting',
+      streamConfirmed: false,
       older: NO_PAGING,
 
       applyAnswered(answeredId, next) {
@@ -991,6 +994,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
           }
           return {
             ...applySessionMsg(snapshotOf(s), msg),
+            streamConfirmed: s.streamConfirmed || msg.type === 'backlog' || msg.type === 'status' || msg.type === 'events',
             pending: confirmed.pending,
           };
         });
@@ -1062,7 +1066,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
             if (conn !== 'open') framed = false;
             set((s) => (conn === 'open'
               ? { conn }
-              : { conn, askFrameSeen: false, dialog: null, pairing: null, older: pagingOfDrop(s.older) }));
+              : { conn, streamConfirmed: false, askFrameSeen: false, dialog: null, pairing: null, older: pagingOfDrop(s.older) }));
           },
           // Re-stated on EVERY open, automatic reconnects included: the
           // server's presence registry is keyed per connection, so a reconnect
@@ -1140,7 +1144,7 @@ export function createSessionStore(id: string, deps: SessionStoreDeps = {}): Ses
         //
         // `askFrameSeen` (D-6325) goes with the `ask` it qualifies: the next connection has not spoken yet.
         set((s) => ({
-          ask: null, askFrameSeen: false, pairing: null, mail: [], status: null, statusUpdatedAt: null, workflows: [], workflowsUnreadable: false,
+          streamConfirmed: false, ask: null, askFrameSeen: false, pairing: null, mail: [], status: null, statusUpdatedAt: null, workflows: [], workflowsUnreadable: false,
           ...noHelpers(), older: pagingOfDrop(s.older),
         }));
       },

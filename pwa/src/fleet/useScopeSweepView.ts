@@ -8,12 +8,14 @@ import type { ScopeSweepView } from '../../../shared/scope-sweep';
 import { api } from '../lib/api';
 import { settingsReadFailure, type SettingsReadFailure } from '../lib/notAvailable';
 import { usePoll } from '../lib/usePoll';
+import { useSaveOrder } from './useSaveOrder';
 import { asScopeSweepView } from './scopeSweepWords';
 
 /** The read's cadence: the sweep's own beat. */
 export const SCOPE_SWEEP_POLL_MS = 60_000;
 
 export interface ScopeSweepPoll {
+  beginSave?: ReturnType<typeof useSaveOrder>;
   /** The LAST GOOD answer: a failed read keeps it; a not-available answer drops it. */
   view: ScopeSweepView | null;
   /** The latest poll's failure; null after a good answer or a settle. */
@@ -23,6 +25,7 @@ export interface ScopeSweepPoll {
 }
 
 export function useScopeSweepView(pollMs: number = SCOPE_SWEEP_POLL_MS): ScopeSweepPoll {
+  const beginSave = useSaveOrder();
   const [state, setState] = useState<{ view: ScopeSweepView | null; failure: SettingsReadFailure | null }>(
     { view: null, failure: null });
   const { reload: load, supersede } = usePoll({
@@ -43,5 +46,5 @@ export function useScopeSweepView(pollMs: number = SCOPE_SWEEP_POLL_MS): ScopeSw
     supersede();
     setState({ view, failure: null });
   }, [supersede]);
-  return { view: state.view, failure: state.failure, reload, settle };
+  return { beginSave, view: state.view, failure: state.failure, reload, settle };
 }

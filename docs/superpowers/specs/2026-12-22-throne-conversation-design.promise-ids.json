@@ -1,0 +1,27 @@
+{
+  "base": "5aee8e23841be9caaf522fcf6ebf3242769f1331",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "throne-conversation",
+      "id": "OTRC-1",
+      "tbd": "TBD-chat"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S109",
+      "tbd": "TBD-header"
+    },
+    {
+      "id": "OVD-S110",
+      "tbd": "TBD-phone"
+    },
+    {
+      "id": "OVD-S111",
+      "tbd": "TBD-desk"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-22-throne-conversation-design.md"
+}

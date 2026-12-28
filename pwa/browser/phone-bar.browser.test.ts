@@ -531,3 +531,60 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
     });
   }
 });
+
+// @promise OVD-S146
+it('mobile Settings opens in one tap from the console pages in both skins', async () => {
+  for (const skin of SKINS) {
+    for (const [path, ready] of [...PAGES, ['/overlord', '[data-page-scaffold]'] as const, ['/archive', 'h1'] as const]) {
+      const { ctx, page } = await open(skin, 390, path, ready, undefined, path === '/overlord' ? FIXTURE_OVERLORD : FIXTURE);
+      try {
+        const gear = page.locator('[data-command="go-settings"]:visible');
+        expect(await gear.count(), skin + path).toBe(1);
+        const box = (await gear.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width).toBeGreaterThanOrEqual(350);
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.y).toBeLessThan(80);
+        await gear.click({ timeout: 3000 });
+        await expect.poll(() => new URL(page.url()).pathname).toBe('/settings');
+      } finally { await ctx.close(); }
+    }
+  }
+}, 120_000);
+
+// @promise OVD-S147
+it('mobile Settings keeps Back and the session draft in the same header layout', async () => {
+  for (const skin of SKINS) {
+    const { ctx, page } = await open(skin, 360, '/s/prog-a-w1', '.composer');
+    try {
+      const box = page.locator('.composer textarea').first();
+      await box.fill('Unsent review notes', { timeout: 3000 });
+      const gear = page.locator('[data-command="go-settings"]:visible');
+      expect(await gear.count()).toBe(1);
+      const header = (await page.locator('.chat-head').boundingBox())!;
+      const bounds = (await gear.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(header.y + header.height + 1);
+      await gear.click();
+      await page.waitForURL('**/settings');
+      await page.goBack();
+      await expect.poll(() => box.inputValue({ timeout: 3000 })).toBe('Unsent review notes');
+    } finally { await ctx.close(); }
+  }
+});
+
+// @promise OVD-S148
+it('mobile Settings stays reachable at narrow widths and leaves desktop navigation unique', async () => {
+  for (const skin of SKINS) {
+    const { ctx, page } = await open(skin, 320, '/waiting', '.wl-group', NOTCHED);
+    try {
+      for (const width of [320, 390, 844, 1280]) {
+        await page.setViewportSize({ width, height: width === 844 ? 390 : 844 });
+        const gear = page.locator('[data-command="go-settings"]:visible');
+        await expect.poll(() => gear.count()).toBe(1);
+        await gear.click({ trial: true, timeout: 3000 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    } finally { await ctx.close(); }
+  }
+});

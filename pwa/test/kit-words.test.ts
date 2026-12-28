@@ -309,6 +309,16 @@ describe('packages', () => {
     expect(hooked).toContain('Stop');
     expect(hookWarningOf(pkg({ parts: 'unmeasured' }))).toBe(W.hookMayBeHidden);
   });
+
+  // D-9970 (F6): "unmeasured" has two causes, unreadable parts and parts that run code, and the words say both
+  it('the unmeasured words name both causes, unreadable parts and code that runs on its own', () => {
+    for (const w of [W.partsUnmeasured, W.hookMayBeHidden]) {
+      expect(w).toMatch(/could not be read/);
+      expect(w).toMatch(/code that runs on its own/);
+    }
+    expect(W.hookMayBeHidden).toMatch(/script/);
+    expect(partsLine(pkg({ parts: 'unmeasured' }))).toMatch(/could not be read, or it carries code that runs on its own/);
+  });
 });
 
 describe('the answers are read whole or not at all', () => {

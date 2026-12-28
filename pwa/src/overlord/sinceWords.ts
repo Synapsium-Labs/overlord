@@ -59,7 +59,7 @@ export interface SinceProgrammes {
     readonly waves: { readonly working: number; readonly waiting: number; readonly queued: number };
   }[];
 }
-export interface SinceFacts { readonly waiting: SinceRead<SinceWaiting>; readonly programmes: SinceRead<SinceProgrammes> }
+export interface SinceFacts { readonly total?: number | null; readonly waiting: SinceRead<SinceWaiting>; readonly programmes: SinceRead<SinceProgrammes> }
 
 export interface SinceLine {
   /** Unique in a block. */
@@ -89,7 +89,7 @@ const unmeasured = (section: SinceSection, key: string): SinceLine =>
 const measured = (section: SinceSection, key: string, text: string): SinceLine =>
   ({ key, section, label: SINCE_LABEL[section], text, measured: true });
 
-function needsYouLines(read: SinceRead<SinceWaiting>): SinceLine[] {
+function needsYouLines(read: SinceRead<SinceWaiting>, total?: number | null): SinceLine[] {
   if (read.state === 'failed') return [unmeasured('needs-you', 'needs-you')];
   const { items, approvals } = read.value;
   const open = waitingCount(items);
@@ -98,7 +98,8 @@ function needsYouLines(read: SinceRead<SinceWaiting>): SinceLine[] {
   if (approvals === undefined) {
     return [measured('needs-you', 'needs-you', open === 0 ? `no open items; ${APPROVALS_NOT_READ}` : `${plural(open, 'item', 'items')} waiting on you; ${APPROVALS_NOT_READ}`)];
   }
-  const n = open + approvals.length;
+  const n = total ?? (open + approvals.length);
+  if (total === null && n === 0) return [unmeasured('needs-you', 'needs-you')];
   return [measured('needs-you', 'needs-you', n === 0 ? 'nothing waiting on you' : `${plural(n, 'item', 'items')} waiting on you`)];
 }
 
@@ -148,7 +149,7 @@ function changedLines(read: SinceRead<SinceProgrammes>, asked: number, askedWord
 export function sinceLines(facts: SinceFacts, lastHereMs: number | null, nowMs: number): readonly SinceLine[] {
   const askedWords = usable(lastHereMs, nowMs) ? SINCE_WINDOW_WORDS.stamped : SINCE_WINDOW_WORDS.default;
   // Built out of table order on purpose: the sort below, not the building, is what puts a line in Table 4.1b's place.
-  const built = [...changedLines(facts.programmes, sinceOf(lastHereMs, nowMs), askedWords, nowMs), ...needsYouLines(facts.waiting)];
+  const built = [...changedLines(facts.programmes, sinceOf(lastHereMs, nowMs), askedWords, nowMs), ...needsYouLines(facts.waiting, facts.total)];
   const ordered = built.sort((a, b) => SINCE_ORDER[a.section] - SINCE_ORDER[b.section]);
   if (ordered.length <= SINCE_MAX_LINES) return ordered;
   const shown = ordered.slice(0, SINCE_MAX_LINES - 1);

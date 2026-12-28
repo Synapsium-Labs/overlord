@@ -17,7 +17,7 @@ import { SPAWN_GROUP_ALLOWLIST } from './spawnGroupAllowlist.js';
 // commit and leaves no slack for a new row to use. NEVER RAISE IT: a new timed spawn uses `spawnSyncGroup` instead.
 // Measured: 150 once the census read renamed imports, conditional spreads and assignments, and part 1 of #896 had
 // moved 28 sites. 149 since install-sh.test.ts's release harness moved onto `spawnSyncGroup`.
-const SPAWN_GROUP_CEILING = 149;
+const SPAWN_GROUP_CEILING = 148;
 
 const kinds = (src: string): string[] => timedSpawnsInSource(src).map((s) => `${s.name} ${s.command} ${s.kind}`);
 

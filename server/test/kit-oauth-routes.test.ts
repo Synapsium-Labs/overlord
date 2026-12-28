@@ -23,7 +23,7 @@ import { oauthSession, type OAuthSession } from '../src/kit/oauthSession.js';
 import { registerKitOAuthRoutes, type KitOAuthHomes } from '../src/kit/oauthRoutes.js';
 import { refuseRoute } from '../src/refuse.js';
 import { buildServer } from '../src/server.js';
-import type { KitServicesAnswer } from '../../shared/kit.js';
+import type { KitServicesAnswer, TwgServiceView } from '../../shared/kit.js';
 import { start as startOAuth, type OAuthFixture } from './fixtures/oauthFixtureServer.js';
 import { start as startMcp, type McpFixture } from './fixtures/mcpFixtureServer.js';
 import { testDeps } from './helpers.js';
@@ -63,7 +63,7 @@ interface Rig {
   post(url: string, body?: unknown, cookie?: string): Promise<{ status: number; json: Record<string, unknown> }>;
 }
 
-function rig(o: { w?: World; enabled?: boolean; origin?: string | null; homes?: KitOAuthHomes; deadlineMs?: number } = {}): Rig {
+function rig(o: { w?: World; enabled?: boolean; origin?: string | null; homes?: KitOAuthHomes; deadlineMs?: number; twg?: () => Promise<TwgServiceView> } = {}): Rig {
   const w = o.w ?? world();
   let offset = 0;
   const rows = { atlassian: { mcpUrl: mcp.mcpUrl, issuer: oauth.issuer } };
@@ -92,7 +92,7 @@ function rig(o: { w?: World; enabled?: boolean; origin?: string | null; homes?: 
   const app = Fastify({ logger: false });
   registerKitOAuthRoutes(app, {
     gate, session: () => session, origin: () => (o.origin === undefined ? CONSOLE : o.origin),
-    homes: o.homes ?? (async () => null),
+    homes: o.homes ?? (async () => null), ...(o.twg === undefined ? {} : { twg: o.twg }),
   });
   apps.push(app);
   const record = (body: string, location?: string): void => { seen.push(body); if (location !== undefined) seen.push(location); };
@@ -493,6 +493,18 @@ describe('GET /api/kit/services', () => {
     ]);
     expect(a.services.map((s) => s.homes)).toEqual([{ n: 1, m: 4, unmeasured: 2 }, { n: 0, m: 4, unmeasured: 2 }]);
     expect(a.services[1]).toMatchObject({ state: 'signed-out', tools: null, dropped: 0 });
+  });
+
+  // Kit wave 23: the Atlassian CLI's row is beside the services, never one of them, and never takes their answer with it.
+  it('the Atlassian CLI row is answered when it is wired, absent when it is not, and left out when its reading throws', async () => {
+    const VIEW: TwgServiceView = { release: '1.2.3', binary: 'unplaced', link: 'unproven', platform: 'linux-x64', signIn: 'twg-staging-unpassed', policy: 'unmeasured' };
+    const wired = await services(rig({ twg: async () => VIEW }));
+    expect(wired.twg).toEqual(VIEW);
+    expect(wired.services.map((s) => s.service)).toEqual(['atlassian', 'figma']);
+    expect('twg' in (await services(rig()))).toBe(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const thrown = await services(rig({ twg: async () => { throw new Error('unread'); } }));
+    expect(['twg' in thrown, thrown.services.length]).toEqual([false, 2]);
   });
 
   it('homes is null when no census was read', async () => {

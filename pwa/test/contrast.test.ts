@@ -1169,6 +1169,7 @@ describe('every stylesheet under src/ is audited', () => {
       'src/inspector/overview.css', // the session overview card (overview card waves B and C): layout, the chat's own --bg-page and edge; one ink, the phone's handle, beside its own ground
       'src/overlord/overlord.css', // the Overlord's place (Overlord W1 home B): every ink beside its ground, the page's or a card's --bg-surface
       'src/overlord/overlordChat.css', // the Overlord's chat (Overlord W1 chat): `.oc-chat` sets its own --bg-page and ink, and every rule names it
+      'src/overlord/throneModes.css',
       'src/readerLab/readerLab.css', // the reader lab page (reader lab plan, Task 10): layout only, no colour of its own
       'src/screens/run-find.css', // the run board's search (D-8072): layout and ink only, grounded on --bg-page
       'src/screens/run-detail.css', // one run's page (D-8072): layout and ink only, grounded on --bg-page

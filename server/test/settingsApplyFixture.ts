@@ -14,7 +14,7 @@ import type { OwnerCheck } from '../src/settings/planner.js';
 import type { SettingWriter, WriteResult } from '../src/settings/ports.js';
 import { SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
 import type { ResolvedChange } from '../../shared/settingsDoc.js';
-import { example1, reading } from './settingsFixture.js';
+import { example1, noFreshBox, reading } from './settingsFixture.js';
 
 /** `CoordMutex`'s semantics: one at a time, in order, and a nested `run` waits for the outer one forever. */
 export class FixtureMutex {
@@ -100,9 +100,9 @@ export function openApply(o: {
     });
   }
   const read = async () => readingsOf(world.state);
-  registerSettingsRoutes(app, { authEnabled: o.armed, sessionAuth, mailToken: () => null, snapshots: world.snapshots, read });
+  registerSettingsRoutes(app, { authEnabled: o.armed, sessionAuth, mailToken: () => null, snapshots: world.snapshots, freshBox: noFreshBox, read });
   registerSettingsApplyRoutes(app, {
-    read, snapshots: world.snapshots, writers, gate, operator: () => ({ kind: 'operator' }) as unknown as RecordedActor,
+    freshBox: noFreshBox, read, snapshots: world.snapshots, writers, gate, operator: () => ({ kind: 'operator' }) as unknown as RecordedActor,
     serial: (fn) => world.mutex.run(fn), authority: () => authorityFold([]), decisionRows: () => null,
     masker: o.masker ?? { maskDeep: (v) => v },
   });

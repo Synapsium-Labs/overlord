@@ -67,7 +67,7 @@ import { REVIEW_ROUND_CAP, reviewCapAsk, reviewCapNotice, reviewFindingsOf } fro
 import { dispatchRun, stampDispatchAttempt, type DispatchOutcome, type DispatchRunDeps, capsMeasured } from './dispatch.js';
 import { bindRunInPlace, type InPlaceOutcome } from './dispatch.js';   // D-6096: the in-place bind
 import { kitRouteForDispatch } from '../kit/kitDispatch.js';   // Kit W2 (D-9193): the kit a review dispatch mints
-import { kitArmReadFor } from '../kit/kitArmRead.js';   // Kit W24 (D-9906): the package store a Kit row's Live asks
+import { kitArmReadFor, type KitArmReadDeps } from '../kit/kitArmRead.js';  // Kit W24 (D-9906): the package store a Kit row's Live asks
 import { inPlaceRequest } from './dispatchDecide.js';   // D-6096: the in-place body, shaped in L1 (review 2993 F8)
 import { capCountsWorkingArmed, capNow, sendBackCapCheck, workerReadings, type CapPorts } from './dispatch.js';
 import { waitOnSendBackRefusal } from './dispatch.js';   // D-6095: a send-back the cap refused waits (capacity Task 4)
@@ -759,6 +759,9 @@ export function registerCoordRoutes(
    * lanes cannot read it differently. Defaulted to a doubt, so a bare server labels nothing.
    */
   presenceOf: (sessionId: string) => CoordinatorPresence = () => 'unmeasured',
+  /** Kit wave 23: what Live on the Atlassian CLI's row asks (`kit/twgWiring.ts`), handed to the Shadow lanes door below. Absent on a
+   *  bare server, where that row's Live is refused as not measured. */
+  twgArm?: KitArmReadDeps['twgArm'],
 ): CoordRoutesHandle {
   const notConfigured = (reply: FastifyReply) => refuseRoute(reply, 'not-configured');
 
@@ -3202,7 +3205,8 @@ export function registerCoordRoutes(
     const { lane } = parsed.request;
     // Kit W24: a Live on a Kit launch row asks the fleet box's package store (ccd over the agent link), so it is awaited here,
     // before the row is read and outside any hold: from the row's read to its write there is no await, as before.
-    const kit = await kitArmReadFor({ coord, runCcd: deps.runCcd, fleetState: () => deps.fleetState }, lane, parsed.request.choice === 'live');
+    const kit = await kitArmReadFor({ coord, runCcd: deps.runCcd, fleetState: () => deps.fleetState, ...(twgArm === undefined ? {} : { twgArm }) },
+      lane, parsed.request.choice === 'live');
     const before = laneArmRowViewOf(lane, coord.laneArmSetting(lane));
     const signedIn = deps.cfg.authEnabled && sessionAuth(req).reason === 'session';
     const decided = laneArmVerdictOf(coord, parsed.request, before, signedIn, kit);

@@ -6,6 +6,8 @@
 // NO VERDICT IS STORED (slug `verdict-computed-on-read`). Every reader computes it here, from the report of the session's
 // newest `startup` or `resume` start (`continuityStore.ts#startLoadsOfNewestStart`, joined by `startId`) and the server's own
 // profile, so no reader sees an older start's report or a verdict computed against another build's profile.
+// A settle that stops a pending start records what it found on the attempt (`overlordDesignationStore.ts#failPending`): that is
+// why the start was stopped, for the stop item, and never a verdict on a start.
 //
 // UNMEASURED IS NEVER HELD (Review Focus 3). A property whose input is missing, of a shape this build does not know, or carried
 // from a start the server cannot vouch for reads `unmeasured`, and `engaged` needs every property `held`.
@@ -20,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import type { BuildAgreement } from '../../../shared/api.js';
 import type { StartRow } from '../../../shared/continuity.js';
+import type { LaunchCheckReason } from '../../../shared/launch-check.js';
 import { FLEET_ROLES, type FleetRole } from '../../../shared/fleetRoles.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
@@ -95,9 +98,14 @@ export type PropertyState = 'held' | 'failed' | 'unmeasured';
  *  file, and no project settings file can stand in the workspace (§3.6), so what is left is the account's config directory
  *  (its mods, skills, agents and settings); an extra instruction file is the account's only when Claude Code typed it `User`
  *  (the config directory's own memory file) and it lies outside the workspace. */
-export interface PropertyVerdict {
-  readonly property: SandboxProperty; readonly state: PropertyState; readonly detail: string; readonly fromAccount: boolean;
-}
+export type PropertyVerdict = {
+  /** The check's own sentence, raw: it can carry a path, a digest or an extra's name. It is never recorded, shown or logged;
+   *  what leaves this check goes through `shared/launch-check.ts`, the one redacting reader (ruling 1429). */
+  readonly property: SandboxProperty; readonly detail: string; readonly fromAccount: boolean;
+} & (
+  | { readonly state: 'failed'; /** Why, in one fixed word. */ readonly reason: LaunchCheckReason }
+  | { readonly state: Exclude<PropertyState, 'failed'> }
+);
 export interface SandboxVerdict { readonly engaged: boolean; readonly properties: readonly PropertyVerdict[] }
 
 /** What the server knows of the session's workspace: the registry row's project, measured or not. */
@@ -114,8 +122,9 @@ export type CarryFact =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unmeasured'; readonly reason: string };
 
-const v = (property: SandboxProperty, state: PropertyState, detail: string, fromAccount = false): PropertyVerdict =>
-  ({ property, state, detail, fromAccount });
+const v = (property: SandboxProperty, state: 'held' | 'unmeasured', detail: string): PropertyVerdict => ({ property, state, detail, fromAccount: false });
+const failed = (property: SandboxProperty, reason: LaunchCheckReason, detail: string, fromAccount = false): PropertyVerdict =>
+  ({ property, state: 'failed', reason, detail, fromAccount });
 /** A loaded instruction file that is the account's own: Claude Code's `User` memory file, outside the workspace. */
 const accountFile = (f: LoadedInstruction): boolean => f.type === 'User' && !f.inWorkspace;
 const names = (k: readonly LoadedEntry[]): string[] => k.filter((e): e is string => typeof e === 'string');
@@ -157,9 +166,9 @@ function listed(property: 'skills' | 'agents', got: readonly LoadedEntry[], prof
   const allowed = new Set([...profile, ...lists[property], ...tolerated]);
   const have = names(got);
   const extra = have.filter((n) => !allowed.has(n));
-  if (extra.length > 0) return v(property, 'failed', `not in the profile: ${list(extra)}`, true);
+  if (extra.length > 0) return failed(property, 'not-in-profile', `not in the profile: ${list(extra)}`, true);
   const missing = profile.filter((n) => !have.includes(n));
-  if (missing.length > 0) return v(property, 'failed', `the profile's ${list(missing)} not loaded`);
+  if (missing.length > 0) return failed(property, 'not-loaded', `the profile's ${list(missing)} not loaded`);
   return v(property, 'held', `${have.length} listed`);
 }
 
@@ -175,14 +184,13 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   const out: PropertyVerdict[] = [];
 
   // profile: the role and the digest of the row ccd composed. A digest that is not this server's names both (Overlord wave 402):
-  // the stop item re-checks a stored report against the server's CURRENT profile, so after a release that changed the row it must
-  // say which row the start ran and which this server holds now, not only that they differ. ccd starts a profiled pane only on a
-  // row that hashes to the route's `profiledigest`, which the server wrote at the create, so the start's row was the server's then.
-  // The report carries no release, so the detail names none.
+  // after a release that changed the row it must say which row the start ran and which this server holds now, not only that they
+  // differ. ccd starts a profiled pane only on a row that hashes to the route's `profiledigest`, which the server wrote at the
+  // create, so the start's row was the server's then. The report carries no release, so the detail names none.
   if (report.profileRole === null || report.profileDigest === null) out.push(v('profile', 'unmeasured', 'the report names no profile'));
-  else if (report.profileRole !== expected.role) out.push(v('profile', 'failed', `the role is ${report.profileRole}`));
+  else if (report.profileRole !== expected.role) out.push(failed('profile', 'differs-from-profile', `the role is ${report.profileRole}`));
   else if (report.profileDigest !== expected.digest) {
-    out.push(v('profile', 'failed', `the start ran launch row ${shortDigest(report.profileDigest)}, and this server's profile is now ${shortDigest(expected.digest)}`));
+    out.push(failed('profile', 'differs-from-profile', `the start ran launch row ${shortDigest(report.profileDigest)}, and this server's profile is now ${shortDigest(expected.digest)}`));
   } else out.push(v('profile', 'held', expected.role));
 
   // tools: the offered tools are the profile's built-ins and the tool server's tools, and the server's are offered. A built-in
@@ -194,27 +202,27 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   else {
     const extra = names(L.tools).filter((t) => !expected.tools.includes(t) && !t.startsWith(door) && !offeredDenied(t));
     const denied = names(L.tools).filter((t) => !expected.tools.includes(t) && offeredDenied(t));
-    if (extra.length > 0) out.push(v('tools', 'failed', `not in the profile: ${list(extra)}`, true));
-    else if (!names(L.tools).some((t) => t.startsWith(door))) out.push(v('tools', 'failed', `no ${expected.toolServer} tool offered`));
+    if (extra.length > 0) out.push(failed('tools', 'not-in-profile', `not in the profile: ${list(extra)}`, true));
+    else if (!names(L.tools).some((t) => t.startsWith(door))) out.push(failed('tools', 'not-loaded', `no ${expected.toolServer} tool offered`));
     else out.push(v('tools', 'held', `${L.tools.length} offered${denied.length > 0 ? `, ${list(denied)} denied by the profile` : ''}`));
   }
 
   // tool-servers: exactly the one server.
   if (L.toolServers === UNMEASURED) out.push(v('tool-servers', 'unmeasured', 'the tool servers were not read'));
   else if (L.toolServers.length === 1 && L.toolServers[0] === expected.toolServer) out.push(v('tool-servers', 'held', expected.toolServer));
-  else if (L.toolServers.length === 0) out.push(v('tool-servers', 'failed', 'no tool server'));
-  else out.push(v('tool-servers', 'failed', `servers: ${list(names(L.toolServers))}`, names(L.toolServers).some((n) => n !== expected.toolServer)));
+  else if (L.toolServers.length === 0) out.push(failed('tool-servers', 'not-loaded', 'no tool server'));
+  else out.push(failed('tool-servers', 'not-in-profile', `servers: ${list(names(L.toolServers))}`, names(L.toolServers).some((n) => n !== expected.toolServer)));
 
   // instructions: exactly one file, the workspace's CLAUDE.md, with the constitution's digest or its one predecessor's (rebrand
   // phase 3: the predecessor is engaged, and the renewal readings read it as install-behind, so the start is renewed, not refused).
   const instr = L.instructions === UNMEASURED ? null : L.instructions.filter((e): e is LoadedInstruction => typeof e !== 'string');
   if (carried !== null) out.push(v('instructions', 'unmeasured', carried));
   else if (instr === null) out.push(v('instructions', 'unmeasured', 'the instruction files were not read'));
-  else if (instr.length !== 1) out.push(v('instructions', 'failed', `${instr.length} instruction files`, instr.some(accountFile)));
-  else if (instr[0]!.name !== 'CLAUDE.md' || !instr[0]!.inWorkspace) out.push(v('instructions', 'failed', `the file is ${instr[0]!.name}`, accountFile(instr[0]!)));
+  else if (instr.length !== 1) out.push(failed('instructions', instr.length === 0 ? 'not-loaded' : 'not-in-profile', `${instr.length} instruction files`, instr.some(accountFile)));
+  else if (instr[0]!.name !== 'CLAUDE.md' || !instr[0]!.inWorkspace) out.push(failed('instructions', 'not-in-profile', `the file is ${instr[0]!.name}`, accountFile(instr[0]!)));
   else if (instr[0]!.sha256 === expected.constitutionSha256) out.push(v('instructions', 'held', 'the constitution'));
   else if (isConstitutionPredecessor(instr[0]!.sha256, expected)) out.push(v('instructions', 'held', "the constitution's predecessor"));
-  else out.push(v('instructions', 'failed', 'the file is not the constitution'));
+  else out.push(failed('instructions', 'differs-from-profile', 'the file is not the constitution'));
 
   // skills and agents: within the profile's names and the build's own lists, and the profile's names present.
   out.push(L.skills === UNMEASURED ? v('skills', 'unmeasured', 'the skills were not read')
@@ -227,26 +235,27 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
   else if (L.hooks === UNMEASURED) out.push(v('hooks', 'unmeasured', 'the SessionStart hooks were not read'));
   else {
     const foreign = names(L.hooks).filter((h) => h !== expected.hookSha256).length;
-    if (foreign > 0) out.push(v('hooks', 'failed', `${foreign} SessionStart hook(s) not ccrc's`, true));
-    else if (!names(L.hooks).includes(expected.hookSha256)) out.push(v('hooks', 'failed', "ccrc's hook did not run"));
+    if (foreign > 0) out.push(failed('hooks', 'not-in-profile', `${foreign} SessionStart hook(s) not ccrc's`, true));
+    else if (!names(L.hooks).includes(expected.hookSha256)) out.push(failed('hooks', 'not-loaded', "ccrc's hook did not run"));
     else out.push(v('hooks', 'held', "ccrc's hook only"));
   }
 
   // remote-control: ccd's record of the flags it spliced (slug `remote-control-read-from-the-spawn-record`).
   if (report.launchRc === null) out.push(v('remote-control', 'unmeasured', 'the launch record names no remote control'));
-  else out.push(v('remote-control', report.launchRc === 'off' ? 'held' : 'failed', report.launchRc));
+  else out.push(report.launchRc === 'off' ? v('remote-control', 'held', report.launchRc) : failed('remote-control', 'differs-from-profile', report.launchRc));
 
   // permission-mode: bypass, so no permission prompt ever waits on the operator.
   if (report.permissionMode === null) out.push(v('permission-mode', 'unmeasured', 'the payload named no permission mode'));
-  else out.push(v('permission-mode', report.permissionMode === 'bypassPermissions' ? 'held' : 'failed', report.permissionMode));
+  else out.push(report.permissionMode === 'bypassPermissions' ? v('permission-mode', 'held', report.permissionMode)
+    : failed('permission-mode', 'differs-from-profile', report.permissionMode));
 
   // workspace: the registry row's project, the session's cwd, and every instruction file inside the workspace.
   if (workspace.kind === 'unmeasured') out.push(v('workspace', 'unmeasured', workspace.reason));
-  else if (workspace.project !== expected.project) out.push(v('workspace', 'failed', `the project is ${workspace.project}`));
+  else if (workspace.project !== expected.project) out.push(failed('workspace', 'outside-workspace', `the project is ${workspace.project}`));
   else if (report.cwdInWorkspace === null) out.push(v('workspace', 'unmeasured', 'the cwd was not measured'));
-  else if (!report.cwdInWorkspace) out.push(v('workspace', 'failed', 'the cwd is outside the workspace'));
+  else if (!report.cwdInWorkspace) out.push(failed('workspace', 'outside-workspace', 'the cwd is outside the workspace'));
   else if (carried !== null || instr === null) out.push(v('workspace', 'unmeasured', 'the instruction files were not read'));
-  else if (instr.some((f) => !f.inWorkspace)) out.push(v('workspace', 'failed', 'an instruction file lies outside the workspace'));
+  else if (instr.some((f) => !f.inWorkspace)) out.push(failed('workspace', 'outside-workspace', 'an instruction file lies outside the workspace'));
   else out.push(v('workspace', 'held', expected.project));
 
   // start-context (the research body's, spec §3.9 C89; plan question 4): held only when the start's SessionStart hooks printed
@@ -255,7 +264,7 @@ export function sandboxVerdict(expected: ExpectedSurface, report: StartLoadsRow 
     const sc = L.startContext;
     if (sc === UNMEASURED) out.push(v('start-context', 'unmeasured', 'the start context was not read'));
     else if (sc.length === 0) out.push(v('start-context', 'held', 'no context printed'));
-    else out.push(v('start-context', 'failed', `${sc.length} context entr${sc.length === 1 ? 'y' : 'ies'} printed at the start`));
+    else out.push(failed('start-context', 'not-in-profile', `${sc.length} context entr${sc.length === 1 ? 'y' : 'ies'} printed at the start`));
   }
 
   return { engaged: out.every((p) => p.state === 'held'), properties: out };

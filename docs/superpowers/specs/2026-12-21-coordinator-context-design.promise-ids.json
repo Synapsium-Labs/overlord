@@ -1,0 +1,39 @@
+{
+  "base": "4cccb38ef61df90604e4451c55248e21c0558897",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "coordinator-context",
+      "id": "OCCT-1",
+      "tbd": "TBD-experience"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S67",
+      "tbd": "TBD-owner"
+    },
+    {
+      "id": "OVD-S68",
+      "tbd": "TBD-waiting"
+    },
+    {
+      "id": "OVD-S69",
+      "tbd": "TBD-unknown"
+    },
+    {
+      "id": "OVD-S70",
+      "tbd": "TBD-handover"
+    },
+    {
+      "id": "OVD-S71",
+      "tbd": "TBD-worker"
+    },
+    {
+      "id": "OVD-S72",
+      "tbd": "TBD-layout"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-coordinator-context-design.md"
+}

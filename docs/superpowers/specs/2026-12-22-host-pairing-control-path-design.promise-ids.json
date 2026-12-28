@@ -1,0 +1,29 @@
+{
+  "base": "2af5a2d67716092e7a81e81c723314ee874a28b3",
+  "format": "promise-ids@0.11.0",
+  "ids": [],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S171",
+      "tbd": "TBD-pair-ctlpath-limit"
+    },
+    {
+      "id": "OVD-S172",
+      "tbd": "TBD-pair-ctlpath-multibyte"
+    },
+    {
+      "id": "OVD-S173",
+      "tbd": "TBD-pair-ctlpath-expansion"
+    },
+    {
+      "id": "OVD-S174",
+      "tbd": "TBD-pair-ctlpath-routes"
+    },
+    {
+      "id": "OVD-S175",
+      "tbd": "TBD-pair-ctlpath-unmeasured"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-22-host-pairing-control-path-design.md"
+}

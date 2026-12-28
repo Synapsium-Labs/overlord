@@ -1,0 +1,43 @@
+{
+  "base": "ad6588699fae91ca6e998108ac68f85c986d0897",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "project-dashboard",
+      "id": "PJD-1",
+      "tbd": "TBD-overview"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S14",
+      "tbd": "TBD-scope"
+    },
+    {
+      "id": "OVD-S15",
+      "tbd": "TBD-decision"
+    },
+    {
+      "id": "OVD-S16",
+      "tbd": "TBD-coordinator"
+    },
+    {
+      "id": "OVD-S17",
+      "tbd": "TBD-progress"
+    },
+    {
+      "id": "OVD-S18",
+      "tbd": "TBD-freshness"
+    },
+    {
+      "id": "OVD-S19",
+      "tbd": "TBD-details"
+    },
+    {
+      "id": "OVD-S20",
+      "tbd": "TBD-responsive"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-project-dashboard-design.md"
+}

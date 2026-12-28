@@ -21,15 +21,15 @@
   overscroll-behavior: contain;
   display: grid;
   align-content: start;
-  gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-2);
+  gap: var(--sp-5);
+  padding: var(--sp-4) 0 var(--sp-6);
 }
 .oc-chat .oc-msg {
   justify-self: end;
   max-width: 85%;
   min-width: 0;
   background: var(--bg-raised);
-  border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
+  border-radius: var(--r-xl);
   padding: var(--sp-3) var(--sp-4);
   color: var(--ink-primary);
 }
@@ -98,23 +98,31 @@
   justify-self: stretch;
   min-width: 0;
 }
-/* The Overlord's reply (PR B): its words as plain text on the part's own ground, set left under a rule, so it is neither an operator
+/* The Overlord's reply (PR B): its words as plain text on the part's own ground, set left beside the caret, so it is neither an operator
    bubble nor a pane turn. The marks and the handled control are quiet, as the bubble's marks are. */
 .oc-chat .oc-reply {
   justify-self: start;
-  max-width: 85%;
+  position: relative;
+  max-width: min(100%, 76ch);
   min-width: 0;
   margin: 0;
   display: grid;
-  gap: var(--sp-1);
-  border-left: 2px solid var(--accent);
-  padding-left: var(--sp-4);
+  gap: var(--sp-2);
+  padding-inline-start: var(--sp-6);
+}
+.oc-chat .oc-caret {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  background: var(--bg-page);
+  color: var(--accent);
+  font: var(--weight-semibold) var(--fs-base) / 1.6 var(--family-mono);
 }
 .oc-chat .oc-reply .oc-reply-text {
   margin: 0;
   min-width: 0;
   font-size: var(--fs-base);
-  line-height: var(--lh-normal);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--ink-primary);
@@ -184,4 +192,29 @@
 }
 .oc-chat .oc-unmeasured { text-align: center; }
 .oc-chat .oc-notice { padding: var(--sp-1) 0; }
-.oc-chat .oc-composer { flex: none; min-width: 0; }
+.oc-chat .oc-composer { flex: none; min-width: 0; padding-bottom: var(--sp-2); }
+
+
+/* The composer shares the thread's edges. Its controls retain their tap targets. */
+.oc-chat .oc-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.oc-chat .oc-msg .oc-ticks { margin-inline-start: auto; }
+.oc-chat .oc-msg + .oc-server-line { margin-top: calc(-1 * var(--sp-3)); }
+.oc-chat .oc-working {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  padding-block: var(--sp-2);
+}
+@container ov-place (width < 34rem) {
+  .oc-chat .inputbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--sp-1);
+    padding: var(--sp-2);
+  }
+  .oc-chat .inputbar .prompt-glyph { display: none; }
+  .oc-chat .inputbar .composer-input { width: 100%; grid-column: 1 / -1; padding-inline: var(--sp-2); }
+  .oc-chat .inputbar [aria-pressed] { justify-self: start; }
+}

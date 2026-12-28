@@ -582,14 +582,14 @@ describe('one programmes read through every state of the side panel (last fix ro
   };
   const ANSWERED: ProjectsState['products'] = { state: 'answered', value: { ok: true, products: [], unassigned: [] }, at: 1 };
   const pressed = (): string | null =>
-    document.querySelector('.panel-view [aria-pressed="true"]')?.getAttribute('data-panel-view') ?? null;
+    document.querySelector('.pt-tree')?.getAttribute('data-panel') ?? null;
   beforeEach(pending);
   afterEach(pending);
 
   it.each([
     ['index pending', null, null, null, true],
     ['answered, tree view', ANSWERED, null, 'projects', false],
-    ['answered, repositories view', ANSWERED, 'repositories', 'repositories', true],
+    ['answered, legacy preference', ANSWERED, 'repositories', 'projects', false],
     ['failed', { state: 'unmeasured', error: 'down' }, null, null, true],
   ] as const)('%s: one call', async (_name, to, stored, view, listDrawn) => {
     if (stored !== null) window.localStorage.setItem(PANEL_VIEW_KEY, stored);
@@ -598,7 +598,7 @@ describe('one programmes read through every state of the side panel (last fix ro
     await settle();
     if (to !== null) index(to as ProjectsState['products']);
     await settle();
-    // The state was reached: the switch shows only once the index answered, and the list is drawn unless the tree is.
+    // The state was reached: the tree shows once the index answers, and the list is drawn unless the tree is.
     expect(pressed()).toBe(view);
     expect(document.querySelector('section.fleet-lead') !== null).toBe(listDrawn);
     expect(listReads.calls).toBe(1);

@@ -1,0 +1,31 @@
+{
+  "base": "3d3d0527542ad8be18eca4f1c7e5bd726fc2793b",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "console-address",
+      "id": "OADR-1",
+      "tbd": "TBD-access"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S90",
+      "tbd": "TBD-private"
+    },
+    {
+      "id": "OVD-S91",
+      "tbd": "TBD-public"
+    },
+    {
+      "id": "OVD-S92",
+      "tbd": "TBD-records"
+    },
+    {
+      "id": "OVD-S93",
+      "tbd": "TBD-check"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-console-address-design.md"
+}

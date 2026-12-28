@@ -1,0 +1,27 @@
+{
+  "base": "b3b0003c80a402ae50253c7d87b41767a18c0333",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "update-status",
+      "id": "USTAT-1",
+      "tbd": "TBD-reading"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S58",
+      "tbd": "TBD-shared"
+    },
+    {
+      "id": "OVD-S59",
+      "tbd": "TBD-return"
+    },
+    {
+      "id": "OVD-S60",
+      "tbd": "TBD-verify"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-shared-updates-reading-design.md"
+}

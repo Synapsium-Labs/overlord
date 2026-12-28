@@ -856,7 +856,7 @@ describe('ccrc update: update.json at every phase, and --from (design §10)', ()
     };
     // No userinfo: byte for byte. A query-string '@' past the authority is no userinfo (the comment above `_upd_redact`'s
     // own strip states this); the query itself goes since D-8342, its '?' kept.
-    const plain = 'https://github.com/Synapsium-Labs/ccrc-pwa/releases/download/v1.0.0/SHA256SUMS';
+    const plain = 'https://github.com/Synapsium-Labs/overlord/releases/download/v1.0.0/SHA256SUMS';
     expect(call(plain)).toBe(plain);
     expect(call('https://example.com/path?email=a@example.com&x=1')).toBe('https://example.com/path?[withheld]');
     // Userinfo stripped, host and path untouched.

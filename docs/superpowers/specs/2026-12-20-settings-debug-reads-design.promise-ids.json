@@ -1,0 +1,39 @@
+{
+  "base": "53340cc470f9d87c7c67b727e899d8fc6443bd33",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "settings-diagnostics",
+      "id": "SDIAG-1",
+      "tbd": "TBD-debug-poll"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S21",
+      "tbd": "TBD-other-settings"
+    },
+    {
+      "id": "OVD-S22",
+      "tbd": "TBD-debug-entry"
+    },
+    {
+      "id": "OVD-S23",
+      "tbd": "TBD-debug-exit"
+    },
+    {
+      "id": "OVD-S24",
+      "tbd": "TBD-debug-return"
+    },
+    {
+      "id": "OVD-S25",
+      "tbd": "TBD-collector-alert"
+    },
+    {
+      "id": "OVD-S26",
+      "tbd": "TBD-debug-reload"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-20-settings-debug-reads-design.md"
+}

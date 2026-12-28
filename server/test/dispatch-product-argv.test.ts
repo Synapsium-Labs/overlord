@@ -101,6 +101,7 @@ const harness = (cfg: HarnessCfg) => {
     configDir: (w: string) => configDirFor(base.cfg, w), turnVerdict: async () => 'idle' as const, sendClear: clearSender(base),
   };
   return {
+    repositories: () => product === null ? [] : coord.productRepositoriesOf(product),
     runId: opened.id, calls, hadChildColumn, columnAtWsAdd, product,
     // An EMPTY route is a passed route (D-6794): these rows are about `--child`, not the run kind's default row.
     dispatch: (route: unknown = {}, slug?: unknown) => dispatchRun(deps, opened.id, 'go', undefined, route, slug),
@@ -160,6 +161,14 @@ describe('dispatch passes the programme\'s project as the session\'s (Projects P
       expect(h.events()).toContain('product-omitted:repository-not-in-product');
       expect(h.events()).not.toContain(OMITTED);
     }
+  });
+
+  it('tracks the repository on successful dispatch without changing the existing placement decision', async () => {
+    const h = harness({ ccdVerbs: WITH_PRODUCT, inProduct: true, productRepos: [] });
+    expect(h.repositories()).toEqual([]);
+    expect(await h.dispatch()).toMatchObject({ ok: true });
+    expect(h.repositories()).toEqual([PROJECT]);
+    expect(h.wsAdds()[0]).not.toContain('--product');
   });
 
   it('the resume arm mints nothing, so it passes no project', async () => {

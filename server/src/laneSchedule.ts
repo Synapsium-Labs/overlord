@@ -233,7 +233,7 @@ export type LaneName =
   | 'claimRenew' | 'claimLapse' | 'stalls' | 'blockWakes' | 'admissionWake' | 'adaptiveCap' | 'idleNudge' | 'mail' | 'mailHold' | 'inboxWake' | 'asks' | 'approvalPrune' | 'digestBeat' | 'pushOutbox'
   | 'childReclaim' | 'collect' | 'archivedExpiry' | 'deadCoordinator' | 'orphanTrees' | 'delegation'
   | 'sleepRunDone' | 'sleepIdleHours' | 'rollIdle' | 'diskAlarm' | 'diskLaneStall' | 'tmpCensus' | 'staleArchive' | 'runStuck' | 'runUntold' | 'runClose' | 'cases' | 'overlaps' | 'generations'
-  | 'launchProfile' | 'advisorCount' | 'timers' | 'followUps' | 'sequenceRetention' | 'docCommentsErase' | 'quiz' | 'responses' | 'linearPlanSync' | 'linearDrift' | 'linearMigration' | 'forecasts' | 'labelQueue' | 'decisionAnchors' | 'skillInstall' | 'skillRollout' | 'limitSamples' | 'authorityWitness' | 'invariants' | 'overlordReadiness' | 'doneTests' | 'actHeadSign';
+  | 'launchProfile' | 'advisorCount' | 'timers' | 'followUps' | 'sequenceRetention' | 'docCommentsErase' | 'quiz' | 'responses' | 'linearPlanSync' | 'linearDrift' | 'linearMigration' | 'forecasts' | 'labelQueue' | 'decisionAnchors' | 'skillInstall' | 'skillRollout' | 'limitSamples' | 'authorityWitness' | 'invariants' | 'overlordReadiness' | 'doneTests' | 'actHeadSign' | 'twgPolicy';
 
 export interface LaneRow {
   readonly name: LaneName | (string & {});
@@ -473,6 +473,10 @@ export const LANE_SCHEDULE: readonly LaneRow[] = [
   // D-9227): one pass at a time, hourly. No sweep on `main` erased rows like these, so this is a row of its own; a restore that
   // brings erased words back is erased again on the next pass. The throttle is monotonic; the verdict reads the wall clock.
   { name: 'docCommentsErase', cadenceMs: 60 * 60_000, derivedFrom: null, clock: 'mono', flight: 'skip', warnKey: 'ccrc-server: the doc comments erase lane failed' },
+  // The Atlassian CLI's update policy (Kit wave 23, spec 2026-12-23-kit-twg-test-box-design.md §3.5; `kit/twgWiring.ts#policyTick`): it
+  // looks once a minute, one read at a time. Whether a read is DUE (a day after one, an hour after a failure) is the policy's own rule
+  // on the stored record's wall time (`twgPolicyDue`), so most looks read one row and stop. A read ends by its own deadline.
+  { name: 'twgPolicy', cadenceMs: 60_000, derivedFrom: null, clock: 'mono', flight: 'skip', warnKey: 'ccrc-server: twg: the update policy pass failed, and the next pass still runs' },
   // `invariants`: the invariant monitor's runner (Overlord spec §10.4, Table 11.1c; `coord/invariantLane.ts`). One pass at a time,
   // a minute; a pass gathers only when the sequence head moved, or at INVARIANT_TABLE_SWEEP_MS for the table invariants (I2, I7,
   // I17 read tables that stamp no line). Shadow until its row of the Shadow lanes card is Live.

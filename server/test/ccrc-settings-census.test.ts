@@ -209,6 +209,7 @@ const SERVER_SETTINGS: Record<string, string> = {
   CCRC_AUTH: 'the server\'s sign-in switch, from either file as ccrc.service reads it',
   CCRC_AGENT_URL: 'the server\'s link to the agent, from ccrc.env',
   CCRC_AGENT_TOKEN: 'the server\'s link token, from ccrc.env',
+  CCRC_PAIR_ID: 'the pairing\'s id, which `ccrc pair connect` writes into ccrc.env beside the link token and `pair status` and the re-check read back; the server itself does not read it',
   CCRC_MAIL_TOKEN_PATH: 'the server\'s box-token path override, from ccrc.env',
   CCRC_AUTH_SECRET_PATH: 'the server\'s auth-secret path override, read through `_box_path_for`',
   CCRC_SESSIONS_PATH: 'the server\'s session-store path override, read through `_box_path_for`',
@@ -235,6 +236,7 @@ const VAR_KEY_BODIES: Record<string, string> = {
   _auth_fits_here: 'its `for k in CCRC_RP_ID CCRC_ORIGIN CCRC_COOKIE_INSECURE` loop over the keys `ccrc auth on` writes for an address (desktop polish wave 201)',
   _auth_job_loaded: 'its compare of what the launchd job inherits, over the verb\'s own keys (`AUTH_SOURCE_KEYS`) as the job print names them (desktop polish wave 201)',
   _ccrc_knob: 'the one reader of a setting',
+  _pair_fleet_script: 'the pairing check\'s script for the FLEET box (host pairing, pair-status slice): its `for k in CCRC_SERVER_URL CCRC_AGENT_TOKEN` loop reads the fleet box\'s agent.env over SSH, never a server file',
 };
 
 /** The bodies that may source the box env file, each with how many times, where and why. Counted per body, so a second sourcing

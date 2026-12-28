@@ -49,13 +49,25 @@ export const flagText = (n: number | null): string | null => (n === null || n ==
 const PRESENCE_WORD: Readonly<Record<ReturnType<typeof presenceOf>, string>> = {
   alive: 'coordinator: alive', asleep: 'coordinator: asleep', dead: 'coordinator: stopped', unknown: 'coordinator: not measured',
 };
+/** Use the same reading for the card label and its live conversation shortcut. */
+export function coordinatorState(lead: FleetSession | null, uncertain = false) {
+  if (uncertain) return { alive: false, label: PRESENCE_WORD.unknown };
+  if (lead === null) return { alive: false, label: 'coordinator: none' };
+  const state = presenceOf(lead);
+  return { alive: state === 'alive', label: PRESENCE_WORD[state] };
+}
+
 export function coordinatorStateWord(lead: FleetSession | null): string {
-  return lead === null ? 'coordinator: none' : PRESENCE_WORD[presenceOf(lead)];
+  return coordinatorState(lead).label;
 }
 
 /** A programme card's progress line, from its row's wave counts: "3 of 7 waves done", or null with no wave yet. */
-export function progressLine(waves: { readonly done: number; readonly working: number; readonly waiting: number; readonly queued: number; readonly failed: number } | null): string | null {
+export function waveProgress(waves: { readonly done: number; readonly working: number; readonly waiting: number; readonly queued: number; readonly failed: number } | null) {
   if (waves === null) return null;
   const total = waves.done + waves.working + waves.waiting + waves.queued + waves.failed;
-  return total === 0 ? null : `${waves.done} of ${plural(total, 'wave', 'waves')} done`;
+  return total === 0 ? null : { done: waves.done, total, label: `${waves.done} of ${plural(total, 'wave', 'waves')} done` };
+}
+
+export function progressLine(waves: Parameters<typeof waveProgress>[0]): string | null {
+  return waveProgress(waves)?.label ?? null;
 }

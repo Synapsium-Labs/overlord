@@ -10,6 +10,7 @@ import { ApiError, api, apiErrorText } from '../lib/api';
 import { isRecord } from '../lib/wire';
 import { settingsReadFailure, type SettingsReadFailure } from '../lib/notAvailable';
 import { usePoll } from '../lib/usePoll';
+import { useSaveOrder } from './useSaveOrder';
 import { forget, peek, put, settingsKey } from '../lib/screenCache';
 import { asDispatchAbandonView } from './dispatchAbandonWords';
 
@@ -21,6 +22,7 @@ export const DISPATCH_ABANDON_POLL_MS = 60_000;
 const CACHE_KEY = settingsKey('dispatch-abandon');
 
 export interface DispatchAbandonPoll {
+  beginSave?: ReturnType<typeof useSaveOrder>;
   /** The LAST GOOD answer: a failed read keeps it; a not-available answer drops it. */
   view: DispatchAbandonView | null;
   /** The latest poll's failure; null after a good answer or a settle. */
@@ -30,6 +32,7 @@ export interface DispatchAbandonPoll {
 }
 
 export function useDispatchAbandonView(pollMs: number = DISPATCH_ABANDON_POLL_MS): DispatchAbandonPoll {
+  const beginSave = useSaveOrder();
   const [state, setState] = useState<{ view: DispatchAbandonView | null; failure: SettingsReadFailure | null }>(
     () => ({ view: asDispatchAbandonView(peek(CACHE_KEY)?.raw), failure: null }));
   const { reload: load, supersede } = usePoll({
@@ -57,7 +60,7 @@ export function useDispatchAbandonView(pollMs: number = DISPATCH_ABANDON_POLL_MS
     forget(CACHE_KEY);
     setState({ view, failure: null });
   }, [supersede]);
-  return { view: state.view, failure: state.failure, reload, settle };
+  return { beginSave, view: state.view, failure: state.failure, reload, settle };
 }
 
 /** A write's rejection, read: the server's own refusal (a known code, with its detail), or an answer that proves

@@ -201,6 +201,7 @@ import { overlapsPass } from './coord/overlapsLane.js';
 import { gatherGenerationReadings, generationsPass, renewalInputsOf, type CompactionsMemo, type EmptyTries } from './continuity/generationsLane.js';
 import { renewalHeadroom } from './continuity/renewalDue.js';
 import type { GenerationHeadroom } from '../../shared/sessionGeneration.js';
+import type { GenerationLaneSample } from './continuity/fleetGeneration.js';
 import { iso } from './continuity/card.js';
 import { hibernatedReadingOf, renewalHoldsMail } from './continuity/renewalFeed.js';
 import { renewalActsOf } from './continuity/renewalWiring.js';
@@ -263,7 +264,7 @@ import { isInboxWakeMail } from '../../shared/overlordInbox.js';
 import { isProviderRetryMail } from '../../shared/provider-retry.js';
 import { isOperatorMessageMail } from '../../shared/operatorMessages.js';
 import { mailPaceOf } from './coord/mailPace.js';
-import { identityOf, roleFactsOf, roleOf } from './roleOf.js';
+import { designationFactOf, identityOf, roleFactsOf, roleOf } from './roleOf.js';
 import { DesignationEpisode } from './continuity/designationEpisode.js';
 import { configDirFor } from './config.js';
 import { refusalSentence } from './wsaudit.js';
@@ -1190,6 +1191,10 @@ export class FleetWatcher {
   /** Wave 355: each live generation's headroom (`renewalHeadroom`) over the inputs the generations lane's last pass read,
    *  keyed by generation id; replaced whole by every pass. Empty before the first pass. */
   private generationHeadroom: ReadonlyMap<number, GenerationHeadroom> = new Map();
+  /** Wave 410: the generations lane's sample from its last pass, on its own process id: both clocks at one moment, which put a
+   *  standing hold-off's end on the wall clock for every assembly of the fleet (`generationHoldOffOf`), and whether the pass ran
+   *  live. Null before this process's first pass. */
+  private generationLane: GenerationLaneSample | null = null;
   /** D-8955: a cleanup lane that stops finishing anything while the disk is under pressure raises one item and one push. */
   private readonly diskLaneStall = new DiskLaneStallLane(() => this.deps);
   /** Temp-root cleanup's stop, its server half (spec 2026-12-02 §7): run at the head of the collector's pass. */
@@ -1388,6 +1393,7 @@ export class FleetWatcher {
   private namePoolAsks: ReturnType<typeof createNamePoolAskLane> | undefined;
   private inboxReadGate: ReturnType<typeof overlordReadGate> | undefined;
   private overlordLane: OverlordLanePort | undefined;
+  private twgPolicy: (() => Promise<void>) | undefined;
   /** D-5838: when each PARKED delivery's box was last probed, so the probe runs
    *  at most every `MAIL_PARK_PROBE_MS` per row. In memory: a restart probes once
    *  more, which costs one capture. */
@@ -1700,13 +1706,14 @@ export class FleetWatcher {
   }
 
   /** Resolves once none of the writers `tick()` fires without awaiting is in flight: the server-caps beat, the
-   *  inventory run and the dispatch run it ends in (D-6179). Each writes under `<ccrcDir>`, so a caller that removes
+   *  inventory run and the dispatch run it ends in (D-6179), and the Atlassian CLI's update policy read (Kit wave 23),
+   *  which also logs. Each writes under `<ccrcDir>`, so a caller that removes
    *  that directory (a test's teardown) awaits this after `stop()`. It loops because a run that settles can start the
    *  next (the dispatch run's follow-up). It does not cover an inventory rerun queued by `triggerInventory()`, which
    *  starts a few microtasks after the inventory run clears. Never rejects: each lane warns on its own. */
   async settled(): Promise<void> {
     for (;;) {
-      const running = [this.lanes.inFlight('serverCaps'), this.lanes.inFlight('inventory'), this.dispatchRun].filter((p) => p !== null);
+      const running = [this.lanes.inFlight('serverCaps'), this.lanes.inFlight('inventory'), this.lanes.inFlight('twgPolicy'), this.dispatchRun].filter((p) => p !== null);
       if (running.length === 0) return;
       await Promise.allSettled(running);
     }
@@ -2127,6 +2134,9 @@ export class FleetWatcher {
   /** Wave 355: each live generation's headroom as the generations lane's last pass judged it, for every assembly of the fleet. */
   currentGenerationHeadroom(): ReadonlyMap<number, GenerationHeadroom> { return this.generationHeadroom; }
 
+  /** Wave 410: the generations lane's sample from its last pass, for every assembly of the fleet; null before its first. */
+  currentGenerationLane(): GenerationLaneSample | null { return this.generationLane; }
+
   /** The generations lane's body, with the headroom map emptied when it throws (review 5490 F2): a failing lane never leaves an
    *  old fraction served as measured; each generation then reads "not judged" until a pass completes. The throw goes on to the
    *  lane, which logs it as before. */
@@ -2539,6 +2549,8 @@ export class FleetWatcher {
 
   /** Designation B: the designation's lane port, built by the composition root over the doors' store, body and settle step. */
   useOverlordLane(port: OverlordLanePort): void { this.overlordLane = port; }
+  /** Kit wave 23: the read of the Atlassian CLI's update policy (`kit/twgWiring.ts#policyTick`), whose own clock is a day. */
+  useTwgPolicy(tick: () => Promise<void>): void { this.twgPolicy = tick; }
   /** `buildServer` hands the inbox wake lane the Overlord read gate (`overlordReadGate`, the gate runner's own readers); until it
    *  does, the wake holds `unmeasured`. */
   useInboxReadGate(gate: ReturnType<typeof overlordReadGate>): void {
@@ -2916,6 +2928,9 @@ export class FleetWatcher {
       void this.runLane('adaptiveCap', () => { this.adaptiveCapPass(Date.now()); })?.catch(() => { /* one bad pass must not kill the poll */ });
       // The backup-health beat (D-7858) reads no registry either, so it sits with the two above and never waits behind it.
       void this.sweepBackup();
+      // The Atlassian CLI's update policy (Kit wave 23), above the fail-shut return too: it reads no registry. Its row is `twgPolicy`, never awaited here
+      // (`settled()` waits for it).
+      if (this.twgPolicy !== undefined) void this.runLane('twgPolicy', this.twgPolicy);
       // The test box's poll (D-7411), above the fail-shut return too: it lists the registry itself. Own clock, never awaited.
       void this.testboxLane.sweep().catch((err: unknown) => { console.warn(`ccrc-server: the test box lane's pass failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The tmp sweep's census (D-6624) sits beside it for the same reason: a file read, and the holders are wanted
@@ -3228,7 +3243,7 @@ export class FleetWatcher {
         pendingDialogs: pending, statuslines: this.statuslines, taskProgress: this.taskProgress, prStates: this.prStates,
         hookStates: this.hookStates, records, coord: this.deps.coord, usageReadings: this.usage,
         headBranches: this.currentHeadBranches(), landings: this.landings, paneListing, limitsRead: limits, providerRetries: this.currentProviderRetries(),
-        generationHeadroom: this.generationHeadroom,
+        generationHeadroom: this.generationHeadroom, generationLane: this.generationLane,
       }));
       // The frame leaves first (console speed S1): the fleet frame follows assembly directly; pools, "Finished" pushes, claims,
       // the lanes, the state cache and the runs frame all wait behind it.
@@ -6622,6 +6637,10 @@ export class FleetWatcher {
       const unjudged = { kind: 'unmeasured', why: 'headroom' } as const;
       this.generationHeadroom = new Map(!listed.ok ? [] : listed.rows.map((g) =>
         [g.id, renewalHeadroom(renewalInputsOf(g, readings.get(g.id), unjudged, this.deps.time.clock.wall(), unjudged))] as const));
+      // Wave 410: one sample of both clocks on the lane's own process id, so every frame until the next pass puts a standing
+      // hold-off's end at the same wall time (review 6536 F1, F5), the acts' hold-off below included; and the pass's mode.
+      this.generationLane = { wallMs: this.deps.time.clock.wall(), monoMs: this.deps.time.clock.mono(), proc: this.generationsProc,
+        live: pass.live };
       if (pass.live && pass.planned.length > 0) await acts.run(pass.planned);
       if (lane !== undefined && pass.attempt !== null) await runOverlordAttempt(lane, pass.attempt, (line) => console.warn(line));
       // The start lane's pass (auto-start PR 2 recorded only; PR 3 acts under the start consent), with the item reach, so the
@@ -9324,9 +9343,11 @@ export class FleetWatcher {
         // attempted before: no attempt count makes a chip ours, so none opens a
         // clear.
         // An operator message's nudge types its own fixed line and resumes only that line (`mailNudgeOf`, the private store's
-        // mail branch); every other mail is the id-agnostic line above, as before.
+        // mail branch); every other mail is the id-agnostic line above, or the live Overlord's own notice (#5345). `toOverlord` goes
+        // to both calls: a park probe comparing one text while the send types the other would hold the lane's own notice as a draft.
         const origin = store.mailOrigin(d.mailId);
-        const nudge = await operatorNudgeFor((id) => readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, id), d.toId, origin, sweepDesignationOf(designation), now);
+        const toOverlord = designationFactOf(d.toId, designation) === 'live';
+        const nudge = await operatorNudgeFor((id) => readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, id), d.toId, origin, sweepDesignationOf(designation), now, toOverlord);
         // A fixed line delivered once whose ack never landed is acked, never typed twice (review 3389 F1). The Overlord's timer
         // line waits until its live generation has read its card (W1, C62): no attempt is spent while it holds.
         if (finishFixedLineAck({ coord: store, now, warn: (l) => { console.warn(l); } }, d, nudge) || (nudge.hold === 'card' && !timerLineHold(gens, identityOf(d.toId, designation), (id) => store.cardReadOfStart(id), (l) => { console.warn(l); }))) continue;
@@ -9381,7 +9402,7 @@ export class FleetWatcher {
         // `esc to interrupt`. It is best-effort: blind below `READER_MIN_COLS`,
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
-        const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now).line,
+        const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now, toOverlord).line,
           { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {

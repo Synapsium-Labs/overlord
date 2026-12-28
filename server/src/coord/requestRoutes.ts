@@ -475,7 +475,14 @@ export function registerOperatorRequestRoutes(app: FastifyInstance, deps: Operat
       if (group !== null) rows.push({ row, group });
     }
     rows.sort((a, b) => requestListOrder({ ...a.row, group: a.group }, { ...b.row, group: b.group }));
+    const evidence = (row: RequestRow): Pick<RequestListRow, 'escalation'> => {
+      if (row.closedAt !== null || row.state !== 'needs-you' || row.takenFrom !== null) return {};
+      const last = movesOf(coord.db, row.id).at(-1);
+      if (last?.move !== 'escalate' || last.actorKind !== 'overlord' || last.revision !== row.revision) return {};
+      return { escalation: { at: last.at, reason: last.reason, actId: last.actId } };
+    };
     return rows.map(({ row, group }) => ({
+      ...evidence(row),
       id: row.id, state: row.state, group, owner: row.owner, news: row.news === null ? null : deps.masker.maskText(row.news),
       lastNewsAt: row.lastNewsAt, openedAt: row.openedAt, closedAt: row.closedAt, takenFrom: row.takenFrom, revision: row.revision,
       parentRequestId: row.parentRequestId, citedMessageIds: requestCitationsOf(coord.db, row.id).map((c) => c.messageId),

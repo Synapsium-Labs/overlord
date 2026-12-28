@@ -1,0 +1,27 @@
+{
+  "base": "e3b7599c84d8491ed59669f74abf5fdc332c924e",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "finished-runs",
+      "id": "FRUN-1",
+      "tbd": "TBD-closing-order"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S198",
+      "tbd": "TBD-finished-walk"
+    },
+    {
+      "id": "OVD-S199",
+      "tbd": "TBD-finished-same"
+    },
+    {
+      "id": "OVD-S200",
+      "tbd": "TBD-finished-filters"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-24-finished-runs-index-design.md"
+}

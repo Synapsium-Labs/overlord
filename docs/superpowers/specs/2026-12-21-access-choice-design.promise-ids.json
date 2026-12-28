@@ -1,0 +1,31 @@
+{
+  "base": "031d6e0c3bb108d852ac8c1b181c20590f2075f8",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "access-choice",
+      "id": "OACH-1",
+      "tbd": "TBD-access"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S94",
+      "tbd": "TBD-choose"
+    },
+    {
+      "id": "OVD-S95",
+      "tbd": "TBD-private"
+    },
+    {
+      "id": "OVD-S96",
+      "tbd": "TBD-public"
+    },
+    {
+      "id": "OVD-S97",
+      "tbd": "TBD-resume"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-access-choice-design.md"
+}

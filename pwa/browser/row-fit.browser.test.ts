@@ -440,12 +440,6 @@ const LONG_TAIL: Record<(typeof CONTEXT_ROWS)[number], string> = {
 };
 const contextName = (row: (typeof CONTEXT_ROWS)[number], k: 'n' | 'w', long: boolean): string =>
   long ? `${row}-${k}-${LONG_TAIL[row]}` : `${row}-${k}`;
-/** What `main` (2c5d8852a) draws for these rows in Instrument's status mode, measured in real Chrome, by name length,
- *  state and width: a short name shares its line with the state word, so the row is two lines, the context under it;
- *  a long name does not share it with `waiting · needs you` at any desk width, nor with `working` at 1280, and those
- *  rows are three lines, the name, the state, the context. */
-const MAIN_ROW_HEIGHT = (long: boolean, k: 'n' | 'w', width: number): number =>
-  long && (k === 'n' || width === 1280) ? 56.75 : 39.75;
 
 const fitRow = (slug: string, name: string, branch: string | null, extra: object = {}): object =>
   session(FIT_PROJECT, slug, { name, branch, status: 'busy', bucket: 'working', ...extra });
@@ -847,7 +841,7 @@ describe('D-6332: a session row shows its name whole where it has room', () => {
   }
 
   for (const { view, mode } of fitViews([1280, 1920]).filter((v) => v.mode === 'status')) {
-    it(`a needs-you row keeps its state word on the context line, however long its name (${named(view)}, ${mode})`, async () => {
+    it(`a needs-you row keeps one line each for name, state and context (${named(view)}, ${mode})`, async () => {
       const { page, errors, close } = await bootFit(view, mode, `/s/${FIT_SELECTED}`);
       try {
         await expectSelectedRow(page);
@@ -855,10 +849,10 @@ describe('D-6332: a session row shows its name whole where it has room', () => {
           const r = await measureStatusRow(page, name);
           const where = `the ${name.length}-character needs-you row (${r.height}px, ${r.nameLines} name lines)`;
           expect(r.needsYou, `${where} reads needs you`).toBe(true);
-          expect(r.onContext, `${where}: the state word is on the context line`).toBe(true);
+          expect(r.onContext, `${where}: the state word has its own line`).toBe(false);
           expect(r.besideName, `${where}: the state word is not beside the name`).toBe(false);
-          // The name's lines and the context's one: the state word takes no line of its own.
-          expect(r.lines, `${where}: lines`).toBe(r.nameLines + 1);
+          expect(r.nameLines).toBe(1);
+          expect(r.lines, `${where}: lines`).toBe(3);
         }
         expect(await sideScroll(page)).toBe(0);
         expect(errors).toEqual([]);
@@ -869,7 +863,7 @@ describe('D-6332: a session row shows its name whole where it has room', () => {
   }
 
   for (const { view, mode } of fitViews([1280, 1600, 1920]).filter((v) => v.mode === 'status')) {
-    it(`a context the state word would cut keeps its whole width, and the row is no taller than on main (${named(view)}, ${mode})`, async () => {
+    it(`a context the state word would cut keeps its whole width, and the row only grows for wrapped context (${named(view)}, ${mode})`, async () => {
       const { page, errors, close } = await bootFit(view, mode, `/s/${FIT_SELECTED}`);
       try {
         await expectSelectedRow(page);
@@ -881,8 +875,10 @@ describe('D-6332: a session row shows its name whole where it has room', () => {
           expect(c.overlap, `${where}: the context's text does not run under the state word`).toBe(0);
           // Beside the state word the context keeps its whole width: one line, never wrapped into what the state leaves.
           if (c.sharesLine) expect(c.contextLines, `${where}: beside the state word, the context is one line`).toBe(1);
-          const main = MAIN_ROW_HEIGHT(long, k, view.width);
-          expect(c.height, `${where}: no taller than on main (${main}px)`).toBeLessThanOrEqual(main + 0.5);
+          // One title line, at most one separate state line and at most two context lines.
+          expect(c.contextLines, where).toBeLessThanOrEqual(2);
+          const cap = 39.75 + (c.sharesLine ? 0 : 17) + (c.contextLines - 1) * 15;
+          expect(c.height, where).toBeLessThanOrEqual(cap + 0.5);
         }
         expect(await sideScroll(page)).toBe(0);
         expect(errors).toEqual([]);

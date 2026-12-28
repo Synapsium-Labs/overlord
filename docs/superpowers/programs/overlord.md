@@ -3905,6 +3905,62 @@ landings, the calls that shaped them and what is carried. The calls cited are th
   comments. `quiz-doctor-run-age` is not started: another programme's claim holds the doctor checks file. Run 3009 is
   planned. U6 waits for its shadow window. No item waits on the operator.
 
+### Since #5289 (2026-12-18 21:45Z to 2026-12-21 23:00Z)
+
+The Overlord's own session has been chat-only since 2026-12-20, and its Claude Code launch check holds fifteen accounts. This period's work is recovery: an issue for the renewal control (#5569) and one for the launch check (#5570), two merged specs, and their first tests pull requests. From this period on, work in this repository follows the Horkos stages (`docs/agents/bindings.md`):
+1. the Vision first;
+2. a spec with a Promise delta as PR 1, at the plan-approved gate;
+3. per slice, a tests PR and then an implementation PR, each preflighted with the pinned kit.
+
+The calls cited are this coordinator's. Big calls: 7103, 7135 and 7136.
+
+- **What landed.** Through the merge queue.
+  - 2026-12-21: #5574 (5dc014badd, at 66e819b01c), the spec and plan for Renew now for the Overlord. The operator approved the plan at that head. It adds the capability `overlord-recovery` (OREC) with one slice, `renew-control`.
+  - 2026-12-21: #5579 (6e05ac8820, at 593eef0b2c), the spec and plan for explaining a failed Overlord start. The operator approved it at that head. It adds the capability `launch-check-diagnosis` (OLCD) with two slices, `hold-reason` and `hold-recheck`.
+- **The launch check, measured.** Measured from the transcript of the latest start and from disposable fixtures across 16 releases (both are on #5570):
+  - The profile already keeps account extras out.
+  - Missing built-in lists for a Claude Code build stop a start without holding an account.
+  - Before v0.0.1898, a clean signed-in start held its account.
+
+  Why the fifteen holds were placed is not verified. The `hold-recheck` slice is how the operator verifies it. The first text of #5570 blamed account extras; a comment on the issue corrects it. Call 7103 set aside the isolated config folder that call 7100 had chosen.
+- **The operator's rulings.**
+  - Keep the current isolation, with no new config folder. Keep every hold until its cause is verified resolved. Make no change to live credentials, accounts or launch policy.
+  - **#5574's approval conditions:**
+    - role eligibility, meaning the offer goes only where the renew door accepts;
+    - the refusals for an unavailable host and a stale session stay;
+    - no duplicate requests;
+    - queued is kept apart from restored;
+    - Renewed only after a new live generation and the exit from chat-only;
+    - no live renewal until #5570 is resolved.
+  - **Ruling 1429 (item 1429, 2026-12-21).**
+    - A build with no measured built-in lists takes the existing test-box operator path only. The words name the unmeasured build and the missing check, the next supported test-box step and the re-check.
+    - Automatic capture and trust are not extended to a build only the Overlord runs. There is no change to eligibility or holds.
+    - Missing or insufficient historic evidence answers "cannot tell".
+  - **Ruling 1429's follow-up (2026-12-21).**
+    - The merged spec named no remedy, so a small spec correction comes before the `hold-reason` tests PR lands: #5601.
+    - The guidance is the existing supported test-box guidance only, and no step is invented for a build with no entry (none exists, as measured).
+    - The re-check stays read-only for existing holds.
+    - Records, the console and server log lines use safe words only: no paths, no names of unexpected extras, no digests and no raw details.
+  - **Promise ID order (2026-12-21).** Four open tests PRs each issued OVD-S98 to S101 from the same `main`. They are serialized through the pinned kit in this order: #5587, #5598, #5597, #5596. Each waits for the one before it to land, regenerates against refreshed `main`, updates its markers, preflights again and reports its new head. No manual numbering. The pair-status tests are placed fifth (call 7134). Preflight stays green with duplicate IDs on `main`, so a person checks the order at landing.
+- **Rulings on review 6523** (the renew-control tests PR, #5596):
+  - F1 to F3, m1, m2 and K4 are fixed in its test file, because the implementation PR may only remove markers there.
+  - F4 (call 7135, big): Not restored names a real step, from an additive generation field in fixed words. An unknown step reads "step not recorded".
+  - F6 (call 7136, big): restored means the read effective rung equals the operator's chosen rung, so an operator-chosen chat counts as restored.
+- **Waves.**
+  - Wave 407 (run 6520, ticket `renew-control-tests`, #5596) is in its fix round.
+  - Wave 408 (run 6521, ticket `hold-reason-tests`, #5597) is under review 6524.
+
+  Wave 406 (run 6477, the start review sweep) waits for its own spec and its split into rules, tests and implementation PRs.
+- **Deviations.** Each number was issued by the allocator.
+  - 10016: plan step 2's passing controls are not in the renew-control tests PR, because the tests-PR gate refuses unpinned cases. They land with its implementation PR, taken from 151d28cc7c.
+  - 10017: the Promise ID collision, settled by the order above.
+  - 10018 and 10019: issued to wave 408 and unused.
+- **Waves left.** In this thread, 4 to 6:
+  - the renew-control implementation;
+  - the hold-reason implementation;
+  - the hold-recheck tests and implementation;
+  - a mechanical ID regeneration on each of #5596 and #5597.
+
 ## Carried constraints
 
 - **Characterization first.** Every foundation that moves code pins today's behaviour first, green on the old code.

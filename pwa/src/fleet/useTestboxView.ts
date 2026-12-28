@@ -163,6 +163,11 @@ export function useTestboxView(pollMs: number = TESTBOX_POLL_MS): TestboxPoll {
   // move; console speed C2 fix rounds 1 and 2), with a few re-reads that follow no write (the collector's
   // marker-still-controls answer, Linear's legacy act), which cost only a Loading on the next visit. The kept answer
   // goes first: leaving Settings before the re-read lands (which aborts it) must not bring a pre-write view back.
-  const reload = useCallback(() => { forget(CACHE_KEY); load(); }, [load]);
+  const reload = useCallback(() => {
+    forget(CACHE_KEY);
+    // A write can finish after leaving Debug. Zero means no refresh started, so
+    // the mounted hook must also discard the answer from before the write.
+    if (load() === 0) setState({ view: null, failure: null });
+  }, [load]);
   return { view: state.view, failure: state.failure, reload };
 }

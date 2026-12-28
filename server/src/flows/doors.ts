@@ -5,7 +5,7 @@ import {
   type FlowDoc, type FlowParse, type FlowProblem, type FlowSource, type FlowMoveSource, type FlowMoveMappingKind,
 } from '../../../shared/flows.js';
 import type { FlowNeed, FlowNeedsView } from '../../../shared/kit.js';
-import { findTemplate, type TemplateCatalogue } from './templates.js';
+import { findTemplate, type CatalogueRead } from './templates.js';
 
 export type DoorRefusal =
   | { ok: false; refusal: 'bad-request'; detail: string }
@@ -16,7 +16,9 @@ export type DoorRefusal =
   | { ok: false; refusal: 'needs-packages'; detail: string; needs: FlowNeed[] }
   // kit-flow-budget-1: the packages the kit store holds for this version alone overflow the kit route's launch limit.
   | { ok: false; refusal: 'flow-too-large'; detail: string }
-  | { ok: false; refusal: 'store-unreadable'; detail: string };
+  | { ok: false; refusal: 'store-unreadable'; detail: string }
+  // Kit W25: a door that names a template met a package template source it could not read; never folded into "no packages".
+  | { ok: false; refusal: 'template-source-unreadable'; detail: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -28,7 +30,8 @@ export function flowIdOf(raw: unknown): number | null {
 /** `POST /api/flows`: an empty flow (the wave skeleton), a copy of a template, or an imported file's document (§14.1), under
  *  the operator's title. An import becomes a draft, never a version, and only one that keeps the rules: the operator has
  *  read its prompts before it is sent, and publishing stays their act. */
-export function decideCreate(body: unknown, catalogue: TemplateCatalogue): { ok: true; doc: FlowDoc; source: FlowSource | null } | DoorRefusal {
+export function decideCreate(body: unknown, readCatalogue: () => CatalogueRead):
+  { ok: true; doc: FlowDoc; source: FlowSource | null; fromPackage: boolean } | DoorRefusal {
   const b = isObj(body) ? body : {};
   const title = b.title === undefined ? undefined : typeof b.title === 'string' ? b.title.trim() : null;
   if (title === null || (title !== undefined && (title === '' || title.length > FLOW_LIMITS.title))) {
@@ -40,16 +43,21 @@ export function decideCreate(body: unknown, catalogue: TemplateCatalogue): { ok:
     if (!parsed.ok) return { ok: false, refusal: 'bad-request', detail: parsed.reason };
     const problems = validateFlow(parsed.doc);
     if (problems.length > 0) return { ok: false, refusal: 'conflict', detail: 'the file breaks the flow rules', problems };
-    return { ok: true, doc: { ...parsed.doc, title: title ?? parsed.doc.title }, source: null };
+    return { ok: true, doc: { ...parsed.doc, title: title ?? parsed.doc.title }, source: null, fromPackage: false };
   }
-  if (b.template === undefined) return { ok: true, doc: skeletonFlowDoc(title ?? 'New flow'), source: null };
+  if (b.template === undefined) return { ok: true, doc: skeletonFlowDoc(title ?? 'New flow'), source: null, fromPackage: false };
   if (typeof b.template !== 'string') return { ok: false, refusal: 'bad-request', detail: 'template' };
   if (b.version !== undefined && !(typeof b.version === 'number' && Number.isSafeInteger(b.version))) {
     return { ok: false, refusal: 'bad-request', detail: 'version' };
   }
-  const t = findTemplate(catalogue, b.template, b.version as number | undefined);
+  // Kit W25: the catalogue is read only here, where a template is named; a source that cannot be read is refused, never `not-found`.
+  const read = readCatalogue();
+  if (read.kind === 'unreadable') return { ok: false, refusal: 'template-source-unreadable', detail: read.detail };
+  const t = findTemplate(read.catalogue, b.template, b.version as number | undefined);
   if (!t) return { ok: false, refusal: 'not-found', detail: 'no such template' };
-  return { ok: true, doc: { ...structuredClone(t.doc), title: title ?? `${t.title} (my copy)` }, source: { template: t.id, version: t.version } };
+  return { ok: true, doc: { ...structuredClone(t.doc), title: title ?? `${t.title} (my copy)` }, source: { template: t.id, version: t.version },
+    // Kit W25 (S5): a package's text is a third party's; the door masks the copy where it enters the operator's flow.
+    fromPackage: t.package !== undefined };
 }
 
 /** `PUT /api/flows/:id/draft`: any document of the right shape. A draft may break the rules; it answers its problems. */
@@ -128,12 +136,17 @@ const TEMPLATE_ID_MAX = 200;
 /** `PUT /api/flows/templates/hidden` (Kit wave 18): `{ template, hidden }`. Hiding a template the catalogue does not hold (ccrc's
  *  and the packages', Kit wave 19) is `not-found`; showing any id is allowed, so a stale row of a template no longer carried can
  *  be cleared. Neither takes the step-up: it is reversible in one tap and changes no flow, version or programme. */
-export function decideTemplateHidden(body: unknown, catalogue: TemplateCatalogue): { ok: true; template: string; hidden: boolean } | DoorRefusal {
+export function decideTemplateHidden(body: unknown, readCatalogue: () => CatalogueRead): { ok: true; template: string; hidden: boolean } | DoorRefusal {
   const b = isObj(body) ? body : {};
   if (typeof b.template !== 'string' || b.template.length < 1 || b.template.length > TEMPLATE_ID_MAX || typeof b.hidden !== 'boolean') {
     return { ok: false, refusal: 'bad-request', detail: 'the body is { template, hidden }' };
   }
-  if (b.hidden && findTemplate(catalogue, b.template) === undefined) return { ok: false, refusal: 'not-found', detail: 'no such template' };
+  // Kit W25: only a hide consults the catalogue, so a show works while the package source cannot be read.
+  if (b.hidden) {
+    const read = readCatalogue();
+    if (read.kind === 'unreadable') return { ok: false, refusal: 'template-source-unreadable', detail: read.detail };
+    if (findTemplate(read.catalogue, b.template) === undefined) return { ok: false, refusal: 'not-found', detail: 'no such template' };
+  }
   return { ok: true, template: b.template, hidden: b.hidden };
 }
 

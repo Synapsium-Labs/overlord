@@ -1,0 +1,31 @@
+{
+  "base": "8738a132ca151a0fe337704c9d96ec6eb6f312a8",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "harness-commands",
+      "id": "OHC-1",
+      "tbd": "TBD-session-reader"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S194",
+      "tbd": "TBD-reader-scope"
+    },
+    {
+      "id": "OVD-S195",
+      "tbd": "TBD-reader-empty"
+    },
+    {
+      "id": "OVD-S196",
+      "tbd": "TBD-reader-failure"
+    },
+    {
+      "id": "OVD-S197",
+      "tbd": "TBD-reader-isolation"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-24-harness-commands-design.md"
+}

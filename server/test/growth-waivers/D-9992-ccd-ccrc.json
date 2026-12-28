@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccrc",
+  "maxDelta": 65,
+  "d": "D-9992",
+  "reason": "settings plan 2026-12-13, wave S6 Task 4: +65. ccd/ccrc grows +65 net code lines against the merge-base, measured with the growth counter (netGrowth). The two sub-words of ccrc settings, beside _settings_set and out of cmd_settings' body (box-settings-read.test.ts reads that body): _settings_export (the read of the console's document through ccrc-api, no guard), _settings_apply and its usage line (argument reading, the operator guard), and _settings_box_apply, the ONE box-settings write function that S9's install step calls from its own spine with no terminal, so it holds no guard of its own (it reads this box's file-layer view, node id and role, runs deploy/settings-op.mjs, and runs the core once per key in a subshell over its own --expect). _settings_set is split in two with no change of behaviour: its guards and argument reading stay, and everything from the closed list to the answer is now _settings_set_core, so the box write never reaches _ccrc_operator_only. The decisions (G18's pick, the checker, the secret-looking-name refusal, the resolver) are in deploy/settings-op.mjs on the built shared modules, not here.",
+  "added": "2026-12-19",
+  "createdAt": "2026-12-19"
+}

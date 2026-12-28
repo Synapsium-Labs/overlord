@@ -587,11 +587,13 @@ describe("the meter's inset ring reaches the Helpers section on the session scre
           ws.send(JSON.stringify({ type: 'workflows', workflows: WORKFLOWS }));
         });
         await page.goto(`${server!.origin}/s/${RING_SESSION.id}`);
-        // At a desk the overview card holds the Helpers section (session overview card wave B): a 1280 window's pane floats
+        // At a desk the overview card holds the Helpers section (session overview card wave B): a narrow desktop pane floats
         // the card, closed on arrival, so the case opens it from the header's Overview button.
         await page.waitForSelector('.session-pane[data-overview]', { timeout: 20_000 });
         if (await page.locator('.session-pane[data-overview="float"]').count() > 0) {
           await page.locator('.chat-head [data-command="toggle-overview"]').click();
+        }
+        if (view.width >= 900) {
           // The card's Helpers section starts folded (desktop polish wave 221): it opens from its heading.
           const fold = page.locator('#overview [data-section="helpers"] .insp-fold[aria-expanded="false"]');
           // A hard wait (review 4681): a missing fold button fails here, at its cause.

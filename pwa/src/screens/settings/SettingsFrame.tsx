@@ -68,6 +68,7 @@ function SectionBody({ id, view }: { id: SettingsSectionId; view: SettingsPageVi
   }
 }
 
+// @promise SFOC-1
 export function SettingsScreen(): ReactNode {
   const { path } = useLocation();
   const at = settingsAt(path, useOverlordShown());
@@ -87,12 +88,22 @@ export function SettingsScreen(): ReactNode {
   // A layout effect: focus moves in the commit that drew the page, before the pane reset's paint (app.tsx, D-161).
   const sectionId = section?.id ?? null;
   useLayoutEffect(() => {
-    if (sectionId !== null) {
-      heading.current?.focus({ preventScroll: true });
-    } else if (from.current !== null) {
-      indexRowOf(from.current)?.focus({ preventScroll: true });
-    }
+    const target = sectionId !== null ? heading.current : from.current === null ? null : indexRowOf(from.current);
     from.current = sectionId;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    // The parent resets the desktop pane later in this commit. Reveal once on the next
+    // frame, after the reset, without following subsequent status changes or scrolling.
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== target) return;
+      const label = target.querySelector('.settings-index-name');
+      const pane = target.closest('.shell-detail');
+      const height = Math.min(window.innerHeight, pane?.clientHeight || window.innerHeight);
+      const available = height - (parseFloat(getComputedStyle(target).scrollMarginBottom) || 0);
+      const anchor = label && target.getBoundingClientRect().height > available ? label : target;
+      anchor.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [sectionId]);
 
   // The first child of the scaffold on every route, so React keeps one banner node across the index and the sections.

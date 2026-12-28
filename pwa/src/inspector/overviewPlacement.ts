@@ -11,8 +11,8 @@
 // `OVERVIEW_FLOAT_WIDTH` is the card's width in both desk forms; `overview.css` writes the same number and
 // `skin-axis-census.test.ts` reds a drift, as it does for `RUN_COLUMN`.
 
-/** The narrowest session pane that holds the card as a column beside the chat. */
-export const OVERVIEW_COLUMN_MIN = 1040;
+/** Leave at least 768px for chat beside the 320px card, including on a compact desktop. */
+export const OVERVIEW_COLUMN_MIN = 1088;
 
 /** The card's width, as a column and as a floating card. */
 export const OVERVIEW_FLOAT_WIDTH = 320;

@@ -1,3 +1,4 @@
+import { ProgrammeTrail, type ConversationProgramme } from './ConversationProgramme';
 // Session header — the chat's sticky, safe-area-padded top strip, ONE line (session overview card, plan wave D): back
 // chevron, the session's live name (fleet `name`, falling back to project),
 // status meta (breathing dot + mono word; busy ticks a live elapsed clock) and
@@ -33,6 +34,7 @@ import { COORDINATOR_BADGE, WAITING_ON_WORKERS, type SessionFactSet } from '../f
 // the markup, nothing else.
 import { headerChip, headerTickMs, sessionHeaderView, titleClickToggles, titleToggle, type ChipMarks, type SessionHeaderView } from './sessionHeaderView';
 import { useTitleCut } from './useTitleCut';
+import { useRenewRow } from './renewRequestStore';
 
 export interface SessionHeaderProps {
   session: FleetSession | null;
@@ -72,7 +74,7 @@ export interface SessionHeaderProps {
   facts?: SessionFactSet | null;
   /** PL11 (D-7986): the session's programme slug (`sessionProgramme`) and title, for the overview card's Programme section.
    *  `null`/absent: in none. */
-  programme?: { readonly slug: string; readonly title: string } | null;
+  programme?: ConversationProgramme | null;
   /** Wave 231: the routing record's words for the model and effort (`routingLine`'s `chipMarks`), which their chips'
    *  pending marks say. Absent: nothing to say. */
   marks?: ChipMarks;
@@ -106,9 +108,11 @@ export function useSessionHeaderView({
   // is the session screen's `useEscapeInterrupt` (W2 Task S2d), which reads the
   // same query, so the cap hides exactly where the key takes over.
   const finePointer = useMediaQuery('(pointer: fine)');
+  // Wave 410: what the Renew now row says of this session's request, from the request store and the Overlord's ladder.
+  const renew = useRenewRow(session ?? null);
   return sessionHeaderView({
     session, status, statusUpdatedAt, queuedField, fallback, roster, repo, coordination, facts, now, finePointer, programme,
-    ...(marks === undefined ? {} : { marks }),
+    ...(marks === undefined ? {} : { marks }), renew,
   });
 }
 
@@ -214,7 +218,7 @@ export function HeaderCrumbText({ view, className = 'chat-crumb' }: { view: Sess
 export function HeaderTitle({ view }: { view: SessionHeaderView }): ReactNode {
   return (
     <h1 className="chat-title">
-      {view.crumb !== null && (
+      {!view.programme?.owner && view.crumb !== null && (
         <>
           <HeaderCrumbText view={view} />
           <span className="chat-crumb-sep" aria-hidden="true">
@@ -383,6 +387,7 @@ export function SessionHeader(props: SessionHeaderProps): ReactNode {
     <header className="chat-head">
       <HeaderBack onBack={props.onBack} />
       <div className="chat-title-wrap">
+        {view.programme?.owner && <ProgrammeTrail programme={view.programme} />}
         <HeaderTitle view={view} />
         <HeaderStatusLine view={view} />
       </div>

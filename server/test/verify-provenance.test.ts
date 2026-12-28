@@ -29,17 +29,11 @@ function pick(name: string): string {
   return m[1]!;
 }
 const OWNER = pick('CCRC_RELEASE_OWNER');
-const REPO_NAME = pick('CCRC_RELEASE_REPO');
-// Overlord wave 308: the repository's other name, the one the updater passes
-// the verifier beside the release source (the same owner: a rename within it).
-const ALSO_REPO = pick('CCRC_RELEASE_ALSO_REPO');
+// The archived bundles predate the rename. Their certificate identity must
+// match the updater's historical signer even after the download URL changes.
+const FIXTURE_REPO = pick('CCRC_RELEASE_ALSO_REPO');
+const CURRENT_REPO = pick('CCRC_RELEASE_REPO');
 const ISSUER = 'https://token.actions.githubusercontent.com';
-// Coupling to note when a case here reds for a reason that isn't the
-// verifier: the fixture bundle's SAN is frozen at download time (it names
-// whatever OWNER/REPO_NAME were when `gh release download` ran), while
-// OWNER/REPO_NAME below are read live from ccd/ccrc — editing
-// CCRC_RELEASE_OWNER/CCRC_RELEASE_REPO reds the main-identity case for a
-// reason that has nothing to do with this file's verifier.
 const mainMeta = JSON.parse(readFileSync(join(FIX, 'release-main.meta.json'), 'utf8')) as { tag: string; sha256: string };
 const thirdMeta = JSON.parse(readFileSync(join(FIX, 'third-workflow.meta.json'), 'utf8')) as { owner: string; repo: string; sha256: string; identity: string };
 const RELEASE_TAG_META = join(FIX, 'release-tag.meta.json');
@@ -53,7 +47,7 @@ function verify(args: string[], env: NodeJS.ProcessEnv = {}, pathPrefix = ''): R
   return { code: r.status ?? -1, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 const mainArgs = (over: Record<string, string> = {}): string[] => {
-  const o = { bundle: join(FIX, 'release-main.sigstore.json'), digest: mainMeta.sha256, tag: mainMeta.tag, owner: OWNER, repo: REPO_NAME, ...over };
+  const o = { bundle: join(FIX, 'release-main.sigstore.json'), digest: mainMeta.sha256, tag: mainMeta.tag, owner: OWNER, repo: FIXTURE_REPO, ...over };
   return ['--bundle', o.bundle, '--blob-sha256', o.digest, '--tag', o.tag, '--owner', o.owner, '--repo', o.repo];
 };
 const flip = (hex: string): string => `${hex.slice(0, -1)}${hex.endsWith('0') ? '1' : '0'}`;
@@ -62,7 +56,7 @@ describe('verify-provenance.mjs: the sigstore backend, offline, against real bun
   it('release-main.yml\'s bundle verifies under the main identity', () => {
     const r = verify(mainArgs());
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/release-main.yml@refs/heads/main (sigstore)`);
+    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/release-main.yml@refs/heads/main (sigstore)`);
   });
 
   it('offered for a DIFFERENT tag it refuses on the subject name (§5 refusal 3; §18 "the verifier asserts the subject name")', () => {
@@ -86,7 +80,7 @@ describe('verify-provenance.mjs: the sigstore backend, offline, against real bun
   it('--blob with a file that is not the tarball refuses the same way', () => {
     const home = mkTmp('ccrc-verify-blob-');
     writeFileSync(join(home, 'blob'), 'not the tarball\n');
-    const r = verify(['--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', join(home, 'blob'), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME]);
+    const r = verify(['--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', join(home, 'blob'), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO]);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/not the bytes the workflow built/);
   });
@@ -154,7 +148,7 @@ describe('verify-provenance.mjs: the sigstore backend, offline, against real bun
     expect(control.code, control.stderr).toBe(0);
     const foreign = runCopy(copyAt('ccrc-verify-issuer-foreign-', src.replace(LITERAL, "const ISSUER = 'https://issuer.invalid';")));
     expect(foreign.code, foreign.stdout).toBe(1);
-    expect(foreign.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${REPO_NAME} `));
+    expect(foreign.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${FIXTURE_REPO} `));
     expect(foreign.stdout).toBe('');
   });
 });
@@ -191,7 +185,7 @@ describe('verify-provenance.mjs: the sigstore backend refuses a tampered bundle 
   const refused = (r: Result, reason: RegExp): void => {
     expect(r.code, `stdout: ${r.stdout}`).toBe(1);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${REPO_NAME} `));
+    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${FIXTURE_REPO} `));
     expect(r.stderr.split('\n').filter((l) => l !== '')).toHaveLength(1);
     expect(r.stderr).toMatch(reason);
   };
@@ -286,12 +280,12 @@ describe('verify-provenance.mjs: release.yml\'s identity (the hand-cut tag)', ()
   });
   it('verifies under …/release.yml@refs/tags/<tag>, and under no other tag', () => {
     if (tagMeta === null) return;
-    const args = ['--bundle', join(FIX, 'release-tag.sigstore.json'), '--blob-sha256', tagMeta.sha256, '--tag', tagMeta.tag, '--owner', OWNER, '--repo', REPO_NAME];
+    const args = ['--bundle', join(FIX, 'release-tag.sigstore.json'), '--blob-sha256', tagMeta.sha256, '--tag', tagMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO];
     const r = verify(args);
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout).toContain(`as https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/release.yml@refs/tags/${tagMeta.tag} (sigstore)`);
+    expect(r.stdout).toContain(`as https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/release.yml@refs/tags/${tagMeta.tag} (sigstore)`);
     // The tag is inside the identity URI: another tag is another identity.
-    const other = verify(['--bundle', join(FIX, 'release-tag.sigstore.json'), '--blob-sha256', tagMeta.sha256, '--tag', 'v9.9.9', '--owner', OWNER, '--repo', REPO_NAME]);
+    const other = verify(['--bundle', join(FIX, 'release-tag.sigstore.json'), '--blob-sha256', tagMeta.sha256, '--tag', 'v9.9.9', '--owner', OWNER, '--repo', FIXTURE_REPO]);
     expect(other.code).toBe(1);
   });
 });
@@ -300,45 +294,43 @@ describe('verify-provenance.mjs: release.yml\'s identity (the hand-cut tag)', ()
 // repository's name as it is when the job runs, so the releases cut after a
 // rename carry the new name and every earlier one the old. The updater passes
 // both (`--also-owner`/`--also-repo`), and the set is the same two exact URIs
-// for each name. No real bundle signed under the new name can exist before the
-// rename, so the sigstore arm is measured through its symmetry on the real
-// release-main bundle (signed under the release source's name): a bundle is
-// admitted when its signing name sits in EITHER slot, and in neither it is
-// refused. The gh arm, under its stub, is asked about the new name directly.
+// for each name. The real release-main bundle exercises the historical
+// signer in both slots. The gh stub also exercises the current signer.
 describe('verify-provenance.mjs: the repository\'s second name (sigstore, real bundle)', () => {
   const withAlso = (repo: string, alsoRepo: string, over: Record<string, string> = {}): string[] =>
     [...mainArgs({ repo, ...over }), '--also-owner', OWNER, '--also-repo', alsoRepo];
   const mainSan = (repo: string): string => `https://github.com/${OWNER}/${repo}/.github/workflows/release-main.yml@refs/heads/main`;
 
   it('the updater\'s other name is a plain name, and not the release source itself', () => {
-    expect(ALSO_REPO).toMatch(/^[A-Za-z0-9_.-]+$/);
-    expect(ALSO_REPO).not.toBe(REPO_NAME);
+    expect(CURRENT_REPO).toBe('overlord');
+    expect(FIXTURE_REPO).toMatch(/^[A-Za-z0-9_.-]+$/);
+    expect(CURRENT_REPO).not.toBe(FIXTURE_REPO);
   });
 
-  it('today: the release source first, the new name second; a bundle signed under the source verifies and the line names that identity', () => {
-    const r = verify(withAlso(REPO_NAME, ALSO_REPO));
+  it('the historical signer verifies in the first slot and the line names that identity', () => {
+    const r = verify(withAlso(FIXTURE_REPO, CURRENT_REPO));
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as ${mainSan(REPO_NAME)} (sigstore)`);
+    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as ${mainSan(FIXTURE_REPO)} (sigstore)`);
   });
 
   it('after the flip: the new name first, the old one second; a bundle signed under the old name still verifies, by the second name', () => {
-    const r = verify(withAlso(ALSO_REPO, REPO_NAME));
+    const r = verify(withAlso(CURRENT_REPO, FIXTURE_REPO));
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as ${mainSan(REPO_NAME)} (sigstore)`);
+    expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${mainMeta.sha256} as ${mainSan(FIXTURE_REPO)} (sigstore)`);
   });
 
   it('control: the new name alone refuses the same bundle, so the second name is what admits it', () => {
-    const r = verify(mainArgs({ repo: ALSO_REPO }));
+    const r = verify(mainArgs({ repo: CURRENT_REPO }));
     expect(r.code).toBe(1);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${ALSO_REPO} \\(last reason: `));
+    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: no bundle verified against the trusted root for either release workflow of ${OWNER}/${CURRENT_REPO} \\(last reason: `));
   });
 
   it('a third repository of the same owner refuses in either slot: each identity is an exact URI, never a pattern over the owner', () => {
-    // The real bundle is signed under the release source's name; neither name
+    // The real bundle is signed under the historical repository name; neither name
     // here is that one, so only an identity wider than an exact URI (an owner
     // wildcard, a RegExp, which the library would accept) could admit it.
-    for (const [repo, alsoRepo] of [[ALSO_REPO, 'another-repo'], ['another-repo', ALSO_REPO]] as const) {
+    for (const [repo, alsoRepo] of [[CURRENT_REPO, 'another-repo'], ['another-repo', CURRENT_REPO]] as const) {
       const r = verify(withAlso(repo, alsoRepo));
       expect(r.code, `${repo} + ${alsoRepo}: ${r.stdout}`).toBe(1);
       expect(r.stdout).toBe('');
@@ -352,12 +344,12 @@ describe('verify-provenance.mjs: the repository\'s second name (sigstore, real b
     // there matched as a substring, every dot matching any character: a
     // signer on a branch `main2`, or a repository whose name differs where
     // this one has a dot, passed. The verifier now passes each URI anchored
-    // and escaped. Measured on the real bundle: the release source's name
+    // and escaped. Measured on the real bundle: the historical repository name
     // with every `-` written as `.` (a legal repository name) is another
     // repository and must refuse.
-    expect(REPO_NAME, 'non-vacuity: the source name has a dash to swap').toMatch(/-/);
-    const dotted = REPO_NAME.replaceAll('-', '.');
-    for (const args of [mainArgs({ repo: dotted }), withAlso(ALSO_REPO, dotted)]) {
+    expect(FIXTURE_REPO, 'non-vacuity: the fixture name has a dash to swap').toMatch(/-/);
+    const dotted = FIXTURE_REPO.replaceAll('-', '.');
+    for (const args of [mainArgs({ repo: dotted }), withAlso(CURRENT_REPO, dotted)]) {
       const r = verify(args);
       expect(r.code, r.stdout).toBe(1);
       expect(r.stdout).toBe('');
@@ -372,14 +364,14 @@ describe('verify-provenance.mjs: the repository\'s second name (sigstore, real b
   // not a copy. The sigstore call is pinned to pass every identity through it.
   it('the identity pattern is anchored at both ends: a longer ref, a suffix and a prefix refuse, the exact URI matches', () => {
     const src = readFileSync(VERIFIER, 'utf8');
-    const lines = src.split('\n');
+    const lines = src.split(/\r?\n/);
     const start = lines.findIndex((l) => l === 'function exactly(uri) {');
     expect(start, 'exactly one `exactly` definition').toBeGreaterThan(-1);
     expect(lines.filter((l) => l.startsWith('function exactly(')), 'defined once').toHaveLength(1);
     const end = lines.findIndex((l, i) => i > start && l === '}');
     const body = lines.slice(start + 1, end).join('\n');
     const exactly = new Function('uri', body) as (uri: string) => RegExp;
-    const san = `https://github.com/${OWNER}/${ALSO_REPO}/.github/workflows/release-main.yml@refs/heads/main`;
+    const san = `https://github.com/${OWNER}/${CURRENT_REPO}/.github/workflows/release-main.yml@refs/heads/main`;
     const re = exactly(san);
     expect(re).toBeInstanceOf(RegExp);
     expect(re.test(san), 'the exact identity').toBe(true);
@@ -400,22 +392,22 @@ describe('verify-provenance.mjs: the repository\'s second name (sigstore, real b
 
   it('another workflow refuses whichever name is second: a deployment workflow\'s real bundle under its own repository', () => {
     const r = verify(['--bundle', join(FIX, 'third-workflow.sigstore.jsonl'), '--blob-sha256', thirdMeta.sha256, '--tag', 'v9.9.9',
-      '--owner', thirdMeta.owner, '--repo', thirdMeta.repo, '--also-owner', OWNER, '--also-repo', ALSO_REPO]);
+      '--owner', thirdMeta.owner, '--repo', thirdMeta.repo, '--also-owner', OWNER, '--also-repo', CURRENT_REPO]);
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(new RegExp(`for either release workflow of ${thirdMeta.owner}/${thirdMeta.repo} or ${OWNER}/${ALSO_REPO} `));
+    expect(r.stderr).toMatch(new RegExp(`for either release workflow of ${thirdMeta.owner}/${thirdMeta.repo} or ${OWNER}/${CURRENT_REPO} `));
   });
 
   it('the same name twice is one name, and the refusal names it once', () => {
-    const r = verify(withAlso(ALSO_REPO, ALSO_REPO));
+    const r = verify(withAlso(CURRENT_REPO, CURRENT_REPO));
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(new RegExp(`for either release workflow of ${OWNER}/${ALSO_REPO} \\(last reason: `));
+    expect(r.stderr).toMatch(new RegExp(`for either release workflow of ${OWNER}/${CURRENT_REPO} \\(last reason: `));
   });
 
   it('half a second name, or a malformed one, is a usage error (exit 2), never a name borrowed from the first', () => {
     expect(verify([...mainArgs(), '--also-owner', OWNER]).code).toBe(2);
-    expect(verify([...mainArgs(), '--also-repo', ALSO_REPO]).code).toBe(2);
+    expect(verify([...mainArgs(), '--also-repo', CURRENT_REPO]).code).toBe(2);
     expect(verify([...mainArgs(), '--also-owner', OWNER, '--also-repo', '../x']).code).toBe(2);
-    expect(verify([...mainArgs(), '--also-owner', 'a/b', '--also-repo', ALSO_REPO]).code).toBe(2);
+    expect(verify([...mainArgs(), '--also-owner', 'a/b', '--also-repo', CURRENT_REPO]).code).toBe(2);
     expect(verify(['-h']).stderr).toMatch(/\[--also-owner <owner> --also-repo <repo>\]/);
   });
 });
@@ -465,8 +457,8 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     writeFileSync(join(home, 'gh-verified.json'), JSON.stringify(doc));
   }
   const ids = (tag: string): string[] => [
-    `https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/release-main.yml@refs/heads/main`,
-    `https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/release.yml@refs/tags/${tag}`,
+    `https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/release-main.yml@refs/heads/main`,
+    `https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/release.yml@refs/tags/${tag}`,
   ];
   const BLOB_CONTENT = 'gh hashes this itself\n';
   const BLOB_SHA256 = createHash('sha256').update(BLOB_CONTENT).digest('hex');
@@ -476,11 +468,11 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     const home = mkTmp('ccrc-verify-gh-');
     const bin = plantGh(home, ids(mainMeta.tag));
     writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code, r.stderr).toBe(0);
     const argv = readFileSync(join(home, 'gh-argv'), 'utf8').split('\n').filter((l) => l !== '');
     expect(argv).toEqual([
-      `attestation verify ${join(home, 'blob')} --bundle ${join(FIX, 'release-main.sigstore.json')} --repo ${OWNER}/${REPO_NAME} --cert-identity ${ids(mainMeta.tag)[0]} --cert-oidc-issuer ${ISSUER} --custom-trusted-root ${join(REPO, 'deploy', 'sigstore-trusted-root.jsonl')} --deny-self-hosted-runners --format json`,
+      `attestation verify ${join(home, 'blob')} --bundle ${join(FIX, 'release-main.sigstore.json')} --repo ${OWNER}/${FIXTURE_REPO} --cert-identity ${ids(mainMeta.tag)[0]} --cert-oidc-issuer ${ISSUER} --custom-trusted-root ${join(REPO, 'deploy', 'sigstore-trusted-root.jsonl')} --deny-self-hosted-runners --format json`,
     ]);
     expect(r.stdout).toContain('(gh)');
   });
@@ -489,7 +481,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     const home = mkTmp('ccrc-verify-gh2-');
     const bin = plantGh(home, [ids(mainMeta.tag)[1]!]);
     writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code, r.stderr).toBe(0);
     const argv = readFileSync(join(home, 'gh-argv'), 'utf8').split('\n').filter((l) => l !== '');
     expect(argv.length).toBe(2);
@@ -507,56 +499,56 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     `https://github.com/${OWNER}/${repo}/.github/workflows/release.yml@refs/tags/${tag}`,
   ];
   const bothArgs = (home: string, tag = mainMeta.tag): string[] => ['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'),
-    '--blob', blobFile(home), '--tag', tag, '--owner', OWNER, '--repo', REPO_NAME, '--also-owner', OWNER, '--also-repo', ALSO_REPO];
+    '--blob', blobFile(home), '--tag', tag, '--owner', OWNER, '--repo', FIXTURE_REPO, '--also-owner', OWNER, '--also-repo', CURRENT_REPO];
   const argvOf = (home: string): Array<{ repo: string; id: string }> => readFileSync(join(home, 'gh-argv'), 'utf8').split('\n')
     .filter((l) => l !== '').map((l) => ({ repo: / --repo (\S+) /.exec(l)![1]!, id: / --cert-identity (\S+) /.exec(l)![1]! }));
 
   it('a release signed under the new name verifies: the identities are tried in order, each under its own --repo, and the line names the new one', () => {
-    for (const [i, newId] of idsOf(ALSO_REPO, mainMeta.tag).entries()) {
+    for (const [i, newId] of idsOf(CURRENT_REPO, mainMeta.tag).entries()) {
       const home = mkTmp('ccrc-verify-gh-new-');
       const bin = plantGh(home, [newId]);
       writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
       const r = verify(bothArgs(home), { HOME: home }, bin);
       expect(r.code, r.stderr).toBe(0);
       expect(r.stdout.trim()).toBe(`verified ccrc-${mainMeta.tag}.tar.gz sha256:${BLOB_SHA256} as ${newId} (gh)`);
-      const want = [...idsOf(REPO_NAME, mainMeta.tag).map((id) => ({ repo: `${OWNER}/${REPO_NAME}`, id })),
-        ...idsOf(ALSO_REPO, mainMeta.tag).map((id) => ({ repo: `${OWNER}/${ALSO_REPO}`, id }))].slice(0, 3 + i);
+      const want = [...idsOf(FIXTURE_REPO, mainMeta.tag).map((id) => ({ repo: `${OWNER}/${FIXTURE_REPO}`, id })),
+        ...idsOf(CURRENT_REPO, mainMeta.tag).map((id) => ({ repo: `${OWNER}/${CURRENT_REPO}`, id }))].slice(0, 3 + i);
       expect(argvOf(home)).toEqual(want);
     }
   });
 
   it('a release signed under the old name still verifies with both names given, asked under the old name first', () => {
     const home = mkTmp('ccrc-verify-gh-old-');
-    const bin = plantGh(home, [idsOf(REPO_NAME, mainMeta.tag)[0]!]);
+    const bin = plantGh(home, [idsOf(FIXTURE_REPO, mainMeta.tag)[0]!]);
     writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
     const r = verify(bothArgs(home), { HOME: home }, bin);
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout).toContain(`as ${idsOf(REPO_NAME, mainMeta.tag)[0]} (gh)`);
-    expect(argvOf(home)).toEqual([{ repo: `${OWNER}/${REPO_NAME}`, id: idsOf(REPO_NAME, mainMeta.tag)[0] }]);
+    expect(r.stdout).toContain(`as ${idsOf(FIXTURE_REPO, mainMeta.tag)[0]} (gh)`);
+    expect(argvOf(home)).toEqual([{ repo: `${OWNER}/${FIXTURE_REPO}`, id: idsOf(FIXTURE_REPO, mainMeta.tag)[0] }]);
   });
 
   it('a third repository of the same owner, another workflow of either name, or another branch is refused; only the four exact identities are ever sent', () => {
     const home = mkTmp('ccrc-verify-gh-third-');
     const bin = plantGh(home, [
       ...idsOf('another-repo', mainMeta.tag),
-      `https://github.com/${OWNER}/${ALSO_REPO}/.github/workflows/release-nightly.yml@refs/heads/main`,
-      `https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/deploy.yml@refs/heads/main`,
-      `https://github.com/${OWNER}/${ALSO_REPO}/.github/workflows/release-main.yml@refs/heads/dev`,
-      `https://github.com/${OWNER}/${REPO_NAME}/.github/workflows/release.yml@refs/tags/v9.9.9`,
+      `https://github.com/${OWNER}/${CURRENT_REPO}/.github/workflows/release-nightly.yml@refs/heads/main`,
+      `https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/deploy.yml@refs/heads/main`,
+      `https://github.com/${OWNER}/${CURRENT_REPO}/.github/workflows/release-main.yml@refs/heads/dev`,
+      `https://github.com/${OWNER}/${FIXTURE_REPO}/.github/workflows/release.yml@refs/tags/v9.9.9`,
     ]);
     writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
     const r = verify(bothArgs(home), { HOME: home }, bin);
     expect(r.code, r.stdout).toBe(1);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: gh attestation verify refused for either release workflow of ${OWNER}/${REPO_NAME} or ${OWNER}/${ALSO_REPO} `));
-    expect(argvOf(home).map((a) => a.id)).toEqual([...idsOf(REPO_NAME, mainMeta.tag), ...idsOf(ALSO_REPO, mainMeta.tag)]);
+    expect(r.stderr).toMatch(new RegExp(`^verify-provenance: gh attestation verify refused for either release workflow of ${OWNER}/${FIXTURE_REPO} or ${OWNER}/${CURRENT_REPO} `));
+    expect(argvOf(home).map((a) => a.id)).toEqual([...idsOf(FIXTURE_REPO, mainMeta.tag), ...idsOf(CURRENT_REPO, mainMeta.tag)]);
     expect(readFileSync(join(home, 'gh-argv'), 'utf8')).not.toMatch(/--cert-identity-regex/);
   });
 
   it('gh refusing both identities refuses; the subject NAME is still checked here (D-3123)', () => {
     const home = mkTmp('ccrc-verify-gh3-');
     const bin = plantGh(home, ids(mainMeta.tag), 1);
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/gh attestation verify refused for either release workflow/);
     const home2 = mkTmp('ccrc-verify-gh4-');
@@ -566,7 +558,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     // tag, not the v9.9.9 this call asks for — the subject-NAME check still
     // refuses it, now against gh's own returned statement (D-3133).
     writeVerified(home2, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: BLOB_SHA256 }]);
-    const wrongTag = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home2), '--tag', 'v9.9.9', '--owner', OWNER, '--repo', REPO_NAME], { HOME: home2 }, bin2);
+    const wrongTag = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home2), '--tag', 'v9.9.9', '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home2 }, bin2);
     expect(wrongTag.code).toBe(1);
     expect(wrongTag.stderr).toMatch(/not ccrc-v9\.9\.9\.tar\.gz/);
   });
@@ -578,7 +570,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     // names ccrc-<mainMeta.tag>.tar.gz); the stub's --format json fixture
     // claims gh verified a DIFFERENT subject. The arm must trust the latter.
     writeVerified(home, [{ name: 'ccrc-v0.0.8.tar.gz', sha256: BLOB_SHA256 }]);
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(new RegExp(`the attestation's subject is ccrc-v0\\.0\\.8\\.tar\\.gz, not ccrc-${mainMeta.tag}\\.tar\\.gz`));
   });
@@ -587,7 +579,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     const home = mkTmp('ccrc-verify-gh6-');
     const bin = plantGh(home, ids(mainMeta.tag));
     writeVerified(home, [{ name: `ccrc-${mainMeta.tag}.tar.gz`, sha256: '1'.repeat(64) }]);
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/but the blob's is [0-9a-f]{64} - not the bytes the workflow built/);
   });
@@ -605,7 +597,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
       { name: 'install.sh', sha256: blobAs === 'install.sh' ? BLOB_SHA256 : '9'.repeat(64) },
     ]);
     const call = (home: string, bin: string, extra: string[]): Result =>
-      verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', TAG, '--owner', OWNER, '--repo', REPO_NAME, ...extra], { HOME: home }, bin);
+      verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', TAG, '--owner', OWNER, '--repo', FIXTURE_REPO, ...extra], { HOME: home }, bin);
 
     it('a bundle name passes against the four-subject statement when its digest is the blob\'s', () => {
       const home = mkTmp('ccrc-verify-subj1-');
@@ -705,7 +697,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
       'echo "not json"',
       'exit 0',
     ].join('\n') + '\n', { mode: 0o755 });
-    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], { HOME: home }, bin);
+    const r = verify(['--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], { HOME: home }, bin);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/--format json/);
   });
@@ -722,7 +714,7 @@ describe('verify-provenance.mjs: the gh backend under a recording stub', () => {
     // around it, which would still find the box's real gh): give the CHILD
     // process a PATH with nothing in it, and launch node by its absolute
     // path so the launch itself doesn't need PATH to find node.
-    const r = spawnSync(process.execPath, [VERIFIER, '--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME], {
+    const r = spawnSync(process.execPath, [VERIFIER, '--backend', 'gh', '--bundle', join(FIX, 'release-main.sigstore.json'), '--blob', blobFile(home), '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO], {
       env: { ...process.env, HOME: home, PATH: emptyBin },
       encoding: 'utf8',
     });
@@ -762,7 +754,7 @@ describe('verify-provenance.mjs: a dependency-load failure is not a bundle verdi
     const verifierCopy = join(deployDir, 'verify-provenance.mjs');
     copyFileSync(VERIFIER, verifierCopy);
     const r = spawnSync(process.execPath, [verifierCopy, '--bundle', join(scratch, 'no-such-bundle.json'),
-      '--blob-sha256', mainMeta.sha256, '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME],
+      '--blob-sha256', mainMeta.sha256, '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO],
     { encoding: 'utf8' });
     expect(r.status).toBe(3);
     const lines = (r.stderr ?? '').split('\n').filter((l) => l !== '');
@@ -787,7 +779,7 @@ describe('verify-provenance.mjs: a dependency-load failure is not a bundle verdi
     const verifierCopy = join(scratch, 'deploy', 'verify-provenance.mjs');
     copyFileSync(VERIFIER, verifierCopy);
     const r = spawnSync(process.execPath, [verifierCopy, '--bundle', join(scratch, 'no-such-bundle.json'),
-      '--blob-sha256', mainMeta.sha256, '--tag', mainMeta.tag, '--owner', OWNER, '--repo', REPO_NAME],
+      '--blob-sha256', mainMeta.sha256, '--tag', mainMeta.tag, '--owner', OWNER, '--repo', FIXTURE_REPO],
     { encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(3);
     const lines = (r.stderr ?? '').split('\n').filter((l) => l !== '');

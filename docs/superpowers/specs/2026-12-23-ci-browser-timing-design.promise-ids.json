@@ -1,0 +1,45 @@
+{
+  "base": "142d198014515a16c44034e2af5acbb869cb04e3",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "ci-browser-timing",
+      "id": "BTIME-1",
+      "tbd": "TBD-browser-isolate"
+    },
+    {
+      "capability": "ci-browser-timing",
+      "id": "BTIME-2",
+      "tbd": "TBD-browser-required"
+    },
+    {
+      "capability": "ci-browser-timing",
+      "id": "BTIME-3",
+      "tbd": "TBD-browser-list"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S166",
+      "tbd": "TBD-browser-alone"
+    },
+    {
+      "id": "OVD-S167",
+      "tbd": "TBD-browser-coverage"
+    },
+    {
+      "id": "OVD-S168",
+      "tbd": "TBD-browser-fail"
+    },
+    {
+      "id": "OVD-S169",
+      "tbd": "TBD-browser-skip"
+    },
+    {
+      "id": "OVD-S170",
+      "tbd": "TBD-browser-listed"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-23-ci-browser-timing-design.md"
+}

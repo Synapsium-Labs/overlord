@@ -353,6 +353,8 @@ export interface OperatorTapOutcome { readonly actId: number; readonly outcome: 
 /** One row of `GET /api/requests` (plan §5): ids, words, times and the revision, never the operator's words. `news` is the
  *  request's one masked line. */
 export interface RequestListRow {
+  /** Present only for the current, unanswered Overlord escalation. No private request text. */
+  readonly escalation?: { readonly at: number; readonly reason: string | null; readonly actId: number | null };
   readonly id: number; readonly state: string; readonly group: RequestGroup; readonly owner: string | null;
   readonly news: string | null; readonly lastNewsAt: number | null; readonly openedAt: number; readonly closedAt: number | null;
   readonly takenFrom: string | null; readonly revision: number; readonly parentRequestId: number | null;

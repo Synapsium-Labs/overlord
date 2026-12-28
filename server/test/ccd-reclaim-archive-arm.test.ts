@@ -515,6 +515,122 @@ describe('the moved-tree hole, for an archive-placed row', () => {
   }, 120_000);
 });
 
+describe('a worktree root reached through a link: the archive’s workdirReal says where the tree stood', () => {
+  // The row is spelled through the link, and git records the tree by its physical path. `ws-archive` recorded both
+  // (`workdir`, `workdirReal`), so the arm asks that the spelling still lands where the archive recorded it.
+  const ROOT = 'physical-root';
+  const link = (): string => path.join(h.home, 'worktrees');
+  const point = (to: string): void => { fs.rmSync(link()); fs.symlinkSync(path.join(h.home, to), link()); };
+  /** The child and an archived sibling, both spelled through the link; `real` is the sibling's physical path. */
+  const linked = (): { c: ReturnType<typeof makeChild>; s: Sib; real: string } => {
+    fs.mkdirSync(path.join(h.home, ROOT));
+    fs.symlinkSync(path.join(h.home, ROOT), link());
+    const c = makeChild(h);
+    const s = archivedSibling();
+    const real = path.join(fs.realpathSync(h.home), ROOT, 'demo', 'still-harbor');
+    expect(manifestOf(s.id)['workdirReal'], 'the CONTROL: the archive recorded the physical path').toBe(real);
+    expect(stanza(s.main, real), 'the CONTROL: git records the tree by that path').not.toBe('');
+    placed(evalOf(h), 'the CONTROL: while its tree stands the sibling is placed outside');
+    return { c, s, real };
+  };
+  const linkedGone = (): ReturnType<typeof linked> => {
+    const f = linked();
+    gone(f.s);
+    expect(stanza(f.s.main, f.real), 'the CONTROL: git records nothing at the physical path').toBe('');
+    return f;
+  };
+
+  it('the gone row no longer holds the child, and the tail passes too', () => {
+    const { c } = linkedGone();
+    placed(evalOf(h), 'the spelling lands where the archive recorded it');
+    expect(ownedOf(CHILD_ID, c.wt, c.main).rc).toBe('0');
+  }, 120_000);
+
+  it('a link re-pointed since the archive keeps the hold', () => {
+    linkedGone();
+    fs.mkdirSync(path.join(h.home, 'other-root', 'demo'), { recursive: true });
+    // Only the sibling's spelling is re-pointed: the child's own directory is reached at both roots.
+    fs.symlinkSync(path.join(h.home, ROOT, 'demo', 'quiet-basin'), path.join(h.home, 'other-root', 'demo', 'quiet-basin'));
+    point('other-root');
+    expect(rowsRung(path.join(h.home, ROOT, 'demo', 'quiet-basin')).arch, 'the archive arm placed nothing').toBe('');
+    const [rc = '', why = ''] = h.sh(`_ws_reclaim_workdir_shared ${CHILD_ID} '${path.join(h.home, ROOT, 'demo', 'quiet-basin')}';`
+      + ' printf \'%s\\x1f%s\' "$?" "$_WS_SHARED_WHY"').split('\x1f');
+    expect(rc, why).toBe('2');
+    expect(why).toContain(`registry row(s) demo-still-harbor ${HELD}`);
+    point(ROOT);
+    placesAgain('the link back where the archive recorded it');
+  }, 120_000);
+
+  it('a row whose spelling lands inside the child is NESTED there: it is placed by the physical path, never by its spelling', () => {
+    const { c, s } = linkedGone();
+    const inner = path.join(fs.realpathSync(c.wt), 'inner');
+    fs.mkdirSync(inner);
+    fs.symlinkSync(inner, path.join(h.home, 'into'));
+    const spelled = path.join(h.home, 'into', 'still-harbor');
+    fs.rmSync(reg(s.id, 'workdirid'), { force: true });   // the entry field would name the old path; only the arm decides
+    fs.writeFileSync(reg(s.id, 'workdir'), spelled);
+    writeManifest(s.id, { ...manifestOf(s.id), workdir: spelled, workdirReal: path.join(inner, 'still-harbor') });
+    expect(rowsRung(c.wt).arch, 'the CONTROL: the archive arm placed the row').toBe('1');
+    const r = evalOf(h);
+    expect(r.verdict, r.detail).toBe('containment-unproven');
+    expect(r.detail).toContain(s.id);
+    expect(r.token).toBe('');
+  }, 120_000);
+
+  it('the tree moved into the child by a plain mv, its record pruned, keeps the child at the ladder and at the tail', () => {
+    const { c, s, real } = linked();
+    fs.rmSync(reg(s.id, 'workdirid'), { force: true });   // so only the archive flag makes the tail look
+    const moved = path.join(c.wt, 'inner-moved');
+    fs.renameSync(real, moved);
+    h.git(s.main, 'worktree', 'prune');
+    expect(stanza(s.main, real), 'the CONTROL: git records nothing of the moved tree').toBe('');
+    const r = evalOf(h);
+    expect(r.verdict, r.detail).toBe('unmeasured');
+    expect(r.detail).toContain('inner-moved');
+    expect(rowsRung(c.wt).arch, 'the CONTROL: the archive arm placed the row').toBe('1');
+    const owned = ownedOf(CHILD_ID, c.wt, c.main);
+    expect(owned.rc, owned.why).toBe('2');
+    expect(owned.why).toContain('inner-moved');
+  }, 120_000);
+
+  it('the tree relocated into the child with its record keeps the hold while its admin directory stands', () => {
+    const { c, s, real } = linked();
+    h.git(s.main, 'worktree', 'move', real, path.join(c.wt, 'relocated'));
+    expect(stanza(s.main, real), 'the CONTROL: git records nothing at the old path').toBe('');
+    expect(fs.existsSync(s.admin), 'the CONTROL: the admin directory stands').toBe(true);
+    held(evalOf(h), s.id, 'relocated with its record');
+    h.git(s.main, 'worktree', 'remove', '--force', path.join(c.wt, 'relocated'));
+    placesAgain('the relocated tree removed with its admin directory');
+  }, 120_000);
+
+  it('a record git still keeps, by the physical path, keeps the hold (A6)', () => {
+    const { s, real } = linked();
+    h.git(s.main, 'worktree', 'lock', real);
+    fs.rmSync(real, { recursive: true, force: true });
+    h.git(s.main, 'worktree', 'prune');
+    expect(stanza(s.main, real), 'the CONTROL: a prune keeps a locked record').toContain('\nlocked');
+    held(evalOf(h), s.id, 'a locked record at the physical path');
+    // The git arm cannot place it either: git's record says where a tree was, not where this spelling led then.
+    h.git(s.main, 'worktree', 'unlock', real);
+    held(evalOf(h), s.id, 'a prunable record under a linked spelling');
+    h.git(s.main, 'worktree', 'prune');
+    placesAgain('git’s record gone');
+  }, 120_000);
+
+  it('a workdirReal that is not the plain path the spelling lands at keeps the hold', () => {
+    const { s, real } = linkedGone();
+    const m = manifestOf(s.id);
+    const parent = path.dirname(real);
+    for (const bad of [null, 7, '', 'still-harbor', `${real}/`, `${parent}//still-harbor`, `${parent}/./still-harbor`,
+      `${parent}/other-leaf`, `/${real}`, `${real}\n`, s.wt]) {
+      writeManifest(s.id, { ...m, workdirReal: bad });
+      held(evalOf(h), s.id, `workdirReal ${JSON.stringify(bad)}`);
+    }
+    writeManifest(s.id, m);
+    placesAgain('the record restored');
+  }, 180_000);
+});
+
 // The stubs every verb call above carries come from `childReclaimFixture.ts`; named here so a reader of this file sees
 // that no unit or pane is touched.
 void CHILD_STUBS;

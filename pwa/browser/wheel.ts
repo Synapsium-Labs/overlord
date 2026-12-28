@@ -78,6 +78,7 @@ for (let i = 1; i <= 8; i += 1) prose(`Prose after the card ${i}`);
 // chips are a one-line reply that fits and a typed reply of 400 words that wraps well past `--well-max` (150 until the
 // desk width, D-8059, widened the column to 1200 and the pane: 150 words no longer passed the cap at 1920). The harness
 // parses `"<question>"=(no option selected) notes: <typed reply>` into the chip (`tool-card.tsx`'s `askAnswers`).
+EVENTS.push({ kind: 'user', uuid: 'request-tall', ts: TS, text: 'Run the long check.' });
 EVENTS.push({ kind: 'tool_use', uuid: 'u2', ts: TS, toolId: 't2', name: 'Bash', input: JSON.stringify({ command: 'npm run tall-check' }) });
 EVENTS.push({
   kind: 'tool_result', ts: TS, toolId: 't2', isError: false,
@@ -94,6 +95,7 @@ const ask = (id: string, question: string, reply: string): void => {
     text: `Your questions have been answered: "${question}"=(no option selected) notes: ${reply}. You can now continue with these answers.`,
   });
 };
+EVENTS.push({ kind: 'user', uuid: 'request-questions', ts: TS, text: 'Confirm the workspaces.' });
 ask('t3', 'Which workspace should the short check run in?', 'chipfit-start project-a');
 for (let i = 1; i <= 5; i += 1) prose(`Prose after the short chip ${i}`);
 ask('t4', 'Which workspace should the long check run in?',

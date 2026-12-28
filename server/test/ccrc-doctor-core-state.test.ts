@@ -916,18 +916,21 @@ describe('ccrc doctor: config', () => {
     expect(r.stdout).not.toMatch(/^(PASS|WARN|FAIL) config: /m);
     expect(lines[i + 1] ?? '').not.toMatch(/^ {2}remedy: /);
     expect(r.stdout).not.toMatch(/ccrc install/);
-    // `fleet` skips on the same box for its own reason (no server address),
-    // `auth` for a third (the session gate is the server's, and nothing on a
-    // fleet host reads `~/.ccrc/auth.scrypt`), `build` for a fourth
-    // (Stage 4, Task 9: no address means no server of its own to compare
-    // against) — and `update-exposure` for a fifth (W4, design 2026-09-20
-    // §12: a box with no server serves no update route to gate), so the
-    // summary proves the runner accepted ALL FIVE skips.
+    // `auth` skips on the same box for its own reason (the session gate is the
+    // server's, and nothing on a fleet host reads `~/.ccrc/auth.scrypt`),
+    // `build` for a third (Stage 4, Task 9: no address means no server of its
+    // own to compare against) — and `update-exposure` for a fourth (W4, design
+    // 2026-09-20 §12: a box with no server serves no update route to gate), so
+    // the summary proves the runner accepted every skip. `fleet` no longer
+    // skips here: this fixture's fleet box holds no agent.env, so it is unpaired
+    // and reads WARN not-paired (host pairing, pair-step, spec section 2.1;
+    // ccrc-doctor-pairing.test.ts pins that arm, and a token there keeps the SKIP).
     expect(r.stdout).toMatch(/^SKIP auth: .*ccrc-agent\.service/m);
     expect(r.stdout).toMatch(/^SKIP build: /m);
     expect(r.stdout).toMatch(/^SKIP update-exposure: .*ccrc-agent\.service/m);
+    expect(r.stdout).toMatch(/^WARN fleet: not-paired /m);
     expect(r.stdout).toMatch(
-      new RegExp(`^summary: \\d+ checks \\(${6 + HEALTHY_SKIPS} skipped\\)`, 'm'));
+      new RegExp(`^summary: \\d+ checks \\(${5 + HEALTHY_SKIPS} skipped\\)`, 'm'));
     expect(r.code).toBe(0);
   });
 
@@ -960,7 +963,7 @@ describe('ccrc doctor: config', () => {
     expect(i, lines.join('\n')).toBeGreaterThan(-1);
     expect(lines[i]).toMatch(/CCRC_FLEET=remote/);
     expect(lines[i + 1]).toBe(
-      '  remedy: set both CCRC_AGENT_URL and CCRC_AGENT_TOKEN in ~/.ccrc/ccrc.env, or set CCRC_FLEET=local');
+      '  remedy: run ccrc pair connect <the fleet box\'s SSH destination> --agent-url <its agent\'s wss:// address> on this box, which writes both (host pairing), or set CCRC_FLEET=local');
     expect(runDoctor(home).code).toBe(1);
   });
 

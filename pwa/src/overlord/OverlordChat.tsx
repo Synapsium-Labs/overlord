@@ -36,12 +36,14 @@ import {
   OFF_RECORD_WORDS, OLDER_MESSAGES_WORDS, OLDER_PAGE_UNREACHABLE_WORDS, READINESS_UNMEASURED_WORDS, READING_WORDS, REPLIES_UNMEASURED_WORDS,
   SHOW_OLDER_WORDS, TOGGLE_HELD_WORDS, ccrcLineWords, mergeLive, messageLinkWords, replyIdsOf, threadTroubleWords, type ChatRow,
 } from './chatWords';
+import { ThroneModes } from './ThroneModes';
 import { genKey, useOverlordChat, type EarlierState, type OverlordChatPort } from './useOverlordChat';
 import { isolatedName } from '../fleet/characterWords';
 import { useSavedName } from '../lib/character';
 import './overlordChat.css';
 
 export interface OverlordChatProps {
+  readonly working?: boolean;
   readonly port: OverlordChatPort;
   /** The current generation's transcript rows, oldest first. */
   readonly live: readonly ChatItem[];
@@ -54,13 +56,15 @@ function Message({ entry }: { entry: Extract<ChatEntry, { kind: 'message' }> }):
   return (
     <article className="oc-msg" aria-label={`Operator message ${row.id}`}>
       <p className="oc-msg-text">{row.text}</p>
-      {(row.cut || row.offRecord) && (
-        <p className="oc-msg-marks">
-          {row.offRecord && <span className="oc-mark">{OFF_RECORD_WORDS}</span>}
-          {row.cut && <span className="oc-mark">{CUT_WORDS}</span>}
-        </p>
-      )}
-      <ChatTicks ticks={ticks} />
+      <div className="oc-delivery">
+        {(row.cut || row.offRecord) && (
+          <p className="oc-msg-marks">
+            {row.offRecord && <span className="oc-mark">{OFF_RECORD_WORDS}</span>}
+            {row.cut && <span className="oc-mark">{CUT_WORDS}</span>}
+          </p>
+        )}
+        <ChatTicks ticks={ticks} />
+      </div>
     </article>
   );
 }
@@ -103,7 +107,7 @@ function Row({ row, sessionId }: { row: ChatRow; sessionId: string }): ReactNode
   }
 }
 
-export function OverlordChat({ port, live, subscribe }: OverlordChatProps): ReactNode {
+export function OverlordChat({ port, live, subscribe, working }: OverlordChatProps): ReactNode {
   const chat = useOverlordChat(port);
   // The chat names its speaker as the operator named the character (delegated rulings PR 1, choice C5), or as today.
   // A saved name is isolated inside the two sentences (review 4849 F9).
@@ -174,6 +178,10 @@ export function OverlordChat({ port, live, subscribe }: OverlordChatProps): Reac
   );
 
   return (
+    <ThroneModes chat={chat} showOlder={showOlder} live={() => {
+      pinned.current = true;
+      if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    }}>
     <section className="oc-chat" aria-label={`Chat with ${speaker}`}>
       <div className="oc-thread" ref={scroller} onScroll={onScroll}>
         {t === null && chat.trouble === null && <p className="oc-quiet" role="status">{READING_WORDS}</p>}
@@ -209,10 +217,12 @@ export function OverlordChat({ port, live, subscribe }: OverlordChatProps): Reac
         {chat.trouble !== null && <p className="oc-quiet" role="status">{threadTroubleWords(chat.trouble, t !== null)}</p>}
       </div>
       {chat.notice !== null && <p className="oc-notice" role="status">{chat.notice}</p>}
+      {working && <div className="oc-working" role="status"><span className="work-pulse" aria-hidden="true" />Working</div>}
       <div className="oc-composer">
         <Composer onRecord={record} onRecordCleared={() => setOffRecord(false)} pending={[]} placeholder={`Message ${speaker}`}
           disabled={!designated} leading={toggle} />
       </div>
     </section>
+    </ThroneModes>
   );
 }

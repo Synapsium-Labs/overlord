@@ -918,3 +918,18 @@ def turn_end_report($w; $k; $id; $stopAt; $max; $since):
         or .key == "toolsCut")))
       + {stopAt: $stopAt} + (if ($since | type) == "number" then {sinceAt: $since} else {} end) + {fromId: $id} | tojson) end;
 def turn_end_skip_key($w): tr_lastkey(tr_rows($w)) // "-";
+
+# @promise CTX-1
+# Use whole tokens from a single request. Keep multiplication exact, including
+# under jq 1.6, and round down so one token short never reaches the threshold.
+def tr_token_count: type == "number" and . >= 0 and . <= 100000000 and floor == .;
+def pressure_percent($size):
+  select(($size | tr_token_count) and tr_token_count and . > 0 and . <= $size)
+  | (100 * . / $size | floor);
+
+def current_pressure:
+  .context_window_size as $size
+  | .current_usage
+  | [.input_tokens, .cache_creation_input_tokens, .cache_read_input_tokens]
+  | map(select(tr_token_count)) | select(length == 3) | add
+  | (pressure_percent($size)) as $pct | [$pct, .];

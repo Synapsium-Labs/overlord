@@ -81,7 +81,8 @@ export type SettingDefault =
   | { kind: 'switch' };                                  // a setting-column switch row's value word, read from SWITCHES
 export type SettingDirection =
   | { kind: 'fixed'; cls: SettingClass }
-  | { kind: 'order'; widening: SettingClass }            // a move later in the words, a larger number, or false to true widens
+  | { kind: 'order'; widening: SettingClass; words?: readonly string[] } // a move later in the words (its own, narrowest
+                                                         // first, else the value's), a larger number, or false to true widens
   | { kind: 'designation'; widening: SettingClass }      // designate widens, retire narrows
   | { kind: 'authority'; move: 'rung' | 'account-set' | 'model-class' | 'decision-row'; widening: SettingClass };
 export interface SettingEntry {
@@ -147,7 +148,8 @@ const BY_HAND_FLEET = 'by hand on the fleet box';
 
 // ── Builders ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const fixed = (cls: SettingClass): SettingDirection => ({ kind: 'fixed', cls });
-const order = (widening: SettingClass): SettingDirection => ({ kind: 'order', widening });
+const order = (widening: SettingClass, words?: readonly string[]): SettingDirection =>
+  (words === undefined ? { kind: 'order', widening } : { kind: 'order', widening, words });
 const lit = (value: SettingLiteral): SettingDefault => ({ kind: 'value', value });
 const AUTO: SettingDefault = { kind: 'auto' };
 const SWITCH_DEFAULT: SettingDefault = { kind: 'switch' };
@@ -173,6 +175,15 @@ const boxValue = (k: BoxSettingName): SettingValue => {
  *  line in step 7, the env-file purge. */
 const boxAuditStep = (k: BoxSettingName): number => (BOX_SETTING_TABLE[k].family === 'browser-tools' ? 3 : 7);
 
+/** The box keys whose words open or close a protection, narrowest first (settings-3b): a move to a later word, or a clear
+ *  back to the default where the default is the open word, widens, so Apply asks the step-up for it. `CCRC_ADMIN_MERGE`'s
+ *  `auto` (ccd's default) lets the admin-merge door merge past review; `off` stops it. Every other box key is ordinary. */
+const BOX_PROTECTION_ORDER: Readonly<Partial<Record<BoxSettingName, readonly string[]>>> = { CCRC_ADMIN_MERGE: ['off', 'auto'] };
+const boxDirection = (k: BoxSettingName): SettingDirection => {
+  const words = BOX_PROTECTION_ORDER[k];
+  return words === undefined ? fixed('ordinary') : order('widening', words);
+};
+
 /** Every box key the spec does not keep and the test box does not own, under `retiring.<node>`, by its own name. */
 const retiringBoxEntries = (): SettingEntry[] => (Object.keys(BOX_SETTING_TABLE) as BoxSettingName[])
   .filter((k) => KEPT_BOX_PATHS[k] === undefined && !TESTBOX_KEYS.has(k))
@@ -180,7 +191,7 @@ const retiringBoxEntries = (): SettingEntry[] => (Object.keys(BOX_SETTING_TABLE)
     const shown = BOX_SETTING_TABLE[k].cls === 'value';
     return {
       path: `retiring.<node>.${k}`, section: 'retiring', owner: 'C7', door: shown ? 'ccrc settings set' : 'ccrc.env by hand',
-      place: AT_BOX, value: boxValue(k), default: AUTO, direction: fixed('ordinary'), yoursAlone: true,
+      place: AT_BOX, value: boxValue(k), default: AUTO, direction: boxDirection(k), yoursAlone: true,
       write: shown ? 'writable' : 'never', box: k, auditStep: boxAuditStep(k),
     };
   });

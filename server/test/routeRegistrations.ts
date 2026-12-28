@@ -62,6 +62,14 @@ export const GATEWAY_SRC = read('server/src/kit/gatewayRoutes.ts');
  *  behind the account gate, registered from `server.ts`. Read as a lane source of its own so that "none consults the box token"
  *  is a measured zero over the file that holds them, and the census can hold `KIT_OAUTH_DOORS` to it in both directions. */
 export const KIT_OAUTH_SRC = read('server/src/kit/oauthRoutes.ts');
+/** A further file that registers routes (Kit W25, Task 7): the package install doors, four doors behind the account gate (Confirm with
+ *  the step-up when it widens), registered from `server.ts`. Read on its own so that "none consults the box token" is a measured zero
+ *  over the file that holds them, and the census can hold `KIT_INSTALL_DOORS` to it in both directions. */
+export const KIT_INSTALL_SRC = read('server/src/kit/installRoutes.ts');
+/** A further file that registers routes (Kit wave 23, Task 8): the twg sign-in's five doors behind the account gate (the sign-in with
+ *  the step-up), registered from `server.ts`. Read on its own so that "none consults the box token" is a measured zero over the file
+ *  that holds them, and the census can hold `KIT_TWG_DOORS` to it in both directions. */
+export const KIT_TWG_SRC = read('server/src/kit/twgRoutes.ts');
 /** The TWELFTH file that registers routes and the ninth lane source (D-8181): the plan verbs' seven. `plan show` is a session-or-token
  *  read and the six writes are box-token lanes, every one consulting `checkMailToken` in its own registration. */
 export const PLAN_SRC = read('server/src/coord/planRoutes.ts');

@@ -13,6 +13,8 @@ import { operatorAsk } from './rollup';
 import { claimedRunsOf, runsByProgram } from './runWords';
 import { rowStateWord } from './sessionFacts';
 import { sessionLabel } from './sessionLabel';
+import { projectTree, treeSessions } from '../ledgers/projectTree';
+import { readValue, useProjectsStore } from '../stores/projects';
 import { useHeard } from './useHeard';
 
 export function FleetLanding({ fallback }: { fallback: ReactNode }): ReactNode {
@@ -28,9 +30,17 @@ const TONES: Record<ProgHue, string> = {
 
 function useCoordinators() {
   const { sessions, runs } = useHeard(useFleetStore);
+  const index = readValue(useProjectsStore(s => s.products));
+  const rows = readValue(useProjectsStore(s => s.programmes));
   const waiting = useFleetStore((s) => s.waiting);
   return useMemo(() => {
     if (!sessions) return [];
+    const owners = new Map<string, string>();
+    if (index) {
+      const groups = projectTree({ products: index.products, unassigned: index.unassigned, rows, sessions,
+        runs: runs ?? [], items: waiting?.items ?? [], portfolioOrder: [], waitingOf: () => null });
+      for (const group of groups) for (const s of treeSessions([group])) owners.set(s.id, group.name);
+    }
     const hues = fleetHues(runs ?? []);
     const asks = waiting && needsYou(waiting.items, sessions, runs ?? []);
     // Only the fleet's designation qualifies. A worker may also claim runs.
@@ -44,10 +54,11 @@ function useCoordinators() {
       });
       const lead = claims.length ? hues.get(leadFacts(claims).slug) : undefined;
       const attention = operatorAsk(session) || !!session.limitWait || programmes.some(p => p.count);
-      const terms = [session.project, name, session.id, session.tasks?.active, session.askSummary, ...programmes.flatMap(p => [p.slug, p.title, ...p.blockers.map(b => b.title)])];
-      return { session, name, programmes, lead, attention, search: terms.join(' ').toLowerCase() };
-    }).sort((a, b) => a.session.project.localeCompare(b.session.project) || a.name.localeCompare(b.name));
-  }, [sessions, runs, waiting]);
+      const project = owners.get(session.id) ?? session.project;
+      const terms = [project, name, session.id, session.tasks?.active, session.askSummary, ...programmes.flatMap(p => [p.slug, p.title, ...p.blockers.map(b => b.title)])];
+      return { session, name, project, programmes, lead, attention, search: terms.join(' ').toLowerCase() };
+    }).sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
+  }, [sessions, runs, waiting, index, rows]);
 }
 
 type Coordinator = ReturnType<typeof useCoordinators>[number];
@@ -83,7 +94,7 @@ function CoordinatorRow({ row }: { row: Coordinator }): ReactNode {
   const state = rowStateWord(session);
   return (
     <div className="coord-row">
-      <BareRow className="coord-entry" aria-label={`Open ${name} in ${session.project}, ${state}`}
+      <BareRow className="coord-entry" aria-label={`Open ${name} in ${row.project}, ${state}`}
         onClick={() => navigate(sessionPath(session.id))}>
         <span className={`coord-symbol ${lead ? TONES[lead] : 'bg-raised'}`}><Icon name="network" /></span>
         <span className="coord-identity">
@@ -157,17 +168,17 @@ export function CoordinatorDirectory({ fallback }: { fallback: ReactNode }): Rea
   const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [scope, setScope] = useState('');
   if (!rows.length) return fallback;
-  const names = new Set(rows.map(row => row.session.project));
+  const names = new Set(rows.map(row => row.project));
   const selected = names.has(scope) ? scope : '';
   const term = query.trim().toLowerCase();
   const projects = new Map<string, Coordinator[]>();
   let waiting = 0;
   for (const row of rows) {
-    if (selected && row.session.project !== selected) continue;
+    if (selected && row.project !== selected) continue;
     if (!row.search.includes(term)) continue;
     if (row.attention) waiting++;
     else if (onlyWaiting) continue;
-    const project = row.session.project;
+    const project = row.project;
     const group = projects.get(project) ?? [];
     group.push(row);
     projects.set(project, group);

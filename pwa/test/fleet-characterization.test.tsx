@@ -101,7 +101,7 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
     "doors": [
       "go-settings|Settings|",
       "new-session|New session|",
-      "go-projects|Projects|", // first since programme console C1 (design 2026-12-15 §6 call 11), Waiting next, then the Fleet
+      "go-projects|Programmes|", // first since programme console C1 (design 2026-12-15 §6 call 11), Waiting next, then the Fleet
       "go-waiting|Waiting|",
       "go-fleet|Fleet|page",
       // Programme console C6: Inbox, Runs, Accounts and Docs are rows of the More sheet (More runs no command, so it is no
@@ -114,14 +114,14 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
     "view": "fleet",
     "headers": [
       // Programme console C6: the bar is Projects and the Machinery menu (design 2026-12-15 §6 call 11).
-      ">Overlord_ProjectsMachinery⌘KSettings+New sessionchecking accounts…"
+      ">Overlord_ProgrammesMachinery⌘KSettings+New sessionchecking accounts…"
     ],
     "column": "2 sessions · 1 waitingRuns · —AutomaticNeeds you1Idle1▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···",
     "rows": [
       "▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···"
     ],
     "doors": [
-      "go-projects|Projects|", // the desk's first place since programme console C1
+      "go-projects|Programmes|", // the desk's first place since programme console C1
       // Programme console C6: Waiting on you is the bell's (C2), and Inbox, Runs, Flows, Accounts and Docs are rows of the
       // Machinery menu, drawn only while it is open.
       "open-palette|Search and commands|",

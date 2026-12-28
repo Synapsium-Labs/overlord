@@ -1,3 +1,4 @@
+import { programmeFixture, clearProgrammeFixture } from './answeredProgrammeFixture';
 // What a skin switch preserves (spec §5.4; D-5466, D-5467; W2 Task S2b).
 //
 // A switch changes which parts the shared frame places, never the frame, the
@@ -202,6 +203,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  clearProgrammeFixture();
   vi.unstubAllGlobals();
   navigate('/');
   act(() => useFleetStore.setState({ sessions: [], conn: 'connecting', notices: [], blocked: false, pools: null }));
@@ -598,7 +600,9 @@ describe('the programme plan in a session\'s overview card', () => {
     act(() => useFleetStore.setState({ conn: 'open', runs, runsFrameSeen: true }));
     act(() => useFleetStore.setState({ sessions: withRunBinding(rows.map((r) => ({ ...r, status: 'idle' as const })), runs) }));
     navigate(`/s/${session.id}`);
+    const answer = programmeFixture('prog-a', runs.length ? COORDINATOR.id : null);
     render(<App />);
+    answer();
     act(() => getSessionStore(session.id).setState({ uuid: 'u1', status: 'idle', events: EVENTS }));
   };
   /** A fine pointer, at a desk width (`(min-width: 900px)` matches) or a phone's. */

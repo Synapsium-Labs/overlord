@@ -640,6 +640,13 @@ const SIZING_SCRIPT_RUN = new RegExp(RUN_LEAD + RUN_WRAP + String.raw`(?:(?:sour
  *  over-refusal, kept for a simple row). The verb lives in `ccd/ccrc` itself, so there is no settings script row: `bash ccd/ccrc
  *  settings set …` is the same row (`RUN_WRAP`, and `RUN_CCRC`'s optional path prefix). The hook's `SETV` and `SETANY` are the twins. */
 const SETTINGS_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`settings\s+${RUN_FLAGS}(?:(?:set|apply)(?![\w-])|\$)`);
+/** `ccrc pair preflight`, `status` and `connect` (host pairing, pair-step; spec 2026-12-21 D12): the installer verb that pairs
+ *  the two boxes, the only writer of the pairing keys on both, refused inside a session by `ccrc` itself in all three sub-words.
+ *  The settings row's shape, read at the command position, with the same `\$` arm; bare `ccrc pair` (a usage refusal that runs
+ *  nothing) stays open. It carries the settings row's residuals, measured on it (`approvalguard.test.ts`). The hook's `PAIRV`
+ *  and `PAIRANY` are the twins. */
+const PAIR_ANY = new RegExp(`${WBA}${NAMES('ccrc')}\\s+(?:-\\S+\\s+){0,32}pair\\s+(?:-\\S+\\s+){0,32}(?:(?:preflight|status|connect)(?![\\w-])|\\$)`);
+const PAIR_VERB_RUN = new RegExp(RUN_LEAD + RUN_WRAP + RUN_CCRC + String.raw`pair\s+${RUN_FLAGS}(?:(?:preflight|status|connect)(?![\w-])|\$)`);
 
 /** Every forbidden shape, matched anywhere in a Bash command's text (spec §6.5 "forbidden"). Each test is linear in
  *  the text's length (D-5299). */
@@ -662,6 +669,7 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
   { why: 'ccrc sizing apply', test: runsAtCommand('sizing', SIZING_VERB_RUN, SIZING_ANY) },
   { why: 'a direct run of the sizing script', test: runsAtCommand('ccrc-sizing', SIZING_SCRIPT_RUN, SIZING_SCRIPT_ANY) },
   { why: 'ccrc settings set or apply', test: runsAtCommand('settings', SETTINGS_VERB_RUN, SETTINGS_ANY) },
+  { why: 'ccrc pair', test: runsAtCommand('pair', PAIR_VERB_RUN, PAIR_ANY) },
   ...[
     { why: 'tmux', re: new RegExp(`${WB}tmux(?=$|[\\s;&|)'"])`) },
     { why: 'a registry path', re: /\/\.(?:cc-sessions|cc-limits|ccrc)(?![\w.-])/ },
@@ -689,6 +697,9 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
     // match stays linear. Bash text and MCP string leaves only: any other tool naming it escalates (spec §4.5).
     { why: 'a workflow control', re: /\/api\/sessions\/['"]?[^/\s'"]+['"]?\/workflows\/['"]?[^/\s'"]+['"]?\/control(?![\w-])/ },
   ].map(({ why, re }) => ({ why, test: (t: string) => re.test(t) })),
+  // Kit wave 25: a pull writes the package store under `~/.ccrc/kit/`, whose hooks run code, so it is the operator's
+  // (`ccrc testbox-admin kit-pull`, both names, and the direct script). Its own row, beside no other.
+  { why: 'ccrc testbox-admin kit-pull', test: kitPullRow() },
   ...[
     { why: 'a session unit or the tmux scope', sep: /\n/,
       head: new RegExp(`${WB}(?:systemctl|systemd-run|kill|pkill|killall)(?![\\w-])`), tail: g('claude-session@|ccrc|overlord|tmux') },
@@ -700,6 +711,16 @@ export const FORBIDDEN_PATTERNS: readonly { readonly why: string; readonly test:
 ];
 
 const isForbiddenText = (text: string): boolean => FORBIDDEN_PATTERNS.some((p) => p.test(text));
+
+/** `ccrc testbox-admin kit-pull` under either command name, path-qualified or not, with flags between the words, and the
+ *  direct script `ccrc-testbox-admin kit-pull` in any path: read at the command position, after wrappers, by the shared
+ *  reading of `runsAtCommand`. `status`, `build-copy` and the other subs stay open. A function declaration, so the row in
+ *  `FORBIDDEN_PATTERNS` above reads it before this line runs. The session hook's `CCD_KITPULL_RE` is the twin. */
+function kitPullRow(): (text: string) => boolean {
+  const head = String.raw`(?:(?:\S*/)?${NAMES('ccrc')}\s+${RUN_FLAGS}testbox-admin|(?:\S*/)?ccrc-testbox-admin)\s+${RUN_FLAGS}kit-pull(?![\w-])`;
+  const anyHead = String.raw`(?:${NAMES('ccrc')}\s+(?:-\S+\s+){0,32}testbox-admin|ccrc-testbox-admin)\s+(?:-\S+\s+){0,32}kit-pull(?![\w-])`;
+  return runsAtCommand('kit-pull', new RegExp(RUN_LEAD + RUN_WRAP + head), new RegExp(WBA + anyHead));
+}
 
 const PATH_FIELDS = ['file_path', 'path', 'notebook_path'] as const;
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);

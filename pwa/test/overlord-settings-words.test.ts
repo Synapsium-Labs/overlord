@@ -9,7 +9,7 @@ import {
 } from '../src/lib/api';
 import {
   NOT_SET, OVERLORD_SETTINGS_WORDS as W, accountSetAnswerWords, backstopOf, backstopWords, billingWordOf, continuityWordOf,
-  editedSetOf, holdLaneOfItem, holdLineOf, holdsOf, modelAnswerWords, overlordGateOf, overlordStatusOf, retentionChoicesOf,
+  editedSetOf, holdLaneOfItem, holdLineOf, holdSinceLineOf, holdsOf, modelAnswerWords, overlordGateOf, overlordStatusOf, retentionChoicesOf,
   retentionOf, retentionWords, retireAnswerOf, retireOffered, retireWords, sameSet, setBoxesOf, settingsWarningText, storeAnswered,
   zoneChoicesOf,
 } from '../src/overlord/overlordSettingsWords';
@@ -217,10 +217,23 @@ describe('the account facts', () => {
 describe('the account holds', () => {
   it('reads the standing holds, and a row it cannot read makes the answer unreadable', () => {
     expect(holdsOf({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', startId: 1, heldAt: AT }] }))
-      .toEqual([{ lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: AT }]);
+      .toEqual([{ lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: AT, checks: null }]);
     expect(holdsOf({ ok: true, holds: [] })).toEqual([]);
     expect(holdsOf({ ok: true, holds: [{ lane: 'lane-a' }] })).toBeNull();
     expect(holdsOf({ ok: true })).toBeNull();
+  });
+
+  it('says since when a hold stands with each recorded check, and never guesses, drops or draws a part it cannot read (#5570)', () => {
+    const dateOf = (ms: number): string => `day ${ms}`;
+    const line = (checks: unknown): string => {
+      const read = holdsOf({ ok: true, holds: [{ lane: 'lane-a', cause: 'launch-profile-unmet', heldAt: 5, ...(checks === undefined ? {} : { checks }) }] });
+      return holdSinceLineOf(read![0]!, dateOf);
+    };
+    const tools = { check: 'tools', reason: 'not-in-profile' };
+    expect(line([tools, { check: 'skills', reason: 'not-loaded' }])).toBe('Held since day 5: tools failed (not in the profile); skills failed (not loaded)');
+    for (const none of [undefined, null, []]) expect(line(none)).toBe('Held since day 5: check not recorded');
+    expect(line([tools, { check: 'stray-check', reason: 'stray-reason' }])).toBe('Held since day 5: tools failed (not in the profile); a recorded check could not be read');
+    for (const bad of ['unreadable', {}, 7, [{ check: 'tools', reason: 'unmeasured' }]]) expect(line(bad)).toBe('Held since day 5: a recorded check could not be read');
   });
 
   it('words a hold, an unknown cause raw', () => {

@@ -1,0 +1,27 @@
+{
+  "base": "db8c7494c8afd09e7bb86b60c2d5bcbb5a33292e",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "settings-sign-in",
+      "id": "SSIGN-1",
+      "tbd": "TBD-details"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S64",
+      "tbd": "TBD-count"
+    },
+    {
+      "id": "OVD-S65",
+      "tbd": "TBD-entry"
+    },
+    {
+      "id": "OVD-S66",
+      "tbd": "TBD-depart"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-passkey-details-on-demand-design.md"
+}

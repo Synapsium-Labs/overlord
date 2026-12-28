@@ -493,6 +493,231 @@ const GH_REPO = 'https://cli.github.com/packages/rpm/gh-cli.repo';
 const GH_REPO_PLAN = `install.sh: plan: add the repository gh comes from: install dnf's config-manager plugin, then add ${GH_REPO}`;
 const APT_FULL = 'git tmux jq rsync curl util-linux python3 python3-venv diffutils gh';
 
+// A fresh Server before either role exists (#5692). Keep the bootstrap's isolated PATH and
+// release recorders. Only the SSH client is simulated. Configuration, diagnostics and
+// remote output are independent, so a successful lookup cannot stand in for a connection.
+function routeMachine(o: MachineOpts = {}): Machine {
+  const m = machine(o);
+  rmSync(join(m.home, '.local', 'bin', 'ccrc'));
+  mkdirSync(join(m.home, '.ssh'), { mode: 0o700 });
+  stub(m.bin, 'ssh', [
+    'printf "%s\\0" "$@" >> "$CCRC_TEST_REC/ssh-argv"',
+    'printf "\\0" >> "$CCRC_TEST_REC/ssh-argv"',
+    'for arg do',
+    '  if [ "$arg" = -G ]; then',
+    '    printf "%s\\n" "hostname fleet-a.example.invalid" "port 2222" "user user-a" "hostkeyalias fleet-key"',
+    '    if [ -n "$ROUTE_SOCKET" ]; then printf "controlpath %s\\n" "$ROUTE_SOCKET"; fi',
+    '    exit 0',
+    '  fi',
+    'done',
+    'printf "%s" "$ROUTE_ERR" >&2',
+    'printf "%s" "$ROUTE_OUT"',
+    'exit "$ROUTE_RC"',
+  ].join('\n'));
+  m.env.ROUTE_ERR = 'Permission denied (publickey).\r\n';
+  m.env.ROUTE_OUT = '';
+  m.env.ROUTE_RC = '255';
+  return m;
+}
+
+describe('install.sh bootstrap: fresh Server fixture', () => {
+  it('keeps the local survey independent of SSH and the installed CLI', () => {
+    const m = routeMachine();
+    const before = trees(m);
+    for (const run of [runFile, runPipe]) {
+      const r = run(m);
+      expect(r.code).toBe(2);
+      expect(r.stdout).toMatch(/^install\.sh: survey: /m);
+      expect(existsSync(join(m.rec, 'ssh-argv'))).toBe(false);
+      expect(trees(m)).toEqual(before);
+    }
+  });
+
+  it('records argument boundaries and separates alias resolution from authentication', () => {
+    const m = routeMachine();
+    expect(runShell(m, 'ssh -G fleet-a')).toEqual({
+      code: 0, stdout: 'hostname fleet-a.example.invalid\nport 2222\nuser user-a\nhostkeyalias fleet-key\n', stderr: '',
+    });
+    expect(runShell(m, 'ssh fleet-a "id -un"')).toEqual({
+      code: 255, stdout: '', stderr: 'Permission denied (publickey).\r\n',
+    });
+    expect(readFileSync(join(m.rec, 'ssh-argv'), 'utf8')).toBe('-G\0fleet-a\0\0fleet-a\0id -un\0\0');
+  });
+});
+
+// OpenSSH transcripts for the fresh Server checks. The private key is made under
+// the fixture HOME and used only by ssh-keygen. The SSH stand-in never reads it.
+function routeFixture() {
+  const args = ['--pair-preflight', 'user-a@fleet-a', '--json'];
+  const hostKey = 'SHA256:' + 'A'.repeat(43);
+  const offered = 'debug1: Server host key: ssh-ed25519 ' + hostKey + '\r\n';
+  const trusted = offered + "debug1: Host 'fleet-key' is known and matches the ED25519 host key.\r\n";
+  const identity = '0123456789abcdef'.repeat(2);
+  const account = 'user-a';
+  const reply = identity + '\n' + account + '\n';
+
+  function check(m: Machine, run: typeof runPipe, code: number, answer: object): void {
+    const before = trees(m);
+    const result = run(m, args);
+    // Compare privately so a failed assertion never prints the disposable key.
+    expect(JSON.stringify(trees(m)) === JSON.stringify(before), 'HOME or TMPDIR changed').toBe(true);
+    expect(readdirSync(m.rec).filter(name => name !== 'ssh-argv')).toEqual([]);
+    expect(result.code).toBe(code);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/^\{[^\n\r]*\}\n$/);
+    expect(JSON.parse(result.stdout)).toEqual(answer);
+  }
+
+  function route(stderr: string, stdout = '', status = 255, opts: MachineOpts = {}): Machine {
+    const m = routeMachine({ ...opts, missing: ['timeout'] });
+    for (const tool of ['awk', 'cat', 'id', 'stat', 'ssh-keygen', 'wc']) {
+      if (!existsSync(join(m.bin, tool))) symlinkSync(realPath(tool), join(m.bin, tool));
+    }
+    Object.assign(m.env, { ROUTE_ERR: stderr, ROUTE_OUT: stdout, ROUTE_RC: String(status) });
+    return m;
+  }
+
+  function overlongRoute(): Machine {
+    const m = route('', '', 255);
+    const suffix = '/.ssh/ccrc-pair-' + 'c'.repeat(40);
+    m.home = join(m.base, 'long-home-' + 'a'.repeat(40));
+    m.env.HOME = m.home;
+    mkdirSync(join(m.home, '.ssh'), { recursive: true, mode: 0o700 });
+    const file = join(m.home, '.ssh', 'id_ed25519');
+    const key = runShell(m, 'ssh-keygen -qt ed25519 -N fixture -C user-a -f "$HOME/.ssh/id_ed25519"');
+    if (key.code !== 0) throw new Error('could not generate disposable identity');
+    const fingerprint = runShell(m, 'ssh-keygen -lf "$HOME/.ssh/id_ed25519.pub"').stdout.split(' ')[1];
+    if (!fingerprint) throw new Error('missing disposable identity fingerprint');
+    m.env.ROUTE_ERR = trusted + 'debug1: Server accepts key: ' + file + ' ED25519 ' + fingerprint
+      + '\r\nuser-a@fleet-a: Permission denied (publickey).\r\n';
+    m.env.ROUTE_SOCKET = m.home + suffix;
+    if (Buffer.byteLength(m.env.ROUTE_SOCKET) <= 90) throw new Error('expected an overlong socket');
+    return m;
+  }
+
+  return { route, overlongRoute, check, offered, trusted, reply, identity, account, hostKey };
+}
+
+describe('fresh Server SSH transcripts', () => {
+  it('keeps remote identity output and verified host diagnostics on separate streams', () => {
+    const { route, trusted, reply } = routeFixture();
+    const m = route(trusted, reply, 0);
+    expect(runShell(m, 'ssh user-a@fleet-a')).toEqual({ code: 0, stdout: reply, stderr: trusted });
+  });
+
+  it('reports the expanded path and a locked identity without exposing its contents', () => {
+    const { overlongRoute } = routeFixture();
+    const m = overlongRoute();
+    const config = runShell(m, 'ssh -G user-a@fleet-a');
+    expect(config.code).toBe(0);
+    expect(config.stdout).toContain('controlpath ' + m.env.ROUTE_SOCKET + '\n');
+    const auth = runShell(m, 'ssh user-a@fleet-a');
+    expect(auth.code).toBe(255);
+    expect(auth.stdout).toBe('');
+    expect(auth.stderr).toContain('Server accepts key: ');
+    expect(auth.stderr).toContain('Permission denied (publickey).');
+    expect(auth.stderr.includes('PRIVATE KEY')).toBe(false);
+  });
+});
+
+describe('install.sh --pair-preflight: check the route before either install', () => {
+  // @promise OVD-S163
+  it.fails('keeps an offered key untrusted and requires a fresh verified answer after handoff', () => {
+    const { route, check, offered, trusted, reply, identity, account, hostKey } = routeFixture();
+    const m = route(offered + 'No ED25519 host key is known for fleet-key and you have requested strict checking.\r\n'
+      + 'Host key verification failed.\r\n');
+    check(m, runPipe, 14, { preflight: 'needs-terminal', reason: 'first-contact', offeredKey: hostKey });
+    Object.assign(m.env, { ROUTE_ERR: trusted, ROUTE_OUT: reply, ROUTE_RC: '0' });
+    check(m, runPipe, 0, { preflight: 'reachable', identity, account, hostKey });
+  });
+
+  // @promise OVD-S161
+  it.fails('reads the actual remote identity and negotiated key on a clean Server, from file and pipe', () => {
+    const { route, check, trusted, identity, account, hostKey } = routeFixture();
+    for (const run of [runFile, runPipe]) {
+      for (const opts of [{}, { os: 'macos', arch: 'arm64' }] as const) {
+        for (const id of [identity, 'fedcba9876543210'.repeat(2), '01234567-89AB-CDEF-0123-456789ABCDEF']) {
+          const m = route(trusted, id + '\n' + account + '\n', 0, opts);
+          check(m, run, 0, { preflight: 'reachable', identity: id, account, hostKey });
+        }
+      }
+    }
+  });
+
+  // @promise OVD-S162
+  it.fails('refuses changed and revoked keys, transport failures and unproven denials without terminal advice', () => {
+    const { route, check, offered, trusted } = routeFixture();
+    check(route('interrupted\n', '', 130), runPipe, 12, { preflight: 'unreachable' });
+    for (const diagnostic of [
+      offered + '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+      offered + '@       WARNING: REVOKED HOST KEY DETECTED!               @',
+      'Connection timed out', 'Connection refused', 'Host key verification failed.',
+      trusted + 'Permission denied (publickey).', 'Permission denied (publickey).',
+    ]) {
+      check(route(diagnostic + '\r\n'), runPipe, 12, { preflight: 'unreachable' });
+    }
+  });
+
+  // @promise OVD-S164
+  it.fails('requires one complete identity answer and positive verification of a single negotiated key', () => {
+    const { overlongRoute, route, check, identity, reply, offered, trusted, hostKey } = routeFixture();
+    check(overlongRoute(), runPipe, 13, { preflight: 'unmeasured' });
+    for (const output of ['', reply + reply, 'bad\nuser-a\n', identity + '\nother\n', reply + 'extra\n']) {
+      check(route(trusted, output, 0), runPipe, 13, { preflight: 'unmeasured' });
+    }
+    for (const diagnostic of [offered, '', offered.replace(hostKey, 'SHA256:' + 'B'.repeat(43)) + trusted]) {
+      check(route(diagnostic, reply, 0), runFile, 13, { preflight: 'unmeasured' });
+    }
+    const missing = route('', '', 255);
+    rmSync(join(missing.bin, 'ssh'));
+    check(missing, runPipe, 13, { preflight: 'unmeasured' });
+  });
+
+  // @promise OVD-S165
+  it.fails('validates before external calls and isolates direct probes from configured sharing and forwarding', () => {
+    const { route, check, trusted, reply, identity, account, hostKey } = routeFixture();
+    const invalid = routeMachine();
+    traceStubs(invalid);
+    const before = trees(invalid);
+    for (const bad of [
+      [], ['--json'], ['fleet-a'], ['fleet-a', '--json', '--yes'], ['fleet-a', '--json', '--json'],
+      ['fleet-a', '--json', '--pair-preflight', 'fleet-b'],
+      ...['', '-o', '@host', 'a b', 'host:22', 'user@/path', 'a;false', 'a..b', 'x'.repeat(256)].map(dest => [dest, '--json']),
+    ]) {
+      expect(runFile(invalid, ['--pair-preflight', ...bad]).code).toBe(2);
+    }
+    expect(trees(invalid)).toEqual(before);
+    expect(readdirSync(invalid.rec)).toEqual([]);
+    const m = route(trusted, reply, 0);
+    writeFileSync(join(m.home, '.ssh', 'config'), 'Host *\n ControlMaster auto\n ControlPath shared\n ForwardAgent yes\n ForwardX11 yes\n');
+    check(m, runPipe, 0, { preflight: 'reachable', identity, account, hostKey });
+    const calls = readFileSync(join(m.rec, 'ssh-argv'), 'utf8').split('\0\0').filter(Boolean)
+      .map(call => call.split('\0')).filter(argv => !argv.includes('-G'));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const argv of calls) {
+      const dest = argv.indexOf('user-a@fleet-a');
+      expect(dest).toBeGreaterThan(0);
+      const options: string[] = [];
+      for (let i = 0; i < dest; i++) {
+        if (argv[i] === '-o') {
+          i++;
+          options.push(argv[i]);
+        } else if (argv[i].startsWith('-o')) options.push(argv[i].slice(2));
+      }
+      // A later duplicate cannot repair an unsafe first value.
+      for (const option of ['StrictHostKeyChecking=yes', 'BatchMode=yes', 'ControlMaster=no', 'ControlPath=none',
+        'IdentityAgent=none', 'ForwardAgent=no', 'ClearAllForwardings=yes', 'ForwardX11=no',
+        'PermitLocalCommand=no', 'UpdateHostKeys=no']) {
+        const key = option.split('=')[0].toLowerCase();
+        expect(options.filter(value => value.split('=')[0].toLowerCase() === key)).toEqual([option]);
+      }
+      for (const key of ['UserKnownHostsFile', 'GlobalKnownHostsFile']) {
+        expect(options.filter(value => value.startsWith(key + '='))).toHaveLength(1);
+      }
+    }
+  });
+});
+
 describe('install.sh bootstrap: the pipe, closed stdin and the terminal', () => {
   it('cat install.sh | bash with no terminal: prints the plan, asks nothing, exits 2, changes nothing', () => {
     const m = machine();

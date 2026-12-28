@@ -1,3 +1,4 @@
+import type { ConversationProgramme } from './ConversationProgramme';
 // The session header's view (W2 Task S7a, D-5471): everything `SessionHeader` shows, derived in one pure function.
 //
 // Both skins' session chrome render from this (Refined's short header, S7c; Instrument's header row, S12), so a word,
@@ -27,7 +28,8 @@ import type { Coordination } from '../fleet/fleetTree';
 import type { Fact, SessionFactSet } from '../fleet/sessionFacts';
 import { liveStatus } from './liveStatus';
 import { sessionMenu, type SessionMenuEntry } from './sessionMenu';
-import { generationLineOf, type GenerationLine } from './generationWords';
+import { generationLineOf, renewLine, type GenerationLine } from './generationWords';
+import { RENEW_ROW_NONE, type RenewRow } from './renewRequest';
 
 /** The effort chip's word before the pane reports an effort. The routing line says the same word on its effort door
  *  (`routingLine.ts`), so it is spelled here once. */
@@ -52,10 +54,13 @@ export interface SessionHeaderViewInput {
   finePointer: boolean;
   /** The session's programme, its slug (`sessionProgramme`, read off its fleet row and the runs) and its title
    *  (`programmeTitle`), or `null`/absent: in none. */
-  programme?: { readonly slug: string; readonly title: string } | null;
+  programme?: ConversationProgramme | null;
   /** What the routing record says of each field beyond its value, in words (`routingLine`'s `chipMarks`, wave 231): the
    *  model and effort chips' pending marks say them. Absent: nothing to say. */
   marks?: ChipMarks;
+  /** What the Renew now row says of this session's request (wave 410, `renewRequest.ts#renewRowOf`): its gate and its words.
+   *  Absent: no request. */
+  renew?: RenewRow;
 }
 
 /** The words the model and effort chips' pending marks say for the routing record (wave 231, spec §2.8: the Routing section
@@ -294,7 +299,7 @@ export function deepLinkFallback(
 
 export function sessionHeaderView({
   session, status, statusUpdatedAt, queuedField = null, fallback, roster = [], repo = null, coordination = null,
-  facts = null, now, finePointer, programme = null, marks = NO_MARKS,
+  facts = null, now, finePointer, programme = null, marks = NO_MARKS, renew = RENEW_ROW_NONE,
 }: SessionHeaderViewInput): SessionHeaderView {
   // Live stream status wins; the fleet snapshot fills in before it connects (`liveStatus`, the screen's one derivation).
   const st: SessionStatus | null = liveStatus(status, session);
@@ -395,9 +400,9 @@ export function sessionHeaderView({
 
   const fault = facts === null ? null : cardFacts(facts).marker;
   return {
-    title, crumb, renames: workspace, coordinatorRole: facts?.coordinatorRole === true, chips, menu: sessionMenu(session),
+    title, crumb, renames: workspace, coordinatorRole: facts?.coordinatorRole === true, chips, menu: sessionMenu(session, renew),
     browserRow: session,
-    generation: generationLineOf(session),
+    generation: renewLine(generationLineOf(session), renew),
     stop: { shown: !finePointer, enabled: busy },
     programme: programme !== null && programmeIsOpenable(programme.slug) ? programme : null,
     fault,

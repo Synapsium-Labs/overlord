@@ -256,6 +256,15 @@
 .overview .insp-goals-all {
   justify-self: start;
 }
+/* A linked programme gains a navigation row. Tighten only the surrounding
+   whitespace on phones so all four goals retain full-size touch targets. */
+.overview--sheet .insp-section[data-section="programme"]:has(.conversation-trail) {
+  padding-block: var(--sp-1);
+  gap: 0;
+}
+.overview--sheet [data-section="programme"] .insp-body:has(.conversation-trail) {
+  gap: var(--sp-1);
+}
 /* Programme goals (wave 233): the title takes only the remaining space; the bar and percentage stay aligned.
    The hidden name on an unlinked row is positioned within that row, not relative to the sheet. */
 .overview .insp-goals {
@@ -545,6 +554,19 @@
   border-radius: var(--r-md);
   text-decoration: none;
   text-align: start;
+}
+/* RENEW NOW'S WORDS (wave 410, plan step 5; fix round 1 of review 6536): the generation's words after the label are the longest a
+   door row carries (a request's outcome, the generation, a due and a hold-off), so on that row the label keeps its width and
+   the words take the rest and wrap inside the row: "Renew now" is never cut to an ellipsis, and the words never run past the
+   card (`browser/renew-control-look.browser.test.ts`). */
+.overview .insp-doors .insp-link--worded .insp-row-label {
+  flex: none;
+}
+.overview .insp-doors .insp-link--worded .insp-switch-word {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-block: var(--sp-1);
+  overflow-wrap: anywhere;
 }
 .overview .insp-doors .insp-link:focus-visible,
 .overview .helpers-strip .helper-open:focus-visible {
