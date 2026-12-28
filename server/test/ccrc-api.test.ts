@@ -340,6 +340,8 @@ describe('the closed route table', () => {
     [['comments', 'answer', '7', '--json', '-'], 'POST', '/api/doc-comments/7/answer'],
     // The kit a hand run starts with (Kit W3 PR B): the role and the project in the query, answered to the box token.
     [['kit', 'route', '--role', 'plain', '--project', 'project-a'], 'GET', '/api/kit/route'],
+    // The kit as one JSON document (Kit W26): what `ccrc kit show` prints.
+    [['kit', 'show'], 'GET', '/api/kit/document'],
     // The credential gateway's two rows (Kit W4, Task 11): `ccrc-mcp`'s calls. With no `CCRC_LAUNCH_ID` the launch is the pane's,
     // so each runs in a pane. `ccrc-mcp.test.ts` holds their bodies, the launch's rules and the credential header.
     [['gateway', 'tools'], 'POST', '/api/gateway/tools'],
@@ -433,7 +435,8 @@ describe('the closed route table', () => {
     // One hundred and thirty-one with `request.open`, `request.drop`, `request.close` and `request.escalate` (Overlord W2, request
     // record PR B, the Overlord's four request doors).
     // One hundred and thirty-two with `settings.show` (settings plan S6, Task 4, the read `ccrc settings export` prints).
-    expect(keys).toHaveLength(132);
+    // One hundred and thirty-three with `kit.show` (Kit W26, the read `ccrc kit show` prints).
+    expect(keys).toHaveLength(133);
   });
 
   it('states the row count in prose as the number the table actually holds', () => {
@@ -454,6 +457,7 @@ describe('the closed route table', () => {
       122: 'one-hundred-and-twenty-two', 123: 'one-hundred-and-twenty-three', 124: 'one-hundred-and-twenty-four', 125: 'one-hundred-and-twenty-five', 126: 'one-hundred-and-twenty-six',
       127: 'one-hundred-and-twenty-seven', 128: 'one-hundred-and-twenty-eight', 129: 'one-hundred-and-twenty-nine',
       130: 'one-hundred-and-thirty', 131: 'one-hundred-and-thirty-one', 132: 'one-hundred-and-thirty-two',
+      133: 'one-hundred-and-thirty-three',
     };
     const want = WORDS[n];
     expect(want, `the ROUTES table outgrew this test's word list at ${n}`).toBeDefined();

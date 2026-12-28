@@ -84,7 +84,9 @@ const EXEMPT_BUT_AUTHENTICATED = new Set(
    // Collaboration section 3: a session's work state, the console with a session, the hook's `form=hook` read with the box token.
    'GET /api/sessions/:id/work-state',
    // Settings S1: the settings document, the console with a session; the settings CLI through `ccrc-api` cookieless from S6.
-   'GET /api/settings']);
+   'GET /api/settings',
+   // Kit W26: the kit read as one JSON document, the console with a session, `ccrc kit show` through `ccrc-api` cookieless.
+   'GET /api/kit/document']);
 
 /** DERIVED from `EXEMPT`'s own reason strings, and asserted equal to the
  *  hand-written set above (review round 1, I3+I4): a NINTH entry — `GET
@@ -224,6 +226,8 @@ const ROUTES: ScannedRoute[] = [
   // Settings S2: Check and Apply, `POST /api/settings/plan` and `POST /api/settings/apply`, session-gated and NOT EXEMPT, no
   // box token; Apply asks the account gate, so it is FLAG_AWARE, and Plan answers dark (D-9656).
   ...scanRoutes('settings/applyRoutes.ts'),
+  // Kit W26: `GET /api/kit/document`, an exempt-but-authenticated read IN EXEMPT, registered from `server.ts`.
+  ...scanRoutes('kit/documentRoutes.ts'),
 ];
 
 /** The three websocket upgrades — the same registrations, told apart by their
@@ -1098,7 +1102,11 @@ describe('the scanner is looking at something', () => {
     // gated count 297 -> 298 (446 - 148), the exempt-HTTP count stays 148.
     // 450 with `POST /api/programmes/:slug/coordinator/start` (Resume), not exempt: the HTTP half 446 -> 447, the gated count
     // 298 -> 299 (447 - 148), the exempt-HTTP count stays 148.
-    expect(ROUTES.length).toBe(450);
+    // 451 with the kit document (Kit W26), `GET /api/kit/document` in `kit/documentRoutes.ts`, a routes file of its own: an
+    // exempt-but-authenticated read IN EXEMPT. The HTTP half 447 -> 448, the gated count stays 299 (448 - 149), the
+    // exempt-HTTP count 148 -> 149.
+    expect(ROUTES.length).toBe(451);
+    expect(scanRoutes('kit/documentRoutes.ts').length).toBe(1);
     expect(scanRoutes('kit/twgRoutes.ts').length).toBe(6);
     expect(scanRoutes('kit/installRoutes.ts').length).toBe(4);
     expect(scanRoutes('coord/productsRoutes.ts').length).toBe(9);
@@ -1414,6 +1422,8 @@ describe('EXEMPT is complete in both directions', () => {
       'GET /api/auth/status',
       'GET /api/claims',
       'GET /api/feed',
+      // Kit W26: the kit read as one JSON document, a dual-credential read IN EXEMPT.
+      'GET /api/kit/document',
       'GET /api/kit/route',
       'GET /api/landing',
       'GET /api/ledger',
@@ -2319,7 +2329,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 447 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 448 HTTP routes, not the 149 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)
