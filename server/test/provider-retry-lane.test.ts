@@ -510,7 +510,7 @@ describe('the failure snapshot the adaptive cap reads', () => {
 // with plain mail due, in two rounds. In the first one Overlord is live and the next one pending; in the second only the pending
 // one is left. Every text is a literal. `must` holds what is already true today: a control that breaks fails the run by itself.
 // @promise OVD-S226
-it.fails('the live Overlord is typed its own mail notice; a pending one, a coordinator and a worker the general one', async () => {
+it('the live Overlord is typed its own mail notice; a pending one, a coordinator and a worker the general one', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
@@ -582,7 +582,7 @@ it.fails('the live Overlord is typed its own mail notice; a pending one, a coord
 // The parked notice: the Overlord's own notice stands unsent in its box, the mail is parked on it, and the lane comes to the same
 // mail again. It must know the text as its own and send it once. The control is a worker in the same state with the general notice.
 // @promise OVD-S227
-it.fails('the Overlord\'s own notice standing unsent in its box is known as the lane\'s own and sent once', async () => {
+it('the Overlord\'s own notice standing unsent in its box is known as the lane\'s own and sent once', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
@@ -646,7 +646,7 @@ it.fails('the Overlord\'s own notice standing unsent in its box is known as the 
 // parked it before the session was designated; `update`, it was parked before the server that knows the new text started. The box
 // would take an Enter, so a pass that pressed one is seen. Then someone clears the old line.
 // @promise OVD-S228
-it.fails('an older general notice in the Overlord\'s box is left alone, and the current one is typed once the box changes', async () => {
+it('an older general notice in the Overlord\'s box is left alone, and the current one is typed once the box changes', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';

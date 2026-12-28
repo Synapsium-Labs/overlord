@@ -13,13 +13,14 @@ export interface OperatorNudge extends MailNudge {
 
 /** `readBox` is `readBoxText` bound to the lane's tmux and queue; an unreadable box (`null`, or a read that throws) is `null` to the
  *  rule. A generic mail reads no box at all; every fixed line of the table reads it, for its resume rule. `designated` is the
- *  sweep's one designation read and `now` the mail pass's clock, read once at its start (the wake's time left, at most one pass before typing). */
+ *  sweep's one designation read and `now` the mail pass's clock, read once at its start (the wake's time left, at most one pass before typing).
+ *  `toOverlord` (#5345) is the pass's own reading that the session is the live Overlord, the same value its send passes. */
 export async function operatorNudgeFor(
   readBox: (sessionId: string) => Promise<string | null>, toId: string,
   origin: { readonly fromId: string; readonly subject: string; readonly body?: string; readonly toId?: string } | null,
-  designated: SweepDesignation, now: number,
+  designated: SweepDesignation, now: number, toOverlord: boolean,
 ): Promise<OperatorNudge> {
-  const nudge = mailNudgeOf(toId, origin, designated, now);
+  const nudge = mailNudgeOf(toId, origin, designated, now, toOverlord);
   const fixed = nudge.operatorMessageId !== null || nudge.firstDelivery !== undefined;
   const box = fixed ? await readBox(toId).catch(() => null) : null;
   return { ...nudge, rule: resumeRuleOf(nudge, box) };
