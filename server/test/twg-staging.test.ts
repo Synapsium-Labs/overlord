@@ -341,8 +341,8 @@ async function stagingServer(o: RigOptions = {}) {
  *  w5a-twg-measure.md, row 3b), and what it holds after one is what the staging run itself is to measure. No case leans on its names.
  *
  *  WHAT READS AS MISSING: a read of a work item whose number has four or more digits, or of a page whose id has six or more, answers
- *  NOT_FOUND; every shorter one is there. So the run's request for something that does not exist names one that long. Under `readOnly`
- *  a write is refused by its command path in the manifest, whatever its arguments say. */
+ *  NOT_FOUND; every shorter one is there. So the run's request for something that does not exist names one that long. What a
+ *  command is, a write that `readOnly` refuses or a list, is read from its path in the manifest, whatever its arguments say. */
 const TWG = String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const cp = require('node:child_process');
 let S = path.dirname(fs.realpathSync(process.argv[1]));
@@ -406,7 +406,7 @@ else {
     const one = (n) => ({ key: 'PROJA-' + n, id: String(100 + n), name: 'To do', title: 'one' });
     const has = (f) => args.some((a) => a === f || a.startsWith(f + '='));
     const paged = has('--limit') && !has('--cursor');
-    end(0, { ok: true, data: / (list|search|children) ?/.test(words + ' ') ? [one(1)] : one(1), ...(paged ? { nextCursor: 'ZmljdHVyZQ==' } : {}) });
+    end(0, { ok: true, data: called !== undefined && / (list|search|children)$/.test(called.at) ? [one(1)] : one(1), ...(paged ? { nextCursor: 'ZmljdHVyZQ==' } : {}) });
   }
 }
 `;
