@@ -105,7 +105,10 @@ const keyName = (key: KeyObject): string => sha256(createPublicKey(key as unknow
 const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); chmodSync(file, mode); };
 
 const closing: (() => unknown)[] = [];
-afterEach(async () => { for (const c of closing.splice(0).reverse()) await c(); });
+afterEach(async () => {
+  for (const c of closing.splice(0).reverse()) await c();
+  vi.unstubAllEnvs();
+});
 
 /** A promise the case opens, and that the case's end opens in any event. */
 const gate = (): { shut: Promise<void>; open: () => void } => {
@@ -146,9 +149,13 @@ interface BoxOptions {
 /** A box: the real service as the entry point composes it, on a loopback port, over a fixture root and a stand-in system manager. The
  *  staging unit is the case's to play: `unit.say` writes its step and prompt, `unit.leave` its report, `unit.end` stops it, and what the
  *  system manager and the root helper do at a stop is done then. Nothing here clears what an earlier run left in `out`: the service does,
- *  before it starts the unit. Every other unit ends at once, unless the case holds it. */
+ *  before it starts the unit. Every other unit ends at once, unless the case holds it. The service's HOME, which its `git` and its probes
+ *  take from this process, is a folder of the box's own until the case ends. */
 async function stagingBox(o: BoxOptions = {}) {
   const dir = mkTmp('ccrc-twg-staging-box-');
+  const home = path.join(dir, 'home');
+  mkdirSync(home);
+  vi.stubEnv('HOME', home);
   const root = path.join(dir, 'box');
   const tree = path.join(dir, 'tree');
   const runtime = path.join(dir, 'run', 'twg-staging');
@@ -378,7 +385,8 @@ async function olderBox(box: Pick<Box, 'port'>): Promise<{ port: number }> {
   return { port: (relay.address() as { port: number }).port };
 }
 
-/** The real fleet agent over a fixture home whose settings name `box`, and one request of its staging operation. */
+/** The real fleet agent over a fixture home whose settings name `box`, and one request of its staging operation. The one command it finds on
+ *  its own PATH is `systemctl`, here a stand-in that fails, and it is given no user bus: it measures no tool of this host. */
 async function agentOf(box: Pick<Box, 'port'>, extra: Record<string, unknown> = {}) {
   const fixture = makeFixture();
   put(path.join(fixture.home, '.local', 'bin', 'ccrc'), '#!/bin/sh\nwhile IFS= read -r l; do printf \'%s\\n\' "$l"; done < "$HOME/knobs.out"\n', 0o755);
@@ -387,7 +395,9 @@ async function agentOf(box: Pick<Box, 'port'>, extra: Record<string, unknown> = 
     ['CCRC_TESTBOX_URL', '', `ws://127.0.0.1:${String(box.port)}`, 'file'], ['CCRC_TESTBOX_TOKEN_FILE', '', '~/.ccrc/testbox.token', 'file'],
     ['CCRC_TESTBOX_STATUS_DEADLINE', '3s', '20s', 'file'], ['CCRC_TESTBOX_POLL', '30s', '45s', 'file'],
   ].map((f) => `${f.join('\x1f')}\n`).join(''));
-  const agent: RunningAgent = await boot(fixture, { testboxSeams: { agentPath: '/usr/bin:/bin', ...extra } });
+  const bin = path.join(fixture.home, 'agent-bin');
+  put(path.join(bin, 'systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
+  const agent: RunningAgent = await boot(fixture, { testboxSeams: { agentPath: bin, userBus: {}, ...extra } });
   closing.push(() => agent.close());
   const client = new TestClient(agent.port);
   closing.push(() => client.ws.close());
@@ -483,8 +493,22 @@ for (const line of plain.split(/[\\n;]+/).map((l) => l.trim().replace(/\\s+/g, '
 fs.writeFileSync(file, JSON.stringify(table)); process.exit(0);
 `;
 
-/** What the system manager would read of one unit: the unit file, then its drop-in. For a setting with one value the last line wins. */
+/** What the system manager would read of one unit: the unit file, then its drop-in. For a setting with one value the last line wins, and an
+ *  empty value drops every one before it. */
 interface Directives { all: (key: string) => string[]; last: (key: string) => string | undefined }
+
+/** One unit file's lines as the system manager takes them: no comments, and a line that ends in a backslash goes on in the next one. */
+const unitLines = (text: string): string[] => {
+  const lines: string[] = [];
+  let held = '';
+  for (const l of text.split('\n')) {
+    if (/^\s*[#;]/.test(l)) continue;
+    if (l.endsWith('\\')) { held += `${l.slice(0, -1)} `; continue; }
+    lines.push((held + l).trim());
+    held = '';
+  }
+  return held === '' ? lines : [...lines, held.trim()];
+};
 
 /** The installer's own steps over a fixture system: users, units, the polkit rule, the firewall's file and the names, then the firewall's
  *  load. `sh` runs one of a unit's own commands as root would, its placeholders already written by the installer. */
@@ -529,9 +553,12 @@ tbs_rule_firewall
     units: (): string[] => readdirSync(placed).filter((f) => f.endsWith('.service')),
     unit: (name: string): Directives => {
       const lines = [path.join(placed, name), path.join(placed, `${name}.d`, '50-ccrc-testbox.conf')].filter((f) => existsSync(f))
-        .flatMap((f) => readFileSync(f, 'utf8').split('\n')).map((l) => l.trim()).filter((l) => /^[A-Za-z]+=/.test(l))
+        .flatMap((f) => unitLines(readFileSync(f, 'utf8'))).filter((l) => /^[A-Za-z]+=/.test(l))
         .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()] as const);
-      const all = (key: string): string[] => lines.filter(([k]) => k === key).map(([, v]) => v);
+      const all = (key: string): string[] => {
+        const values = lines.filter(([k]) => k === key).map(([, v]) => v);
+        return values.slice(values.lastIndexOf('') + 1);
+      };
       return { all, last: (key) => all(key).at(-1) };
     },
     /** The firewall's rules of one chain, in order, as the box loads them. */
@@ -586,7 +613,7 @@ describe('the test box, whatever the staging run adds', () => {
   it('a restarted service answers on its new address, starts no unit by itself, and closes a frame it does not know', async () => {
     const box = await stagingBox();
     await box.restart();
-    expect(box.units.started.filter((u) => u === STAGING_UNIT)).toEqual([]);
+    expect(box.units.started).toEqual([]);
     const conn = await dial(box.port);
     conn.send({ t: 'no.such-frame' });
     expect(await conn.next('no.such-frame')).toBe('closed');
@@ -596,7 +623,9 @@ describe('the test box, whatever the staging run adds', () => {
   it('the fleet agent reaches it over the address and token its own settings name, and says so when it does not', async () => {
     const box = await stagingBox();
     const agent = await agentOf(box);
-    expect(await agent.request('testbox')).toMatchObject({ ok: true, box: { ok: true, status: { release: RELEASE } } });
+    const answer = await agent.request('testbox');
+    expect(answer).toMatchObject({ ok: true, box: { ok: true, status: { release: RELEASE } } });
+    expect(Object.values((answer['host'] as { tools: Record<string, string | null> }).tools).filter((v) => v !== null), 'no tool of this host is measured').toEqual([]);
     const older = await olderBox(box);
     const relayed = await agentOf(older);
     expect(await relayed.request('testbox'), 'through the relay').toMatchObject({ box: { ok: true, status: { release: RELEASE } } });
@@ -605,7 +634,7 @@ describe('the test box, whatever the staging run adds', () => {
     expect(await conn.next('twg.value')).toBe('closed');
     expect(conn.closed()).toBe(1008);
     const nobody = await agentOf({ port: 1 });
-    expect(JSON.stringify(await nobody.request('testbox'))).not.toContain(RELEASE);
+    expect(await nobody.request('testbox')).toMatchObject({ ok: true, box: { ok: false, failure: 'unreachable' } });
   }, 60_000);
 });
 
@@ -618,6 +647,12 @@ describe('the installed box, whatever the staging unit adds', () => {
     expect(boxPaths.runtimeDir).toBe(`/run/${box.unit('ccrc-testbox.service').last('RuntimeDirectory')!.split(/\s+/)[0]!}`);
     expect(box.names().map(([row]) => row)).toContain('twg');
     for (const [row] of box.names()) for (const v of ['v4', 'v6']) expect(Object.keys(box.held()), `${String(row)}_${v}`).toContain(`${String(row)}_${v}`);
+
+    // A unit is read as the system manager reads it: an empty value drops those before it, and a backslash joins the next line.
+    put(path.join(box.dir, 'system', 'etc', 'systemd', 'system', 'example.service'), '[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\n');
+    const example = box.unit('example.service');
+    expect(example.all('ExecStart').map((v) => v.split(/\s+/)), 'the unit reader').toEqual([['/bin/b', 'one', 'two']]);
+    expect(example.last('Slice'), 'the unit reader, a value taken back').toBeUndefined();
   }, 60_000);
 
   it('the firewall\'s load puts a running unit\'s cgroup back in its set, and leaves out one that does not run', async () => {

@@ -338,7 +338,11 @@ async function stagingServer(o: RigOptions = {}) {
  *  `knobs.json` there is the case's, and `events.jsonl` keeps every run's words, folder, token, resolved names, connections and files. Tokens behave as an OAuth grant's do:
  *  a refresh token works once, a due token is renewed, and a `logout` ends the grant. No answer is the vendor's, and
  *  the ONE ENTRY OF ITS PROFILE LIST IS INVENTED: the list was measured empty before a sign-in (docs/superpowers/programs/kit/
- *  w5a-twg-measure.md, row 3b), and what it holds after one is what the staging run itself is to measure. No case leans on its names. */
+ *  w5a-twg-measure.md, row 3b), and what it holds after one is what the staging run itself is to measure. No case leans on its names.
+ *
+ *  WHAT READS AS MISSING: a read of a work item whose number has four or more digits, or of a page whose id has six or more, answers
+ *  NOT_FOUND; every shorter one is there. So the run's request for something that does not exist names one that long. Under `readOnly`
+ *  a write is refused by its command path in the manifest, whatever its arguments say. */
 const TWG = String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const cp = require('node:child_process');
 let S = path.dirname(fs.realpathSync(process.argv[1]));
@@ -348,6 +352,8 @@ const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } 
 const knobs = read(S + '/knobs.json', {});
 const ev = (o) => fs.appendFileSync(S + '/events.jsonl', JSON.stringify({ pid: process.pid, ...o }) + '\n');
 const args = process.argv.slice(2); const words = args.filter((a, i) => !/^(-o|--output|--output-summary)$/.test(a) && !/^(-o|--output|--output-summary)$/.test(args[i - 1] || '')).join(' ');
+const PATHS = ${JSON.stringify(Object.values(TWG_MANIFEST.ops).map((op) => ({ at: op.path.join(' '), write: op.write })))};
+const called = PATHS.filter((p) => (words + ' ').startsWith(p.at + ' ')).sort((a, b) => b.at.length - a.at.length)[0];
 const C = process.env.TWG_CONFIG_DIR; const file = C + '/auth.conf';
 const auth = read(file, null); const grant = read(S + '/grant.json', { n: 0, live: false });
 const until = auth === null || auth.expires_at === undefined ? null : typeof auth.expires_at === 'number' ? auth.expires_at * (auth.expires_at < 1e11 ? 1000 : 1) : Date.parse(auth.expires_at);
@@ -395,7 +401,7 @@ else {
   if (due && !renew()) refuse('AUTH_INVALID', 401, 77);
   else if (words.includes(knobs.hidden || 'PROJB-7')) refuse('FORBIDDEN', 403, 1);
   else if (/ (get|transition list|comment list|children) /.test(words) && /-(\d{4,})\b| \d{6,}/.test(words)) refuse('NOT_FOUND', 404, 1);
-  else if (knobs.readOnly && / (add|create|transition) /.test(words + ' ') && !/ list/.test(words)) refuse('FORBIDDEN', 403, 1);
+  else if (knobs.readOnly && called !== undefined && called.write) refuse('FORBIDDEN', 403, 1);
   else {
     const one = (n) => ({ key: 'PROJA-' + n, id: String(100 + n), name: 'To do', title: 'one' });
     const has = (f) => args.some((a) => a === f || a.startsWith(f + '='));
@@ -594,17 +600,35 @@ function programBox(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) 
   return { dir, root, runtime, standin, tools, binary, tell, jsonl, events: (): TwgEvent[] => jsonl<TwgEvent>('events.jsonl') };
 }
 
+/** One unit file's lines as the system manager takes them: no comments, and a line that ends in a backslash goes on in the next one. */
+const unitLines = (text: string): string[] => {
+  const lines: string[] = [];
+  let held = '';
+  for (const l of text.split('\n')) {
+    if (/^\s*[#;]/.test(l)) continue;
+    if (l.endsWith('\\')) { held += `${l.slice(0, -1)} `; continue; }
+    lines.push((held + l).trim());
+    held = '';
+  }
+  return held === '' ? lines : [...lines, held.trim()];
+};
+/** Every value those lines give `key`, in order; an empty one drops those before it. */
+const unitValues = (lines: readonly string[], key: string): string[] => {
+  const values = lines.filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1).trim());
+  return values.slice(values.lastIndexOf('') + 1);
+};
+
 /** The staging unit's program, started as its unit says, over a fixture box with the stand-ins. The unit's own runtime directory is the
  *  case's to look into: the system manager, which removes it at the stop, is `clear`. */
 async function stagingProgram(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) {
   const tree = await releaseTree();
   const { dir, root, runtime, standin, tools, tell, jsonl, events } = programBox(knobs, start);
-  const written = readFileSync(STAGING_UNIT_FILE, 'utf8').split('\n').map((l) => l.trim());
+  const written = unitLines(readFileSync(STAGING_UNIT_FILE, 'utf8'));
   // The unit's own runtime directory, by the name the unit gives it.
-  const own = written.filter((l) => l.startsWith('RuntimeDirectory=')).at(-1)?.slice('RuntimeDirectory='.length).trim() ?? '';
+  const own = unitValues(written, 'RuntimeDirectory').at(-1) ?? '';
   const lines = written.map((l) => (own === '' ? l : l.replaceAll(`%t/${own}`, runtime)))
     .map((l) => l.replaceAll('@@TOOLS@@', tools).replaceAll('@@TREE@@', tree).replaceAll('@@ROOT@@', root).replaceAll('%t', dir));
-  const all = (key: string): string[] => lines.filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1).trim());
+  const all = (key: string): string[] => unitValues(lines, key);
   const [file, ...args] = all('ExecStart').at(-1)!.replace(/^[-+!:@]*/, '').split(/\s+/);
   const env: Record<string, string> = Object.fromEntries(all('Environment').flatMap((l) => l.split(/\s+/)).map((p) => p.replace(/^"|"$/g, '')).map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
   // `strace` is found through PATH, so the stand-in is the one that runs.
@@ -733,6 +757,13 @@ describe('the server, whatever the staging run adds', () => {
     box.tell({ outside: 'jira project get' });
     expect(await twg(['jira', 'project', 'get', START.project])).toBe(0);
     expect(strays().filter((f) => existsSync(f)), 'a file outside its slot').toHaveLength(1);
+    // The limited run's grant: a write is refused by its command, and no word of an argument makes one of a read, or a read of one.
+    box.tell({ readOnly: true });
+    const op = (name: TwgOpName, inputs: Record<string, string>): Promise<number> => twg(twgArgvOf({ kind: 'op', op: name, inputs }));
+    expect(await op('jira.workitem.comment.add', { key: 'PROJA-1', body: 'see the list here' }), 'a write whose text names a read').toBe(1);
+    expect(await op('jira.workitem.transition', { key: 'PROJA-1', to: 'To do' }), 'a write whose path begins a read\'s').toBe(1);
+    expect(await op('jira.workitem.transitions', { key: 'PROJA-1' }), 'that read').toBe(0);
+    expect(await op('jira.workitem.search', { jql: 'text ~ "to add or create "' }), 'a read whose text names a write').toBe(0);
     box.tell({ unnamed: ['quiet.example.invalid'], reach: [{ when: 'jira project list', host: 'quiet.example.invalid' }] });
 
     // It runs from a copy in a slot, where the live sign-in keeps its binary, and a sign-in leaves one profile.
@@ -780,5 +811,10 @@ describe('the server, whatever the staging run adds', () => {
     const code = `const m = await import(${at('shared/twgManifest.js')}); const s = await import(${at('server/src/kit/twgSession.js')}); process.stdout.write(m.TWG_MANIFEST.release.sha256 + ' ' + typeof s.makeTwgSignIn)`;
     const ran = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code]);
     expect(ran.stdout).toBe(`${createHash('sha256').update(TWG).digest('hex')} function`);
+
+    // The unit that starts it is read as the system manager reads it: an empty value drops those before it, and a backslash joins the next line.
+    const unit = unitLines('[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\n');
+    expect(unitValues(unit, 'ExecStart').map((v) => v.split(/\s+/)), 'the unit reader').toEqual([['/bin/b', 'one', 'two']]);
+    expect(unitValues(unit, 'Slice'), 'the unit reader, a value taken back').toEqual([]);
   }, 120_000);
 });
