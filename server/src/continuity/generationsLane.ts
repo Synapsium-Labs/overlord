@@ -119,7 +119,7 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  actsOfStep, beforeDeadline, callsMayHaveEnded, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
@@ -686,8 +686,10 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       // A try is remembered with the read it was composed over (#5670), so a re-read of the same card is asked about again.
       const tryKey = (readId: number | undefined, k: string): string => `${k}@${readId ?? ''}`;
       const newestId = card.ok ? card.read?.id : undefined;
-      const check = g.identity === 'overlord' ? coord.liveCheck() : null;
       const lastStart = rounds.filter((r) => r.kind === 'start').at(-1);
+      // A generation that was proven before its round passed pays the debt here, so no further check opens on this same pass.
+      if (live && g.identity === 'overlord' && lastStart?.verdict === 'passed') coord.recordLivePass(g.id, lastStart.roundId, now);
+      const check = g.identity === 'overlord' ? coord.liveCheck() : null;
       if (check !== null && lastStart?.verdict === 'passed') passes.push({ genId: g.id, roundId: lastStart.roundId });
       // A degraded generation takes the late proof's own path; what it is told here is only that a live check is owed.
       const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(g.proven, g.id, live, check);
@@ -719,8 +721,9 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       if (s.open === null) continue;
       const waits = `generation ${g.id}'s ${s.open.kind} round waits for the next pass, and`;
       const spot = s.open.kind === 'spot';
-      // #5670: the read a check rests on. The first start round keeps the one that moved the generation to `probing`; every other
-      // check follows the newest, the second start round and a later one too, since each waited for it.
+      // #5670: the read a check rests on. The first start round keeps the first read of the card its generation left `carded` with
+      // (`cardReadOfStart`'s `through`); every other check follows the newest, the second start round and a later one too, since each
+      // waited for it.
       const starting = s.open.kind === 'start' && eff.state === 'probing';
       const first = starting && g.probeRounds === 0;
       const base = !first ? card : g.cardHash === null || g.snapshotId === null ? { ok: true as const, read: null }
@@ -907,7 +910,10 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const from = effectiveGeneration(g, live).state;
       const step = D.generationStep(genViewOf(g, live), e);
       if (!step.changed) continue;
-      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, endsConversation(e, step.next)).changed) break;
+      // #5670: these steps carry no answer (switched off, or out of time), so one in `clearing` owes the live check unless its
+      // calls, read now, say that none of them ended the old conversation. Calls that do not read say no such thing.
+      const ended = endsConversation(e, step.next) || (from === 'clearing' && callsMayHaveEnded(coord.renewCallsOf(g.id, g.enteredAt)));
+      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, ended).changed) break;
       if (e.kind === 'due' && g.dueWhy === 'resumed-long') resumedLongFed += 1;
       const again = coord.liveGenerations();
       const next = again.ok ? again.rows.find((x) => x.id === g.id) : undefined;

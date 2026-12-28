@@ -7505,7 +7505,10 @@ export class CoordStore {
       ).run(lane, choice, at);
       // #5670: a change of the renewal switch, in either direction, marks the checks already asked in its own transaction. The
       // same word written again changes nothing; a word that could not be read may have changed.
-      if (lane === CONTINUITY_LANE && !(was.kind === 'row' && was.choice === choice)) probes.noteSwitchChanged(this.db, at);
+      if (lane !== CONTINUITY_LANE || (was.kind === 'row' && was.choice === choice)) return;
+      probes.noteSwitchChanged(this.db, at);
+      // Switched off over a renewal whose call may have ended the Overlord's old conversation: the live check is owed from here.
+      if (choice !== 'live') probes.oweForOpenRenewInTx(this.db, at);
     };
     if (this.db.isTransaction) write(); else tx(this.db, write);
     return this.laneArmSetting(lane);

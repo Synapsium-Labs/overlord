@@ -285,6 +285,16 @@ export function renewAnswerEvent(r: RenewResult): GenEvent {
   }
 }
 
+/** Can a renewal's calls have ended the old conversation, for all they say (#5670)? Yes for a call with no answer, for an answer
+ *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them), and for calls
+ *  that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
+export function callsMayHaveEnded(calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false }): boolean {
+  return !calls.ok || calls.calls.some(({ answer }) => {
+    const e = answer === null ? null : renewAnswerEvent({ kind: answer } as RenewResult);
+    return !(e?.kind === 'host-failed' && e.afterEnd === false);
+  });
+}
+
 /** The try a generation owes a `renew` call for: its current try (`attempts`) while it is `clearing` and no call was
  *  claimed for that try; otherwise null. */
 export function renewOwed(state: GenerationState, attempts: number, claimedTries: readonly number[]): number | null {
@@ -418,6 +428,7 @@ function afterStepOf(next: GenerationState): KillAfter | null {
 export function degradeWhy(from: GenerationState, event: GenEvent, about?: ItemAbout): string {
   if (event.kind === 'host-failed' && about === 'kill-failed') return KILL_FAILED_WHY;
   if (event.kind === 'probes') return 'its second probe round failed';
+  if (event.kind === 'probes-unmeasured') return 'it answered its first check wrongly, and its second check could not be measured';
   if (event.kind === 'host-gave-up') return 'ccd could not wake the fresh conversation';
   if (event.kind === 'disarmed') return 'the continuity row was switched off during the renewal';
   // Wave 361: the refusal's own words, which step refused and its detail (`renewalPreCall.ts#refusedBeforeCallEvent`).
