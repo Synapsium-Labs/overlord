@@ -817,6 +817,12 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         }
       }
     });
+    it('manifest-unreadable: a file that holds two lines of dashes and nothing else', () => {
+      for (const text of ['----\n----', '----\n----\n', '\n---- \r\n\n----\r\n']) expect(unreadable(plugin({ 'agents/helper.md': text }))).toMatch(LOOKS_LIKE);
+    });
+    it('manifest-unreadable: a whole file of one line with a U+FFFD in it, which reads as cut', () => {
+      for (const text of ['some \uFFFD prose\n', '\n\nsome prose\uFFFD', 'some prose\n\uFFFD']) expect(unreadable(plugin({ 'agents/helper.md': carried(text) }))).toMatch(ONE_LINE_AT_MOST);
+    });
     it.each(['--- not a fence', '---x---', '---hooks: Stop---', '---hooks: {Stop: []}---', '---{"hooks": {"Stop": []}}---', '+++', ';;;', '= yaml =', '= toml =', '= json =', '{', '{"a": 1}'])(
       'manifest-unreadable: a file whose only line is %s', (line) => {
         for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
@@ -825,7 +831,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       });
 
     // What the text of a file with no frontmatter says decides, not only how it starts: one that may name hooks is refused.
-    const NAMES_HOOKS = /has no frontmatter this check reads, and its text names hooks/;
+    const NAMES_HOOKS = /has no frontmatter this check reads, and its text may name hooks/;
     const refusesNamed = (text: string): void => {
       for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: text }))).toMatch(NAMES_HOOKS);
       expect(unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null })).toMatch(NAMES_HOOKS);

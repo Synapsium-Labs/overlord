@@ -218,10 +218,10 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
  *  the box decodes the 4 KiB head as UTF-8 and writes one U+FFFD per maximal subpart: one for each byte that starts no valid
  *  sequence, and one for the one to three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge; a one-byte prefix is counted exactly), so its
- *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
- *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
- *  break after it, or that holds at most blank text and the head of an opening line before that U+FFFD, its last character, or that
- *  holds one line of dashes with one in it, reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a real U+FFFD
+ *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) reads as cut, and is refused for it when its frontmatter
+ *  closes on its last line with no line break after it, or when it has no frontmatter and holds one line at most among blank text (a
+ *  U+FFFD that is its last character is not counted); any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
@@ -278,7 +278,7 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       // This check reads none of these. A line of dashes alone that is all the file holds opens nothing.
       if (OTHER_OPENER.test(opener) && !/^-+\s*$/.test(lead)) throw unreadable(`${path} starts with a line that looks like the start of a frontmatter this check does not read`);
       // A list of opening lines is never whole, so what the text says decides the rest: one that may name hooks is refused, wherever it does.
-      if (MAY_NAME_HOOKS.test(text)) throw unreadable(`${path} has no frontmatter this check reads, and its text names hooks`);
+      if (MAY_NAME_HOOKS.test(text)) throw unreadable(`${path} has no frontmatter this check reads, and its text may name hooks`);
       continue;
     }
     // Readers differ on an opening line that anything but its line break follows, so only the exact one is read.
