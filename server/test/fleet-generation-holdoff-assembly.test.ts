@@ -330,6 +330,8 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
         const x = await world({ word, soft: how === 'deadline' });
         if (how === 'deadline') { await x.askedForNote(); await x.go(60_000); x.s.until = now + 220_000; } else { await x.refusedFirst(); x.s.hidden = how === 'hidden'; x.s.until = now + 190_000; }
         const end = x.s.until; await x.go(480_000);
+        // Once the server itself reads the session as busy it asks ccd nothing more until the reply ends. Where it reads idle it may ask again.
+        must(how !== 'seen' || x.asked.slice(1).every((t) => t >= end), `${name}: no call while the server sees the reply, not ${x.asked.map((t) => t - end).join(', ')} ms from its end`);
         const at = x.restarted[0]; const g = await x.shown();
         read.push([name, `restarted ${x.restarted.length} times`, at === undefined ? 'never' : at < end ? 'in the reply' : at <= end + 60_000 ? 'as the reply ended' : 'later',
           `${g.phase}, ${g.check}`, `${((await x.get('/api/waiting')).waiting as { items: unknown[] }).items.length} items`]);
@@ -460,17 +462,20 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         await x.go(540_000, 60_000); must(x.asked.length === 1 && x.taken.filter((d) => d === held).length === 1, `${line}: one call, and the held message once`);
         await x.close();
       }
-      for (const [was, word, restart] of [['verified', 'marker', false], ['not verified', 'busy', false], ['failed', 'marker', false], ['verified', 'busy', true]] as const) {
-        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}`;
+      // The server looks every 30 seconds, so one arm has its last look a millisecond short of the limit, and the others look at the limit exactly: it has passed then,
+      // for a session that is still busy and for one whose reply ends at that very moment.
+      for (const [was, word, restart, how] of [['verified', 'marker', false, 'short'], ['verified', 'marker', false, 'idle'], ['not verified', 'busy', false, 'busy'], ['failed', 'marker', false, 'busy'], ['verified', 'busy', true, 'busy']] as const) {
+        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}${how === 'idle' ? ', idle as the limit passes' : ''}`;
         const x = await world({ was, word }); const held = await x.refusedFirst(); const from = x.asked[0]!; const before = x.typed.length;
         // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time.
-        x.s.hidden = was === 'failed'; await x.go(300_000, 60_000); x.s.hidden = false; if (restart) await x.restart(); await x.go(240_000, 60_000); await x.pass(59_999);
-        must(now === from + 599_999, 'the pass just before the limit');
+        x.s.hidden = was === 'failed'; await x.go(300_000, 60_000); x.s.hidden = false; if (restart) await x.restart(); await x.go(240_000, 60_000); if (how === 'short') await x.pass(59_999);
+        must(now === from + (how === 'short' ? 599_999 : 540_000), 'the last pass before the limit');
         read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`]); want.push([name, 'just before', 'renewing', '0 typed']);
-        const lines = heard.length; const calls = x.asked.length; await x.pass(30_001); const stopped = now;
+        const lines = heard.length; const calls = x.asked.length; if (how === 'idle') x.s.until = from + 600_000;
+        await x.pass(how === 'short' ? 30_001 : 60_000); const stopped = now; must(how === 'short' || stopped === from + 600_000, 'a pass at the limit exactly');
         read.push([name, 'just after', JSON.stringify(await x.shown()), heard.slice(lines).some((l) => l.includes(ID) && l.includes('busy') && !/try \d+: refused/.test(l)) ? 'the reason: busy' : 'no reason']);
         want.push([name, 'just after', JSON.stringify(x.was), 'the reason: busy']);
-        x.s.until = now + 10_000; await x.go(stopped + 570_000 - now);
+        if (how !== 'idle') x.s.until = now + 10_000; await x.go(stopped + 570_000 - now);
         read.push([name, 'its held message', `${x.taken.filter((d) => d === held).length} taken`, `${x.typed.length - before} typed`, `${x.asked.length - calls} calls in the pause`]);
         want.push([name, 'its held message', '1 taken', '1 typed', '0 calls in the pause']);
         await x.go(150_000); read.push([name, 'after the pause', `${x.restarted.length} restarts`]); want.push([name, 'after the pause', '1 restarts']);
