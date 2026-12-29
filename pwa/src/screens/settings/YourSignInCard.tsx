@@ -194,18 +194,17 @@ export function YourSignInCard({ status, passkeys, refreshAuth, stepUpDeps = NO_
           {' '}Check the domain and origin under “The session gate” in the operator manual.
         </div>
       )}
-      {setup === 'unknown' && (
+      {(setup === 'unknown' || setup === 'first' || setup === 'another') && (
         <div className="settings-passkey-add">
-          <p className="settings-note" role="status">Could not confirm passkey setup. Older servers may need an update.</p>
-          <Button variant="ghost" onClick={refreshAuth} disabled={busy}>Check again</Button>
-        </div>
-      )}
-      {(setup === 'first' || setup === 'another') && (
-        <div className="settings-passkey-add">
-          <Button variant="primary" disabled={busy} onClick={() => void enroll()}>
-            {busy ? 'Waiting for the authenticator…' : 'Add a passkey on this device'}
-          </Button>
-          <p className="settings-note">{SIGN_IN_TEXT.addNote}</p>
+          {setup === 'unknown' ? <>
+            <p className="settings-note" role="status">Could not confirm passkey setup. Older servers may need an update.</p>
+            <Button variant="ghost" onClick={refreshAuth} disabled={busy}>Check again</Button>
+          </> : <>
+            <Button variant="primary" disabled={busy} onClick={() => void enroll()}>
+              {busy ? 'Waiting for the authenticator…' : 'Add a passkey on this device'}
+            </Button>
+            <p className="settings-note">{SIGN_IN_TEXT.addNote}</p>
+          </>}
         </div>
       )}
     </>

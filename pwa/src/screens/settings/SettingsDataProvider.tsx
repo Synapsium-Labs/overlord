@@ -186,12 +186,20 @@ function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll 
   const [passkeys, setPasskeys] = useState<PasskeysRead>(() => seedPasskeys(seedAuth()));
   const [authAsk, setAuthAsk] = useState(0);
   const [eligibleAsk, setEligibleAsk] = useState<number | null>(null);
-  // Keep the shared gate read across sections, but invalidate a pending setup
-  // answer when the operator leaves Security, even if they immediately return.
+  // Keep the gate across sections. Retire both settled and pending readiness
+  // on departure and check again on the next Security visit.
   const securityVisit = useRef(0);
   const inSecurity = routeId === 'settings-security';
   useLayoutEffect(() => {
-    if (!inSecurity) return;
+    if (!inSecurity) {
+      if (securityVisit.current > 0) {
+        setEligibleAsk(null);
+        setAuth(previous => previous.kind === 'read'
+          ? { kind: 'read', status: withoutReadiness(previous.status) } : previous);
+      }
+      return;
+    }
+    if (securityVisit.current > 0) setAuthAsk(n => n + 1);
     return () => { securityVisit.current++; };
   }, [inSecurity]);
   useEffect(() => {

@@ -251,11 +251,12 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
   const box = (startMode: string, start: (typeof KEY_A)[]) => {
     let keys = [...start];
     let mode = startMode;
+    let ready = true;
     const f = vi.fn(async (url: unknown, init?: RequestInit): Promise<Response> => {
       const u = String(url);
       if (u === '/api/auth/status?passkeySetup=1') return json(200, {
         authed: true, passkeysEnrolled: keys.length, mode,
-        ...(mode === 'off' ? {} : { passkeySetupReady: true }),
+        ...(mode === 'off' ? {} : { passkeySetupReady: ready }),
       });
       if (u === '/api/auth/passkeys') return json(200, { credentials: keys, storeUnreadable: false });
       if (u.startsWith('/api/auth/passkey/') && init?.method === 'DELETE') {
@@ -273,7 +274,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     vi.stubGlobal('fetch', f);
     const calls = (path: string, method = 'GET'): number =>
       f.mock.calls.filter(([u, i]) => String(u).startsWith(path) && ((i as RequestInit | undefined)?.method ?? 'GET') === method).length;
-    return { f, calls, keys: () => keys, setMode: (m: string) => { mode = m; } };
+    return { f, calls, keys: () => keys, setMode: (m: string) => { mode = m; }, setReady: (value: boolean) => { ready = value; } };
   };
   /** WebAuthn Level 2, with a ceremony that answers (auth-passkey.test.tsx owns the L1/L2 story). */
   const canEnrol = (): void => {
@@ -369,15 +370,21 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     expect(within(signInCard()).getByRole('heading', { level: 4, name: 'Passkeys' })).toBeInTheDocument();
   });
 
-  it('keeps shared status across visits and never writes when navigating away and back', async () => {
+  it('checks readiness once per Security visit and never writes when navigating away and back', async () => {
     const b = await armed();
+    expect(within(signInCard()).getByRole('button', { name: 'Add a passkey on this device' })).toBeEnabled();
     act(() => navigate('/settings/updates'));
     await settle();
     expect(b.calls('/api/auth/passkeys')).toBe(1);
+    expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(1);
+    b.setReady(false);
     act(() => navigate('/settings/security'));
     await settle();
     expect(within(signInCard()).getByText(KEY_A.label)).toBeInTheDocument();
-    expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(1);
+    expect(within(signInCard()).queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/unavailable at this console address/i);
+    expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(2);
+    expect(b.calls('/api/auth/passkeys')).toBe(2);
     expect(b.f.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
   });
 
