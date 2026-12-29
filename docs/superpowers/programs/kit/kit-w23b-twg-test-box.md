@@ -2,7 +2,7 @@
 
 **Task note** · 2026-12-24 · Runs 6552 (PR 1: the spec and the plan), 6592 (slice 1's tests PR), 6603 (slice 1's
 implementation), 6593 (slice 2's tests PR), 6614 (slice 2's implementation), 6594 (slice 3b's tests PR), 6631 (slice 3b's
-implementation), 6607 (slice 3's tests PR) and 6647 (slice 3's implementation) ·
+implementation), 6607 (slice 3's tests PR), 6647 (slice 3's implementation) and 6745 (slice 4's implementation) ·
 Spec: `docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md` · Plan: `docs/superpowers/plans/2026-12-23-kit-twg-test-box.md` ·
 Earlier notes: `docs/superpowers/programs/kit/kit-w23-twg-arm.md`, `docs/superpowers/programs/kit/w5a-twg-measure.md`
 
@@ -14,7 +14,8 @@ PR measured the release's addresses and pins nine scenarios as strict expected f
 nine pass: the binary can be placed, the update policy is read once a day, and three facts are checked at every call. Slice 2
 makes a sign-out wait for the calls in flight and leave no process behind. Slice 3b puts the server's public key on the test box,
 so the box can check who sent a staging run. Slice 3 lets the test box check the pinned release, run it once with no network, and
-make the `ccrc-twg` package from its skills. Nothing reads the key yet, and nothing is armed.
+make the `ccrc-twg` package from its skills. Slice 4 runs the pinned CLI for real on the test box, on the operator's step-up, and
+opens sign-in only by what that run measured. Nothing is armed, and no real run has been made.
 
 ## For the ledger
 
@@ -477,10 +478,111 @@ run; the box's configured registry; the mode of the placed module and its note; 
 - That the unit starts under the real system manager, and that the firewall lets the service reach the release origin.
 - That the terminal module's build finds a compiler.
 
+## Slice 4: the implementation
+
+### What was built
+
+The operator starts a staging run on the Kit page. The server signs a start, the fleet agent carries it, and the test box checks it,
+runs the pinned CLI in a unit of its own and keeps the report. The server judges the report and opens sign-in only on a pass.
+
+| Part | What it does |
+|---|---|
+| `shared/twgStaging.ts` | The run's words, shapes and readers, and the form of the four entered values |
+| `ccrc-testbox-twg-staging.service`, `deploy/testbox/bin/twg-staging-net` | The unit, and root's two steps: open the site's host before, close it after, and count what the firewall refused |
+| `deploy/testbox/nft/ccrc-testbox.nft`, `bin/egress`, `box-steps` | The unit's own cgroup set and counter, the rows of D-10084, the groups of D-10085 |
+| `agent/src/testbox/twgStagingFrame.ts`, `twgStagingDesk.ts` | The one-time value and the signature check; one job at a time, the box held, the report kept until the next run |
+| `agent/src/testboxTwgOp.ts` | The fleet agent's operation `testbox-twg`: fetch the value, send one signed frame, answer what the box said |
+| `server/src/kit/twgStagingLauncher.ts`, `twgTrace.ts`, `twgStagingProgram.ts`, `twgStagingSlot.ts` | The run under `strace`, the trace's reader, the program and its slots |
+| `server/src/kit/twgStagingJob.ts`, `twgStagingJudge.ts`, `twgNetwork.ts` | The server's job, the verdict, and the server's own check that it reaches a passing run's hosts |
+| `server/src/kit/twgRoutes.ts` | Three doors: start (step-up), state, cancel |
+| `pwa/src/kit/KitTwgStagingPart.tsx`, `kitTwgStagingWords.ts` | The form, the code with its countdown, the step, both reports, and the cure for each refusal |
+
+No migration, no `ccd` verb, no Shadow lanes row, no new frame version, and nothing in `ccd/ccrc`.
+
+### What reaches a box, and when
+
+The unit, its user's drop-in, the polkit name, the firewall rows and the group come with the installer, so a box has them only after
+the operator's **Apply release**. Until then a start answers `twg-box-not-applied`. An older box answers `box-unsupported` and an older
+fleet agent `fleet-not-ready`. The refresh from the new release goes on filling the rows an older install has.
+
+### The binary is never copied into `/run`
+
+Review 6563 warned that `/run` may be mounted noexec. The first version of the program copied the checked binary into its slot for the
+sign-in, and the slot is in the runtime directory, under `/run`. One Linux box's `/run` was looked at, and it is mounted
+noexec. On a test box mounted alike, every run would have failed at the sign-in. No test saw it, because the fixtures' folders let files run. The sign-in now takes a measure of its binary from its caller
+(`TwgSignInDeps.readBinary`), and the staging run gives it the checked one where it stands. The server's own sign-in is unchanged. A
+test holds that every run starts from that one place and that no file under the runtime directory may be run.
+
+### Where the choices were mine
+
+- `twg-box-unreadable` is a new refusal word. The box stops the run when the shown file is a link, a pipe, another user's, too long or
+  not readable for one second. One second, because the system manager may be setting the directory's owner at that moment.
+- A job's end keeps `failed` for that case, since no report of it can count.
+- An entered value given twice in the unit's input is refused.
+
+### The tests
+
+The 30 strict expected failures of the tests PR pass (19 on the server, 11 on the agent), and the two pinned files lose their markers
+and nothing else. Three comments in them are known to be wrong and stay, because an implementation may only remove markers.
+
+| New file | What it holds |
+|---|---|
+| `server/test/twg-trace.test.ts` | The trace's reader over text a real `strace` wrote, made neutral |
+| `server/test/twg-staging-slot.test.ts` | Slots, expiry forms, copies, the listing's words, the forms of the entered values |
+| `server/test/twg-staging-program.test.ts` | The program over a small stand-in: the pin before every run, one read and one write in a limited run, modes under a loose umask |
+| `server/test/twg-staging-judge.test.ts` | One case for each unmet or unmeasured requirement, and the search for entered values |
+| `server/test/twg-staging-job.test.ts` | A lost link, a restart, a cancel, a refused report, an older pass's network record |
+| `agent/test/twg-staging-desk.test.ts` | The shown file as hostile input, one job, the held box, the refused frame |
+| `pwa/test/kit-twg-staging.test.ts` | The form, the code, both reports and each cure |
+
+`server/test/testbox-box-package.test.ts` gains root's two steps, the new `egress` over an older install, and the groups.
+
+### Existing tests that changed
+
+| File | Why |
+|---|---|
+| Five agent files and two server files that list the agent's operations | `testbox-twg` joins the list |
+| `testbox-service.test.ts`, `testbox-managed-node.test.ts` | The unit's name and the new frames |
+| `delegation-wave3.integration.test.ts` | The request union has one member more |
+| `testbox-box-package.test.ts`, the installer's golden file, `testbox-admin-acts.test.ts` | The unit, rows, groups, folder and the busy line |
+| `twg-arm.test.ts`, `twg-routes.test.ts`, `twg-vocab.test.ts` | Two network causes, three doors, the new words |
+| `box-token-census.test.ts` | The three doors, and the paragraph owed for them (D-10060). Slice 5's implementation removes that row |
+| `testbox-pins.test.ts` | The desk names the box root's setting |
+
+### The mutants against the real code
+
+135 defects, one at a time, in scratch copies of the shipped files. The tests catch 134. The other searches the job's id for the entered
+values too, and changes nothing that can be seen: an id is 32 lowercase hex signs, and no entered value of the allowed forms can stand in
+one as a whole word.
+
+| Part | Defects caught |
+|---|---|
+| The trace's reader (23) | A call held to the end lost; an early end called complete; an unread line passed; a write opened by descriptor missed; a host not named by the run's own answers; a silent resolver; a mapped or IPv6 address |
+| Slots and entered values (16) | An expiry with no token beside it; the binary or a link copied wrongly; a profile, id or host said; a value given twice; three forms unchecked |
+| The verdict and the network record (19) | Each requirement dropped or loosened; an unmeasured fact passed; an older pass's record counted; a failed answer read as reached |
+| The server's job (19) | A lost link ending a run; a second start; a refused start kept; a job the box forgot living on; a limited run judged; a pass stored that could not be kept |
+| The program (12) | The pin unchecked, at all, at `logout` or at the sign-in; the sign-in from the slot; a second write; a loose or closed mode; the launcher's umask |
+| The desk and its reader (20) | A link followed, a pipe waited on, another user's or an oversize file taken; the unit not stopped; another job's cancel; the box given back early; a counter that went back |
+| Root's steps, `egress` and the unit (26) | Two sites, any site, a link, another owner; the host not closed; a row missing read as a fault; the directory's mode; the call filter; the group not joined, or joined the other way |
+
+Four survived the first run, and two more when mutants were added: a link made absolute by the copy, two of the listing's words, the
+job's id searched, the clock of a second unreadable moment, and the hash before a limited run's sign-in. Five got a test. The
+sixth is the one that changes nothing, and a line of the judge's test that could never fail is gone with it. One defect, a pipe opened
+with a wait, hangs the test run instead of failing a case, so it was counted by a time bound of 90 seconds.
+
+### What only a real box shows
+
+- That the unit, its firewall reload, the polkit rule and `NFTSet=` work, and that the firewall's counter prints as the helper reads it.
+- That the service holds its new group after the restart Apply release makes. If it does not, a start is refused within seconds as
+  `twg-box-unreadable`, and the page says to press Apply release, or Repair where that is not offered. It does not wait out the 30 minutes.
+- That the service may remove the last report (D-10082), what owner and mode `file:` gives the new one, and that it does not empty it (D-10083).
+- The real CLI: the page token's shape, its list of profiles, the form of its expiry, and whether it resolves names itself.
+- Whether the binary, started from the box's own folder, runs under the unit's sandbox.
+- macOS, and a heavily loaded box.
+
 ## Carried to later slices
 
-- **Slice 4** runs the live sign-in, so its staging unit gets the group probe with it.
-- **Slice 4** must not rely on running a copied binary from `/run`, which may be mounted noexec (review 6563).
+- **Slice 5** removes the three doors from the census's owed row (`KIT_PARAGRAPH_OWED`), after the rules PR has named them.
 - **Slices 2 and 3b** hold their tests PRs until slice 1's implementation has put `kit-twg` in the register. A second slice
   file that repeats the capability's header is refused as `promise-delta-invalid`.
 
@@ -505,6 +607,8 @@ run; the box's configured registry; the mode of the placed module and its note; 
 **Done**
 - The spec and the plan. Slice 1's measurements, its tests and its implementation, and the rules PR with the door's paragraph.
 - Slice 2's tests and its implementation. Slice 3b's tests and its implementation. Slice 3's tests and its implementation.
+- Slice 4's tests and its implementation.
 
 **Later**
-- Slices 4 and 5. Each slice is a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
+- The rules PR with the three doors' paragraph. Then Apply release and the staging runs, which are the operator's.
+- Slice 5, a tests run and an implementation run of its own, dispatched fresh. The branch is kept after PR 1.
