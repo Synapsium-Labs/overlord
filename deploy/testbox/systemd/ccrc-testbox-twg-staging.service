@@ -1,0 +1,50 @@
+# The Atlassian CLI's staging run (Kit wave 23, slice 4; spec docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 5): it signs
+# the pinned release in to the operator's scratch site, runs its reads and its writes there, checks how its token is renewed and signs out.
+# Started by the service only, on a start the server signed, and never beside other work of the box.
+#
+# The vendor's program runs here as a user of its own, whose name the installer writes into
+# ccrc-testbox-twg-staging.service.d/50-ccrc-testbox.conf. Its sign-in and every file it makes live in its runtime directory, which no other
+# user reads and which goes with the unit; the service's user is in this user's group, so that it can look up the one file the unit shows it.
+#
+# THE NETWORK. The firewall lets this unit out to the CLI's own hosts, matched through the cgroup set NFTSet= adds it to, and to one site:
+# the root steps below open the site's addresses before the run and close them after it, and count what the firewall refused. The unit has no
+# Slice=, because the firewall matches a cgroup at this depth.
+#
+# STANDARD OUTPUT is the run's report, one JSON text, and nothing else may write there, so what goes wrong goes to the journal. `file:` does
+# not empty the file (`truncate:` would, again for each command below, and wipe the report): the service removes the last one before a start.
+# UMask= is what that file is made with, so the service can read it, in a directory that is the service's alone; the program takes 0077 for
+# itself, and so for everything the vendor's program writes.
+#
+# io_uring is refused, since a connection or a write made through it is no system call and the trace would not show it.
+#
+# A stop reaches the launcher alone (KillMode=mixed), which has the program sign out of every slot; what is left after TimeoutStopSec= is killed.
+[Unit]
+Description=ccrc test box: the Atlassian CLI staging run
+After=nftables.service ccrc-testbox.service
+Requires=nftables.service
+BindsTo=ccrc-testbox.service
+
+[Service]
+Type=exec
+User=ccrc-tb-twg
+ExecStartPre=+@@TREE@@/deploy/testbox/bin/twg-staging-net open @@ROOT@@ @@ETC@@/egress
+ExecStart=@@TOOLS@@/current/node @@TREE@@/server/dist/server/src/kit/twgStagingLauncher.js @@ROOT@@/twg @@ROOT@@/specs/twg-staging
+ExecStopPost=+@@TREE@@/deploy/testbox/bin/twg-staging-net close @@ROOT@@
+StandardOutput=file:@@ROOT@@/out/twg-staging/stdout
+StandardError=journal
+RuntimeDirectory=ccrc-testbox-twg-staging
+RuntimeDirectoryMode=0710
+RuntimeMaxSec=30min
+TimeoutStopSec=60s
+KillMode=mixed
+UMask=0022
+NFTSet=cgroup:inet:ccrc_testbox:twg_cg
+SystemCallArchitectures=native
+SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register
+SystemCallErrorNumber=EPERM
+ProtectProc=invisible
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RemoveIPC=yes
+ProtectSystem=strict

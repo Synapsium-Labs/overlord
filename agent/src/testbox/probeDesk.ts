@@ -39,6 +39,8 @@ export interface ProbeDeskDeps {
   readonly realPath: (p: string) => string;
   readonly store: BudgetStore;
   readonly now: () => number;
+  /** The box is another act's alone (the Atlassian CLI's staging run), so a probe waits; absent, never. */
+  readonly held?: () => boolean;
 }
 
 /** A runner that threw, or an exit status off the wire's range, ends at this. */
@@ -97,6 +99,7 @@ export class ProbeDesk {
 
   /** Start the probe the queue admits (one at a time). */
   private pump(): void {
+    if (this.d.held?.() === true) return;
     const { state, started } = admit(this.queue, { runs: PROBE_SLOTS, sessionRuns: PROBE_SLOTS });
     this.queue = state;
     for (const e of started) {
@@ -126,6 +129,9 @@ export class ProbeDesk {
     this.queue = finish(this.queue, probeId);
     this.pump();
   }
+
+  /** The box is free again: the probe that waited for it starts. */
+  admitNow(): void { this.pump(); }
 
   /** No probe waiting or running. */
   idle(): boolean { return this.queue.waiting.length === 0 && this.queue.running.length === 0; }

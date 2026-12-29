@@ -694,7 +694,7 @@ describe('the installed box, whatever the staging unit adds', () => {
 
 describe('the staging run on the box', () => {
   // @promise OVD-S239
-  it.fails('refuses an unsigned, altered, replayed or expired start, ask or cancel, and does nothing for it', async () => {
+  it('refuses an unsigned, altered, replayed or expired start, ask or cancel, and does nothing for it', async () => {
     const box = await stagingBox();
     // A service may ask for the unit's stop at its own start, whether or not it runs.
     const early = box.units.stopped.length;
@@ -749,7 +749,7 @@ describe('the staging run on the box', () => {
   }, 120_000);
 
   // @promise OVD-S240
-  it.fails('names a key that is not the server\'s, and a missing one, on every act, and starts once the key is placed', async () => {
+  it('names a key that is not the server\'s, and a missing one, on every act, and starts once the key is placed', async () => {
     const box = await stagingBox({ key: keyPair().line });
     for (const what of ['start', 'ask', 'cancel'] as const) expect(await act(box, what, jobOf(1)), what).toMatchObject({ refusal: 'twg-box-key-mismatch', prompt: null });
     box.placeKey(null);
@@ -761,7 +761,7 @@ describe('the staging run on the box', () => {
   }, 60_000);
 
   // @promise OVD-S244
-  it.fails('refuses to start while the terminal module is missing, altered or built for another release or Node', async () => {
+  it('refuses to start while the terminal module is missing, altered or built for another release or Node', async () => {
     const box = await stagingBox();
     const spoilt: Record<string, () => void> = {
       missing: () => { rmSync(terminalModuleOf(box.tree)); },
@@ -784,7 +784,7 @@ describe('the staging run on the box', () => {
   }, 60_000);
 
   // @promise OVD-S246
-  it.fails('is refused beside each other act of the box, and holds the box while it runs', async () => {
+  it('is refused beside each other act of the box, and holds the box while it runs', async () => {
     const own = mkTmp('ccrc-twg-staging-own-');
     const [probe, capture, check] = [gate(), gate(), gate()];
     const ran: string[] = [];
@@ -881,7 +881,7 @@ describe('the staging run on the box', () => {
   }, 180_000);
 
   // @promise OVD-S247
-  it.fails('forgets a run a restart cut off, and still answers the report of one that had finished', async () => {
+  it('forgets a run a restart cut off, and still answers the report of one that had finished', async () => {
     const box = await stagingBox();
     expect(await started(box, jobOf(1))).toMatchObject({ refusal: null, known: true });
     await box.restart();
@@ -899,7 +899,7 @@ describe('the staging run on the box', () => {
   }, 60_000);
 
   // @promise OVD-S248
-  it.fails('stops a unit it finds at its start, says how each run ended, and says whether the files are gone', async () => {
+  it('stops a unit it finds at its start, says how each run ended, and says whether the files are gone', async () => {
     const found = await stagingBox({ found: true });
     expect(found.units.stopped).toContain(STAGING_UNIT);
     expect(found.unit.running()).toBe(false);
@@ -942,7 +942,7 @@ describe('the staging run on the box', () => {
   }, 90_000);
 
   // @promise OVD-S248
-  it.fails('starts nothing while the last run\'s report cannot be cleared, and never answers it as a later run\'s', async () => {
+  it('starts nothing while the last run\'s report cannot be cleared, and never answers it as a later run\'s', async () => {
     const box = await stagingBox();
     const over = (job: string) => until(async () => { const s = await act(box, 'ask', job); return s !== 'closed' && s.step === 'ended' ? s : null; }, 'the end');
     expect(await started(box, jobOf(1))).toMatchObject({ refusal: null, known: true });
@@ -970,7 +970,7 @@ describe('the staging run on the box', () => {
   }, 60_000);
 
   // @promise OVD-S256
-  it.fails('reports the count of dropped packets of its own run, and none when either reading is missing', async () => {
+  it('reports the count of dropped packets of its own run, and none when either reading is missing', async () => {
     const box = await stagingBox();
     for (const [i, [before, after, dropped]] of ([[5, 5, 0], [5, 12, 7], [null, 12, null], [5, null, null]] as const).entries()) {
       const job = jobOf(1 + i);
@@ -986,7 +986,7 @@ describe('the staging run on the box', () => {
   }, 60_000);
 
   // @promise OVD-S245
-  it.fails('a box without the unit, or without staging, starts nothing, and the fleet agent says which', async () => {
+  it('a box without the unit, or without staging, starts nothing, and the fleet agent says which', async () => {
     const box = await stagingBox({ loaded: (u) => u !== STAGING_UNIT });
     expect(await act(box, 'start', jobOf(1))).toMatchObject({ refusal: 'twg-box-not-applied', known: false, prompt: null });
     const agent = await agentOf(box);
@@ -1005,7 +1005,7 @@ describe('the staging run on the box', () => {
 
 describe('the staging unit as installed', () => {
   // @promise OVD-S248
-  it.fails('lives in a directory the stop removes, bound to the service and to half an hour, and closes the site it opened', async () => {
+  it('lives in a directory the stop removes, bound to the service and to half an hour, and closes the site it opened', async () => {
     const box = await installedBox();
     expect(box.units()).toContain(STAGING_UNIT);
     expect(UNIT_NAME.test(STAGING_UNIT), 'a unit the service may start').toBe(true);
@@ -1059,7 +1059,7 @@ describe('the staging unit as installed', () => {
   }, 120_000);
 
   // @promise OVD-S255
-  it.fails('may reach the release origin, sign-in, API and site hosts alone, and what it is refused is counted', async () => {
+  it('may reach the release origin, sign-in, API and site hosts alone, and what it is refused is counted', async () => {
     const box = await installedBox();
     // A row may hold several hosts, one line of the names file for each.
     const hostsOf = (row: string): string[] => box.names().filter(([r]) => r === row).map(([, host]) => host!);

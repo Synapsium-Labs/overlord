@@ -40,10 +40,12 @@ import type {
   TestboxRepoRow, TestboxSync, TestboxToolVersions,
 } from '../../../shared/testbox.js';
 import type { KitActedFrame, KitActFrame, KitStateFrame, KitSubmit } from '../../../shared/kitInstall.js';
+import type { TwgStagingFrame, TwgStagingStateFrame, TwgValueFrame } from '../../../shared/twgStaging.js';
 import type { MirrorOps } from './mirror.js';
 import type { CaptureDesk } from './captureDesk.js';
 import type { KitDesk } from './kitDesk.js';
 import type { ProbeDesk } from './probeDesk.js';
+import type { TwgStagingDesk } from './twgStagingDesk.js';
 import { admit, cancel as queueCancel, enqueue, EMPTY_QUEUE, finish, positions, queueCounts, type QueueState } from './queue.js';
 import { cachedFiles, dropCached, registryCacheDir } from './registry.js';
 import { lastLine, logTail, OUTPUT_DRAIN_MS, OutputTail, PREPARE_STDERR, readReport, RUN_LOG, SLOT_OUTPUT_FILES } from './results.js';
@@ -105,6 +107,9 @@ export interface ServiceDeps {
   readonly captures?: CaptureDesk;
   /** The kit desk (Kit W25: fetch, check and pack a package); absent, a `kit.submit` and a `kit.act` are refused. */
   readonly kits?: KitDesk;
+  /** The Atlassian CLI's staging desk (Kit wave 23, slice 4): while its run is under way nothing else of the box starts; absent, its two
+   *  frames are refused. */
+  readonly staging?: TwgStagingDesk;
   /** Where the service's notes go (D-8966: a lifecycle script it could not read for a package's install inputs; D-9005:
    *  a retention arm that failed); absent, stderr, as the drain's driver writes its own. */
   readonly log?: (line: string) => void;
@@ -140,7 +145,7 @@ export interface RunSink {
 
 /** A connection, as the dispatch table sees it: a run's frames, or a probe's (D-8290). */
 export interface Conn {
-  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer | KitStateFrame | KitActedFrame): void;
+  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer | KitStateFrame | KitActedFrame | TwgValueFrame | TwgStagingStateFrame): void;
   /** Close the connection: the box will not take what it sent. */
   refuse(reason: string): void;
 }
@@ -192,6 +197,7 @@ export class TestboxService {
   async start(): Promise<void> {
     for (const dir of ['specs', 'results', 'logs']) mkdirSync(path.join(this.s.root, dir), { recursive: true });
     for (let k = 1; k <= this.s.runs; k++) mkdirSync(path.join(this.s.root, 'out', String(k)), { recursive: true });
+    await this.d.staging?.start();
     this.reflink = await this.d.probe();
     const seen = [];
     for (let k = 1; k <= this.s.runs; k++) {
@@ -227,7 +233,8 @@ export class TestboxService {
       reflink: this.reflink,
       mirrors: this.d.rows.map((r) => ({ name: r.name, mirrorPath: r.mirrorPath, present: existsSync(path.join(r.mirrorPath, 'HEAD')) })),
       release: this.d.release, serviceVersion: this.d.serviceVersion, tools: this.d.tools?.() ?? null, fleetTools: this.fleetTools,
-      sync: this.sync, inProgress: counts.inProgress, limit: this.s.runs, queueDepth: counts.queueDepth,
+      // A staging run is one in progress, which is what a settings edit reads before it restarts the service.
+      sync: this.sync, inProgress: Math.min(this.s.runs, this.inProgress()), limit: this.s.runs, queueDepth: counts.queueDepth,
       ...this.pristineFacts(), heldRunUsers: heldUsers(this.pool, this.s.runUserPrefix),
       probes: this.d.probes?.configured() === true ? this.d.probes.view() : null,
     });
@@ -262,6 +269,18 @@ export class TestboxService {
       // the agent's own act deadline ends the wait as `timeout`, the word for an act whose outcome is not known.
       (this.d.log ?? console.error)(`ccrc-testbox: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /** A connection's one-time value for a staging frame (Kit wave 23, slice 4): the desk's, or refused when this service has none. */
+  twgValue(conn: Conn): void {
+    if (this.d.staging === undefined) { conn.refuse('twg.value-ask is not a frame this service takes'); return; }
+    conn.send(this.d.staging.value(conn));
+  }
+
+  /** A signed staging frame: the desk's, answered with `twg.state`. */
+  async twgStaging(f: TwgStagingFrame, conn: Conn): Promise<void> {
+    if (this.d.staging === undefined) { conn.refuse('twg.staging is not a frame this service takes'); return; }
+    conn.send(await this.d.staging.take(f, conn));
   }
 
   /** A probe submission (D-8290): the desk's, or refused when this service has none. */
@@ -316,14 +335,20 @@ export class TestboxService {
     this.d.queued?.();
   }
 
-  /** No run, pristine build or capture is in progress (D-8907: what a drain waits for before it answers). */
-  quiet(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true) && (this.d.kits?.idle() ?? true); }
+  /** No run, pristine build, capture or staging run is in progress (D-8907: what a drain waits for before it answers). */
+  quiet(): boolean { return this.free() && !this.stagingHolds(); }
+
+  /** Nothing of the service's but a staging run is in progress: what a staging run asks before it starts. */
+  free(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true) && (this.d.kits?.idle() ?? true); }
+
+  /** The box is the staging run's alone: no run, build, capture, probe or package check starts. */
+  private stagingHolds(): boolean { return this.d.staging?.held() ?? false; }
 
   /** The kit desk's reaper, run by the entry point every minute (Kit W25, decision 8); absent desk, nothing. */
   reapKits(now: number): void { this.d.kits?.reap(now); }
 
   /** How many runs and builds are in progress, as the status answer counts them (D-8907: the drain's answer). */
-  inProgress(): number { return queueCounts(this.queue).inProgress; }
+  inProgress(): number { return queueCounts(this.queue).inProgress + (this.stagingHolds() ? 1 : 0); }
 
   /** D-8907: every waiting run leaves this service's queue, each with the connection its frames go to. The drain's
    *  driver calls it once those runs are on disk (`toolsync.ts#ToolSync.handOverWaiting`), so the queue has one home;
@@ -343,6 +368,13 @@ export class TestboxService {
 
   /** Admission reopened (D-8907: a drain's request was withdrawn or ran out): start what the queue admits. */
   admitNow(): void { this.pump(); }
+
+  /** The staging run is over: whatever waited for it starts. */
+  stagingFreed(): void {
+    this.pump();
+    this.d.probes?.admitNow();
+    this.d.captures?.admitNow();
+  }
 
   /** A cancel (the session's Ctrl-C, or a lost run): a waiting run leaves the queue, a running one is stopped and then
    *  cleaned up as any run is. */
@@ -364,7 +396,7 @@ export class TestboxService {
 
   /** Start every run the queue admits. */
   private pump(): void {
-    const open = this.d.admitting?.() ?? true;
+    const open = (this.d.admitting?.() ?? true) && !this.stagingHolds();
     const limits = { runs: open ? Math.max(0, this.s.runs - this.held()) : 0, sessionRuns: this.s.sessionRuns };
     const { state, started } = admit(this.queue, limits);
     this.queue = state;
@@ -459,11 +491,13 @@ export class TestboxService {
   }
 
   /** Every run and every capture started so far has ended (tests and the takeover wait on it). A tool sync's takeover
-   *  replaces the release the capture's recorder runs from, so it waits for captures too (review 3226 F8). */
+   *  replaces the release the capture's recorder runs from, so it waits for captures too (review 3226 F8), and it restarts
+   *  the service, which stops the staging unit bound to it, so it waits for a staging run as well. */
   async idle(): Promise<void> {
     do {
       while (this.driving.size > 0) await Promise.all([...this.driving]);
       await this.d.captures?.settled();
+      await this.d.staging?.settled();
     } while (this.driving.size > 0);
   }
 
@@ -733,4 +767,6 @@ export const FRAME_HANDLERS: Readonly<Partial<Record<TestboxFrameType, FrameHand
   'capture.submit': (svc, f, conn) => svc.capture(f as CaptureSubmit, conn),
   'kit.submit': (svc, f, conn) => svc.kitSubmit(f as KitSubmit, conn),
   'kit.act': (svc, f, conn) => svc.kitAct(f as KitActFrame, conn),
+  'twg.value-ask': (svc, _f, conn) => svc.twgValue(conn),
+  'twg.staging': (svc, f, conn) => svc.twgStaging(f as TwgStagingFrame, conn),
 };

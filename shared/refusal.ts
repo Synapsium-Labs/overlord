@@ -711,13 +711,21 @@ export type KitInstallRefusal = keyof typeof KIT_INSTALL_REFUSALS;
  *  usage error, a device prompt it could not read, an answer it could not classify); 503 for a binary whose bytes are no longer
  *  the pin's. `twg-release-mismatch` is a release that is not the pinned one: the Place binary door answers it for bytes that are
  *  not the pin's, and the test box's check (PR B) for a release that fails one of its checks. `twg-box-not-applied` is a test box that
- *  runs the release and has not installed its units yet, which the operator's Apply release does. */
+ *  runs the release and has not installed its units yet, which the operator's Apply release does.
+ *
+ *  The staging run's (PR B, slice 4): `twg-signing-off` is this server's own switch against signing. The box answers the rest of them:
+ *  its copy of the server's key missing or another server's, no terminal module for its release, other work under way, a last run's files
+ *  it could not clear (or this one's it could not write), and a signed frame it did not take (502, since both ends are ours). `twg-contract-unmeasured` is a start with no
+ *  recorded contract, the word Live already gives for it (`twgArm.ts#TwgArmCause`). */
 export const TWG_REFUSALS = {
   'twg-input-refused': 400,
   'twg-op-refused': 403, 'twg-file-refused': 403, 'twg-role-refused': 403,
   'twg-upgrade-required': 409, 'twg-binary-unplaced': 409, 'twg-busy': 409, 'twg-sessions-here': 409,
   'twg-platform-unsupported': 409, 'twg-release-mismatch': 409, 'twg-staging-unpassed': 409,
   'twg-box-not-applied': 409,
+  'twg-signing-off': 409, 'twg-box-key-missing': 409, 'twg-box-key-mismatch': 409, 'twg-pty-missing': 409, 'twg-box-busy': 409,
+  'twg-box-unwritable': 409, 'twg-contract-unmeasured': 409,
+  'twg-frame-refused': 502,
   'twg-usage': 502, 'twg-sign-in-unreadable': 502, 'twg-unreadable': 502,
   'twg-binary-mismatch': 503,
 } as const;

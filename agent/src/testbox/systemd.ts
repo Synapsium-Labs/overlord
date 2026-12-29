@@ -6,7 +6,7 @@
 import type { Exec } from './exec.js';
 
 /** The polkit rule's regex (TB7's `deploy/testbox/polkit/50-ccrc-testbox.rules` spells the same one). */
-export const UNIT_NAME = /^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools|twg-capture)\.service$/;
+export const UNIT_NAME = /^ccrc-testbox-((prepare|run)@[0-9]+|clean@([0-9]+|install)|install|tools|twg-capture|twg-staging)\.service$/;
 
 export class UnitRefusal extends Error {}
 
@@ -28,6 +28,7 @@ export const units = {
   install: (): string => checkUnit('ccrc-testbox-install.service'),
   tools: (): string => checkUnit('ccrc-testbox-tools.service'),
   twgCapture: (): string => checkUnit('ccrc-testbox-twg-capture.service'),
+  twgStaging: (): string => checkUnit('ccrc-testbox-twg-staging.service'),
 };
 
 /** How a unit's main process ended: its exit, a signal as 128 plus its number, the shell's reading. */
