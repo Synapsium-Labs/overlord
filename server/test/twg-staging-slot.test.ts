@@ -1,6 +1,6 @@
 // Kit wave 23 PR B, slice 4 (spec docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 5.3): what the staging run reads out of
 // a slot, over files of several shapes, because the real CLI's are not measured; and the words a report may carry out of one.
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readTwgStagingInput, twgGrantMayRemain, twgHoldsEntered, twgStagingInputText, type TwgStagingStart } from '../../shared/twgStaging.js';
@@ -54,8 +54,10 @@ describe('making a token due', () => {
 describe('a slot\'s files', () => {
   it('copies the CLI\'s own folders and neither the binary nor the calls\' folders, a link as a link', () => {
     const [from, to] = [slotOf({ 'config/a.json': { access_token: 'a' }, 'bin/9/twg': 'x', 'tmp/call/x': 'x' }), slotOf({})];
-    symlinkSync('/etc/hostname', path.join(from, 'home', 'away'));
+    symlinkSync('../config/a.json', path.join(from, 'home', 'now'));
     copyTwgSlot(from, to);
+    // as it was written: made absolute, it would lead back into the first slot
+    expect(readlinkSync(path.join(to, 'home', 'now'))).toBe('../config/a.json');
     expect(twgSlotFiles(to)).toEqual(['config/a.json']);
     expect(twgTokenMark(to)).toBe(twgTokenMark(from));
   });
@@ -63,13 +65,13 @@ describe('a slot\'s files', () => {
     const slot = slotOf({
       'config/auth_work.conf': { access_token: 'a', 'project-a.atlassian.net': { ok: 1 }, 'user@example.invalid': 1, abcd1234: 1, '4242424242': 1 },
       'config/profiles.json': { profiles: [{ name: 'work', site: START.site, scopes: ['a', 'b'] }] },
-      'cache/project-a.atlassian.net/index.txt': 'token = x\nQUJDREVGR0g=\n',
+      'home/project-a.atlassian.net/index.txt': 'token = x\nQUJDREVGRkg=\n',
     });
-    chmodSync(path.join(slot, 'cache', 'project-a.atlassian.net', 'index.txt'), 0o644);
+    chmodSync(path.join(slot, 'home', 'project-a.atlassian.net', 'index.txt'), 0o644);
     const listed = twgSlotListing(slot, START);
     expect(listed).toEqual([
       // the one another user could read comes first, so a list cut at its bound never leaves it out
-      { file: 'cache/<site>/index.txt', mode: '644', keys: ['token'] },
+      { file: 'home/<site>/index.txt', mode: '644', keys: ['token'] },
       { file: 'config/auth_<profile>.conf', mode: '600', keys: ['<other>', '<site>', 'access_token', 'ok'] },
       { file: 'config/profiles.json', mode: '600', keys: ['name', 'profiles', 'scopes', 'site'] },
     ]);

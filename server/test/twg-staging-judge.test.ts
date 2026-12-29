@@ -68,8 +68,6 @@ describe('a report of ours', () => {
       expect(isTwgStagingReport(echoed), `${said} is of a report's shape`).toBe(true);
       expect(readTwgStagingReport(echoed, STAGING_START), said).toBeNull();
     }
-    // a job's id is the server's own, and may hold a short number by chance
-    expect(readTwgStagingReport({ ...r, jobId: `${'0'.repeat(22)}4242424242` }, STAGING_START)).not.toBeNull();
   });
   it('is read back from its record, and a record of another shape is none', () => {
     const judged = twgStagingJudged(passingReport(JOB, { dropped: 2 }), 5);

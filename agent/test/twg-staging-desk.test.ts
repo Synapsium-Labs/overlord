@@ -100,6 +100,7 @@ describe('the file the unit shows', () => {
     expect(r.unit.stops).toBe(0);
     rmSync(r.shown); mkdirSync(r.shown);
     await r.act('ask');
+    expect(r.unit.stops, 'the second moment is timed from its own start').toBe(0);
     await new Promise((d) => setTimeout(d, 1_100));
     await r.act('ask');
     await until(() => !r.desk.held(), 'the end');
