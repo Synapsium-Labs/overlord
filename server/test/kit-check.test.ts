@@ -458,7 +458,6 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       const t = plugin({
         'skills/skill-a/SKILL.md': skillWith('metadata:\n  hooks:\n    Stop: []'),
         'agents/helper.md': '---\nname: helper\n---\nhooks:\n  Stop:\n',
-        'skills/skill-b/SKILL.md': '# no frontmatter\nhooks:\n  Stop:\n',
       });
       expect(parts(t).hookEvents).toEqual([]);
     });
@@ -620,13 +619,22 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     ]) as [string, string, (f: F) => KitTree, KitInstallSource][])('manifest-unreadable: %s, run past the cut', (_n, fill, at, source) => {
       const f = carried(`${fill}${HOOKED}`);
       expect(typeof f !== 'string' && (f.bytes ?? 0) > 4096).toBe(true);
-      expect(unreadable(at(f), source)).toMatch(/holds only blank text within the text carried, and the file may run on past it/);
+      expect(unreadable(at(f), source)).toMatch(ONE_LINE_AT_MOST);
     });
-    it('still skips a cut text that holds words after its filler, and a whole file of blank text (controls)', () => {
+    const ONE_LINE_AT_MOST = /holds only blank text, or one line among it, within the text carried, and the file may run on past it/;
+    it('still skips a cut text that holds two lines after its filler, and a whole file of blank text or of one line (controls)', () => {
       for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
-        expect(parts(plugin({ [path]: carried(`${'\n'.repeat(10)}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
-        expect(parts(plugin({ [path]: '\n'.repeat(100) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`${'\n'.repeat(10)}a\n${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+        for (const whole of ['\n'.repeat(100), `\n\n${'a'.repeat(3000)}`, 'a\n\n']) expect(parts(plugin({ [path]: whole })).hookEvents).toEqual([]);
       }
+    });
+    it.each([
+      ['a line that runs past the cut', `${'\n'.repeat(10)}${'a'.repeat(5000)}`],
+      ['the head of a line', `${'\n'.repeat(4095)}}\nx\n`],
+      ['a line, then blanks past the cut', `a${'\n'.repeat(5000)}x\n`],
+      ['a line, then blanks past the cut, which splits one', `a\n${' '.repeat(4093)}\u3000x\n`],
+    ])('manifest-unreadable: a cut text that holds %s and nothing else', (_n, file) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: carried(file) }))).toMatch(ONE_LINE_AT_MOST);
     });
     // C: the whitelist
     it.each([
@@ -753,7 +761,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null });
     });
     it('does not refuse a text that has no frontmatter, a thematic break later on, or a --- that is not a line', () => {
-      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '--- not a fence\n', '\u00A0-- x\n', '']) {
+      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '----\n', '\u00A0-- x\n', '']) {
         expect(parts(plugin({ 'skills/skill-a/SKILL.md': text })).hookEvents).toEqual([]);
       }
     });
@@ -765,6 +773,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     const OPENERS: [string, string, string][] = [
       ...['yaml', ' yaml', 'YAML', '\tyml', 'json', ' yaml2', ' x-y', ' x.y', ' 2', '# c', ' # c', ' yaml # c', 'name: x', ' name: x', ' {', ' !t', ' ---', '\u001c', '\u200b']
         .map((w): [string, string, string] => [`three dashes and ${JSON.stringify(w)}`, `---${w}`, `${HOOKS_BLOCK}---\n`]),
+      ['three dashes and a language a reader may run', '---js', '{ a: 1 }\n---\n'],
+      ['three dashes and the long name of that language', '---javascript', '{ a: 1 }\n---\n'],
       ['three dashes and prose', '--- not a fence', `${HOOKS_BLOCK}---\n`],
       ['four dashes', '----', `${HOOKS_BLOCK}---\n`],
       ['six dashes and a blank', '------ ', `${HOOKS_BLOCK}------\n`],
@@ -797,15 +807,79 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       // blanks after the opener up to the cut, which splits the last of them
       unreadable(plugin({ 'agents/helper.md': carried(`${opener}${' '.repeat(4095 - bytes)}\u3000\n${rest}`) }));
     });
-    it('refuses a rule of dashes or prose after dashes with a line after it or cut short of its file, and takes one that is all the file holds', () => {
+    it('refuses a rule of dashes with a line after it or cut short of its file, and takes one that is all the file holds', () => {
       const at = (text: string, extra = 0) => plugin({ 'agents/helper.md': { text, bytes: Buffer.byteLength(text, 'utf8') + extra } });
-      for (const line of ['----', '--- not a fence']) {
+      for (const line of ['----', '------- ', '\n----']) {
         expect(unreadable(at(`${line}\nrule\n`))).toMatch(LOOKS_LIKE);
         for (const rest of ['', '\n', '\r\n', '\n \n\t\n']) {
           expect(parts(at(`${line}${rest}`)).hookEvents).toEqual([]);
-          expect(unreadable(at(`${line}${rest}`, 1))).toMatch(LOOKS_LIKE);
+          expect(unreadable(at(`${line}${rest}`, 1))).toMatch(ONE_LINE_AT_MOST);
         }
       }
+    });
+    it.each(['--- not a fence', '---x---', '---hooks: Stop---', '---hooks: {Stop: []}---', '---{"hooks": {"Stop": []}}---', '+++', ';;;', '= yaml =', '= toml =', '= json =', '{', '{"a": 1}'])(
+      'manifest-unreadable: a file whose only line is %s', (line) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+          for (const text of [line, `${line}\n`, `\n${line}\r\n\n`]) expect(unreadable(plugin({ [path]: text }))).toMatch(LOOKS_LIKE);
+        }
+      });
+
+    // What the text of a file with no frontmatter says decides, not only how it starts: one that may name hooks is refused.
+    const NAMES_HOOKS = /has no frontmatter this check reads, and its text names hooks/;
+    const refusesNamed = (text: string): void => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: text }))).toMatch(NAMES_HOOKS);
+      expect(unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null })).toMatch(NAMES_HOOKS);
+      expect(unreadable(plugin({ 'agents/helper.md': text.replaceAll('\n', '\r\n') }))).toMatch(NAMES_HOOKS);
+      expect(unreadable(plugin({ 'agents/helper.md': carried(`${text}\n${'a'.repeat(5000)}`) }))).toMatch(NAMES_HOOKS);
+    };
+    it.each([
+      ['starts with a closing brace', `}\n${JSON_HOOKS}}\nbody\n`],
+      ['starts with a comment mark and dashes', `<!---\n${HOOKS_BLOCK}--->\n`],
+      ['starts with a hash and dashes', '#---\n# hooks:\n#   Stop: 1\n#---\n'],
+      ['starts with a title, a hash and dashes', '# title\n#---\n# hooks:\n#   Stop: 1\n#---\n'],
+      ['starts with slashes and dashes', '//---\n// hooks:\n//   Stop: 1\n//---\n'],
+      ['starts with a slash, a star and dashes', `/*---\n${HOOKS_BLOCK}---*/\n`],
+      ['starts with a comment of several lines', `<!--\nname: x\n${HOOKS_BLOCK}-->\nbody\n`],
+      ['starts with a comment of one line', '<!-- hooks: {Stop: []} -->\nbody\n'],
+      ['starts with three braces', `{{{\n${JSON_HOOKS}}}}\nbody\n`],
+      ['starts with a key', `${HOOKS_BLOCK}---\nbody\n`],
+      ['starts with a quoted key', `${JSON_HOOKS};;;\nbody\n`],
+      ['starts with a plain key and value', 'hooks: Stop\n\nbody\n'],
+      ['starts with a hash, a plus sign and a key', '#+hooks: Stop\nbody\n'],
+      ['has a key in its body', '# no frontmatter\nhooks:\n  Stop:\n'],
+      ['has a table header', '# t\n[hooks]\n'],
+      ['has a dotted name', '# t\na.hooks.b = 1\n'],
+      ['has the name of an alias', '# t\n*hooks : x\n'],
+      ['has the word in prose', '# t\n\nThis one writes git hooks.\n'],
+      ['has the word in capitals', '# t\nHOOKS\n'],
+      ['has the word with a letter that lowers to k', '# t\nhoo\u212As\n'],
+      ['has the word with a letter that uppers to S', '# t\nhook\u017F\n'],
+    ])('manifest-unreadable: a file with no frontmatter that %s and names hooks', (_n, text) => { refusesNamed(text); });
+    it.each([
+      ['the first letter', '"\\x68ooks"'], ['the second letter', '"h\\u006foks"'], ['the third letter', '"ho\\U0000006Fks"'], ['the fourth letter', '"hoo\\x6bs"'], ['the last letter', '"hook\\u0073"'],
+      ['a capital H', '"\\x48ooks"'], ['a capital O', '"h\\x4Foks"'], ['a capital K', '"hoo\\x4Bs"'], ['a capital S', '"hook\\x53"'], ['a letter after a capital', '"HO\\x6fks"'],
+      ['a letter that lowers to k', '"hoo\\u212As"'], ['a letter that uppers to S', '"hook\\U0000017f"'],
+      ['a line break', '"ho\\\n  oks"'], ['a line break first', '"\\\n  h\\x6foks"'],
+    ])('manifest-unreadable: a file with no frontmatter that has a quoted name with %s escaped', (_n, name) => { refusesNamed(`# t\n${name}: 1\n`); });
+    it.each([['a tag', '!!str a: 1'], ['a tag that starts with an escape', '!!%73tr a: 1'], ['a tag in its long form', '!<tag:yaml.org,2002:str> a: 1'], ['a tag directive', '%TAG !e! tag:a.example,2000:']])(
+      'manifest-unreadable: a file with no frontmatter that has %s', (_n, line) => { refusesNamed(`# t\n${line}\n`); });
+    it.each([
+      ['a heading and prose', '# A title\n\nYou read one file, then say what it does.\n'],
+      ['a comment and a heading', '<!-- a:b begin 0.1.0 -->\n# A title\n'],
+      ['longer words that hold it', '# t\nhook, hooked, webhooks, hooks_dir, unhooks\n'],
+      ['quoted escapes of other letters', '# t\n"\\x1b[0m" "\\u2014" "\\x61" "\\x6e" "\\u0168" "\\U0001F600"\n'],
+      ['an escape after other letters, or with no quote', '# t\n"a\\x68" "shoo\\x6bs" h\\x6foks\n'],
+      ['a line that ends in a backslash', '# t\nrun "a" \\\n  b\n'],
+      ['exclamation marks', '# t\n![an image](a.png) Stop! Now!! [ "$a" != b ] !important\n'],
+      ['percent signs', '# t\n100% of it, %TAGS, %d\n'],
+    ])('still takes a file with no frontmatter that has %s, cut or not', (_n, text) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: text })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`${text}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+      }
+    });
+    it('still reads a file whose frontmatter it reads and whose body names hooks', () => {
+      for (const body of [HOOKS_BLOCK, '"h\\x6foks": 1\n', '# git hooks\n']) expect(parts(plugin({ 'agents/helper.md': `---\nname: x\n---\n${body}` })).hookEvents).toEqual([]);
     });
     it.each([['a space', ' '], ['a tab', '\t'], ['two spaces and a Windows line ending', '  \r'], ['a no-break space', '\u00A0'], ['a mark', '\uFEFF']])(
       'manifest-unreadable: an opening --- followed by %s, and the refusal says what to do', (_n, blank) => {

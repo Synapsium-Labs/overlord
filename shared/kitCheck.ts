@@ -236,10 +236,12 @@ function carriedBytesAtLeast(raw: string): number {
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
  *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose first line looks like the start of a
- *  frontmatter in a form this check does not read (`OTHER_OPENER`, or a `---` that a blank follows; blanks, blank lines and marks before
- *  that line are looked past), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
- *  does not count) or holds no text but comments before its close, whose YAML
- *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
+ *  frontmatter in a form this check does not read (`OTHER_OPENER`, unless the file holds nothing but one line of four or more dashes, or a
+ *  `---` that a blank follows; blanks, blank lines and marks before that line are looked past), that has no frontmatter and may name hooks
+ *  anywhere in the text carried (`MAY_NAME_HOOKS`), whose text is cut short of its file and holds one line at most, whose frontmatter opens
+ *  and does not close within it (a close on the last line of a text cut short of its file does not count) or holds no text but comments
+ *  before its close, whose YAML `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused.
+ *  A known limit: in a longer file with no frontmatter, a name that stands past the text carried, or that its end splits, is not seen. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
   for (const [rel, e] of s.files) {
@@ -269,16 +271,14 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       const lead = text.replace(BEFORE_OPENER, '');
       const opener = lead.split('\n')[0]!;
       if (opener.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
-      // The same filler run past the 4 KiB cut leaves nothing (or the head of an opening line, or the U+FFFD of a character the cut split)
-      // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
-      // nothing else (D-9954, fix round 7). Whitespace after that head is trimmed as line 1's is, so `--- ` then a split
-      // character hides nothing either.
-      const head = lead.replace(/\uFFFD$/, '').trimEnd().toLowerCase();
-      if (cut && OPENERS.some((o) => o.startsWith(head))) throw unreadable(`${path} holds only blank text within the text carried, and the file may run on past it`);
-      // This check reads none of these. A line of dashes that is all the file holds opens nothing, whatever its words; a cut text
-      // cannot show that it is all.
-      const alone = !cut && opener.startsWith('---') && lead.slice(opener.length).trim() === '';
-      if (OTHER_OPENER.test(opener) && !alone) throw unreadable(`${path} starts with a line that looks like the start of a frontmatter this check does not read`);
+      // The same filler run past the 4 KiB cut leaves nothing (or one line, or the U+FFFD of a character the cut split) after it in the
+      // carried text, so what that line may open is not in the text at all: refuse a cut text that holds nothing else, whatever the
+      // line is (D-9954, fix round 7). Blanks after it are trimmed as line 1's are, so `--- ` then a split character hides nothing either.
+      if (cut && !lead.replace(/\uFFFD$/, '').trimEnd().includes('\n')) throw unreadable(`${path} holds only blank text, or one line among it, within the text carried, and the file may run on past it`);
+      // This check reads none of these. A line of dashes alone that is all the file holds opens nothing.
+      if (OTHER_OPENER.test(opener) && !/^-+\s*$/.test(lead)) throw unreadable(`${path} starts with a line that looks like the start of a frontmatter this check does not read`);
+      // A list of opening lines is never whole, so what the text says decides the rest: one that may name hooks is refused, wherever it does.
+      if (MAY_NAME_HOOKS.test(text)) throw unreadable(`${path} has no frontmatter this check reads, and its text names hooks`);
       continue;
     }
     // Readers differ on an opening line that anything but its line break follows, so only the exact one is read.
@@ -327,11 +327,13 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
 /** What a reader may trim before it looks for an opening line: whitespace (`\s` holds the byte-order mark) and the separator controls. */
 // eslint-disable-next-line no-control-regex
 const BEFORE_OPENER = /^[\s\u001c-\u001f]+/;
-/** The opening lines of the frontmatter forms in use, in lower case. This check reads the first one only, with nothing after it. */
-const OPENERS: readonly string[] = ['---', '+++', ';;;', '= yaml =', '= toml =', '= json =', '{'];
-/** A line that starts as one of them, whatever follows. A brace counts only as JSON opens, before a quoted name or the end of the line,
- *  so `{name}` and `{{ x }}` do not. */
+/** A line that starts as a common frontmatter does, whatever follows. A brace counts only as JSON opens, before a quoted name or the end of
+ *  the line, so `{name}` and `{{ x }}` do not. It is no list of every form: `MAY_NAME_HOOKS` judges a text whose first line it passes. */
 const OTHER_OPENER = /^(?:---|\+\+\+|;;;|= (?:yaml|toml|json) =|\{\s*(?:"|$))/i;
+/** The word `hooks` in any case (`u` folds the letters a reader may lower to `k` or `s`), or a double-quoted name that may spell it with
+ *  an escape: after the quote and the letters of the word before it, a backslash with the code of one of its letters, or with a line break;
+ *  or a YAML tag written out, or the directive that renames one, which may have a reader decode the name from other text. */
+const MAY_NAME_HOOKS = /\bhooks\b|"(?:h(?:o(?:ok?)?)?)?\\(?:(?:x|u00|U000000)(?:[46][8bf]|[57]3)|(?:u|U0000)(?:212a|017f)|\r?\n)|!(?:!\S|<)|%TAG\s/iu;
 
 /** The top-level key `hooks`, plain or quoted, with optional spaces before the colon. */
 const HOOKS_KEY = /^(?:hooks|"hooks"|'hooks')[ \t]*:/;
