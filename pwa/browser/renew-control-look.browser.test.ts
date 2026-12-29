@@ -96,7 +96,7 @@ async function rowFaults(page: Page): Promise<{ faults: string[]; text: string; 
 }
 
 // @promise OVD-S235
-it.fails('shows a verification reason on a second device in both skins without submitting renewal', async () => {
+it('shows a verification reason on a second device in both skins without submitting renewal', async () => {
   const missing: string[] = [];
   for (const skin of [REFINED, INSTRUMENT]) for (const width of [390, 1440, 2560]) {
     const view = { skin, theme: PHOSPHOR, width };

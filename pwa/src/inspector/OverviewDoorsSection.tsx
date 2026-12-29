@@ -73,7 +73,16 @@ function DocsRow({ entry, docs }: { entry: SessionMenuEntry; docs: NonNullable<S
 /** The generation's muted words (wave 355), in the Browser tools switch's state-word style, with their title. Hidden from a
  *  screen reader, which hears `GenerationSpoken` instead, so Renew now's accessible name stays "Renew now". */
 function GenerationWord({ line }: { line: GenerationLine }): ReactNode {
-  return <span className="insp-switch-word" data-generation="" aria-hidden="true" title={line.title ?? undefined}>{line.text}</span>;
+  return (
+    <span className="insp-switch-word" data-generation="" aria-hidden="true" title={line.title ?? undefined}>
+      {line.text}
+      {line.unverifiedReason && (
+        <span className="insp-verification">
+          <strong className="insp-verification-label">Not verified</strong> · {line.unverifiedReason}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** The generation's words and the title's reason for a screen reader, visually hidden: the row's description. `id` only where
