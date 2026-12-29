@@ -26,7 +26,7 @@
 // HERE rather than in `lib/api.ts`: it is the one route that must be readable
 // while everything else is being refused, and it must never itself raise.
 import { setToastSuppressor } from '@overlord/ui';
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 import { isAuthVerdict, type AuthStatus, type AuthVerdict } from '../../../shared/api';
 import { armedMode } from '../../../shared/auth-modes';
 
@@ -196,6 +196,10 @@ export function raiseAuthLostFrom(body: unknown): void {
 /** The one route readable BEFORE login (`server/src/auth/gate.ts`'s EXEMPT
  *  table). Spelled once, here. */
 const STATUS_PATH = '/api/auth/status';
+
+/** Settings owns the read while its page and the Fleet sidebar share a shell.
+ * Undefined means no provider is reading. Null means no verified result yet. */
+export const SetupStatusContext = createContext<Partial<AuthStatus> | null | undefined>(undefined);
 
 /**
  * `GET /api/auth/status` — the box's standing posture, as an anonymous caller

@@ -15,10 +15,10 @@
 // while the box really is passphrase-only. That design is only honest if the
 // retiring really happens and the line really is deserved, which is what every
 // guard below is for.
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AuthStatus } from '../../../shared/api';
-import { passkeySetup, onAuthPostureChanged, readAuthStatus } from '../lib/auth';
+import { passkeySetup, onAuthPostureChanged, readAuthStatus, SetupStatusContext } from '../lib/auth';
 import { passkeyEnrollSupported } from '../lib/passkey';
 import { navigate } from '../lib/router';
 import './fleet.css';
@@ -32,9 +32,14 @@ export function passkeyNoticeShows(status: Partial<AuthStatus> | null): boolean 
  *  reads nothing, for a notice whose status was handed down (the fleet screen reads it once, for the stack's
  *  predicate and the notice alike, so the two cannot disagree and no second read is made). */
 export function usePasskeyStatus(enabled = true): Partial<AuthStatus> | null {
+  const shared = useContext(SetupStatusContext);
+  const readHere = enabled && shared === undefined;
   const [status, setStatus] = useState<Partial<AuthStatus> | null>(null);
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!readHere) {
+      setStatus(null);
+      return;
+    }
     let live = true;
     // THE NEWEST READ WINS, not the last one to land. Two posture changes
     // inside one round-trip invert otherwise: revoke key A (read A sees 1 left)
@@ -60,8 +65,8 @@ export function usePasskeyStatus(enabled = true): Partial<AuthStatus> | null {
     // notice something that happens once.
     const off = onAuthPostureChanged(read);
     return () => { live = false; off(); };
-  }, [enabled]);
-  return status;
+  }, [readHere]);
+  return shared === undefined ? status : shared;
 }
 
 export function PasskeyNotice({ status: injected }: {

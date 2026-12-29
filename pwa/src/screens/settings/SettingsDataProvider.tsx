@@ -36,7 +36,7 @@ import { matchRoute } from '../../lib/routes';
 import { useChromeUpdatesIfMounted } from '../../fleet/FleetChrome';
 import { useUpdatesView, type UpdatesPoll } from '../../fleet/useUpdatesView';
 import { api } from '../../lib/api';
-import { armedMode, readAuthStatus } from '../../lib/auth';
+import { armedMode, readAuthStatus, SetupStatusContext } from '../../lib/auth';
 import { pushEnabled, pushSupported } from '../../lib/push';
 import { forget, peek, put, settingsKey } from '../../lib/screenCache';
 import { isRecord } from '../../lib/wire';
@@ -285,7 +285,9 @@ export function SettingsDataProvider({ active, children }: { active: boolean; ch
       {active && (shell
         ? <SettingsReads updates={shell} onView={setView} />
         : <StandaloneReads onView={setView} />)}
-      {children}
+      <SetupStatusContext.Provider value={!active ? undefined : view?.auth.kind === 'read' ? view.auth.status : null}>
+        {children}
+      </SetupStatusContext.Provider>
     </SettingsViewContext.Provider>
   );
 }
