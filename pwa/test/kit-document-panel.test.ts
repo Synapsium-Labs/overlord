@@ -102,6 +102,18 @@ describe('Edit as JSON', () => {
     expect(shown()).toBeNull();
     expect(button(DW.open)).not.toBeNull();
   });
+
+  it('opened again while the first read is out, it shows the newer read, whichever lands last', async () => {
+    let land: (r: { kind: 'absent' }) => void = () => undefined;
+    docSpy.mockReturnValueOnce(new Promise((r) => { land = r; }));
+    await open();
+    fireEvent.click(button(DW.close)!);
+    fireEvent.click(button(DW.open)!);
+    await settle();
+    land({ kind: 'absent' });
+    await settle();
+    expect(JSON.parse(shown()!.textContent!)).toEqual(DOC);
+  });
 });
 
 describe('readKitDocumentAnswer', () => {

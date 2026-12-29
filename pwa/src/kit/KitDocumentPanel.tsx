@@ -18,7 +18,7 @@ export function KitDocumentPanel(): ReactNode {
   /** `null` is the read in flight. */
   const [read, setRead] = useState<KitRead<KitDocument> | null>(null);
   const [copy, setCopy] = useState<Copy>('idle');
-  /** The newest read wins, and none lands after the panel is closed or gone. */
+  /** The newest read wins, and none lands after the panel is gone. Opening always reads again, so a closed panel keeps nothing. */
   const seq = useRef(0);
   useEffect(() => () => { seq.current += 1; }, []);
 
@@ -30,7 +30,6 @@ export function KitDocumentPanel(): ReactNode {
     const r = await api.kitDocument();
     if (mine === seq.current) setRead(r);
   };
-  const close = (): void => { seq.current += 1; setOpen(false); };
   const copyText = async (text: string): Promise<void> => {
     const mine = seq.current;
     let done: Copy = 'copied';
@@ -51,7 +50,7 @@ export function KitDocumentPanel(): ReactNode {
         <div className="kit-actions">
           {text !== null && <Button variant="primary" size="fit" onClick={() => { void copyText(text); }}>{DW.copy}</Button>}
           <Button variant="ghost" size="fit" disabled={read === null} onClick={() => { void load(); }}>{DW.readAgain}</Button>
-          <Button variant="ghost" size="fit" onClick={close}>{DW.close}</Button>
+          <Button variant="ghost" size="fit" onClick={() => setOpen(false)}>{DW.close}</Button>
         </div>
       )}
       {copy !== 'idle' && <p className="kit-note" role="status" data-kit-document-copy={copy}>{copy === 'copied' ? DW.copied : DW.copyFailed}</p>}
