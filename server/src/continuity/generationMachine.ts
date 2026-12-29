@@ -24,8 +24,9 @@ export type GenEvent =
   | { readonly kind: 'drained' }                                // no reader running, deliveries held
   | { readonly kind: 'handover' }                               // the handover note arrived
   | { readonly kind: 'host-ended' }                             // the receipt's first half: the old conversation ended
-  // `busy` (#5670): ccd refused because the session is in the middle of a reply. Nothing was touched and nothing failed.
-  | { readonly kind: 'host-failed'; readonly afterEnd: boolean; readonly busy?: true }
+  // `afterEnd` false: the call stopped before the restart, so the renewal is over and the generation is as it was (#5670).
+  // `cannot`: the host cannot renew at all. That is no passing refusal, so it fails the renewal, as before.
+  | { readonly kind: 'host-failed'; readonly afterEnd: boolean; readonly cannot?: true }
   | { readonly kind: 'host-gave-up' }                           // after the first half, and no retry can help (ccd's wake-failed)
   | { readonly kind: 'started'; readonly resumed: boolean }     // a SessionStart that is not a compaction
   | { readonly kind: 'card-read'; readonly hashMatches: boolean }
@@ -45,7 +46,7 @@ export type GenEvent =
   | { readonly kind: 'late-proof'; readonly readAt: number; readonly passedAt: number }
   // Wave 361: a try refused before its call (the Overlord's write-set step, `renewalPreCall.ts#refusedBeforeCallEvent`), keyed to
   // that try by the feed. `lasting`: no retry heals the cause until the operator or the designation changes it, so the
-  // generation degrades once; otherwise it fails as a ccd refusal does (`host-failed` before the first half). `why` is the
+  // generation degrades once; otherwise it ends as a ccd refusal does (`host-failed` before the first half). `why` is the
   // refusal's words for the item the degrade raises; the machine reads only `lasting`.
   | { readonly kind: 'refused-before-call'; readonly lasting: boolean; readonly why: string };
 
@@ -147,17 +148,20 @@ const degrade = (g: GenView): Move =>
   to({ ...GEN_ACTIVE, proven: g.proven && !g.hostEnded }, 'degraded', ['release-deliveries', 'raise-item']);
 
 /** A renewal that stopped before the restart (#5670, spec 2026-12-26-renewal-checks-design.md section 3): its conversation did not
- *  change, so there is no new result, and the generation is what it was. A failed one goes back to the stay it left, with no new
- *  item; any other back to `active`, proven or not, with whatever mark it carried. The usual hold-off applies. */
-const undo = (g: GenView): Move => (g.wasFailed === true && !g.proven
-  ? to({ ...GEN_ACTIVE, proven: false, wasFailed: true }, 'degraded', ['release-deliveries', 'set-hold-off'])
-  : to({ ...GEN_ACTIVE, proven: g.proven, ...(g.proven || g.notVerified === undefined ? {} : { notVerified: g.notVerified }),
-    ...(g.proven || g.uncounted === undefined ? {} : { uncounted: g.uncounted }) }, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work']));
+ *  change, so there is no new result, and the generation is what it was, with the mark and the uncounted proof it carried. A failed
+ *  one goes back to the stay it left, with no new item; any other back to `active`, proven or not. The usual hold-off applies. */
+const undo = (g: GenView): Move => {
+  const was: GenView = { ...GEN_ACTIVE, proven: g.proven, ...(g.proven || g.notVerified === undefined ? {} : { notVerified: g.notVerified }),
+    ...(g.proven || g.uncounted === undefined ? {} : { uncounted: g.uncounted }) };
+  return g.wasFailed === true && !g.proven ? to({ ...was, wasFailed: true }, 'degraded', ['release-deliveries', 'set-hold-off'])
+    : to(was, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work']);
+};
 
-/** A refusal before the receipt's first half other than a busy session (§3.3.11): "returns the generation to `active` with a
+/** A renewal the host cannot make at all, or a fresh conversation switched off (§3.3.11): "returns the generation to `active` with a
  *  hold-off if it was proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not" (the
- *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). */
-const back = (g: GenView): Move => (g.proven ? undo(g) : degrade(g));
+ *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). #5670: a proof that does not count
+ *  while renewal is live is a proof all the same, so its generation goes back as it was and keeps it. */
+const back = (g: GenView): Move => (g.proven || g.uncounted === true ? undo(g) : degrade(g));
 
 /** A live walk whose row was switched off ends at once (review 2149 F13): before the receipt's first half it stopped before the
  *  restart, and after it it degrades. A fresh conversation (`carded`, `probing`) is past the restart, so it goes `back`, as before. */
@@ -166,11 +170,11 @@ const disarm = (g: GenView): Move => (g.hostEnded ? degrade(g) : g.state === 'ca
 /** Into `clearing`: the host ends the conversation and starts a fresh one; this is the try's one `renew`. */
 const clear = (g: GenView): Move => to(g, 'clearing', ['renew'], { tries: 1, hostEnded: false });
 
-/** A failed `renew` in `clearing` (`host-failed`): before the receipt's first half it goes back, and a busy session's is as it was
- *  (#5670); after it, or with the half unknown, it retries within the deadline. A passing refusal before the call (wave 361) takes
- *  the same edge as a ccd refusal. */
-const hostFailed = (g: GenView, e: { readonly afterEnd: boolean; readonly busy?: true }): Move => {
-  if (!g.hostEnded && !e.afterEnd) return e.busy === true ? undo(g) : back(g);
+/** A `renew` that did not restart the session, in `clearing` (`host-failed`): before the receipt's first half the renewal stopped
+ *  before the restart, whatever word ccd refused with, so the generation is as it was (#5670); after it, or with the half unknown,
+ *  it retries within the deadline. A passing refusal before the call (wave 361) takes the same edge as a ccd refusal. */
+const hostFailed = (g: GenView, e: { readonly afterEnd: boolean; readonly cannot?: true }): Move => {
+  if (!g.hostEnded && !e.afterEnd) return e.cannot === true ? back(g) : undo(g);
   return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });
 };
 

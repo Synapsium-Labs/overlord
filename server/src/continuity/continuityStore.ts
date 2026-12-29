@@ -549,8 +549,8 @@ const READ_OWN_CARD_SQL = 'EXISTS (SELECT 1 FROM continuity_card_reads r WHERE r
  *    that start (`cardReadOfStart`'s match), and that no generation of another row ever recorded. A start report is stored as
  *    sent, so a minted generation alone proves nothing about its conversation (review F1); the card read is the conversation's
  *    own act. Whether the row was marked `proven` is not asked (review G1): a degrade writes `proven` false for a generation
- *    that read its card and passed (`degrade`, after its host ended), and `clearShadowWalk` writes it true with no read at
- *    all, so the flag says nothing about the conversation.
+ *    that read its card and passed (`degrade`, after its host ended), and a row from before migration 196 may hold one that
+ *    turning renewal on wrote with no read at all (#5670), so the flag says nothing about the conversation.
  *  - `unproven`: a conversation of the same row with no such read (a walk cleared from shadow, a generation minted before the
  *    lane went live, a renewal that degraded before its card was read), and that no other row recorded. It is never moved;
  *    go-live makes it visible (G1 (b)).

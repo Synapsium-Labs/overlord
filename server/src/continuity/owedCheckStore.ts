@@ -18,6 +18,7 @@
 // that fails all answer `owed`. A check that passed before the loss pays none of them: nothing says when that debt began.
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from '../coord/tx.js';
+import { proofCounts } from './generationMachine.js';
 
 /** `owed`: a live check is due. `none`: nothing was ever owed here. `passed`: the last debt was paid. */
 export const LIVE_CHECK_STATES = ['owed', 'none', 'passed'] as const;
@@ -129,8 +130,9 @@ export function recordLivePass(db: DatabaseSync, generationId: number, roundId: 
       const held = readLiveCheck(db);
       if (held === 'lost') return { changed: false };
       if (held.state === 'passed' && held.generationId === generationId) return { changed: false };
-      const g = db.prepare("SELECT 1 FROM continuity_generations WHERE id = ? AND identity = 'overlord' AND state = 'active' AND proven = 1 AND provenBy = 'live'").get(generationId);
-      if (g === undefined) return { changed: false };
+      const g = db.prepare("SELECT proven, provenBy FROM continuity_generations WHERE id = ? AND identity = 'overlord' AND state = 'active'")
+        .get(generationId) as { proven: unknown; provenBy: unknown } | undefined;
+      if (g === undefined || !proofCounts({ proven: g.proven === 1, provenBy: typeof g.provenBy === 'string' ? g.provenBy : null }, true)) return { changed: false };
       const r = db.prepare("SELECT count(*) AS n, sum(kind = 'start' AND grade = 'pass' AND answeredAt IS NOT NULL AND roundUnmeasured = 0 "
         + 'AND askedLive = 1 AND switchChanged = 0 AND beforeDebt = 0) AS fair FROM continuity_probes WHERE roundId = ? AND generationId = ?')
         .get(roundId, generationId) as { n: number; fair: number | null };

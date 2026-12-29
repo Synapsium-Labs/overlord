@@ -21,6 +21,7 @@ import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence.js';
 import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
 import { snapshotFactsJson } from '../src/continuity/card.js';
+import { fleetGenerationOf } from '../src/continuity/fleetGeneration.js';
 import type { UsageRead } from '../src/usage.js';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import type { AttemptAction } from '../../shared/overlord-designation.js';
@@ -281,7 +282,7 @@ describe('the renewal act, live (Task 4)', () => {
     expect(f.logs.some((l) => /due renewals that waited this pass: 1 hold-off/.test(l))).toBe(true);
   });
 
-  it('an unproven generation ccd refused degrades with one item and the hold-off, so its hard trigger waits too (review 2149 F1)', async () => {
+  it('an unproven generation ccd refused goes back to active as it was, with the hold-off and no item, so its hard trigger waits too (#5670; review 2149 F1)', async () => {
     const f = await atRest();
     const g = f.gen();
     f.s.db.prepare('UPDATE continuity_generations SET proven = 0 WHERE id = ?').run(g.id);
@@ -289,12 +290,12 @@ describe('the renewal act, live (Task 4)', () => {
     await f.cycle(() => hardCap());
     f.t.advance(PERIOD);
     await f.cycle(() => hardCap());
-    expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
+    expect(f.gen()).toMatchObject({ state: 'active', proven: false });
     expect(f.gen().holdOffUntilObservedMs).toBe(f.gen().observed.ms + HOLD_OFF_MS);
     for (let i = 0; i < 4; i += 1) { f.t.advance(PERIOD); await f.cycle(() => hardCap()); }
-    expect(f.gen().state).toBe('degraded');
+    expect(f.gen()).toMatchObject({ state: 'active', proven: false });
     expect(f.host.renews).toHaveLength(1);
-    expect(f.s.itemsFor('prog-a', f.t.ports.clock.wall()).open).toHaveLength(1);
+    expect(f.s.itemsFor('prog-a', f.t.ports.clock.wall()).open).toHaveLength(0);
   });
 
   it('a generation that went back to active renews again: its second renewal makes its own call (slug renew-calls-keyed-by-episode)', async () => {
@@ -1574,10 +1575,11 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     expect(all[0]!.how).toContain('check that it is working');
   });
 
-  it('review 5795 N3: a passing refusal that degrades an unproven generation (a Renew now from degraded, then the limits unread) reads the role\'s own how lines, never the refusal\'s remedy', async () => {
+  it('#5670: a passing refusal before the call (a Renew now from degraded, then the limits unread) leaves the failed generation in the stay it was in, and raises nothing', async () => {
     const f = await overlordAtRest();
     const g = f.gen();
     if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+    const stay = f.gen().enteredAt;
     const passing: BeforeRenew = async () => ({ ok: false, step: 'facts', detail: 'the limits could not be read', lasting: false });
     // Review 5813 R3-8: the operator's Renew now is the one trigger (a live press, as the door writes it); the readings fire no
     // row of their own, so nothing else walks the generation.
@@ -1589,18 +1591,48 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       f.t.advance(PERIOD);
       const p = f.pass(() => QUIET);
       renews = p.planned.filter((x) => x.act.kind === 'renew');
-      // The standing raise is left out, so the item read below is the passing refusal's own.
+      // The standing raise is left out, so any item read below would be the passing refusal's own.
       if (renews.length === 0) await run(f, p.planned.filter((x) => x.act.kind !== 'raise-item'));
     }
     expect(renews).toHaveLength(1);
     expect(items(f)).toBe(0);
     const r = await run(f, renews, passing);
-    expect(r).toMatchObject({ renewed: 0, failed: 1, raised: 1 });
-    expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
-    const [item] = f.s.db.prepare('SELECT why, how FROM operator_items').all() as { why: string; how: string }[];
-    expect(item!.why).toContain('the limits could not be read');
-    expect(item!.how).not.toContain('Settings › The Overlord');
-    expect(item!.how).toContain('Read the reason above');
+    expect(r).toMatchObject({ renewed: 0, failed: 1, raised: 0 });
+    expect(f.gen()).toMatchObject({ state: 'degraded', proven: false, enteredAt: stay });
+    expect(items(f)).toBe(0);
+  });
+
+  // The frames below are the ones `pwa/test/renewal-stopped-early.test.ts` gives the console's request reader, word for word.
+  it('#5670: a Renew now that ccd refuses as `held` reads renewing, then what the session was, on the same number', async () => {
+    const QUIET: GenReadings = { usage: usage(10_000, 1_000_000), compactions: { kind: 'absent' }, turn: { ok: false, reason: 'absent' } as never,
+      behind: { kind: 'measured', value: false }, drain: FREE };
+    const read: Record<string, unknown> = {};
+    for (const [was, state, proven] of [['verified', 'active', true], ['not verified', 'active', false], ['failed', 'degraded', false]] as const) {
+      const f = await atRest();
+      const g = f.gen();
+      if (state === 'degraded' && !f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state, proven }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+      if (was === 'not verified') f.s.db.prepare("UPDATE continuity_generations SET proven = 0, provenBy = NULL, notVerified = 'no-record', notVerifiedBy = 'live' WHERE id = ?").run(g.id);
+      expect(f.s.insertRenewRequest({ sessionId: COORD, actor: 'operator', at: f.t.ports.clock.wall(), live: true }).ok).toBe(true);
+      f.host.answers = [{ kind: 'refused', reason: 'held' }];
+      const frames: string[] = [];
+      for (let k = 0; k < 8; k++) {
+        f.t.advance(PERIOD);
+        await run(f, f.pass(() => QUIET).planned.filter((x) => x.act.kind !== 'raise-item'));
+        const rows = f.s.liveGenerations();
+        const now = fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation: { kind: 'none' } } : { ok: false, what: 'the generations' }, COORD, undefined,
+          { wallMs: f.t.ports.clock.wall(), monoMs: 0, proc: 'p', live: true });
+        const said = now.kind !== 'live' ? now.kind : `n=${now.n} ${now.phase ?? 'at work'}${now.notVerified === undefined ? '' : ` ${now.notVerified.why}`}${now.due?.kind === 'due' ? ` due=${now.due.why}` : ''}`;
+        if (said !== frames.at(-1)) frames.push(said);
+      }
+      expect(f.host.renews).toHaveLength(1);
+      read[was] = frames;
+    }
+    // The request is still held while the usual pause stands, as after any refusal before this change.
+    expect(read).toEqual({
+      verified: ['n=1 renewing due=operator', 'n=1 at work due=operator'],
+      'not verified': ['n=1 renewing due=operator', 'n=1 at work no-record due=operator'],
+      failed: ['n=1 renewing due=operator', 'n=1 degraded due=operator'],
+    });
   });
 
   it('is asked once per try: a second try asks again', async () => {
@@ -1684,68 +1716,99 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       return { f, renews };
     }
 
+    /** Exit 6 no longer degrades a generation by itself (#5670), so a degrade after exit 6 is reached as the machine reaches it: try 1
+     *  loses its answer, so the conversation may have ended, try 2 answers exit 6 and raises its own item, and the clearing deadline
+     *  then degrades the generation. `raiseLost`: every raise of the pass that degrades it throws (the note is written before it). */
+    async function degradedAfterExit6(role: 'overlord' | 'coordinator', standingFirst: boolean, raiseLost: boolean): Promise<Fx> {
+      const { f, renews } = await degradedTryOne(role, standingFirst);
+      f.host.answers = [{ kind: 'unreachable', detail: 'link down' }, { kind: 'kill-failed' }];
+      await run(f, renews);
+      f.t.advance(PERIOD);
+      const second = f.pass(() => hardCap()).planned.filter((p) => p.act.kind === 'renew');
+      expect(second.map((p) => p.act)).toEqual([{ kind: 'renew', try: 2 }]);
+      expect(await run(f, second.map((p) => ({ target: { ...p.target, role }, act: p.act })))).toMatchObject({ raised: 1 });
+      const own = rows(f);
+      expect(own).toHaveLength(standingFirst ? 2 : 1);
+      expect(own.at(-1)!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+      const raise = f.s.raiseItem.bind(f.s);
+      if (raiseLost) f.s.raiseItem = (() => { throw new Error('ledger busy'); }) as typeof raise;
+      for (let k = 0; k < 400 && f.gen().state === 'clearing'; k++) {
+        f.t.advance(PERIOD);
+        await run(f, f.pass(() => hardCap(HELD)).planned.filter((x) => x.act.kind !== 'renew'));
+      }
+      f.s.raiseItem = raise;
+      expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
+      expect(rows(f)).toHaveLength(own.length + (raiseLost ? 0 : 1));
+      return f;
+    }
+
     for (const role of ['overlord', 'coordinator'] as const) {
-      it(`review 5813 R3-1 and R3-4 (${role}): exit 6 that degrades an unproven generation raises exactly one item, the degrade's, carrying exit 6's words, and no later pass raises a second`, async () => {
-        const { f, renews } = await degradedTryOne(role);
+      it(`#5670 (${role}): exit 6 leaves a failed generation in the stay it was in and raises its own item, which says the unit was stopped, beside that stay's; no later pass raises another, and a second exit 6 in the same stay is told again once the first is answered`, async () => {
+        const { f, renews } = await degradedTryOne(role, true);
+        const before = rows(f);
+        const stay = (f.s.db.prepare('SELECT failedAt FROM continuity_generations WHERE id = ?').get(f.gen().id) as { failedAt: number }).failedAt;
         f.host.answers = [{ kind: 'kill-failed' }];
         expect(await run(f, renews)).toMatchObject({ raised: 1 });
-        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
-        expect(rows(f)).toHaveLength(1);
-        // The lane's standing check finds that item on every later pass, so it plans no second one.
+        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false, enteredAt: stay });
+        const after = rows(f);
+        expect(after).toHaveLength(2);
+        expect(after[0]).toEqual(before[0]);
+        expect(after[1]!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+        expect(after[1]!.title).toContain('ccd could not end its conversation');
+        expect(after[1]!.why).toContain('could not end the conversation (exit 6)');
+        expect(`${after[1]!.title} ${after[1]!.why} ${after[1]!.how}`).not.toMatch(/verif|chat rung/i);
+        if (role === 'overlord') expect(after[1]!.why).toContain('still degraded from an earlier renewal');
         for (let k = 0; k < 3; k++) {
           f.t.advance(PERIOD);
           const p = f.pass(() => hardCap(HELD));
           expect(p.planned.filter((x) => x.act.kind === 'raise-item'), `pass ${k}`).toEqual([]);
           await run(f, p.planned);
         }
-        const one = rows(f);
-        expect(one).toHaveLength(1);
-        // The degrade's item, under the degraded head, with exit 6's words and the role's degraded sentence.
-        expect(one[0]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
-        expect(one[0]!.title).toContain('ccd could not end its conversation');
-        expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
-        if (role === 'overlord') expect(one[0]!.why).toContain('degraded to the chat rung');
-        expect(one[0]!.how).not.toContain('the reason was not recorded');
+        expect(rows(f)).toHaveLength(2);
+        // The operator answers it. The stay is the old one still, and the unit stopped again is news again.
+        const id = (f.s.db.prepare('SELECT max(id) AS id FROM operator_items').get() as { id: number }).id;
+        expect(f.s.moveItem(id, 'dismiss', 'operator', {}, f.t.ports.clock.wall(), { programmeHasOpenRun: false }).ok).toBe(true);
+        f.t.advance(HOLD_OFF_MS);
+        f.s.db.prepare("UPDATE continuity_generations SET holdOffUntilObservedMs = CAST(json_extract(observed, '$.ms') AS INTEGER) WHERE id = ?").run(f.gen().id);
+        f.host.answers = [{ kind: 'kill-failed' }];
+        let again: PlannedAct[] = [];
+        for (let k = 0; k < 6 && again.length === 0; k++) {
+          f.t.advance(PERIOD);
+          const p = f.pass(() => hardCap());
+          again = p.planned.filter((x) => x.act.kind === 'renew');
+          if (again.length === 0) await run(f, p.planned);
+        }
+        expect(again).toHaveLength(1);
+        expect(await run(f, again.map((p) => ({ target: { ...p.target, role }, act: p.act })))).toMatchObject({ raised: 1 });
+        expect(f.gen()).toMatchObject({ state: 'degraded', enteredAt: stay });
+        expect(rows(f)).toHaveLength(3);
       });
 
-      it(`review 5833 F1 (${role}): exit 6 that degrades a generation again while an earlier stay's plain item is still open raises the degrade-after-exit-6 item, so exit 6 is reported`, async () => {
-        const { f, renews } = await degradedTryOne(role, true);
-        const before = rows(f);
-        expect(before[0]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
-        expect(before[0]!.title).not.toContain(UNIT_STOPPED_TAIL);
-        f.host.answers = [{ kind: 'kill-failed' }];
-        expect(await run(f, renews)).toMatchObject({ raised: 1 });
-        expect(f.host.renews).toHaveLength(1);
-        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
-        const after = rows(f);
-        expect(after, 'rows differ from the earlier stay\'s').toHaveLength(2);
-        expect(after[0]!.title).toBe(before[0]!.title);
-        expect(after[1]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
-        expect(after[1]!.title).toContain('ccd could not end its conversation');
-        // The lane's standing check finds both under the degraded head, so no later pass raises a third.
+      it(`review 5833 F1 (${role}): a degrade after exit 6, while an earlier stay's plain item is still open, raises the degrade-after-exit-6 item`, async () => {
+        const f = await degradedAfterExit6(role, true, false);
+        const [first, own, tailed] = rows(f);
+        expect(first!.title).not.toContain(UNIT_STOPPED_TAIL);
+        expect(own!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+        expect(tailed!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
+        expect(tailed!.why).toContain('could not end the conversation (exit 6)');
+        // The lane's standing check finds it, so no later pass raises another.
         for (let k = 0; k < 3; k++) {
           f.t.advance(PERIOD);
           const p = f.pass(() => hardCap(HELD));
           expect(p.planned.filter((x) => x.act.kind === 'raise-item'), `pass ${k}`).toEqual([]);
           await run(f, p.planned.filter((x) => x.act.kind !== 'renew'));
         }
-        expect(rows(f)).toHaveLength(2);
+        expect(rows(f)).toHaveLength(3);
       });
     }
 
     for (const role of ['overlord', 'coordinator'] as const) {
-      /** Exit 6 degrades the generation and the degrade's raise throws once (the note is written before it). With `tailUnreadOn`,
+      /** The degrade's raise is lost, then three passes. With `tailUnreadOn`,
        *  the generation's episode read fails during that pass of the three that follow (wave 399, review 6318 F2); with
-       *  `staysUnreadOn`, the lane's streak read fails during that pass, and the act's own read after it does not (review 6342 F1). */
+       *  `staysUnreadOn`, the lane's streak read fails during that pass, and the act's own read after it does not (review 6342 F1).
+       *  Exit 6's own item, raised in the walk before the stay, is left out of the rows answered. */
       async function lostRaise(standingFirst: boolean, tailUnreadOn?: number, staysUnreadOn?: number): Promise<Fx> {
-        const { f, renews } = await degradedTryOne(role, standingFirst);
-        const raise = f.s.raiseItem.bind(f.s);
-        let throws = 1;
-        f.s.raiseItem = ((...a: Parameters<typeof raise>) => { if (throws > 0) { throws -= 1; throw new Error('ledger busy'); } return raise(...a); }) as typeof raise;
-        f.host.answers = [{ kind: 'kill-failed' }];
-        await run(f, renews);
-        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
-        expect(rows(f)).toHaveLength(standingFirst ? 1 : 0);
+        const f = await degradedAfterExit6(role, standingFirst, true);
         for (let k = 0; k < 3; k++) {
           f.t.advance(PERIOD);
           const episodeRead = f.s.renewEpisodeBefore;
@@ -1759,16 +1822,17 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         }
         return f;
       }
-      it(`wave 396, arm 1 (${role}): exit 6 that degrades a generation whose raise is lost is reported by the standing raise, under the tailed head with exit 6's words, once`, async () => {
+      const degrades = (f: Fx): ItemRow[] => rows(f).filter((x) => !x.title.startsWith(renewalItemPrefix(COORD, 1, 'unit')));
+      it(`wave 396, arm 1 (${role}): a degrade after exit 6 whose raise is lost is reported by the standing raise, under the tailed head with exit 6's words, once`, async () => {
         const f = await lostRaise(false);
-        const one = rows(f);
+        const one = degrades(f);
         expect(one).toHaveLength(1);
         expect(one[0]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
         expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
       });
-      it(`wave 396, arm 2 (${role}): exit 6 that degrades a generation again, its raise lost while an earlier stay's plain item is open, is reported by the standing raise beside it`, async () => {
+      it(`wave 396, arm 2 (${role}): a degrade after exit 6, its raise lost while an earlier stay's plain item is open, is reported by the standing raise beside it`, async () => {
         const f = await lostRaise(true);
-        const both = rows(f);
+        const both = degrades(f);
         expect(both).toHaveLength(2);
         expect(both[0]!.title).not.toContain(UNIT_STOPPED_TAIL);
         expect(both[1]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
@@ -1776,7 +1840,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       });
       it(`wave 399, review 6318 F2 (${role}): a tail read that fails waits the standing raise a pass and logs it, and the next pass raises the tailed item, not a plain one`, async () => {
         const f = await lostRaise(false, 0);
-        const one = rows(f);
+        const one = degrades(f);
         expect(one).toHaveLength(1);
         expect(one[0]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
         expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
@@ -1789,7 +1853,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       // for good, whichever role it is.
       it(`wave 399, review 6342 F1 (${role}): a streak read that fails in the lane waits the standing raise a pass and logs it, and the next pass raises the tailed item, not a plain one`, async () => {
         const f = await lostRaise(false, undefined, 0);
-        const one = rows(f);
+        const one = degrades(f);
         expect(one).toHaveLength(1);
         expect(one[0]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
         expect(one[0]!.why).toContain('could not end the conversation (exit 6)');

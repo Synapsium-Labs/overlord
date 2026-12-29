@@ -95,7 +95,7 @@ export interface RenewalActsDeps {
   /** The write-set step before each `renew` of the Overlord (designation B, plan Task 10): the route record's class, set and
    *  ordered list written again from the designation. Asked before the call is claimed; `ok: false` claims nothing and makes no
    *  call, and (wave 361) the try is fed to the machine keyed to that try (`refusedBeforeCallEvent`): a lasting refusal degrades
-   *  the generation once, a passing one goes back as a ccd refusal does. Never asked for another role. Absent: no step (a test,
+   *  the generation once, a passing one leaves it as it was, as a ccd refusal does (#5670). Never asked for another role. Absent: no step (a test,
    *  a box with no designation). */
   readonly beforeRenew?: (t: ActTarget) => Promise<BeforeRenewAnswer>;
   /** Did the designation's own Restart type the Overlord's first prompt into this generation within its pending window (wave
@@ -306,7 +306,7 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // Designation B (Task 10): the Overlord's route record is written again before the call is claimed; a refusal claims nothing.
   // Wave 361: the refused try is fed to the machine, keyed to that try as a held call is, so it never waits out the clearing
   // deadline and asks for another handover: a lasting refusal degrades once (its item carries the refusal's words), a passing
-  // one goes back as a ccd refusal does.
+  // one leaves the generation as it was, as a ccd refusal does (#5670).
   if (t.role === 'overlord' && deps.beforeRenew !== undefined) {
     const w = await deps.beforeRenew(t);
     if (!w.ok) {
@@ -526,8 +526,10 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   // The stay is the generation's entry into the state it holds now (a degrade written by this run's `renew` included). A
   // generation gone or unread falls back to the target's episode alike: the stay only keys the memo and the note, and the store
   // check below asks the item rows themselves (F4: this caller takes both the same on purpose).
+  // #5670: exit 6 in a renewal that left a failed generation in the failed stay it began from is that renewal's own news, so it is
+  // keyed by the renewal: an item answered earlier in the same long stay never hides a later stopped unit.
   const held = reread(deps, t.genId);
-  const stay = held.kind === 'live' ? held.g.enteredAt : t.episode;
+  const stay = held.kind === 'live' && a.after !== 'still-failed' ? held.g.enteredAt : t.episode;
   // D-9771: every degrade is noted and told to the session once a generation; a plain one reaches the operator only on a streak.
   if (renewalItemKindOf(a) === 'degrade') noticeDegrade(deps, t, a, stay, r, say);
   if (degradeTakesStreak(a)) { raiseStreakItem(deps, t, a, stay, r, say); return; }

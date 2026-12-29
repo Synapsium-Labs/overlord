@@ -8,9 +8,9 @@ import { CoordStore } from '../src/coord/store.js';
 import { MIGRATIONS } from '../src/coord/schema.js';
 import { laneArmRowViewOf, laneArmViewOf } from '../src/coord/laneArm.js';
 import {
-  effectiveGeneration, endOverlordGeneration, genExpectOf, genViewOf, type GenRow, type MintInput,
+  effectiveGeneration, endOverlordGeneration, genExpectOf, genViewOf, stepGeneration, type GenRow, type MintInput,
 } from '../src/continuity/continuityStore.js';
-import { GEN_ACTIVE, GEN_MINTED, type GenView } from '../src/continuity/generationMachine.js';
+import { GEN_ACTIVE, GEN_MINTED, generationStep, type GenView } from '../src/continuity/generationMachine.js';
 import { HOLD_OFF_MS, STATE_DEADLINE_S } from '../../shared/continuity.js';
 import { CONTINUITY_LANE, LANE_ARM_LANES, LANE_ARM_TEXT } from '../../shared/lane-arm.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -212,6 +212,24 @@ describe('the walk (ruling F1): a column is decided per walk, not per pass', () 
       expect([r.state, r.walk, r.proven, r.provenBy], end).toEqual(['active', null, true, 'live']);
       expect(genViewOf(r, true), end).toEqual(GEN_ACTIVE);
     }
+  });
+
+  it('a live pass over a proof that does not count ends the degrade streak and carries the binding, and one over a live proof, or in a rehearsal, does neither (#5670)', () => {
+    const read: Record<string, unknown> = {};
+    for (const [name, provenBy, on] of [['a rehearsed proof', 'rehearsal', true], ['a proof of unknown origin', null, true],
+      ['a live proof, the control', 'live', true], ['a rehearsed proof, renewal off, the control', 'rehearsal', false]] as const) {
+      const s = store(); s.mintGeneration(mintIn(startOf(s)), null, true);
+      s.db.prepare("UPDATE continuity_generations SET state = 'active', walk = NULL, proven = 1, provenBy = ? WHERE id = ?").run(provenBy, only(s).id);
+      const g = only(s);
+      expect(s.noteDegradeStay({ genId: g.id, stayAt: NOW - 1_000, sessionId: ID, n: g.n, at: NOW - 1_000, why: 'w' }).ok).toBe(true);
+      let bound = 0;
+      const step = generationStep(genViewOf(g, on), { kind: 'late-proof', readAt: NOW, passedAt: NOW + 1 });
+      const w = stepGeneration(s.db, g.id, genExpectOf(g), step.next, on, NOW + 2, null, () => { bound += 1; });
+      const stays = s.degradeStaysOf(ID);
+      read[name] = [step.changed, w.changed, stays.ok ? stays.rows.length : 'unread', bound, only(s).provenBy];
+    }
+    expect(read).toEqual({ 'a rehearsed proof': [true, true, 0, 1, 'live'], 'a proof of unknown origin': [true, true, 0, 1, 'live'],
+      'a live proof, the control': [false, true, 1, 0, 'live'], 'a rehearsed proof, renewal off, the control': [false, true, 1, 0, 'rehearsal'] });
   });
 
   it('a failed stay left by a renewal that stopped early is the same stay, its time with it; a new failure is a new one (#5670)', () => {

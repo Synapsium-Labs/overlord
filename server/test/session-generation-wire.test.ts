@@ -9,7 +9,9 @@ import { TRIGGER_CLASSES, type GenerationState, type TriggerClass } from '../../
 import {
   GENERATION_DUE_CLASSES, sessionGenerationOf, type GenerationDueClass, type GenerationHeadroom,
 } from '../../shared/sessionGeneration.js';
+import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
 import { loadConfig } from '../src/config.js';
+import type { GenerationLaneSample } from '../src/continuity/fleetGeneration.js';
 import { Tmux } from '../src/exec.js';
 import { assembleFleet } from '../src/fleet.js';
 import { liveStateReaderOver } from '../src/livestate.js';
@@ -182,6 +184,32 @@ describe('assembleFleet carries each row\'s generation (wave 355)', () => {
       const strip = (f: FleetSession[]) => f.map(({ generation: _g, ...rest }) => rest);
       expect(strip(unread)).toEqual(strip(good));
     } finally { warn.mockRestore(); }
+  });
+
+  it('before the lane\'s first pass (the first frame after a server restart) the store\'s switch says whether only a live proof counts; one that cannot be read claims no more (#5670)', async () => {
+    const coord = mkCoord(); const h = home('demo-live', 'demo-rehearsed', 'demo-unknown');
+    for (const [sessionId, provenBy] of [['demo-live', 'live'], ['demo-rehearsed', 'rehearsal'], ['demo-unknown', null]] as const) {
+      coord.db.prepare('UPDATE continuity_generations SET proven = 1, provenBy = ? WHERE id = ?').run(provenBy, generation(coord, { identity: sessionId, sessionId }));
+    }
+    const base = loadConfig({ CCRC_HOME: h });
+    const reads = async (store: CoordStore, over: { generationLane?: GenerationLaneSample | null } = {}): Promise<unknown[]> => {
+      const fleet = await assembleFleet(localIO, base, dead, liveStateReaderOver(localIO), NOW_S, { coord: store, ...over });
+      return ['demo-live', 'demo-rehearsed', 'demo-unknown'].map((id) => { const g = rowOf(fleet, id).generation; return g?.kind === 'live' ? g.notVerified?.why ?? null : g?.kind; });
+    };
+    const switched = (say: () => 'live' | 'off' | 'unread'): CoordStore => Object.assign(Object.create(coord) as CoordStore, { renewalSwitch: say });
+    const verified = [null, null, null]; const liveOnly = [null, 'no-live-check', 'no-live-check'];
+    expect([await reads(coord), await reads(coord, { generationLane: null })]).toEqual([verified, verified]);
+    coord.setLaneArm(CONTINUITY_LANE, 'live', 1);
+    expect([await reads(coord), await reads(coord, { generationLane: null })]).toEqual([liveOnly, liveOnly]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await reads(switched(() => 'unread'))).toEqual(liveOnly);
+      expect(await reads(switched(() => { throw new Error('locked'); }))).toEqual(liveOnly);
+    } finally { warn.mockRestore(); }
+    // Once a pass has sampled the switch, the pass's own word stands, and the store is not asked.
+    const sample = (live: boolean): GenerationLaneSample => ({ wallMs: 1, monoMs: 1, proc: 'p1', live });
+    const unasked = switched(() => { throw new Error('asked'); });
+    expect([await reads(unasked, { generationLane: sample(false) }), await reads(unasked, { generationLane: sample(true) })]).toEqual([verified, liveOnly]);
   });
 
   it('a box with no coordination store does not say: the key is absent, and the reader answers unknown', async () => {

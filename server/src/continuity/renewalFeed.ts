@@ -286,9 +286,10 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
 export function renewAnswerEvent(r: RenewResult): GenEvent {
   switch (r.kind) {
     case 'started': return { kind: 'host-ended' };
-    // #5670: a session in the middle of a reply is ccd's own word `busy`. Every other refusal is told apart from it.
-    case 'refused': return { kind: 'host-failed', afterEnd: false, ...(r.reason === 'busy' ? { busy: true as const } : {}) };
-    case 'kill-failed': case 'capability-missing': return { kind: 'host-failed', afterEnd: false };
+    // #5670: whatever word ccd refused with (`marker` for a session in the middle of a reply, `busy` for any other pane it cannot
+    // use, and the rest), and exit 6: the renewal stopped before the restart. Exit 6's own item is `answerActs`'s.
+    case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false };
+    case 'capability-missing': return { kind: 'host-failed', afterEnd: false, cannot: true };
     case 'wake-failed': return { kind: 'host-gave-up' };
     case 'wake-unrestored': case 'unproven': case 'unreachable': return { kind: 'host-failed', afterEnd: true };
     default: { const never: never = r; return never; }
@@ -385,12 +386,12 @@ export function itemAboutOf(answer: string | null): ItemAbout | undefined {
     || answer === 'kill-failed' ? answer : undefined;
 }
 
-/** Where a generation went after exit 6, when exit 6's answer did not step it into `degraded` (review 5795 N1): back to `active`
- *  (`back()` of a proven generation), on to another try (one ccd already ended), already degraded when the answer came back
- *  (`degraded`: it moved on, the clearing deadline having degraded it while the call was in flight, review 5833 F5), or not
- *  known (the answer was not fed for any other reason). Only the Overlord's item says it (`killed`); a coordinator's item keys
- *  its kind by it (`renewalItemKindOf`) and says none of it. */
-export type KillAfter = 'active' | 'retry' | 'degraded' | 'unread';
+/** Where a generation went after exit 6 (review 5795 N1): back to `active`, or back to the failed stay the renewal began from
+ *  (`still-failed`, #5670: the renewal stopped before the restart, so it is as it was), on to another try (one ccd already ended),
+ *  already degraded when the answer came back (`degraded`: it moved on, the clearing deadline having degraded it while the call
+ *  was in flight, review 5833 F5), or not known (the answer was not fed for any other reason). Only the Overlord's item says it
+ *  (`killed`); a coordinator's item keys its kind by it (`renewalItemKindOf`) and says none of it. */
+export type KillAfter = 'active' | 'still-failed' | 'retry' | 'degraded' | 'unread';
 
 /** What feeding exit 6's answer did, as the act measured it (review 5833 F5, no overloaded null at this seam): the step
  *  written (`fed`, with the state it wrote); not fed because the generation moved on from the try (`moved`, with the state it
@@ -401,16 +402,15 @@ export type AnswerFed =
   | { readonly kind: 'moved'; readonly now: GenerationState | 'gone' }
   | { readonly kind: 'unfed' };
 
-/** Exit 6's words for why the renewal stopped (an item's title, and the degrade's reason when its step degrades). */
+/** Exit 6's words for why the renewal stopped (its item's title). */
 const KILL_FAILED_WHY = 'ccd could not end its conversation';
 
 /** The acts a `renew` answer asks for besides its event (review 2149 F4): exit 6 stopped the unit and wrote the marker
  *  without ending the conversation, so the operator is told, whatever the generation steps to. Raised AFTER the answer is fed
- *  (review 5813 R3-3), from what the feed did (`fed`). A step into `degraded` raised the degrade's own item, which carries exit
- *  6's words and the tail (`actsOfStep`, `renewalItemHead`), so this raises none (R3-1: one item per degrade); that raise is
- *  held back only by an earlier stay's item with the same tailed head (review 5833 F1). Every other outcome raises exit 6's own
- *  item; only the Overlord's says where the generation went (its `killed` words), and a coordinator's carries exit 6's words
- *  and its role's how lines. Exit 6 is reported on the role's item programme. Review 5843 A (and the review of its fix round)
+ *  (review 5813 R3-3), from what the feed did (`fed`). #5670: exit 6 degrades no generation (the renewal stopped before the
+ *  restart, or goes on to another try), so every outcome raises exit 6's own item, one a stay (`renewalItemStanding`); a degrade
+ *  that follows it later in the same renewal raises its own, under the tailed head (`renewalItemHead`). Only the Overlord's
+ *  says where the generation went (its `killed` words), and a coordinator's carries exit 6's words and its role's how lines. Exit 6 is reported on the role's item programme. Review 5843 A (and the review of its fix round)
  *  found four arms where it was not; the first two are closed since the lane passes the stay's tail (wave 399:
  *  `degradeStayTailed`, `degradedItemStanding`'s `tailed`), and two are kept:
  *  1. Closed: the degrade's raise is lost (a crash or a throwing raise) and no earlier item stands. The lane's standing raise
@@ -420,16 +420,14 @@ const KILL_FAILED_WHY = 'ccd could not end its conversation';
  *     head, so that item does not hide exit 6 and the standing raise is the tailed one beside it.
  *  3. Kept: a role with no item home, or a coordinator whose programme cannot be read: only a log line, once per generation
  *     and item head (wave 399), so exit 6's own line still prints after a degrade's.
- *  4. Kept: exit 6's own item is lost on a step that does not degrade: the standing raise is planned for a `degraded`
- *     generation only, so nothing raises it again. */
+ *  4. Kept: exit 6's own item is lost (a crash or a throwing raise): the standing raise is a degrade's, so nothing raises it
+ *     again. Since #5670 that is so whatever the generation was before the renewal. */
 export function answerActs(answer: RenewResult, fed: AnswerFed): readonly RenewalAct[] {
-  if (answer.kind !== 'kill-failed') return [];
-  const after = killAfterOf(fed);
-  return after === null ? [] : [{ kind: 'raise-item', why: KILL_FAILED_WHY, about: 'kill-failed', after }];
+  return answer.kind !== 'kill-failed' ? [] : [{ kind: 'raise-item', why: KILL_FAILED_WHY, about: 'kill-failed', after: killAfterOf(fed) }];
 }
 
 /** Where exit 6 left a generation, by what the feed did (review 5813 R3-5 and review 5833 F5: exhaustive over both). */
-function killAfterOf(fed: AnswerFed): KillAfter | null {
+function killAfterOf(fed: AnswerFed): KillAfter {
   switch (fed.kind) {
     case 'fed': return afterStepOf(fed.next);
     case 'moved': return fed.now === 'degraded' ? 'degraded' : 'unread';
@@ -439,10 +437,10 @@ function killAfterOf(fed: AnswerFed): KillAfter | null {
 }
 
 /** Where a written step took the generation. Exit 6 is fed in `clearing` only, so it can step only to `active`, `clearing` or
- *  `degraded`; any other state reads as not known. */
-function afterStepOf(next: GenerationState): KillAfter | null {
+ *  `degraded`, which is then the failed stay the renewal began from (#5670); any other state reads as not known. */
+function afterStepOf(next: GenerationState): KillAfter {
   switch (next) {
-    case 'degraded': return null;
+    case 'degraded': return 'still-failed';
     case 'active': return 'active';
     case 'clearing': return 'retry';
     case 'draining': case 'checkpointed': case 'carded': case 'probing': case 'ended': return 'unread';
@@ -450,10 +448,8 @@ function afterStepOf(next: GenerationState): KillAfter | null {
   }
 }
 
-/** Why a step into `degraded` degraded, in plain words, from the state it left, the event that moved it and the `renew` answer
- *  it follows (`about`): exit 6 fed as a failure before the first half names exit 6 (review 5813 R3-1, its one item). */
-export function degradeWhy(from: GenerationState, event: GenEvent, about?: ItemAbout): string {
-  if (event.kind === 'host-failed' && about === 'kill-failed') return KILL_FAILED_WHY;
+/** Why a step into `degraded` degraded, in plain words, from the state it left and the event that moved it. */
+export function degradeWhy(from: GenerationState, event: GenEvent): string {
   if (event.kind === 'probes') return 'its second probe round failed';
   if (event.kind === 'probes-unmeasured') return 'it answered its first check wrongly, and its second check could not be measured';
   if (event.kind === 'host-gave-up') return 'ccd could not wake the fresh conversation';
@@ -472,21 +468,20 @@ export function degradeWhy(from: GenerationState, event: GenEvent, about?: ItemA
 }
 
 /** A step's `raise-item` act: its why, the `renew` answer it follows (`about`, F5) and whether a lasting refusal before the
- *  call degraded it (`refused`, review 5778 F3; a passing one reads the role's own how lines, review 5795 N3); an unset field
- *  is left out. */
+ *  call degraded it (`refused`, review 5778 F3; a passing one degrades nothing, #5670); an unset field is left out. */
 const raiseOf = (why: string, about: ItemAbout | undefined, refused: boolean): RenewalAct =>
   ({ kind: 'raise-item', why, ...(about === undefined ? {} : { about }), ...(refused ? { refused: true as const } : {}) });
 
 /** The acts a written step asks for (the header): its machine actions, less those the lane takes no act for. A step into
  *  `degraded` sets the hold-off too, so a hard trigger that still stands waits it out rather than draining again on the
- *  next pass: an unproven generation ccd refused, one whose wake failed, one that never drained (review 2149 F1, slug
+ *  next pass: one refused for a lasting cause, one whose wake failed, one whose fresh start was never proven (review 2149 F1, slug
  *  hold-off-bounds-a-failed-hard-renewal). `about` is the `renew` answer the step's renewal last had, which the item's
  *  words follow (F5). */
 export function actsOfStep(actions: readonly GenAction[], from: GenerationState, event: GenEvent, about?: ItemAbout): readonly RenewalAct[] {
   const out: RenewalAct[] = [];
   for (const a of actions) {
     if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });
-    else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event, about), about, event.kind === 'refused-before-call' && event.lasting));
+    else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event), about, event.kind === 'refused-before-call' && event.lasting));
     // #5670: a generation proven late from `active` was running and not verified, never degraded, so an item it settles is an
     // earlier renewal's, in the words a later healthy renewal settles it with.
     else if (a === 'settle-item' && event.kind === 'late-proof' && from === 'active') out.push({ kind: a, why: RENEWED_PROOF_WORDS, quiet: true });
@@ -626,9 +621,8 @@ export const RENEWAL_ITEM_SOON_LABEL = 'renewal';
 /** A role's item words (`itemWordsOf` chooses): `how` is the item's how lines; `refusedHow`, where a role has one, replaces
  *  them for a lasting refusal before the call (review 5778 F3: a refusal's remedy is not a failed probe round's); `standingHow`
  *  for the standing re-raise, which names no cause and stands in no hold-off (review 5795 N2); `degraded`, the role's sentence
- *  for what `degraded` means for it (`itemStandsWords`), on a degrade's item only; `killed`, exit 6's own item, raised where its
- *  answer did not step the generation into `degraded`: where it goes (or that it had already degraded, review 5833 F5), and its
- *  how lines (N1). A role without one of them reads `how` and the session's words: only the Overlord has `killed`, so only its
+ *  for what `degraded` means for it (`itemStandsWords`), on a degrade's item only; `killed`, exit 6's own item: where the
+ *  generation goes (or that it had already degraded, review 5833 F5), and its how lines (N1). A role without one of them reads `how` and the session's words: only the Overlord has `killed`, so only its
  *  item says where the generation went, and a coordinator's exit-6 item carries exit 6's words and its role's how lines. */
 interface RenewalItemWords {
   readonly how: readonly string[];
@@ -672,6 +666,7 @@ export const RENEWAL_ITEM_HOME: Readonly<Record<FleetRole, RenewalItemHome | nul
       // how it ends (review 5833 F6: no promise of a later item, which an item already open, or no programme, can stand in for),
       // the degrade it met when the answer came back (F5), or no step written.
       after: { active: 'The server stepped the Overlord back to active on its current conversation; whether it works is not measured.',
+        'still-failed': 'This renewal changed nothing else: the Overlord is still degraded from an earlier renewal.',
         retry: 'Its renewal goes on to another try; how that try ends is not known yet.',
         degraded: 'Its renewal had already degraded when ccd answered, so this answer stepped nothing.',
         unread: 'Where its renewal goes next is not known.' },
