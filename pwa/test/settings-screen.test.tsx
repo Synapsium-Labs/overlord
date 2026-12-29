@@ -1674,7 +1674,7 @@ const t10Json = (status: number, body: unknown): Response =>
  *  "nothing renders" case can wait for the read to have HAPPENED before asserting its absence. */
 const t10AuthStatus = (answer: { status: number; body: unknown } | 'network') => {
   const f = vi.fn(async (url: unknown): Promise<Response> => {
-    if (String(url) !== '/api/auth/status') return t10Json(404, { error: 'not-found' });
+    if (String(url) !== '/api/auth/status?passkeySetup=1') return t10Json(404, { error: 'not-found' });
     if (answer === 'network') throw new TypeError('Failed to fetch');
     return t10Json(answer.status, answer.body);
   });
@@ -1920,7 +1920,7 @@ describe('SettingsScreen — notifications: the unarmed-exposure banner (design 
     t10Host('127.0.0.1');
     vi.spyOn(api, 'updates').mockResolvedValue(t10View());
     renderSettings(null);
-    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
     await t10Settle();
     expect(banner()).toBeNull();
   });
@@ -1930,7 +1930,7 @@ describe('SettingsScreen — notifications: the unarmed-exposure banner (design 
     t10Host('ccrc.example');
     vi.spyOn(api, 'updates').mockResolvedValue(t10View());
     renderSettings(null);
-    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
     await t10Settle();
     expect(banner()).toBeNull();
   });
@@ -1941,7 +1941,7 @@ describe('SettingsScreen — notifications: the unarmed-exposure banner (design 
       t10Host('ccrc.example');
       vi.spyOn(api, 'updates').mockResolvedValue(t10View());
       renderSettings(null);
-      await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+      await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
       await t10Settle();
       expect(banner()).toBeNull();
       cleanup();
@@ -1953,7 +1953,7 @@ describe('SettingsScreen — notifications: the unarmed-exposure banner (design 
     t10Host('ccrc.example');
     vi.spyOn(api, 'updates').mockResolvedValue(t10View());
     renderSettings(null);
-    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
     await t10Settle();
     expect(banner()).toBeNull();
   });
@@ -1975,7 +1975,7 @@ describe('SettingsScreen — notifications: the unarmed-exposure banner (design 
     renderSettings(null);
     await waitFor(() => expect(document.querySelector('[data-gate-banner]')).not.toBeNull());
     const urls = f.mock.calls.map(([u]) => String(u));
-    expect(urls.filter((u) => u === '/api/auth/status')).toHaveLength(1);
+    expect(urls.filter((u) => u === '/api/auth/status?passkeySetup=1')).toHaveLength(1);
     expect(urls.some((u) => u.startsWith('/health'))).toBe(false);
   });
 });

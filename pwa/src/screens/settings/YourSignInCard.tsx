@@ -27,7 +27,7 @@ import { formatAge } from '../../fleet/formatReset';
 import { ResultLine, SETTINGS_AMBER_NOTE, SETTINGS_CARDS, useResultLine } from '../../fleet/settingsText';
 import { api, apiErrorText } from '../../lib/api';
 import { writeOutcomeUnknown } from '../../lib/apiError';
-import { authPostureChanged } from '../../lib/auth';
+import { authPostureChanged, passkeySetup } from '../../lib/auth';
 import { PasskeyCeremonyError, enrollPasskey, passkeyEnrollSupported } from '../../lib/passkey';
 import type { PasskeysRead } from './SettingsDataProvider';
 
@@ -57,7 +57,7 @@ export const SIGN_IN_TEXT = {
   /** The list read failed (spec §11): said, so a count with no rows is never silent. Not D-153's sentence, which
    *  claims more than a failed request shows. */
   listFailed: 'The passkey list could not be read, so its passkeys are not shown here. Reload to try again.',
-  addNote: 'Adds this device’s passkey, so you can sign in here without the passphrase.',
+  addNote: 'Your device may ask for a PIN, a fingerprint, a face scan or a security key. You can then sign in without the passphrase.',
   added: 'Passkey added. It can sign you in from now on.',
   cancelled: 'That passkey ceremony was cancelled or could not finish.',
   revoked: 'Passkey revoked. It cannot sign in again.',
@@ -117,6 +117,7 @@ export function YourSignInCard({ status, passkeys, refreshAuth, stepUpDeps = NO_
   const now = useNow(60_000);
   const list = passkeys.kind === 'read' ? passkeys.list : null;
   const count = status.passkeysEnrolled ?? 0;
+  const setup = passkeySetup(status, passkeyEnrollSupported());
 
   const enroll = async (): Promise<void> => {
     setBusy(true);
@@ -183,9 +184,23 @@ export function YourSignInCard({ status, passkeys, refreshAuth, stepUpDeps = NO_
           ))}
         </ul>
       )}
-      {/* Enrolling needs WebAuthn Level 2 (`getPublicKey()`); a browser that can sign in with a key made elsewhere
-          but cannot make one gets the list and no Add. */}
-      {passkeyEnrollSupported() && (
+      {setup === 'browser' && (
+        <p className="settings-note" role="status">Open this console in a browser that supports passkeys on a secure connection.</p>
+      )}
+      {setup === 'address' && (
+        <div className="settings-note" role="status">
+          Passkey setup is unavailable at this console address. Ask the operator to check the configured sign-in address.
+          {' '}Existing passkeys may stop working if the domain changes.
+          {' '}Check the domain and origin under “The session gate” in the operator manual.
+        </div>
+      )}
+      {setup === 'unknown' && (
+        <div className="settings-passkey-add">
+          <p className="settings-note" role="status">Could not confirm passkey setup. Older servers may need an update.</p>
+          <Button variant="ghost" onClick={refreshAuth} disabled={busy}>Check again</Button>
+        </div>
+      )}
+      {(setup === 'first' || setup === 'another') && (
         <div className="settings-passkey-add">
           <Button variant="primary" disabled={busy} onClick={() => void enroll()}>
             {busy ? 'Waiting for the authenticator…' : 'Add a passkey on this device'}

@@ -28,6 +28,7 @@
 import { setToastSuppressor } from '@overlord/ui';
 import { useSyncExternalStore } from 'react';
 import { isAuthVerdict, type AuthStatus, type AuthVerdict } from '../../../shared/api';
+import { armedMode } from '../../../shared/auth-modes';
 
 export interface AuthLost {
   /** Is the login screen up? */
@@ -206,8 +207,10 @@ const STATUS_PATH = '/api/auth/status';
  */
 export async function readAuthStatus(
   fetchImpl: typeof fetch = (...args) => fetch(...args),
+  detail?: 'passkeySetup',
 ): Promise<Partial<AuthStatus>> {
-  const res = await fetchImpl(STATUS_PATH, { headers: { accept: 'application/json' } });
+  const path = detail === 'passkeySetup' ? STATUS_PATH + '?passkeySetup=1' : STATUS_PATH;
+  const res = await fetchImpl(path, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`auth status ${res.status}`);
   return (await res.json()) as Partial<AuthStatus>;
 }
@@ -220,6 +223,16 @@ export async function readAuthStatus(
  * so the advice is both true and actionable, and it is the box that most wants a second way in.
  */
 export { ARMED_MODES, armedMode } from '../../../shared/auth-modes';
+
+/** A status read can offer registration. Only the ceremony can authorize it. */
+export function passkeySetup(status: Partial<AuthStatus> | null, supported: boolean) {
+  if (!status || !armedMode(status.mode) || status.authed !== true) return 'inactive';
+  if (!supported) return 'browser';
+  if (status.passkeySetupReady === false) return 'address';
+  if (status.passkeySetupReady !== true || !Number.isSafeInteger(status.passkeysEnrolled)
+    || (status.passkeysEnrolled ?? -1) < 0) return 'unknown';
+  return status.passkeysEnrolled === 0 ? 'first' : 'another';
+}
 
 /**
  * ASK THE BOX WHY A SOCKET WOULD NOT OPEN. Fire-and-forget.

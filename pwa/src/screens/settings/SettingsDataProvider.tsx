@@ -116,10 +116,14 @@ const passkeysOf = (raw: unknown): PasskeyListResponse | null =>
   (isRecord(raw) && Array.isArray(raw.credentials) && typeof raw.storeUnreadable === 'boolean'
     ? (raw as unknown as PasskeyListResponse) : null);
 
-/** The status the last visit read, or pending. */
+/** A cached answer can describe the gate but cannot enable registration. */
+function withoutReadiness({ passkeySetupReady: _ready, ...status }: Partial<AuthStatus>): Partial<AuthStatus> {
+  return status;
+}
+
 function seedAuth(): AuthRead {
   const status = authOf(peek(AUTH_KEY)?.raw);
-  return status === null ? { kind: 'pending' } : { kind: 'read', status };
+  return status === null ? { kind: 'pending' } : { kind: 'read', status: withoutReadiness(status) };
 }
 
 /** The list the last visit read, under the same armed guard as a fresh read: a kept status that says the gate is off
@@ -182,14 +186,24 @@ function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll 
   const [passkeys, setPasskeys] = useState<PasskeysRead>(() => seedPasskeys(seedAuth()));
   const [authAsk, setAuthAsk] = useState(0);
   const [eligibleAsk, setEligibleAsk] = useState<number | null>(null);
+  // Keep the shared gate read across sections, but invalidate a pending setup
+  // answer when the operator leaves Security, even if they immediately return.
+  const securityVisit = useRef(0);
+  const inSecurity = routeId === 'settings-security';
+  useLayoutEffect(() => {
+    if (!inSecurity) return;
+    return () => { securityVisit.current++; };
+  }, [inSecurity]);
   useEffect(() => {
+    const visit = securityVisit.current;
     const ctl = new AbortController();
     const signalled: typeof fetch = (input, init) => fetch(input, { ...init, signal: ctl.signal });
-    void readAuthStatus(signalled).then(
+    void readAuthStatus(signalled, 'passkeySetup').then(
       (status) => {
         if (ctl.signal.aborted) return;
-        put(AUTH_KEY, status, Date.now());
-        setAuth({ kind: 'read', status });
+        const posture = withoutReadiness(status);
+        put(AUTH_KEY, posture, Date.now());
+        setAuth({ kind: 'read', status: visit === securityVisit.current ? status : posture });
         if (armedMode(status.mode)) {
           setEligibleAsk(authAsk);
         } else {
@@ -222,7 +236,13 @@ function SettingsReads({ updates, onView }: ReadsProps & { updates: UpdatesPoll 
     return () => ctl.abort();
   }, [readList]);
   // A re-read after the operator's own write (an Add or a Revoke): the kept answers are from before it, so they go.
-  const refreshAuth = useCallback(() => { forget(AUTH_KEY); forget(PASSKEYS_KEY); setAuthAsk((n) => n + 1); }, []);
+  const refreshAuth = useCallback(() => {
+    forget(AUTH_KEY);
+    forget(PASSKEYS_KEY);
+    setAuth(previous => previous.kind === 'read'
+      ? { kind: 'read', status: withoutReadiness(previous.status) } : { kind: 'pending' });
+    setAuthAsk(n => n + 1);
+  }, []);
 
   // Unsupported is known at once (no await), so a page never draws the Bell's row for a browser that has none.
   const [push, setPush] = useState<PushState>(() => (pushSupported() ? 'pending' : 'unsupported'));

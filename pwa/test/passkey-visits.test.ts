@@ -19,7 +19,7 @@ beforeEach(() => {
   navigate('/settings/debug');
   clearScreenCache();
   seen = null;
-  vi.stubGlobal('fetch', (url: string) => url === '/api/auth/status'
+  vi.stubGlobal('fetch', (url: string) => url === '/api/auth/status?passkeySetup=1'
     ? Promise.resolve(Response.json(AUTH)) : new Promise<never>(() => {}));
   vi.spyOn(api, 'passkeys').mockResolvedValue(PASSKEYS);
 });

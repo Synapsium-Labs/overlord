@@ -113,7 +113,7 @@ function answerAll(): void {
   vi.spyOn(api, 'testbox').mockResolvedValue(TESTBOX as never);
   vi.spyOn(api, 'linearWorkspaces').mockResolvedValue(LINEAR);
   vi.spyOn(api, 'passkeys').mockResolvedValue(PASSKEYS);
-  vi.stubGlobal('fetch', vi.fn(async (path: string) => (path === '/api/auth/status' ? reply(200, AUTH) : reply(404, {}))));
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => (path === '/api/auth/status?passkeySetup=1' ? reply(200, AUTH) : reply(404, {}))));
 }
 
 /** Every read is held: nothing lands while a case looks. */
@@ -484,7 +484,7 @@ describe('fix round 1: writes, drops, refused answers and the sign-in failure', 
     expect(peek(settingsKey('passkeys'))).toBeDefined();
     holdAll();
     vi.stubGlobal('fetch', vi.fn(async (path: string) =>
-      (path === '/api/auth/status' ? reply(200, { authed: true, passkeysEnrolled: 0, mode: 'off' }) : reply(404, {}))));
+      (path === '/api/auth/status?passkeySetup=1' ? reply(200, { authed: true, passkeysEnrolled: 0, mode: 'off' }) : reply(404, {}))));
     navigate('/settings/security');
     visit();
     expect(view().passkeys).toEqual({ kind: 'read', list: PASSKEYS });   // the seed, before the status lands
