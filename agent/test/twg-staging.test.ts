@@ -691,3 +691,409 @@ describe('the installed box, whatever the staging unit adds', () => {
     expect(twg()).toEqual([[`192.0.2.${String(101 + n)}`], [`2001:db8::${String(101 + n)}`]]);
   }, 60_000);
 });
+
+describe('the staging run on the box', () => {
+  // @promise OVD-S239
+  it.fails('refuses an unsigned, altered, replayed or expired start, ask or cancel, and does nothing for it', async () => {
+    const box = await stagingBox();
+    // A service may ask for the unit's stop at its own start, whether or not it runs.
+    const early = box.units.stopped.length;
+    expect(await started(box)).toMatchObject({ refusal: null, known: true, step: 'sign-in' });
+    const input = box.unit.input();
+    expect(input).toBe(Object.entries(START).map(([k, v]) => `${k}\t${String(v)}\n`).join(''));
+    const runs = () => box.units.started.filter((u) => u === STAGING_UNIT).length;
+    const text = (f: TwgStagingFrame) => JSON.parse(f.signed) as TwgStagingSigned;
+    const same = box.keys.privateKey;
+    for (const what of ['start', 'ask', 'cancel'] as const) {
+      const job = jobOf(what === 'start' ? 2 : 1);
+      // A value the box gave on another connection, which is still open and has not used it.
+      const other = await dial(box.port);
+      other.send({ t: 'twg.value-ask' });
+      const theirs = await other.next<TwgValue>('twg.value');
+      if (theirs === 'closed') throw new Error('the box gave no value');
+      const bad: Record<string, AskOptions> = {
+        'no signature': { change: (f) => ({ ...f, signature: '' }) },
+        'another job in the text': { change: (f) => ({ ...f, signed: JSON.stringify({ ...text(f), jobId: jobOf(3) }) }) },
+        'another act in the text': { change: (f) => ({ ...f, signed: JSON.stringify({ ...text(f), act: what === 'ask' ? 'cancel' : 'ask' }) }) },
+        'a signature with another tag': { change: (f) => signedFrame(same, text(f), 'ccrc/act-journal-head/v1') },
+        'a value the box did not give': { change: (f) => signedFrame(same, { ...text(f), value: 'A'.repeat(43) }) },
+        'a later expiry than the box gave': { change: (f) => signedFrame(same, { ...text(f), expiresAt: text(f).expiresAt + 60_000 }) },
+        'the value of another connection': { change: (f) => signedFrame(same, { ...text(f), value: theirs.value, expiresAt: theirs.expiresAt }) },
+        'an expired value': { wait: () => { box.clock.now += 31_000; } },
+      };
+      for (const [name, o] of Object.entries(bad)) {
+        expect(await act(box, what, job, o), `${what}: ${name}`).toMatchObject({ refusal: 'twg-frame-refused', step: null, prompt: null, end: null, report: null });
+      }
+      // The one good frame of this act, sent again: on its own connection, then on another that was given a value of its own.
+      const conn = await dial(box.port);
+      conn.send({ t: 'twg.value-ask' });
+      const value = await conn.next<TwgValue>('twg.value');
+      if (value === 'closed') throw new Error('the box gave no value');
+      expect(value.expiresAt - box.clock.now, 'thirty seconds by the box\'s own clock').toBe(30_000);
+      const good = signedFrame(same, { act: what, key: keyName(same), jobId: job, value: value.value, expiresAt: value.expiresAt, manifest: TWG_MANIFEST.id, start: what === 'start' ? START : null });
+      expect([runs(), box.units.stopped.slice(early), box.unit.running(), box.unit.input()],`before the good ${what}`).toEqual([1, [], true, input]);
+      conn.send(good);
+      const answer = await conn.next<TwgStagingState>('twg.state') as TwgStagingState;
+      if (what === 'start') expect(answer.refusal, 'taken, and refused beside the run').toEqual(expect.any(String)); else expect(answer).toMatchObject({ refusal: null, prompt: null });
+      expect(answer.refusal).not.toBe('twg-frame-refused');
+      conn.send(good);
+      const again = await conn.next<TwgStagingState>('twg.state');
+      if (again !== 'closed') expect(again, `${what} twice on one connection`).toMatchObject({ refusal: 'twg-frame-refused', step: null, report: null });
+      expect(await act(box, what, job, { change: () => good }), `${what} on another connection`).toMatchObject({ refusal: 'twg-frame-refused', step: null, report: null });
+    }
+    expect(runs(), 'one start in all').toBe(1);
+    expect(box.unit.running(), 'the good cancel, and it alone, stopped the run').toBe(false);
+    await until(async () => (await act(box, 'ask', jobOf(1)) as TwgStagingState).step === 'ended', 'the end');
+    expect(await act(box, 'start', jobOf(4), { manifest: 'twg-manifest-0' }), 'another manifest').toMatchObject({ refusal: 'twg-release-mismatch', prompt: null });
+    expect(runs()).toBe(1);
+  }, 120_000);
+
+  // @promise OVD-S240
+  it.fails('names a key that is not the server\'s, and a missing one, on every act, and starts once the key is placed', async () => {
+    const box = await stagingBox({ key: keyPair().line });
+    for (const what of ['start', 'ask', 'cancel'] as const) expect(await act(box, what, jobOf(1)), what).toMatchObject({ refusal: 'twg-box-key-mismatch', prompt: null });
+    box.placeKey(null);
+    for (const what of ['start', 'ask', 'cancel'] as const) expect(await act(box, what, jobOf(1)), what).toMatchObject({ refusal: 'twg-box-key-missing', prompt: null });
+    expect(box.units.started).not.toContain(STAGING_UNIT);
+    // No restart: the service reads the file for each frame.
+    box.placeKey(box.keys.line);
+    expect(await started(box)).toMatchObject({ refusal: null, known: true, step: 'sign-in', prompt: PROMPT });
+  }, 60_000);
+
+  // @promise OVD-S244
+  it.fails('refuses to start while the terminal module is missing, altered or built for another release or Node', async () => {
+    const box = await stagingBox();
+    const spoilt: Record<string, () => void> = {
+      missing: () => { rmSync(terminalModuleOf(box.tree)); },
+      'without its note': () => { rmSync(terminalNoteOf(box.tree)); },
+      altered: () => { put(terminalModuleOf(box.tree), 'other bytes'); },
+      'built for another release': () => { box.placeModule({ release: 'v1.2.2' }); },
+      'built for another Node': () => { box.placeModule({ node: '22.98.0' }); },
+    };
+    for (const [name, spoil] of Object.entries(spoilt)) {
+      spoil();
+      expect(await act(box, 'start', jobOf(1)), name).toMatchObject({ refusal: 'twg-pty-missing', known: false, prompt: null });
+      box.placeModule();
+    }
+    rmSync(checkedTwgOf(box.root, TWG_MANIFEST.id));
+    expect(await act(box, 'start', jobOf(1)), 'without the checked CLI').toMatchObject({ refusal: expect.any(String) as string, prompt: null });
+    put(checkedTwgOf(box.root, TWG_MANIFEST.id), PIN.bytes, 0o555);
+    expect(box.units.started).not.toContain(STAGING_UNIT);
+    expect(await started(box)).toMatchObject({ refusal: null, known: true });
+    expect(box.units.started.filter((u) => u === STAGING_UNIT)).toHaveLength(1);
+  }, 60_000);
+
+  // @promise OVD-S246
+  it.fails('is refused beside each other act of the box, and holds the box while it runs', async () => {
+    const own = mkTmp('ccrc-twg-staging-own-');
+    const [probe, capture, check] = [gate(), gate(), gate()];
+    const ran: string[] = [];
+    const box = await stagingBox({
+      loaded: (u) => (u === 'ccrc-testbox-twg-capture.service' ? check.shut.then(() => false) : true),
+      lines: { CCRC_TESTBOX_PROBE_CONFIG_DIR: path.join(own, 'scratch'), CCRC_TESTBOX_PROBE_SOCKET: 'probe', CCRC_TESTBOX_PROBES_PER_DAY: '9' },
+      seams: {
+        probeRunner: { run: async () => { ran.push('probe'); await probe.shut; return { exit: 0 }; } },
+        capture: { home: own, tmuxBase: '/tmp', seams: { standIn: async () => { ran.push('capture'); await capture.shut; throw new Error('the fixture ends the capture here'); } } },
+      },
+    });
+    const build = '2.1.9';
+    put(path.join(box.root, 'captures', 'builds', build), 'a build', 0o755);
+    const conn = await dial(box.port);
+    const versions = { node: '22.99.1', npm: '10.9.0', tmux: '3.4', git: '2.43.0', python3: '3.12.3', chrome: '131.0.6778.85' };
+    const sync = { t: 'tools.sync', release: 'v1.2.4', versions, measuredAt: '2026-12-23T12:00:00Z' };
+    const kit = (n: number) => ({ t: 'kit.submit', installId: jobOf(n), source: { kind: 'twg-release', manifest: TWG_MANIFEST.id } });
+    const count = (what: string) => ran.filter((r) => r === what).length;
+    const busy = async (beside: string): Promise<void> => {
+      expect(await act(box, 'start', jobOf(1)), `beside ${beside}`).toMatchObject({ refusal: expect.any(String) as string, prompt: null });
+      expect(box.units.started, beside).not.toContain(STAGING_UNIT);
+    };
+
+    const endRun = box.hold('ccrc-testbox-run@1.service');
+    conn.send(RUN_SUBMIT);
+    await until(() => box.units.started.includes('ccrc-testbox-run@1.service'), 'the test run');
+    await busy('a test run');
+    endRun();
+    expect(await conn.next('run.summary')).toMatchObject({ exit: 0 });
+
+    conn.send({ t: 'capture.submit', captureId: jobOf(11), build });
+    await until(() => count('capture') === 1, 'the build capture');
+    await busy('a build capture');
+    capture.open();
+    await until(() => conn.frames.some((f) => f['t'] === 'capture.state' && f['state'] === 'ended'), 'the capture\'s end');
+
+    conn.send(kit(12));
+    await until(() => box.units.asked.includes('ccrc-testbox-twg-capture.service'), 'the package check');
+    await busy('a package check');
+    check.open();
+    await until(() => conn.frames.some((f) => f['t'] === 'kit.state' && f['state'] === 'ended'), 'the check\'s end');
+
+    conn.send({ t: 'probe.submit', probeId: jobOf(13), name: 'probe-a', session: 'session-a' });
+    await until(() => count('probe') === 1, 'the probe');
+    await busy('a probe');
+    probe.open();
+    await until(() => conn.frames.some((f) => f['t'] === 'probe.state' && f['state'] === 'ended'), 'the probe\'s end');
+
+    const endSync = box.hold('ccrc-testbox-tools.service');
+    conn.send(sync);
+    await until(() => box.units.started.includes('ccrc-testbox-tools.service'), 'the tool sync');
+    await busy('a tool sync');
+    endSync();
+    await until(() => toolSyncOf(box.service)?.sync().state !== 'syncing', 'the sync\'s end');
+
+    expect(box.drain(600_000)).toBe('idle');
+    await busy('a standing drain');
+    box.drain(null);
+
+    // An idle box: it starts, and nothing else does until it ends.
+    conn.frames.splice(0);
+    const runs = box.units.started.filter((u) => u === 'ccrc-testbox-run@1.service').length;
+    expect(await started(box, jobOf(2))).toMatchObject({ refusal: null, known: true });
+    conn.send({ ...RUN_SUBMIT, runId: 'b'.repeat(32) });
+    conn.send({ t: 'capture.submit', captureId: jobOf(21), build });
+    conn.send(kit(22));
+    conn.send({ t: 'probe.submit', probeId: jobOf(23), name: 'probe-b', session: 'session-a' });
+    const refused = await conn.next<{ state: string; refusal: string }>('kit.state');
+    expect(refused).toMatchObject({ state: 'refused', refusal: 'box-busy' });
+    expect(await conn.next('probe.state')).toMatchObject({ state: 'queued' });
+    expect(box.drain(600_000), 'a drain waits for it').not.toBe('idle');
+    box.drain(null);
+    expect(box.service.status().runs.inProgress, 'what a settings edit reads').toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect([box.units.started.filter((u) => u === 'ccrc-testbox-run@1.service').length, count('capture'), count('probe')], 'none has started').toEqual([runs, 1, 1]);
+    box.unit.leave(unitReport());
+    box.unit.end();
+    expect(await conn.next('run.summary'), 'the run that waited').toMatchObject({ exit: 0 });
+    await until(() => count('probe') === 2, 'the probe that waited');
+
+    // A tool sync may start beside it, and the restart it ends in waits.
+    await until(async () => (await started(box, jobOf(3)) as TwgStagingState).refusal === null, 'the box to be idle again');
+    const syncs = box.units.started.filter((u) => u === 'ccrc-testbox-tools.service').length;
+    put(path.join(box.dir, 'tools', 'sync-report'), 'result\tok\nrelease\tv1.2.5\ntakeover\t1\n');
+    conn.send({ ...sync, release: 'v1.2.5' });
+    await until(() => box.units.started.filter((u) => u === 'ccrc-testbox-tools.service').length > syncs, 'the sync beside the run');
+    await until(() => toolSyncOf(box.service)?.stateNow().takeover, 'the takeover');
+    await new Promise((r) => setTimeout(r, 300));
+    expect([box.exits, box.unit.running()], 'the restart waits').toEqual([[], true]);
+    box.unit.leave(unitReport());
+    box.unit.end();
+    await until(() => box.exits.length > 0, 'the restart');
+    expect(box.exits).toEqual([0]);
+  }, 180_000);
+
+  // @promise OVD-S247
+  it.fails('forgets a run a restart cut off, and still answers the report of one that had finished', async () => {
+    const box = await stagingBox();
+    expect(await started(box, jobOf(1))).toMatchObject({ refusal: null, known: true });
+    await box.restart();
+    expect(await act(box, 'ask', jobOf(1))).toMatchObject({ refusal: null, known: false, end: null, report: null });
+    expect(await started(box, jobOf(2))).toMatchObject({ refusal: null, known: true });
+    box.unit.leave(unitReport());
+    box.unit.end();
+    const ended = await until(async () => { const s = await act(box, 'ask', jobOf(2)); return s !== 'closed' && s.step === 'ended' ? s : null; }, 'the end');
+    expect(ended).toMatchObject({ refusal: null, known: true, end: 'reported', prompt: null, report: { ...unitReport(), jobId: jobOf(2), dropped: 0, removed: true } });
+    await box.restart();
+    expect(await act(box, 'ask', jobOf(2)), 'after the restart').toEqual(ended);
+    expect(await act(box, 'ask', jobOf(2)), 'and as often as it is asked').toEqual(ended);
+    expect(await started(box, jobOf(3))).toMatchObject({ refusal: null, known: true });
+    expect(await act(box, 'ask', jobOf(2)), 'another run has started').toMatchObject({ known: false, report: null });
+  }, 60_000);
+
+  // @promise OVD-S248
+  it.fails('stops a unit it finds at its start, says how each run ended, and says whether the files are gone', async () => {
+    const found = await stagingBox({ found: true });
+    expect(found.units.stopped).toContain(STAGING_UNIT);
+    expect(found.unit.running()).toBe(false);
+    expect(await started(found, jobOf(1)), 'the box is free again').toMatchObject({ refusal: null, known: true });
+
+    const box = await stagingBox();
+    const early = box.units.stopped.length;
+    const ways: Record<TwgStagingEnd | string, () => Promise<unknown> | void> = {
+      reported: () => { box.unit.leave(unitReport()); box.unit.end(); },
+      'timed-out': () => { box.unit.end(143, 'timeout'); },
+      failed: () => { box.unit.end(137, 'signal'); },
+      cancelled: () => { expect(box.units.stopped.slice(early), 'nothing was stopped before the cancel').toEqual([]); return act(box, 'cancel', job); },
+    };
+    let job = '';
+    for (const [i, [end, leave]] of Object.entries(ways).entries()) {
+      job = jobOf(2 + i);
+      expect(await started(box, job), end).toMatchObject({ refusal: null, known: true });
+      await leave();
+      const state = await until(async () => { const s = await act(box, 'ask', job); return s !== 'closed' && s.step === 'ended' ? s : null; }, `the end of a ${end} run`);
+      expect(state.end).toBe(end);
+      if (end === 'reported') expect(state.report).toMatchObject({ removed: true }); else expect(state.report, end).toBeNull();
+      expect([box.unit.running(), existsSync(box.unit.runtime)], end).toEqual([false, false]);
+    }
+    expect(box.units.stopped.slice(early), 'the cancel stopped the unit').toContain(STAGING_UNIT);
+    // A run that is told to stop signs out and leaves its report: it is answered with the end it had, never as a run that reported.
+    for (const [i, end] of (['timed-out', 'cancelled'] as const).entries()) {
+      job = jobOf(6 + i);
+      expect(await started(box, job), end).toMatchObject({ refusal: null, known: true });
+      box.unit.leave(unitReport());
+      if (end === 'timed-out') box.unit.end(143, 'timeout'); else await act(box, 'cancel', job);
+      const state = await until(async () => { const s = await act(box, 'ask', job); return s !== 'closed' && s.step === 'ended' ? s : null; }, `the end of a ${end} run with a report`);
+      expect(state, `${end}, with a report`).toMatchObject({ end, report: { jobId: job, logout: unitReport().logout } });
+    }
+    box.unit.keeps = true;
+    expect(await started(box, jobOf(9))).toMatchObject({ refusal: null, known: true });
+    box.unit.leave(unitReport());
+    box.unit.end();
+    const left = await until(async () => { const s = await act(box, 'ask', jobOf(9)); return s !== 'closed' && s.step === 'ended' ? s : null; }, 'the end');
+    expect(left, 'files that stayed').toMatchObject({ end: 'reported', report: { removed: false } });
+  }, 90_000);
+
+  // @promise OVD-S248
+  it.fails('starts nothing while the last run\'s report cannot be cleared, and never answers it as a later run\'s', async () => {
+    const box = await stagingBox();
+    const over = (job: string) => until(async () => { const s = await act(box, 'ask', job); return s !== 'closed' && s.step === 'ended' ? s : null; }, 'the end');
+    expect(await started(box, jobOf(1))).toMatchObject({ refusal: null, known: true });
+    box.unit.leave(unitReport());
+    box.unit.end();
+    expect(await over(jobOf(1))).toMatchObject({ end: 'reported', report: { jobId: jobOf(1) } });
+    const ran = box.units.started.length;
+    // The folder is the service's own, so a mode is what a fixture has to make a clearing fail; root is held by none.
+    if (statSync(box.unit.out).uid !== 0) {
+      const files = readdirSync(box.unit.out).map((f) => path.join(box.unit.out, f));
+      for (const f of files) chmodSync(f, 0o444);
+      chmodSync(box.unit.out, 0o555);
+      try {
+        expect(await act(box, 'start', jobOf(2)), 'the old report stands').toMatchObject({ refusal: expect.any(String) });
+        expect([box.units.started.length, box.unit.running()], 'no unit was started').toEqual([ran, false]);
+      } finally {
+        chmodSync(box.unit.out, 0o755);
+        for (const f of files) chmodSync(f, 0o644);
+      }
+    }
+    expect(await started(box, jobOf(3)), 'the box is free again').toMatchObject({ refusal: null, known: true });
+    expect(box.units.started).toHaveLength(ran + 1);
+    box.unit.end(143, 'timeout');
+    expect(await over(jobOf(3)), 'a run that left no report').toMatchObject({ end: 'timed-out', report: null });
+  }, 60_000);
+
+  // @promise OVD-S256
+  it.fails('reports the count of dropped packets of its own run, and none when either reading is missing', async () => {
+    const box = await stagingBox();
+    for (const [i, [before, after, dropped]] of ([[5, 5, 0], [5, 12, 7], [null, 12, null], [5, null, null]] as const).entries()) {
+      const job = jobOf(1 + i);
+      Object.assign(box.unit.counts, { before, after });
+      expect(await started(box, job)).toMatchObject({ refusal: null, known: true });
+      const kept = path.join(box.unit.out, TWG_STAGING_FILES.dropped);
+      expect(existsSync(kept) ? readFileSync(kept, 'utf8') : '', 'the last run\'s counts are gone while this one is under way').toBe('');
+      box.unit.leave(unitReport());
+      box.unit.end();
+      const s = await until(async () => { const a = await act(box, 'ask', job); return a !== 'closed' && a.step === 'ended' ? a : null; }, 'the end');
+      expect(s.report?.dropped, `${String(before)} then ${String(after)}`).toBe(dropped);
+    }
+  }, 60_000);
+
+  // @promise OVD-S245
+  it.fails('a box without the unit, or without staging, starts nothing, and the fleet agent says which', async () => {
+    const box = await stagingBox({ loaded: (u) => u !== STAGING_UNIT });
+    expect(await act(box, 'start', jobOf(1))).toMatchObject({ refusal: 'twg-box-not-applied', known: false, prompt: null });
+    const agent = await agentOf(box);
+    expect(agent.ops).toContain(TESTBOX_TWG_OP);
+    const value = await agent.ask({ act: 'value' }) as { reply: TwgValue; handle: string };
+    expect(value).toMatchObject({ ok: true, reply: { t: 'twg.value' } });
+    const key = box.keys.privateKey;
+    const { signed, signature } = signedFrame(key, { act: 'start', key: keyName(key), jobId: jobOf(1), value: value.reply.value, expiresAt: value.reply.expiresAt, manifest: TWG_MANIFEST.id, start: START });
+    expect(await agent.ask({ act: 'send', handle: value.handle, signed, signature })).toMatchObject({ reply: { t: 'twg.state', refusal: 'twg-box-not-applied' } });
+    expect(await agent.ask({ act: 'send', handle: value.handle, signed, signature }), 'its connection is spent').toMatchObject({ reason: 'transport' });
+    const behind = await agentOf(await olderBox(box));
+    expect(await behind.ask({ act: 'value' })).toMatchObject({ reason: 'box-unsupported' });
+    expect(box.units.started).not.toContain(STAGING_UNIT);
+  }, 60_000);
+});
+
+describe('the staging unit as installed', () => {
+  // @promise OVD-S248
+  it.fails('lives in a directory the stop removes, bound to the service and to half an hour, and closes the site it opened', async () => {
+    const box = await installedBox();
+    expect(box.units()).toContain(STAGING_UNIT);
+    expect(UNIT_NAME.test(STAGING_UNIT), 'a unit the service may start').toBe(true);
+    const u = box.unit(STAGING_UNIT);
+    expect(u.last('User')).toBe('box-twg');
+    expect(u.last('RuntimeDirectory')).toMatch(/^[a-z-]+$/);
+    expect(boxPaths.twgStagingDir, 'where the service looks').toBe(`/run/${u.last('RuntimeDirectory')!}`);
+    expect(boxPaths.serverKeyFile).toMatch(/^\/etc\/.+\/server-key\.pub$/);
+    expect(u.last('RuntimeDirectoryMode'), 'no other user').toMatch(/^0?7[0-7]0$/);
+    // `truncate:` empties the file again for each of the unit's commands (systemd.exec), so its stop step would wipe the report.
+    expect(u.last('StandardOutput')).toBe(`file:${path.join(box.root, 'out', TWG_STAGING_FILES.out, TWG_STAGING_FILES.report)}`);
+    expect(u.last('RuntimeDirectoryPreserve') ?? 'no').toBe('no');
+    expect(u.all('BindsTo').join(' ').split(/\s+/)).toContain('ccrc-testbox.service');
+    expect(u.last('RuntimeMaxSec')).toMatch(/^(30\s?min|30m|1800s?)$/);
+    expect(u.last('Type'), 'which the system manager gives no longest run').not.toBe('oneshot');
+    expect(u.last('TimeoutStopSec')).toMatch(/^(60s?|60\s?sec|1\s?min|1m)$/);
+    expect(u.last('Slice'), 'the firewall matches at this depth').toBeUndefined();
+    const refusedCalls = u.all('SystemCallFilter').filter((f) => f.startsWith('~')).join(' ');
+    expect(refusedCalls, 'io_uring is refused, by name or with its group').toMatch(/\bio_uring_setup\b|@aio\b/);
+    expect(refusedCalls, 'which Node itself needs').not.toContain('@io-event');
+    for (const command of u.all('ExecStartPre')) expect(command, 'a step that fails stops the start').not.toMatch(/^[+!:@]*-/);
+
+    const named = new Set(box.names().flatMap(([row]) => [`${String(row)}_v4`, `${String(row)}_v6`]));
+    const addresses = Object.fromEntries(box.names().map(([, host], i) => [host!, { v4: [`192.0.2.${String(1 + i)}`], v6: [`2001:db8::${String(1 + i)}`] }]));
+    const site = { v4: ['198.51.100.7'], v6: ['2001:db8:7::7'] };
+    box.hosts({ ...addresses, [START.site]: site, 'example.invalid': site, 'a.b.atlassian.net': site, 'project-a.atlassian.net.example.invalid': site });
+    const opened = () => Object.entries(box.held()).filter(([, has]) => has.some((a) => a === site.v4[0] || a === site.v6[0])).map(([set]) => set).sort();
+    const runtime = path.join(box.dir, 'unit-runtime');
+    mkdirSync(runtime);
+    const all = async (key: string): Promise<(number | null)[]> => {
+      const ended: (number | null)[] = [];
+      for (const command of u.all(key)) ended.push((await box.sh(command, runtime)).status);
+      return ended;
+    };
+    box.input(START);
+    expect(new Set(await all('ExecStartPre'))).toEqual(new Set([0]));
+    expect(opened(), 'one set for each family').toHaveLength(2);
+    for (const set of opened()) expect(named.has(set), `${set} is not one the refresh rewrites`).toBe(false);
+    expect(box.held()['twg_v4'], 'every row was looked up afresh').toEqual(addresses['teamwork-graph.atlassian.com']!.v4);
+    expect((await box.bash('"$TREE/deploy/testbox/bin/egress" "$ETC/egress"')).status).toBe(0);
+    expect(opened(), 'a refresh during the run leaves the site open').toHaveLength(2);
+    expect(new Set(await all('ExecStopPost'))).toEqual(new Set([0]));
+    expect(opened(), 'closed').toEqual([]);
+
+    for (const bad of ['example.invalid', 'a.b.atlassian.net', 'project-a.atlassian.net.example.invalid']) {
+      box.input({ ...START, site: bad });
+      expect((await all('ExecStartPre')).some((s) => s !== 0), bad).toBe(true);
+      expect(opened(), bad).toEqual([]);
+      await all('ExecStopPost');
+    }
+  }, 120_000);
+
+  // @promise OVD-S255
+  it.fails('may reach the release origin, sign-in, API and site hosts alone, and what it is refused is counted', async () => {
+    const box = await installedBox();
+    // A row may hold several hosts, one line of the names file for each.
+    const hostsOf = (row: string): string[] => box.names().filter(([r]) => r === row).map(([, host]) => host!);
+    const listed = box.names().map(([, host]) => host!);
+    for (const host of ['teamwork-graph.atlassian.com', 'auth.atlassian.com', 'api.atlassian.com']) expect(listed, host).toContain(host);
+    expect(listed).not.toContain('as.atlassian.com');
+
+    box.cgroups({ [STAGING_UNIT]: `/system.slice/${STAGING_UNIT}` });
+    expect((await box.bash('"$TREE/deploy/testbox/bin/firewall" "$ETC/ccrc-testbox.nft"')).status).toBe(0);
+    const own = Object.entries(box.held()).filter(([, has]) => has.includes(`system.slice/${STAGING_UNIT}`)).map(([set]) => set);
+    expect(own, 'a set of its own, filled again by a reload').toHaveLength(1);
+    expect(box.unit(STAGING_UNIT).all('NFTSet'), 'and joined when the unit starts').toContain(`cgroup:inet:ccrc_testbox:${own[0]!}`);
+    const rules = box.rules('output').filter((r) => r.includes(`@${own[0]!} `));
+    const open = rules.filter((r) => /\baccept\b/.test(r));
+    for (const r of open) expect(r, 'one address set, on 443').toMatch(/ ip6? daddr @\w+_v[46] tcp dport 443 accept$/);
+    const reached = open.map((r) => / daddr @(\w+)/.exec(r)![1]!);
+    const rows = [...new Set(reached.map((s) => s.replace(/_v[46]$/, '')))];
+    for (const row of rows) for (const v of ['v4', 'v6']) expect(reached, `${row}_${v}`).toContain(`${row}_${v}`);
+    expect(new Set(rows.flatMap(hostsOf))).toEqual(new Set(['api.atlassian.com', 'auth.atlassian.com', 'teamwork-graph.atlassian.com']));
+    expect(rows.filter((row) => hostsOf(row).length === 0), 'and one row with no name, the site\'s').toHaveLength(1);
+    const site = rows.find((row) => hostsOf(row).length === 0)!;
+    for (const r of box.rules('output').filter((x) => x.includes(`@${site}_v`))) expect(r, 'the site is open to this unit alone').toContain(`@${own[0]!} `);
+    expect(box.rules('output').at(-1), 'the last rule counts what no rule let out').toContain(`@${own[0]!} `);
+    expect(box.rules('output').at(-1)).toMatch(/\bcounter\b/);
+
+    const runtime = path.join(box.dir, 'unit-runtime');
+    mkdirSync(runtime);
+    box.hosts(Object.fromEntries([...listed, START.site].map((h, i) => [h, { v4: [`192.0.2.${String(1 + i)}`], v6: [`2001:db8::${String(1 + i)}`] }])));
+    box.input(START);
+    const u = box.unit(STAGING_UNIT);
+    box.counted(40);
+    for (const command of u.all('ExecStartPre')) expect((await box.sh(command, runtime)).status, command).toBe(0);
+    box.counted(43);
+    for (const command of u.all('ExecStopPost')) expect((await box.sh(command, runtime)).status, command).toBe(0);
+    expect(readFileSync(path.join(box.root, 'out', TWG_STAGING_FILES.out, TWG_STAGING_FILES.dropped), 'utf8')).toBe('before\t40\nafter\t43\n');
+  }, 120_000);
+});
