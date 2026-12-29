@@ -115,7 +115,7 @@ killed: 53 from the first round, and 31 (marked **R**) for the repairs of review
 | control bytes reach the terminal | a refusal's text reaches the terminal with no control byte |
 | **R** a large kit refused | prints a kit over the limit of a given text whole |
 
-**The console** (`pwa/src/kit/`, `pwa/src/lib/api.ts`), by `kit-document-panel`, the one marked *screen* by `kit-screen`:
+**The console** (`pwa/src/kit/`, `pwa/src/lib/api.ts`), by `kit-document-panel`:
 
 | Mutant | First red case |
 |---|---|
@@ -145,7 +145,7 @@ killed: 53 from the first round, and 31 (marked **R**) for the repairs of review
 | **R** the panel takes the focus as it is drawn | Close gives the focus back, and the panel takes none before it is opened |
 | **R** the arrival is not said | the arrival is said in the live region that was already there |
 | **R** the console asks another door | the console asks for the document at its own door |
-| **R** the page does not mount the panel (*screen*) | is a section of its own at the foot of the page |
+| **R** the page does not mount the panel | the Kit page holds Edit as JSON as a section of its own |
 
 **The hand-kept lists** (the gate, the client, the rules file's paragraph):
 

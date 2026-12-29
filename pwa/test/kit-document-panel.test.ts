@@ -2,10 +2,11 @@
 // L1): the kit read as one JSON document, read only, with Copy. The api object is spied for the panel's cases; the answer's reading
 // is asked directly. Neutral names only (the repository is public).
 import { createElement } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, createApi } from '../src/lib/api';
 import { KitDocumentPanel } from '../src/kit/KitDocumentPanel';
+import { KitScreen } from '../src/kit/KitScreen';
 import { DOCUMENT_WORDS as DW, documentReadWords, documentTextOf, readKitDocumentAnswer } from '../src/kit/kitDocumentWords';
 import type { KitRead } from '../src/kit/kitWords';
 import { KIT_DOCUMENT_MAX_BYTES, readKitDocument, type KitDocument } from '../../shared/kitDocument';
@@ -267,6 +268,22 @@ describe('the console asks for the document', () => {
     docSpy.mockRestore();
     expect(await createApi(fetchImpl as unknown as typeof fetch).kitDocument()).toEqual({ kind: 'view', view: DOC });
     expect((fetchImpl.mock.calls as unknown[][]).map(([url]) => url)).toEqual(['/api/kit/document']);
+  });
+});
+
+describe('the Kit page (review 6718 M4)', () => {
+  it('holds Edit as JSON as a section of its own, and reads no document until its button is pressed', async () => {
+    vi.spyOn(api, 'kitStore').mockResolvedValue({ kind: 'view', view: { ok: true, seeded: true, seededAt: 5, packages: [], sources: [], layers: [] } });
+    vi.spyOn(api, 'kitDrift').mockResolvedValue({ kind: 'view', view: { ok: true, rows: [], census: { homesRead: 1, homesUnread: 0 }, rolesAt: 1 } });
+    vi.spyOn(api, 'kitSeedPreview').mockResolvedValue({ kind: 'view', view: { ok: true, seeded: true } });
+    render(createElement(KitScreen));
+    await settle();
+    const section = within(document.querySelector<HTMLElement>('[data-kit-document]')!);
+    expect(section.getByRole('heading', { level: 2, name: DW.title })).toBeInTheDocument();
+    expect(docSpy).not.toHaveBeenCalled();
+    fireEvent.click(section.getByRole('button', { name: DW.open }));
+    await settle();
+    expect(shown()).not.toBeNull();
   });
 });
 

@@ -762,19 +762,6 @@ describe('the flow layer (Kit wave 19)', () => {
   });
 });
 
-describe('Edit as JSON (Kit W26)', () => {
-  it('is a section of its own at the foot of the page, and reads nothing until its button is pressed', async () => {
-    const docSpy = vi.spyOn(api, 'kitDocument').mockResolvedValue({ kind: 'absent' });
-    await open();
-    const section = document.querySelector<HTMLElement>('[data-kit-document]')!;
-    expect(within(section).getByRole('heading', { level: 2, name: 'Edit as JSON' })).toBeInTheDocument();
-    expect(docSpy).not.toHaveBeenCalled();
-    fireEvent.click(within(section).getByRole('button', { name: 'Edit as JSON' }));
-    await settle();
-    expect(docSpy).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe('the credential gateway line (Kit W4)', () => {
   const grow = (outcome: string, lane: 'live' | 'shadow' = 'shadow') => ({ at: 1, launch: { kind: 'fleet' as const, id: 'launch-a' }, service: 'service-a', tool: 'tool-a', lane, outcome });
   const line = (): string | null => document.querySelector('[data-kit-gateway]')?.textContent ?? null;
