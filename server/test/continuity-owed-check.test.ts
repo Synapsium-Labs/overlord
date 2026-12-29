@@ -1399,7 +1399,10 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
   const refused: RenewResult = { kind: 'refused', reason: 'busy' }; const unsaid: RenewResult = { kind: 'unreachable', detail: 'd' };
   /** A renewal begins, and goes on until its call is planned. */
   const planned = (f: Made, say: RenewResult): void => { f.renewalDue(say); f.pass(); f.renewalOver(); must(f.gen()?.state === 'clearing' && f.calls() === 0, 'the call is planned and not made'); };
-  const held = (f: Made, id: string, what: string): void => must(id !== OVERLORD || f.level() === 'chat', `the Overlord has Chat only ${what}`);
+  // A restart refused as busy waits and may be asked again, for ten minutes at most (section 3), so nothing is read before the limit is
+  // past and the renewal is over, and nothing is said of how often it was asked.
+  const LIMIT = 3_600_000;
+  const OFF_BEFORE = 'switched off between the claim and the call'; const OFF_DURING = 'switched off while the call was out, then refused as busy';
   const read: string[][] = []; const want: string[][] = []; let done = false;
   try {
     for (const [who, id] of BOTH) {
@@ -1407,17 +1410,16 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
         for (const [how, stop] of [
           ['switched off while it waited to begin', async (f: Made) => { f.renewalDue(refused); f.renewalOver(); f.turn('shadow'); }],
           ['out of time while it waited to begin', async (f: Made) => { f.renewalDue(refused); f.renewalOver(); f.wait(3_600_000); }],
-          ['its restart was refused', async (f: Made) => { planned(f, refused); await f.act(); must(f.calls() === 1, 'the call was made'); }],
-          ['switched off between the claim and the call', async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
-          ['switched off while the call was out, then refused', async (f: Made) => {
-            planned(f, refused); const say = await f.send(); held(f, id, 'while the call is out'); f.turn('shadow'); held(f, id, 'after the switch-off'); f.pass(); held(f, id, 'until it answers');
-            await say(refused);
-          }],
+          ['its restart was refused as busy, until the limit ran out', async (f: Made) => { planned(f, refused); await f.act(); must(f.calls() === 1, 'the call was made'); f.wait(LIMIT); }],
+          [OFF_BEFORE, async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
+          [OFF_DURING, async (f: Made) => { planned(f, refused); const say = await f.send(); f.turn('shadow'); f.pass(); await say(refused); f.wait(LIMIT); }],
           ['the answer did not say, and the old process was found alive', async (f: Made) => {
-            f.foundAlive(); planned(f, unsaid); await f.act(); must(f.calls() === 1, 'the call was made'); held(f, id, 'after that answer');
+            f.foundAlive(); planned(f, unsaid); await f.act(); must(f.calls() === 1, 'the call was made'); must(id !== OVERLORD || f.level() === 'chat', 'the Overlord has Chat only after that answer');
             f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver();
           }],
         ] as const) {
+          // Renewal turned off once the call was claimed keeps the Overlord's check owed: those two are among the controls below.
+          if (id === OVERLORD && (how === OFF_BEFORE || how === OFF_DURING)) continue;
           const f = fresh(id); f.turn('live'); f.begin();
           if (was === 'verified') await passes(f, 'the live start');
           else if (was === 'never verified') await f.readCard(false);
@@ -1432,12 +1434,21 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
           read.push([who, was, how, after, reads(f, id), String(failures(f, id)), String(raised + later)]);
           want.push([who, was, how, before[0]!, before[0]!, before[1]!, '0']);
           must(before[0]!.startsWith(was === 'never verified' ? 'not verified' : was === 'failed' ? 'degraded' : 'verified'), `${who} was ${was}: ${before[0]}`);
+          // The check its start owed is owed still: with renewal off, only that debt holds an Overlord that is not verified at Chat.
+          f.turn('shadow'); await settle(f); must(id !== OVERLORD || was !== 'never verified' || f.level() === 'chat', `${how}: the check owed before the renewal stays owed`);
           await f.close();
         }
       }
     }
-    // What may have ended the old conversation still owes the check, from the first read on, renewal on or off.
+    // What may have ended the old conversation still owes the check, from the first read on, renewal on or off. So does a renewal turned
+    // off once its call was claimed (section 2), and a call that was never answered: it may still land, whatever runs at that moment.
     for (const [what, may] of [
+      [OFF_BEFORE, async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
+      [OFF_DURING, async (f: Made) => {
+        planned(f, refused); const say = await f.send(); const out = [f.level()]; f.turn('shadow'); out.push(f.level()); f.pass(); out.push(f.level());
+        must(out.every((l) => l === 'chat'), `Chat only until the call answers, not ${out.join(' ')}`); await say(refused); f.wait(LIMIT);
+      }],
+      ['no answer, and the old process found alive', async (f: Made) => { f.foundAlive(); planned(f, refused); await f.send(); f.renewalStands(); }],
       ['no answer', async (f: Made) => { planned(f, refused); await f.send(); }],
       ['an answer that does not read', async (f: Made) => {
         planned(f, refused); f.s.db.exec("INSERT INTO continuity_renew_calls (generationId, episode, try, at, answer) SELECT id, enteredAt, 1, 1, x'00' FROM continuity_generations WHERE state = 'clearing'");
@@ -1447,13 +1458,15 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
       ['switched off while the call was out, then the old conversation ended', async (f: Made) => { planned(f, unsaid); const say = await f.send(); f.turn('shadow'); f.pass(); await say({ kind: 'started' }); }],
       ['switched off while the call was out, then an answer that does not say', async (f: Made) => { planned(f, unsaid); const say = await f.send(); f.turn('shadow'); f.pass(); await say(unsaid); }],
     ] as const) {
-      for (const end of ['switched off', 'out of time'] as const) {
-        const f = fresh(OVERLORD); f.turn('live'); f.begin(); await passes(f, 'the live start'); await may(f);
-        const seen = [f.level()]; if (end === 'switched off') f.turn('shadow'); else f.wait(3_600_000);
-        seen.push(f.level()); for (let i = 0; i < 3; i += 1) { f.pass(); seen.push(f.level()); }
-        f.turn('shadow'); seen.push(f.level()); f.begin(); seen.push(f.level());
-        must(seen.every((l) => l === 'chat'), `${what}, ${end}: Chat only throughout, not ${seen.join(' ')}`);
-        await f.close();
+      for (const was of ['verified', 'never verified'] as const) {
+        for (const end of ['switched off', 'out of time'] as const) {
+          const f = fresh(OVERLORD); f.turn('live'); f.begin(); if (was === 'verified') await passes(f, 'the live start'); else await f.readCard(false);
+          await may(f); const seen = [f.level()]; if (end === 'switched off') f.turn('shadow'); else f.wait(3_600_000);
+          seen.push(f.level()); for (let i = 0; i < 3; i += 1) { f.pass(); seen.push(f.level()); }
+          f.renewalOver(); f.turn('shadow'); seen.push(f.level()); f.begin(); seen.push(f.level());
+          must(seen.every((l) => l === 'chat'), `${what}, ${was}, ${end}: Chat only throughout, not ${seen.join(' ')}`);
+          await f.close();
+        }
       }
     }
     done = true;
