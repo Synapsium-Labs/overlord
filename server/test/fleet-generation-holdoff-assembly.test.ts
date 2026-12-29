@@ -207,3 +207,543 @@ describe('an armed continuity row samples a live pass (review 6537 M2)', { timeo
     });
   });
 });
+
+// @promise OVD-S263
+it.fails('a restart that falls due in the middle of a reply happens once, after that reply ends, and records no failure', async () => {
+    const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+    const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
+    const OLD = 'a'.repeat(36);
+    /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+      const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
+      const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
+      const replying = (): boolean => now < s.until;
+      const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
+      const row = (id: string, uuid: string): void => { for (const [k, v] of [['wrapper', 'claude'], ['project', 'demo'], ['workdir', '/w/demo'], ['uuid', uuid], ['started', '1']] as const) file(`.cc-sessions/${id}.${k}`, v); };
+      const mail = (): number => coord.queueDelivery(coord.insertMail({ fromId: 'demo-peer', fromUuid: 'c'.repeat(36), toId: ID, runId: null, kind: 'finding', subject: 'hi', body: 'held words', artifacts: [] }).id, ID, 'held words').id;
+      /** What the hook and Claude Code leave on disk: a reply reads working and busy, unless the server's reads are behind (`hidden`). */
+      const write = (): void => {
+        const busy = replying() && !s.hidden; const at = busy ? now - 1_000 : replying() ? s.since : Math.max(s.until, s.since);
+        row(ID, s.uuid);
+        file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
+        file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
+        file(`.cc-sessions/${ID}.turn.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : 'Stop', at, turnAt: s.started,
+          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
+        file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
+      };
+      const pane = async (_cmd: string, args: readonly string[]) => {
+        const ok = (stdout = '') => ({ ran: true as const, code: 0, stdout, stderr: '' });
+        if (args[0] === 'has-session') return ok();
+        if (args[0] === 'list-panes') return ok('4242\n');
+        if (args[0] === 'capture-pane') return ok([replying() ? '✻ Working… (12s · esc to interrupt)' : 'earlier turn', '─'.repeat(60), `❯ ${s.box}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', ''].join('\n'));
+        if (args[0] !== 'send-keys') return { ...ok(), code: 1 };
+        if (args[3] === '-l') s.box += args[5]!;
+        else if (args[3] === 'C-u') s.box = '';
+        else if (args[3] === 'Enter' && s.box !== '') { typed.push({ text: s.box, at: now, inReply: replying() }); s.box = ''; }
+        return ok();
+      };
+      const started = (): void => {
+        const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
+        must(r.ok, 'a start is recorded');
+      };
+      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      const answers: string[] = [];
+      const runCcd = async (argv: readonly string[]) => {
+        const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
+        if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
+        asked.push(now);
+        const no = answers[0] ?? (replying() ? refusal : null);
+        if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
+        restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
+        write(); started();
+        return say(0);
+      };
+      const base = testDeps(home, pane);
+      const deps = { ...base, coord, monotonicMs: () => now, runCcd, mailToken: token, time: { ...base.time, clock: { wall: () => now, mono: () => now - t0 } },
+        fleetState: { connected: true, downSince: null, ccdVerbs: ['hibernate', 'hibernate-fresh', 'actor-flags-v1'], rosterFp: null, build: null } } as never;
+      const boot = async () => { const w = new FleetWatcher(deps, new Bus(), 2000); return { w, app: await buildServer(deps, new Bus(), w) }; };
+      write(); let server = await boot(); await server.w.tick();
+      const get = async (url: string) => (await server.app.inject({ method: 'GET', url, headers: { 'x-ccrc-mail-token': token } })).json() as Record<string, unknown>;
+      const post = async (url: string, payload: Record<string, unknown>) => (await server.app.inject({ method: 'POST', url, headers: { 'x-ccrc-mail-token': token }, payload: { byId: ID, byUuid: s.uuid, ...payload } })).json() as Record<string, unknown>;
+      const card = async (): Promise<string> => {
+        let text = ''; let hash = ''; let pages = 1;
+        for (let page = 1; page <= pages; page += 1) {
+          const b = await get(`/api/sessions/${ID}/card?byId=${ID}&byUuid=${s.uuid}&page=${page}${hash === '' ? '' : `&hash=${hash}`}`);
+          pages = Number(b.pages); hash = String(b.hash); text += String(b.text);
+        }
+        return text;
+      };
+      /** The session, when it is not replying, does what the prompts it took ask: reads its card, answers its probes, takes its mail. */
+      const act = async (): Promise<void> => {
+        if (replying()) return;
+        for (; s.read < typed.length; s.read += 1) {
+          const t = typed[s.read]!;
+          if (t.inReply) continue;
+          if (t.text.includes('card')) await card();
+          else for (const { deliveryId: d } of coord.outstandingMailFor(ID)) { taken.push(d); await post(`/api/mail/${d}/ack`, { fromId: ID, fromUuid: s.uuid }); }
+        }
+        const round = coord.openProbeRound(ID);
+        if (round.ok && round.rows.length > 0) await post(`/api/sessions/${ID}/probe`, { roundId: round.rows[0]!.roundId, answers: round.rows.map((q) => ({ id: q.qid, answer: s.right ? q.expected : 'no such answer' })) });
+      };
+      const pass = async (ms: number): Promise<void> => { now += ms; write(); await server.w.tick(); await server.w.inFlight('generations'); await server.w.inFlight('mail'); await act(); };
+      const go = async (ms: number, step = 30_000): Promise<void> => { for (let left = ms; left > 0; left -= step) await pass(Math.min(left, step)); };
+      const until = async (what: string, is: () => Promise<boolean> | boolean, step = 30_000): Promise<void> => { let left = 40; for (; left > 0 && !(await is()); left -= 1) await pass(step); must(left > 0, `${o.was ?? 'verified'}: ${what}`); };
+      const shown = async () => { write(); await server.w.tick(); const g = ((await get('/api/fleet')).sessions as { id: string; generation: Record<string, unknown> }[]).find((r) => r.id === ID)?.generation ?? {}; return { n: g.n, phase: g.phase ?? 'at rest', check: (g.notVerified as { why: string } | undefined)?.why ?? 'none owed' }; };
+      const restart = async (): Promise<void> => { await server.app.close(); await quietWatcher(server.w); server = await boot(); };
+      const open = (wave: number): number => { const r = coord.openRun({ program: 'prog-a', title: 'P', project: 'demo', wave, waveOf: 3, claimedBy: ID } as never); must('id' in r, `run ${wave} opens`); return (r as { id: number }).id; };
+      let run = open(1);
+      if (o.soft === true) { coord.closeRun({ runId: run, finalState: 'failed', causedBy: 'operator', handoffCommit: null, program: 'prog-a', viaClosing: false }); run = open(2); coord.setRenewalMode('on-schedule', now); }
+      if (o.was !== 'not verified') for (const next of ['one', 'two', 'three']) { now += 1_000; coord.appendNote({ identity: ID, sessionId: ID, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'the build', next: `act ${next}`, revises: null, closes: false, at: now } as never); }
+      // A session that began while renewal was off was never checked live, so it runs and is not verified.
+      write(); if (o.was !== 'not verified') coord.setLaneArm(CONTINUITY_LANE, 'live', now); started();
+      if (o.was === 'not verified') { await go(60_000); coord.setLaneArm(CONTINUITY_LANE, 'live', now); }
+      await until('the first check ends', async () => { const g = await shown(); return g.n === 1 && g.phase !== 'renewing'; }); await go(60_000);
+      const was = await shown();
+      must((o.was === 'failed') === (was.phase === 'degraded') && (o.was === 'not verified') === (was.check !== 'none owed'), `${o.was ?? 'verified'}: the session begins so, not ${JSON.stringify(was)}`);
+      /** Its renewal falls due while it looks idle, and its reply begins at once: ccd is the first to see it, and refuses. */
+      const refusedFirst = async (): Promise<number> => {
+        s.ctx = 900_000; await until('it is renewing', async () => (await shown()).phase === 'renewing');
+        const held = mail(); s.since = now - 600_000; s.hidden = true; s.until = now + 86_400_000;
+        await until('ccd is asked', () => asked.length > 0); return held;
+      };
+      /** A soft renewal, up to the pass that asks for its handover note. */
+      const askedForNote = async (): Promise<void> => {
+        s.ctx = 100_000; await until('it is due', async () => (await shown()).phase === 'renewing', 60_000);
+        await until('the handover is asked for', () => coord.outstandingMailFor(ID).some((m) => m.subject === 'handover'));
+      };
+      return { was, run, refusedFirst, askedForNote, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
+    };
+    const read: string[][] = []; const want: string[][] = []; let done = false;
+    try {
+      // An idle session is restarted at its handover deadline, not a millisecond before it.
+      for (const [ms, calls] of [[179_999, 0], [180_000, 1], [180_001, 1]] as const) {
+        const x = await world({ soft: true }); await x.askedForNote(); await x.go(120_000); await x.pass(ms - 120_000);
+        read.push(['an idle session asked for its note', `${ms} ms on`, `${x.asked.length} restart calls`]); want.push(['an idle session asked for its note', `${ms} ms on`, `${calls} restart calls`]);
+        await x.close();
+      }
+      for (const [name, word, how] of [
+        ['ccd refuses with the turn marker, then the server sees the reply', 'marker', 'seen'], ['ccd refuses with the turn marker, and the server reads idle all along', 'marker', 'hidden'],
+        ['ccd refuses with the busy pane, and the server reads idle all along', 'busy', 'hidden'], ['the handover deadline passes in the reply', 'marker', 'deadline'],
+      ] as const) {
+        const x = await world({ word, soft: how === 'deadline' });
+        if (how === 'deadline') { await x.askedForNote(); await x.go(60_000); x.s.until = now + 220_000; } else { await x.refusedFirst(); x.s.hidden = how === 'hidden'; x.s.until = now + 190_000; }
+        const end = x.s.until; await x.go(480_000);
+        const at = x.restarted[0]; const g = await x.shown();
+        read.push([name, `restarted ${x.restarted.length} times`, at === undefined ? 'never' : at < end ? 'in the reply' : at <= end + 60_000 ? 'as the reply ended' : 'later',
+          `${g.phase}, ${g.check}`, `${((await x.get('/api/waiting')).waiting as { items: unknown[] }).items.length} items`]);
+        want.push([name, 'restarted 1 times', 'as the reply ended', 'at rest, none owed', '0 items']);
+        await x.close();
+      }
+      must(!heard.some((l) => l.includes('degraded (')), 'no renewal here is told as failed');
+      done = true;
+    } finally { console.warn = spoke; Date.now = clock; must(done, 'every arm ran'); }
+    expect(read).toEqual(want);
+}, 180_000);
+
+// @promise OVD-S264
+it.fails('a session still busy 10 minutes after a refused restart stops renewing, unchanged, its held messages delivered once', async () => {
+    const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+    const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
+    const OLD = 'a'.repeat(36);
+    /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+      const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
+      const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
+      const replying = (): boolean => now < s.until;
+      const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
+      const row = (id: string, uuid: string): void => { for (const [k, v] of [['wrapper', 'claude'], ['project', 'demo'], ['workdir', '/w/demo'], ['uuid', uuid], ['started', '1']] as const) file(`.cc-sessions/${id}.${k}`, v); };
+      const mail = (): number => coord.queueDelivery(coord.insertMail({ fromId: 'demo-peer', fromUuid: 'c'.repeat(36), toId: ID, runId: null, kind: 'finding', subject: 'hi', body: 'held words', artifacts: [] }).id, ID, 'held words').id;
+      /** What the hook and Claude Code leave on disk: a reply reads working and busy, unless the server's reads are behind (`hidden`). */
+      const write = (): void => {
+        const busy = replying() && !s.hidden; const at = busy ? now - 1_000 : replying() ? s.since : Math.max(s.until, s.since);
+        row(ID, s.uuid);
+        file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
+        file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
+        file(`.cc-sessions/${ID}.turn.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : 'Stop', at, turnAt: s.started,
+          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
+        file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
+      };
+      const pane = async (_cmd: string, args: readonly string[]) => {
+        const ok = (stdout = '') => ({ ran: true as const, code: 0, stdout, stderr: '' });
+        if (args[0] === 'has-session') return ok();
+        if (args[0] === 'list-panes') return ok('4242\n');
+        if (args[0] === 'capture-pane') return ok([replying() ? '✻ Working… (12s · esc to interrupt)' : 'earlier turn', '─'.repeat(60), `❯ ${s.box}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', ''].join('\n'));
+        if (args[0] !== 'send-keys') return { ...ok(), code: 1 };
+        if (args[3] === '-l') s.box += args[5]!;
+        else if (args[3] === 'C-u') s.box = '';
+        else if (args[3] === 'Enter' && s.box !== '') { typed.push({ text: s.box, at: now, inReply: replying() }); s.box = ''; }
+        return ok();
+      };
+      const started = (): void => {
+        const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
+        must(r.ok, 'a start is recorded');
+      };
+      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      const answers: string[] = [];
+      const runCcd = async (argv: readonly string[]) => {
+        const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
+        if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
+        asked.push(now);
+        const no = answers[0] ?? (replying() ? refusal : null);
+        if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
+        restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
+        write(); started();
+        return say(0);
+      };
+      const base = testDeps(home, pane);
+      const deps = { ...base, coord, monotonicMs: () => now, runCcd, mailToken: token, time: { ...base.time, clock: { wall: () => now, mono: () => now - t0 } },
+        fleetState: { connected: true, downSince: null, ccdVerbs: ['hibernate', 'hibernate-fresh', 'actor-flags-v1'], rosterFp: null, build: null } } as never;
+      const boot = async () => { const w = new FleetWatcher(deps, new Bus(), 2000); return { w, app: await buildServer(deps, new Bus(), w) }; };
+      write(); let server = await boot(); await server.w.tick();
+      const get = async (url: string) => (await server.app.inject({ method: 'GET', url, headers: { 'x-ccrc-mail-token': token } })).json() as Record<string, unknown>;
+      const post = async (url: string, payload: Record<string, unknown>) => (await server.app.inject({ method: 'POST', url, headers: { 'x-ccrc-mail-token': token }, payload: { byId: ID, byUuid: s.uuid, ...payload } })).json() as Record<string, unknown>;
+      const card = async (): Promise<string> => {
+        let text = ''; let hash = ''; let pages = 1;
+        for (let page = 1; page <= pages; page += 1) {
+          const b = await get(`/api/sessions/${ID}/card?byId=${ID}&byUuid=${s.uuid}&page=${page}${hash === '' ? '' : `&hash=${hash}`}`);
+          pages = Number(b.pages); hash = String(b.hash); text += String(b.text);
+        }
+        return text;
+      };
+      /** The session, when it is not replying, does what the prompts it took ask: reads its card, answers its probes, takes its mail. */
+      const act = async (): Promise<void> => {
+        if (replying()) return;
+        for (; s.read < typed.length; s.read += 1) {
+          const t = typed[s.read]!;
+          if (t.inReply) continue;
+          if (t.text.includes('card')) await card();
+          else for (const { deliveryId: d } of coord.outstandingMailFor(ID)) { taken.push(d); await post(`/api/mail/${d}/ack`, { fromId: ID, fromUuid: s.uuid }); }
+        }
+        const round = coord.openProbeRound(ID);
+        if (round.ok && round.rows.length > 0) await post(`/api/sessions/${ID}/probe`, { roundId: round.rows[0]!.roundId, answers: round.rows.map((q) => ({ id: q.qid, answer: s.right ? q.expected : 'no such answer' })) });
+      };
+      const pass = async (ms: number): Promise<void> => { now += ms; write(); await server.w.tick(); await server.w.inFlight('generations'); await server.w.inFlight('mail'); await act(); };
+      const go = async (ms: number, step = 30_000): Promise<void> => { for (let left = ms; left > 0; left -= step) await pass(Math.min(left, step)); };
+      const until = async (what: string, is: () => Promise<boolean> | boolean, step = 30_000): Promise<void> => { let left = 40; for (; left > 0 && !(await is()); left -= 1) await pass(step); must(left > 0, `${o.was ?? 'verified'}: ${what}`); };
+      const shown = async () => { write(); await server.w.tick(); const g = ((await get('/api/fleet')).sessions as { id: string; generation: Record<string, unknown> }[]).find((r) => r.id === ID)?.generation ?? {}; return { n: g.n, phase: g.phase ?? 'at rest', check: (g.notVerified as { why: string } | undefined)?.why ?? 'none owed' }; };
+      const restart = async (): Promise<void> => { await server.app.close(); await quietWatcher(server.w); server = await boot(); };
+      const open = (wave: number): number => { const r = coord.openRun({ program: 'prog-a', title: 'P', project: 'demo', wave, waveOf: 3, claimedBy: ID } as never); must('id' in r, `run ${wave} opens`); return (r as { id: number }).id; };
+      let run = open(1);
+      if (o.soft === true) { coord.closeRun({ runId: run, finalState: 'failed', causedBy: 'operator', handoffCommit: null, program: 'prog-a', viaClosing: false }); run = open(2); coord.setRenewalMode('on-schedule', now); }
+      if (o.was !== 'not verified') for (const next of ['one', 'two', 'three']) { now += 1_000; coord.appendNote({ identity: ID, sessionId: ID, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'the build', next: `act ${next}`, revises: null, closes: false, at: now } as never); }
+      // A session that began while renewal was off was never checked live, so it runs and is not verified.
+      write(); if (o.was !== 'not verified') coord.setLaneArm(CONTINUITY_LANE, 'live', now); started();
+      if (o.was === 'not verified') { await go(60_000); coord.setLaneArm(CONTINUITY_LANE, 'live', now); }
+      await until('the first check ends', async () => { const g = await shown(); return g.n === 1 && g.phase !== 'renewing'; }); await go(60_000);
+      const was = await shown();
+      must((o.was === 'failed') === (was.phase === 'degraded') && (o.was === 'not verified') === (was.check !== 'none owed'), `${o.was ?? 'verified'}: the session begins so, not ${JSON.stringify(was)}`);
+      /** Its renewal falls due while it looks idle, and its reply begins at once: ccd is the first to see it, and refuses. */
+      const refusedFirst = async (): Promise<number> => {
+        s.ctx = 900_000; await until('it is renewing', async () => (await shown()).phase === 'renewing');
+        const held = mail(); s.since = now - 600_000; s.hidden = true; s.until = now + 86_400_000;
+        await until('ccd is asked', () => asked.length > 0); return held;
+      };
+      /** A soft renewal, up to the pass that asks for its handover note. */
+      const askedForNote = async (): Promise<void> => {
+        s.ctx = 100_000; await until('it is due', async () => (await shown()).phase === 'renewing', 60_000);
+        await until('the handover is asked for', () => coord.outstandingMailFor(ID).some((m) => m.subject === 'handover'));
+      };
+      return { was, run, refusedFirst, askedForNote, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
+    };
+    const read: string[][] = []; const want: string[][] = []; let done = false;
+    try {
+      // The controls: a refusal that lasts ends the renewal at once and is not tried again inside the wait.
+      for (const line of ['marker — the turn marker reads nothing readable, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`]) {
+        const x = await world({}); x.answers.push(line); x.s.ctx = 900_000;
+        await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing'); const held = x.mail();
+        await x.until('ccd is asked', () => x.asked.length > 0);
+        must(JSON.stringify(await x.shown()) === JSON.stringify(x.was), `${line}: the renewal ends at once, not ${JSON.stringify(await x.shown())}`);
+        await x.go(540_000, 60_000); must(x.asked.length === 1 && x.taken.filter((d) => d === held).length === 1, `${line}: one call, and the held message once`);
+        await x.close();
+      }
+      for (const [was, word, restart] of [['verified', 'marker', false], ['not verified', 'busy', false], ['failed', 'marker', false], ['verified', 'busy', true]] as const) {
+        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}`;
+        const x = await world({ was, word }); const held = await x.refusedFirst(); const from = x.asked[0]!; const before = x.typed.length;
+        // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time.
+        x.s.hidden = was === 'failed'; await x.go(300_000, 60_000); x.s.hidden = false; if (restart) await x.restart(); await x.go(240_000, 60_000); await x.pass(59_999);
+        must(now === from + 599_999, 'the pass just before the limit');
+        read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`]); want.push([name, 'just before', 'renewing', '0 typed']);
+        const lines = heard.length; const calls = x.asked.length; await x.pass(30_001); const stopped = now;
+        read.push([name, 'just after', JSON.stringify(await x.shown()), heard.slice(lines).some((l) => l.includes(ID) && l.includes('busy') && !/try \d+: refused/.test(l)) ? 'the reason: busy' : 'no reason']);
+        want.push([name, 'just after', JSON.stringify(x.was), 'the reason: busy']);
+        x.s.until = now + 10_000; await x.go(stopped + 570_000 - now);
+        read.push([name, 'its held message', `${x.taken.filter((d) => d === held).length} taken`, `${x.typed.length - before} typed`, `${x.asked.length - calls} calls in the pause`]);
+        want.push([name, 'its held message', '1 taken', '1 typed', '0 calls in the pause']);
+        await x.go(150_000); read.push([name, 'after the pause', `${x.restarted.length} restarts`]); want.push([name, 'after the pause', '1 restarts']);
+        await x.close();
+      }
+      done = true;
+    } finally { console.warn = spoke; Date.now = clock; must(done, 'every arm ran'); }
+    expect(read).toEqual(want);
+}, 180_000);
+
+// @promise OVD-S265
+it.fails('the first prompt of a session still replying after its restart is sent once, after that reply ends', async () => {
+    const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+    const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
+    const OLD = 'a'.repeat(36);
+    /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+      const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
+      const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
+      const replying = (): boolean => now < s.until;
+      const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
+      const row = (id: string, uuid: string): void => { for (const [k, v] of [['wrapper', 'claude'], ['project', 'demo'], ['workdir', '/w/demo'], ['uuid', uuid], ['started', '1']] as const) file(`.cc-sessions/${id}.${k}`, v); };
+      const mail = (): number => coord.queueDelivery(coord.insertMail({ fromId: 'demo-peer', fromUuid: 'c'.repeat(36), toId: ID, runId: null, kind: 'finding', subject: 'hi', body: 'held words', artifacts: [] }).id, ID, 'held words').id;
+      /** What the hook and Claude Code leave on disk: a reply reads working and busy, unless the server's reads are behind (`hidden`). */
+      const write = (): void => {
+        const busy = replying() && !s.hidden; const at = busy ? now - 1_000 : replying() ? s.since : Math.max(s.until, s.since);
+        row(ID, s.uuid);
+        file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
+        file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
+        file(`.cc-sessions/${ID}.turn.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : 'Stop', at, turnAt: s.started,
+          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
+        file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
+      };
+      const pane = async (_cmd: string, args: readonly string[]) => {
+        const ok = (stdout = '') => ({ ran: true as const, code: 0, stdout, stderr: '' });
+        if (args[0] === 'has-session') return ok();
+        if (args[0] === 'list-panes') return ok('4242\n');
+        if (args[0] === 'capture-pane') return ok([replying() ? '✻ Working… (12s · esc to interrupt)' : 'earlier turn', '─'.repeat(60), `❯ ${s.box}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', ''].join('\n'));
+        if (args[0] !== 'send-keys') return { ...ok(), code: 1 };
+        if (args[3] === '-l') s.box += args[5]!;
+        else if (args[3] === 'C-u') s.box = '';
+        else if (args[3] === 'Enter' && s.box !== '') { typed.push({ text: s.box, at: now, inReply: replying() }); s.box = ''; }
+        return ok();
+      };
+      const started = (): void => {
+        const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
+        must(r.ok, 'a start is recorded');
+      };
+      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      const answers: string[] = [];
+      const runCcd = async (argv: readonly string[]) => {
+        const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
+        if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
+        asked.push(now);
+        const no = answers[0] ?? (replying() ? refusal : null);
+        if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
+        restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
+        write(); started();
+        return say(0);
+      };
+      const base = testDeps(home, pane);
+      const deps = { ...base, coord, monotonicMs: () => now, runCcd, mailToken: token, time: { ...base.time, clock: { wall: () => now, mono: () => now - t0 } },
+        fleetState: { connected: true, downSince: null, ccdVerbs: ['hibernate', 'hibernate-fresh', 'actor-flags-v1'], rosterFp: null, build: null } } as never;
+      const boot = async () => { const w = new FleetWatcher(deps, new Bus(), 2000); return { w, app: await buildServer(deps, new Bus(), w) }; };
+      write(); let server = await boot(); await server.w.tick();
+      const get = async (url: string) => (await server.app.inject({ method: 'GET', url, headers: { 'x-ccrc-mail-token': token } })).json() as Record<string, unknown>;
+      const post = async (url: string, payload: Record<string, unknown>) => (await server.app.inject({ method: 'POST', url, headers: { 'x-ccrc-mail-token': token }, payload: { byId: ID, byUuid: s.uuid, ...payload } })).json() as Record<string, unknown>;
+      const card = async (): Promise<string> => {
+        let text = ''; let hash = ''; let pages = 1;
+        for (let page = 1; page <= pages; page += 1) {
+          const b = await get(`/api/sessions/${ID}/card?byId=${ID}&byUuid=${s.uuid}&page=${page}${hash === '' ? '' : `&hash=${hash}`}`);
+          pages = Number(b.pages); hash = String(b.hash); text += String(b.text);
+        }
+        return text;
+      };
+      /** The session, when it is not replying, does what the prompts it took ask: reads its card, answers its probes, takes its mail. */
+      const act = async (): Promise<void> => {
+        if (replying()) return;
+        for (; s.read < typed.length; s.read += 1) {
+          const t = typed[s.read]!;
+          if (t.inReply) continue;
+          if (t.text.includes('card')) await card();
+          else for (const { deliveryId: d } of coord.outstandingMailFor(ID)) { taken.push(d); await post(`/api/mail/${d}/ack`, { fromId: ID, fromUuid: s.uuid }); }
+        }
+        const round = coord.openProbeRound(ID);
+        if (round.ok && round.rows.length > 0) await post(`/api/sessions/${ID}/probe`, { roundId: round.rows[0]!.roundId, answers: round.rows.map((q) => ({ id: q.qid, answer: s.right ? q.expected : 'no such answer' })) });
+      };
+      const pass = async (ms: number): Promise<void> => { now += ms; write(); await server.w.tick(); await server.w.inFlight('generations'); await server.w.inFlight('mail'); await act(); };
+      const go = async (ms: number, step = 30_000): Promise<void> => { for (let left = ms; left > 0; left -= step) await pass(Math.min(left, step)); };
+      const until = async (what: string, is: () => Promise<boolean> | boolean, step = 30_000): Promise<void> => { let left = 40; for (; left > 0 && !(await is()); left -= 1) await pass(step); must(left > 0, `${o.was ?? 'verified'}: ${what}`); };
+      const shown = async () => { write(); await server.w.tick(); const g = ((await get('/api/fleet')).sessions as { id: string; generation: Record<string, unknown> }[]).find((r) => r.id === ID)?.generation ?? {}; return { n: g.n, phase: g.phase ?? 'at rest', check: (g.notVerified as { why: string } | undefined)?.why ?? 'none owed' }; };
+      const restart = async (): Promise<void> => { await server.app.close(); await quietWatcher(server.w); server = await boot(); };
+      const open = (wave: number): number => { const r = coord.openRun({ program: 'prog-a', title: 'P', project: 'demo', wave, waveOf: 3, claimedBy: ID } as never); must('id' in r, `run ${wave} opens`); return (r as { id: number }).id; };
+      let run = open(1);
+      if (o.soft === true) { coord.closeRun({ runId: run, finalState: 'failed', causedBy: 'operator', handoffCommit: null, program: 'prog-a', viaClosing: false }); run = open(2); coord.setRenewalMode('on-schedule', now); }
+      if (o.was !== 'not verified') for (const next of ['one', 'two', 'three']) { now += 1_000; coord.appendNote({ identity: ID, sessionId: ID, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'the build', next: `act ${next}`, revises: null, closes: false, at: now } as never); }
+      // A session that began while renewal was off was never checked live, so it runs and is not verified.
+      write(); if (o.was !== 'not verified') coord.setLaneArm(CONTINUITY_LANE, 'live', now); started();
+      if (o.was === 'not verified') { await go(60_000); coord.setLaneArm(CONTINUITY_LANE, 'live', now); }
+      await until('the first check ends', async () => { const g = await shown(); return g.n === 1 && g.phase !== 'renewing'; }); await go(60_000);
+      const was = await shown();
+      must((o.was === 'failed') === (was.phase === 'degraded') && (o.was === 'not verified') === (was.check !== 'none owed'), `${o.was ?? 'verified'}: the session begins so, not ${JSON.stringify(was)}`);
+      /** Its renewal falls due while it looks idle, and its reply begins at once: ccd is the first to see it, and refuses. */
+      const refusedFirst = async (): Promise<number> => {
+        s.ctx = 900_000; await until('it is renewing', async () => (await shown()).phase === 'renewing');
+        const held = mail(); s.since = now - 600_000; s.hidden = true; s.until = now + 86_400_000;
+        await until('ccd is asked', () => asked.length > 0); return held;
+      };
+      /** A soft renewal, up to the pass that asks for its handover note. */
+      const askedForNote = async (): Promise<void> => {
+        s.ctx = 100_000; await until('it is due', async () => (await shown()).phase === 'renewing', 60_000);
+        await until('the handover is asked for', () => coord.outstandingMailFor(ID).some((m) => m.subject === 'handover'));
+      };
+      return { was, run, refusedFirst, askedForNote, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
+    };
+    const read: string[][] = []; const want: string[][] = []; let done = false;
+    try {
+      for (const [name, after, hidden] of [['idle at once', 0, false], ['replying, and the server sees it', 40_000, false], ['replying, and only the host sees it', 40_000, true]] as const) {
+        const x = await world({}); x.s.after = after; x.s.ctx = 900_000; await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing');
+        x.s.hidden = hidden; await x.until('it is restarted', () => x.restarted.length > 0); const end = x.restarted[0]! + after;
+        await x.go(180_000);
+        const first = x.typed.filter((t) => t.at >= x.restarted[0]! && t.text.includes('take the next steps your card ends with')); const g = await x.shown();
+        const row = [name, `sent ${first.length} times`, first.every((t) => !t.inReply && t.at >= end) ? 'outside a reply' : 'into the reply', `generation ${String(g.n)} ${g.phase}, ${g.check}`];
+        if (after === 0) must(row.join() === [name, 'sent 1 times', 'outside a reply', 'generation 2 at rest, none owed'].join(), `an idle session takes its first prompt: ${row.join()}`);
+        read.push(row); want.push([name, 'sent 1 times', 'outside a reply', 'generation 2 at rest, none owed']);
+        await x.close();
+      }
+      done = true;
+    } finally { console.warn = spoke; Date.now = clock; must(done, 'every arm ran'); }
+    expect(read).toEqual(want);
+}, 180_000);
+
+// @promise OVD-S266
+it.fails('a renewal that completes or stops keeps its messages, run, worker, notes, open items and the earlier conversation', async () => {
+    const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+    const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
+    const OLD = 'a'.repeat(36);
+    /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+      const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
+      const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
+      const replying = (): boolean => now < s.until;
+      const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
+      const row = (id: string, uuid: string): void => { for (const [k, v] of [['wrapper', 'claude'], ['project', 'demo'], ['workdir', '/w/demo'], ['uuid', uuid], ['started', '1']] as const) file(`.cc-sessions/${id}.${k}`, v); };
+      const mail = (): number => coord.queueDelivery(coord.insertMail({ fromId: 'demo-peer', fromUuid: 'c'.repeat(36), toId: ID, runId: null, kind: 'finding', subject: 'hi', body: 'held words', artifacts: [] }).id, ID, 'held words').id;
+      /** What the hook and Claude Code leave on disk: a reply reads working and busy, unless the server's reads are behind (`hidden`). */
+      const write = (): void => {
+        const busy = replying() && !s.hidden; const at = busy ? now - 1_000 : replying() ? s.since : Math.max(s.until, s.since);
+        row(ID, s.uuid);
+        file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
+        file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
+        file(`.cc-sessions/${ID}.turn.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : 'Stop', at, turnAt: s.started,
+          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
+        file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
+      };
+      const pane = async (_cmd: string, args: readonly string[]) => {
+        const ok = (stdout = '') => ({ ran: true as const, code: 0, stdout, stderr: '' });
+        if (args[0] === 'has-session') return ok();
+        if (args[0] === 'list-panes') return ok('4242\n');
+        if (args[0] === 'capture-pane') return ok([replying() ? '✻ Working… (12s · esc to interrupt)' : 'earlier turn', '─'.repeat(60), `❯ ${s.box}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', ''].join('\n'));
+        if (args[0] !== 'send-keys') return { ...ok(), code: 1 };
+        if (args[3] === '-l') s.box += args[5]!;
+        else if (args[3] === 'C-u') s.box = '';
+        else if (args[3] === 'Enter' && s.box !== '') { typed.push({ text: s.box, at: now, inReply: replying() }); s.box = ''; }
+        return ok();
+      };
+      const started = (): void => {
+        const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
+        must(r.ok, 'a start is recorded');
+      };
+      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      const answers: string[] = [];
+      const runCcd = async (argv: readonly string[]) => {
+        const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
+        if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
+        asked.push(now);
+        const no = answers[0] ?? (replying() ? refusal : null);
+        if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
+        restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
+        write(); started();
+        return say(0);
+      };
+      const base = testDeps(home, pane);
+      const deps = { ...base, coord, monotonicMs: () => now, runCcd, mailToken: token, time: { ...base.time, clock: { wall: () => now, mono: () => now - t0 } },
+        fleetState: { connected: true, downSince: null, ccdVerbs: ['hibernate', 'hibernate-fresh', 'actor-flags-v1'], rosterFp: null, build: null } } as never;
+      const boot = async () => { const w = new FleetWatcher(deps, new Bus(), 2000); return { w, app: await buildServer(deps, new Bus(), w) }; };
+      write(); let server = await boot(); await server.w.tick();
+      const get = async (url: string) => (await server.app.inject({ method: 'GET', url, headers: { 'x-ccrc-mail-token': token } })).json() as Record<string, unknown>;
+      const post = async (url: string, payload: Record<string, unknown>) => (await server.app.inject({ method: 'POST', url, headers: { 'x-ccrc-mail-token': token }, payload: { byId: ID, byUuid: s.uuid, ...payload } })).json() as Record<string, unknown>;
+      const card = async (): Promise<string> => {
+        let text = ''; let hash = ''; let pages = 1;
+        for (let page = 1; page <= pages; page += 1) {
+          const b = await get(`/api/sessions/${ID}/card?byId=${ID}&byUuid=${s.uuid}&page=${page}${hash === '' ? '' : `&hash=${hash}`}`);
+          pages = Number(b.pages); hash = String(b.hash); text += String(b.text);
+        }
+        return text;
+      };
+      /** The session, when it is not replying, does what the prompts it took ask: reads its card, answers its probes, takes its mail. */
+      const act = async (): Promise<void> => {
+        if (replying()) return;
+        for (; s.read < typed.length; s.read += 1) {
+          const t = typed[s.read]!;
+          if (t.inReply) continue;
+          if (t.text.includes('card')) await card();
+          else for (const { deliveryId: d } of coord.outstandingMailFor(ID)) { taken.push(d); await post(`/api/mail/${d}/ack`, { fromId: ID, fromUuid: s.uuid }); }
+        }
+        const round = coord.openProbeRound(ID);
+        if (round.ok && round.rows.length > 0) await post(`/api/sessions/${ID}/probe`, { roundId: round.rows[0]!.roundId, answers: round.rows.map((q) => ({ id: q.qid, answer: s.right ? q.expected : 'no such answer' })) });
+      };
+      const pass = async (ms: number): Promise<void> => { now += ms; write(); await server.w.tick(); await server.w.inFlight('generations'); await server.w.inFlight('mail'); await act(); };
+      const go = async (ms: number, step = 30_000): Promise<void> => { for (let left = ms; left > 0; left -= step) await pass(Math.min(left, step)); };
+      const until = async (what: string, is: () => Promise<boolean> | boolean, step = 30_000): Promise<void> => { let left = 40; for (; left > 0 && !(await is()); left -= 1) await pass(step); must(left > 0, `${o.was ?? 'verified'}: ${what}`); };
+      const shown = async () => { write(); await server.w.tick(); const g = ((await get('/api/fleet')).sessions as { id: string; generation: Record<string, unknown> }[]).find((r) => r.id === ID)?.generation ?? {}; return { n: g.n, phase: g.phase ?? 'at rest', check: (g.notVerified as { why: string } | undefined)?.why ?? 'none owed' }; };
+      const restart = async (): Promise<void> => { await server.app.close(); await quietWatcher(server.w); server = await boot(); };
+      const open = (wave: number): number => { const r = coord.openRun({ program: 'prog-a', title: 'P', project: 'demo', wave, waveOf: 3, claimedBy: ID } as never); must('id' in r, `run ${wave} opens`); return (r as { id: number }).id; };
+      let run = open(1);
+      if (o.soft === true) { coord.closeRun({ runId: run, finalState: 'failed', causedBy: 'operator', handoffCommit: null, program: 'prog-a', viaClosing: false }); run = open(2); coord.setRenewalMode('on-schedule', now); }
+      if (o.was !== 'not verified') for (const next of ['one', 'two', 'three']) { now += 1_000; coord.appendNote({ identity: ID, sessionId: ID, generationId: null, key: { kind: 'programme', slug: 'prog-a' }, kind: 'thread', waitsOn: 'the build', next: `act ${next}`, revises: null, closes: false, at: now } as never); }
+      // A session that began while renewal was off was never checked live, so it runs and is not verified.
+      write(); if (o.was !== 'not verified') coord.setLaneArm(CONTINUITY_LANE, 'live', now); started();
+      if (o.was === 'not verified') { await go(60_000); coord.setLaneArm(CONTINUITY_LANE, 'live', now); }
+      await until('the first check ends', async () => { const g = await shown(); return g.n === 1 && g.phase !== 'renewing'; }); await go(60_000);
+      const was = await shown();
+      must((o.was === 'failed') === (was.phase === 'degraded') && (o.was === 'not verified') === (was.check !== 'none owed'), `${o.was ?? 'verified'}: the session begins so, not ${JSON.stringify(was)}`);
+      /** Its renewal falls due while it looks idle, and its reply begins at once: ccd is the first to see it, and refuses. */
+      const refusedFirst = async (): Promise<number> => {
+        s.ctx = 900_000; await until('it is renewing', async () => (await shown()).phase === 'renewing');
+        const held = mail(); s.since = now - 600_000; s.hidden = true; s.until = now + 86_400_000;
+        await until('ccd is asked', () => asked.length > 0); return held;
+      };
+      /** A soft renewal, up to the pass that asks for its handover note. */
+      const askedForNote = async (): Promise<void> => {
+        s.ctx = 100_000; await until('it is due', async () => (await shown()).phase === 'renewing', 60_000);
+        await until('the handover is asked for', () => coord.outstandingMailFor(ID).some((m) => m.subject === 'handover'));
+      };
+      return { was, run, refusedFirst, askedForNote, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
+    };
+    const read: string[][] = []; const want: string[][] = []; let done = false;
+    try {
+      for (const how of ['it completes at once', 'it completes after a reply', 'the limit stops it', 'it is stopped while it waits for the handover note'] as const) {
+        const x = await world({ soft: how.startsWith('it is stopped') });
+        x.row('demo-worker', 'b'.repeat(36)); x.coord.markDispatched(x.run, 'demo-worker', 'worker', 'ws/worker', false, now);
+        x.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: ID, kind: 'do', title: 'an open item', why: 'w', how: [], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null } as never, now);
+        const said = `.claude/projects/-w-demo/${OLD}.jsonl`; x.file(said, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'the earlier words' } })}\n`);
+        const has = async (name: string, words: string): Promise<boolean> => (await x.io.readFile(path.join(x.home, name)))?.includes(words) ?? false;
+        /** All of it, as the doors answer it now. */
+        const kept = async (): Promise<string[]> => {
+          const notes = (await x.get(`/api/sessions/${ID}/notes?byId=${ID}&byUuid=${x.s.uuid}`)).notes as { next: string; waitsOn: string }[]; const text = await x.card();
+          const starts = x.coord.startsOf(ID, 20); const acts = ['act one', 'act two', 'act three'];
+          return [`runs ${((await x.get('/api/runs')).runs as { id: number; program: string; state: string; claimedBy: string; sessionId: string | null }[]).map((r) => [r.id, r.program, r.state, r.claimedBy, r.sessionId].join('/')).sort().join(' ')}`,
+            `the worker ${await has('.cc-sessions/demo-worker.uuid', 'b'.repeat(36))}`, `notes ${notes.map((n) => `${n.next}/${n.waitsOn}`).join(' ')}`, `the card shows ${acts.filter((n) => text.includes(n)).join(' ')}`,
+            `items ${((await x.get('/api/waiting')).waiting as { items: { title: string }[] }).items.map((i) => i.title).join(' ')}`,
+            `earlier conversation ${starts.ok && starts.rows.some((r) => r.uuid === OLD)} ${await has(said, 'the earlier words')}`];
+        };
+        const before = await kept(); must(before[2]!.includes('act one/the build') && before[3]!.includes('act one act two act three') && before[4] === 'items an open item' && before[5] === 'earlier conversation true true', `${how}: it begins with all of it: ${before.join('; ')}`);
+        let held: number[] = []; let typed = x.typed.length;
+        if (how === 'it completes at once') { x.s.ctx = 900_000; await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing'); held = [x.mail()]; }
+        else if (how.startsWith('it is stopped')) { await x.askedForNote(); await x.go(60_000); typed = x.typed.length; held = [x.mail()]; }
+        else { held = [await x.refusedFirst()]; x.s.hidden = false; x.s.until = now + (how === 'the limit stops it' ? 610_000 : 100_000); }
+        held.push(x.mail()); x.s.after = how.startsWith('it completes') ? 40_000 : 0;
+        if (how.startsWith('it is stopped')) { await x.go(30_000); must(x.typed.length === typed, 'its messages are held'); x.coord.setLaneArm(CONTINUITY_LANE, 'shadow', now); }
+        await x.go(how === 'it completes after a reply' || how === 'the limit stops it' ? 900_000 : 240_000);
+        const g = await x.shown(); must(!how.startsWith('it completes') || x.restarted.length === 1, `${how}: it is restarted, not ${JSON.stringify(g)}`);
+        const nudges = x.typed.slice(typed).filter((t) => !t.text.includes('card')); const told = x.typed.filter((t) => !t.inReply && x.restarted.some((r) => t.at >= r) && t.text.includes('take the next steps')).length;
+        read.push([how, `it ends ${String(g.phase)}`, ...await kept(), `held messages taken ${held.map((d) => x.taken.filter((t) => t === d).length).join(' and ')}`, `told of them ${nudges.length} times, ${nudges.filter((t) => t.inReply).length} in a reply`, `${x.restarted.length - told} restarted without its next steps`]);
+        want.push([how, 'it ends at rest', ...before, 'held messages taken 1 and 1', 'told of them 1 times, 0 in a reply', '0 restarted without its next steps']);
+        await x.close();
+      }
+      done = true;
+    } finally { console.warn = spoke; Date.now = clock; must(done, 'every arm ran'); }
+    expect(read).toEqual(want);
+}, 180_000);
