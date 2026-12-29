@@ -220,8 +220,8 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  sequence, and one for the one to three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge; a one-byte prefix is counted exactly), so its
  *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
  *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
- *  break after it, or that holds at most blank text and the head of a `---` before that U+FFFD, its last character, reads as cut,
- *  and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  break after it, or that holds at most blank text and the head of an opening line before that U+FFFD, its last character, or that
+ *  holds one line of dashes with one in it, reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
@@ -235,8 +235,10 @@ function carriedBytesAtLeast(raw: string): number {
 
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
- *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
- *  does not count) or holds no text before its close, whose YAML
+ *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose first line looks like the start of a
+ *  frontmatter in a form this check does not read (`OTHER_OPENER`, or a `---` that a blank follows; blanks, blank lines and marks before
+ *  that line are looked past), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
+ *  does not count) or holds no text but comments before its close, whose YAML
  *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
@@ -264,15 +266,23 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       // A `---` line that only whitespace, a second byte-order mark or blank lines come before is a frontmatter to a looser reader,
       // and this reader would skip it: refuse rather than show a package with fewer hooks than it brings. Its first line is judged
       // as this reader judges line 1 (`trimEnd`), so no whitespace after the `---` makes it a line this rule passes over.
-      const lead = text.replace(/^[\s\uFEFF]+/, '');
-      if (lead.split('\n')[0]!.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
-      // The same filler run past the 4 KiB cut leaves nothing (or the head of a `---`, or the U+FFFD of a character the cut split)
+      const lead = text.replace(BEFORE_OPENER, '');
+      const opener = lead.split('\n')[0]!;
+      if (opener.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
+      // The same filler run past the 4 KiB cut leaves nothing (or the head of an opening line, or the U+FFFD of a character the cut split)
       // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
       // nothing else (D-9954, fix round 7). Whitespace after that head is trimmed as line 1's is, so `--- ` then a split
       // character hides nothing either.
-      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, '').trimEnd())) throw unreadable(`${path} holds only blank text within the text carried, and the file may run on past it`);
+      const head = lead.replace(/\uFFFD$/, '').trimEnd().toLowerCase();
+      if (cut && OPENERS.some((o) => o.startsWith(head))) throw unreadable(`${path} holds only blank text within the text carried, and the file may run on past it`);
+      // This check reads none of these. A line of dashes that is all the file holds opens nothing, whatever its words; a cut text
+      // cannot show that it is all.
+      const alone = !cut && opener.startsWith('---') && lead.slice(opener.length).trim() === '';
+      if (OTHER_OPENER.test(opener) && !alone) throw unreadable(`${path} starts with a line that looks like the start of a frontmatter this check does not read`);
       continue;
     }
+    // Readers differ on an opening line that anything but its line break follows, so only the exact one is read.
+    if (lines[0] !== '---') throw unreadable(`the first line of ${path} has a blank after its ---: remove what comes after the dashes`);
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
     // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one). When the
     // file holds more bytes than the text carried, a close on the last carried line may be the head of a longer line (`---xyz`),
@@ -280,12 +290,13 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     if (end < 0 || (cut && end === lines.length - 1)) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
     // The close is judged by `trimEnd`, but a loader whose close allows only spaces and tabs after the `---` reads on past one that
     // other whitespace follows (a no-break space, an em space, a mark), so the frontmatter it reads may hold a `hooks:` this check
-    // never sees: refuse such a close (D-9954, fix round 8). The opener's `trimEnd` judgement stands.
+    // never sees: refuse such a close (D-9954, fix round 8).
     if (!/^---[ \t]*$/.test(lines[end]!)) throw unreadable(`the frontmatter of ${path} closes on a --- line with whitespace after it this check does not read`);
     const fm = lines.slice(1, end);
     // A loader may need a line of text before the close, take the close of a frontmatter that holds none for that line, and read on to a
-    // later `---`. Which cut the real loader makes is not measured, so such a frontmatter is refused.
-    if (fm.every((l) => l.trim() === '')) throw unreadable(`the frontmatter of ${path} holds no text before its close`);
+    // later `---`. Which cut the real loader makes is not measured, so such a frontmatter is refused; a comment
+    // is no text here.
+    if (fm.every((l) => /^\s*(?:#|$)/.test(l))) throw unreadable(`the frontmatter of ${path} holds no text before its close`);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {
       if (!HOOKS_KEY.test(line)) return;
@@ -312,6 +323,15 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
   }
   return out;
 }
+
+/** What a reader may trim before it looks for an opening line: whitespace (`\s` holds the byte-order mark) and the separator controls. */
+// eslint-disable-next-line no-control-regex
+const BEFORE_OPENER = /^[\s\u001c-\u001f]+/;
+/** The opening lines of the frontmatter forms in use, in lower case. This check reads the first one only, with nothing after it. */
+const OPENERS: readonly string[] = ['---', '+++', ';;;', '= yaml =', '= toml =', '= json =', '{'];
+/** A line that starts as one of them, whatever follows. A brace counts only as JSON opens, before a quoted name or the end of the line,
+ *  so `{name}` and `{{ x }}` do not. */
+const OTHER_OPENER = /^(?:---|\+\+\+|;;;|= (?:yaml|toml|json) =|\{\s*(?:"|$))/i;
 
 /** The top-level key `hooks`, plain or quoted, with optional spaces before the colon. */
 const HOOKS_KEY = /^(?:hooks|"hooks"|'hooks')[ \t]*:/;

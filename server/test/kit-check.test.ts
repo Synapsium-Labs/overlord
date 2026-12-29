@@ -753,8 +753,77 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null });
     });
     it('does not refuse a text that has no frontmatter, a thematic break later on, or a --- that is not a line', () => {
-      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '----\nrule\n', '--- not a fence\n', '\u00A0-- x\n', '']) {
+      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '--- not a fence\n', '\u00A0-- x\n', '']) {
         expect(parts(plugin({ 'skills/skill-a/SKILL.md': text })).hookEvents).toEqual([]);
+      }
+    });
+
+    // A first line that looks like the start of a frontmatter this check does not read (kit-check-opening-line-1). Each opener stands on
+    // line 1, after what the rule above looks past, and where the 4 KiB cut falls in it or right after it.
+    const HOOKS_BLOCK = 'hooks:\n  Stop:\n    - x: 1\n';
+    const JSON_HOOKS = '"hooks": {"Stop": []}\n';
+    const OPENERS: [string, string, string][] = [
+      ...['yaml', ' yaml', 'YAML', '\tyml', 'json', ' yaml2', ' x-y', ' x.y', ' 2', '# c', ' # c', ' yaml # c', 'name: x', ' name: x', ' {', ' !t', ' ---', '\u001c', '\u200b']
+        .map((w): [string, string, string] => [`three dashes and ${JSON.stringify(w)}`, `---${w}`, `${HOOKS_BLOCK}---\n`]),
+      ['three dashes and prose', '--- not a fence', `${HOOKS_BLOCK}---\n`],
+      ['four dashes', '----', `${HOOKS_BLOCK}---\n`],
+      ['six dashes and a blank', '------ ', `${HOOKS_BLOCK}------\n`],
+      ['plus signs', '+++', '[hooks]\nStop = []\n+++\n'],
+      ['four plus signs and a blank', '++++ ', '[hooks]\nStop = []\n++++\n'],
+      ['plus signs and a comment', '+++ # c', '[hooks]\nStop = []\n+++\n'],
+      ['semicolons', ';;;', `${JSON_HOOKS};;;\n`],
+      ['a yaml word between equals signs', '= yaml =', `${HOOKS_BLOCK}= yaml =\n`],
+      ['a toml word between equals signs', '= TOML =', '[hooks]\nStop = []\n= toml =\n'],
+      ['a json word between equals signs', '= json = ', `{${JSON_HOOKS}}\n= json =\n`],
+      ['a lone brace', '{', `${JSON_HOOKS}}\n`],
+      ['a brace and a blank', '{ ', `${JSON_HOOKS}}\n`],
+      ['a brace and a quoted name', '{"a": 1,', `${JSON_HOOKS}}\n`],
+      ['a brace, a blank and a quoted name', '{\t"hooks": {"Stop": []}}', 'body\n'],
+    ];
+    const LOOKS_LIKE = /starts with a line that looks like the start of a frontmatter this check does not read/;
+    const FILLER: [string, string][] = [['alone', ''], ['after a mark', '\uFEFF'], ['after blank lines', '\n \n\n'], ['after two marks and a blank', '\uFEFF\uFEFF '], ['after a separator control', '\u001f\n']];
+    it.each(OPENERS.flatMap(([n, opener, rest]) => FILLER.map(([at, f]): [string, string] => [`${n}, ${at}`, `${f}${opener}\n${rest}body\n`])))(
+      'manifest-unreadable: a file that opens with %s', (_n, text) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: text }))).toMatch(LOOKS_LIKE);
+        expect(unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null })).toMatch(LOOKS_LIKE);
+        expect(unreadable(plugin({ 'agents/helper.md': text.replaceAll('\n', '\r\n') }))).toMatch(LOOKS_LIKE);
+      });
+    it('manifest-unreadable: a plain --- that a separator control comes before', () => {
+      for (const f of ['\u001c', '\u001d\n', ' \u001e', '\u001f']) expect(unreadable(plugin({ 'agents/helper.md': `${f}---\n${HOOKS_BLOCK}---\n` }))).toMatch(/holds a frontmatter that something comes before/);
+    });
+    it.each(OPENERS)('manifest-unreadable: a file that opens with %s, wherever the 4 KiB cut falls in that line or after it', (_n, opener, rest) => {
+      const bytes = Buffer.byteLength(opener, 'utf8');
+      for (let kept = 1; kept <= bytes; kept += 1) unreadable(plugin({ 'agents/helper.md': carried(`${'\n'.repeat(4096 - kept)}${opener}\n${rest}`) }));
+      // blanks after the opener up to the cut, which splits the last of them
+      unreadable(plugin({ 'agents/helper.md': carried(`${opener}${' '.repeat(4095 - bytes)}\u3000\n${rest}`) }));
+    });
+    it('refuses a rule of dashes or prose after dashes with a line after it or cut short of its file, and takes one that is all the file holds', () => {
+      const at = (text: string, extra = 0) => plugin({ 'agents/helper.md': { text, bytes: Buffer.byteLength(text, 'utf8') + extra } });
+      for (const line of ['----', '--- not a fence']) {
+        expect(unreadable(at(`${line}\nrule\n`))).toMatch(LOOKS_LIKE);
+        for (const rest of ['', '\n', '\r\n', '\n \n\t\n']) {
+          expect(parts(at(`${line}${rest}`)).hookEvents).toEqual([]);
+          expect(unreadable(at(`${line}${rest}`, 1))).toMatch(LOOKS_LIKE);
+        }
+      }
+    });
+    it.each([['a space', ' '], ['a tab', '\t'], ['two spaces and a Windows line ending', '  \r'], ['a no-break space', '\u00A0'], ['a mark', '\uFEFF']])(
+      'manifest-unreadable: an opening --- followed by %s, and the refusal says what to do', (_n, blank) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+          for (const f of ['', '\uFEFF']) expect(unreadable(plugin({ [path]: `${f}---${blank}\nname: x\n---\nbody\n` }))).toMatch(/has a blank after its ---: remove what comes after the dashes/);
+        }
+      });
+    it('still reads an opening --- with a Windows line ending after it', () => {
+      for (const f of ['', '\uFEFF']) expect(parts(plugin({ 'agents/helper.md': `${f}---\r\nname: x\n${HOOKS_BLOCK}---\n` })).hookEvents).toEqual(['Stop']);
+    });
+    it.each([
+      ['two dashes', '--\nx\n'], ['two plus signs', '++\nx\n'], ['two semicolons', ';;\nx\n'], ['spaced dashes', '- - -\nx\n'], ['a list item', '- x\n- y\n'],
+      ['a braced word', '{name}, do x\n'], ['two braces', '{{ x }}\ny\n'], ['an equals sign', '= a title =\nx\n'], ['an equals underline', '===\nx\n'],
+      ['stars', '***\nx\n'], ['a code fence', '```yaml\nx: 1\n```\n'], ['a comment', '<!-- c -->\nx\n'], ['a word before a fence', 'x ---yaml\ny\n'], ['a fence on line 2', '# x\n+++\ny\n'],
+    ])('still takes a file that opens with %s for one with no frontmatter, cut or not', (_n, text) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: text })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`\n${text}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
       }
     });
 
@@ -762,9 +831,21 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it.each([
       ['no line', '---\n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
       ['only blank lines', '---\n\n  \n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+      ['only a comment', '---\n# c\n---\nbody'],
+      ['only comments and blank lines', '---\n\n  # c: d\n#\n---\nbody'],
     ])('manifest-unreadable: a frontmatter that holds %s', (_n, text) => {
-      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
-      unreadable(plugin({ 'agents/helper.md': text }));
+      expect(unreadable(plugin({ 'skills/skill-a/SKILL.md': text }))).toMatch(/holds no text before its close/);
+      expect(unreadable(plugin({ 'agents/helper.md': text }))).toMatch(/holds no text before its close/);
+    });
+    it('still reads a frontmatter that holds comments and one key', () => {
+      for (const fm of ['# c\nname: x', 'name: x\n# c', '# c\nname: x # d\n\n  # e']) {
+        expect(parts(plugin({ 'agents/helper.md': `---\n${fm}\n---\n` })).hookEvents).toEqual([]);
+        expect(parts(plugin({ 'agents/helper.md': `---\n${fm}\n${HOOKS_BLOCK}---\n` })).hookEvents).toEqual(['Stop']);
+      }
+    });
+
+    it('still reads a frontmatter whose first and last lines are blank', () => {
+      for (const blank of ['', '  ']) expect(parts(plugin({ 'agents/helper.md': `---\n${blank}\nname: x\nhooks:\n  Stop:\n    - x: 1\n${blank}\n---\n` })).hookEvents).toEqual(['Stop']);
     });
 
     // Round 4, 6: a 4 KiB cut can split a CRLF pair, so one `\r` at the very end of the text is not a lone CR
@@ -880,6 +961,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a deeper line that is a colon', 'a: x\n  :\n    y'],
       ['a deeper line that starts with a colon after an event', 'hooks:\n  Stop: x\n    : &b y'],
       ['a line of block text that starts with a colon', 'a: |\n  : x'],
+      ['a line of an open quoted value that starts with a colon', 'a: "x\n  : y"'],
+      ['a line of an open flow value that starts with a colon', 'a: {x\n  : y}'],
       // Marked values before a later event or key; the starred items and list items below each with and without an anchor line
       ['an anchored value that runs on, then a key', "a: &c x: 'y\nk: ' hooks: {Stop: []} #'"],
       ['an anchored value that runs on, then a key with a block', "a: &c x: 'y\nk: ' hooks: #'\n  Stop: []"],
@@ -948,7 +1031,7 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a flow sequence over several lines', 'tools: ["Read", # one ]\n  \'Bash\',\n\n  # two ]\n  Write ]'],
       ['a flow mapping with nested values', 'meta: {a: [x, "y}"], "b":"z", u: http://x/y}'],
       ['a flow value as a key in a list item', 'a:\n  - [x, y]: "z"'],
-      ['a quote inside a plain value','description: Use the "x" tool: it helps\nnote: don\'t [stop\nhint: Which "x" tool ? this'],
+      ['a quote inside a plain value', 'description: Use the "x" tool: it helps\nnote: don\'t [stop\nhint: Which "x" tool ? this'],
       ['a plain value whose next lines start with a quote', 'description: Use it for\n  "one" and "two\n  \'three\' too'],
       ['a plain value that starts on the next line', 'description:\n  Use it for\n  "one" and "two'],
       ['a literal block scalar', 'description: |\n  "one" runs on\n\n  \'two" more\n    "three": x "'],
@@ -959,7 +1042,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
       ['a colon and a question mark with no space after them where a value starts', 'a: :x\nb: ?x'],
       ['a deeper line that starts with a colon and no space', 'a: x\n  :y\nb: |\n  :z'],
-      ['a mark inside a plain value','description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
+      ['a deeper line that starts with a colon and a no-break space', 'a: x\n  :\u00A0y'],
+      ['a mark inside a plain value', 'description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
       ['a second colon and a quote inside a plain value', 'description: Use it: "now" or later'],
       ['a tab before a colon and before a comment', '"a"\t: "x"\nb:\n  - x\t# c: "d'],
       ['a tab after the colon of a quoted key', '"a":\t"x"'],
