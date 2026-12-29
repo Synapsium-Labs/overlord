@@ -4246,7 +4246,17 @@ one; it shows until the pinned file stands on the server. While it stands, the s
 once a day. When Atlassian asks for a newer version, you get one notice, and the row names the minimum version and says
 whether Atlassian warns about the pinned one or refuses it: a warning stops nothing, and a refusal stops every live call. A
 policy that could not be read is shown and stops no call. Signing in stays off until the staging test has passed for this
-version; that test, and sessions calling Atlassian through the CLI, are in progress.
+version; sessions calling Atlassian through the CLI are in progress.
+
+**Staging test**, in the same row, runs the pinned version for real on the test box, against an empty Atlassian site and a
+test-only account you made for it. You give the site, a project key, a space id and the key of an item the account may not
+see; starting it takes the step-up. The page shows an Atlassian address and a code: approve it as the test account. A **full**
+run reads and writes on that site, checks how the sign-in is renewed, signs out, and says whether this version passed, or
+every reason it did not. A **limited** run, made after the organisation is limited to reading, makes one read and one write;
+its report is kept and never judged. A run lasts half an hour at most and holds the test box; **Stop the run** signs out
+first, and the page says when Atlassian may still hold the sign-in. After an update that brings this, the test box needs
+**Apply release** once more; until then a start is refused and says so. Never press Apply release or Repair during a run: it
+ends the run.
 
 **Capture the Atlassian CLI package**, under Install a package, makes a package from the skills that ship with that same
 version. The test box fetches the release, compares it with every value Overlord pins, runs it once with no network and as a
