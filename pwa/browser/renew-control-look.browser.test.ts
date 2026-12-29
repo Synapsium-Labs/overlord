@@ -95,6 +95,35 @@ async function rowFaults(page: Page): Promise<{ faults: string[]; text: string; 
   });
 }
 
+// @promise OVD-S235
+it.fails('shows a verification reason on a second device in both skins without submitting renewal', async () => {
+  const missing: string[] = [];
+  for (const skin of [REFINED, INSTRUMENT]) for (const width of [390, 1440, 2560]) {
+    const view = { skin, theme: PHOSPHOR, width };
+    const marked = { ...OVERLORD, generation: { ...OVERLORD.generation, notVerified: { why: 'nothing-fair' } } };
+    const { ctx, page, errors } = await openApp(browser!, view, {
+      ...FIXTURE, fleetFrames: [{ type: 'fleet', sessions: [COORDINATOR, SHADOW_COORDINATOR, marked] }],
+    });
+    try {
+      let requests = 0;
+      await ctx.route('**/api/sessions/*/renew', route => { requests++; return route.abort(); });
+      await page.goto(`${server!.origin}/s/${OVERLORD.id}`);
+      await page.waitForSelector('.chat-head .status-line');
+      await openCard(page);
+      const row = await rowFaults(page);
+      const words = page.locator('[data-section="overview"] button[data-command="session-renew"] [data-generation]');
+      const visible = await words.innerText();
+      expect(errors).toEqual([]);
+      expect(requests).toBe(0);
+      expect(row.faults).toEqual([]);
+      expect(row.disabled).toBe(false);
+      expect(visible).toMatch(/generation 12/i);
+      if (!/not verified.*nothing fair/is.test(visible) || !/nothing fair/i.test(row.described)) missing.push(named(view));
+    } finally { await ctx.close(); }
+  }
+  expect(missing).toEqual([]);
+}, 120_000);
+
 describe('the Renew now row and the palette, at a phone and at a desk', () => {
   for (const view of VIEWS) {
     for (const [who, session, words] of [['a coordinator', COORDINATOR, /held off/], ['a coordinator in shadow', SHADOW_COORDINATOR,
