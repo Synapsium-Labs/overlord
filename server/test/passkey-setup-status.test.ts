@@ -91,7 +91,7 @@ it('keeps registration unavailable for invalid configurations after discovery', 
 });
 
 // @promise OVD-S236
-it.fails('reports setup readiness before and during passphrase lockout', async () => {
+it('reports setup readiness before and during passphrase lockout', async () => {
   const app = await open();
   const cookie = await signIn(app);
   const before = await status(app, cookie);
@@ -103,7 +103,7 @@ it.fails('reports setup readiness before and during passphrase lockout', async (
 });
 
 // @promise OVD-S237
-it.fails('reports only false for an invalid relying party or mismatched configured origin', async () => {
+it('reports only false for an invalid relying party or mismatched configured origin', async () => {
   const readings = [];
   for (const [rpId, origin] of invalidConfigs) {
     const app = await open(rpId, origin);
@@ -115,7 +115,7 @@ it.fails('reports only false for an invalid relying party or mismatched configur
 });
 
 // @promise OVD-S238
-it.fails('adds readiness only on a verified enabled session with the exact option', async () => {
+it('adds readiness only on a verified enabled session with the exact option', async () => {
   const app = await open('console.example.com', 'https://console.example.com');
   const cookie = await signIn(app);
   const plain = await status(app, cookie, '');
