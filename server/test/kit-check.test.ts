@@ -758,6 +758,15 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       }
     });
 
+    // A loader may take the close of a frontmatter that holds nothing for part of its text, and read on past it
+    it.each([
+      ['no line', '---\n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+      ['only blank lines', '---\n\n  \n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+    ])('manifest-unreadable: a frontmatter that holds %s', (_n, text) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
+      unreadable(plugin({ 'agents/helper.md': text }));
+    });
+
     // Round 4, 6: a 4 KiB cut can split a CRLF pair, so one `\r` at the very end of the text is not a lone CR
     it('does not take a CR at the very end of the text for a lone CR, and still refuses one earlier', () => {
       const closed = '---\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\nbody\r';
@@ -850,7 +859,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         [`${n} in a flow sequence`, `a: [x, ${m} y]`], [`${n} in a flow mapping`, `a: {x: ${m} y}`],
       ]),
       ['an alias beside its anchor', 'a: &c x\nb: *c'],
-      // A value that starts with a star is read only with no colon and no question mark in it, or with a comment alone after its first word
+      // A value that starts with a star is read only when the rest of its line, a comment included, holds no colon and no question mark,
+      // or when only a comment follows a first word that holds neither
       ['a star value whose first word ends in a colon', 'a: *b: x'],
       ['a star value with a colon later in it', 'a: **Note**: x'],
       ['a star value whose first word holds a question mark', 'a: *b? x'],
@@ -863,7 +873,14 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a flow item that starts with a star', 'a: [*.md, *.ts]'],
       ['a later flow item that starts with a star', 'a: [x, *b]'],
       ['a flow mapping value that starts with a star', 'a: {x: *b}'],
-      // Marked values before a later event or key, each with and without the anchor its star names
+      ['a quoted value still open on a deeper line after a star value with a comment', 'a: *b # c\n  d: "x'],
+      // No line starts with a colon that a blank or the end of the line follows, one deeper than a plain value or in block text among them
+      ['a deeper line that starts with a colon after a plain value', 'a: x\n  : &b y'],
+      ['a deeper line that starts with a colon and a tab', 'a: x\n  :\ty'],
+      ['a deeper line that is a colon', 'a: x\n  :\n    y'],
+      ['a deeper line that starts with a colon after an event', 'hooks:\n  Stop: x\n    : &b y'],
+      ['a line of block text that starts with a colon', 'a: |\n  : x'],
+      // Marked values before a later event or key; the starred items and list items below each with and without an anchor line
       ['an anchored value that runs on, then a key', "a: &c x: 'y\nk: ' hooks: {Stop: []} #'"],
       ['an anchored value that runs on, then a key with a block', "a: &c x: 'y\nk: ' hooks: #'\n  Stop: []"],
       ['an anchored value that runs on, then a merge key', "meta: &b\n  hooks:\n    Stop: []\na: &c x: 'y\nk: ' <<: *b #'"],
@@ -872,8 +889,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
         [`the anchored list item ${v} before a later event`, `hooks:\n  Stop:\n    - ${v}\n      m: "x\nk: y"\n  Notification:\n    - x: 1`]),
       ...[['', ''], [', with its anchor', 'meta: &b x\n']].flatMap(([w, def]): [string, string][] => [
         [`a starred flow item that runs on, then a key${w}`, `${def}a: [*b :"x]\nk: y"] hooks:\n  Stop: []`],
-        ...[['[*b :"x]', 'y"]'], ['[*b:"x]', 'y"]'], ["[*b :'x]", "y']"], ['{*b :"x}', 'y"}'], ['[*.x :"x]', 'y"]']]
-          .map(([from, to]): [string, string] => [`the starred flow item ${from} before a later event${w}`, `${def}hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
+        ...[['[*b :"x]', 'y"]', def], ['[*b:"x]', 'y"]', def], ["[*b :'x]", "y']", def], ['{*b :"x}', 'y"}', def], ['[*.x :"x]', 'y"]', def && 'meta: &.x x\n']]
+          .map(([from, to, d]): [string, string] => [`the starred flow item ${from} before a later event${w}`, `${d}hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
         ...[['*b: "x', 'y"'], ["*b: 'x", "y'"], ['*b: [x,', 'y]'], ['- *b: "x', 'y"'], ['*b: 1\n      m: "x', 'y"']]
           .map(([from, to]): [string, string] => [`the starred list item ${JSON.stringify(from)} before a later event${w}`, `${def}hooks:\n  Stop:\n    - ${from}\nk: ${to}\n  Notification: []`]),
       ]),
@@ -885,6 +902,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a quoted flow item after a tab, continued at column 0', 'a: [\t"x]\nb: y"]'],
       ['a key after a flow sequence with a comment after a tab in it', 'a: [x\t# ]\n  ] hooks:\n  Stop: []'],
       ['a colon and a quote after a nested close, before a later event', 'hooks:\n  Stop: [[p] :"x]\nk: y"]\n  Notification: []'],
+      ...[['a colon and a tab', '{m:\t"x}', 'y"}'], ['a colon at the end of the line', '{m:\n    "x}', 'y"}'], ['a comma after a finished item', '["x", "y]', 'z"]']]
+        .map(([n, from, to]): [string, string] => [`a quoted flow item after ${n}, before a later event`, `hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
       ['a quoted value in a bracket inside a plain flow item', 'a: [x["y]]\nb: z'],
       ['a quoted value on the lines after a comment, before a later event', 'hooks:\n  Stop: # c\n    - m: "x\nk: y"\n  Notification: []'],
       ['a quoted value in a column-0 list item, continued at column 0', 'a:\n- "x\nb: y"'],
@@ -938,7 +957,9 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an escaped quote, a backslash at the end and a doubled quote', 'a: "x\\"y" # c\nb: "x\\\\"\nc: \'x\'\'y\''],
       ['a value that starts with a star, alone and before a comment', 'b: *c\nd: *c # e: f\ng: *c\t# h? i'],
       ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
-      ['a mark inside a plain value', 'description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
+      ['a colon and a question mark with no space after them where a value starts', 'a: :x\nb: ?x'],
+      ['a deeper line that starts with a colon and no space', 'a: x\n  :y\nb: |\n  :z'],
+      ['a mark inside a plain value','description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
       ['a second colon and a quote inside a plain value', 'description: Use it: "now" or later'],
       ['a tab before a colon and before a comment', '"a"\t: "x"\nb:\n  - x\t# c: "d'],
       ['a tab after the colon of a quoted key', '"a":\t"x"'],
