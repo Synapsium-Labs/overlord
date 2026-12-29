@@ -491,9 +491,9 @@ describe('config.ts: the service reads its settings once, from the box-mode prin
 
 describe('systemd.ts: the static unit names only, the polkit rule\'s regex', () => {
   it('accepts exactly the names the service starts', () => {
-    expect([units.prepare(1), units.run(12), units.clean(3), units.clean('install'), units.install(), units.tools()]).toEqual([
+    expect([units.prepare(1), units.run(12), units.clean(3), units.clean('install'), units.install(), units.tools(), units.twgStaging()]).toEqual([
       'ccrc-testbox-prepare@1.service', 'ccrc-testbox-run@12.service', 'ccrc-testbox-clean@3.service', 'ccrc-testbox-clean@install.service',
-      'ccrc-testbox-install.service', 'ccrc-testbox-tools.service',
+      'ccrc-testbox-install.service', 'ccrc-testbox-tools.service', 'ccrc-testbox-twg-staging.service',
     ]);
   });
   it.each(['ccrc-testbox.service', 'ccrc-testbox-run@x.service', 'ccrc-testbox-run@install.service', 'ccrc-agent.service',
@@ -714,8 +714,8 @@ describe('the WebSocket door: hello, the status answer, refusals', () => {
       await srv.close();
     }
   });
-  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit and (Kit W25) kit.submit and kit.act, nothing else yet', () => {
-    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'kit.act', 'kit.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync']);
+  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit and (Kit W25) kit.submit and kit.act and (Kit wave 23) twg.value-ask and twg.staging, nothing else yet', () => {
+    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'kit.act', 'kit.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync', 'twg.staging', 'twg.value-ask']);
   });
 });
 

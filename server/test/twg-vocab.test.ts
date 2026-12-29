@@ -182,6 +182,9 @@ describe('the twg service in the gateway (Kit wave 23 Task 1)', () => {
       'twg-upgrade-required': 409, 'twg-binary-unplaced': 409, 'twg-busy': 409, 'twg-sessions-here': 409,
       'twg-platform-unsupported': 409, 'twg-release-mismatch': 409, 'twg-staging-unpassed': 409,
       'twg-box-not-applied': 409,
+      'twg-signing-off': 409, 'twg-box-key-missing': 409, 'twg-box-key-mismatch': 409, 'twg-pty-missing': 409, 'twg-box-busy': 409,
+      'twg-box-unwritable': 409, 'twg-contract-unmeasured': 409,
+      'twg-frame-refused': 502,
       'twg-usage': 502, 'twg-sign-in-unreadable': 502, 'twg-unreadable': 502,
       'twg-binary-mismatch': 503,
     });

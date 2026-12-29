@@ -3,12 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import { TWG_MANIFEST } from '../../shared/twgManifest.js';
 import {
-  TWG_ARM_CAUSE_TEXT, twgArmOf, twgCallRefusalOf, twgHostOf, twgSignInRefusalOf, twgStagingPassed, type TwgArmFacts, type TwgCallFacts,
+  TWG_ARM_CAUSE_TEXT, twgArmCauseTexts, twgArmOf, twgCallRefusalOf, twgHostOf, twgSignInRefusalOf, twgStagingPassed, type TwgArmFacts, type TwgCallFacts,
 } from '../src/kit/twgArm.js';
 
 const CLEAR: TwgArmFacts = {
   host: 'elsewhere', platform: { platform: 'linux', arch: 'x64' }, binary: { kind: 'placed' }, contract: { holds: true },
-  policy: { kind: 'clear' }, stagingPassed: true,
+  policy: { kind: 'clear' }, stagingPassed: true, network: { kind: 'answered' },
 };
 
 describe('twgHostOf (ruling A10, mail 68045)', () => {
@@ -100,11 +100,21 @@ describe('twgArmOf', () => {
     expect(one({ policy: { kind: 'refuse' } })).toEqual({ kind: 'refused', causes: ['twg-upgrade-required'] });
     expect(one({ policy: { kind: 'unmeasured' } })).toEqual({ kind: 'refused', causes: ['twg-policy-unmeasured'] });
     expect(one({ stagingPassed: false })).toEqual({ kind: 'refused', causes: ['twg-staging-unpassed'] });
+    expect(one({ network: { kind: 'unmeasured' } })).toEqual({ kind: 'refused', causes: ['twg-network-unmeasured'] });
+    expect(one({ network: { kind: 'unreachable', hosts: ['a.example'] } })).toEqual({ kind: 'refused', causes: ['twg-network-unreachable'], hosts: ['a.example'] });
+  });
+
+  it('says nothing of the network without a pass, and names each host that did not answer in the sentence of that cause alone', () => {
+    for (const network of [{ kind: 'unmeasured' }, { kind: 'unreachable', hosts: ['a.example'] }] as const) {
+      expect(twgArmOf({ ...CLEAR, stagingPassed: false, network })).toEqual({ kind: 'refused', causes: ['twg-staging-unpassed'] });
+    }
+    const v = twgArmOf({ ...CLEAR, policy: { kind: 'refuse' }, network: { kind: 'unreachable', hosts: ['a.example', 'b.example'] } });
+    expect(v.kind === 'refused' && twgArmCauseTexts(v)).toEqual([TWG_ARM_CAUSE_TEXT['twg-upgrade-required'], `${TWG_ARM_CAUSE_TEXT['twg-network-unreachable']} (a.example, b.example)`]);
   });
 
   it('names every cause that stands, in order', () => {
     expect(twgArmOf({ host: 'unmeasured', platform: { platform: 'darwin', arch: 'arm64' }, binary: { kind: 'unplaced' },
-      contract: { holds: 'unmeasured' }, policy: { kind: 'unmeasured' }, stagingPassed: false })).toEqual({ kind: 'refused', causes: [
+      contract: { holds: 'unmeasured' }, policy: { kind: 'unmeasured' }, stagingPassed: false, network: { kind: 'unmeasured' } })).toEqual({ kind: 'refused', causes: [
       'twg-host-unmeasured', 'twg-platform-unsupported', 'twg-binary-unplaced', 'twg-contract-unmeasured', 'twg-policy-unmeasured',
       'twg-staging-unpassed'] });
   });
