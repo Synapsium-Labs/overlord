@@ -1,42 +1,55 @@
 // The first process of the test box's unit `ccrc-testbox-twg-staging.service` (Kit wave 23 PR B, slice 4; spec
-// docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 5.3). Context C12 Kit. An ENTRY POINT of its own: it starts
+// docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section 5.3). L4 delivery, context C12 (Kit). An ENTRY POINT of its own: it starts
 // `twgStagingProgram.ts` under `strace`, waits for it, reads the trace and prints the one report on standard output, and nothing else there.
 //
 // A STOP. `strace` lets no stop through to what it traces, and it would not see the end of a program that was killed beside it. So the
 // system manager signals this process alone, and this process closes the program's standard input, which the program takes as its stop. If
 // this process dies, that input closes too.
-import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { boundedStdinSpawn, type StdinSpawnHost } from '../../../shared/spawn.mjs';
 import { TWG_MANIFEST } from '../../../shared/twgManifest.js';
 import {
   isTwgReportHost, readTwgStagingInput, readTwgStagingUnitReport, twgHoldsEntered, TWG_SITE_WORD, type TwgStagingStart, type TwgStagingTrace, type TwgStagingUnitReport,
 } from '../../../shared/twgStaging.js';
 import { twgRunDigestOf } from './twgPolicy.js';
-import { partOf, STAGING_REPORT, STAGING_SLOTS, STAGING_STATE, startedOn, type TwgStagingMeasured } from './twgStagingProgram.js';
+import { TWG_DRAIN_MS, TWG_KILL_GRACE_MS, TWG_MAX_STDOUT_BYTES } from './twgRunner.js';
+import { partOf, SPAWN_HOST, STAGING_REPORT, STAGING_SLOTS, STAGING_STATE, startedOn, type TwgStagingMeasured } from './twgStagingProgram.js';
 import { makeTwgTraceReader, TWG_TRACE_OPTIONS, type TwgTraceSeen } from './twgTrace.js';
 
 const TRACE = 'trace';
 /** How long the program and `strace` may take once told to stop: short of the unit's 60 seconds, so that a report still leaves. */
 const STOP_MS = 52_000;
+/** The whole run's bound, past the unit's own 30 minutes, which ends it first. */
+const RUN_MS = 32 * 60_000;
 
 /** Runs the program under the trace. Settles when `strace` has ended, or never started. */
-function traced(args: readonly string[], runtime: string): Promise<void> {
-  return new Promise((done) => {
-    const env = { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LANG: 'C.UTF-8', RUNTIME_DIRECTORY: runtime };
-    const child = spawn('strace', [...TWG_TRACE_OPTIONS, '-o', path.join(runtime, TRACE), '--', process.execPath, ...args], { env, stdio: ['pipe', 'ignore', 'inherit'] });
-    child.stdin.on('error', () => undefined);
-    let late: NodeJS.Timeout | undefined;
-    const stop = (): void => {
-      child.stdin.end();
-      late ??= setTimeout(() => child.kill('SIGKILL'), STOP_MS);
-    };
-    for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, stop);
-    const over = (): void => { clearTimeout(late); done(); };
-    child.on('error', over).on('exit', over);
+async function traced(args: readonly string[], runtime: string): Promise<void> {
+  const env = { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LANG: 'C.UTF-8', RUNTIME_DIRECTORY: runtime };
+  let pid: number | undefined;
+  const watched: StdinSpawnHost = {
+    signals: SPAWN_HOST.signals,
+    spawn: (f, a, o) => {
+      const child = SPAWN_HOST.spawn(f, a, o);
+      pid = child.pid;
+      // The program's own lines go to the journal as it writes them.
+      child.stderr?.on('data', (b) => { process.stderr.write(b); });
+      return child;
+    },
+  };
+  let late: NodeJS.Timeout | undefined;
+  const stdinUntil = new Promise<void>((stop) => {
+    for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => {
+      stop();
+      late ??= setTimeout(() => { if (pid !== undefined) try { process.kill(-pid, 'SIGKILL'); } catch { /* it has ended */ } }, STOP_MS);
+    });
   });
+  await boundedStdinSpawn(watched, 'strace', [...TWG_TRACE_OPTIONS, '-o', path.join(runtime, TRACE), '--', process.execPath, ...args], null, {
+    env, timeoutMs: RUN_MS, killGraceMs: TWG_KILL_GRACE_MS, maxOutputBytes: TWG_MAX_STDOUT_BYTES, drainMs: TWG_DRAIN_MS, stdinUntil,
+  });
+  clearTimeout(late);
 }
 
 /** The trace's four facts, or `unreadable` for a file that is not there. */

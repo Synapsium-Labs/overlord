@@ -160,7 +160,7 @@ export const TWG_REASON_WORDS: Readonly<Record<TwgStagingReason, string>> = {
   'host-unlisted': 'The CLI reached for a host that is not on the list, or for an address with no name.',
   dropped: 'The firewall stopped some of its traffic.',
   'refresh-failed': 'The sign-in could not be renewed.',
-  'refresh-timer': 'The sign-in renews only when it is asked to, so Overlord needs a timer for it.',
+  'refresh-timer': 'The sign-in renews only when it is asked to, so a timer has to ask for it.',
   'refresh-unmeasured': 'Whether the sign-in renews was not measured.',
   'trace-unmeasured': 'What the CLI wrote and reached was not recorded to the end.',
   'drops-unmeasured': 'What the firewall stopped was not counted.',

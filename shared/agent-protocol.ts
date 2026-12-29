@@ -1681,8 +1681,8 @@ export const TESTBOX_TWG_REQUEST_MS = TESTBOX_TWG_DEADLINE_MS + 60_000;
 
 export type TestboxTwgReq = { act: 'value' } | { act: 'send'; handle: string; signed: string; signature: string };
 
-/** The handle of one open box connection, the agent's own. */
-const TWG_HANDLE = /^[A-Za-z0-9_-]{1,64}$/;
+/** The handle of one open box connection: the agent's own word, which it only ever looks up among those it gave, so its length alone is held. */
+const isTwgHandle = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
 
 /** THE ONE READER of the op's request body: the value read, or `null` for any shape it does not accept. */
 export function readTestboxTwgReq(raw: unknown): TestboxTwgReq | null {
@@ -1690,7 +1690,7 @@ export function readTestboxTwgReq(raw: unknown): TestboxTwgReq | null {
   const keys = Object.keys(raw);
   if (raw['act'] === 'value') return keys.length === 1 ? { act: 'value' } : null;
   const { act, handle, signed, signature } = raw;
-  if (act !== 'send' || keys.length !== 4 || typeof handle !== 'string' || !TWG_HANDLE.test(handle) || !isTwgSignedPair(signed, signature)) return null;
+  if (act !== 'send' || keys.length !== 4 || !isTwgHandle(handle) || !isTwgSignedPair(signed, signature)) return null;
   return { act, handle, signed: signed as string, signature: signature as string };
 }
 
@@ -1716,7 +1716,7 @@ export function readTestboxTwgReply<R extends TestboxTwgReq>(raw: unknown, req: 
   if (!read.ok) return null;
   if (req.act === 'value') {
     const handle = rest['handle'];
-    if (read.value.t !== 'twg.value' || typeof handle !== 'string' || !TWG_HANDLE.test(handle)) return null;
+    if (read.value.t !== 'twg.value' || !isTwgHandle(handle)) return null;
     return { ok: true, reply: read.value, handle } as unknown as TestboxTwgReply<R>;
   }
   return read.value.t === 'twg.state' ? { ok: true, reply: read.value } as unknown as TestboxTwgReply<R> : null;

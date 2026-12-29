@@ -140,6 +140,10 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /** An object with exactly these keys. */
 const only = (v: unknown, keys: readonly string[]): v is Obj =>
   isObj(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(v, k));
+/** The fields of the three shapes that carry a moment, each held to its type: one more or one less there does not compile. */
+const SIGNED_FIELDS: Readonly<Record<keyof TwgStagingSigned, true>> = { act: true, key: true, jobId: true, value: true, expiresAt: true, manifest: true, start: true };
+const PROMPT_FIELDS: Readonly<Record<keyof TwgStagingPrompt, true>> = { url: true, code: true, expiresAt: true };
+const VALUE_FIELDS: Readonly<Record<keyof TwgValueFrame, true>> = { t: true, value: true, expiresAt: true };
 const word = <K extends string>(map: Record<K, true>, v: unknown): v is K => typeof v === 'string' && Object.prototype.hasOwnProperty.call(map, v);
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const exitOf = (v: unknown): v is number => count(v) && v <= 255;
@@ -177,7 +181,7 @@ export function readTwgStagingInput(text: string): TwgStagingStart | null {
 export function readTwgStagingSigned(text: string): (Omit<TwgStagingSigned, 'start'> & { start: unknown }) | null {
   let v: unknown;
   try { v = JSON.parse(text); } catch { return null; }
-  if (!only(v, ['act', 'key', 'jobId', 'value', 'expiresAt', 'manifest', 'start'])) return null;
+  if (!only(v, Object.keys(SIGNED_FIELDS))) return null;
   const { act, key, jobId: id, value, expiresAt, manifest, start } = v;
   if (!word(TWG_STAGING_ACT_MAP, act) || !hash(key) || !jobId(id) || typeof value !== 'string' || !count(expiresAt) || !manifestId(manifest)) return null;
   if ((act === 'start') !== (start !== null)) return null;
@@ -187,7 +191,7 @@ export function readTwgStagingSigned(text: string): (Omit<TwgStagingSigned, 'sta
 const PROMPT_CODE = /^[A-Z0-9]{4}-?[A-Z0-9]{4}$/;
 /** The device prompt: Atlassian's own activation page with that code and nothing else, so no other address reaches the operator. */
 export function readTwgStagingPrompt(v: unknown): TwgStagingPrompt | null {
-  if (!only(v, ['url', 'code', 'expiresAt'])) return null;
+  if (!only(v, Object.keys(PROMPT_FIELDS))) return null;
   const { url, code, expiresAt } = v;
   if (typeof code !== 'string' || !PROMPT_CODE.test(code) || !count(expiresAt) || typeof url !== 'string') return null;
   const at = /^https:\/\/auth\.atlassian\.com\/oauth\/activate\?user_code=([A-Z0-9-]{8,9})$/.exec(url)?.[1];
@@ -203,7 +207,7 @@ export function readTwgStagingShown(v: unknown): TwgStagingShown | null {
 
 const VALUE = /^[A-Za-z0-9_-]{43}$/;
 export function readTwgValueFrame(v: unknown): TwgValueFrame | null {
-  if (!only(v, ['t', 'value', 'expiresAt']) || v['t'] !== 'twg.value') return null;
+  if (!only(v, Object.keys(VALUE_FIELDS)) || v['t'] !== 'twg.value') return null;
   const { value, expiresAt } = v;
   return typeof value === 'string' && VALUE.test(value) && count(expiresAt) ? { t: 'twg.value', value, expiresAt } : null;
 }

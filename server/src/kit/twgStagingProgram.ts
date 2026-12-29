@@ -1,5 +1,5 @@
 // The Atlassian CLI's staging program (Kit wave 23 PR B, slice 4; spec docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, section
-// 5.3). Context C12 Kit. An ENTRY POINT of its own, never imported by the server: `twgStagingLauncher.ts`, the first process of the test box's
+// 5.3). L4 delivery, context C12 (Kit). An ENTRY POINT of its own, never imported by the server: `twgStagingLauncher.ts`, the first process of the test box's
 // unit `ccrc-testbox-twg-staging.service`, starts it under a trace, from the box's own release, as a user that owns nothing else.
 //
 // WHY IT IS A SERVER FILE (legitimately different, as `twgCaptureProgram.ts` is): it runs the binary through the server's own sign-in,
@@ -39,6 +39,9 @@ export const STAGING_REPORT = 'report.json';
 export const STAGING_SLOTS = 'slots';
 /** The name a file has until it is whole. */
 export const partOf = (name: string): string => `.${name}.part`;
+
+/** What the shared spawner starts a process with, here and in the launcher. */
+export const SPAWN_HOST: StdinSpawnHost = { spawn, signals: os.constants.signals };
 
 /** The report less the trace, which only the launcher can read. */
 export type TwgStagingMeasured = Omit<TwgStagingUnitReport, 'trace'>;
@@ -128,10 +131,10 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     const x = twgExecOf(binary, twgEnvOf(slot, call), call, argv);
     let pid: number | undefined;
     const kill = (): void => { if (pid !== undefined) try { process.kill(-pid, 'SIGKILL'); } catch { /* it has ended */ } };
-    const host: StdinSpawnHost = { signals: os.constants.signals, spawn: (f, a, o) => { const child = spawn(f, a, o); pid = child.pid; return child; } };
+    const watched: StdinSpawnHost = { signals: SPAWN_HOST.signals, spawn: (f, a, o) => { const child = SPAWN_HOST.spawn(f, a, o); pid = child.pid; return child; } };
     if (!leaving) stop.addEventListener('abort', kill);
     try {
-      const out = await boundedStdinSpawn(host, x.file, x.argv, null, {
+      const out = await boundedStdinSpawn(watched, x.file, x.argv, null, {
         env: {}, timeoutMs: boundMs, killGraceMs: TWG_KILL_GRACE_MS, maxOutputBytes: TWG_MAX_STDOUT_BYTES, drainMs: TWG_DRAIN_MS, maxStderrBytes: TWG_MAX_STDERR_BYTES,
       });
       if (out.kind === 'not-started') throw new Error('the CLI did not start');
