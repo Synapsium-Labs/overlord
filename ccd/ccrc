@@ -7978,7 +7978,7 @@ cmd_kit() {
     jq .document <<< "$out"
     exit $?
   fi
-  old='select(type == "object" and .ok == false) | if .error == "not-found" or (.error == "unauthenticated" and .detail == null) then "server" elif .error == "unknown-verb" then "client" else empty end'
+  old='select(type == "object" and .ok != true) | if .error == "not-found" or (.error == "Not Found" and .statusCode == 404) or (.error == "unauthenticated" and .detail == null) then "server" elif .error == "unknown-verb" then "client" else empty end'
   case "$(jq -r "$old" <<< "$out" 2>/dev/null)" in
     server) _ccrc_die "kit show: the server is older than this command and has no kit document, so the kit was not read; update the server" ;;
     client) _ccrc_die "kit show: $api is older than this command and cannot ask for the kit document, so the kit was not read; update this box" ;;

@@ -157,18 +157,17 @@ function readLayers(p: Problems, v: unknown): void {
 }
 
 /** THE ONE READER of the kit document's text, on every side: the document as it was given, or every problem with its path and its
- *  word. The size is asked first, in bytes, before anything is parsed. A document of another version is refused by that alone: this
- *  build does not know its fields. */
+ *  word. The size is asked first, in bytes, before anything is parsed. A document of another version (any value but the number 1,
+ *  whatever its type) is refused by that alone: this build does not know its fields. */
 export function readKitDocument(text: string): KitDocumentRead {
   const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [{ path, word }] });
   if (utf8Bytes(text) > KIT_DOCUMENT_MAX_BYTES) return refuse('', 'too-large');
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return refuse('', 'bad-document'); }
   if (!isObj(doc)) return refuse('', 'bad-document');
-  if (typeof doc['version'] === 'number' && doc['version'] !== KIT_DOCUMENT_VERSION) return refuse('version', 'document-version');
+  if (Object.hasOwn(doc, 'version') && doc['version'] !== KIT_DOCUMENT_VERSION) return refuse('version', 'document-version');
   const p = new Problems();
   p.keys('', doc, ['version', 'storeDigest', 'sources', 'packages', 'layers']);
-  p.typed('', doc, 'version', (v) => typeof v === 'number');
   p.typed('', doc, 'storeDigest', isText);
   if (Object.hasOwn(doc, 'sources')) readLines(p, 'sources', doc['sources'], (at, o) => readSource(p, at, o));
   if (Object.hasOwn(doc, 'packages')) readLines(p, 'packages', doc['packages'], (at, o) => readPackage(p, at, o));
