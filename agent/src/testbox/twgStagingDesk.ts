@@ -91,8 +91,9 @@ const ownerOf = (dir: string): number | null => { try { const s = lstatSync(dir)
 const clear = (file: string): void => { try { unlinkSync(file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; } };
 
 const count = (v: string | undefined): number | null => (v !== undefined && /^[0-9]{1,15}$/.test(v) ? Number(v) : null);
-/** The packets the firewall refused this run, or null when either count is missing, or the counter began again between them (a firewall
- *  reload does that). */
+/** The packets the firewall refused this run, or null when either count is missing or the second is the smaller: a firewall reload in between
+ *  begins the count again. One from a count of 0 goes back nowhere, so root's step writes no second count where it can tell of the reload
+ *  (`deploy/testbox/bin/twg-staging-net` says when it cannot). */
 export function droppedOf(text: string): number | null {
   const f = tabFields(text);
   const before = count(f.get('before'));
@@ -126,14 +127,17 @@ export class TwgStagingDesk {
   /** The run under way has ended (a takeover waits on it). */
   async settled(): Promise<void> { while (this.job !== null) await this.job.over; }
 
-  /** At the service's start: a unit that runs is no job of this process, so it is stopped, and the box is held until it has. */
+  /** At the service's start: a unit that runs is no job of this process, so it is stopped, and the box is held until it has. Where none does,
+   *  a values' file still standing is of a run that a power cut ended, and goes: it serves no other run. */
   async start(): Promise<void> {
-    if (!await this.found()) return;
-    this.leftOver = true;
-    this.log('a run of a former service was found, and is stopped');
-    await this.stop();
-    if (!await this.found()) this.leftOver = false;
-    else void this.waitForLeftOver();
+    if (await this.found()) {
+      this.leftOver = true;
+      this.log('a run of a former service was found, and is stopped');
+      await this.stop();
+      if (await this.found()) { void this.waitForLeftOver(); return; }
+      this.leftOver = false;
+    }
+    try { clear(path.join(this.d.root, 'specs', STAGING_INPUT)); } catch (e) { this.log(`the values of a former run were not removed: ${e instanceof Error ? e.message : String(e)}`); }
   }
 
   private async waitForLeftOver(): Promise<void> {

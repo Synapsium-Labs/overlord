@@ -65,8 +65,9 @@ const v4 = (address: string, port = 443, result = '-1 EINPROGRESS (Operation now
 
 describe('real strace text', () => {
   it('is read whole: calls that came back later, a thread, a pty, UNIX sockets and a killed process, with each act outside the slots counted', () => {
-    // Outside: the folder made beside the slots, the file written through the run's own link into it, and the write a wall refused.
-    expect(seen(REAL)).toEqual({ state: 'complete', hosts: ['host-a.example.invalid'], unnamed: 0, outside: 3 });
+    // Outside: the folder made beside the slots, the file written through the run's own link into it, and the write a wall refused. Unnamed:
+    // this machine's own two addresses, both refused; its resolver's is a third and is named by the question.
+    expect(seen(REAL)).toEqual({ state: 'complete', hosts: ['host-a.example.invalid'], unnamed: 2, outside: 3 });
   });
   it('a trace that ends before a process does is ended early, whichever process it is, and a call it cut off still counts', () => {
     expect(seen(REAL.slice(0, -1)).state).toBe('ended-early');
@@ -129,6 +130,18 @@ describe('a host', () => {
     expect(one('sendto(9<UDP:[2]>, "x", 1, 0, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.8")}, 16) = 1').unnamed).toBe(1);
     const mapped = 'connect(9<TCPv6:[2]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "::ffff:192.0.2.7", &sin6_addr), sin6_scope_id=0}, 28) = 0';
     expect(one(...resolves('api.atlassian.com', [192, 0, 2, 7]), mapped).unnamed).toBe(0);
+  });
+  it('counts each address of this machine tried on a port other than the resolver\'s, whether it was reached or not, and whatever name an answer gave it', () => {
+    for (const result of ['0', '-1 EINPROGRESS (Operation now in progress)', '-1 ECONNREFUSED (Connection refused)', '-1 EPERM (Operation not permitted)']) {
+      expect(one(v4('127.0.0.1', 4873, result)).unnamed, result).toBe(1);
+    }
+    for (const address of ['127.0.0.53', '127.9.9.9', '0.0.0.0']) expect(one(v4(address, 4873)).unnamed, address).toBe(1);
+    const v6 = (address: string): string => `connect(9<TCPv6:[2]>, {sa_family=AF_INET6, sin6_port=htons(4873), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "${address}", &sin6_addr), sin6_scope_id=0}, 28) = 0`;
+    for (const address of ['::1', '::', '::ffff:127.0.0.1']) expect(one(v6(address)).unnamed, address).toBe(1);
+    expect(one(v4('127.0.0.1', 4873), v4('127.0.0.1', 80), v6('::1')).unnamed, 'each address once').toBe(2);
+    expect(one(...resolves('api.atlassian.com', [127, 0, 0, 1]), v4('127.0.0.1'))).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'], unnamed: 1 });
+    // The resolver's own contact stays what it was: read from its question.
+    expect(one(...resolves('api.atlassian.com', [192, 0, 2, 7]).map((l) => l.replaceAll('192.0.2.53', '127.0.0.53')), v4('192.0.2.7'))).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'] });
   });
   it('counts a resolver\'s socket on which no question was read, a stream one among them, and one used again without one', () => {
     const ask = 'connect(4<UDP:[1]>, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("192.0.2.53")}, 16) = 0';

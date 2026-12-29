@@ -27,7 +27,11 @@ function rig(o: { full?: boolean } = {}) {
     read: (kind) => (rows.has(kind) ? { kind: 'read', value: JSON.parse(rows.get(kind)!) as unknown } : { kind: 'absent' }),
     write: (kind, value) => { if (failing.has(kind)) return false; rows.set(kind, JSON.stringify(value)); return true; },
   };
-  const box = { say: ((f) => (f.act === 'start' ? { known: true, step: 'sign-in', prompt: PROMPT } : { known: true, step: 'reads' })) as Say, value: null as TestboxTwgFailure | null, off: false };
+  const box = {
+    say: ((f) => (f.act === 'start' ? { known: true, step: 'sign-in', prompt: PROMPT } : { known: true, step: 'reads' })) as Say, value: null as TestboxTwgFailure | null, off: false,
+    /** What happens while a value is on its way, and while the answer to a frame is. */
+    valueWait: async (): Promise<void> => undefined, answerWait: async (_f: Sent): Promise<void> => undefined,
+  };
   const sent: Sent[] = [];
   const passed = vi.fn(async () => undefined);
   let last: Sent;
@@ -36,11 +40,16 @@ function rig(o: { full?: boolean } = {}) {
       records, signingOff: () => box.off, host: () => 'elsewhere', contractHolds: () => true, pins: STAGING_PINS, now: () => 7, pollMs: 5, passed,
       sign: (f) => { last = f; return { signed: JSON.stringify(f), signature: 'c2ln' }; },
       box: (async (req: { act: string }) => {
-        if (req.act === 'value') return box.value === null ? { ok: true, reply: { t: 'twg.value', value: 'v', expiresAt: 9 }, handle: 1 } : { ok: false, reason: box.value };
-        sent.push(last);
-        const a = box.say(last);
+        if (req.act === 'value') {
+          await box.valueWait();
+          return box.value === null ? { ok: true, reply: { t: 'twg.value', value: 'v', expiresAt: 9 }, handle: 1 } : { ok: false, reason: box.value };
+        }
+        const f = last;
+        sent.push(f);
+        await box.answerWait(f);
+        const a = box.say(f);
         return typeof a === 'string' ? { ok: false, reason: a }
-          : { ok: true, reply: { t: 'twg.state', jobId: last.jobId, refusal: null, known: false, step: null, prompt: null, end: null, report: null, ...a } };
+          : { ok: true, reply: { t: 'twg.state', jobId: f.jobId, refusal: null, known: false, step: null, prompt: null, end: null, report: null, ...a } };
       }) as unknown as TwgStagingDeps['box'],
     };
     const s = makeTwgStaging(deps);
@@ -126,6 +135,149 @@ describe('a run under way', () => {
     const n = r.sent.length;
     await vi.waitFor(() => { expect(r.sent.length).toBeGreaterThan(n); });
     expect(r.sent.slice(n - 1).every((f) => f.act === 'cancel' && f.jobId === job)).toBe(true);
+  });
+});
+
+describe('a stop while the start is under way', () => {
+  /** A wait the case ends, and the moment it began. */
+  const gate = () => {
+    let [begin, open] = [(): void => undefined, (): void => undefined];
+    const begun = new Promise<void>((r) => { begin = r; });
+    const opened = new Promise<void>((r) => { open = r; });
+    return { begun, open: () => open(), wait: async (): Promise<void> => { begin(); await opened; } };
+  };
+  const STOPPED = { kind: 'refused', word: 'twg-staging-stopped' };
+
+  it('and its value on the way ends the job there: no frame leaves, and no older record is written back over it', async () => {
+    const r = rig();
+    const s = r.up();
+    // An older run that ended, which is what a start that never left puts back.
+    await run(r, {});
+    const older = r.record('staging-job')!['id'];
+    const g = gate();
+    r.box.valueWait = g.wait;
+    const t = r.up();
+    const n = r.sent.length;
+    const starting = t.start(STAGING_START);
+    await g.begun;
+    expect(await t.cancel()).toEqual({ kind: 'asked', cancelled: true });
+    // The start that was stopped has not been answered yet, so another one waits for it.
+    expect(await t.start(STAGING_START)).toEqual({ kind: 'refused', word: 'twg-busy' });
+    g.open();
+    expect(await starting).toEqual(STOPPED);
+    expect(r.sent.length, 'nothing was sent').toBe(n);
+    expect(t.answer().job).toMatchObject({ end: 'cancelled', step: 'ended', grantMayRemain: false });
+    expect(r.record('staging-job')).toMatchObject({ end: 'cancelled', start: null });
+    expect(r.record('staging-job')!['id']).not.toBe(older);
+    await s.stop();
+  });
+  it('and its value never coming leaves the stop standing too', async () => {
+    const r = rig();
+    const g = gate();
+    r.box.valueWait = g.wait;
+    r.box.value = 'transport';
+    const s = r.up();
+    const starting = s.start(STAGING_START);
+    await g.begun;
+    await s.cancel();
+    g.open();
+    expect(await starting).toEqual(STOPPED);
+    expect(r.record('staging-job')).toMatchObject({ end: 'cancelled' });
+  });
+  it.each<[string, Say]>([
+    ['the start is answered with its code', () => ({ known: true, step: 'sign-in', prompt: PROMPT })],
+    ['the start\'s answer is lost', () => 'timeout'],
+  ])('and its frame sent tells the box, and follows the run until the box says it ended: %s', async (_name, answered) => {
+    const r = rig();
+    const g = gate();
+    let up = false;
+    r.box.answerWait = async (f) => { if (f.act === 'start') { await g.wait(); up = true; } };
+    // Until the start has reached the box, the box knows no such job.
+    r.box.say = (f) => (f.act === 'start' ? answered(f) : up ? { known: true, step: 'sign-out' } : { known: false });
+    const s = r.up();
+    const starting = s.start(STAGING_START);
+    await g.begun;
+    expect(await s.cancel()).toEqual({ kind: 'asked', cancelled: true });
+    expect(r.sent.map((f) => f.act)).toEqual(['start', 'cancel']);
+    expect(s.answer().job, 'a box that has not read the start yet ends nothing').toMatchObject({ end: null });
+    g.open();
+    const said = await starting;
+    expect(said).toEqual(STOPPED);
+    expect(JSON.stringify(said)).not.toContain(CODE);
+    const n = r.sent.length;
+    await vi.waitFor(() => { expect(r.sent.length).toBeGreaterThan(n + 1); });
+    expect(r.sent.slice(1).every((f) => f.act === 'cancel' && f.start === null)).toBe(true);
+    expect(s.answer().job).toMatchObject({ end: null, step: 'sign-out' });
+    r.box.say = ended(null, 'cancelled');
+    await settled(s);
+    expect(s.answer().job).toMatchObject({ end: 'cancelled' });
+  });
+  it('and its frame refused by the box ends the job as stopped, with nothing signed in anywhere', async () => {
+    const r = rig();
+    const g = gate();
+    r.box.answerWait = async (f) => { if (f.act === 'start') await g.wait(); };
+    r.box.say = (f) => (f.act === 'start' ? { refusal: 'twg-box-busy' } : { known: false });
+    const s = r.up();
+    const starting = s.start(STAGING_START);
+    await g.begun;
+    await s.cancel();
+    g.open();
+    expect(await starting).toEqual(STOPPED);
+    expect(r.record('staging-job')).toMatchObject({ end: 'cancelled', grantMayRemain: false });
+  });
+  it('that the box answered with the end leaves that end standing when the start\'s own answer is lost', async () => {
+    const r = rig();
+    const g = gate();
+    r.box.answerWait = async (f) => { if (f.act === 'start') await g.wait(); };
+    r.box.say = (f) => (f.act === 'start' ? 'timeout' : ended(null, 'cancelled')());
+    const s = r.up();
+    const starting = s.start(STAGING_START);
+    await g.begun;
+    await s.cancel();
+    const end = r.record('staging-job');
+    expect(end).toMatchObject({ end: 'cancelled' });
+    g.open();
+    expect(await starting).toEqual(STOPPED);
+    expect(r.record('staging-job')).toEqual(end);
+  });
+});
+
+describe('a start', () => {
+  it('that brought no prompt is told to stop', async () => {
+    const r = rig();
+    r.box.say = (f) => (f.act === 'start' ? { known: true, step: 'sign-in' } : { known: true, step: 'sign-out' });
+    const s = r.up();
+    expect(await s.start(STAGING_START)).toEqual({ kind: 'refused', word: 'twg-sign-in-unreadable' });
+    await vi.waitFor(() => { expect(r.sent.length).toBeGreaterThan(2); });
+    expect(r.sent.slice(1).every((f) => f.act === 'cancel')).toBe(true);
+  });
+  it('whose record could not be written is refused, and nothing is sent', async () => {
+    const r = rig();
+    r.failing.add('staging-job');
+    const s = r.up();
+    expect(await s.start(STAGING_START)).toEqual({ kind: 'refused', word: 'write-failed' });
+    expect(s.answer().job).toBeNull();
+    expect(r.sent).toEqual([]);
+  });
+  it('is not signed when the operator turned signing off while its value was on the way', async () => {
+    const r = rig();
+    r.box.valueWait = async () => { r.box.off = true; };
+    const s = r.up();
+    expect(await s.start(STAGING_START)).toEqual({ kind: 'refused', word: 'twg-signing-off' });
+    expect(r.sent).toEqual([]);
+    expect(s.answer().job).toBeNull();
+  });
+  it('is not taken from an answer that names another job, and neither is a step or an end', async () => {
+    const other = 'f'.repeat(32);
+    const r = rig();
+    const s = r.up();
+    const job = await begun(s);
+    r.box.say = () => ({ jobId: other, known: true, step: 'ended', end: 'failed' });
+    await vi.waitFor(() => { expect(s.answer().job).toMatchObject({ id: job, trouble: 'twg-unreadable' }); });
+    expect(s.answer().job).toMatchObject({ step: 'sign-in', end: null });
+    const q = rig();
+    q.box.say = (f) => (f.act === 'start' ? { jobId: other, known: true, step: 'sign-in', prompt: PROMPT } : { known: true, step: 'sign-out' });
+    expect(await q.up().start(STAGING_START)).toEqual({ kind: 'refused', word: 'twg-unreadable' });
   });
 });
 

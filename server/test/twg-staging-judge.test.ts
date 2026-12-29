@@ -33,6 +33,7 @@ describe('the verdict', () => {
   it('fails a file any other user may touch, by any bit, and a host outside the list or one no answer named', () => {
     for (const mode of ['640', '604', '610', '601', '4604', '620']) expect(why({ slot: [{ file: 'config/a', mode, keys: [] }] }), mode).toEqual(['file-readable']);
     for (const mode of ['600', '400', '700']) expect(why({ slot: [{ file: 'config/a', mode, keys: [] }] }), mode).toEqual([]);
+    expect(why({ slot: [] }), 'a listing that brought nothing').toEqual(['file-readable']);
     const { trace } = passingReport(JOB);
     for (const h of ['as.atlassian.com', 'atlassian.com', 'api.atlassian.com.example']) expect(why({ trace: { ...trace, hosts: [...trace.hosts, h] } }), h).toEqual(['host-unlisted']);
     expect(why({ trace: { ...trace, unnamed: 1 } })).toEqual(['host-unlisted']);

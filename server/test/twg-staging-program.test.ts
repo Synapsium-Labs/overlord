@@ -5,22 +5,31 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TWG_MANIFEST } from '../../shared/twgManifest.js';
-import { twgStagingInputText } from '../../shared/twgStaging.js';
+import { TWG_MANIFEST, type TwgOpName } from '../../shared/twgManifest.js';
+import { twgGrantMayRemain, twgStagingInputText } from '../../shared/twgStaging.js';
+import { twgArgvOf, twgEnvOf } from '../src/kit/twgPolicy.js';
+import { twgStagingReasonsOf } from '../src/kit/twgStagingJudge.js';
 import { main as launch } from '../src/kit/twgStagingLauncher.js';
-import { STAGING_SLOTS, STAGING_STATE, stagingProgram } from '../src/kit/twgStagingProgram.js';
-import { STAGING_START } from './twgStagingFixture.js';
+import { STAGING_SLOTS, STAGING_STATE, stagingProgram, type TwgStagingMeasured } from '../src/kit/twgStagingProgram.js';
+import { passingReport, STAGING_START } from './twgStagingFixture.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const LINUX = process.platform === 'linux';
 const CODE = 'WXYZ-2345';
-/** Signs in once `approved` stands, answers every call, and writes down its words. With `swap` it changes the checked binary's bytes at the
- *  run that begins so, as another program that reached the file would. */
-const cli = (dir: string, binary: string, swap: string): string => String.raw`#!${process.execPath}
+/** Signs in once `approved` stands, answers every call, and writes down its words and what it was run with. With `swap` it changes the checked
+ *  binary's bytes at the run that begins so, as another program that reached the file would. `more` is the case's own code, which every run
+ *  goes through first; it sees \`slot\`, the slot's name, \`before\`, the slot and words of every earlier run, and sets \`done\` to answer itself. */
+const cli = (dir: string, binary: string, swap: string, more: string): string => String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path');
 const D = ${JSON.stringify(dir)}; const words = process.argv.slice(2).filter((a) => !a.startsWith('-')).join(' ');
+const slot = path.basename(path.dirname(process.env.TWG_CONFIG_DIR)); let done = false;
+let before = []; try { before = fs.readFileSync(D + '/execs', 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((e) => e.slot + ' ' + e.words); } catch {}
+fs.appendFileSync(D + '/execs', JSON.stringify({ slot, words, argv: process.argv.slice(2), env: process.env, cwd: process.cwd() }) + '\n');
 fs.appendFileSync(D + '/runs', words + '\n'); fs.appendFileSync(D + '/bins', fs.realpathSync(process.argv[1]) + '\n');
 const conf = process.env.TWG_CONFIG_DIR + '/auth.conf';
+const token = (t) => fs.writeFileSync(conf, JSON.stringify({ access_token: t, expires_at: Date.now() + 3600e3 }));
+${more}
+if (done) return;
 if (${JSON.stringify(swap)} !== '' && words.startsWith(${JSON.stringify(swap)})) { fs.chmodSync(${JSON.stringify(binary)}, 0o755); fs.appendFileSync(${JSON.stringify(binary)}, '// other bytes\n'); }
 if (words === 'login') {
   process.stdout.write('Visit: https://auth.atlassian.com/oauth/activate?user_code=${CODE}\nCode: ${CODE}\nOpen in browser? [Y/n] ');
@@ -32,13 +41,14 @@ else process.stdout.write(JSON.stringify({ ok: true, data: [{ key: 'PROJA-1', id
 const closing: (() => void)[] = [];
 afterEach(() => { for (const c of closing.splice(0)) c(); });
 
-function rig(o: { swap?: string; pin?: string; approve?: boolean } = {}) {
+interface Exec { slot: string; words: string; argv: string[]; env: Record<string, string>; cwd: string }
+function rig(o: { swap?: string; pin?: string; approve?: boolean; more?: string } = {}) {
   const dir = mkTmp('ccrc-twg-program-');
   const [store, runtime] = [path.join(dir, 'twg'), path.join(dir, 'run')];
   const binary = path.join(store, TWG_MANIFEST.id, 'twg');
   mkdirSync(path.dirname(binary), { recursive: true });
   mkdirSync(runtime, { mode: 0o710 });
-  const text = cli(dir, binary, o.swap ?? '');
+  const text = cli(dir, binary, o.swap ?? '', o.more ?? '');
   writeFileSync(binary, text);
   chmodSync(binary, 0o555);
   if (o.approve !== false) writeFileSync(path.join(dir, 'approved'), '');
@@ -51,6 +61,10 @@ function rig(o: { swap?: string; pin?: string; approve?: boolean } = {}) {
       store, runtime, manifest: TWG_MANIFEST.id, start: { ...STAGING_START, run }, pin: { version: TWG_MANIFEST.release.version, sha256: o.pin ?? createHash('sha256').update(text).digest('hex') },
     }, stop.signal, (l) => notes.push(l)),
     binary, bins: (): string[] => [...new Set(readFileSync(path.join(dir, 'bins'), 'utf8').split('\n').filter((l) => l !== ''))],
+    /** Every run's slot, words, arguments, environment and folder, and the same as `slot words` lines. */
+    execs: (): Exec[] => readFileSync(path.join(dir, 'execs'), 'utf8').split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as Exec),
+    lines(): string[] { return this.execs().map((e) => `${e.slot} ${e.words}`); },
+    hung: async (): Promise<void> => { for (const end = Date.now() + 30_000; !existsSync(path.join(dir, 'hung'));) { if (Date.now() > end) throw new Error('nothing hung'); await new Promise((d) => setTimeout(d, 20)); } },
     runs: (): string[] => (existsSync(path.join(dir, 'runs')) ? readFileSync(path.join(dir, 'runs'), 'utf8').split('\n').filter((l) => l !== '') : []),
     state: () => { try { return JSON.parse(readFileSync(path.join(runtime, STAGING_STATE), 'utf8')) as { step: string; prompt: { expiresAt: number } | null }; } catch { return null; } },
   };
@@ -88,6 +102,126 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) expect(statSync(f).mode & 0o111, f).toBe(0);
   }, 60_000);
+
+  it('runs the CLI with the arguments and the seven variables the builders give and nothing else, DO_NOT_TRACK among them, so the run digest speaks for what ran', async () => {
+    const r = rig();
+    await r.go('full');
+    const op = (name: TwgOpName, inputs: Record<string, string>): string[] => twgArgvOf({ kind: 'op', op: name, inputs });
+    const act = (a: 'login' | 'refresh' | 'logout'): string[] => twgArgvOf({ kind: 'act', act: a });
+    const { project, hidden } = STAGING_START;
+    const [key, page, limit] = ['PROJA-1', '101', '1'];
+    // The stand-in answers one item to everything, keeps no expiry and gives no page token.
+    expect(r.execs().map((e) => [e.slot, e.argv])).toEqual([
+      ['first', act('refresh')], ['first', act('login')],
+      ['first', op('jira.project.list', { limit })], ['first', op('jira.project.get', { project })],
+      ['first', op('jira.workitem.search', { jql: `project = "${project}" ORDER BY created DESC`, limit })], ['first', op('jira.workitem.get', { key })],
+      ['first', op('jira.workitem.comments', { key, limit })], ['first', op('jira.workitem.transitions', { key })],
+      ['first', op('confluence.space.list', { limit })], ['first', op('confluence.page.search', { cql: 'type = page', limit })],
+      ['first', op('confluence.page.get', { page })], ['first', op('confluence.page.children', { page, limit })], ['first', op('confluence.page.comments', { page, limit })],
+      ['first', op('jira.workitem.comment.add', { key, body: 'A comment of the staging run.' })],
+      ['first', op('jira.workitem.create', { project, type: 'Task', summary: 'A work item of the staging run', description: 'Made by the staging run.' })],
+      ['first', op('jira.workitem.transition', { key, to: 'To do' })],
+      ['first', op('jira.workitem.get', { key: `${project}-99999999` })], ['first', op('jira.workitem.get', { key: hidden })],
+      ['skills', ['skills', 'refresh']], ['copy', act('logout')],
+      ['copy', op('jira.project.list', { limit })], ['first', op('jira.project.list', { limit })], ['copy', act('refresh')], ['first', act('logout')],
+    ]);
+    for (const e of r.execs()) {
+      const slot = path.join(r.runtime, STAGING_SLOTS, e.slot);
+      const call = e.env['TMPDIR']!;
+      expect(call.startsWith(path.join(slot, 'tmp', 'call-')), call).toBe(true);
+      expect(e.env, e.words).toEqual({ ...twgEnvOf(slot, call) });
+      expect(e.env['DO_NOT_TRACK']).toBe('1');
+      expect(e.cwd).toBe(call);
+    }
+  }, 60_000);
+
+  /** Leaves a file anybody may read in the run's slot. */
+  const LOOSE = "fs.writeFileSync(process.env.TWG_CACHE_DIR + '/late', 'x'); fs.chmodSync(process.env.TWG_CACHE_DIR + '/late', 0o644);";
+  const own = (): void => { const was = process.umask(0o077); closing.push(() => { process.umask(was); }); };
+  /** What the judge says of the files a report lists. */
+  const readable = (slot: TwgStagingMeasured['slot']): boolean => twgStagingReasonsOf(passingReport('a'.repeat(32), { slot })).includes('file-readable');
+
+  it.each<[string, 'full' | 'limited', string]>([
+    ['right after the sign-in, and gone by the last listing', 'limited', `if (words === 'login') { ${LOOSE} } else if (words.startsWith('jira workitem comment add')) fs.rmSync(process.env.TWG_CACHE_DIR + '/late');`],
+    ['the first slot, once the copy has signed out', 'full', `if (slot === 'first' && words.startsWith('jira project list') && before.includes('copy logout')) { ${LOOSE} }`],
+    ['the copy, which the third slot does not show', 'full', `if (slot === 'copy' && words.startsWith('jira project list') && !before.includes('copy logout')) { ${LOOSE} } if (slot === 'skills') fs.rmSync(process.env.TWG_CACHE_DIR + '/late', { force: true });`],
+    ['the third slot, before it is removed', 'full', `if (slot === 'skills') { ${LOOSE} }`],
+    ['the first slot of a limited run, in its last call', 'limited', `if (words.startsWith('jira workitem comment add')) { ${LOOSE} }`],
+  ])('lists the files after the sign-in and again before each sign-out, so one readable at either is a failed check: %s', async (_name, run, more) => {
+    own();
+    // A token with an expiry, so that the copy has a last use before its sign-out.
+    const renewing = "if (slot === 'first' && words.startsWith('jira project get')) token('a');";
+    const clean = await rig({ more: renewing }).go(run);
+    expect(clean.slot.length).toBeGreaterThan(0);
+    expect(readable(clean.slot), JSON.stringify(clean.slot)).toBe(false);
+    const report = await rig({ more: `${renewing}\n${more}` }).go(run);
+    expect(report.slot).toContainEqual({ file: 'cache/late', mode: '644', keys: [] });
+    expect(readable(report.slot)).toBe(true);
+    // An entry both listings found is there once.
+    expect(new Set(report.slot.map((f) => JSON.stringify(f))).size).toBe(report.slot.length);
+  }, 60_000);
+
+  it.each([
+    ['is empty', "fs.rmSync(conf);"],
+    ['cannot be made', "fs.rmSync(process.env.TWG_CACHE_DIR, { recursive: true }); fs.writeFileSync(process.env.TWG_CACHE_DIR, 'x');"],
+  ])('takes a second listing that %s as a failed check, whatever the first one found, and signs out all the same', async (_name, spoil) => {
+    own();
+    const report = await rig({ more: `if (words.startsWith('jira workitem comment add')) { ${spoil} }` }).go('limited');
+    expect(report.signIn.completed).toBe(true);
+    expect(report.slot).toEqual([]);
+    expect(readable(report.slot)).toBe(true);
+    expect(report.logout).toEqual([{ slot: 'first', answered: true, exit: 0 }]);
+  }, 60_000);
+
+  const HANGS = "done = true; fs.writeFileSync(D + '/hung', ''); setInterval(() => {}, 1000);";
+  it('signs out of every open slot and sends the report where the last step cannot be shown', async () => {
+    const r = rig({ more: `if (slot === 'skills') { fs.rmSync(D + '/run/state.json'); fs.mkdirSync(D + '/run/state.json'); ${HANGS} }` });
+    const going = r.go('full');
+    await r.hung();
+    r.stop.abort();
+    const report = await going;
+    expect(statSync(path.join(r.runtime, STAGING_STATE)).isDirectory()).toBe(true);
+    expect(r.notes.join('\n')).toContain('the step could not be shown');
+    expect(r.lines().slice(-2)).toEqual(['copy logout', 'first logout']);
+    expect(report.logout).toEqual([{ slot: 'copy', answered: true, exit: 0 }, { slot: 'first', answered: true, exit: 0 }]);
+  }, 60_000);
+
+  it('asks the copy to sign out once more at the end where its first sign-out failed, though its refresh brought nothing', async () => {
+    const r = rig({ more: "if (slot === 'copy' && words === 'logout' && !before.includes('copy logout')) { done = true; process.exitCode = 1; }" });
+    const report = await r.go('full');
+    expect(r.lines().slice(-2)).toEqual(['copy logout', 'first logout']);
+    expect(report.logout).toEqual([{ slot: 'copy', answered: true, exit: 0 }, { slot: 'first', answered: true, exit: 0 }]);
+  }, 60_000);
+
+  describe('a refresh that brings the copy a new token after its own sign-out', () => {
+    const RENEWS = "if (slot === 'copy' && words === 'auth refresh' && before.includes('copy logout')) token('b');";
+    const ofCopy = (lines: string[]): string[] => lines.filter((l) => l.startsWith('copy '));
+    it('is followed by one more sign-out of the copy, and none follows a refresh that brought nothing', async () => {
+      const r = rig({ more: RENEWS });
+      const report = await r.go('full');
+      expect(report.refresh?.copyAfterLogout).toEqual({ kind: 'changed' });
+      expect(ofCopy(r.lines()).slice(-2)).toEqual(['copy auth refresh', 'copy logout']);
+      expect(report.logout).toHaveLength(2);
+      expect(twgGrantMayRemain(report)).toBe(false);
+      const none = rig();
+      expect((await none.go('full')).refresh?.copyAfterLogout).toEqual({ kind: 'unmeasured' });
+      expect(ofCopy(none.lines()).filter((l) => l === 'copy logout')).toHaveLength(1);
+    }, 60_000);
+    it('and whose last sign-out fails leaves a report that says the grant may remain', async () => {
+      const report = await rig({ more: `${RENEWS} if (slot === 'copy' && words === 'logout' && before.includes('copy logout')) { done = true; process.exitCode = 1; }` }).go('full');
+      expect(report.logout).toContainEqual({ slot: 'copy', answered: false, exit: 1 });
+      expect(report.logout).toHaveLength(2);
+      expect(twgGrantMayRemain(report)).toBe(true);
+    }, 60_000);
+    it('and is stopped before it answers is followed by that sign-out too', async () => {
+      const r = rig({ more: `${RENEWS.slice(0, RENEWS.indexOf(" token('b')"))} { token('b'); ${HANGS} }` });
+      const going = r.go('full');
+      await r.hung();
+      r.stop.abort();
+      await going;
+      expect(ofCopy(r.lines()).slice(-2)).toEqual(['copy auth refresh', 'copy logout']);
+    }, 60_000);
+  });
 
   it('makes one read and one write in a limited run, and signs out', async () => {
     const r = rig();
@@ -130,6 +264,34 @@ describe.runIf(LINUX)('the staging program', () => {
     for (const p of [slot, ...readdirSync(slot).map((f) => path.join(slot, f))]) expect(statSync(p).mode & 0o077, `${path.basename(p)} is ${mode(p)}`).toBe(0);
     r.approve();
     await going;
+  }, 60_000);
+
+  it.each<[string, object, number]>([
+    ['nothing it may not', {}, 0],
+    ['an entered value', { slot: [{ file: `config/${STAGING_START.project}`, mode: '600', keys: [] }] }, 1],
+    ['a word outside the closed list', { slot: [{ file: 'config/a', mode: '600', keys: ['two words of its own'] }] }, 1],
+  ])('its launcher prints a report only when it holds %s, and says what it refused nowhere', async (_name, over, code) => {
+    const dir = mkTmp('ccrc-twg-launcher-');
+    const [runtime, bin, input] = [path.join(dir, 'run'), path.join(dir, 'bin'), path.join(dir, 'input')];
+    for (const d of [runtime, bin]) mkdirSync(d);
+    writeFileSync(input, twgStagingInputText(STAGING_START));
+    const { jobId: _j, dropped: _d, removed: _r, trace: _t, ...measured } = passingReport('a'.repeat(32));
+    writeFileSync(path.join(dir, 'left'), JSON.stringify({ ...measured, ...over }));
+    // In the place of `strace`: leaves the two files the program would.
+    writeFileSync(path.join(bin, 'strace'), `#!/bin/sh\nprintf '{"step":"sign-out","prompt":null}' > "$RUNTIME_DIRECTORY/state.json"\ncp '${path.join(dir, 'left')}' "$RUNTIME_DIRECTORY/report.json"\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\n`);
+    chmodSync(path.join(bin, 'strace'), 0o755);
+    vi.stubEnv('PATH', `${bin}:/usr/bin:/bin`);
+    const [out, err] = [vi.spyOn(process.stdout, 'write').mockReturnValue(true), vi.spyOn(process.stderr, 'write').mockReturnValue(true)];
+    const was = process.umask();
+    closing.push(() => { process.umask(was); out.mockRestore(); err.mockRestore(); vi.unstubAllEnvs(); });
+    expect(await launch([path.join(dir, 'twg'), input], runtime)).toBe(code);
+    const said = (s: typeof out): string => s.mock.calls.map(([t]) => String(t)).join('');
+    if (code === 0) expect(JSON.parse(said(out))).toMatchObject({ slot: measured.slot });
+    else {
+      expect(said(out)).toBe('');
+      expect(said(err)).toContain('something no report may hold');
+    }
+    expect(said(out) + said(err)).not.toMatch(/PROJA|two words of its own/);
   }, 60_000);
 
   it('is started, and traced, under a umask that keeps every file it makes its own, whatever the system manager gave', async () => {

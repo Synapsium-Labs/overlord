@@ -137,11 +137,14 @@ export function twgSlotListing(slot: string, entered: TwgStagingEntered): TwgSta
   };
   const safe = (s: string, fits: (x: unknown) => boolean): string => { const m = masked(s); return fits(m) && !twgHoldsEntered([m], entered) ? m : TWG_OTHER_WORD; };
   const key = (s: string): string => (/\d{4}|[0-9a-f]{8}-/i.test(s) ? TWG_OTHER_WORD : safe(s, isTwgReportKey));
-  const files = twgSlotFiles(slot).map((f) => ({
+  return twgSlotListed(twgSlotFiles(slot).map((f) => ({
     file: safe(f, isTwgReportFile), mode: (lstatSync(path.join(slot, f)).mode & 0o7777).toString(8).padStart(3, '0'),
     keys: [...new Set(keysOf(textOf(path.join(slot, f))).map(key))].sort().slice(0, LIST_MAX),
-  }));
-  // A file another user could read is never the one a full list leaves out.
+  })));
+}
+/** One list of what several listings found: an entry that repeats another in every part is there once, and a file another user could read is
+ *  never the one a full list leaves out. */
+export function twgSlotListed(files: TwgStagingUnitReport['slot']): TwgStagingUnitReport['slot'] {
   const open = (m: string): boolean => (parseInt(m, 8) & 0o077) !== 0;
-  return files.sort((a, b) => Number(open(b.mode)) - Number(open(a.mode))).slice(0, LIST_MAX);
+  return [...new Map(files.map((f) => [JSON.stringify([f.file, f.mode, f.keys]), f])).values()].sort((a, b) => Number(open(b.mode)) - Number(open(a.mode))).slice(0, LIST_MAX);
 }

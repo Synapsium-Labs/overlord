@@ -6,7 +6,9 @@
 // the reader because each needs the other: `-f` puts a process number before every line, `-yy` follows a descriptor with what it stands for.
 //
 // WHEN IT CANNOT TELL, IT SAYS SO, AND NEVER IN THE RUN'S FAVOUR. A line of no known form makes the trace `unreadable`. A connection to an
-// address that no answer named is counted. A write refused by the unit's own walls is counted, since on the server nothing refuses it.
+// address that no answer named is counted. So is one to this machine itself on any port but the resolver's, whether it succeeded or not: the
+// unit's own fence drops it before the firewall could count it, and a local proxy could lead anywhere (D-10086). A write refused by the
+// unit's own walls is counted, since on the server nothing refuses it.
 
 import type { TwgStagingTrace, TwgTraceState } from '../../../shared/twgStaging.js';
 
@@ -170,6 +172,8 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
   const hosts = new Set<string>();
   const named = new Set<string>();
   const reached = new Set<string>();
+  /** This machine's own addresses that were tried on any port but a resolver's. No answer names one, whatever name it gave it. */
+  const here = new Set<string>();
   /** Sockets to a name resolver's port on which no question was read yet, by process and descriptor. */
   const unasked = new Set<string>();
   /** The first process and its threads. */
@@ -252,7 +256,7 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
           if (failed && !result!.startsWith('-1 EINPROGRESS')) continue;
           if (name === 'connect' && unasked.has(socket)) silent++;
           unasked.add(socket);
-        } else if (!onThisMachine(address)) reached.add(address);
+        } else (onThisMachine(address) ? here : reached).add(address);
       }
     }
     if (/^(?:send|recv)/.test(name) && !failed && !/<TCP/.test(args[0] ?? '')) {
@@ -303,7 +307,7 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
       for (const [pid, { name, text }] of held) call(pid, name, argsOf(text).args, null);
       held.clear();
       const state = bad || started.size === 0 ? 'unreadable' : [...started].every((p) => ended.has(p)) ? 'complete' : 'ended-early';
-      return { state, hosts: [...hosts].sort(), unnamed: [...reached].filter((a) => !named.has(a)).length + silent + unasked.size, outside };
+      return { state, hosts: [...hosts].sort(), unnamed: [...reached].filter((a) => !named.has(a)).length + here.size + silent + unasked.size, outside };
     },
   };
 }

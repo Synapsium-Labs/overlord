@@ -4,9 +4,9 @@
 import { createHash, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TWG_MANIFEST } from '../../shared/twgManifest.js';
-import { TWG_STAGING_DOMAIN, type TwgStagingAct, type TwgStagingStart, type TwgStagingStateFrame } from '../../shared/twgStaging.js';
+import { TWG_STAGING_DOMAIN, TWG_START_WAIT_MS, type TwgStagingAct, type TwgStagingStart, type TwgStagingStateFrame } from '../../shared/twgStaging.js';
 import { BOX_FILE_MAX } from '../src/testbox/boxFiles.js';
 import { boundedExec, SERVICE_PATH } from '../src/testbox/exec.js';
 import type { SystemManager, UnitEnd } from '../src/testbox/systemd.js';
@@ -31,8 +31,10 @@ async function until(fn: () => boolean, what: string, ms = 15_000): Promise<void
   for (const end = Date.now() + ms; !fn();) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
 }
 
-/** A desk whose unit does what `runs` says once it starts, and ends when it is stopped or `end` is called. */
-function rig(o: { runs?: (shown: string) => unknown; ownerOf?: (dir: string) => number | null; ignoresStop?: boolean } = {}) {
+/** A desk whose unit does what `runs` says once it starts, and ends when it is stopped or `end` is called. `launching` is waited for before the
+ *  unit runs, and a stop before then finds nothing to stop; `deafTo` is how many stops of a running unit do nothing; `silent`: the system
+ *  manager does not say whether the unit runs. */
+function rig(o: { runs?: (shown: string) => unknown; ownerOf?: (dir: string) => number | null; ignoresStop?: boolean; launching?: Promise<void>; deafTo?: number; silent?: boolean } = {}) {
   const dir = mkTmp('ccrc-twg-desk-');
   const [root, runtime, keyFile] = [path.join(dir, 'box'), path.join(dir, 'run'), path.join(dir, 'server-key.pub')];
   for (const d of ['out/twg-staging', 'specs']) mkdirSync(path.join(root, d), { recursive: true });
@@ -43,11 +45,12 @@ function rig(o: { runs?: (shown: string) => unknown; ownerOf?: (dir: string) => 
   const log: string[] = [];
   const unit = { started: 0, stops: 0, live: false, freed: 0 };
   let ending: ((e: UnitEnd) => void) | null = null;
+  let deaf = o.deafTo ?? 0;
   const end = (e: UnitEnd = { exit: 0, result: 'success' }): void => { unit.live = false; rmSync(runtime, { recursive: true, force: true }); ending?.(e); ending = null; };
   const sys = {
-    run: async () => { unit.started += 1; unit.live = true; mkdirSync(runtime); await (o.runs ?? ((f) => writeFileSync(f, JSON.stringify({ step: 'sign-in', prompt: PROMPT }))))(shown); return new Promise<UnitEnd>((r) => { ending = r; }); },
-    stop: async () => { unit.stops += 1; if (o.ignoresStop !== true) end(); },
-    active: async () => unit.live, loaded: async () => true,
+    run: async () => { unit.started += 1; await o.launching; unit.live = true; mkdirSync(runtime); await (o.runs ?? ((f) => writeFileSync(f, JSON.stringify({ step: 'sign-in', prompt: PROMPT }))))(shown); return new Promise<UnitEnd>((r) => { ending = r; }); },
+    stop: async () => { unit.stops += 1; if (unit.live && deaf > 0) deaf -= 1; else if (unit.live && o.ignoresStop !== true) end(); },
+    active: async () => { if (o.silent === true) throw new Error('no answer'); return unit.live; }, loaded: async () => true,
   } as unknown as SystemManager;
   const desk = new TwgStagingDesk({
     sys, root, runtimeDir: runtime, serverKeyFile: keyFile, now: () => 1_000, manifest: TWG_MANIFEST.id, holdsCli: () => true, terminalStands: () => true,
@@ -61,7 +64,7 @@ function rig(o: { runs?: (shown: string) => unknown; ownerOf?: (dir: string) => 
     const signed = JSON.stringify({ act: what, key, jobId, value, expiresAt, manifest: TWG_MANIFEST.id, start: what === 'start' ? start : null });
     return desk.take({ t: 'twg.staging', signed, signature: sign(null, Buffer.from(`${TWG_STAGING_DOMAIN}\n${signed}`), privateKey).toString('base64') }, conn);
   };
-  return { dir, root, runtime, out, shown, desk, unit, log, act, end };
+  return { dir, root, runtime, out, shown, desk, unit, log, act, end, input: path.join(root, 'specs', 'twg-staging') };
 }
 
 describe('the file the unit shows', () => {
@@ -150,6 +153,55 @@ describe('one job', () => {
     expect(await starting).toMatchObject({ end: 'cancelled', prompt: null });
     expect(r.unit.started).toBe(0);
   });
+  it('cancelled while its unit is starting is stopped again once it runs, and its code goes to nobody', async () => {
+    let launch = (): void => undefined;
+    // The first stop finds no unit yet, and the next two do not end it, so the prompt stands for a while on a cancelled run.
+    const r = rig({ launching: new Promise<void>((done) => { launch = done; }), deafTo: 2 });
+    const starting = r.act('start');
+    await until(() => r.unit.started === 1, 'the start');
+    expect(await r.act('cancel')).toMatchObject({ known: true, prompt: null });
+    const before = r.unit.stops;
+    expect(before).toBeGreaterThan(0);
+    launch();
+    const said = await starting;
+    expect(said).toMatchObject({ known: true, end: 'cancelled', prompt: null });
+    expect(JSON.stringify(said)).not.toContain(PROMPT.code);
+    expect(r.unit.stops).toBeGreaterThan(before + 1);
+    expect(r.unit.live).toBe(false);
+    expect(r.log.join('\n')).not.toContain(PROMPT.code);
+  });
+  it('that shows no prompt in time is stopped, and ends as failed', async () => {
+    const r = rig({ runs: (f) => { writeFileSync(f, JSON.stringify({ step: 'starting', prompt: null })); } });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const starting = r.act('start');
+      await vi.advanceTimersByTimeAsync(TWG_START_WAIT_MS - 1_000);
+      expect(r.unit).toMatchObject({ started: 1, stops: 0, live: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(r.unit).toMatchObject({ stops: 1, live: false });
+      expect(await starting).toMatchObject({ refusal: null, known: true, prompt: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+    } finally { vi.useRealTimers(); }
+    expect(await r.act('ask')).toMatchObject({ known: true, end: 'failed', report: null });
+    expect(r.desk.held()).toBe(false);
+  });
+  it.each<[string, object]>([
+    ['an entered value', { slot: [{ file: `config/${START.project}`, mode: '600', keys: [] }] }],
+    ['a word outside the closed list', { slot: [{ file: 'config/a', mode: '600', keys: ['two words of its own'] }] }],
+  ])('whose report holds %s ends as refused, and what it held is in no answer, file or log line', async (_name, over) => {
+    const text = JSON.stringify({ ...REPORT, ...over });
+    const r = rig();
+    await r.act('start');
+    writeFileSync(path.join(r.out, 'stdout'), text);
+    writeFileSync(path.join(r.out, 'dropped'), 'before\t3\nafter\t3\n');
+    r.end();
+    await until(() => !r.desk.held(), 'the end');
+    const said = await r.act('ask');
+    expect(said).toMatchObject({ known: true, end: 'report-refused', report: null });
+    for (const heard of [JSON.stringify(said), readFileSync(path.join(r.out, 'finished'), 'utf8'), r.log.join('\n')]) {
+      expect(heard).not.toMatch(/PROJA|two words of its own/);
+    }
+  });
   it('holds the box while its unit still runs after its end was told', async () => {
     const r = rig({ ignoresStop: true });
     await r.act('start');
@@ -162,6 +214,33 @@ describe('one job', () => {
     expect(await r.act('start', '2'.repeat(32))).toMatchObject({ refusal: 'twg-box-busy' });
     r.unit.live = false;
     await until(() => !r.desk.held(), 'the unit gone');
+  });
+});
+
+describe('the service\'s start', () => {
+  it('removes the values a run cut off by a power cut left, once the system manager says that no unit runs', async () => {
+    const r = rig();
+    writeFileSync(r.input, 'run\tfull\n');
+    await r.desk.start();
+    expect(existsSync(r.input)).toBe(false);
+    expect(r.unit.stops).toBe(0);
+    expect(r.desk.held()).toBe(false);
+  });
+  it('takes a system manager that does not answer as a unit still running: the box is held, and no start, removal or report follows', async () => {
+    const r = rig({ silent: true });
+    writeFileSync(r.input, 'run\tfull\n');
+    writeFileSync(path.join(r.out, 'stdout'), JSON.stringify(REPORT));
+    await r.desk.start();
+    expect(r.desk.held()).toBe(true);
+    expect(await r.act('start')).toMatchObject({ refusal: 'twg-box-busy', known: false });
+    expect(await r.act('ask')).toMatchObject({ known: false, end: null, report: null });
+    await new Promise((d) => setTimeout(d, 1_200));
+    expect(r.unit.stops, 'its stop is asked for again').toBeGreaterThan(1);
+    expect(r.desk.held()).toBe(true);
+    expect(r.unit.started).toBe(0);
+    expect(readFileSync(r.input, 'utf8')).toBe('run\tfull\n');
+    expect(existsSync(path.join(r.out, 'stdout'))).toBe(true);
+    expect(existsSync(path.join(r.out, 'finished'))).toBe(false);
   });
 });
 

@@ -10,6 +10,11 @@
 # the root steps below open the site's addresses before the run and close them after it, and count what the firewall refused. The unit has no
 # Slice=, because the firewall matches a cgroup at this depth.
 #
+# The firewall lets everything through on loopback, and the box's registry proxy listens there and reaches a host this unit may not. So the
+# two IPAddress lines fence the unit off this machine's own addresses, all but the one the name resolver answers on (D-10086). In systemd an
+# address in the allow list wins and one in neither list is let through, so what is outside stays the firewall's to rule and to count. What
+# this fence drops is not in that count; the trace's reader counts each such contact as one it cannot name.
+#
 # STANDARD OUTPUT is the run's report, one JSON text, and nothing else may write there, so what goes wrong goes to the journal. `file:` does
 # not empty the file (`truncate:` would, again for each command below, and wipe the report): the service removes the last one before a start.
 # UMask= is what that file is made with, so the service can read it, in a directory that is the service's alone; the program takes 0077 for
@@ -39,6 +44,8 @@ TimeoutStopSec=60s
 KillMode=mixed
 UMask=0022
 NFTSet=cgroup:inet:ccrc_testbox:twg_cg
+IPAddressDeny=127.0.0.0/8 ::1/128
+IPAddressAllow=127.0.0.53/32
 SystemCallArchitectures=native
 SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register
 SystemCallErrorNumber=EPERM

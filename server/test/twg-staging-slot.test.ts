@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, symlinkSync
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readTwgStagingInput, twgGrantMayRemain, twgHoldsEntered, twgStagingInputText, type TwgStagingStart } from '../../shared/twgStaging.js';
-import { copyTwgSlot, makeTwgDue, twgSignedInFacts, twgSlotFiles, twgSlotListing, twgTokenMark } from '../src/kit/twgStagingSlot.js';
+import { copyTwgSlot, makeTwgDue, twgSignedInFacts, twgSlotFiles, twgSlotListed, twgSlotListing, twgTokenMark } from '../src/kit/twgStagingSlot.js';
 import { twgTraceMasked } from '../src/kit/twgStagingLauncher.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -78,6 +78,13 @@ describe('a slot\'s files', () => {
     expect(twgHoldsEntered(listed, START)).toBe(false);
     expect(twgSignedInFacts(slot)).toEqual({ sites: 1, scopes: 2 });
     expect(twgSignedInFacts(slotOf({ 'config/a.json': { access_token: 'a' } }))).toEqual({ sites: null, scopes: null });
+  });
+  it('makes one list of several: a repeated entry once, another mode or key of the same file beside it, and a readable file never left out at the bound', () => {
+    const f = (file: string, mode = '600', keys: string[] = []) => ({ file, mode, keys });
+    expect(twgSlotListed([f('config/a'), f('config/b'), f('config/a'), f('config/a', '600', ['k'])])).toEqual([f('config/a'), f('config/b'), f('config/a', '600', ['k'])]);
+    const many = twgSlotListed([...Array.from({ length: 300 }, (_, n) => f(`config/${String(n)}`)), f('config/a', '644')]);
+    expect(many).toHaveLength(256);
+    expect(many[0]).toEqual(f('config/a', '644'));
   });
 });
 

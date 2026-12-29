@@ -9,6 +9,9 @@
 //
 // WHAT ENDS A JOB is the box's own word, never a silence: an ask that failed is made again. The record is written before the start is
 // sent, so a server that stops in between takes the job up again, and a start whose answer was lost is cancelled rather than forgotten.
+//
+// A STOP HOLDS OVER A START UNDER WAY. Before the start's frame has left, the stop ends the job here and no frame leaves. After it, the box
+// is told, and the job goes on until the box says that it ended. Either way the start answers that it was stopped, and never the code.
 import { randomBytes } from 'node:crypto';
 import type { TestboxTwgFailure, TestboxTwgReply, TestboxTwgReq } from '../../../shared/agent-protocol.js';
 import { TWG_REFUSALS, type RouteRefusal, type TwgRefusal } from '../../../shared/refusal.js';
@@ -81,8 +84,9 @@ type Asked = { kind: 'state'; state: TwgStagingStateFrame } | { kind: 'none'; wo
 
 export function makeTwgStaging(d: TwgStagingDeps): TwgStaging {
   let job: JobRecord | null | undefined;
-  /** A start this process has sent and not yet had answered. */
+  /** A start this process is making and has not answered yet, and whether its frame has left. */
   let starting = false;
+  let startSent = false;
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   /** Why the last ask brought nothing back, for the page. */
@@ -94,14 +98,18 @@ export function makeTwgStaging(d: TwgStagingDeps): TwgStaging {
   const live = (): JobRecord | null => { const j = current(); return j !== null && j.end === null ? j : null; };
   const keep = (next: JobRecord | null): boolean => { job = next; return d.records.write('staging-job', next); };
   const held = <T>(p: Promise<T>): Promise<T> => { underWay.add(p); return p.finally(() => underWay.delete(p)); };
+  /** Whether the live record still wants this job to go on: it has not ended, and nobody told it to stop. */
+  const wanted = (id: string): boolean => { const j = live(); return j !== null && j.id === id && j.act !== 'cancel'; };
 
   async function ask(act: TwgStagingAct, j: JobRecord): Promise<Asked> {
     if (d.signingOff()) return { kind: 'none', word: 'twg-signing-off', sent: false };
     const given = await d.box({ act: 'value' });
     if (!given.ok) return { kind: 'none', word: FAILURE_WORDS[given.reason], sent: false };
     if (d.signingOff()) return { kind: 'none', word: 'twg-signing-off', sent: false };
+    if (act === 'start' && !wanted(j.id)) return { kind: 'none', word: 'twg-staging-stopped', sent: false };
     const pair = d.sign({ act, jobId: j.id, value: given.reply.value, expiresAt: given.reply.expiresAt, manifest: d.pins.manifest, start: act === 'start' ? j.start : null });
     if (pair === null) return { kind: 'none', word: 'internal', sent: false };
+    if (act === 'start') startSent = true;
     const got = await d.box({ act: 'send', handle: given.handle, ...pair });
     if (!got.ok) return { kind: 'none', word: FAILURE_WORDS[got.reason], sent: true };
     const { jobId, refusal } = got.reply;
@@ -117,7 +125,8 @@ export function makeTwgStaging(d: TwgStagingDeps): TwgStaging {
     if (stopped || j === null || j.id !== id) return;
     if (s.refusal !== null) { trouble = wordOf(s.refusal); return; }
     trouble = null;
-    if (!s.known) { over(j, 'box-restarted', true); return; }
+    // While the start is still out, a box that knows no such job has only not read it yet.
+    if (!s.known) { if (!starting) over(j, 'box-restarted', true); return; }
     if (s.end === null) { if (s.step !== null && s.step !== j.step) keep({ ...j, step: s.step }); return; }
 
     const read = readTwgStagingReport(s.report, j.start!);
@@ -162,22 +171,32 @@ export function makeTwgStaging(d: TwgStagingDeps): TwgStaging {
     const j: JobRecord = { v: 1, id: randomBytes(16).toString('hex'), run: read.run, step: 'starting', end: null, grantMayRemain: false, act: 'ask', start: read };
     if (!keep(j)) { keep(before); return no('write-failed'); }
     starting = true;
+    startSent = false;
     trouble = null;
+    /** What stands of the job is told to stop, and one that has ended stays as it ended. */
+    const tellStop = (): void => { const still = live(); if (still !== null) keep({ ...still, act: 'cancel' }); };
     try {
       const a = await ask('start', j);
+      // A stop came during the wait: what the job came to is the stop's to say, so no older record is written back over it.
+      const stoppedMeanwhile = !wanted(j.id);
       if (a.kind === 'none') {
         // Nothing went out, so there is no run; or it did and may have started, and without its code it is no use to anyone.
-        if (a.sent) keep({ ...(live() ?? j), act: 'cancel' }); else keep(before);
-        return no(a.word);
+        if (a.sent) tellStop(); else if (!stoppedMeanwhile) keep(before);
+        return no(stoppedMeanwhile ? 'twg-staging-stopped' : a.word);
       }
       const { state } = a;
-      if (state.refusal !== null) { keep(before); return no(wordOf(state.refusal), wordOf(state.refusal) === 'twg-unreadable' ? 'the test box refused with a word this server does not know' : undefined); }
-      take(j.id, state);
-      if (state.prompt === null) {
-        const still = live();
-        if (still !== null) keep({ ...still, act: 'cancel' });
-        return no('twg-sign-in-unreadable');
+      if (state.refusal !== null) {
+        if (stoppedMeanwhile) {
+          const still = live();
+          if (still !== null) over(still, 'cancelled', false);
+          return no('twg-staging-stopped');
+        }
+        keep(before);
+        return no(wordOf(state.refusal), wordOf(state.refusal) === 'twg-unreadable' ? 'the test box refused with a word this server does not know' : undefined);
       }
+      take(j.id, state);
+      if (stoppedMeanwhile) return no('twg-staging-stopped');
+      if (state.prompt === null) { tellStop(); return no('twg-sign-in-unreadable'); }
       return { kind: 'started', job: j.id, ...state.prompt };
     } finally {
       starting = false;
@@ -189,6 +208,7 @@ export function makeTwgStaging(d: TwgStagingDeps): TwgStaging {
     const j = live();
     if (d.signingOff()) return { kind: 'refused', word: 'twg-signing-off' };
     if (j === null) return { kind: 'asked', cancelled: false };
+    if (starting && !startSent) { over(j, 'cancelled', false); return { kind: 'asked', cancelled: true }; }
     keep({ ...j, act: 'cancel' });
     const a = await ask('cancel', j);
     if (a.kind === 'state') take(j.id, a.state);

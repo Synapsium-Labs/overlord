@@ -31,7 +31,7 @@ import { twgOutcomeOf, type TwgRun } from './twgOutcome.js';
 import { twgArgvOf, twgEnvOf, twgExecOf, twgInputsFit, twgRunDigestOf } from './twgPolicy.js';
 import { TWG_DRAIN_MS, TWG_KILL_GRACE_MS, TWG_MAX_STDERR_BYTES, TWG_MAX_STDOUT_BYTES } from './twgRunner.js';
 import { makeTwgSignIn } from './twgSession.js';
-import { copyTwgSlot, makeTwgDue, twgObjectsIn, twgSignedInFacts, twgSlotFiles, twgSlotListing, twgTokenMark } from './twgStagingSlot.js';
+import { copyTwgSlot, makeTwgDue, twgObjectsIn, twgSignedInFacts, twgSlotFiles, twgSlotListed, twgSlotListing, twgTokenMark } from './twgStagingSlot.js';
 
 /** The program's files in the runtime directory; the launcher reads the second and tells the trace's reader of both. */
 export const STAGING_STATE = 'state.json';
@@ -167,8 +167,20 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     return value;
   };
 
-  /** A slot's answer to `logout`, the last one it gave. */
+  /** A listing that was empty or could not be made. */
+  let unlisted = false;
+  /** A slot's files as they stand now join the report's list (D-10088). Once one listing brought nothing the list is empty for good, which the
+   *  judge takes as a failed check: what the others held would read as all there was. It never throws, so it can stand before a sign-out. */
+  const list = (slot: string): void => {
+    let found: TwgStagingMeasured['slot'] = [];
+    try { found = twgSlotListing(slot, start); } catch (e) { note(`the files of a slot: ${wordOf(e)}`); }
+    unlisted ||= found.length === 0;
+    report.slot = unlisted ? [] : twgSlotListed([...report.slot, ...found]);
+  };
+
+  /** A slot's answer to `logout`, the last one it gave, once its files are listed as its last use left them. */
   const signOut = async (name: 'first' | 'copy'): Promise<void> => {
+    list(open.get(name)!);
     let answer: (typeof report.logout)[number] = { slot: name, answered: false, exit: null };
     try {
       const r = await run(open.get(name)!, twgArgvOf({ kind: 'act', act: 'logout' }), 'logout', LOGOUT_MS);
@@ -189,8 +201,11 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     const r = await act();
     return seenOf(r, twgTokenMark(slot) !== before);
   };
-  const refreshAsItStands = async (slot: string): Promise<TwgRefreshSeen> =>
-    twgTokenMark(slot) === null ? seenOf(await refresh(slot), false) : whenDue(slot, () => refresh(slot));
+  const refreshAsItStands = async (slot: string): Promise<TwgRefreshSeen> => {
+    if (twgTokenMark(slot) !== null) return whenDue(slot, () => refresh(slot));
+    const r = await refresh(slot);
+    return seenOf(r, twgTokenMark(slot) !== null);
+  };
 
   const slotAt = async (slot: string): Promise<void> => { const made = await ensureTwgSlot(slot); if (!made.ok) throw new Error(`a slot could not be made (${made.why})`); };
 
@@ -212,7 +227,7 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     const { state } = flow.state(owner);
     if (state !== 'signed-in') { note(`the sign-in ended: ${state}`); return false; }
     report.signIn = { completed: true, ...twgSignedInFacts(first), processLeft: stoppedAny || leftRunning(slots).length > 0 };
-    report.slot = twgSlotListing(first, start);
+    list(first);
     return true;
   }
 
@@ -235,7 +250,8 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     await call('jira.workitem.get', { key });
     await paged('jira.workitem.comments', { key });
     const transitions = await call('jira.workitem.transitions', { key });
-    // The entered space is an id and a search takes a key, so the key is looked for among the spaces; an empty site needs no narrowing.
+    // The entered space is an id and a search takes a key, so the key is looked for among the spaces. Where they do not name it, every page
+    // of the site is searched: it holds no real data.
     const spaces = await paged('confluence.space.list');
     const space = twgObjectsIn(spaces).find((o) => String(o['id']) === start.space)?.['key'];
     const pages = await paged('confluence.page.search', { cql: typeof space === 'string' && TWG_INPUT_TYPES['space-key'].re.test(space) ? `type = page AND space = "${space}"` : 'type = page' });
@@ -270,12 +286,18 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     const had = new Set(twgSlotFiles(scratch));
     const skills = await run(scratch, ['skills', 'refresh']);
     if (skills.exit === 0) report.skills = { files: twgSlotFiles(scratch).filter((f) => !had.has(f)).length };
+    list(scratch);
     rmSync(scratch, { recursive: true, force: true });
 
     await signOut('copy');
     go();
     report.readAfterLogout = { copy: answeredOf(await read(copy)), first: answeredOf(await read(first)) };
-    report.refresh = { ...seen, copyAfterLogout: await refreshAsItStands(copy), firstAfterLogout: await refreshAsItStands(first) };
+    // A refresh that brings the copy a new token signs it in again, so its sign-out is owed once more: while it runs, and after it did.
+    const [owed, was] = [open.has('copy'), twgTokenMark(copy)];
+    open.set('copy', copy);
+    const copyAfterLogout = await refreshAsItStands(copy);
+    if (!owed && twgTokenMark(copy) === was) open.delete('copy');
+    report.refresh = { ...seen, copyAfterLogout, firstAfterLogout: await refreshAsItStands(first) };
   }
 
   try {
@@ -288,7 +310,8 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     }
   } catch (e) { note(e instanceof Stopped ? 'told to stop' : `a step failed: ${wordOf(e)}`); }
 
-  show('sign-out');
+  // The step is only shown: a file that could not be written keeps no slot signed in.
+  try { show('sign-out'); } catch (e) { note(`the step could not be shown: ${wordOf(e)}`); }
   for (const name of [...open.keys()].reverse()) await signOut(name);
   for (const pid of leftRunning(slots)) try { process.kill(pid, 'SIGKILL'); } catch { /* it has ended */ }
   return report;

@@ -32,7 +32,8 @@ export function twgStagingReasonsOf(r: TwgStagingReport): TwgStagingReason[] {
     'cursor-unfit': r.cursors.some((c) => c.seen !== c.fitting),
     'cursor-unmeasured': !tokenFrom('jira.') || !tokenFrom('confluence.'),
     'file-outside': r.trace.outside > 0,
-    'file-readable': r.slot.some((f) => (parseInt(f.mode, 8) & 0o077) !== 0),
+    // A list with nothing in it is of a listing that failed or was empty: no file was seen to be the CLI's own.
+    'file-readable': r.slot.length === 0 || r.slot.some((f) => (parseInt(f.mode, 8) & 0o077) !== 0),
     'host-unlisted': r.trace.unnamed > 0 || r.trace.hosts.some((h) => h !== TWG_SITE_WORD && !(TWG_STAGING_HOSTS as readonly string[]).includes(h)),
     dropped: r.dropped !== null && r.dropped > 0,
     'refresh-failed': refresh === 'refresh-failed', 'refresh-timer': refresh === 'refresh-timer', 'refresh-unmeasured': refresh === 'refresh-unmeasured',

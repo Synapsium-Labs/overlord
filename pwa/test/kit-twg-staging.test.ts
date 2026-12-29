@@ -79,6 +79,7 @@ describe('the words', () => {
       expect(t, w).toContain('read it again first');
       expect(t, w).toContain('must be connected on that card first');
     }
+    for (const w of ['twg-box-unwritable', 'twg-box-unreadable']) expect(twgStagingRefusalText(w), w).toMatch(/on the test box card, press Apply release if it is offered, otherwise Repair\. Then try again\.$/i);
     for (const w of [...Object.keys(TWG_REFUSALS), 'fleet-not-ready', 'box-unsupported', 'unreachable', 'timeout', 'write-failed']) {
       expect(twgStagingRefusalText(w), w).not.toBe(twgStagingRefusalText('no-such-word'));
     }
@@ -94,7 +95,23 @@ describe('the words', () => {
   it('says the signing switch once, in the place of the failed ask it causes', () => {
     const lines = twgJobLines(answer({ job: { ...job('reads')!, trouble: 'twg-signing-off' }, signingOff: true })).map((l) => l.text);
     expect(lines).toEqual(['The full run is reading from the site.', W.signingOff]);
-    expect(twgJobLines(answer({ job: { ...job('reads')!, trouble: 'timeout' } })).at(-1)!.text).toContain('did not answer in time');
+  });
+
+  it('a failed ask of a run under way says the run was lost sight of, and promises no stop; a refused start does', () => {
+    for (const [trouble, why] of [['timeout', 'did not answer in time'], ['unreachable', 'could not be reached']] as const) {
+      const [step, lost] = twgJobLines(answer({ job: { ...job('reads')!, trouble } }));
+      expect(step!.text).toBe('The full run is reading from the site.');
+      expect(lost!.text).toBe(`${W.lost} The test box ${why}.`);
+      expect(lost!.text).not.toMatch(/being stopped/);
+      expect(twgStagingRefusalText(trouble)).toMatch(/If a run had started, it is being stopped\.$/);
+    }
+    for (const said of ['lost sight of the run', 'may still be going on the test box', 'keeps asking', `${W.cancel} still works`]) expect(W.lost).toContain(said);
+    expect(twgJobLines(answer({ job: { ...job('reads')!, trouble: 'twg-unreadable' } })).at(-1)!.text).toBe(`${W.lost} ${twgStagingRefusalText('twg-unreadable')}`);
+  });
+
+  it('says what the site must hold, and never that it is empty', () => {
+    for (const said of ['no real data', 'at least two work items', 'a page that has a child page and a comment']) expect(W.about).toContain(said);
+    expect(W.about).not.toContain('empty');
   });
 
   it('draws each slot\'s sign-out answer, and that none was made', () => {
@@ -106,7 +123,10 @@ describe('the words', () => {
   it('what was not measured is never drawn as a number', () => {
     const lines = twgReportLines(report({ dropped: null, signIn: { completed: true, sites: null, scopes: null, processLeft: false } })).join('\n');
     expect(lines).toContain('Stopped by the firewall: not counted.');
-    expect(lines).toContain('unknown sites');
+    expect(lines).toContain('unknown sites, unknown scopes');
+    expect(twgReportLines(report())[0]).toBe('Sign-in: completed, 1 site, 4 scopes.');
+    expect(twgReportLines(report({ signIn: { completed: true, sites: 2, scopes: 1, processLeft: false } }))[0]).toBe('Sign-in: completed, 2 sites, 1 scope.');
+    expect(twgReportLines(report()).join('\n')).toContain('Hosts contacted or tried: api.atlassian.com, <site>;');
     expect(lines).not.toContain('null');
     expect(twgReportLines(report()).join('\n')).toContain('1 of 2 answered in the recorded form. Not: jira.workitem.search (NOT_FOUND, exit 3)');
   });

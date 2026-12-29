@@ -14,7 +14,7 @@ import { bodyWordOf, readKit, type KitRead } from './kitWords';
 export const TWG_STAGING_WORDS = {
   title: 'Staging test',
   short: 'on the test box',
-  about: 'Runs the pinned Atlassian CLI on the test box, signed in as a test-only account on an empty Atlassian site. Signing in on this server stays off until a full run passes.',
+  about: 'Runs the pinned Atlassian CLI on the test box, signed in as a test-only account on an Atlassian site with no real data in it. The site needs a Jira project with at least two work items, and a Confluence space with a page that has a child page and a comment. Signing in on this server stays off until a full run passes.',
   runLabel: 'Which run',
   site: 'Site, such as example.atlassian.net',
   project: 'Project key',
@@ -29,6 +29,7 @@ export const TWG_STAGING_WORDS = {
   elsewhere: 'The run waits for its code to be approved. The code is shown only on the page that started it.',
   noAddress: 'The server sent no usable address. Stop the run, then start it again.',
   pollFailed: 'The state of the run could not be read. Trying again.',
+  lost: 'This page lost sight of the run, which may still be going on the test box. It keeps asking, and Stop the run still works.',
   stopping: 'The run was told to stop. It signs out first.',
   nothingToStop: 'No run is under way.',
   signingOff: "This server's signing is switched off, so the run cannot be asked about, started or stopped. The last step known is shown.",
@@ -107,6 +108,15 @@ export function twgStagingRefusalText(word: string | null): string {
   const own: Readonly<Record<string, string>> = STAGING_WORDS;
   return word !== null && Object.hasOwn(own, word) ? own[word]! : twgRefusalText(word);
 }
+/** Why an ask of a run under way brought nothing back. No stop is sent for that, so none is promised: the first two are said without one. */
+const LOST_WORDS: Readonly<Record<'unreachable' | 'timeout', string>> = {
+  unreachable: 'The test box could not be reached.',
+  timeout: 'The test box did not answer in time.',
+};
+const lostText = (word: string): string => {
+  const own: Readonly<Record<string, string>> = LOST_WORDS;
+  return `${TWG_STAGING_WORDS.lost} ${Object.hasOwn(own, word) ? own[word]! : twgStagingRefusalText(word)}`;
+};
 export const twgStagingRefusalOf = (err: unknown): string => twgStagingRefusalText(err instanceof ApiError ? bodyWordOf(err.body) : null);
 
 // ─── The run ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -141,7 +151,7 @@ export function twgJobLines(a: TwgStagingAnswer): readonly TwgLine[] {
       : { tone: j.end === 'reported' ? 'quiet' : 'warn', text: `${RUN_NAMES[j.run]} ${END_WORDS[j.end]}.` });
     if (j.end !== null && j.grantMayRemain) lines.push({ tone: 'warn', text: TWG_STAGING_WORDS.grant });
     // The switch has a line of its own below.
-    if (j.trouble !== undefined && !a.signingOff) lines.push({ tone: 'warn', text: `The last question to the test box failed. ${twgStagingRefusalText(j.trouble)}` });
+    if (j.trouble !== undefined && !a.signingOff) lines.push({ tone: 'warn', text: lostText(j.trouble) });
   }
   if (a.signingOff) lines.push({ tone: 'warn', text: TWG_STAGING_WORDS.signingOff });
   return lines;
@@ -156,7 +166,7 @@ export const TWG_REASON_WORDS: Readonly<Record<TwgStagingReason, string>> = {
   'cursor-unfit': 'A page token had a form that Overlord does not take.',
   'cursor-unmeasured': 'Jira or Confluence gave no page token, so its form is not known. Add items to the site, then run again.',
   'file-outside': 'The CLI wrote a file outside its own folder.',
-  'file-readable': "A file of the sign-in can be read by more than the CLI's own user.",
+  'file-readable': "A file of the sign-in can be read by more than the CLI's own user, or the files could not be listed.",
   'host-unlisted': 'The CLI reached for a host that is not on the list, or for an address with no name.',
   dropped: 'The firewall stopped some of its traffic.',
   'refresh-failed': 'The sign-in could not be renewed.',
@@ -172,6 +182,7 @@ const TRACE_WORDS: Readonly<Record<TwgTraceState, string>> = {
 };
 const answeredText = (a: { exit: number; code: string | null }): string => (a.code === null ? `exit ${a.exit}` : `${a.code}, exit ${a.exit}`);
 const seenText = (s: TwgRefreshSeen): string => (s.kind === 'changed' ? 'renewed' : s.kind === 'unmeasured' ? 'not measured' : answeredText(s));
+const countOf = (n: number | null, noun: string): string => `${n ?? 'unknown'} ${noun}${n === 1 ? '' : 's'}`;
 const SLOT_NAMES = { first: 'the first sign-in', copy: 'its copy' } as const;
 
 /** Each slot's sign-out answer, or that none was made. */
@@ -186,7 +197,7 @@ export function twgReportLines(r: TwgStagingReport): readonly string[] {
   const others = r.calls.filter((c) => !c.fits).map((c) => `${c.op} (${answeredText(c)})`);
   const { signIn: s, refresh: f, readAfterLogout: after } = r;
   return [
-    `Sign-in: ${s.completed ? 'completed' : 'not completed'}, ${s.sites ?? 'unknown'} sites, ${s.scopes ?? 'unknown'} scopes${s.processLeft ? '; a process was left behind' : ''}.`,
+    `Sign-in: ${s.completed ? 'completed' : 'not completed'}, ${countOf(s.sites, 'site')}, ${countOf(s.scopes, 'scope')}${s.processLeft ? '; a process was left behind' : ''}.`,
     `Calls: ${fit} of ${r.calls.length} answered in the recorded form${others.length === 0 ? '' : `. Not: ${others.join(', ')}`}.`,
     ...(r.cursors.length === 0 ? [] : [`Page tokens taken: ${r.cursors.map((c) => `${c.op} ${c.fitting} of ${c.seen}`).join(', ')}.`]),
     ...(r.errors === null ? [] : [`An item that does not exist: ${answeredText(r.errors.missing)}. The item the account may not see: ${answeredText(r.errors.hidden)}.`]),
@@ -194,7 +205,7 @@ export function twgReportLines(r: TwgStagingReport): readonly string[] {
       `Renewal after the copy signed out: the copy ${seenText(f.copyAfterLogout)}; the first ${seenText(f.firstAfterLogout)}.`]),
     ...(after === undefined ? [] : [`A read after the copy signed out: the copy ${answeredText(after.copy)}; the first ${answeredText(after.first)}.`]),
     `Files of the sign-in: ${r.slot.length === 0 ? 'none' : r.slot.map((x) => `${x.file} (${x.mode})`).join(', ')}.`,
-    `Hosts reached: ${r.trace.hosts.length === 0 ? 'none' : r.trace.hosts.join(', ')}; ${r.trace.unnamed} without a name. Files written elsewhere: ${r.trace.outside}. What it did was ${TRACE_WORDS[r.trace.state]}.`,
+    `Hosts contacted or tried: ${r.trace.hosts.length === 0 ? 'none' : r.trace.hosts.join(', ')}; ${r.trace.unnamed} without a name. Files written elsewhere: ${r.trace.outside}. What it did was ${TRACE_WORDS[r.trace.state]}.`,
     `Stopped by the firewall: ${r.dropped ?? 'not counted'}.`,
     ...(r.skills === null ? [] : [`Skill files: ${r.skills.files}.`]),
     twgSignOutLine(r),
