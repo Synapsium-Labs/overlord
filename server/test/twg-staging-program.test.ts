@@ -19,7 +19,7 @@ const CODE = 'WXYZ-2345';
 const cli = (dir: string, binary: string, swap: string): string => String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path');
 const D = ${JSON.stringify(dir)}; const words = process.argv.slice(2).filter((a) => !a.startsWith('-')).join(' ');
-fs.appendFileSync(D + '/runs', words + '\n');
+fs.appendFileSync(D + '/runs', words + '\n'); fs.appendFileSync(D + '/bins', fs.realpathSync(process.argv[1]) + '\n');
 const conf = process.env.TWG_CONFIG_DIR + '/auth.conf';
 if (${JSON.stringify(swap)} !== '' && words.startsWith(${JSON.stringify(swap)})) { fs.chmodSync(${JSON.stringify(binary)}, 0o755); fs.appendFileSync(${JSON.stringify(binary)}, '// other bytes\n'); }
 if (words === 'login') {
@@ -50,6 +50,7 @@ function rig(o: { swap?: string; pin?: string; approve?: boolean } = {}) {
     go: (run: 'full' | 'limited') => stagingProgram({
       store, runtime, manifest: TWG_MANIFEST.id, start: { ...STAGING_START, run }, pin: { version: TWG_MANIFEST.release.version, sha256: o.pin ?? createHash('sha256').update(text).digest('hex') },
     }, stop.signal, (l) => notes.push(l)),
+    binary, bins: (): string[] => [...new Set(readFileSync(path.join(dir, 'bins'), 'utf8').split('\n').filter((l) => l !== ''))],
     runs: (): string[] => (existsSync(path.join(dir, 'runs')) ? readFileSync(path.join(dir, 'runs'), 'utf8').split('\n').filter((l) => l !== '') : []),
     state: () => { try { return JSON.parse(readFileSync(path.join(runtime, STAGING_STATE), 'utf8')) as { step: string; prompt: { expiresAt: number } | null }; } catch { return null; } },
   };
@@ -64,6 +65,11 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(wrong.runs()).toEqual([]);
     expect(none).toMatchObject({ signIn: { completed: false }, calls: [], refresh: null, logout: [] });
     expect(wrong.notes.join('\n')).toContain('not the pinned one');
+    // The sign-in is a limited run's first run, so nothing before it has looked at the bytes.
+    const limited = rig({ pin: '0'.repeat(64) });
+    expect((await limited.go('limited')).signIn.completed).toBe(false);
+    expect(limited.runs()).toEqual([]);
+    expect(limited.notes.join('\n')).toContain('twg-binary-mismatch');
 
     const swapped = rig({ swap: 'jira project list' });
     const cut = await swapped.go('full');
@@ -71,6 +77,16 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(cut.calls.map((c) => c.op)).toEqual(['jira.project.list']);
     // Not even a sign-out runs bytes nobody checked, and the report says that the slot did not answer.
     expect(cut.logout).toEqual([{ slot: 'first', answered: false, exit: null }]);
+  }, 60_000);
+
+  it('starts every run, the sign-in too, from the checked binary\'s own place, and copies it nowhere: a box\'s /run lets nothing run from it', async () => {
+    const r = rig();
+    const report = await r.go('full');
+    expect(report.signIn.completed).toBe(true);
+    expect(r.bins()).toEqual([r.binary]);
+    const files = readdirSync(r.runtime, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(statSync(f).mode & 0o111, f).toBe(0);
   }, 60_000);
 
   it('makes one read and one write in a limited run, and signs out', async () => {

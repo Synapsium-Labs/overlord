@@ -10,7 +10,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { TwgRefusal } from '../../../shared/refusal.js';
 import { ptySpawn } from '../pty.js';
-import { ensureTwgSlot, readTwgBinary } from './twgBinary.js';
+import { ensureTwgSlot, readTwgBinary, type TwgBinaryState } from './twgBinary.js';
 import { twgGroupsOf, type TwgGroup, type TwgGroupDeps } from './twgGroup.js';
 import { twgAnswerOf, twgOutcomeOf, twgSignInStepOf } from './twgOutcome.js';
 import { twgArgvOf, twgEnvOf, twgExecOf } from './twgPolicy.js';
@@ -39,6 +39,9 @@ export interface TwgSignInDeps extends TwgGroupDeps {
   flowMs?: number;
   /** The command's builder, the runner's own: `twgExecOf` when absent. */
   exec?: typeof twgExecOf;
+  /** The measure of the binary a sign-in starts, just before it does: the slot's own when absent. The staging run starts the one its box
+   *  checked, where it stands, because its slot is under `/run`, which a system may mount so that nothing runs from it. */
+  readBinary?: () => Promise<TwgBinaryState>;
 }
 
 export type TwgSignInStart =
@@ -198,7 +201,7 @@ export function makeTwgSignIn(deps: TwgSignInDeps): TwgSignIn {
     const prepared = epoch;
     const made = await ensureTwgSlot(slot);
     if (!made.ok) return { kind: 'refused', word: 'twg-unreadable' };
-    const bin = await readTwgBinary(slot, pin);
+    const bin = await (deps.readBinary?.() ?? readTwgBinary(slot, pin));
     if (bin.kind === 'unplaced') return { kind: 'refused', word: 'twg-binary-unplaced' };
     if (bin.kind === 'mismatch') return { kind: 'refused', word: 'twg-binary-mismatch' };
     if (bin.kind === 'unmeasured') return { kind: 'refused', word: 'twg-unreadable' };

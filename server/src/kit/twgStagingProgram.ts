@@ -15,7 +15,7 @@
 // Nothing it prints holds a token, the code or an entered value: a line on standard error names a step or an error's code.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, createReadStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, createReadStream, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ import {
   type TwgStagingStep, type TwgStagingUnitReport,
 } from '../../../shared/twgStaging.js';
 import { PASSTHROUGH_ANSWER_BUDGET_MS } from './oauthSession.js';
-import { ensureTwgSlot, twgBinaryPathOf } from './twgBinary.js';
+import { ensureTwgSlot } from './twgBinary.js';
 import { twgOutcomeOf, type TwgRun } from './twgOutcome.js';
 import { twgArgvOf, twgEnvOf, twgExecOf, twgInputsFit, twgRunDigestOf } from './twgPolicy.js';
 import { TWG_DRAIN_MS, TWG_KILL_GRACE_MS, TWG_MAX_STDERR_BYTES, TWG_MAX_STDOUT_BYTES } from './twgRunner.js';
@@ -192,12 +192,12 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
   const slotAt = async (slot: string): Promise<void> => { const made = await ensureTwgSlot(slot); if (!made.ok) throw new Error(`a slot could not be made (${made.why})`); };
 
   async function signIn(): Promise<boolean> {
-    const at = twgBinaryPathOf(first, i.pin.version);
-    mkdirSync(path.dirname(at), { recursive: true, mode: 0o700 });
-    copyFileSync(binary, at);
-    chmodSync(at, 0o500);
     let stoppedAny = false;
-    const flow = makeTwgSignIn({ slot: first, pin: i.pin, killGroup: (pid, sig) => { stoppedAny = true; process.kill(-pid, sig); } });
+    const flow = makeTwgSignIn({
+      slot: first, pin: i.pin, killGroup: (pid, sig) => { stoppedAny = true; process.kill(-pid, sig); },
+      // Never a copy in the slot: the runtime directory is under /run, which may let nothing run from it.
+      readBinary: async () => (await sha256Of(binary) === i.pin.sha256 ? { kind: 'placed', path: binary } : { kind: 'mismatch' }),
+    });
     const owner = 'staging';
     const begun = await flow.start(owner);
     if (begun.kind === 'refused') { note(`the sign-in was refused: ${begun.word}`); return false; }
@@ -207,7 +207,6 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
     while (flow.state(owner).state === 'waiting' && !stop.aborted) await new Promise((r) => { setTimeout(r, LOOK_MS); });
     if (stop.aborted) { await flow.withNone(async () => undefined); throw new Stopped(); }
     const { state } = flow.state(owner);
-    rmSync(at, { force: true });
     if (state !== 'signed-in') { note(`the sign-in ended: ${state}`); return false; }
     report.signIn = { completed: true, ...twgSignedInFacts(first), processLeft: stoppedAny || leftRunning(slots).length > 0 };
     report.slot = twgSlotListing(first, start);
