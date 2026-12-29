@@ -220,7 +220,8 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  sequence, and one for the one to three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge; a one-byte prefix is counted exactly), so its
  *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
  *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
- *  break after it reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  break after it, or that holds at most blank text and the head of a `---` before that U+FFFD, its last character, reads as cut,
+ *  and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
@@ -324,8 +325,8 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  screen behind another spelling of its key. A positive whitelist: every column-0 line that is not blank or a comment must be a
  *  key `TOP_KEY` reads, or a `- ` block-sequence item of the top-level key just above it when that key has an empty value (never
  *  under `hooks:`); the first content line must not be indented (a uniformly indented mapping would hide `hooks:`); and no line,
- *  at any indent, starts with `?`, `<<`, an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`. A line that merely
- *  mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
+ *  at any indent, starts with `?`, `<<` (after one quote or none), an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`.
+ *  A line that merely mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
  *  an ideographic or em space, a form feed or a mark is indentation to `trimStart`, but a loader may read the line as a top-level
  *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8). */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
@@ -339,7 +340,7 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
     const col0 = t.length === l.length;
     if (first && !col0) throw refuse(l);
     first = false;
-    if (t.startsWith('?') || t.startsWith('<<') || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (t.startsWith('?') || /^['"]?<</.test(t) || /^[&*!{[]/.test(t)) throw refuse(l);
     if (!col0) continue;
     if (/^-(?:[ \t]|$)/.test(l)) {
       if (!listOwner) throw refuse(l);
