@@ -332,7 +332,10 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  A quoted or flow value is followed from line to line (kit-check-open-values-1): only spaces, or a space and a comment, may come
  *  after its close (`MORE_GROUPS` is the one exception), or a loader could read a key there; every line it runs on to is indented deeper
  *  than the line that opened it (or as deep, for a value on a line of its own), or the hooks walk would take that line for the end of its block; and it closes before
- *  the frontmatter does. For the first reason too, no key may follow an alias on its line, and no value may start with `? ` or `: `. */
+ *  the frontmatter does. No value may start with `? ` or `: `, and no value or flow item with an anchor or a tag: a frontmatter with no
+ *  anchor has no alias that works, so a value that starts with `*` is ordinary text, read in the forms `STAR_VALUE` names (a flow item
+ *  that starts with one is refused).
+ *  All this is about loaders that stop at an error, as they do by default: one told to carry on past its errors may read more. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
   let first = true;
@@ -380,10 +383,13 @@ const AFTER_VALUE = /^[ \t]*(?:$|(?<=[ \t])#)/;
 /** The bracket groups that may stand between a bracketed value of one line and that (`argument-hint: [file] [options]`): each closes
  *  on the line and holds plain words only, so no quote, bracket, comma, colon, `?`, `#`, anchor, alias or tag in one can hide a key. */
 const MORE_GROUPS = /^(?: +\[[\w <>|.-]*\])*/;
+/** A value that starts with `*` and is read, such as `*.md, *.ts`: the rest of its line holds no `:` and no `?`, so no key, or only a
+ *  comment follows a first word that holds neither. */
+const STAR_VALUE = /^(?:[^:?]*|[^\s:?]*[ \t]+#.*)$/;
 const isBlankAt = (l: string, i: number): boolean => i >= l.length || l[i] === ' ' || l[i] === '\t';
 
-/** Reads `v` on from `l[i]`: the place after its close, `open` when the line ends first, or `unread` for a flow value in a form two
- *  loaders could close in two places. A quote opens only where an item starts, so one inside a plain item is a character of it. */
+/** Reads `v` on from `l[i]`: the place after its close, `open` when the line ends first, or `unread` for a flow value in a form this
+ *  check does not read. A quote opens only where an item starts, so one inside a plain item is a character of it. */
 function readOn(l: string, i: number, v: OpenValue): number | 'open' | 'unread' {
   for (; i < l.length; i += 1) {
     const c = l[i]!;
@@ -409,16 +415,17 @@ function readOn(l: string, i: number, v: OpenValue): number | 'open' | 'unread' 
       v.at = 'start';
     } else if (v.at === 'start') {
       if (c === '"' || c === "'") v.quote = c;
-      else if (/[&!?:#]/.test(c)) return 'unread';
+      else if (/[&*!?:#]/.test(c)) return 'unread';
       else v.at = 'plain';
     }
   }
   return 'open';
 }
 
-/** Reads one line from its first character: past each `- `, one key, and an anchor or a tag, to the value it holds. `open` is a quoted
- *  or flow value the line does not close; `past` is the column its further lines, or those of a plain value or a block scalar, are
- *  indented past (`Infinity` for a value that is finished); `unread` is a line a loader could read a key on after a finished value. */
+/** Reads one line from its first character, past each `- ` and one key, to the value it holds. `open` is a quoted or flow value the
+ *  line does not close; `past` is the column its further lines, or those of a plain value or a block scalar, are indented past
+ *  (`Infinity` for a line with no value, a finished quoted or flow value and one that starts with `*`: the next line is read afresh);
+ *  `unread` is a line in a form this check does not read. */
 function readLine(l: string, i: number): { open: OpenValue | null; past: number } | 'unread' {
   const indent = i;
   const finished = { open: null, past: Infinity };
@@ -428,19 +435,12 @@ function readLine(l: string, i: number): { open: OpenValue | null; past: number 
     while (l[i] === ' ' || l[i] === '\t') i += 1;
     const c = l[i];
     if (c === undefined || c === '#') return finished;
-    if ((c === '?' || c === ':') && isBlankAt(l, i + 1)) return 'unread';
+    if (c === '&' || c === '!' || ((c === '?' || c === ':') && isBlankAt(l, i + 1))) return 'unread';
+    if (c === '*') return STAR_VALUE.test(l.slice(i)) ? finished : 'unread';
     if (c === '-' && isBlankAt(l, i + 1)) {
       column = i;
       keyed = false;
       i += 1;
-    } else if (c === '*') {
-      // An alias is a finished value too. Text after it that can hold no key (`*.md, *.ts`) hides none, so it is left readable.
-      const rest = l.slice(i).replace(/^\*[^\s,[\]{}]*/, '');
-      return AFTER_VALUE.test(rest) || !/[:?]/.test(rest) ? { open: null, past: column } : 'unread';
-    } else if (c === '&' || c === '!') {
-      const mark = /^[&!][^\s<,[\]{}]*(?=[ \t]|$)/.exec(l.slice(i));
-      if (mark === null) return 'unread';
-      i += mark[0].length;
     } else if (/["'[{]/.test(c)) {
       const v: OpenValue = { quote: null, closers: [], at: 'start' };
       const end = readOn(l, i, v);
