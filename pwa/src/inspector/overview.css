@@ -581,7 +581,7 @@
   display: block;
   margin-block-start: var(--sp-1);
 }
-.overview .insp-verification strong {
+.overview .insp-verification-label {
   background: var(--status-attention-tint);
   color: var(--status-attention-text);
   padding-inline: var(--sp-1);

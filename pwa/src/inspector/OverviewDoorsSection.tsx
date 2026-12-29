@@ -77,7 +77,9 @@ function GenerationWord({ line }: { line: GenerationLine }): ReactNode {
     <span className="insp-switch-word" data-generation="" aria-hidden="true" title={line.title ?? undefined}>
       {line.text}
       {line.unverifiedReason && (
-        <span className="insp-verification"><strong>Not verified</strong> · {line.unverifiedReason}</span>
+        <span className="insp-verification">
+          <strong className="insp-verification-label">Not verified</strong> · {line.unverifiedReason}
+        </span>
       )}
     </span>
   );
