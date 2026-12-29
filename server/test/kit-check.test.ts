@@ -843,6 +843,23 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an explicit key after an alias', 'meta: &b x\na: *b ? hooks'],
       ['an explicit key in a list item', 'a:\n  - ? b'],
       ['a second colon after an anchor', 'a: &c : [x\nb: y] hooks: {Stop: []}'],
+      // A second bracket group is read only when it holds plain words, closes on its line and is no key
+      ['a key after a second bracket group', 'a: [x] [y] hooks:\n  Stop: []'],
+      ['a merge key after a second bracket group', 'meta: &b\n  hooks:\n    Stop: []\na: [x] [y] <<: *b'],
+      ['an event after a second bracket group', 'hooks:\n  Stop: [x] [y] Notification: []'],
+      ['a second bracket group after a bracketed value of two lines', 'a: [x,\n  y] [z]'],
+      ['a second bracket group as a key', 'a: [x] [y]: 1'],
+      ['a second bracket group still open at the end of its line', 'a: [x] [y\nb: z]'],
+      ['a quoted value after a second bracket group, still open at the end of its line', 'a: [x] [y] "z\nb: "'],
+      ['plain words after a second bracket group', 'a: [x] [y] z'],
+      ['plain words after a bracketed value', 'a: [x] y'],
+      ['a second bracket group with no space before it', 'a: [x][y]'],
+      ['a braced group after a bracketed value', 'a: [x] {y}'],
+      ['a second bracket group after a quoted value', 'a: "x" [y]'],
+      ['a second bracket group after a braced value', 'a: {x: 1} [y]'],
+      ...[['a colon', 'y: z'], ['a question mark', '? y'], ['a comment', 'y #'], ['a double quote', '"y'], ['a single quote', "'y"], ['a bracket', '[y'], ['a brace', '{y'],
+        ['a comma', 'y, z'], ['an anchor', '&c y'], ['an alias', '*c'], ['a tag', '!t y'], ['a backslash', 'y\\']]
+        .map(([n, x]): [string, string] => [`a second bracket group that holds ${n}`, `a: [x] [${x}]`]),
     ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
       unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
@@ -874,9 +891,12 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an anchored and a tagged quoted value', 'a: &c "x"\nb: !!str \'y\'\nc: &d\n  k: 1'],
       ['an alias, alone and before a comment', 'a: &c x\nb: *c\nd: *c # e: f'],
       ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
+      ['a second bracket group after a bracketed value', 'argument-hint: [file] [options]'],
+      ['a second bracket group that holds an option and a placeholder', 'argument-hint: [system] [--source <path>]'],
+      ['several bracket groups before a comment', 'argument-hint: [file]  [a|b] [out.md ...] # c: "d'],
     ])('still reads %s', (_n, fm) => {
       const inside = fm.split('\n').map((l) => (l === '' ? l : `      ${l}`)).join('\n');
-      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md']) {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
         expect(parts(plugin({ [path]: skillWith(fm) })).hookEvents).toEqual([]);
         expect(parts(plugin({ [path]: skillWith(`${fm}\nhooks:\n  Stop:\n    - x: 1\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
         expect(parts(plugin({ [path]: skillWith(`hooks:\n  Stop:\n    -\n${inside}\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);

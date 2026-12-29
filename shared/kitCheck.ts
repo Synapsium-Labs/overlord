@@ -330,8 +330,8 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  an ideographic or em space, a form feed or a mark is indentation to `trimStart`, but a loader may read the line as a top-level
  *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8).
  *  A quoted or flow value is followed from line to line (kit-check-open-values-1): only spaces, or a space and a comment, may come
- *  after its close, or a loader could read a key there; every line it runs on to is indented deeper than the line that opened it (or
- *  as deep, for a value on a line of its own), or the hooks walk would take that line for the end of its block; and it closes before
+ *  after its close (`MORE_GROUPS` is the one exception), or a loader could read a key there; every line it runs on to is indented deeper
+ *  than the line that opened it (or as deep, for a value on a line of its own), or the hooks walk would take that line for the end of its block; and it closes before
  *  the frontmatter does. For the first reason too, no key may follow an alias on its line, and no value may start with `? ` or `: `. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
@@ -377,6 +377,9 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
 interface OpenValue { quote: '"' | "'" | null; closers: string[]; at: 'start' | 'plain' | 'done' }
 /** What may come after a value's closing quote or bracket: spaces, or a space and a comment. */
 const AFTER_VALUE = /^[ \t]*(?:$|(?<=[ \t])#)/;
+/** The bracket groups that may stand between a bracketed value of one line and that (`argument-hint: [file] [options]`): each closes
+ *  on the line and holds plain words only, so no quote, bracket, comma, colon, `?`, `#`, anchor, alias or tag in one can hide a key. */
+const MORE_GROUPS = /^(?: +\[[\w <>|.-]*\])*/;
 const isBlankAt = (l: string, i: number): boolean => i >= l.length || l[i] === ' ' || l[i] === '\t';
 
 /** Reads `v` on from `l[i]`: the place after its close, `open` when the line ends first, or `unread` for a flow value in a form two
@@ -444,7 +447,7 @@ function readLine(l: string, i: number): { open: OpenValue | null; past: number 
       if (end === 'unread') return end;
       if (end === 'open') return { open: v, past: Math.min(column, indent) };
       const colon = keyed ? null : /^[ \t]*:(?=[ \t]|$)/.exec(l.slice(end));
-      if (colon === null) return AFTER_VALUE.test(l.slice(end)) ? finished : 'unread';
+      if (colon === null) return AFTER_VALUE.test(c === '[' ? l.slice(end).replace(MORE_GROUPS, '') : l.slice(end)) ? finished : 'unread';
       column = i;
       keyed = true;
       i = end + colon[0].length;
