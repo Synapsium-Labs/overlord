@@ -17,6 +17,7 @@ import {
   TWG_FORM, TWG_RUN_CHOICES, TWG_STAGING_WORDS as TW, twgFormFilled, twgJobLines, twgReportsOf, twgStagingBodyOf, twgStagingLive, twgStagingPollMsOf,
   twgStagingRefusalOf, twgStopSaid, type TwgLine,
 } from './kitTwgStagingWords';
+import { KitChoices } from './KitInstallPart';
 import type { KitRead } from './kitWords';
 
 const CARD = 'service:twg-staging';
@@ -80,14 +81,7 @@ export function KitTwgStagingPart({ ctx }: { readonly ctx: SectionCtx }): ReactN
       {!live && (
         <fieldset className="kit-install-form" disabled={off || read.signingOff}>
           <legend className="kit-note">{TW.runLabel}</legend>
-          <div className="kit-actions" role="radiogroup" aria-label={TW.runLabel}>
-            {TWG_RUN_CHOICES.map((c) => (
-              <label key={c.run} className="kit-note kit-install-choice">
-                <input type="radio" name="kit-twg-staging-run" checked={form.run === c.run} onChange={() => setForm({ ...form, run: c.run })} />
-                {` ${c.label}`}
-              </label>
-            ))}
-          </div>
+          <KitChoices label={TW.runLabel} name="kit-twg-staging-run" choices={TWG_RUN_CHOICES} picked={form.run} onPick={(run) => setForm({ ...form, run })} />
           {FIELDS.map((f) => (
             <div key={f} className="kit-paste">
               <label className="kit-note" htmlFor={`kit-twg-staging-${f}`}>{TW[f]}</label>

@@ -8,7 +8,7 @@ import {
 } from '../../../shared/twgStaging';
 import { ApiError } from '../lib/apiError';
 import { isRecord } from '../lib/wire';
-import { twgRefusalText } from './kitTwgWords';
+import { TWG_WORDS, twgRefusalText } from './kitTwgWords';
 import { bodyWordOf, readKit, type KitRead } from './kitWords';
 
 export const TWG_STAGING_WORDS = {
@@ -23,7 +23,7 @@ export const TWG_STAGING_WORDS = {
   start: 'Start the run',
   starting: 'Starting. The code takes up to a minute.',
   cancel: 'Stop the run',
-  open: 'Open the Atlassian sign-in page',
+  open: TWG_WORDS.open,
   codeLabel: 'Your code',
   codeHelp: 'Open the Atlassian page in a browser signed in as the test-only account, type this code there and approve.',
   elsewhere: 'The run waits for its code to be approved. The code is shown only on the page that started it.',
@@ -34,14 +34,14 @@ export const TWG_STAGING_WORDS = {
   signingOff: "This server's signing is switched off, so the run cannot be asked about, started or stopped. The last step known is shown.",
   grant: "Atlassian may still hold the run's sign-in: open the test account's connected apps and revoke twg if it is listed.",
   stale: 'This run was of another version of the CLI or of its rules, so it no longer counts.',
-  unreadableAnswer: "The server's answer could not be read. Try again.",
+  unreadableAnswer: TWG_WORDS.unreadableAnswer,
 } as const;
 
 const RUN_LABELS: Readonly<Record<TwgStagingRun, string>> = {
   full: 'Full: decides whether this version passes',
   limited: 'Limited: after the organisation is limited to reading. It is kept and never judged',
 };
-export const TWG_RUN_CHOICES = (Object.keys(TWG_STAGING_RUN_MAP) as TwgStagingRun[]).map((run) => ({ run, label: RUN_LABELS[run] }));
+export const TWG_RUN_CHOICES = (Object.keys(TWG_STAGING_RUN_MAP) as TwgStagingRun[]).map((kind) => ({ kind, label: RUN_LABELS[kind] }));
 
 // ─── The form ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
