@@ -114,9 +114,9 @@ export function checkRecordAfter(was: CheckRecord, next: GenView, live: boolean)
     : { notVerified: word, notVerifiedBy: word === null ? null : by }) };
 }
 
-/** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a late proof and a
- *  proven `back()`. The machine only names it: the lane owes the continue nudge for the stay it starts, keyed by the stay's
- *  entry time (D-9724), and `renewalFeed.ts#wakeOwed` decides it on each pass while the stay lasts. */
+/** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a check that could not be
+ *  measured, a late proof, and a renewal that did not happen (`undo`), whether or not the generation was proven. The
+ *  machine only names it: the lane owes the continue nudge for the stay it starts, keyed by the stay's entry time (D-9724), and `renewalFeed.ts#wakeOwed` decides it on each pass while the stay lasts. */
 export type GenAction = 'hold-deliveries' | 'release-deliveries' | 'assemble-checkpoint' | 'ask-handover' | 'renew'
   | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'resume-work'
   | 'wake-if-work';

@@ -677,10 +677,11 @@ export function genViews(): GView[] {
   return out;
 }
 /** #5670: every unproven view again, with each thing a walk may carry for the generation it left: why it was not verified, a stored
- *  proof that does not count, and the failed stay. */
+ *  proof that does not count, and the failed stay, alone and with either of the first two (review 6733 F4). */
 export function carryingViews(): GView[] {
   return genViews().filter((g) => !g.proven).flatMap((g): GView[] => [{ ...g, notVerified: 'no-record' }, { ...g, uncounted: true },
-    { ...g, notVerified: 'no-record', uncounted: true }, { ...g, wasFailed: true }]);
+    { ...g, notVerified: 'no-record', uncounted: true }, { ...g, wasFailed: true }, { ...g, wasFailed: true, uncounted: true },
+    { ...g, wasFailed: true, notVerified: 'no-record' }]);
 }
 
 const FRESH = { tries: 0, cls: null, renudged: false, probeRounds: 0, hostEnded: false, proven: true, notVerified: undefined, uncounted: undefined, wasFailed: undefined } as const;
@@ -826,7 +827,7 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     },
     'EXHAUSTIVE, #5670: the same table over every unproven view that carries what the generation was': () => {
       const views = carryingViews();
-      expect(views.length).toBe(2304);
+      expect(views.length).toBe(3456);
       for (const g of views) for (const e of GEN_EVENTS) expect(m.generationStep(g, e), JSON.stringify([g, e])).toEqual(expectedStep(g, e));
     },
     '#5670: which stored proof counts, and why a running generation is not verified, by the switch': () => {
@@ -1050,6 +1051,16 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
         expect(r.actions.at(-1), JSON.stringify(stop)).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
       }
     },
+    'review 6733 F4: a failed generation that holds a rehearsed proof, or a mark, goes back to its failed stay with it after every renewal that did not happen': () => {
+      for (const holds of [{ uncounted: true }, { notVerified: 'no-record' }] as const) {
+        const g: GView = { ...m.GEN_ACTIVE, state: 'degraded', proven: false, ...holds };
+        for (const stop of EARLY_STOPS) {
+          const r = runChain(m, g, [ev('due', { cls: 'hard' }), ...stop]);
+          expect(r.views.at(-1), JSON.stringify([holds, stop])).toStrictEqual({ ...g, wasFailed: true });
+          expect(r.actions.at(-1), JSON.stringify([holds, stop])).toEqual(['release-deliveries', 'set-hold-off']);
+        }
+      }
+    },
     'a full renewal: active, draining, checkpointed, clearing, ended; the next carded, probing, active': () => {
       const r = runChain(m, m.GEN_ACTIVE, [ev('due', { cls: 'soft' }), ev('drained'), ev('handover'), ev('host-ended'),
         ev('started', { resumed: false }), ev('card-read', { hashMatches: true }), ev('probes', { passed: false }), ev('probes', { passed: true })]);
@@ -1118,6 +1129,7 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G43 a failed one comes back running', old: 'g.wasFailed === true && !g.proven', new: 'false' },
     { id: 'G44 a failed one raises its item again', old: "'degraded', ['release-deliveries', 'set-hold-off'])", new: "'degraded', ['release-deliveries', 'set-hold-off', 'raise-item'])" },
     { id: 'G45 a failed one loses its stay', old: "to({ ...was, wasFailed: true }, 'degraded'", new: "to(was, 'degraded'" },
+    { id: 'G45b a failed one loses the proof and the mark it held', old: "to({ ...was, wasFailed: true }, 'degraded'", new: "to({ ...GEN_ACTIVE, proven: false, wasFailed: true }, 'degraded'" },
     { id: 'G46 the walk forgets the failed stay', old: "drain(g, 'hard', { wasFailed: true })", new: "drain(g, 'hard')" },
     { id: 'G47 the reason is lost', old: '{ notVerified: g.notVerified })', new: '{})' },
     { id: 'G48 the uncounted proof is lost', old: '{ uncounted: g.uncounted })', new: '{})' },

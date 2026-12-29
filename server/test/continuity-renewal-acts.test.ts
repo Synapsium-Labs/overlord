@@ -383,6 +383,23 @@ describe('the renewal act, live (Task 4)', () => {
     expect(items[0]!.why).toMatch(/hibernated marker/);
   });
 
+  for (const verified of [true, false]) it(`review 6733 F2: a ${verified ? 'verified' : 'not verified'} coordinator's exit-6 item says only what the server measured: no run of degrades, no notice to the session, no closing by the server`, async () => {
+    const f = await atRest();
+    if (!verified) f.s.db.prepare("UPDATE continuity_generations SET proven = 0, provenBy = NULL, notVerified = 'no-record', notVerifiedBy = 'live' WHERE id = ?").run(f.gen().id);
+    f.host.answers = [{ kind: 'kill-failed' }];
+    await f.cycle(() => hardCap());
+    f.t.advance(PERIOD);
+    await f.cycle(() => hardCap());
+    expect(f.gen()).toMatchObject({ state: 'active', proven: verified });
+    const items = f.s.itemsFor('prog-a', f.t.ports.clock.wall()).open;
+    expect(items.map((i) => i.title)).toEqual([expect.stringMatching(/^Renewal of lane-a-project-a \(generation 1\) stopped its unit: /)]);
+    expect(items[0]!.why).toContain('The server stepped the session back to active on its current conversation; whether it works is not measured.');
+    expect(items[0]!.how).toEqual(['Open the session and check that it is working.', 'A later renewal does not close this item: tick it once you have checked.']);
+    expect(`${items[0]!.why} ${items[0]!.how.join(' ')}`).not.toMatch(/degrad|was told|closes this item itself/);
+    // What it does not say is so: the session was told of nothing.
+    expect(f.mails.filter((m) => m.startsWith(`${COORD} renewal degraded`))).toEqual([]);
+  });
+
   it('exit 7 then a resume of the old conversation: never renewed; the retry is not blocked (review 2149 F2)', async () => {
     const f = await atRest();
     f.host.answers = [{ kind: 'unproven' }, { kind: 'unproven' }];
@@ -1627,7 +1644,8 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       expect(f.host.renews).toHaveLength(1);
       read[was] = frames;
     }
-    // The request is still held while the usual pause stands, as after any refusal before this change.
+    // The request is still held: while renewal is live the generation keeps it, and ccd is asked again after each usual pause, as
+    // after any refusal before this change. These passes stop inside the first pause.
     expect(read).toEqual({
       verified: ['n=1 renewing due=operator', 'n=1 at work due=operator'],
       'not verified': ['n=1 renewing due=operator', 'n=1 at work no-record due=operator'],
@@ -1757,7 +1775,8 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         expect(after[1]!.title).toContain('ccd could not end its conversation');
         expect(after[1]!.why).toContain('could not end the conversation (exit 6)');
         expect(`${after[1]!.title} ${after[1]!.why} ${after[1]!.how}`).not.toMatch(/verif|chat rung/i);
-        if (role === 'overlord') expect(after[1]!.why).toContain('still degraded from an earlier renewal');
+        expect(after[1]!.why).toContain(`${role === 'overlord' ? 'the Overlord' : 'the session'} is still degraded from an earlier renewal`);
+        expect(after[1]!.how).not.toMatch(/keep degrading|was told|closes this item itself/);
         for (let k = 0; k < 3; k++) {
           f.t.advance(PERIOD);
           const p = f.pass(() => hardCap(HELD));
@@ -1891,7 +1910,8 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       for (let k = 0; k < 3; k++) { f.t.advance(PERIOD); await run(f, f.pass(() => hardCap(HELD)).planned.filter((x) => x.act.kind !== 'renew')); }
       // The newest renewal before the stay is the first walk's, whose answer was exit 6, and no stay lies between, so the stay
       // reads as tailed: the standing raise says the unit stopped, true of the generation since that exit 6 but not this
-      // degrade's cause (the refusal). Only with the degrade's own raise lost: that raise stands for the stay otherwise.
+      // degrade's cause (the refusal). Here the degrade's own raise is lost, but nothing need be (review 6733 F3): from a failed
+      // stay whose item is still open, exit 6 back to that stay and then a lasting refusal end the same way.
       const both = rows(f);
       expect(both).toHaveLength(2);
       expect(both[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);

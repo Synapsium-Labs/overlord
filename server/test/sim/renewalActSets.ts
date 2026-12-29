@@ -331,14 +331,24 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       const c = m.RENEWAL_ITEM_HOME.coordinator!;
       const kill = { kind: 'raise-item', why: 'w', about: 'kill-failed' } as const;
       for (const after of ['active', 'still-failed', 'retry', 'degraded', 'unread'] as const) {
-        const w = m.itemWordsOf({ ...kill, after }, o);
-        // The two arms that met a degrade say so as a fact; none carries the role's degraded sentence, which the degrade's own item does.
-        expect(w.stands, after).not.toMatch(after === 'degraded' || after === 'still-failed' ? /chat rung/ : /degraded|chat rung/);
-        expect(w.stands, after).toBe(`${m.itemStandsWords('kill-failed')} ${o.killed!.after[after]}`);
-        expect(w.how, after).toEqual(o.killed!.how);
-        // A role with no `killed` words keeps the item it had: the session's words and its how lines.
-        expect(m.itemWordsOf({ ...kill, after }, c), after).toEqual({ stands: m.itemStandsWords('kill-failed'), how: c.how });
+        for (const home of [o, c]) {
+          const w = m.itemWordsOf({ ...kill, after }, home);
+          // The two arms that met a degrade say so as a fact; none carries the role's degraded sentence, which the degrade's own item does.
+          expect(w.stands, after).not.toMatch(after === 'degraded' || after === 'still-failed' ? /chat rung/ : /degraded|chat rung/);
+          expect(w.stands, after).toBe(`${m.itemStandsWords('kill-failed')} ${home.killed.after[after]}`);
+          expect(w.how, after).toEqual(home.killed.how);
+        }
+        // Review 6733 F2: a coordinator's says nothing a degrade's how lines say: no degrades in a row, no notice, no closing by the server.
+        const said = m.itemWordsOf({ ...kill, after }, c);
+        expect(said.how.join(' '), after).not.toMatch(/degrad|was told|closes this item itself|Overlord/);
+        expect(said.stands, after).not.toMatch(/Overlord/);
+        expect(said.how, after).toEqual(['Open the session and check that it is working.', 'A later renewal does not close this item: tick it once you have checked.']);
       }
+      expect(c.killed.after).toEqual({
+        active: 'The server stepped the session back to active on its current conversation; whether it works is not measured.',
+        'still-failed': 'This renewal changed nothing else: the session is still degraded from an earlier renewal.',
+        retry: o.killed.after.retry, degraded: o.killed.after.degraded, unread: o.killed.after.unread,
+      });
       // Review 5813: each says only what the server measured when it is raised: the step (R3-6), another try and no outcome (R3-2).
       expect(o.killed!.after.active).toMatch(/stepped the Overlord back to active/);
       expect(o.killed!.after.active).not.toMatch(/back at work/);
@@ -1209,6 +1219,7 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'S10 every refusal marked, a passing one too', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: "about, event.kind === 'refused-before-call'));" },
     { id: 'S11 the degraded sentence back on exit 6\'s own item', old: 'stands: `${itemStandsWords(a.about)} ${home.killed.after[a.after]}`',
       new: 'stands: `${itemStandsWords(a.about, home.degraded)} ${home.killed.after[a.after]}`' },
+    { id: 'S11b exit 6\'s item reads the degrade\'s how lines (review 6733 F2)', old: 'how: home.killed.how }', new: 'how: home.how }' },
     // #5670: a generation exit 6 left in the failed stay it came from is said to be there, in `afterStepOf`, the written step's arm.
     { id: 'S12 exit 6 does not say the generation is still failed', old: "    case 'degraded': return 'still-failed';\n", new: "    case 'degraded': return 'unread';\n" },
     { id: 'S13 the standing raise reads the role\'s own lines', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]", new: "[{ kind: 'raise-item', why: 'its renewal did not complete' }]" },

@@ -208,8 +208,12 @@ describe('assembleFleet carries each row\'s generation (wave 355)', () => {
     } finally { warn.mockRestore(); }
     // Once a pass has sampled the switch, the pass's own word stands, and the store is not asked.
     const sample = (live: boolean): GenerationLaneSample => ({ wallMs: 1, monoMs: 1, proc: 'p1', live });
-    const unasked = switched(() => { throw new Error('asked'); });
-    expect([await reads(unasked, { generationLane: sample(false) }), await reads(unasked, { generationLane: sample(true) })]).toEqual([verified, liveOnly]);
+    // Counted (review 6733 F6): a throw alone would be caught, and the sample would win all the same.
+    let asked = 0;
+    const counting = switched(() => { asked += 1; return 'live'; });
+    expect([await reads(counting, { generationLane: sample(false) }), await reads(counting, { generationLane: sample(true) })]).toEqual([verified, liveOnly]);
+    expect(asked).toBe(0);
+    expect([await reads(counting, { generationLane: null }), asked]).toEqual([liveOnly, 1]);
   });
 
   it('a box with no coordination store does not say: the key is absent, and the reader answers unknown', async () => {
