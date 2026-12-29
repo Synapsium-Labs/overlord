@@ -791,6 +791,58 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an inline flow value on the hooks line', 'hooks: {}'],
       ['an inline block scalar on the hooks line', 'hooks: |\n  Stop: []'],
       ['an inline scalar on the hooks line', 'hooks: none\n  Stop: []'],
+      // Text after a closed value, and an open value that continues without indentation or never closes (kit-check-open-values-1)
+      ...([
+        ['a double-quoted value', '"x"', '"x', 'y"'], ['a single-quoted value', "'x'", "'x", "y'"],
+        ['a flow sequence', '[x]', '[x,', 'y]'], ['a flow mapping', '{x: 1}', '{x: 1,', 'y: 1}'],
+      ] as const).flatMap(([n, one, from, to]): [string, string][] => [
+        [`a key after ${n}`, `a: ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} of two lines`, `a: ${from}\n  ${to} hooks:\n  Stop: []`],
+        [`a merge key after ${n}`, `meta: &b\n  hooks:\n    Stop: []\na: ${one} <<: *b`],
+        [`a merge key after ${n} of two lines`, `meta: &b\n  hooks:\n    Stop: []\na: ${from}\n  ${to} <<: *b`],
+        [`a key after ${n} in a list item`, `a:\n  - ${one} b: 1`],
+        [`a key after ${n} in a column-0 list item`, `a:\n- ${one} b: 1`],
+        [`a key after ${n} with an anchor`, `a: &c ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} with a tag`, `a: !t ${one} hooks:\n  Stop: []`],
+        [`an event after ${n}`, `hooks:\n  Stop: ${one} Notification: []`],
+        [`an event after ${n} of two lines`, `hooks:\n  Stop: ${from}\n    ${to} Notification: []`],
+        [`${n} continued at column 0`, `a: ${from}\nb: ${to}`],
+        [`${n} continued at column 0 before a later event`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  Notification: []`],
+        [`${n} continued at column 0 before a later event with an escaped name`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  "Notif\\u0069cation": []`],
+        [`${n} continued at the indent of its own line`, `hooks:\n  Stop: ${from}\n  k: ${to}`],
+        [`${n} still open at the end`, `a: ${from}\n  b`],
+      ]),
+      ['a key after a quoted value at the start of a line', 'a:\n  "x" hooks:\n    Stop: []'],
+      ['a comment with no space before it after a quoted value', 'a: "x"# c'],
+      ['a key after a quoted value that a # line closes', 'a: "x\n  # y" b:\n  c: "'],
+      ['a key after a quoted value with a blank line in it', 'a: "x\n\n  y" hooks:\n  Stop: []'],
+      ['a # line at column 0 inside a quoted value', 'a: "x\n# y"\nb: 1'],
+      ['a key after a flow sequence with a comment line in it', 'a: [x\n  # ]\n  ] hooks:\n  Stop: []'],
+      ['a key after a double-quoted value with an escaped quote', 'a: "x\\" y" hooks:\n  Stop: []'],
+      ['a key after a double-quoted value that ends in a backslash', 'a: "x\\\\" hooks: "y"\nb: 1'],
+      ['a key after a single-quoted value with a doubled quote', "a: 'x'' y' hooks:\n  Stop: []"],
+      ['a key after a nested flow value', 'a: [x, {y: [z]}] hooks:\n  Stop: []'],
+      ['a key after a flow value whose quotes hold its brackets', 'a: ["]", \'}\'] hooks:\n  Stop: []'],
+      ['a flow value closed by the other bracket', 'a: [x}\nb: [y]'],
+      ['a quoted value after an anchor and a tag, continued at column 0', 'a: &c !t "x\nb: y"'],
+      ['a quoted value after a quoted key, continued at column 0', '"a": "x\nb: y"'],
+      ['a key after a quoted value that follows a block scalar', 'a: |\n  x\nb: "x" hooks:\n  Stop: []'],
+      ['a key after a quoted value beside a block scalar in a list item', 'a:\n  - k: |\n      x\n    j: "x" b: 1'],
+      ['a second colon after a quoted value', 'a: "x": 1'],
+      ['a key after a tag with a comma in it', 'a: !<x,y> "x" hooks:\n  Stop: []'],
+      ['a colon and a quote where a flow item starts', 'a: [:"x] hooks: [y"]\nb: 1'],
+      ['two quoted items with no comma', 'a: ["x" "y"]'],
+      ...[['a colon', ':"x]', 'y"]'], ['a question mark', '?"x]', 'y"]'], ['an anchor', '&c "x]', 'y"]'], ['a tag', '!!str "x]', 'y"]'], ['a # after a comma', 'x,#]', 'y]']]
+        .map(([n, from, to]): [string, string] => [`a flow item that starts with ${n}, before a later event`, `hooks:\n  Stop: [${from}\nk: ${to}\n  Notification: []`]),
+      ['a key after an alias', 'meta: &b x\na: *b hooks:\n  Stop: []'],
+      ['a merge key after an alias', 'meta: &b\n  hooks:\n    Stop: []\na: *b <<: *b'],
+      ['an event after an alias', 'meta: &b x\nhooks:\n  Stop: *b Notification: []'],
+      ['a key after an alias in a list item', 'meta: &b x\na:\n  - *b c: 1'],
+      ['an explicit key after a key', 'a: ? hooks'],
+      ['an explicit key after an event', 'hooks:\n  Stop: ? Notification'],
+      ['an explicit key after an alias', 'meta: &b x\na: *b ? hooks'],
+      ['an explicit key in a list item', 'a:\n  - ? b'],
+      ['a second colon after an anchor', 'a: &c : [x\nb: y] hooks: {Stop: []}'],
     ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
       unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
@@ -798,6 +850,37 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it('reads quoted child keys and a comment after hooks:', () => {
       const fm = 'hooks: # the hooks\n  "Stop": []\n  \'Notification\' : []\n  # a comment\n\n  SubagentStop:\n    - matcher: x\n      hooks:\n        - type: command';
       expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) })).hookEvents).toEqual(['Notification', 'Stop', 'SubagentStop']);
+    });
+
+    // Ordinary values the open-value rules must leave readable: at the top level, before a hooks block, and inside one
+    it.each([
+      ['an indented double-quoted value of several lines', 'description: "one\n  two: x\n    three"'],
+      ['an indented single-quoted value of several lines', "description: 'one\n  it''s two\n  three'"],
+      ['a quoted value that starts on the next line', 'description:\n  "one\n  two"\nnotes:\n  - k: \'one\n    two\''],
+      ['a quoted value with a blank line in it', 'description: "one\n\n  two"'],
+      ['a quoted value with a # line in it', 'description: "one\n  # two\n  three"'],
+      ['a quoted value with a comment after it', 'description: "one" # "two\nmodel: \'x\'\t# [y'],
+      ['a flow sequence with quoted items', 'tools: ["Read", \'Bash\', "a]b", don\'t, C#]'],
+      ['a flow sequence over several lines', 'tools: ["Read", # one ]\n  \'Bash\',\n\n  # two ]\n  Write ]'],
+      ['a flow mapping with nested values', 'meta: {a: [x, "y}"], "b":"z", u: http://x/y}'],
+      ['a flow value as a key in a list item', 'a:\n  - [x, y]: "z"'],
+      ['a quote inside a plain value','description: Use the "x" tool: it helps\nnote: don\'t [stop\nhint: Which "x" tool ? this'],
+      ['a plain value whose next lines start with a quote', 'description: Use it for\n  "one" and "two\n  \'three\' too'],
+      ['a plain value that starts on the next line', 'description:\n  Use it for\n  "one" and "two'],
+      ['a literal block scalar', 'description: |\n  "one" runs on\n\n  \'two" more\n    "three": x "'],
+      ['a folded block scalar with a header and a comment', 'description: >-2 # c\n    "one" runs on'],
+      ['a block scalar in a list item, and a comment that holds a colon', 'a:\n  - k: |\n      "one" runs on\n    j: "x"\n  - "y"\n  - don\'t # note: "z" y'],
+      ['an escaped quote, a backslash at the end and a doubled quote', 'a: "x\\"y" # c\nb: "x\\\\"\nc: \'x\'\'y\''],
+      ['an anchored and a tagged quoted value', 'a: &c "x"\nb: !!str \'y\'\nc: &d\n  k: 1'],
+      ['an alias, alone and before a comment', 'a: &c x\nb: *c\nd: *c # e: f'],
+      ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
+    ])('still reads %s', (_n, fm) => {
+      const inside = fm.split('\n').map((l) => (l === '' ? l : `      ${l}`)).join('\n');
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md']) {
+        expect(parts(plugin({ [path]: skillWith(fm) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: skillWith(`${fm}\nhooks:\n  Stop:\n    - x: 1\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+        expect(parts(plugin({ [path]: skillWith(`hooks:\n  Stop:\n    -\n${inside}\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+      }
     });
 
     // Round 3, 5: a block sequence under an empty-valued key
