@@ -342,7 +342,8 @@ async function stagingServer(o: RigOptions = {}) {
  *
  *  WHAT READS AS MISSING: a read of a work item whose number has four or more digits, or of a page whose id has six or more, answers
  *  NOT_FOUND; every shorter one is there. So the run's request for something that does not exist names one that long. What a
- *  command is, a write that `readOnly` refuses or a list, is read from its path in the manifest, whatever its arguments say. */
+ *  command is, a write that `readOnly` refuses, a list or a read of one item, is read from its path in the manifest, whatever its arguments
+ *  say and wherever an option of one word stands. The hidden item is refused to a write that is given it as a word of its own. */
 const TWG = String.raw`#!${process.execPath}
 const fs = require('node:fs'); const path = require('node:path'); const cp = require('node:child_process');
 let S = path.dirname(fs.realpathSync(process.argv[1]));
@@ -351,9 +352,10 @@ S += '/standin';
 const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const knobs = read(S + '/knobs.json', {});
 const ev = (o) => fs.appendFileSync(S + '/events.jsonl', JSON.stringify({ pid: process.pid, ...o }) + '\n');
-const args = process.argv.slice(2); const words = args.filter((a, i) => !/^(-o|--output|--output-summary)$/.test(a) && !/^(-o|--output|--output-summary)$/.test(args[i - 1] || '')).join(' ');
+const args = process.argv.slice(2); const said = args.filter((a, i) => !/^(-o|--output|--output-summary)$/.test(a) && !/^(-o|--output|--output-summary)$/.test(args[i - 1] || ''));
+const words = said.join(' '); const plain = said.filter((a) => !a.startsWith('-')).join(' ') + ' ';
 const PATHS = ${JSON.stringify(Object.values(TWG_MANIFEST.ops).map((op) => ({ at: op.path.join(' '), write: op.write })))};
-const called = PATHS.filter((p) => (words + ' ').startsWith(p.at + ' ')).sort((a, b) => b.at.length - a.at.length)[0];
+const called = PATHS.filter((p) => plain.startsWith(p.at + ' ')).sort((a, b) => b.at.length - a.at.length)[0];
 const C = process.env.TWG_CONFIG_DIR; const file = C + '/auth.conf';
 const auth = read(file, null); const grant = read(S + '/grant.json', { n: 0, live: false });
 const until = auth === null || auth.expires_at === undefined ? null : typeof auth.expires_at === 'number' ? auth.expires_at * (auth.expires_at < 1e11 ? 1000 : 1) : Date.parse(auth.expires_at);
@@ -399,8 +401,8 @@ else if (auth === null) refuse('AUTH_REQUIRED', 401, 77);
 else {
   reach('api.atlassian.com');
   if (due && !renew()) refuse('AUTH_INVALID', 401, 77);
-  else if (words.includes(knobs.hidden || 'PROJB-7')) refuse('FORBIDDEN', 403, 1);
-  else if (/ (get|transition list|comment list|children) /.test(words) && /-(\d{4,})\b| \d{6,}/.test(words)) refuse('NOT_FOUND', 404, 1);
+  else if ((called !== undefined && called.write ? said : words).includes(knobs.hidden || 'PROJB-7')) refuse('FORBIDDEN', 403, 1);
+  else if (called !== undefined && / (get|transition list|comment list|children)$/.test(called.at) && /-(\d{4,})\b| \d{6,}/.test(plain)) refuse('NOT_FOUND', 404, 1);
   else if (knobs.readOnly && called !== undefined && called.write) refuse('FORBIDDEN', 403, 1);
   else {
     const one = (n) => ({ key: 'PROJA-' + n, id: String(100 + n), name: 'To do', title: 'one' });
@@ -600,19 +602,21 @@ function programBox(knobs: TwgKnobs = {}, start: Partial<TwgStagingStart> = {}) 
   return { dir, root, runtime, standin, tools, binary, tell, jsonl, events: (): TwgEvent[] => jsonl<TwgEvent>('events.jsonl') };
 }
 
-/** One unit file's lines as the system manager takes them: no comments, and a line that ends in a backslash goes on in the next one. */
+/** One unit file's lines as the system manager takes them: no comments, and a line goes on in the next one where it ends in an odd number of
+ *  backslashes, an even number being escaped ones. */
 const unitLines = (text: string): string[] => {
   const lines: string[] = [];
   let held = '';
   for (const l of text.split('\n')) {
     if (/^\s*[#;]/.test(l)) continue;
-    if (l.endsWith('\\')) { held += `${l.slice(0, -1)} `; continue; }
+    if (/\\*$/.exec(l)![0].length % 2 === 1) { held += `${l.slice(0, -1)} `; continue; }
     lines.push((held + l).trim());
     held = '';
   }
   return held === '' ? lines : [...lines, held.trim()];
 };
-/** Every value those lines give `key`, in order; an empty one drops those before it. */
+/** Every value those lines give `key`, in order; an empty one drops those before it. The system manager does not reset a dependency (`BindsTo=`
+ *  and the like) so, and this reader does: no case may ask it for one that a unit also gives empty. */
 const unitValues = (lines: readonly string[], key: string): string[] => {
   const values = lines.filter((l) => l.startsWith(`${key}=`)).map((l) => l.slice(key.length + 1).trim());
   return values.slice(values.lastIndexOf('') + 1);
@@ -764,6 +768,17 @@ describe('the server, whatever the staging run adds', () => {
     expect(await op('jira.workitem.transition', { key: 'PROJA-1', to: 'To do' }), 'a write whose path begins a read\'s').toBe(1);
     expect(await op('jira.workitem.transitions', { key: 'PROJA-1' }), 'that read').toBe(0);
     expect(await op('jira.workitem.search', { jql: 'text ~ "to add or create "' }), 'a read whose text names a write').toBe(0);
+    const optioned: number[] = [];
+    for (const path of ['-ojson jira workitem transition', '--output=json jira workitem transition', 'jira workitem -ojson transition', '-ojson jira workitem transition list']) optioned.push(await twg([...path.split(' '), 'PROJA-1']));
+    expect(optioned, 'a one-word option before the path or in it: three writes, then a read').toEqual([1, 1, 1, 0]);
+    // What is missing or hidden is the item a command names, not one its text speaks of.
+    box.tell({});
+    const said: number[] = [];
+    for (const body of ['first get PROJA-12345 again', 'see PROJB-7']) said.push(await op('jira.workitem.comment.add', { key: 'PROJA-1', body }));
+    expect(said, 'a write whose text names an item that is missing, then the hidden one').toEqual([0, 0]);
+    const named: number[] = [await op('jira.workitem.comment.add', { key: START.hidden, body: 'one' })];
+    for (const key of [START.hidden, 'PROJA-12345']) for (const name of ['jira.workitem.get', 'jira.workitem.comments', 'jira.workitem.transitions'] as const) named.push(await op(name, { key }));
+    expect(named, 'each command that names one').toEqual([1, 1, 1, 1, 1, 1, 1]);
     box.tell({ unnamed: ['quiet.example.invalid'], reach: [{ when: 'jira project list', host: 'quiet.example.invalid' }] });
 
     // It runs from a copy in a slot, where the live sign-in keeps its binary, and a sign-in leaves one profile.
@@ -813,8 +828,9 @@ describe('the server, whatever the staging run adds', () => {
     expect(ran.stdout).toBe(`${createHash('sha256').update(TWG).digest('hex')} function`);
 
     // The unit that starts it is read as the system manager reads it: an empty value drops those before it, and a backslash joins the next line.
-    const unit = unitLines('[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\n');
+    const unit = unitLines('[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\nDescription=two \\\\\nType=exec\n');
     expect(unitValues(unit, 'ExecStart').map((v) => v.split(/\s+/)), 'the unit reader').toEqual([['/bin/b', 'one', 'two']]);
+    expect(unitValues(unit, 'Type'), 'the line after an escaped backslash').toEqual(['exec']);
     expect(unitValues(unit, 'Slice'), 'the unit reader, a value taken back').toEqual([]);
   }, 120_000);
 });
