@@ -557,8 +557,9 @@ and nothing else. Three comments in them are known to be wrong and stay, because
 
 Five whole-tree guards were red on the first local run and are fixed: a runtime import that points outward (the program is L4), two
 process spawners of its own, "Overlord needs" read as a command, the quoted key `expiresAt` in a second file, and a second copy of the
-agent id's pattern. An implementation run should start these guards before its tests are finished: `test/rings`,
-`test/single-definition`.
+agent id's pattern. The console's censuses then found two sentences and one radio row written twice. The sentences are shared now, and the
+row is one component (`KitChoices`), used by the install form too. An implementation run should start these guards before its tests are
+finished: `test/rings` and `test/single-definition` on the server, and the `census` files of the console.
 
 ### The mutants against the real code
 
