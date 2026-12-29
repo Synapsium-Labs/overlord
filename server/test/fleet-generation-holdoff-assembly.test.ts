@@ -214,7 +214,7 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
-    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
       const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
@@ -247,8 +247,8 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
         const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
         must(r.ok, 'a start is recorded');
       };
-      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
-      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      /** ccd's fresh restart: exit 3 with its own line while the session is busy, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? `busy — ${o.detail ?? 'mid-turn'}` : 'marker — the turn marker reads working, not done';
       const answers: string[] = [];
       const runCcd = async (argv: readonly string[]) => {
         const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
@@ -323,15 +323,18 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
         read.push(['an idle session asked for its note', `${ms} ms on`, `${x.asked.length} restart calls`]); want.push(['an idle session asked for its note', `${ms} ms on`, `${calls} restart calls`]);
         await x.close();
       }
-      for (const [name, word, how] of [
-        ['ccd refuses with the turn marker, then the server sees the reply', 'marker', 'seen'], ['ccd refuses with the turn marker, and the server reads idle all along', 'marker', 'hidden'],
-        ['ccd refuses with the busy pane, and the server reads idle all along', 'busy', 'hidden'], ['the handover deadline passes in the reply', 'marker', 'deadline'],
+      // `busy` waits whatever its detail: ccd says it for a pane it cannot read and for an open dialog too, in the words below.
+      for (const [name, word, how, detail] of [
+        ['ccd refuses with the turn marker, then the server sees the reply', 'marker', 'seen', undefined], ['ccd refuses with the turn marker, and the server reads idle all along', 'marker', 'hidden', undefined],
+        ['ccd cannot read the pane, and the server reads idle all along', 'busy', 'hidden', 'pane-unreadable: tmux capture-pane rc=1'],
+        ['ccd sees a dialog open, and the server reads idle all along', 'busy', 'hidden', 'no-box: no input box on screen, a dialog is open'], ['the handover deadline passes in the reply', 'marker', 'deadline', undefined],
       ] as const) {
-        const x = await world({ word, soft: how === 'deadline' });
+        const x = await world({ word, detail, soft: how === 'deadline' });
         if (how === 'deadline') { await x.askedForNote(); await x.go(60_000); x.s.until = now + 220_000; } else { await x.refusedFirst(); x.s.hidden = how === 'hidden'; x.s.until = now + 190_000; }
         const end = x.s.until; await x.go(480_000);
-        // Once the server itself reads the session as busy it asks ccd nothing more until the reply ends. Where it reads idle it may ask again.
-        must(how !== 'seen' || x.asked.slice(1).every((t) => t >= end), `${name}: no call while the server sees the reply, not ${x.asked.map((t) => t - end).join(', ')} ms from its end`);
+        // After ccd's first refusal the server does not ask again while it reads the session as busy itself. Where it reads idle it may. The first call is not held
+        // back: at the handover deadline it is made in a reply the server can see.
+        must(how !== 'seen' || x.asked.slice(1).every((t) => t >= end), `${name}: no second call while the server sees the reply, not ${x.asked.map((t) => t - end).join(', ')} ms from its end`);
         const at = x.restarted[0]; const g = await x.shown();
         read.push([name, `restarted ${x.restarted.length} times`, at === undefined ? 'never' : at < end ? 'in the reply' : at <= end + 60_000 ? 'as the reply ended' : 'later',
           `${g.phase}, ${g.check}`, `${((await x.get('/api/waiting')).waiting as { items: unknown[] }).items.length} items`]);
@@ -350,7 +353,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
-    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
       const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
@@ -383,8 +386,8 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
         must(r.ok, 'a start is recorded');
       };
-      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
-      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      /** ccd's fresh restart: exit 3 with its own line while the session is busy, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? `busy — ${o.detail ?? 'mid-turn'}` : 'marker — the turn marker reads working, not done';
       const answers: string[] = [];
       const runCcd = async (argv: readonly string[]) => {
         const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
@@ -454,7 +457,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     const read: string[][] = []; const want: string[][] = []; let done = false;
     try {
       // The controls: a refusal that lasts ends the renewal at once and is not tried again inside the wait.
-      for (const line of ['marker — the turn marker reads nothing readable, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`]) {
+      for (const line of ['marker — the turn marker reads nothing readable, not done', 'marker — the turn marker reads failed, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`]) {
         const x = await world({}); x.answers.push(line); x.s.ctx = 900_000;
         await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing'); const held = x.mail();
         await x.until('ccd is asked', () => x.asked.length > 0);
@@ -492,7 +495,7 @@ it.fails('the first prompt of a session still replying after its restart is sent
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
-    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
       const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
@@ -525,8 +528,8 @@ it.fails('the first prompt of a session still replying after its restart is sent
         const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
         must(r.ok, 'a start is recorded');
       };
-      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
-      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      /** ccd's fresh restart: exit 3 with its own line while the session is busy, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? `busy — ${o.detail ?? 'mid-turn'}` : 'marker — the turn marker reads working, not done';
       const answers: string[] = [];
       const runCcd = async (argv: readonly string[]) => {
         const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
@@ -595,10 +598,12 @@ it.fails('the first prompt of a session still replying after its restart is sent
     };
     const read: string[][] = []; const want: string[][] = []; let done = false;
     try {
-      for (const [name, after, hidden] of [['idle at once', 0, false], ['replying, and the server sees it', 40_000, false], ['replying, and only the host sees it', 40_000, true]] as const) {
+      // The new conversation has 45 seconds to read its card. Two of the replies outlast that, and the prompt is still owed when they end.
+      for (const [name, after, hidden] of [['idle at once', 0, false], ['a short reply, and the server sees it', 40_000, false], ['a long reply, and the server sees it', 90_000, false],
+        ['a long reply, and only the host sees it', 90_000, true]] as const) {
         const x = await world({}); x.s.after = after; x.s.ctx = 900_000; await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing');
         x.s.hidden = hidden; await x.until('it is restarted', () => x.restarted.length > 0); const end = x.restarted[0]! + after;
-        await x.go(180_000);
+        await x.go(240_000);
         const first = x.typed.filter((t) => t.at >= x.restarted[0]! && t.text.includes('take the next steps your card ends with')); const g = await x.shown();
         const row = [name, `sent ${first.length} times`, first.every((t) => !t.inReply && t.at >= end) ? 'outside a reply' : 'into the reply', `generation ${String(g.n)} ${g.phase}, ${g.check}`];
         if (after === 0) must(row.join() === [name, 'sent 1 times', 'outside a reply', 'generation 2 at rest, none owed'].join(), `an idle session takes its first prompt: ${row.join()}`);
@@ -616,7 +621,7 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
-    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; soft?: boolean }) => {
+    const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
       const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
@@ -649,8 +654,8 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
         const r = coord.insertStart({ sessionId: ID, reportId: `start-${s.n}`, uuid: s.uuid, source: 'startup', model: 'claude-opus-5-5', rowIncarnation: null, reportedAt: now, receivedAt: now });
         must(r.ok, 'a start is recorded');
       };
-      /** ccd's fresh restart: exit 3 with its own line while the pane is in a reply, else the old conversation ends and a new one starts. */
-      const refusal = o.word === 'busy' ? 'busy — mid-turn' : 'marker — the turn marker reads working, not done';
+      /** ccd's fresh restart: exit 3 with its own line while the session is busy, else the old conversation ends and a new one starts. */
+      const refusal = o.word === 'busy' ? `busy — ${o.detail ?? 'mid-turn'}` : 'marker — the turn marker reads working, not done';
       const answers: string[] = [];
       const runCcd = async (argv: readonly string[]) => {
         const say = (exitCode: number, stderr = '') => ({ ran: true as const, ok: exitCode === 0, stdout: '', stderr, killed: false, signal: null, exitCode });
@@ -725,7 +730,8 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
         x.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: ID, kind: 'do', title: 'an open item', why: 'w', how: [], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null } as never, now);
         const said = `.claude/projects/-w-demo/${OLD}.jsonl`; x.file(said, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'the earlier words' } })}\n`);
         const has = async (name: string, words: string): Promise<boolean> => (await x.io.readFile(path.join(x.home, name)))?.includes(words) ?? false;
-        /** All of it, as the doors answer it now. */
+        /** All of it, now: the runs with the worker's session, notes, card and items as the doors answer them, and the starts as the store holds them. The worker's own
+         *  registry row and the earlier transcript are files this case wrote, read back: a renewal has not removed or changed them. */
         const kept = async (): Promise<string[]> => {
           const notes = (await x.get(`/api/sessions/${ID}/notes?byId=${ID}&byUuid=${x.s.uuid}`)).notes as { next: string; waitsOn: string }[]; const text = await x.card();
           const starts = x.coord.startsOf(ID, 20); const acts = ['act one', 'act two', 'act three'];
@@ -748,8 +754,8 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
         const after = await kept(); for (const [i, had] of before.entries()) must(after[i] === had, `${how}: nothing is lost: ${had}, not ${after[i]}`);
         const taken = held.map((d) => x.taken.filter((t) => t === d).length).join(' and '); must(taken === '1 and 1', `${how}: each held message is taken once, not ${taken}`);
         must(nudges.length === 1 && !nudges[0]!.inReply, `${how}: it is told of them once, outside a reply, not ${nudges.length} times`);
-        read.push([how, `it ends ${String(g.phase)}`, `${x.restarted.length - told} restarted without its next steps`]);
-        want.push([how, 'it ends at rest', '0 restarted without its next steps']);
+        read.push([how, `it ends ${String(g.phase)}`, `${x.restarted.length} restarts`, `${x.restarted.length - told} restarted without its next steps`]);
+        want.push([how, 'it ends at rest', `${how.startsWith('it completes') ? 1 : 0} restarts`, '0 restarted without its next steps']);
         await x.close();
       }
       done = true;
