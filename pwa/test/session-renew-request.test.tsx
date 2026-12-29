@@ -687,7 +687,7 @@ describe('the words of a due in shadow, of a later cause, and of a due under a h
 });
 
 // @promise OVD-S235
-it.fails('shows the current verification reason on reopen and drops stale reasons on a session or mark change', async () => {
+it('shows the current verification reason on reopen and drops stale reasons on a session or mark change', async () => {
   const visible = () => renewRow()?.querySelector('[data-generation]')?.textContent ?? '';
   const current = (why: string) => row('lane-a-current', 'coordinator', { notVerified: { why } });
   api.renewNow = recorded();

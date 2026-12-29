@@ -568,6 +568,22 @@
   padding-block: var(--sp-1);
   overflow-wrap: anywhere;
 }
+.overview .insp-doors .insp-link:has(.insp-verification) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 0;
+  padding-block: var(--sp-2);
+}
+.overview .insp-link:has(.insp-verification) .insp-switch-word {
+  grid-column: 2;
+}
+.overview .insp-verification {
+  display: block;
+  margin-block-start: var(--sp-1);
+}
+.overview .insp-verification strong {
+  color: var(--status-attention-text);
+}
 .overview .insp-doors .insp-link:focus-visible,
 .overview .helpers-strip .helper-open:focus-visible {
   color: var(--ink-primary);
