@@ -1,0 +1,27 @@
+{
+  "base": "525fee78d28731f30fe5f7ea0054e78a2d4b71b8",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "first-sign-in",
+      "id": "FSIGN-1",
+      "tbd": "TBD-setup-status"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S236",
+      "tbd": "TBD-ready"
+    },
+    {
+      "id": "OVD-S237",
+      "tbd": "TBD-config"
+    },
+    {
+      "id": "OVD-S238",
+      "tbd": "TBD-private"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-28-first-sign-in-design.md"
+}

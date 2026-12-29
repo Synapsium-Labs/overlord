@@ -89,3 +89,35 @@ it('keeps registration unavailable for invalid configurations after discovery', 
     expect(start.statusCode).toBe(501);
   }
 });
+
+// @promise OVD-S236
+it.fails('reports setup readiness before and during passphrase lockout', async () => {
+  const app = await open();
+  const cookie = await signIn(app);
+  const before = await status(app, cookie);
+  for (let i = 0; i < MAX_FAILURES; i++) await login(app, 'wrong');
+  const during = await status(app, cookie);
+  expect([before, during]).toEqual(['passphrase', 'locked-out'].map(mode => ({
+    authed: true, mode, passkeysEnrolled: 0, passkeySetupReady: true,
+  })));
+});
+
+// @promise OVD-S237
+it.fails('reports only false for an invalid relying party or mismatched configured origin', async () => {
+  const readings = [];
+  for (const [rpId, origin] of invalidConfigs) {
+    const app = await open(rpId, origin);
+    const cookie = await signIn(app);
+    readings.push(await status(app, cookie));
+  }
+  const unavailable = { authed: true, mode: 'passphrase', passkeysEnrolled: 0, passkeySetupReady: false };
+  expect(readings).toEqual([unavailable, unavailable]);
+});
+
+// @promise OVD-S238
+it.fails('adds readiness only on a verified enabled session with the exact option', async () => {
+  const app = await open('console.example.com', 'https://console.example.com');
+  const cookie = await signIn(app);
+  const plain = await status(app, cookie, '');
+  expect(await status(app, cookie)).toEqual({ ...plain, passkeySetupReady: true });
+});
