@@ -163,6 +163,8 @@ In a real Chromium at 360 and 1440 px, by keyboard: the focus went from **Edit a
 came, and back on **Close**; **Read the document again** kept it; a person who had clicked elsewhere kept theirs; and a kit of
 3,000 packages was shown whole with no sideways scroll. That probe is not a committed test.
 
+The panel has no cleanup for when it goes away: React ignores a read that lands after that, so no test could turn red without one.
+
 ## 4. Known limits
 
 - A key given twice in the document's text is read as its last value, which is what the language's own JSON parser does. The
