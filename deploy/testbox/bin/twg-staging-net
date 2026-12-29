@@ -13,8 +13,12 @@
 # WHO WRITES WHAT. The run root is this program's user's (root, on a box). `specs` and `out/twg-staging` are the test service's: root reads
 # one name from a file it did not write and writes one file in a directory it does not own. So each directory is entered first and checked from
 # inside, where no later rename can swap it; it and the input must be real, of the one owner the run root's own `specs` has, and writable by
-# no other user (the service's group has no other member); the name read is held to the one form a site has; and a file is written under a new
-# name and renamed, which replaces a link rather than follows it. The vendor's program can reach neither directory: it has a user of its own.
+# no other user (the service's group has no other member); the name read is held to the one form a site has; and a file is made in the run
+# root and renamed into place, so root never opens a name the service can swap. The vendor's program can reach neither directory: it has a
+# user of its own.
+#
+# The system manager opens the unit's report file itself, by its name in the service's directory, as it does for the box's other units. So
+# `open` refuses a link there before the program starts, and nothing is written through one that was there already.
 #
 # Nothing is printed on standard output: that is the unit's report file, which every command of the unit writes from its start.
 # Every system call goes through one seam, TB_SYS (empty on a box), so the tests run it against a fixture firewall and resolver.
@@ -39,17 +43,18 @@ owner() {
 }
 # `enter <path under the run root> <owner>`: from inside that directory, checked there.
 enter() {
-  [ ! -L "$root/$1" ] && cd -P -- "$root/$1" 2>/dev/null || die "no directory $1 in the run root"
-  [ . -ef "$root/$1" ] && [ "$(owner . d)" = "$2" ] || die "$1 is not the test service's alone"
+  if [ -L "$root/$1" ] || ! cd -P -- "$root/$1" 2>/dev/null; then die "no directory $1 in the run root"; fi
+  if [ ! . -ef "$root/$1" ] || [ "$(owner . d)" != "$2" ]; then die "$1 is not the test service's alone"; fi
 }
 shut() { printf 'flush set inet ccrc_testbox %s_v4\nflush set inet ccrc_testbox %s_v6\n' "$SITE" "$SITE" | _sys nft -f -; }
 # The packets the unit's last rule has counted, or nothing.
 counted() { _sys nft list chain inet ccrc_testbox output 2>/dev/null | sed -n "s/^.*@$UNIT_SET counter packets \([0-9][0-9]*\) bytes .*$/\1/p" | head -n 1; }
-# `leave <text>`: the counts' file, whole or not at all, in the directory this stands in.
+# `leave <text>`: the counts' file, whole or not at all, in the directory this stands in. It is made in the run root, where the service can
+# swap no name for a link, and moved in by one rename, which replaces whatever stands there and follows nothing.
 leave() {
   local tmp
-  tmp=$(_sys mktemp ./.dropped.XXXXXX) || return 1
-  if printf '%s' "$1" > "$tmp" && _sys chmod 0644 "$tmp" && _sys mv -f -- "$tmp" dropped; then return 0; fi
+  tmp=$(_sys mktemp "$root/.twg-dropped.XXXXXX") || return 1
+  if printf '%s' "$1" > "$tmp" && _sys chmod 0644 "$tmp" && _sys mv -fT -- "$tmp" ./dropped; then return 0; fi
   _sys rm -f -- "$tmp"
   return 1
 }
@@ -98,6 +103,7 @@ done
 [ -n "$elements" ] || die "the site did not resolve"
 
 enter "$OUT" "$svc"
+[ ! -L stdout ] || die "the report file is a link"
 before=$(counted)
 leave "${before:+before$'\t'$before$'\n'}" || die "the count was not written"
 printf '%s' "$elements" | _sys nft -f - || die "nft refused the site's addresses"

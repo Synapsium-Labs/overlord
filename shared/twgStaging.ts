@@ -95,6 +95,8 @@ export interface TwgStagingUnitReport {
   skills: { files: number } | null;
   logout: { slot: 'first' | 'copy'; answered: boolean; exit: number | null }[];
   trace: TwgStagingTrace;
+  /** What a read answered on each slot once the copy had signed out: how an ended sign-in reads to a session. Absent when none was made. */
+  readAfterLogout?: { copy: TwgStagingAnswered; first: TwgStagingAnswered };
 }
 /** The unit's report with what only the box's service knows: the job, the firewall's count and whether the sign-in's files are gone. */
 export interface TwgStagingReport extends TwgStagingUnitReport { jobId: string; dropped: number | null; removed: boolean }
@@ -157,6 +159,12 @@ export function readTwgStagingStart(v: unknown): TwgStagingStart | null {
   if (typeof hidden !== 'string' || !TWG_INPUT_TYPES['issue-key'].re.test(hidden)) return null;
   return { run, site, project, space, hidden };
 }
+
+/** The five values as the box's service hands them to the unit, one `name<TAB>value` line each. No form above holds a tab or a line end. */
+export const twgStagingInputText = ({ run, site, project, space, hidden }: TwgStagingStart): string =>
+  Object.entries({ run, site, project, space, hidden }).map(([k, v]) => `${k}\t${v}\n`).join('');
+export const readTwgStagingInput = (text: string): TwgStagingStart | null =>
+  readTwgStagingStart(Object.fromEntries(text.split('\n').filter((l) => l !== '').map((l) => [l.slice(0, l.indexOf('\t')), l.slice(l.indexOf('\t') + 1)])));
 
 /** The text a signature covers, read only once it held. A start carries its values and no other act does; whether they are of their form is
  *  the desk's to say, with a word of its own. */
@@ -240,7 +248,7 @@ const seen = (v: unknown): boolean =>
 const REFRESH_STEPS: Record<keyof TwgStagingRefresh, true> = { signedOut: true, byCommand: true, copy: true, first: true, copyAfterLogout: true, firstAfterLogout: true };
 
 /** One check for each field, so a field added to the report without one is a compile error. */
-const UNIT_FIELDS: { readonly [K in keyof TwgStagingUnitReport]: (v: unknown) => boolean } = {
+const UNIT_FIELDS: { readonly [K in keyof TwgStagingUnitReport]-?: (v: unknown) => boolean } = {
   v: (v) => v === 1,
   manifest: manifestId,
   sha256: hash,
@@ -259,7 +267,10 @@ const UNIT_FIELDS: { readonly [K in keyof TwgStagingUnitReport]: (v: unknown) =>
     && (l['exit'] === null || exitOf(l['exit']))),
   trace: (v) => only(v, ['state', 'hosts', 'unnamed', 'outside']) && word(TWG_TRACE_STATE_MAP, v['state']) && listOf(v['hosts'], isTwgReportHost)
     && count(v['unnamed']) && count(v['outside']),
+  readAfterLogout: (v) => only(v, ['copy', 'first']) && answered(v['copy']) && answered(v['first']),
 };
+/** The one field a report may leave out. */
+const OPTIONAL: keyof TwgStagingUnitReport = 'readAfterLogout';
 const BOX_FIELDS: { readonly [K in Exclude<keyof TwgStagingReport, keyof TwgStagingUnitReport>]: (v: unknown) => boolean } = {
   jobId, dropped: (v) => v === null || count(v), removed: (v) => typeof v === 'boolean',
 };
@@ -285,7 +296,7 @@ export function twgHoldsEntered(report: unknown, entered: TwgStagingEntered): bo
 }
 
 const fieldsHold = (v: unknown, fields: Readonly<Record<string, (x: unknown) => boolean>>): boolean =>
-  only(v, Object.keys(fields)) && Object.entries(fields).every(([k, check]) => check(v[k]));
+  isObj(v) && only(v, Object.keys(fields).filter((k) => k !== OPTIONAL || Object.hasOwn(v, k))) && Object.entries(v).every(([k, x]) => fields[k]!(x));
 
 /** The unit's report as the box's service takes it, or null. */
 export function readTwgStagingUnitReport(v: unknown, entered: TwgStagingEntered): TwgStagingUnitReport | null {

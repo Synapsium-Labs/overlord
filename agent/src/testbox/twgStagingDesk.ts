@@ -17,7 +17,7 @@ import { lstatSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { TwgRefusal } from '../../../shared/refusal.js';
 import {
-  isTwgStagingReport, readTwgStagingShown, readTwgStagingStart, readTwgStagingState, readTwgStagingUnitReport, TWG_REPORT_MAX, TWG_START_WAIT_MS, TWG_VALUE_MS,
+  isTwgStagingReport, readTwgStagingShown, readTwgStagingStart, readTwgStagingState, readTwgStagingUnitReport, TWG_REPORT_MAX, TWG_START_WAIT_MS, TWG_VALUE_MS, twgStagingInputText,
   type TwgStagingEnd, type TwgStagingFrame, type TwgStagingPrompt, type TwgStagingReport, type TwgStagingStart, type TwgStagingStateFrame, type TwgStagingStep,
   type TwgValueFrame,
 } from '../../../shared/twgStaging.js';
@@ -207,12 +207,13 @@ export class TwgStagingDesk {
     }
     if (refusal !== null) { this.free(job); return no(refusal); }
 
-    void this.d.sys.run(units.twgStaging()).catch((): UnitEnd => ({ exit: 255, result: 'unknown' })).then((e) => this.ended(job, e))
-      .catch((e: unknown) => this.log(`the run's end was not kept: ${e instanceof Error ? e.message : String(e)}`)).finally(() => { this.free(job); });
+    void this.drive(job).catch((e: unknown) => this.log(`the run's end was not kept: ${e instanceof Error ? e.message : String(e)}`)).finally(() => { this.free(job); });
 
     for (let waited = 0; waited < TWG_START_WAIT_MS && this.job === job; waited += LOOK_MS) {
       const { step, prompt } = this.look(job);
-      if (prompt !== null) return this.state(jobId, { known: true, step, prompt });
+      // A cancel's stop may have reached the system manager before the start did, so it is asked again, and its prompt goes to nobody.
+      if (job.cancelled) await this.stop();
+      else if (prompt !== null) return this.state(jobId, { known: true, step, prompt });
       await Promise.race([sleep(LOOK_MS), over]);
     }
     // No prompt in time. The run is no use to the operator, so it is stopped and ends as failed.
@@ -226,9 +227,23 @@ export class TwgStagingDesk {
     if (!this.d.holdsCli()) return 'twg-binary-unplaced';
     if (!this.d.terminalStands()) return 'twg-pty-missing';
     for (const f of [REPORT, DROPPED, FINISHED]) clear(path.join(this.out, f));
-    const { run, site, project, space, hidden } = job.start;
-    writeSmall(path.join(this.d.root, 'specs'), STAGING_INPUT, Object.entries({ run, site, project, space, hidden }).map(([k, v]) => `${k}\t${v}\n`).join(''));
+    writeSmall(path.join(this.d.root, 'specs'), STAGING_INPUT, twgStagingInputText(job.start));
     return null;
+  }
+
+  /** The unit from its start to its end. One that was cancelled before it started never does. */
+  private async drive(job: Job): Promise<void> {
+    if (job.cancelled) { this.keep(job, 'cancelled', null); return; }
+    let end: UnitEnd;
+    try { end = await this.d.sys.run(units.twgStaging()); } catch { end = { exit: 255, result: 'unknown' }; }
+    try { await this.ended(job, end); } finally {
+      // The box is given back only once the unit is seen to be gone: the system manager's answer to the start may have been lost.
+      if (await this.found()) {
+        this.leftOver = true;
+        this.log('the unit still runs after its end was told, and is stopped');
+        void this.waitForLeftOver();
+      }
+    }
   }
 
   private free(job: Job): void {
@@ -241,10 +256,13 @@ export class TwgStagingDesk {
   private async ended(job: Job, end: UnitEnd): Promise<void> {
     for (let waited = 0; waited < REMOVED_WAIT_MS && !gone(this.d.runtimeDir); waited += LOOK_MS) await sleep(LOOK_MS);
     const { report, read } = this.report(job);
-    const word = stagingEndOf({ end, cancelled: job.cancelled, silent: job.silent, report: read });
+    this.keep(job, stagingEndOf({ end, cancelled: job.cancelled, silent: job.silent, report: read }), report);
+  }
+
+  private keep(job: Job, end: TwgStagingEnd, report: TwgStagingReport | null): void {
     removeSmall(path.join(this.d.root, 'specs', STAGING_INPUT));
-    writeSmall(this.out, FINISHED, `${JSON.stringify(this.state(job.id, { known: true, step: 'ended', end: word, report }))}\n`);
-    this.log(`run ${job.id} ended: ${word}`);
+    writeSmall(this.out, FINISHED, `${JSON.stringify(this.state(job.id, { known: true, step: 'ended', end, report }))}\n`);
+    this.log(`run ${job.id} ended: ${end}`);
   }
 
   private report(job: Job): { report: TwgStagingReport | null; read: 'read' | 'none' | 'refused' } {
