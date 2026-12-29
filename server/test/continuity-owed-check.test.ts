@@ -1418,8 +1418,6 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
             f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver();
           }],
         ] as const) {
-          // Renewal turned off once the call was claimed keeps the Overlord's check owed: those two are among the controls below.
-          if (id === OVERLORD && (how === OFF_BEFORE || how === OFF_DURING)) continue;
           const f = fresh(id); f.turn('live'); f.begin();
           if (was === 'verified') await passes(f, 'the live start');
           else if (was === 'never verified') await f.readCard(false);
@@ -1432,7 +1430,9 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
           await stop(f); const raised = await settle(f); const after = reads(f, id);
           f.turn('live'); const later = await settle(f);
           read.push([who, was, how, after, reads(f, id), String(failures(f, id)), String(raised + later)]);
-          want.push([who, was, how, before[0]!, before[0]!, before[1]!, '0']);
+          // Renewal turned off while the call was claimed and not yet answered keeps the Overlord's check owed: Chat, and all else as before.
+          const as = id === OVERLORD && (how === OFF_BEFORE || how === OFF_DURING) ? before[0]!.replace(', full', ', chat') : before[0]!;
+          want.push([who, was, how, as, as, before[1]!, '0']);
           must(before[0]!.startsWith(was === 'never verified' ? 'not verified' : was === 'failed' ? 'degraded' : 'verified'), `${who} was ${was}: ${before[0]}`);
           // The check its start owed is owed still: with renewal off, only that debt holds an Overlord that is not verified at Chat.
           f.turn('shadow'); await settle(f); must(id !== OVERLORD || was !== 'never verified' || f.level() === 'chat', `${how}: the check owed before the renewal stays owed`);
@@ -1441,7 +1441,7 @@ it.fails('a renewal that stops before the restart leaves the session as it was, 
       }
     }
     // What may have ended the old conversation still owes the check, from the first read on, renewal on or off. So does a renewal turned
-    // off once its call was claimed (section 2), and a call that was never answered: it may still land, whatever runs at that moment.
+    // off while its call was claimed and not yet answered, and a call that was never answered: it may still land, whatever runs then.
     for (const [what, may] of [
       [OFF_BEFORE, async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
       [OFF_DURING, async (f: Made) => {

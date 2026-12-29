@@ -15,7 +15,7 @@ capability: renewal-checks
     - WHEN Renewal is live for that session
     - THEN The session is not verified
 - TBD-stopped-changes-nothing - Leave a session as it was when its renewal stops early
-  Body: A renewal that stops before the restart SHALL return the session to what it was, verified, not verified or failed, SHALL record no failure, and SHALL leave the Overlord owing no live check for that renewal, with two exceptions: a renewal turned off after its restart call was claimed SHALL leave the Overlord's check owed, and a lasting refusal SHALL be Failed, as today. A check owed before the renewal, or one whose old conversation may have ended, SHALL stay owed.
+  Body: A renewal that stops before the restart SHALL return the session to what it was, verified, not verified or failed, SHALL record no failure, and SHALL leave the Overlord owing no live check for that renewal, with two exceptions: a renewal turned off while its restart call was claimed and not yet answered SHALL leave the Overlord's check owed, and a lasting refusal SHALL be Failed, as today. A check owed before the renewal SHALL stay owed, and so SHALL one opened because the old conversation may have ended.
   code: `server/src/continuity/generationMachine.ts#generationStep`
   Scenario: TBD-stopped-before-restart - A session that was never verified is being renewed
     - WHEN The renewal stops before the restart
