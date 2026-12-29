@@ -551,6 +551,8 @@ and nothing else. Three comments in them are known to be wrong and stay, because
 | `twg-arm.test.ts`, `twg-routes.test.ts`, `twg-vocab.test.ts` | Two network causes, three doors, the new words |
 | `box-token-census.test.ts` | The three doors, and the paragraph owed for them (D-10060). Slice 5's implementation removes that row |
 | `testbox-pins.test.ts` | The desk names the box root's setting |
+| `testbox-config-file.test.ts` | The installer re-adds one more unit's firewall row on a re-run |
+| `auth-gate.test.ts` | Three more session-gated doors: 453 routes, 450 of them HTTP |
 | `spawn-kernel.test.ts` | One case for the spawner's new option |
 
 ### What the local guards found before the push
@@ -559,7 +561,10 @@ Five whole-tree guards were red on the first local run and are fixed: a runtime 
 process spawners of its own, "Overlord needs" read as a command, the quoted key `expiresAt` in a second file, and a second copy of the
 agent id's pattern. The console's censuses then found two sentences and one radio row written twice. The sentences are shared now, and the
 row is one component (`KitChoices`), used by the install form too. An implementation run should start these guards before its tests are
-finished: `test/rings` and `test/single-definition` on the server, and the `census` files of the console.
+finished: `test/rings`, `test/single-definition` and `auth-gate` on the server, and the `census` files of the console.
+
+The test box suites that check who owns a release tree fail in a checkout made at umask 002, on `main` too. A copy made at 022 shows what
+is really red: here, one list in `testbox-config-file.test.ts`.
 
 ### The mutants against the real code
 
