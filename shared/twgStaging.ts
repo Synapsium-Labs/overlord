@@ -162,11 +162,15 @@ export function readTwgStagingStart(v: unknown): TwgStagingStart | null {
   return { run, site, project, space, hidden };
 }
 
-/** The five values as the box's service hands them to the unit, one `name<TAB>value` line each. No form above holds a tab or a line end. */
+/** The five values as the box's service hands them to the unit, one `name<TAB>value` line each. No form above holds a tab or a line end, and
+ *  a name given twice is refused, so no line ever takes another's place. */
 export const twgStagingInputText = ({ run, site, project, space, hidden }: TwgStagingStart): string =>
   Object.entries({ run, site, project, space, hidden }).map(([k, v]) => `${k}\t${v}\n`).join('');
-export const readTwgStagingInput = (text: string): TwgStagingStart | null =>
-  readTwgStagingStart(Object.fromEntries(text.split('\n').filter((l) => l !== '').map((l) => [l.slice(0, l.indexOf('\t')), l.slice(l.indexOf('\t') + 1)])));
+export function readTwgStagingInput(text: string): TwgStagingStart | null {
+  const lines = text.split('\n').filter((l) => l !== '').map((l) => [l.slice(0, l.indexOf('\t')), l.slice(l.indexOf('\t') + 1)] as const);
+  const values = Object.fromEntries(lines);
+  return Object.keys(values).length === lines.length ? readTwgStagingStart(values) : null;
+}
 
 /** The text a signature covers, read only once it held. A start carries its values and no other act does; whether they are of their form is
  *  the desk's to say, with a word of its own. */

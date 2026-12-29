@@ -715,7 +715,8 @@ export type KitInstallRefusal = keyof typeof KIT_INSTALL_REFUSALS;
  *
  *  The staging run's (PR B, slice 4): `twg-signing-off` is this server's own switch against signing. The box answers the rest of them:
  *  its copy of the server's key missing or another server's, no terminal module for its release, other work under way, a last run's files
- *  it could not clear (or this one's it could not write), and a signed frame it did not take (502, since both ends are ours). `twg-contract-unmeasured` is a start with no
+ *  it could not clear (or this one's it could not write), what the run shows that the box's service could not read (it holds the right to
+ *  only since its last restart), and a signed frame it did not take (502, since both ends are ours). `twg-contract-unmeasured` is a start with no
  *  recorded contract, the word Live already gives for it (`twgArm.ts#TwgArmCause`). */
 export const TWG_REFUSALS = {
   'twg-input-refused': 400,
@@ -724,7 +725,7 @@ export const TWG_REFUSALS = {
   'twg-platform-unsupported': 409, 'twg-release-mismatch': 409, 'twg-staging-unpassed': 409,
   'twg-box-not-applied': 409,
   'twg-signing-off': 409, 'twg-box-key-missing': 409, 'twg-box-key-mismatch': 409, 'twg-pty-missing': 409, 'twg-box-busy': 409,
-  'twg-box-unwritable': 409, 'twg-contract-unmeasured': 409,
+  'twg-box-unwritable': 409, 'twg-box-unreadable': 409, 'twg-contract-unmeasured': 409,
   'twg-frame-refused': 502,
   'twg-usage': 502, 'twg-sign-in-unreadable': 502, 'twg-unreadable': 502,
   'twg-binary-mismatch': 503,

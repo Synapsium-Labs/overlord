@@ -12,6 +12,11 @@
 // THE FILES of `<root>/out/twg-staging`, each with one writer: `stdout`, the system manager (the unit's report); `dropped`, root's step
 // `twg-staging-net`; `finished`, this desk. A start removes the first two and then the third, and starts nothing when one of them stays, so no
 // run is ever answered with another's report (the coordinator's ruling A).
+//
+// THE RUNTIME DIRECTORY is the vendor's program's, so what stands there is taken as hostile: this desk opens `state.json` alone, never through
+// a link and never waiting on it, and reads it only as a regular file of the directory's own owner, to a bound. Where that cannot be done for
+// a second on end the run is stopped, with `twg-box-unreadable`. A service that does not hold the unit's group yet, which a restart gives it,
+// is told so there, and does not wait the run out.
 import { randomBytes } from 'node:crypto';
 import { lstatSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -21,7 +26,7 @@ import {
   type TwgStagingEnd, type TwgStagingFrame, type TwgStagingPrompt, type TwgStagingReport, type TwgStagingStart, type TwgStagingStateFrame, type TwgStagingStep,
   type TwgValueFrame,
 } from '../../../shared/twgStaging.js';
-import { tabFields } from './boxFiles.js';
+import { tabFields, type SmallRead } from './boxFiles.js';
 import { readSmall, removeSmall, writeSmall } from './boxFs.js';
 import { units, type SystemManager, type UnitEnd } from './systemd.js';
 import { readServerFrame, type GivenValue } from './twgStagingFrame.js';
@@ -38,6 +43,8 @@ const SHOWN = 'state.json';
 const LOOK_MS = 100;
 /** How long the runtime directory may outlast the unit's end: the system manager removes it as the unit goes down. */
 const REMOVED_WAIT_MS = 2_000;
+/** How long the shown file may be there and not readable: the system manager makes the directory before it gives it to the unit's user. */
+const UNREADABLE_MS = 1_000;
 /** How often the desk asks again for the stop of a unit it found at its start. */
 const LEFT_OVER_MS = 1_000;
 
@@ -58,6 +65,8 @@ export interface TwgStagingDeskDeps {
   /** The box is free again: whatever waited may start. */
   readonly freed: () => void;
   readonly log?: (line: string) => void;
+  /** The user a directory belongs to, or null where there is none. The system manager gives the runtime directory to the unit's user. */
+  readonly ownerOf?: (dir: string) => number | null;
 }
 
 interface Job {
@@ -65,8 +74,11 @@ interface Job {
   readonly start: TwgStagingStart;
   step: TwgStagingStep;
   cancelled: boolean;
-  /** The unit was stopped because it never showed a prompt. */
+  /** The unit was stopped because it never showed a prompt in time. */
   silent: boolean;
+  /** Since when the shown file could not be read, and whether the unit was stopped for it. */
+  unreadSince: number | null;
+  unreadable: boolean;
   /** Settles once the job's end stands. */
   readonly over: Promise<void>;
   end(): void;
@@ -74,6 +86,7 @@ interface Job {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms).unref(); });
 const gone = (file: string): boolean => { try { lstatSync(file); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT'; } };
+const ownerOf = (dir: string): number | null => { try { const s = lstatSync(dir); return s.isDirectory() ? s.uid : null; } catch { return null; } };
 /** Removes a file, and throws when it stays. */
 const clear = (file: string): void => { try { unlinkSync(file); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; } };
 
@@ -171,7 +184,17 @@ export class TwgStagingDesk {
 
   /** What the program shows now. The end is this desk's to say, so its last step is not taken from the program. */
   private look(job: Job): { step: TwgStagingStep; prompt: TwgStagingPrompt | null } {
-    const read = readSmall(path.join(this.d.runtimeDir, SHOWN));
+    const owner = (this.d.ownerOf ?? ownerOf)(this.d.runtimeDir);
+    const read: SmallRead = owner === null ? { t: 'absent' } : readSmall(path.join(this.d.runtimeDir, SHOWN), undefined, owner);
+    if (read.t !== 'unreadable') job.unreadSince = null;
+    else {
+      job.unreadSince ??= performance.now();
+      if (!job.unreadable && performance.now() - job.unreadSince >= UNREADABLE_MS) {
+        job.unreadable = true;
+        this.log(`what the unit shows could not be read, so it is stopped: ${read.why}`);
+        void this.stop();
+      }
+    }
     let shown = null;
     if (read.t === 'text') try { shown = readTwgStagingShown(JSON.parse(read.text)); } catch { /* not the program's */ }
     if (shown !== null) job.step = shown.step === 'ended' ? 'sign-out' : shown.step;
@@ -198,7 +221,7 @@ export class TwgStagingDesk {
     // The box is this job's from here, in the same turn as the look above.
     let end = (): void => undefined;
     const over = new Promise<void>((r) => { end = r; });
-    const job: Job = { id: jobId, start, step: 'starting', cancelled: false, silent: false, over, end };
+    const job: Job = { id: jobId, start, step: 'starting', cancelled: false, silent: false, unreadSince: null, unreadable: false, over, end };
     this.job = job;
     let refusal: TwgRefusal | null;
     try { refusal = await this.prepare(job); } catch (e) {
@@ -215,6 +238,8 @@ export class TwgStagingDesk {
       if (job.cancelled) await this.stop();
       else if (prompt !== null) return this.state(jobId, { known: true, step, prompt });
       await Promise.race([sleep(LOOK_MS), over]);
+      // No prompt will ever be read here, and none was shown to anybody: the start is refused once the unit is down.
+      if (job.unreadable && !job.cancelled) { await over; return no('twg-box-unreadable'); }
     }
     // No prompt in time. The run is no use to the operator, so it is stopped and ends as failed.
     if (this.job === job) { job.silent = true; await this.stop(); }
@@ -256,7 +281,7 @@ export class TwgStagingDesk {
   private async ended(job: Job, end: UnitEnd): Promise<void> {
     for (let waited = 0; waited < REMOVED_WAIT_MS && !gone(this.d.runtimeDir); waited += LOOK_MS) await sleep(LOOK_MS);
     const { report, read } = this.report(job);
-    this.keep(job, stagingEndOf({ end, cancelled: job.cancelled, silent: job.silent, report: read }), report);
+    this.keep(job, stagingEndOf({ end, cancelled: job.cancelled, silent: job.silent || job.unreadable, report: read }), report);
   }
 
   private keep(job: Job, end: TwgStagingEnd, report: TwgStagingReport | null): void {

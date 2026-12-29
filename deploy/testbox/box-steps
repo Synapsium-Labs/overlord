@@ -261,11 +261,13 @@ tbs_users() {
   user "$PUSH" "$SYSROOT/var/lib/$PUSH" /usr/bin/git-shell
   for ((i = 1; i <= RUNS; i++)); do user "$PREFIX$i" /nonexistent /usr/sbin/nologin; done
   user "${PREFIX}install" /nonexistent /usr/sbin/nologin
-  # The Atlassian CLI's own user (Kit wave 23): it owns nothing and joins no other group.
+  # The Atlassian CLI's own user (Kit wave 23): it owns nothing and joins no other group. One user joins ITS group, the
+  # service's, below: to read the one file the staging run shows it, and no file or folder of that group's is writable by the group.
   user "${PREFIX}twg" /nonexistent /usr/sbin/nologin
   _sys usermod -a -G "$TBI_GIT_GROUP" "$SVC" || fail "cannot add $SVC to $TBI_GIT_GROUP"
   _sys usermod -a -G "$TBI_GIT_GROUP" "$PUSH" || fail "cannot add $PUSH to $TBI_GIT_GROUP"
-  # The service reads the staging run's step and prompt in a directory that user alone writes, so it joins that user's group.
+  # The service reads the staging run's step and prompt in a directory that user alone writes, so it joins that user's group. It holds the
+  # group from its next restart, which this install does (`tbs_service_start`).
   _sys usermod -a -G "${PREFIX}twg" "$SVC" || fail "cannot add $SVC to ${PREFIX}twg"
   # The box file: root's, the service user's group, 0640, so the run users cannot read it (D-7451). Never a value.
   _sys chown "root:$SVC" "$BOXFILE" || fail "cannot give $BOXFILE to the service user's group"
