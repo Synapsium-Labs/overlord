@@ -66,6 +66,11 @@ import {
   REPO, read, COORD_SRC, SERVER_SRC, UPDATE_SRC, TOKEN_SRC, LEDGER_SRC, LINEAR_PROXY_SRC, LINKING_SRC, CALLS_SRC, REMAINING_SRC, REQUEST_SRC, FLOW_OUTCOME_SRC, GATEWAY_SRC, KIT_OAUTH_SRC, KIT_INSTALL_SRC, KIT_TWG_SRC, PLAN_SRC, CONTINUITY_SRC, GATE_PATTERNS, registrationsIn, lanesIn, handlerBody, UNGATED_DOORS, SESSION_ONLY_DOORS,
 } from './routeRegistrations.js';
 
+/** THE KIT DOORS WHOSE CLAUDE.md PARAGRAPH IS OWED (Kit wave 23 PR B, D-10060). A rules file may not change in the pull request that builds
+ *  the doors, and two cases below compare it with every door, so the doors land first. The rules pull request of slice `twg-staging` lands
+ *  next, and slice `twg-after-staging`'s implementation removes this row. Every other door is held exactly, in both directions. */
+const KIT_PARAGRAPH_OWED: readonly string[] = ['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel'];
+
 /** The Overlord's designation doors' file (Overlord W1 designation A): three session-gated routes and no box-token lane, so no lane source. */
 const OVERLORD_SRC = read('server/src/coord/overlordRoutes.ts');
 /** The private-name list's doors (Overlord W2, private names B): a routes file of its own with NO box-token lane. Its two doors,
@@ -2218,9 +2223,9 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
     // below holds `KIT_OAUTH_DOORS` to `kit/oauthRoutes.ts`, so the union here is of two sets each checked against its file.
     // The package install doors (Kit W25) join the union the same way, held to `kit/installRoutes.ts` by their own describe.
     const oauthDoors = registrationsIn(KIT_OAUTH_SRC).map((r) => r.key);
-    // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs.
+    // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs, less the ones whose paragraph is still owed.
     const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
-    const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
+    const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key).filter((k) => !KIT_PARAGRAPH_OWED.includes(k));
     expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:[\/][^`]+)?`/g)?.sort())
       .toEqual([...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors].map((key) => `\`${key}\``).sort());
   });
@@ -2365,13 +2370,15 @@ describe('the package install doors: four session-only doors, no box token (Kit 
 
 // ── the twg sign-in doors (Kit wave 23, Task 8) ──────────────────────────────────────────────────────────────────────
 //
-// `server/src/kit/twgRoutes.ts` registers six doors: the placement of the server's own Atlassian CLI (PR B), the operator's sign-in of it,
-// its state, Cancel, Check and sign-out. All six ask the account gate (the placement and the sign-in with the step-up), none consults
-// the box token and none is EXEMPT, so the census is the kit surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions;
-// it holds no box-token lane; a planted call is SEEN; and the doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
-describe('the twg doors: six session-only doors, no box token (Kit wave 23)', () => {
+// `server/src/kit/twgRoutes.ts` registers nine doors: the placement of the server's own Atlassian CLI (PR B), the operator's sign-in of it,
+// its state, Cancel, Check and sign-out, and the staging run's start, state and Cancel (PR B, slice 4). All nine ask the account gate (the
+// placement, the sign-in and the staging start with the step-up), none consults the box token and none is EXEMPT, so the census is the kit
+// surface's: the file registers exactly `KIT_TWG_DOORS`, in both directions; it holds no box-token lane; a planted call is SEEN; and the
+// doors join neither `SESSION_ONLY_ALL` nor `ALL_LANES`.
+describe('the twg doors: nine session-only doors, no box token (Kit wave 23)', () => {
   const KIT_TWG_DOORS = ['POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in',
-    'POST /api/kit/twg/sign-in/cancel', 'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out'];
+    'POST /api/kit/twg/sign-in/cancel', 'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out',
+    'POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel'];
   const REGISTERED = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
   const CHECK_LINE = "app.post('/api/kit/twg/check', async (req, reply) => {";
@@ -2406,9 +2413,19 @@ describe('the twg doors: six session-only doors, no box token (Kit wave 23)', ()
   it("CLAUDE.md's box-token bullet names every twg door by method and path, and the file and the census by name", () => {
     const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
       '- **Box token gates every coordination WRITE**', '\n- **');
-    for (const k of KIT_TWG_DOORS) expect(bullet, k).toContain(`\`${k}\``);
+    for (const k of KIT_TWG_DOORS.filter((x) => !KIT_PARAGRAPH_OWED.includes(x))) expect(bullet, k).toContain(`\`${k}\``);
     expect(bullet).toContain('`server/src/kit/twgRoutes.ts`');
     expect(bullet).toContain('`KIT_TWG_DOORS`');
+  });
+
+  it('KIT_PARAGRAPH_OWED names registered doors the bullet does not name yet, so it cannot outlive their paragraph (D-10060)', () => {
+    const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
+      '- **Box token gates every coordination WRITE**', '\n- **');
+    expect(KIT_PARAGRAPH_OWED).toEqual(['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel']);
+    for (const k of KIT_PARAGRAPH_OWED) {
+      expect(REGISTERED, `${k} is owed a paragraph and is no door of kit/twgRoutes.ts`).toContain(k);
+      expect(bullet, `${k} has its paragraph: take it out of KIT_PARAGRAPH_OWED`).not.toContain(`\`${k}\``);
+    }
   });
 });
 
