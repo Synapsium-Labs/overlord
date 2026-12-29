@@ -498,8 +498,7 @@ export const ITEM_MASKED_GET_ROUTES: ReadonlySet<string> = new Set(PAGE_MEMORY_R
  * is the failure this exists to prevent — the same shape `PR_REASON_MAP` and
  * `AUTH_VERDICT_MAP` use in `shared/api.ts`.
  *
- * Every field is visible today, so the anonymous body and the full one happen to
- * coincide. That is a fact about this build, not the contract.
+ * Setup readiness is private even when a caller explicitly requests it.
  */
 const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   authed: true, passkeysEnrolled: true, mode: true,
@@ -510,6 +509,7 @@ const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   // button being drawn already discloses. Names only; ids and counts stay where
   // they were.
   enrolledRpIds: true,
+  passkeySetupReady: false,
 };
 
 /** `full`, reduced to {@link ANON_VISIBLE}'s fields. */
@@ -1422,6 +1422,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       authed, passkeysEnrolled: passkeys.count(), mode,
       ...(rpIds.length > 0 ? { enrolledRpIds: rpIds } : {}),
     };
+    const query = req.query as { passkeySetup?: unknown };
+    if (deps.cfg.authEnabled && decision.reason === 'session' && query.passkeySetup === '1') {
+      full.passkeySetupReady = rpProblem() === null;
+    }
     return authed ? full : anonymousStatus(full);
   });
 
