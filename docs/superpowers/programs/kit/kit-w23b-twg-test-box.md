@@ -515,6 +515,9 @@ test holds that every run starts from that one place and that no file under the 
 
 ### Where the choices were mine
 
+- The launcher starts `strace` through the shared spawner (`shared/spawn.mjs#boundedStdinSpawn`), which gains one optional option,
+  `stdinUntil`: it keeps the child's input open until a stop. The set of process spawners may only shrink (D-7056), so the launcher
+  has none of its own. No other caller changes.
 - `twg-box-unreadable` is a new refusal word. The box stops the run when the shown file is a link, a pipe, another user's, too long or
   not readable for one second. One second, because the system manager may be setting the directory's owner at that moment.
 - A job's end keeps `failed` for that case, since no report of it can count.
@@ -548,10 +551,18 @@ and nothing else. Three comments in them are known to be wrong and stay, because
 | `twg-arm.test.ts`, `twg-routes.test.ts`, `twg-vocab.test.ts` | Two network causes, three doors, the new words |
 | `box-token-census.test.ts` | The three doors, and the paragraph owed for them (D-10060). Slice 5's implementation removes that row |
 | `testbox-pins.test.ts` | The desk names the box root's setting |
+| `spawn-kernel.test.ts` | One case for the spawner's new option |
+
+### What the local guards found before the push
+
+Five whole-tree guards were red on the first local run and are fixed: a runtime import that points outward (the program is L4), two
+process spawners of its own, "Overlord needs" read as a command, the quoted key `expiresAt` in a second file, and a second copy of the
+agent id's pattern. An implementation run should start these guards before its tests are finished: `test/rings`,
+`test/single-definition`.
 
 ### The mutants against the real code
 
-135 defects, one at a time, in scratch copies of the shipped files. The tests catch 134. The other searches the job's id for the entered
+139 defects, one at a time, in scratch copies of the shipped files. The tests catch 138. The other searches the job's id for the entered
 values too, and changes nothing that can be seen: an id is 32 lowercase hex signs, and no entered value of the allowed forms can stand in
 one as a whole word.
 
@@ -562,6 +573,7 @@ one as a whole word.
 | The verdict and the network record (19) | Each requirement dropped or loosened; an unmeasured fact passed; an older pass's record counted; a failed answer read as reached |
 | The server's job (19) | A lost link ending a run; a second start; a refused start kept; a job the box forgot living on; a limited run judged; a pass stored that could not be kept |
 | The program (12) | The pin unchecked, at all, at `logout` or at the sign-in; the sign-in from the slot; a second write; a loose or closed mode; the launcher's umask |
+| The launcher's stop and the shared spawner's option (4) | The input ended at once, or never; a stop that is not passed on |
 | The desk and its reader (20) | A link followed, a pipe waited on, another user's or an oversize file taken; the unit not stopped; another job's cancel; the box given back early; a counter that went back |
 | Root's steps, `egress` and the unit (26) | Two sites, any site, a link, another owner; the host not closed; a row missing read as a fault; the directory's mode; the call filter; the group not joined, or joined the other way |
 
