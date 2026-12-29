@@ -834,3 +834,460 @@ describe('the server, whatever the staging run adds', () => {
     expect(unitValues(unit, 'Slice'), 'the unit reader, a value taken back').toEqual([]);
   }, 120_000);
 });
+
+describe('the staging run on the server', () => {
+  // @promise OVD-S241
+  it.fails('signs and sends nothing while the operator\'s switch stands, and the state read keeps the last step', async () => {
+    const s = await stagingServer();
+    s.signing(false);
+    expect(await s.start()).toMatchObject({ error: 'twg-signing-off' });
+    expect(s.box.asked.filter((r) => r.act === 'send')).toEqual([]);
+    s.signing(true);
+    expect((await s.start()).status).toBe(200);
+    s.box.job!.step = 'reads';
+    await until(async () => (await s.state()).job?.step === 'reads', 'the step');
+    s.signing(false);
+    const off = await until(async () => { const a = await s.state(); return a.signingOff ? a : null; }, 'the switch on the page');
+    expect(off.job).toMatchObject({ run: 'full', step: 'reads', end: null });
+    const sent = s.box.asked.filter((r) => r.act === 'send').length;
+    s.box.job!.step = 'writes';
+    expect(await s.cancel()).toMatchObject({ error: 'twg-signing-off' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(s.box.asked.filter((r) => r.act === 'send'), 'no start, ask or cancel').toHaveLength(sent);
+    expect((await s.state()).job?.step, 'the last step it knew').toBe('reads');
+    // The run went on to its own end, and its report is asked for once signing is back.
+    s.box.end('reported', reportOf(s.box.job!.id));
+    s.signing(true);
+    expect(await s.settled()).toMatchObject({ job: { end: 'reported' }, full: { verdict: 'passed' }, signingOff: false });
+  }, 60_000);
+
+  // @promise OVD-S242
+  it.fails('refuses a start with no step-up, sign-in off, sessions here, a bad site or no contract, and asks the box nothing', async () => {
+    const good = await stagingServer();
+    expect(await good.start()).toMatchObject({ status: 200, body: { ok: true } });
+    expect(good.box.frames[0]).toMatchObject({ act: 'start', manifest: TWG_MANIFEST.id, start: START });
+    const cases: [string, RigOptions, Partial<TwgStagingStart>, string | null][] = [
+      ['no step-up', { stepUp: false }, {}, null], ['sign-in off', { auth: false }, {}, 'auth-off'], ['sessions on this host', { sessions: 'here' }, {}, 'twg-sessions-here'],
+      ['no contract', { contract: false }, {}, null],
+      ...['example.invalid', 'project-a', 'a.b.atlassian.net', 'project-a.atlassian.net.example.invalid', 'https://project-a.atlassian.net', '-a.atlassian.net', 'project-a.atlassian.net\nx', '']
+        .map((site): [string, RigOptions, Partial<TwgStagingStart>, string | null] => [`the site ${JSON.stringify(site)}`, {}, { site }, null]),
+    ];
+    for (const [name, o, over, word] of cases) {
+      const s = await stagingServer(o);
+      const answer = await s.start(over);
+      // The account gate answers 501 while sign-in is off, as at every door behind it.
+      if (word === 'auth-off') expect(answer.status, name).toBe(501);
+      else expect([400, 401, 403, 409, 422], `${name}: ${String(answer.status)}`).toContain(answer.status);
+      if (word !== null) expect(answer.error, name).toBe(word);
+      expect(s.box.asked, name).toEqual([]);
+      expect((await s.state()).job ?? null, name).toBeNull();
+    }
+  }, 120_000);
+
+  // @promise OVD-S243
+  it.fails('answers the address and code to the start alone, and says them nowhere else', async () => {
+    const s = await stagingServer();
+    const answer = await s.start();
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, code: CODE, url: expect.stringContaining(CODE) as string } });
+    expect((answer.body as unknown as TwgStagingStarted).expiresAt).toBeGreaterThan(Date.now());
+    expect(answer.cache).toContain('no-store');
+    const during = await s.send('GET', '/api/kit/twg/staging');
+    expect(during).toMatchObject({ status: 200, body: { job: { id: answer.body['job'], run: 'full', step: 'sign-in', end: null } } });
+    s.box.job!.step = 'reads';
+    await until(async () => (await s.state()).job?.step === 'reads', 'the next step');
+    s.box.end('reported', reportOf(s.box.job!.id));
+    await s.settled();
+    const after = await s.send('GET', '/api/kit/twg/staging');
+    for (const [where, text] of [['the state during the run', during.text], ['the state after it', after.text], ['a log line, the feed, a notice or a record', s.heard()]] as const) {
+      expect(text, where).not.toContain(CODE);
+      expect(text, where).not.toContain('user_code');
+    }
+  }, 60_000);
+
+  // @promise OVD-S240
+  it.fails('answers the box\'s own word for a key that is not this server\'s, and for a missing one', async () => {
+    const s = await stagingServer();
+    for (const word of ['twg-box-key-mismatch', 'twg-box-key-missing']) {
+      s.box.refusal = word;
+      expect((await s.start()).error).toBe(word);
+      const { job } = await s.state();
+      expect(job === null || job.end !== null, 'no run is under way').toBe(true);
+    }
+    s.box.refusal = null;
+    expect((await s.start()).status).toBe(200);
+  }, 60_000);
+
+  // @promise OVD-S247
+  it.fails('ends a run the box no longer knows as cut off, stores no pass for it, and still reads a finished run\'s report', async () => {
+    for (const earlier of [false, true]) {
+      const s = await stagingServer();
+      if (earlier) s.pass();
+      const stood = s.records.read('staging');
+      expect((await s.start()).status).toBe(200);
+      s.box.job = null;
+      const state = await s.settled();
+      expect(state.job).toMatchObject({ run: 'full', step: 'ended', end: 'box-restarted' });
+      expect(s.records.read('staging'), 'the standing record').toEqual(stood);
+      expect((await s.signIn()).error === 'twg-staging-unpassed', 'the sign-in door').toBe(!earlier);
+    }
+    // The box ended the run and restarted, and this server had not read the report.
+    const s = await stagingServer();
+    expect((await s.start()).status).toBe(200);
+    s.signing(false);
+    s.box.end('reported', reportOf(s.box.job!.id));
+    await s.restart();
+    expect((await s.state()).full).toBeNull();
+    s.signing(true);
+    expect(await s.settled()).toMatchObject({ job: { end: 'reported' }, full: { verdict: 'passed', reasons: [] } });
+  }, 90_000);
+
+  // @promise OVD-S251
+  it.fails('keeps a limited run\'s report by itself, and leaves the pass and the sign-in door as they were', async () => {
+    const s = await stagingServer();
+    const full = (await s.run()).full;
+    expect(full).toMatchObject({ verdict: 'passed', reasons: [] });
+    const stood = s.records.read('staging');
+    const calls: TwgStagingReport['calls'] = [
+      { op: 'jira.project.list', fits: true, exit: 0, code: null, bytes: 40 }, { op: 'jira.workitem.comment.add', fits: false, exit: 1, code: 'FORBIDDEN', bytes: 0 },
+    ];
+    const state = await s.run((id) => reportOf(id, { calls, cursors: [], errors: null, refresh: null, skills: null }), { run: 'limited' });
+    expect(state.job).toMatchObject({ run: 'limited', end: 'reported' });
+    expect(state.limited?.report.calls).toEqual(calls);
+    expect(state.full).toEqual(full);
+    expect(s.records.read('staging')).toEqual(stood);
+    expect((await s.signIn()).error).not.toBe('twg-staging-unpassed');
+    await s.restart();
+    expect((await s.state()).limited?.report.calls, 'a restart included').toEqual(calls);
+    // With no pass, a limited run that met everything it asked opens nothing.
+    const none = await stagingServer();
+    expect(await none.run((id) => reportOf(id), { run: 'limited' })).toMatchObject({ job: { end: 'reported' }, full: null, limited: { report: { trace: { state: 'complete' } } } });
+    expect((await none.signIn()).error).toBe('twg-staging-unpassed');
+  }, 60_000);
+
+  // @promise OVD-S252
+  it.fails('stores nothing of a report that repeats a value the operator entered, or holds a word that is on no list', async () => {
+    const s = await stagingServer();
+    const slot = (file: string, key = 'access_token') => ({ slot: [{ file, mode: '600', keys: [key] }] });
+    const trace = (over: object) => ({ trace: { ...reportOf('').trace, ...over } });
+    const bad: [string, object][] = [
+      ['the site in a file name', slot(`auth_${START.site}.conf`)], ['the project in a file name', slot(`auth_${START.project}.conf`)],
+      ['the space in a file name', slot(`auth_${START.space}.conf`)], ['the hidden key in a file name', slot(`auth_${START.hidden}.conf`)],
+      ['the project as a key name', slot('auth.conf', START.project)], ['the site as a host', trace({ hosts: [...HOSTS, START.site] })],
+      ['an unlisted trace word', trace({ state: 'mostly' })], ['an unlisted slot', { logout: [{ slot: 'third', answered: true, exit: 0 }] }],
+      ['an unlisted operation', { calls: [...reportOf('').calls, { op: 'jira.workitem.delete', fits: true, exit: 0, code: null, bytes: 1 }] }],
+      ['a field nobody named', { note: 'words of its own' }], ['a host outside the grammar', trace({ hosts: [...HOSTS, 'a host with spaces'] })],
+    ];
+    for (const [name, over] of bad) {
+      const state = await s.run((id) => ({ ...reportOf(id), ...over }));
+      expect(state.job, name).toMatchObject({ step: 'ended', end: 'report-refused' });
+      expect([state.full, state.limited, s.records.read('staging')], name).toEqual([null, null, s.records.read('staging-limited')]);
+    }
+    for (const word of ['words of its own', 'mostly', 'a host with spaces']) expect(s.heard(), word).not.toContain(word);
+    expect((await s.run()).full, 'a good one is stored').toMatchObject({ verdict: 'passed' });
+  }, 90_000);
+
+  // @promise OVD-S253
+  it.fails('refuses a report for another job, manifest, binary or run digest, and leaves the standing record', async () => {
+    const s = await stagingServer();
+    const full = (await s.run()).full;
+    expect(full?.verdict).toBe('passed');
+    const stood = s.records.read('staging');
+    const others: Partial<TwgStagingReport>[] = [{ jobId: 'f'.repeat(32) }, { manifest: 'twg-manifest-1' }, { sha256: '0'.repeat(64) }, { runDigest: '0'.repeat(64) }];
+    for (const over of others) {
+      const state = await s.run((id) => reportOf(id, over));
+      expect(state.job, JSON.stringify(over)).toMatchObject({ end: 'report-refused' });
+      expect(state.full).toEqual(full);
+      expect(s.records.read('staging')).toEqual(stood);
+    }
+  }, 60_000);
+
+  // @promise OVD-S254
+  it.fails('fails a full report for each requirement it does not meet, by name, and passes one that meets them all', async () => {
+    const s = await stagingServer();
+    const r = reportOf('');
+    const error = { kind: 'error', code: 'AUTH_INVALID', exit: 77 } as const;
+    const refresh = (over: Partial<NonNullable<TwgStagingReport['refresh']>>) => ({ refresh: { ...r.refresh!, ...over } });
+    const calls = (op: TwgOpName) => ({ calls: r.calls.map((c) => (c.op === op ? { ...c, fits: false } : c)) });
+    const unmet: [TwgStagingReason, Partial<TwgStagingReport>][] = [
+      ['sign-in', { signIn: { ...r.signIn, completed: false } }], ['site-count', { signIn: { ...r.signIn, sites: 2 } }],
+      ['call-shape', calls('confluence.page.get')], ['call-shape', calls('jira.workitem.create')], ['call-shape', { calls: r.calls.slice(1) }],
+      ['cursor-unfit', { cursors: r.cursors.map((c, i) => (i === 0 ? { ...c, seen: 2 } : c)) }],
+      ['cursor-unmeasured', { cursors: r.cursors.map((c) => (c.op.startsWith('confluence.') ? { ...c, seen: 0, fitting: 0 } : c)) }],
+      ['file-outside', { trace: { ...r.trace, outside: 1 } }], ...['644', '640', '604'].map((mode): [TwgStagingReason, Partial<TwgStagingReport>] => ['file-readable', { slot: [{ ...r.slot[0]!, mode }] }]),
+      ['host-unlisted', { trace: { ...r.trace, hosts: [...HOSTS, 'as.atlassian.com'] } }], ['host-unlisted', { trace: { ...r.trace, unnamed: 1 } }],
+      ['dropped', { dropped: 3 }], ['refresh-failed', refresh({ copy: error })], ['refresh-timer', refresh({ byCommand: error })],
+      ['refresh-unmeasured', refresh({ copy: { kind: 'unmeasured' } })], ['trace-unmeasured', { trace: { ...r.trace, state: 'ended-early' } }],
+      ['drops-unmeasured', { dropped: null }], ['not-removed', { removed: false }],
+    ];
+    for (const [reason, over] of unmet) {
+      const state = await s.run((id) => reportOf(id, over));
+      expect(state.full, `${reason}: ${JSON.stringify(over).slice(0, 80)}`).toMatchObject({ verdict: 'failed', reasons: [reason] });
+      expect((await s.signIn()).error, reason).toBe('twg-staging-unpassed');
+    }
+    expect((await s.run((id) => reportOf(id, { dropped: 3, removed: false }))).full?.reasons.slice().sort(), 'each reason, not the first').toEqual(['dropped', 'not-removed']);
+    // What `logout` answered is shown and decides nothing.
+    const state = await s.run((id) => reportOf(id, { logout: [{ slot: 'copy', answered: false, exit: 1 }, { slot: 'first', answered: true, exit: 0 }] }));
+    expect(state.full).toMatchObject({ verdict: 'passed', reasons: [], report: { logout: [{ slot: 'copy', answered: false }, { slot: 'first', answered: true }] } });
+    expect((await s.signIn()).error).not.toBe('twg-staging-unpassed');
+  }, 120_000);
+
+  // @promise OVD-S258
+  it.fails('fails a run in which Jira gave no page token, and lists the reads that gave none', async () => {
+    const s = await stagingServer();
+    const none = reportOf('').cursors.map((c) => (c.op.startsWith('jira.') ? { ...c, seen: 0, fitting: 0 } : c));
+    const { full } = await s.run((id) => reportOf(id, { cursors: none }));
+    expect(full).toMatchObject({ verdict: 'failed', reasons: ['cursor-unmeasured'] });
+    expect(full!.report.cursors.filter((c) => c.seen === 0).map((c) => c.op).sort()).toEqual(none.filter((c) => c.op.startsWith('jira.')).map((c) => c.op).sort());
+    expect((await s.run()).full).toMatchObject({ verdict: 'passed' });
+  }, 60_000);
+
+  // @promise OVD-S259
+  it.fails('refuses Live by the host this server cannot reach, and for a pass whose hosts were never tried', async () => {
+    const clear = { v: 1, at: Date.now(), updatePolicy: { mode: 'none', minimumVersion: '1.0.0' }, notified: null };
+    const s = await stagingServer();
+    await s.place();
+    expect(s.records.write('policy', clear)).toBe(true);
+    s.network.down.add('api.atlassian.com');
+    expect((await s.run()).full).toMatchObject({ verdict: 'passed' });
+    await until(async () => (await s.causes()).join(' ').includes('twg-network-unreachable'), 'the network check');
+    expect([...new Set(s.network.tried)].sort(), 'each fixed host, and not the site').toEqual(['api.atlassian.com', 'auth.atlassian.com', 'teamwork-graph.atlassian.com']);
+    const refused = await s.live();
+    expect(refused.status).toBe(409);
+    expect(refused.text).toContain('api.atlassian.com');
+    await s.restart();
+    expect(await s.causes(), 'the record stands, and nothing else is in the way').toEqual(['twg-network-unreachable']);
+    s.network.down.clear();
+    await s.check();
+    await until(async () => (await s.causes()).length === 0, 'the next Check');
+
+    const other = await stagingServer();
+    await other.place();
+    expect(other.records.write('policy', clear)).toBe(true);
+    other.pass();
+    expect(await other.causes()).toEqual(['twg-network-unmeasured']);
+    expect((await other.live()).status).toBe(409);
+    expect((await other.signIn()).error, 'it stops no sign-in').not.toMatch(/^twg-(network|staging)/);
+  }, 90_000);
+
+  // @promise OVD-S245
+  it.fails('names the part that is behind: the test box, the fleet agent, or a box not applied yet, and starts nothing', async () => {
+    const s = await stagingServer();
+    s.box.reason = 'box-unsupported';
+    expect((await s.start()).error).toBe('box-unsupported');
+    s.box.reason = null;
+    s.box.refusal = 'twg-box-not-applied';
+    expect((await s.start()).error).toBe('twg-box-not-applied');
+    s.box.refusal = null;
+    const asked = s.box.asked.length;
+    s.box.ops = ['testbox'];
+    expect((await s.start()).error).toBe('fleet-not-ready');
+    expect(s.box.asked, 'an agent that did not announce it is not asked').toHaveLength(asked);
+    expect(s.box.job).toBeNull();
+    s.box.ops = ['testbox', TESTBOX_TWG_OP];
+    expect((await s.start()).status).toBe(200);
+  }, 60_000);
+
+  // @promise OVD-S249
+  it.fails('says the grant may remain where a run left no report', async () => {
+    const s = await stagingServer();
+    for (const [end, report, remains] of [['failed', false, true], ['timed-out', false, true], ['reported', true, false]] as const) {
+      expect((await s.start()).status).toBe(200);
+      s.box.end(end, report ? reportOf(s.box.job!.id) : null);
+      expect((await s.settled()).job, end).toMatchObject({ end, grantMayRemain: remains });
+    }
+    expect((await s.start()).status).toBe(200);
+    expect((await s.cancel()).status).toBe(200);
+    expect((await s.settled()).job).toMatchObject({ end: 'cancelled', grantMayRemain: true });
+    expect(s.box.acts()).toContain('cancel');
+    const silent = { logout: [{ slot: 'copy' as const, answered: true, exit: 0 }, { slot: 'first' as const, answered: false, exit: 1 }] };
+    expect((await s.run((id) => reportOf(id, silent))).job, 'a slot whose logout did not answer').toMatchObject({ end: 'reported', grantMayRemain: true });
+    // A run that was stopped is never a pass, whatever its report says.
+    const none = await stagingServer();
+    expect((await none.start()).status).toBe(200);
+    none.box.end('cancelled', reportOf(none.box.job!.id));
+    expect(await none.settled()).toMatchObject({ job: { end: 'cancelled', grantMayRemain: false }, full: null });
+    expect((await none.signIn()).error).toBe('twg-staging-unpassed');
+    // A stopped run may still have signed out and left a report. Its sign-out answers count, and it decides nothing else.
+    const { full } = await s.run();
+    expect(full).toMatchObject({ verdict: 'passed' });
+    const stood = s.records.read('staging');
+    for (const end of ['cancelled', 'timed-out'] as const) {
+      expect((await s.start()).status).toBe(200);
+      s.box.end(end, reportOf(s.box.job!.id, { dropped: 3 }));
+      const state = await s.settled();
+      expect(state.job, end).toMatchObject({ end, grantMayRemain: false });
+      expect(state.full, `${end}: the standing verdict`).toEqual(full);
+      expect(s.records.read('staging'), end).toEqual(stood);
+      expect((await s.signIn()).error, end).not.toBe('twg-staging-unpassed');
+      expect((await s.start()).status).toBe(200);
+      s.box.end(end, reportOf(s.box.job!.id, silent));
+      expect((await s.settled()).job, end).toMatchObject({ end, grantMayRemain: true });
+    }
+  }, 60_000);
+});
+
+describe('the staging program', () => {
+  // @promise OVD-S249,OVD-S248
+  it.fails('signs out of every slot still signed in however it ends, but by a kill, and keeps every slot in its own directory', async () => {
+    if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
+    const hangsAt = (when: string, nth?: number): TwgKnobs => ({ on: [{ when, do: 'hang', ...(nth === undefined ? {} : { nth }) }] });
+    /** A stop once the run hangs where the case says: a cancel, the time limit and the service's stop all reach the program so. */
+    const stopped = async (knobs: TwgKnobs, start: Partial<TwgStagingStart> = {}) => {
+      const p = await stagingProgram(knobs, start);
+      await until(() => p.events().some((e) => e.hanging !== undefined), `the hang at ${JSON.stringify(knobs)}`, 120_000);
+      p.stop();
+      return p;
+    };
+    const ways: Record<string, () => Promise<Awaited<ReturnType<typeof stagingProgram>>>> = {
+      'a full run to its end': () => stagingProgram(),
+      'a limited run to its end': () => stagingProgram({ readOnly: true }, { run: 'limited' }),
+      'a call that fails': () => stagingProgram({ on: [{ when: 'jira project get', do: 'fail' }] }),
+      'a stop during the reads': () => stopped(hangsAt('jira project list')),
+      'a stop during a limited run\'s write': () => stopped({ ...hangsAt('jira workitem comment add'), readOnly: true }, { run: 'limited' }),
+      'a stop during the refresh, with a copy signed in': () => stopped(hangsAt('auth refresh', 1)),
+    };
+    const left = Object.entries(ways);
+    while (left.length > 0) {
+      await Promise.all(left.splice(0, 3).map(async ([name, begin]) => {
+        const p = await begin();
+        const { report } = await p.ended();
+        const signedIn = p.runs().filter((r) => r.signedIn === true && !r.words!.startsWith('skills'));
+        const slots = [...new Set(signedIn.map((r) => r.config!))];
+        expect(slots.length, name).toBeGreaterThan(0);
+        for (const slot of slots) expect(signedIn.filter((r) => r.config === slot).at(-1)!.words, `${name}: the last run signed in to a slot`).toBe('logout');
+        expect(report?.logout?.length, `${name}: each answer is in the report`).toBeGreaterThanOrEqual(slots.length);
+        for (const l of report!.logout!) expect(l, name).toMatchObject({ answered: true, exit: 0 });
+        for (const e of p.events()) for (const at of [e.config, e.wrote]) if (at !== undefined) expect(at.startsWith(`${p.runtime}${path.sep}`), `${name}: ${at}`).toBe(true);
+        expect(p.alive(), `${name}: nothing of it still runs`).toEqual([]);
+      }));
+    }
+    const killed = await stagingProgram(hangsAt('jira project list'));
+    await until(() => killed.events().some((e) => e.hanging !== undefined), 'the hang', 120_000);
+    killed.kill();
+    expect((await killed.ended()).report).toBeNull();
+    expect(killed.runs().map((r) => r.words)).not.toContain('logout');
+    for (const e of killed.events()) for (const at of [e.config, e.wrote]) if (at !== undefined) expect(at.startsWith(`${killed.runtime}${path.sep}`), `no slot was anywhere else: ${at}`).toBe(true);
+  }, 300_000);
+
+  // @promise OVD-S252,OVD-S254
+  it.fails('leaves a report the server accepts, with no token, code or entered value in it, and counts a file outside its slots', async () => {
+    if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
+    const [p, stray] = await Promise.all([stagingProgram({ reach: [{ when: 'jira workitem get', host: START.site }] }), stagingProgram({ outside: 'jira project get' })]);
+    const [{ report, out, err }, strayed] = [await p.ended(), await stray.ended()];
+    for (const word of [START.site, START.project, START.space, START.hidden, CODE, 'fixture-access', 'fixture-refresh']) expect(out + err, word).not.toContain(word);
+    expect(report?.trace).toMatchObject({ state: 'complete', outside: 0, unnamed: 0, hosts: expect.arrayContaining(['<site>']) as string[] });
+    expect(strayed.report?.trace?.outside).toBeGreaterThan(0);
+    const s = await stagingServer();
+    // The binary it ran is the stand-in, whose hash the server's own pin does not name; the box adds the last three.
+    expect(report?.sha256).toBe(createHash('sha256').update(TWG).digest('hex'));
+    const state = await s.run((id) => ({ ...report, sha256: TWG_MANIFEST.release.sha256, jobId: id, dropped: 0, removed: true }));
+    expect(state.job).toMatchObject({ end: 'reported', grantMayRemain: false });
+    // How many sites the real CLI names and what its page tokens look like are not measured, so the stand-in's word decides neither.
+    const unknown = ['site-count', 'cursor-unmeasured', 'cursor-unfit'];
+    expect(state.full?.reasons.filter((r) => !unknown.includes(r)), 'every other requirement is met').toEqual([]);
+  }, 300_000);
+
+  // @promise OVD-S255
+  it.fails('names a host outside the list that was tried at sign-in, in a write or at sign-out, and the run fails for it', async () => {
+    if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
+    const host = 'elsewhere.example.invalid';
+    const s = await stagingServer();
+    const seen = await Promise.all(['login', 'jira workitem comment add', 'logout'].map(async (when) => {
+      const p = await stagingProgram({ reach: [{ when, host }] });
+      return { when, trace: (await p.ended()).report?.trace };
+    }));
+    for (const { when, trace } of seen) {
+      expect(trace, when).toMatchObject({ state: 'complete', hosts: expect.arrayContaining([host, 'api.atlassian.com', 'auth.atlassian.com']) as string[], unnamed: 0 });
+      const { full } = await s.run((id) => reportOf(id, { trace: trace!, dropped: 3 }));
+      expect(full?.reasons.slice().sort(), when).toEqual(['dropped', 'host-unlisted']);
+      expect(full, when).toMatchObject({ verdict: 'failed', report: { trace: { hosts: expect.arrayContaining([host]) as string[] } } });
+    }
+    const quiet = await stagingProgram({ reach: [{ when: 'jira project get', host }], unnamed: [host] });
+    expect((await quiet.ended()).report?.trace, 'an address no answer gave').toMatchObject({ state: 'complete', unnamed: 1 });
+  }, 300_000);
+
+  // @promise OVD-S256
+  it.fails('never passes a run whose trace did not start, ended early or cannot be read, or whose drop count is missing', async () => {
+    const s = await stagingServer();
+    const whole = reportOf('').trace;
+    for (const state of ['not-started', 'ended-early', 'unreadable'] as const) {
+      expect((await s.run((id) => reportOf(id, { trace: { ...whole, state } }))).full, state).toMatchObject({ verdict: 'failed', reasons: ['trace-unmeasured'] });
+    }
+    expect((await s.run((id) => reportOf(id, { dropped: null }))).full).toMatchObject({ verdict: 'failed', reasons: ['drops-unmeasured'] });
+    expect((await s.run()).full).toMatchObject({ verdict: 'passed' });
+    if (!LINUX) return;
+    await Promise.all((['not-started', 'ended-early', 'gone'] as const).map(async (trace) => {
+      const p = await stagingProgram({ trace });
+      const { report } = await p.ended();
+      // Where the trace never started, nothing need have run, and there may be no report.
+      if (trace !== 'not-started' || report !== null) expect(['not-started', 'ended-early', 'unreadable'], trace).toContain(report?.trace?.state);
+    }));
+    const p = await stagingProgram();
+    expect((await p.ended()).report?.trace?.state).toBe('complete');
+    const [first] = p.traced();
+    expect(p.traced(), 'one trace, over the whole program').toHaveLength(1);
+    expect(p.runs().length, JSON.stringify(first?.command)).toBeGreaterThan(14);
+    // No option that hides lines of the trace, alone, in a cluster, in a long form or as a qualifier: a line that is not there cannot be judged.
+    const hiding: string[] = [];
+    let quiet = 0;
+    const words = [...first!.args!];
+    const judge = (qualifier: string): void => { if (/^(status|trace-fds?|fds?)=|^(q|quiet|silent|silence)=.*(exit|all|!)/.test(qualifier)) hiding.push(qualifier); };
+    while (words.length > 0) {
+      const word = words.shift()!;
+      if (word === '--' || !word.startsWith('-')) continue;
+      if (word.startsWith('--')) {
+        const name = word.slice(2).split('=')[0]!;
+        if (name !== 'trace' && ['successful-only', 'failed-only', 'trace-path', 'trace-fds', 'status'].some((o) => o.startsWith(name))) hiding.push(word);
+        if (/^(quiet|silent|silence)$/.test(word.slice(2))) quiet += 1;
+        judge(word.slice(2));
+        continue;
+      }
+      for (let c = 1; c < word.length; c++) {
+        const letter = word[c]!;
+        if ('zZP'.includes(letter)) hiding.push(word);
+        if (letter === 'q') quiet += 1;
+        if (!'abeEIoOpPsSuUX'.includes(letter)) continue;
+        const value = word.slice(c + 1) || (words.shift() ?? '');
+        if (letter === 'e') judge(value);
+        break;
+      }
+    }
+    expect(hiding, JSON.stringify(first!.args)).toEqual([]);
+    expect(quiet, 'a second one hides how each process ended').toBeLessThan(2);
+  }, 300_000);
+
+  // @promise OVD-S257
+  it.fails('reports a refresh that changed nothing, or a slot with no known expiry, as unmeasured, and such a run fails', async () => {
+    const s = await stagingServer();
+    const r = reportOf('').refresh!;
+    for (const refresh of [{ ...r, copy: { kind: 'unmeasured' as const } }, { ...r, copy: { kind: 'unmeasured' as const }, byCommand: { kind: 'unmeasured' as const } }]) {
+      const { full } = await s.run((id) => reportOf(id, { refresh }));
+      expect(full?.verdict).toBe('failed');
+      expect(full?.reasons).toContain('refresh-unmeasured');
+    }
+    expect((await s.run((id) => reportOf(id, { refresh: null }))).full).toMatchObject({ verdict: 'failed', reasons: ['refresh-unmeasured'] });
+    if (!LINUX) return;
+    const [same, none] = await Promise.all([{ refresh: 'same' as const }, { expiry: 'none' as const }].map(async (knobs) => {
+      const p = await stagingProgram(knobs);
+      return (await p.ended()).report?.refresh;
+    }));
+    expect(same, 'a success that changed nothing').toMatchObject({ byCommand: { kind: 'changed' }, copy: { kind: 'unmeasured' } });
+    expect(none, 'no expiry to set').toMatchObject({ byCommand: { kind: 'unmeasured' }, copy: { kind: 'unmeasured' } });
+  }, 300_000);
+
+  // @promise OVD-S250
+  it.fails('makes each slot that has a token due before it refreshes, and reports what each refresh answered', async () => {
+    if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
+    const p = await stagingProgram();
+    const { report } = await p.ended();
+    const refreshes = p.runs().filter((r) => r.words === 'auth refresh');
+    expect(refreshes[0], 'before any sign-in').toMatchObject({ signedIn: false });
+    expect(refreshes.filter((r) => r.signedIn === true).length, 'the copy, the first slot, and the first slot after its logout or the copy\'s').toBeGreaterThanOrEqual(3);
+    for (const r of refreshes) expect(r.due, JSON.stringify(r)).toBe(r.signedIn);
+    expect(new Set(refreshes.map((r) => r.config)).size, 'on the first slot as on the copy').toBeGreaterThanOrEqual(2);
+    expect(report?.refresh).toEqual({
+      signedOut: { kind: 'error', code: 'AUTH_INVALID', exit: 77 }, byCommand: { kind: 'changed' }, copy: { kind: 'changed' },
+      first: { kind: 'error', code: 'AUTH_INVALID', exit: 77 }, copyAfterLogout: { kind: 'error', code: 'AUTH_INVALID', exit: 77 }, firstAfterLogout: { kind: 'error', code: 'AUTH_INVALID', exit: 77 },
+    });
+  }, 300_000);
+});
