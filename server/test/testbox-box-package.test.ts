@@ -1121,11 +1121,122 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     expect(lines(b)).toEqual([]);
   });
 
+  it('over an install from before the staging run, it goes on filling the row and the sets that install has, and fails nothing (a tool sync brings the script, Apply release the rest)', async () => {
+    const b = makeBox(W);
+    const old = path.join(b.fx, 'before.nft');
+    writeFileSync(old, read(path.join(PKG, 'nft', 'ccrc-testbox.nft')).split('\n').filter((l) => !/twgfiles|twgapi|twgsite|twg_cg/.test(l)).join('\n'));
+    expect(sysCall(b, ['nft', '-f', old]).code).toBe(0);
+    const names = path.join(b.fx, 'egress');
+    writeFileSync(names, 'twg\tteamwork-graph.atlassian.com\n');
+    writeFileSync(path.join(b.env.TBS_HOSTS!, 'ahostsv4-teamwork-graph.atlassian.com'), '192.0.2.40      STREAM teamwork-graph.atlassian.com\n');
+    const r = await exec(EGRESS, [names], b.env);
+    expect([r.code, r.stderr]).toEqual([0, '']);
+    for (const row of ['twgfiles', 'twgapi']) expect(r.stdout).toContain(`${row} waits for the installer (Apply release)`);
+    const tx = readFileSync(`${b.sysLog}.nft`, 'utf8');
+    expect(tx).toContain('add element inet ccrc_testbox twg_v4 { 192.0.2.40 }');
+    expect(tx).not.toMatch(/twgfiles|twgapi|twgsite/);
+  });
+
   it('its rows are the firewall\'s and the installer\'s', () => {
     const rows = /^ROWS=\(([^)]*)\)$/m.exec(read(EGRESS))?.[1]?.split(' ');
     expect(rows).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twgfiles', 'twg', 'twgapi']);
     // The installer's egress names are a step of deploy/testbox/box-steps (`tbs_egress_names`), which it and the updater call.
     for (const r of rows ?? []) expect(read(path.join(PKG, 'box-steps')), r).toContain(`"${r}"$'\\t'`);
+  });
+});
+
+describe('twg-staging-net: root\'s two steps around the Atlassian CLI\'s staging run (Kit wave 23, slice 4)', () => {
+  const SITE = 'project-a.atlassian.net';
+  /** A run root as the installer leaves it, a firewall that logs its batches and says its count, and a resolver of one site. `foreign` names
+   *  the files `ls` shows as another user's. */
+  const netBox = (o: { count?: string; foreign?: string } = {}) => {
+    const dir = mkTmp('ccrc-twg-net-');
+    const root = path.join(dir, 'box');
+    for (const d of ['specs', 'out/twg-staging']) mkdirSync(path.join(root, d), { recursive: true, mode: 0o750 });
+    const bin = path.join(dir, 'bin');
+    mkdirSync(bin);
+    const script = (name: string, body: string): string => { const f = path.join(bin, name); writeFileSync(f, `#!/usr/bin/env bash\n${body}`, { mode: 0o755 }); chmodSync(f, 0o755); return f; };
+    const sys = script('sys', `printf '%s\\n' "$*" >> "${dir}/calls"
+case "$1 $2" in
+  'nft -f') cat >> "${dir}/nft" ;;
+  'nft list') case $3 in chain) [ -z "$COUNT" ] || printf '\\t\\tsocket cgroupv2 level 2 @twg_cg counter packets %s bytes 60\\n' "$COUNT" ;; esac ;;
+  'getent ahostsv4') [ "$3" = ${SITE} ] && printf '192.0.2.50 STREAM\\n192.0.2.50 DGRAM\\n192.0.2.51 STREAM\\n' ;;
+  'getent ahostsv6') [ "$3" = ${SITE} ] && printf '2001:db8::50 STREAM\\n' ;;
+  *) exec "$@" ;;
+esac
+`);
+    script('ls', `for a; do :; done
+if [ "$a" = "$FOREIGN" ]; then /bin/ls "$@" | awk '{ $3 = $3 + 1; print }'; else exec /bin/ls "$@"; fi
+`);
+    const names = path.join(dir, 'names');
+    writeFileSync(names, '');
+    const at = (f: string): string => path.join(root, f);
+    const input = (text: string): void => writeFileSync(at('specs/twg-staging'), text, { mode: 0o640 });
+    input(`run\tfull\nsite\t${SITE}\nproject\tPROJA\n`);
+    const go = (what: 'open' | 'close') => exec(path.join(PKG, 'bin', 'twg-staging-net'), what === 'open' ? [what, root, names] : [what, root],
+      { PATH: `${bin}:${process.env['PATH'] ?? ''}`, TB_SYS: sys, COUNT: o.count ?? '', FOREIGN: o.foreign ?? '' });
+    return { dir, root, at, input, go, nft: () => read(path.join(dir, 'nft')), dropped: () => read(at('out/twg-staging/dropped')), calls: () => read(path.join(dir, 'calls')) };
+  };
+  const SHUT = 'flush set inet ccrc_testbox twgsite_v4\nflush set inet ccrc_testbox twgsite_v6\n';
+  const OPENED = `${SHUT}add element inet ccrc_testbox twgsite_v4 { 192.0.2.50, 192.0.2.51 }\nadd element inet ccrc_testbox twgsite_v6 { 2001:db8::50 }\n`;
+
+  it('opens the one site the start names once the count is written, and closes it with both counts', async () => {
+    const b = netBox({ count: '7' });
+    const opened = await b.go('open');
+    expect([opened.code, opened.stdout]).toEqual([0, '']);
+    expect(opened.stderr).not.toContain('twg-staging-net:');
+    expect([b.nft(), b.dropped()]).toEqual([OPENED, 'before\t7\n']);
+    expect((await b.go('close')).code).toBe(0);
+    expect([b.nft(), b.dropped()]).toEqual([`${OPENED}${SHUT}`, 'before\t7\nafter\t7\n']);
+  });
+
+  it('a count that cannot be read has no line, and stops nothing', async () => {
+    const b = netBox();
+    expect((await b.go('open')).code).toBe(0);
+    expect([b.nft(), b.dropped()]).toEqual([OPENED, '']);
+    expect((await b.go('close')).code).toBe(0);
+    expect(b.dropped()).toBe('');
+  });
+
+  it.each<[string, string, (b: ReturnType<typeof netBox>) => void, string?]>([
+    ['a start that names two sites', 'two sites', (b) => b.input(`site\t${SITE}\nsite\tproject-b.atlassian.net\n`)],
+    ['a start that names none', 'no site', (b) => b.input('run\tfull\n')],
+    ['a site elsewhere', 'no site', (b) => b.input('site\texample.invalid\n')],
+    ['a site that would end the batch', 'no site', (b) => b.input('site\ta.atlassian.net } flush\n')],
+    ['a site that does not resolve', 'did not resolve', (b) => b.input('site\tproject-b.atlassian.net\n')],
+    ['a link for the start\'s values', 'start\'s values', (b) => { const other = path.join(b.dir, 'other'); writeFileSync(other, `site\t${SITE}\n`); rmSync(b.at('specs/twg-staging')); symlinkSync(other, b.at('specs/twg-staging')); }],
+    ['start\'s values anybody may write', 'start\'s values', (b) => chmodSync(b.at('specs/twg-staging'), 0o666)],
+    ['start\'s values of another user', 'start\'s values', () => undefined, 'twg-staging'],
+    ['a specs directory that is a link', 'specs', (b) => { const other = path.join(b.dir, 'other'); cpSync(b.at('specs'), other, { recursive: true }); rmSync(b.at('specs'), { recursive: true }); symlinkSync(other, b.at('specs')); }],
+    ['a specs directory anybody may write', 'specs', (b) => chmodSync(b.at('specs'), 0o757)],
+    ['an output directory that is a link', 'out/twg-staging', (b) => { const other = path.join(b.dir, 'other'); mkdirSync(other); rmSync(b.at('out/twg-staging'), { recursive: true }); symlinkSync(other, b.at('out/twg-staging')); }],
+    ['a report file that is a link', 'report file is a link', (b) => symlinkSync(path.join(b.dir, 'other'), b.at('out/twg-staging/stdout'))],
+  ])('%s fails the unit\'s start, with the site closed and nothing written', async (_name, why, spoil, foreign) => {
+    const b = netBox({ count: '7', ...(foreign === undefined ? {} : { foreign }) });
+    spoil(b);
+    const r = await b.go('open');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(why);
+    expect(r.stdout, 'standard output is the report').toBe('');
+    expect(b.nft()).toBe(SHUT);
+    expect(b.dropped()).toBe('');
+    expect(readdirSync(b.root).filter((f) => f.startsWith('.twg'))).toEqual([]);
+  });
+
+  it('makes the counts\' file in the run root and moves it in, so a link the service left there is replaced and its target untouched; and it takes no `before` of another user\'s', async () => {
+    const b = netBox({ count: '7' });
+    const other = path.join(b.dir, 'other');
+    writeFileSync(other, 'before\t1\n');
+    symlinkSync(other, b.at('out/twg-staging/dropped'));
+    expect((await b.go('close')).code).toBe(0);
+    expect(read(other)).toBe('before\t1\n');
+    expect(b.dropped(), 'and no count is taken through the link').toBe('after\t7\n');
+    expect(b.calls()).toContain(`mktemp ${b.root}/.twg-dropped.`);
+    expect(readdirSync(b.root).sort()).toEqual(['out', 'specs']);
+    const f = netBox({ count: '7', foreign: 'dropped' });
+    writeFileSync(f.at('out/twg-staging/dropped'), 'before\t1\n');
+    expect((await f.go('close')).code).toBe(0);
+    expect(f.dropped()).toBe('after\t7\n');
   });
 });
 
