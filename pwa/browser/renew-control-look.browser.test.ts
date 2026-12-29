@@ -113,6 +113,8 @@ it('shows a verification reason on a second device in both skins without submitt
       const row = await rowFaults(page);
       const words = page.locator('[data-section="overview"] button[data-command="session-renew"] [data-generation]');
       const visible = await words.innerText();
+      const shots = process.env.CCRC_SHOTS;
+      if (shots) await page.screenshot({ path: path.join(shots, `verification-${view.skin}-${view.width}.png`) });
       expect(errors).toEqual([]);
       expect(requests).toBe(0);
       expect(row.faults).toEqual([]);

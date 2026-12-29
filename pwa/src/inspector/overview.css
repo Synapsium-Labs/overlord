@@ -582,7 +582,10 @@
   margin-block-start: var(--sp-1);
 }
 .overview .insp-verification strong {
+  background: var(--status-attention-tint);
   color: var(--status-attention-text);
+  padding-inline: var(--sp-1);
+  border-radius: var(--r-sm);
 }
 .overview .insp-doors .insp-link:focus-visible,
 .overview .helpers-strip .helper-open:focus-visible {
