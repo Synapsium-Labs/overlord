@@ -79,11 +79,11 @@ this choice.
 | 20 | Flows W7: harness support levels and the policy hook | — | waiting on the harness adapter seam (#274, item 1301 (a)); its first run, 6271, was abandoned as overtaken, and a new run opens when #274 lands | flows-reach |
 | 21 | Flows W8: managed flows | — | planned (after wave 20: its copy rule reads wave 20's policy hook) | flows-reach |
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
-| 23 | W5a: the gateway's `twg` arm (K17, §5.1). PR A: the arm, refused until staging. PR B: the test box half, in slices | PR A #5330; PR B #5718 (spec and plan), #5754, #5763, #5767, #5753, #5771, #5775, #5755, #5791, #5768, #5827, #5906, #5921 | PR A done (merged 2026-12-23); PR B running: slices 1, 2, 3b and 3 landed, slice 4's two preparations landed and its tests written, waiting for scenario ids (run 6705), slice 5 planned | gateway |
+| 23 | W5a: the gateway's `twg` arm (K17, §5.1). PR A: the arm, refused until staging. PR B: the test box half, in slices | PR A #5330; PR B #5718 (spec and plan), #5754, #5763, #5767, #5753, #5771, #5775, #5755, #5791, #5768, #5827, #5906, #5921, #5960 | PR A done (merged 2026-12-23); PR B running: slices 1, 2, 3b and 3 landed, slice 4's tests landed (2026-12-29) and its implementation is being built (run 6745), slice 5 planned | gateway |
 | 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | #5230 | done (merged 2026-12-18) | open-install |
 | B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | #4554, #4636 | done (merged 2026-12-09; a plain PR built by the coordinator's subagent, the operator's go-ahead of 2026-12-08) | unblock |
 | 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | #5318 | done (merged 2026-12-21) | open-install |
-| 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | #5780 (spec and plan), #5901 | running: slice 1's tests landed (2026-12-28), its implementation in review (#5915, run 6713) behind a rules pull request (#5913, run 6714, item 1524), slices 2 to 4 planned | open-install |
+| 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | #5780 (spec and plan), #5901; fixes of wave 25's package check: #5934, #5946, #5966 | running: slice 1's tests landed (2026-12-28), its implementation in review (#5915, run 6713) behind a rules pull request (#5913, run 6714, item 1524), slices 2 to 4 planned | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
 | 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | #5190 | done (merged 2026-12-17) | projects-checks |
 
@@ -455,6 +455,7 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
   | #5827 | slice 3, implementation (run 6647) | `0742431c74` | `d279e85c7c` |
   | #5906 | slice 4, preparation: the staging test files, their stand-ins and today's behaviour (run 6709) | `ddf6c02762` | `69e9e2f291` |
   | #5921 | slice 4, second preparation: six repairs of those two files (run 6719) | `108de8b5de` | `e3c96f97f1` |
+  | #5960 | slice 4, tests (run 6705) | `0debad6d8c` | `6a3d5b89fc` |
 
   - How the slices run: call 7432 (the note, the numbers and the census rows ride implementation pull requests); 7433 (one
     slice takes scenario ids at a time); 7437; 7457 and 7458 (a door's rules paragraph is a pull request of its own); 7480
@@ -513,24 +514,57 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
     change a test file that has landed (call 7812).
   - The faults found in the fixtures were repaired by their author in those two (calls 7787, 7790, 7791, 7795, 7802, 7803
     and 7814). Review 6712's important finding was a case that ran the host's own `systemctl`; it now runs the stand-in.
-  - The tests (run 6705) are written: 30 cases for 21 scenarios and four requirements. They need 25 ids. Only one
-    slice in the repository takes ids at a time, so this one waits for its turn and is not pushed before that.
+  - The tests (run 6705, #5960): 30 cases for 21 scenarios and four requirements, which are KTWG-15 to KTWG-18 and
+    OVD-S239 to OVD-S259. Review 6735 found faults in them, all repaired in one round (call 7842). Review 6737 passed
+    them with eleven minor points, which go to the implementation (call 7857). They landed as `6a3d5b89fc`. The judge's
+    verdict is recorded as pending, not green: the proof is the one thing still open, until the implementation lands
+    (under the ruling of 2026-12-25).
+  - The implementation (run 6745, call 7869) brings four numbered deviations, defined in the plan by its own pull
+    request. The service's user joins the command-line tool's own group so that it can read the run's files, and the
+    tool's user joins no group of the service's (call 7870). The service opens each of those files as hostile, and
+    only reads.
+  - The three staging doors are entered in the route census before their paragraph is in `CLAUDE.md`, as a named list of
+    owed doors (`KIT_PARAGRAPH_OWED`, call 7875). An owed door may be in the paragraph already or not. Nothing goes red
+    when the paragraph lands, so slice 5's implementation removes the list.
   - The trace's options are pinned: at most one `-q`, and none that hides a line, `--trace-fds` included (call 7796).
   - #5921 left the merge queue twice because `git fetch` stalled in a job's checkout until the job's time limit. The third
     entry landed it. #5926 describes the fault; it is not this programme's work.
-- Asked of the operator and open on 2026-12-29: 842 (switch the reviewers to their composed kit; the coordinator measures
-  it again first, now that wave 24's store has landed), 909 (arm the Linear gateway and try it once), 1297 (missing
-  repositories join their projects before sessions rely on them), 1431 (keep the install lane in Shadow until the quoted
-  merge-key fix lands), 1464 (the staging runs), 1479 (archive a stray session), 1521 (update to v0.0.1975 or newer, then
-  press Apply release on the test box card) and 1524 (approve #5913; blocking).
+- 2026-12-29, three fixes of wave 25's package check (`shared/kitCheck.ts`), each a run of its own in wave 26:
+  - The check reads a package's frontmatter to find hooks that the package does not declare. Its reviews found forms that
+    a published frontmatter reader takes for hooks and the check did not. This file does not describe them.
+  - #5934 (run 6723, calls 7820 and 7822) closes `kit-check-quoted-merge-key-1`. It passed review 6725 and landed as
+    `879520ba12` on its second queue entry. The first left the queue because of a browser case that has nothing to do with
+    it (#5940). A failed download in its full run (#5939) passed on one re-run.
+  - #5946 (run 6726) refuses values that the check cannot read to their end, and anchors, tags and aliases that could hold
+    a key. Reviews 6728 and 6730 sent it back, 6734 passed it, and it landed as `19164a0ef9`. Calls 7825 to 7827, 7830,
+    7833, 7838 and 7841 say which harmless forms stay accepted and which are refused as the price.
+  - #5966 (run 6736) covers a file that carries no frontmatter the check accepts. Reviews 6738 and 6746 sent it back,
+    6749 passed it, and it landed as `8a6fdcbb63` on its second queue entry (calls 7844, 7845, 7856, 7858 and 7883).
+    The first left the queue because of the same browser case (#5940). A test runner that crashed as it closed, in its
+    full run, passed on one re-run.
+  - The bar (call 7873, big): for such a file, no published frontmatter library at its default settings returns a hook from
+    the text the check carries. A whole application that joins a splitter and a language runner is outside the bar, and so
+    is a reader that searches a whole document. A name past the first 4 KiB is a known limit.
+  - One follow-up has a ticket of its own. It starts with a design and a measure of its cost.
+- 2026-12-29, two items that were wrong and were withdrawn (call 7821):
+  - Item 1431 asked to keep the install lane in Shadow. There is no Shadow switch for package installs, so there was
+    nothing to keep.
+  - Item 842 (switch the reviewers to their composed kit) is replaced by item 1525. Measured on the fleet box: the package
+    store exists now, but a live reviewer kit would be refused. The kit names `linear` with no version and
+    `security-guidance` at a version that the store does not hold. The seed cannot be applied twice, so the way to refresh
+    a package is the package install, which needs the newer test box of item 1521 first.
+- Asked of the operator and open on 2026-12-29: 909 (arm the Linear gateway and try it once), 1297 (missing repositories
+  join their projects before sessions rely on them), 1464 (the staging runs), 1479 (archive a stray session), 1521 (update
+  to v0.0.1975 or newer, then press Apply release on the test box card), 1524 (approve #5913; blocking) and 1525 (which
+  way the reviewers get their composed kit).
 
 ## Carried constraints
 
 - `projects-d9890` (wave 28's known limit, D-9890): a session row with a `.product` and no `.project` gives
   `_product_pool_source` an empty repository, which reads `untagged` where it should read unmeasured. The fix is a ccd
   change (an empty repository read as unmeasured) past `ccd/lib/pool-set.sh`'s growth waiver, owed in a later wave.
-- `kit-check-quoted-merge-key-1` (call 6907): the package check does not read a quoted merge key in frontmatter. The fix
-  lands before the kit's install lane is armed Live; until then the lane stays in Shadow (item 1431).
+- `kit-check-quoted-merge-key-1` (call 6907): done in #5934 (2026-12-29).
+- The package check's known limits are the ones #5966 names. Its follow-up measures the cost before it changes a rule.
 - `kit-seed-measured-rule-1` (call 6780, review 6469 F3): the seed writes a package's parts as measured from ccd's census
   of the homes, which reads fewer parts than wave 25's check does. So a seeded package can read as measured while it
   carries a part nobody read. It is fixed before the Overlord's role layer is armed on seeded rows.
@@ -593,7 +627,7 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
     it refuses the start and starts no unit (call 7789);
   - the unit writes its report with `StandardOutput=file:`, not `truncate:`. That, and the service's right to remove the
     file, are checked under a real unit (call 7789);
-  - how the service reads a file written by a user it shares no group with is decided in that run's brief;
+  - the service reads the tool's files through the tool's own group, which only the service's user joins (call 7870);
   - the root helper reads and writes the service's files as root, and the launcher stands under `server/`, so that the
     release compiles it (review 6712);
   - the installer writes the staging unit's user drop-in and creates its output folder;
@@ -674,8 +708,8 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
 
 ## Next-wave brief
 
-Three runs are open: 6714 (#5913, waits for the operator), 6713 (#5915, waits for #5913) and 6705 (slice 4's tests, waits
-for its ids). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands.
+Three runs are open: 6714 (#5913, waits for the operator), 6713 (#5915, waits for #5913) and 6745 (slice 4's
+implementation, being built). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands.
 
 **In order, wave 26**
 1. #5913 lands on the operator's approval (item 1524).
@@ -686,10 +720,9 @@ for its ids). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands
 4. Slice 2 (`kit-document-apply`, six scenarios): its tests, then its implementation. It reads the plan's Task 2, the spec's
    sections 3 to 5, and the carried constraints above.
 
-**Wave 23 PR B, slice 4's tests**
-- When its ids can be taken, run 6705 takes `main`, adds the ids, runs its cases again, pushes once and gets a review.
-
-**Wave 23 PR B, slice 4's implementation**
+**Wave 23 PR B, slice 4's implementation (run 6745)**
+- **What is left:** the build, one push, a review, the operator's approval of the exact commit, the landing, the rules pull
+  request, and then the operator's Apply release.
 - **Read first:** the plan `2026-12-23-kit-twg-test-box.md` (slice 4, "Rules for every slice", "Overlap with wave 26"), the
   spec's sections 5 and 6, the task note `kit/kit-w23b-twg-test-box.md`, and the carried constraints above.
 - **What it builds:** the staging unit and its firewall rows, the launcher and its trace, the staging program, the desk
@@ -699,7 +732,8 @@ for its ids). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands
   relies on running a copied binary from `/run`, which may forbid it; one firewall row for each unit.
 - **`deploy/` changes:** ask the operator for the DevOps approval after the review has passed, naming the exact commit.
 - **Rules paragraphs:** the three doors' paragraph in `CLAUDE.md` is a pull request of its own.
-- **After it:** slice 5 (`twg-after-staging`), which needs the capture record and the full staging report.
+- **After it:** slice 5 (`twg-after-staging`), which needs the capture record and the full staging report. Its
+  implementation also removes `KIT_PARAGRAPH_OWED` from the route census.
 
 **All of them**
 - **Guards:** SAFETY (fixture HOMEs only, no network in tests, no run against the live test box); the Atlassian CLI stays
