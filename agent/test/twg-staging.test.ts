@@ -696,6 +696,8 @@ describe('the staging run on the box', () => {
   // @promise OVD-S239
   it.fails('refuses an unsigned, altered, replayed or expired start, ask or cancel, and does nothing for it', async () => {
     const box = await stagingBox();
+    // A service may ask for the unit's stop at its own start, whether or not it runs.
+    const early = box.units.stopped.length;
     expect(await started(box)).toMatchObject({ refusal: null, known: true, step: 'sign-in' });
     const input = box.unit.input();
     expect(input).toBe(Object.entries(START).map(([k, v]) => `${k}\t${String(v)}\n`).join(''));
@@ -729,7 +731,7 @@ describe('the staging run on the box', () => {
       if (value === 'closed') throw new Error('the box gave no value');
       expect(value.expiresAt - box.clock.now, 'thirty seconds by the box\'s own clock').toBe(30_000);
       const good = signedFrame(same, { act: what, key: keyName(same), jobId: job, value: value.value, expiresAt: value.expiresAt, manifest: TWG_MANIFEST.id, start: what === 'start' ? START : null });
-      expect([runs(), box.units.stopped, box.unit.running(), box.unit.input()], `before the good ${what}`).toEqual([1, [], true, input]);
+      expect([runs(), box.units.stopped.slice(early), box.unit.running(), box.unit.input()],`before the good ${what}`).toEqual([1, [], true, input]);
       conn.send(good);
       const answer = await conn.next<TwgStagingState>('twg.state') as TwgStagingState;
       if (what === 'start') expect(answer.refusal, 'taken, and refused beside the run').toEqual(expect.any(String)); else expect(answer).toMatchObject({ refusal: null, prompt: null });
@@ -904,11 +906,12 @@ describe('the staging run on the box', () => {
     expect(await started(found, jobOf(1)), 'the box is free again').toMatchObject({ refusal: null, known: true });
 
     const box = await stagingBox();
+    const early = box.units.stopped.length;
     const ways: Record<TwgStagingEnd | string, () => Promise<unknown> | void> = {
       reported: () => { box.unit.leave(unitReport()); box.unit.end(); },
       'timed-out': () => { box.unit.end(143, 'timeout'); },
       failed: () => { box.unit.end(137, 'signal'); },
-      cancelled: () => { expect(box.units.stopped, 'nothing was stopped before the cancel').toEqual([]); return act(box, 'cancel', job); },
+      cancelled: () => { expect(box.units.stopped.slice(early), 'nothing was stopped before the cancel').toEqual([]); return act(box, 'cancel', job); },
     };
     let job = '';
     for (const [i, [end, leave]] of Object.entries(ways).entries()) {
@@ -920,7 +923,16 @@ describe('the staging run on the box', () => {
       if (end === 'reported') expect(state.report).toMatchObject({ removed: true }); else expect(state.report, end).toBeNull();
       expect([box.unit.running(), existsSync(box.unit.runtime)], end).toEqual([false, false]);
     }
-    expect(box.units.stopped, 'the cancel stopped the unit').toContain(STAGING_UNIT);
+    expect(box.units.stopped.slice(early), 'the cancel stopped the unit').toContain(STAGING_UNIT);
+    // A run that is told to stop signs out and leaves its report: it is answered with the end it had, never as a run that reported.
+    for (const [i, end] of (['timed-out', 'cancelled'] as const).entries()) {
+      job = jobOf(6 + i);
+      expect(await started(box, job), end).toMatchObject({ refusal: null, known: true });
+      box.unit.leave(unitReport());
+      if (end === 'timed-out') box.unit.end(143, 'timeout'); else await act(box, 'cancel', job);
+      const state = await until(async () => { const s = await act(box, 'ask', job); return s !== 'closed' && s.step === 'ended' ? s : null; }, `the end of a ${end} run with a report`);
+      expect(state, `${end}, with a report`).toMatchObject({ end, report: { jobId: job, logout: unitReport().logout } });
+    }
     box.unit.keeps = true;
     expect(await started(box, jobOf(9))).toMatchObject({ refusal: null, known: true });
     box.unit.leave(unitReport());
@@ -1008,10 +1020,11 @@ describe('the staging unit as installed', () => {
     expect(u.last('RuntimeDirectoryPreserve') ?? 'no').toBe('no');
     expect(u.all('BindsTo').join(' ').split(/\s+/)).toContain('ccrc-testbox.service');
     expect(u.last('RuntimeMaxSec')).toMatch(/^(30\s?min|30m|1800s?)$/);
+    expect(u.last('Type'), 'which the system manager gives no longest run').not.toBe('oneshot');
     expect(u.last('TimeoutStopSec')).toMatch(/^(60s?|60\s?sec|1\s?min|1m)$/);
     expect(u.last('Slice'), 'the firewall matches at this depth').toBeUndefined();
     const refusedCalls = u.all('SystemCallFilter').filter((f) => f.startsWith('~')).join(' ');
-    expect(refusedCalls, 'io_uring is refused').toContain('io_uring_setup');
+    expect(refusedCalls, 'io_uring is refused, by name or with its group').toMatch(/\bio_uring_setup\b|@aio\b/);
     expect(refusedCalls, 'which Node itself needs').not.toContain('@io-event');
     for (const command of u.all('ExecStartPre')) expect(command, 'a step that fails stops the start').not.toMatch(/^[+!:@]*-/);
 
@@ -1048,8 +1061,9 @@ describe('the staging unit as installed', () => {
   // @promise OVD-S255
   it.fails('may reach the release origin, sign-in, API and site hosts alone, and what it is refused is counted', async () => {
     const box = await installedBox();
-    const hosts = new Map(box.names().map(([row, host]) => [row!, host!]));
-    const listed = [...hosts.values()];
+    // A row may hold several hosts, one line of the names file for each.
+    const hostsOf = (row: string): string[] => box.names().filter(([r]) => r === row).map(([, host]) => host!);
+    const listed = box.names().map(([, host]) => host!);
     for (const host of ['teamwork-graph.atlassian.com', 'auth.atlassian.com', 'api.atlassian.com']) expect(listed, host).toContain(host);
     expect(listed).not.toContain('as.atlassian.com');
 
@@ -1064,8 +1078,9 @@ describe('the staging unit as installed', () => {
     const reached = open.map((r) => / daddr @(\w+)/.exec(r)![1]!);
     const rows = [...new Set(reached.map((s) => s.replace(/_v[46]$/, '')))];
     for (const row of rows) for (const v of ['v4', 'v6']) expect(reached, `${row}_${v}`).toContain(`${row}_${v}`);
-    expect(rows.map((row) => hosts.get(row) ?? '<site>').sort()).toEqual(['<site>', 'api.atlassian.com', 'auth.atlassian.com', 'teamwork-graph.atlassian.com']);
-    const site = rows.find((row) => !hosts.has(row))!;
+    expect(new Set(rows.flatMap(hostsOf))).toEqual(new Set(['api.atlassian.com', 'auth.atlassian.com', 'teamwork-graph.atlassian.com']));
+    expect(rows.filter((row) => hostsOf(row).length === 0), 'and one row with no name, the site\'s').toHaveLength(1);
+    const site = rows.find((row) => hostsOf(row).length === 0)!;
     for (const r of box.rules('output').filter((x) => x.includes(`@${site}_v`))) expect(r, 'the site is open to this unit alone').toContain(`@${own[0]!} `);
     expect(box.rules('output').at(-1), 'the last rule counts what no rule let out').toContain(`@${own[0]!} `);
     expect(box.rules('output').at(-1)).toMatch(/\bcounter\b/);

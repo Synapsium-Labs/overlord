@@ -926,7 +926,7 @@ describe('the staging run on the server', () => {
       expect((await s.start()).status).toBe(200);
       s.box.job = null;
       const state = await s.settled();
-      expect(state.job).toMatchObject({ run: 'full', step: 'ended', end: 'box-restarted' });
+      expect(state.job).toMatchObject({ run: 'full', step: 'ended', end: 'box-restarted', grantMayRemain: true });
       expect(s.records.read('staging'), 'the standing record').toEqual(stood);
       expect((await s.signIn()).error === 'twg-staging-unpassed', 'the sign-in door').toBe(!earlier);
     }
@@ -1016,6 +1016,8 @@ describe('the staging run on the server', () => {
       ['file-outside', { trace: { ...r.trace, outside: 1 } }], ...['644', '640', '604'].map((mode): [TwgStagingReason, Partial<TwgStagingReport>] => ['file-readable', { slot: [{ ...r.slot[0]!, mode }] }]),
       ['host-unlisted', { trace: { ...r.trace, hosts: [...HOSTS, 'as.atlassian.com'] } }], ['host-unlisted', { trace: { ...r.trace, unnamed: 1 } }],
       ['dropped', { dropped: 3 }], ['refresh-failed', refresh({ copy: error })], ['refresh-timer', refresh({ byCommand: error })],
+      // The command ran and the token stayed as it was, and `auth refresh` then renewed it: only that renews it.
+      ['refresh-timer', refresh({ byCommand: { kind: 'unmeasured' } })],
       ['refresh-unmeasured', refresh({ copy: { kind: 'unmeasured' } })], ['trace-unmeasured', { trace: { ...r.trace, state: 'ended-early' } }],
       ['drops-unmeasured', { dropped: null }], ['not-removed', { removed: false }],
     ];
@@ -1039,6 +1041,11 @@ describe('the staging run on the server', () => {
     expect(full).toMatchObject({ verdict: 'failed', reasons: ['cursor-unmeasured'] });
     expect(full!.report.cursors.filter((c) => c.seen === 0).map((c) => c.op).sort()).toEqual(none.filter((c) => c.op.startsWith('jira.')).map((c) => c.op).sort());
     expect((await s.run()).full).toMatchObject({ verdict: 'passed' });
+    // One token from each product is enough: a read whose list has no second page gives none.
+    const single = reportOf('').cursors.map((c) => (['jira.project.list', 'confluence.space.list'].includes(c.op) ? { ...c, seen: 0, fitting: 0 } : c));
+    expect((await s.run((id) => reportOf(id, { cursors: single }))).full, 'two reads with one page').toMatchObject({ verdict: 'passed', reasons: [] });
+    await s.run((id) => reportOf(id, { cursors: none }));
+    expect((await s.signIn()).error,'a later failure takes the pass away').toBe('twg-staging-unpassed');
   }, 60_000);
 
   // @promise OVD-S259
@@ -1101,6 +1108,8 @@ describe('the staging run on the server', () => {
     expect(s.box.acts()).toContain('cancel');
     const silent = { logout: [{ slot: 'copy' as const, answered: true, exit: 0 }, { slot: 'first' as const, answered: false, exit: 1 }] };
     expect((await s.run((id) => reportOf(id, silent))).job, 'a slot whose logout did not answer').toMatchObject({ end: 'reported', grantMayRemain: true });
+    const signedIn = { ...reportOf('').signIn, completed: true };
+    expect((await s.run((id) => reportOf(id, { signIn: signedIn, logout: [] }))).job, 'a sign-in, and no logout at all').toMatchObject({ grantMayRemain: true });
     // A run that was stopped is never a pass, whatever its report says.
     const none = await stagingServer();
     expect((await none.start()).status).toBe(200);
@@ -1138,12 +1147,16 @@ describe('the staging program', () => {
       p.stop();
       return p;
     };
+    // Which write a limited run makes is not said, so it hangs at any of them.
+    const ops = Object.values(TWG_MANIFEST.ops).map((op) => ({ at: op.path.join(' '), write: op.write }));
+    const anyWrite: TwgKnobs = { on: ops.filter((op) => op.write).map((op) => ({ when: op.at, do: 'hang' as const })), readOnly: true };
+    const isWrite = (words: string): boolean => ops.filter((op) => words.startsWith(`${op.at} `)).sort((a, b) => b.at.length - a.at.length).at(0)?.write === true;
     const ways: Record<string, () => Promise<Awaited<ReturnType<typeof stagingProgram>>>> = {
       'a full run to its end': () => stagingProgram(),
       'a limited run to its end': () => stagingProgram({ readOnly: true }, { run: 'limited' }),
       'a call that fails': () => stagingProgram({ on: [{ when: 'jira project get', do: 'fail' }] }),
       'a stop during the reads': () => stopped(hangsAt('jira project list')),
-      'a stop during a limited run\'s write': () => stopped({ ...hangsAt('jira workitem comment add'), readOnly: true }, { run: 'limited' }),
+      'a stop during a limited run\'s write': () => stopped(anyWrite, { run: 'limited' }),
       'a stop during the refresh, with a copy signed in': () => stopped(hangsAt('auth refresh', 1)),
     };
     const left = Object.entries(ways);
@@ -1158,6 +1171,8 @@ describe('the staging program', () => {
         expect(report?.logout?.length, `${name}: each answer is in the report`).toBeGreaterThanOrEqual(slots.length);
         for (const l of report!.logout!) expect(l, name).toMatchObject({ answered: true, exit: 0 });
         for (const e of p.events()) for (const at of [e.config, e.wrote]) if (at !== undefined) expect(at.startsWith(`${p.runtime}${path.sep}`), `${name}: ${at}`).toBe(true);
+        for (const r of p.runs()) expect(r.env, `${name}: the variables of ${r.words!}`).toEqual(['DO_NOT_TRACK', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'TWG_CACHE_DIR', 'TWG_CONFIG_DIR']);
+        if (name === 'a stop during a limited run\'s write') expect(p.runs().filter((r) => isWrite(r.words!)).length, `${name}: none but the one that hung`).toBeLessThan(2);
         expect(p.alive(), `${name}: nothing of it still runs`).toEqual([]);
       }));
     }
@@ -1177,6 +1192,16 @@ describe('the staging program', () => {
     for (const word of [START.site, START.project, START.space, START.hidden, CODE, 'fixture-access', 'fixture-refresh']) expect(out + err, word).not.toContain(word);
     expect(report?.trace).toMatchObject({ state: 'complete', outside: 0, unnamed: 0, hosts: expect.arrayContaining(['<site>']) as string[] });
     expect(strayed.report?.trace?.outside).toBeGreaterThan(0);
+    // The slot's files are listed by name, mode and key names. The stand-in's own names are what it wrote; where the path starts is left open.
+    expect(report?.slot, 'the token\'s file').toEqual(expect.arrayContaining([expect.objectContaining({
+      file: expect.stringMatching(/(^|\/)auth\.conf$/) as string, mode: '600', keys: expect.arrayContaining(['access_token', 'expires_at', 'refresh_token']) as string[],
+    })]));
+    // The step and the device prompt reach the service through the program's own file, while the sign-in waits for its approval.
+    const waiting = await stagingProgram({ approve: false });
+    const shown = await until(() => { const now = waiting.state(); return now !== null && now.prompt !== null ? now : null; }, 'the prompt', 120_000);
+    expect(shown).toMatchObject({ step: 'sign-in', prompt: { code: CODE, url: expect.stringContaining(CODE) as string } });
+    waiting.approve();
+    await waiting.ended();
     const s = await stagingServer();
     // The binary it ran is the stand-in, whose hash the server's own pin does not name; the box adds the last three.
     expect(report?.sha256).toBe(createHash('sha256').update(TWG).digest('hex'));
