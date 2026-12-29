@@ -68,8 +68,20 @@ import {
 
 /** THE KIT DOORS WHOSE CLAUDE.md PARAGRAPH IS OWED (Kit wave 23 PR B, D-10060). A rules file may not change in the pull request that builds
  *  the doors, and two cases below compare it with every door, so the doors land first. The rules pull request of slice `twg-staging` lands
- *  next, and slice `twg-after-staging`'s implementation removes this row. Every other door is held exactly, in both directions. */
+ *  next, so an owed door may be named or not. SLICE 5's IMPLEMENTATION (`twg-after-staging`) REMOVES THIS ROW: nothing else asks for it once
+ *  the paragraph stands. Every other door is held exactly, in both directions. */
 const KIT_PARAGRAPH_OWED: readonly string[] = ['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel'];
+
+/** The Kit doors a passage names, against the registered ones: `unnamed` is registered, not owed and not in the passage; `unknown` is in the
+ *  passage and not registered; `repeated` is in it more than once, an owed one too. */
+function kitDoorGaps(passageText: string, registered: readonly string[], owed: readonly string[]): { unnamed: string[]; unknown: string[]; repeated: string[] } {
+  const named = [...passageText.matchAll(/`((?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:\/[^`]+)?)`/g)].map((m) => m[1]!);
+  return {
+    unnamed: registered.filter((k) => !named.includes(k) && !owed.includes(k)).sort(),
+    unknown: named.filter((k) => !registered.includes(k)).sort(),
+    repeated: named.filter((k, i) => named.indexOf(k) !== i).sort(),
+  };
+}
 
 /** The Overlord's designation doors' file (Overlord W1 designation A): three session-gated routes and no box-token lane, so no lane source. */
 const OVERLORD_SRC = read('server/src/coord/overlordRoutes.ts');
@@ -2223,11 +2235,31 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
     // below holds `KIT_OAUTH_DOORS` to `kit/oauthRoutes.ts`, so the union here is of two sets each checked against its file.
     // The package install doors (Kit W25) join the union the same way, held to `kit/installRoutes.ts` by their own describe.
     const oauthDoors = registrationsIn(KIT_OAUTH_SRC).map((r) => r.key);
-    // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs, less the ones whose paragraph is still owed.
+    // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs.
     const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
-    const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key).filter((k) => !KIT_PARAGRAPH_OWED.includes(k));
-    expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/kit(?:[\/][^`]+)?`/g)?.sort())
-      .toEqual([...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors].map((key) => `\`${key}\``).sort());
+    const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
+    expect(kitDoorGaps(bullet, [...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors], KIT_PARAGRAPH_OWED)).toEqual({ unnamed: [], unknown: [], repeated: [] });
+  });
+
+  it('the owed row holds the three staging doors alone, each a registered door, and lets nothing else out of the comparison', () => {
+    expect(KIT_PARAGRAPH_OWED, 'only the doors whose rules PR is ruled may be owed')
+      .toEqual(['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel']);
+    const registered = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
+    const none = { unnamed: [], unknown: [], repeated: [] };
+    const bare = 'the doors `GET /api/kit` and `POST /api/kit/seed`';
+    const doors = ['GET /api/kit', 'POST /api/kit/seed', ...KIT_PARAGRAPH_OWED];
+    expect(kitDoorGaps(bare, doors, KIT_PARAGRAPH_OWED), 'owed, and none named').toEqual(none);
+    expect(kitDoorGaps(`${bare}, ${KIT_PARAGRAPH_OWED.map((k) => `\`${k}\``).join(', ')}`, doors, KIT_PARAGRAPH_OWED), 'owed, and all named').toEqual(none);
+    for (const owed of KIT_PARAGRAPH_OWED) {
+      expect(registered, `${owed} is owed a paragraph and is no door of kit/twgRoutes.ts`).toContain(owed);
+      expect(kitDoorGaps(`${bare} and \`${owed}\``, doors, KIT_PARAGRAPH_OWED), `${owed}: owed, and named`).toEqual(none);
+      expect(kitDoorGaps(bare, doors, KIT_PARAGRAPH_OWED.filter((k) => k !== owed)), `${owed}: not owed, and not named`).toEqual({ ...none, unnamed: [owed] });
+      expect(kitDoorGaps(`${bare}, \`${owed}\` and \`${owed}\``, doors, KIT_PARAGRAPH_OWED), `${owed}: owed, and named twice`).toEqual({ ...none, repeated: [owed] });
+      expect(kitDoorGaps(`${bare} and \`${owed}\``, doors.filter((k) => k !== owed), KIT_PARAGRAPH_OWED), `${owed}: named, and no door`).toEqual({ ...none, unknown: [owed] });
+    }
+    expect(kitDoorGaps('the door `GET /api/kit`', doors, KIT_PARAGRAPH_OWED), 'another door not named').toEqual({ ...none, unnamed: ['POST /api/kit/seed'] });
+    expect(kitDoorGaps(`${bare} and \`GET /api/kit/gone\``, doors, KIT_PARAGRAPH_OWED), 'a door that does not exist').toEqual({ ...none, unknown: ['GET /api/kit/gone'] });
+    expect(kitDoorGaps(`${bare} and \`GET /api/kit\``, doors, KIT_PARAGRAPH_OWED), 'a door named twice').toEqual({ ...none, repeated: ['GET /api/kit'] });
   });
   /** The other kit file that consults the box token by design: the credential gateway's two doors (Kit W4), box-token lanes
    *  counted in `GATEWAY_LANES` above, not operator Kit doors. It may hold those two lanes and nothing else. */
@@ -2416,16 +2448,6 @@ describe('the twg doors: nine session-only doors, no box token (Kit wave 23)', (
     for (const k of KIT_TWG_DOORS.filter((x) => !KIT_PARAGRAPH_OWED.includes(x))) expect(bullet, k).toContain(`\`${k}\``);
     expect(bullet).toContain('`server/src/kit/twgRoutes.ts`');
     expect(bullet).toContain('`KIT_TWG_DOORS`');
-  });
-
-  it('KIT_PARAGRAPH_OWED names registered doors the bullet does not name yet, so it cannot outlive their paragraph (D-10060)', () => {
-    const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
-      '- **Box token gates every coordination WRITE**', '\n- **');
-    expect(KIT_PARAGRAPH_OWED).toEqual(['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel']);
-    for (const k of KIT_PARAGRAPH_OWED) {
-      expect(REGISTERED, `${k} is owed a paragraph and is no door of kit/twgRoutes.ts`).toContain(k);
-      expect(bullet, `${k} has its paragraph: take it out of KIT_PARAGRAPH_OWED`).not.toContain(`\`${k}\``);
-    }
   });
 });
 
