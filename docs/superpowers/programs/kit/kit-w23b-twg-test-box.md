@@ -537,6 +537,7 @@ and nothing else. Three comments in them are known to be wrong and stay, because
 | `server/test/twg-staging-job.test.ts` | A lost link, a restart, a cancel, a refused report, an older pass's network record |
 | `agent/test/twg-staging-desk.test.ts` | The shown file as hostile input, one job, the held box, the refused frame |
 | `pwa/test/kit-twg-staging.test.ts` | The form, the code, both reports and each cure |
+| `agent/test/testbox-twg-op.test.ts` | The fleet agent's handles: one use, eight at a time, gone with their value; and what the op's file imports (fix round 1) |
 
 `server/test/testbox-box-package.test.ts` gains root's two steps, the new `egress` over an older install, and the groups.
 
@@ -568,7 +569,8 @@ is really red: here, one list in `testbox-config-file.test.ts`.
 
 ### The mutants against the real code
 
-139 defects, one at a time, in scratch copies of the shipped files. The tests catch 138. The other searches the job's id for the entered
+139 defects of my own choosing, one at a time, in scratch copies of the shipped files. The tests catch 138 of that set, which is no measure
+of what it left out: the first review found guards with no case (see fix round 1 below). The one not caught searches the job's id for the entered
 values too, and changes nothing that can be seen: an id is 32 lowercase hex signs, and no entered value of the allowed forms can stand in
 one as a whole word.
 
@@ -588,6 +590,30 @@ job's id searched, the clock of a second unreadable moment, and the hash before 
 sixth is the one that changes nothing, and a line of the judge's test that could never fail is gone with it. One defect, a pipe opened
 with a wait, hangs the test run instead of failing a case, so it was counted by a time bound of 90 seconds.
 
+### Fix round 1
+
+The first review found nine important and twelve minor points. The three rulings with a number are in the plan: D-10086 (the unit is fenced
+off this machine's own addresses), D-10087 (the entered values serve one run) and D-10088 (a second listing of each slot).
+
+- **A stop during the start.** The start reads the live record again after every wait. When the stop came before
+  the frame, no frame leaves. When it came after, the box is told to stop, and the run is followed until the box says it ended. Either
+  way the start answers `twg-staging-stopped`, a new refusal word, and never a code.
+- **A lost link** no longer promises a stop. The page says that it lost sight of the run and keeps asking.
+- **A firewall reload from a count of 0.** The step after the stop looks at the site's two address sets first. Both empty after an open
+  that filled them means that the whole ruleset was loaded again in between, so it writes no second count and the run reads as not
+  measured. One limit stays: a load of the box's own firewall file alone keeps every set, so from a count of 0 it is not noticed.
+- **The listing of files.** The program runs under a umask of 077, so the listing shows the files as the CLI makes them under that umask.
+  The server's runner sets no umask. There, it is the slot's own directories, made 0700 and refused when they are looser, that keep others out.
+- **A listing that failed** has no word of its own in the report, whose shape does not change. It empties the list, and `file-readable`
+  stands for that too; the page's sentence says both.
+- **A ninth handle** at the fleet agent is not the one refused. The oldest gives way: its connection is closed and its handle refused.
+- **The copy's sign-out.** A copy that got a new token after its own sign-out is signed out again at the end. So is one whose first
+  sign-out failed.
+
+62 defects, at least one for each guard this round added or gave a case, one at a time in scratch copies: all are caught. One survived at
+first, a handle left in place at its first use, because the closed connection refuses the second send as well. Two sends at once tell them
+apart, and that is now a case.
+
 ### What only a real box shows
 
 - That the unit, its firewall reload, the polkit rule and `NFTSet=` work, and that the firewall's counter prints as the helper reads it.
@@ -596,6 +622,9 @@ with a wait, hangs the test run instead of failing a case, so it was counted by 
 - That the service may remove the last report (D-10082), what owner and mode `file:` gives the new one, and that it does not empty it (D-10083).
 - The real CLI: the page token's shape, its list of profiles, the form of its expiry, and whether it resolves names itself.
 - Whether the binary, started from the box's own folder, runs under the unit's sandbox.
+- That the box's resolver answers on `127.0.0.53`, the one loopback address the unit may reach. If it does not, the open step fails with
+  "the site did not resolve", and no run starts.
+- Whether the CLI opens a loopback listener of its own. If it does, the run fails and says that it met a contact it cannot name.
 - macOS, and a heavily loaded box.
 
 ## Carried to later slices
