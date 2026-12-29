@@ -383,7 +383,7 @@ describe('the notice does not nag when enrolling is IMPOSSIBLE (D-161 fix round)
 
 describe('the notice retires and returns with the box\'s posture (D-161 fix round)', () => {
   // @promise OVD-S260
-  it.fails('asks once per read and invites only on current positive readiness with no keys', async () => {
+  it('asks once per read and invites only on current positive readiness with no keys', async () => {
     supportBrowser();
     let reading: unknown = PASSPHRASE_ONLY;
     stubFetch(() => reading);
@@ -409,7 +409,7 @@ describe('the notice retires and returns with the box\'s posture (D-161 fix roun
   });
 
   // @promise OVD-S262
-  it.fails('retires the invitation when a refresh fails and an older success arrives late', async () => {
+  it('retires the invitation when a refresh fails and an older success arrives late', async () => {
     supportBrowser();
     const pending: ((reply: Response) => void)[] = [];
     const f = vi.fn(async (url: unknown) => {

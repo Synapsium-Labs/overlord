@@ -26,8 +26,9 @@
 // HERE rather than in `lib/api.ts`: it is the one route that must be readable
 // while everything else is being refused, and it must never itself raise.
 import { setToastSuppressor } from '@overlord/ui';
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 import { isAuthVerdict, type AuthStatus, type AuthVerdict } from '../../../shared/api';
+import { armedMode } from '../../../shared/auth-modes';
 
 export interface AuthLost {
   /** Is the login screen up? */
@@ -196,6 +197,10 @@ export function raiseAuthLostFrom(body: unknown): void {
  *  table). Spelled once, here. */
 const STATUS_PATH = '/api/auth/status';
 
+/** Settings owns the read while its page and the Fleet sidebar share a shell.
+ * Undefined means no provider is reading. Null means no verified result yet. */
+export const SetupStatusContext = createContext<Partial<AuthStatus> | null | undefined>(undefined);
+
 /**
  * `GET /api/auth/status` — the box's standing posture, as an anonymous caller
  * sees it (`authed`, `mode`, `passkeysEnrolled`; `Partial` because the server
@@ -206,8 +211,10 @@ const STATUS_PATH = '/api/auth/status';
  */
 export async function readAuthStatus(
   fetchImpl: typeof fetch = (...args) => fetch(...args),
+  detail?: 'passkeySetup',
 ): Promise<Partial<AuthStatus>> {
-  const res = await fetchImpl(STATUS_PATH, { headers: { accept: 'application/json' } });
+  const path = detail === 'passkeySetup' ? STATUS_PATH + '?passkeySetup=1' : STATUS_PATH;
+  const res = await fetchImpl(path, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`auth status ${res.status}`);
   return (await res.json()) as Partial<AuthStatus>;
 }
@@ -220,6 +227,16 @@ export async function readAuthStatus(
  * so the advice is both true and actionable, and it is the box that most wants a second way in.
  */
 export { ARMED_MODES, armedMode } from '../../../shared/auth-modes';
+
+/** A status read can offer registration. Only the ceremony can authorize it. */
+export function passkeySetup(status: Partial<AuthStatus> | null, supported: boolean) {
+  if (!status || !armedMode(status.mode) || status.authed !== true) return 'inactive';
+  if (!supported) return 'browser';
+  if (status.passkeySetupReady === false) return 'address';
+  if (status.passkeySetupReady !== true || !Number.isSafeInteger(status.passkeysEnrolled)
+    || (status.passkeysEnrolled ?? -1) < 0) return 'unknown';
+  return status.passkeysEnrolled === 0 ? 'first' : 'another';
+}
 
 /**
  * ASK THE BOX WHY A SOCKET WOULD NOT OPEN. Fire-and-forget.

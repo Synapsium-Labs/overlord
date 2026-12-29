@@ -199,6 +199,12 @@ export function SecuritySection({ poll, auth, passkeys, refreshAuth }: {
   return (
     <>
       <SignInGateCard auth={auth} />
+      {auth.kind === 'failed' && (
+        <div className="settings-passkey-add">
+          <p className="settings-note" role="status">Could not confirm passkey setup. Check the connection or ask the operator about a server update.</p>
+          <Button variant="ghost" onClick={refreshAuth}>Check again</Button>
+        </div>
+      )}
       {auth.kind === 'read' && armedMode(auth.status.mode) && (
         <>
           <YourSignInCard status={auth.status} passkeys={passkeys} refreshAuth={refreshAuth} />
