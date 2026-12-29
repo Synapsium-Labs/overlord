@@ -1,0 +1,19 @@
+{
+  "base": "879520ba1241690d56436707f3342e18328acd08",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "overlord-recovery",
+      "id": "OREC-2",
+      "tbd": "TBD-session-mark"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S235",
+      "tbd": "TBD-session-verification"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-28-session-verification-design.md"
+}
