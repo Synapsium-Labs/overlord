@@ -193,8 +193,8 @@ describe('the generation day\'s invariants go red on a hand-made sequence', () =
     expect(byName('G9').check(seqOf([began, start, ['gen', 'c#1', 'active', 'lane'], began, start]))).toBeNull();
     expect(byName('G9').check(seqOf([began, start, ['renew-start', 'c#2', 'after=1', 'host'], start]))?.invariant).toBe('G9');
   });
-  it('CONTROL: G10 is red on a renewal that never ends, on an unproven generation back in active, and on a back to active that is never given a hold-off', () => {
-    const began = (proven: number): Row => ['renewal', 'c#1', `began;proven=${proven};from=active`, 'lane'];
+  it('CONTROL: G10 is red on a renewal that never ends, on a failed generation back in active, and on a back to active that is never given a hold-off', () => {
+    const began = (proven: number, from = 'active'): Row => ['renewal', 'c#1', `began;proven=${proven};from=${from}`, 'lane'];
     const live: Row = ['arm', 'continuity', 'live', 'sim'];
     // A renewal in clearing for longer than the budget plus one period per state (480 + 4 × 30 s since wave 357's checkpointed
     // of 180; 360 + 120 before), with the day running on.
@@ -204,8 +204,13 @@ describe('the generation day\'s invariants go red on a hand-made sequence', () =
     // A crash waives the time bound.
     expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(1), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['server', 'crash', 'down', 'sim', 2_000],
       ['sim', 'generation-day', 'end', 'sim', 900_000]]))).toBeNull();
-    // Back to active: an unproven generation ends in degraded; a proven one needs its hold-off before it renews again or the day ends.
-    expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(0), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'active', 'lane', 2_000]]))?.invariant).toBe('G10');
+    // Back to active: a failed generation ends in degraded; any other needs its hold-off before it renews again or the day ends.
+    const stopped = (from: string, hold: boolean): SequenceLine[] => timed([[...live, 0] as TRow, [...began(0, from), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'active', 'lane', 2_000],
+      ...(hold ? [['hold-off', 'c#1', 'until=1', 'lane', 3_000] as TRow] : []), ['sim', 'generation-day', 'end', 'sim', 400_000]]);
+    expect(byName('G10').check(stopped('degraded', true))?.invariant).toBe('G10');
+    // #5670: one that was running and not verified, and stopped before the restart, is running and not verified again.
+    expect(byName('G10').check(stopped('active', true))).toBeNull();
+    expect(byName('G10').check(stopped('active', false))?.invariant).toBe('G10');
     expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(0), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'degraded', 'lane', 2_000],
       ['sim', 'generation-day', 'end', 'sim', 3_000]]))).toBeNull();
     const back = (hold: boolean, between?: TRow): SequenceLine[] => timed([[...live, 0] as TRow, [...began(1), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000],

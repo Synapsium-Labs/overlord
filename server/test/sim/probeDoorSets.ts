@@ -356,6 +356,13 @@ export function roundsOfCases(m: ProbeScheduleModule): Record<string, SuiteCase>
       expect([a!.verdict, b!.verdict, c!.verdict, d!.verdict]).toEqual(['unmeasured', 'failed', 'passed', 'passed']);
       expect([a!.switchChanged, d!.switchChanged]).toEqual([true, undefined]);
     },
+    'a start round not asked live is no live check: its pass is not measured for a live walk alone, and a wrong answer stands (#5670)': () => {
+      const rows = [row('r1', { askedLive: false }), row('r2', { askedLive: false, grade: 'fail' }), row('r3', { kind: 'compaction', askedLive: false }), row('r4', { askedLive: true }), row('r5')];
+      const read = (live: boolean) => m.roundsOf(rows, live).map((r) => [r.verdict, r.switchChanged]);
+      expect(read(true)).toEqual([['unmeasured', true], ['failed', true], ['passed', undefined], ['passed', undefined], ['passed', undefined]]);
+      expect(read(false)).toEqual([['passed', undefined], ['failed', undefined], ['passed', undefined], ['passed', undefined], ['passed', undefined]]);
+      expect(m.roundsOf(rows)).toEqual(m.roundsOf(rows, false));
+    },
     'no rows, no rounds': () => { expect(m.roundsOf([])).toEqual([]); },
   };
 }
@@ -1186,6 +1193,8 @@ const ROUNDS_OF_SET: MutantSet<ProbeScheduleModule> = {
     { id: 'S9 a pass over a switch change counts (#5670)', old: "v === 'passed' && switchChanged ? 'unmeasured' : v", new: 'v' },
     { id: 'S10 a wrong answer over a switch change erased (#5670)', old: "v === 'passed' && switchChanged ?", new: 'switchChanged ?' },
     { id: 'S11 a compaction pass over a switch change erased (#5670)', old: "kind === 'start' && v === 'passed' && switchChanged", new: "v === 'passed' && switchChanged" },
+    { id: 'S12 a rehearsed pass counts for a live walk (#5670)', old: " || (live && r.kind === 'start' && r.askedLive === false)", new: '' },
+    { id: 'S13 a rehearsed pass counts for nothing (#5670)', old: "(live && r.kind === 'start' && r.askedLive === false)", new: "(r.kind === 'start' && r.askedLive === false)" },
     { id: 'S8 rounds sorted by id', old: '[...byId.values()].map(', new: '[...byId.values()].reverse().map(' },
   ],
   suite: roundsOfCases,

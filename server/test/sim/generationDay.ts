@@ -1053,10 +1053,10 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
       }
       return null;
     } },
-  { name: 'G10', says: 'every renewal ends: within RENEWAL_BUDGET_S (plus one lane period per state) from checkpointed or clearing, or in degraded, or back in active with a hold-off (the act that sets it follows the step, so it is owed until the generation\'s next renewal or the day\'s end, unless the server died in between), and back to active only for a generation that was proven (a live arm\'s rule; an unproven one ends in degraded); a crash or a freeze waives the time bound',
+  { name: 'G10', says: 'every renewal ends: within RENEWAL_BUDGET_S (plus one lane period per state) from checkpointed or clearing, or in degraded, or back in active with a hold-off (the act that sets it follows the step, so it is owed until the generation\'s next renewal or the day\'s end, unless the server died in between), and back to active only for a generation that was running or proven when the renewal began (a live arm\'s rule; a failed one ends in degraded, #5670); a crash or a freeze waives the time bound',
     check(lines) {
       const limit = RENEWAL_BUDGET_S * 1_000 + BUDGET_STATES.length * RENEWAL_LANE_PERIOD_MS;
-      interface Open { id: string; n: number; clock: number | null; proven: boolean; waived: boolean }
+      interface Open { id: string; n: number; clock: number | null; proven: boolean; failed: boolean; waived: boolean }
       const open = new Map<string, Open>();
       /** Generations that went back to active and whose hold-off has not been written: the line, and whether the server died since. */
       const owes = new Map<string, { line: SequenceLine; died: boolean }>();
@@ -1074,7 +1074,7 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
           if (owed !== undefined && !owed.died) return violation('G10', owed.line, `${l.id}: back to active with no hold-off, and renewed again`);
           owes.delete(l.id);
           const who = l.id.slice(0, l.id.lastIndexOf('#'));
-          open.set(who, { id: l.id, n: Number(l.id.slice(l.id.lastIndexOf('#') + 1)), clock: null, proven: /proven=1/.test(l.state), waived: false });
+          open.set(who, { id: l.id, n: Number(l.id.slice(l.id.lastIndexOf('#') + 1)), clock: null, proven: /proven=1/.test(l.state), failed: /from=degraded/.test(l.state), waived: false });
           continue;
         }
         for (const [who, r] of open) if (late(r, l)) return violation('G10', l, `${r.id}: the renewal of ${who} has not ended ${l.at - r.clock!} ms after its checkpointed or clearing`);
@@ -1085,7 +1085,7 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         if (r.clock === null && (l.state === 'checkpointed' || l.state === 'clearing')) r.clock = l.at;
         if (l.state === 'degraded') open.delete(who);
         if (l.state === 'active') {
-          if (n === r.n && live && !r.proven) return violation('G10', l, `${l.id}: an unproven generation went back to active (it ends in degraded)`);
+          if (n === r.n && live && r.failed && !r.proven) return violation('G10', l, `${l.id}: a failed generation went back to active (it ends in degraded)`);
           // In the day's last minutes no acts start (`ACTS_END`), so no hold-off is owed for a step taken then.
           if (n === r.n && live && l.at < ACTS_END) owes.set(l.id, { line: l, died: false });
           if (n >= r.n) open.delete(who);

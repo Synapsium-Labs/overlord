@@ -20,6 +20,7 @@ import type {
 } from '../../../shared/sessionGeneration.js';
 import type { GenerationState, RenewalTrigger, TriggerClass } from '../../../shared/continuity.js';
 import { identityOf, type DesignationFact } from '../roleOf.js';
+import { notVerifiedOf } from './generationMachine.js';
 import { RENEWING_STATES, holdOffStands } from './renewalFeed.js';
 
 /** The columns of a live generation this decision reads (a `GenRow` is one). */
@@ -32,6 +33,8 @@ export interface FleetGenerationRow {
   readonly holdOffUntilObservedMs: number | null;
   /** Why it runs and is not verified (#5670, `continuity_generations.notVerified`). Absent or null: it carries no such mark. */
   readonly notVerified?: string | null;
+  /** The stored proof and who made it (#5670): while renewal is live only a live check's counts (`proofCounts`). */
+  readonly proven: boolean; readonly provenBy?: string | null;
 }
 
 /** The generations lane's last pass, sampled by the process whose lane stamps the accumulators (`proc`, the lane's own) right
@@ -95,12 +98,14 @@ export function fleetGenerationOf(reads: FleetGenerationReads, sessionId: string
   if (row === undefined) return { kind: 'none' };
   const phase = generationPhaseOf(row.state);
   const holdOff = generationHoldOffOf(row, sample ?? null);
+  // #5670: only a running generation reads "not verified": one in a walk or degraded has its phase's words. No sample says nothing of
+  // the mode, so the row's own mark is all that is said then.
+  const unverified = notVerifiedOf(row, sample?.live === true);
   return {
     kind: 'live', term: row.term, n: row.n, ...(phase === null ? {} : { phase }), due: generationDueOf(row),
     ...(headroom === undefined ? {} : { headroom: headroom.get(row.id) ?? NOT_JUDGED }),
     ...(holdOff === null ? {} : { holdOff }),
     ...(sample === undefined || sample === null ? {} : { lane: sample.live ? 'live' : 'shadow' }),
-    // #5670: only a running generation reads "not verified": one in a walk or degraded has its phase's words.
-    ...(row.state !== 'active' || row.notVerified === undefined || row.notVerified === null ? {} : { notVerified: { why: row.notVerified } }),
+    ...(unverified === null ? {} : { notVerified: { why: unverified } }),
   };
 }

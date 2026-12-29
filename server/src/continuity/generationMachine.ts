@@ -14,7 +14,8 @@
 //
 // #5670 (spec 2026-12-26-renewal-checks-design.md section 2) adds one way into `active` that proves nothing: a start check that
 // was not measured (`probes-unmeasured`) leaves the generation running and NOT VERIFIED, `active` with `proven` false and the
-// reason's word on `notVerified`. Only a later proof (`late-proof`) verifies it.
+// reason's word on `notVerified`. Only a later proof (`late-proof`) verifies it. Section 3 adds the other: a renewal that stops
+// early puts the generation back as it was (`undo`), whether that was verified, not verified or failed.
 import type { GenerationState, TriggerClass } from '../../../shared/continuity.js';
 import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 
@@ -23,7 +24,8 @@ export type GenEvent =
   | { readonly kind: 'drained' }                                // no reader running, deliveries held
   | { readonly kind: 'handover' }                               // the handover note arrived
   | { readonly kind: 'host-ended' }                             // the receipt's first half: the old conversation ended
-  | { readonly kind: 'host-failed'; readonly afterEnd: boolean }
+  // `busy` (#5670): ccd refused because the session is in the middle of a reply. Nothing was touched and nothing failed.
+  | { readonly kind: 'host-failed'; readonly afterEnd: boolean; readonly busy?: true }
   | { readonly kind: 'host-gave-up' }                           // after the first half, and no retry can help (ccd's wake-failed)
   | { readonly kind: 'started'; readonly resumed: boolean }     // a SessionStart that is not a compaction
   | { readonly kind: 'card-read'; readonly hashMatches: boolean }
@@ -65,6 +67,50 @@ export interface GenView {
   /** Why a running generation is not verified (#5670); absent for every other view. It rides an unproven `active` and the walk
    *  that leaves it, and every edge that proves the generation or degrades it drops it. */
   readonly notVerified?: NotVerifiedWord;
+  /** A proof is stored that does not count while renewal is live: a rehearsal's, or one whose origin is unknown (#5670,
+   *  `proofCounts`). `proven` is then false, and the walk only carries this, so one that stops early leaves the stored proof as it
+   *  was. Every edge that proves the generation or degrades it drops it. */
+  readonly uncounted?: true;
+  /** The walk left a failed stay (`degraded`), so one that stops early goes back to that same stay (#5670). The step back to it
+   *  still carries this, so the store restores the stay's own time; a generation at rest does not. */
+  readonly wasFailed?: true;
+}
+
+/** Who made a generation's stored proof, or the mark that says it is not verified (#5670): a check while renewal was live, or a
+ *  rehearsed one. */
+export type CheckedBy = 'live' | 'rehearsal';
+
+/** Does a generation's stored proof count (#5670)? With renewal off, any does, as before. While renewal is live, only a proof a live
+ *  check made: a rehearsal's does not, nor does one with no record of its origin or a word this build does not know. */
+export function proofCounts(r: { readonly proven: boolean; readonly provenBy?: string | null }, live: boolean): boolean {
+  return r.proven && (!live || r.provenBy === ('live' satisfies CheckedBy));
+}
+
+/** What a generation's row says of its checks (#5670): the proof and who made it, the mark and who made it. A null or unknown
+ *  origin is one nothing here vouches for. */
+export interface CheckRecord {
+  readonly proven: boolean; readonly provenBy: string | null; readonly notVerified: string | null; readonly notVerifiedBy: string | null;
+}
+
+/** Why a RUNNING generation is not verified (#5670), or null: the mark it carries, else, while renewal is live, that no live check
+ *  proved it. With renewal off a generation with no mark reads as before. The fleet frame and the readiness word both ask it. */
+export function notVerifiedOf(r: Pick<CheckRecord, 'proven'> & Partial<CheckRecord> & { readonly state: GenerationState }, live: boolean): string | null {
+  if (r.state !== 'active') return null;
+  return r.notVerified ?? (live && !proofCounts(r, true) ? 'no-live-check' satisfies NotVerifiedWord : null);
+}
+
+/** The row's record after a step of a `live` or a rehearsed walk (#5670). A proof the view only carries (`uncounted`), one that
+ *  counted already, and a live check's proof under a rehearsal keep their record as it was: a rehearsal never writes over what a
+ *  live check said. A mark carried through a walk keeps its maker too, and a rehearsed pass clears only a mark a rehearsal made. */
+export function checkRecordAfter(was: CheckRecord, next: GenView, live: boolean): CheckRecord {
+  const by: CheckedBy = live ? 'live' : 'rehearsal';
+  const kept = next.uncounted === true || (next.proven && proofCounts(was, live)) || (!live && proofCounts(was, true));
+  const proof = kept ? { proven: was.proven, provenBy: was.provenBy } : { proven: next.proven, provenBy: next.proven ? by : null };
+  const word = next.notVerified ?? null;
+  const stands = was.notVerified !== null && (live ? word === was.notVerified
+    : !(next.proven && was.notVerifiedBy === ('rehearsal' satisfies CheckedBy)));
+  return { ...proof, ...(stands ? { notVerified: was.notVerified, notVerifiedBy: was.notVerifiedBy }
+    : { notVerified: word, notVerifiedBy: word === null ? null : by }) };
 }
 
 /** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a late proof and a
@@ -91,8 +137,8 @@ const to = (g: GenView, state: GenerationState, actions: readonly GenAction[], o
   ({ next: { ...g, ...over, state }, actions });
 
 /** Into `draining`, from `active` or `degraded`. */
-const drain = (g: GenView, cls: TriggerClass): Move =>
-  to(g, 'draining', ['hold-deliveries'], { cls, tries: 0, renudged: false, probeRounds: 0, hostEnded: false });
+const drain = (g: GenView, cls: TriggerClass, from: Pick<GenView, 'wasFailed'> = {}): Move =>
+  to(g, 'draining', ['hold-deliveries'], { cls, tries: 0, renudged: false, probeRounds: 0, hostEnded: false, ...from });
 
 /** Into `degraded`: one operator item, on every step into it (review 1912, F1; one open item per generation is the
  *  renewal act's to keep, not the machine's). After the receipt's first half the old conversation has ended, so the
@@ -100,24 +146,31 @@ const drain = (g: GenView, cls: TriggerClass): Move =>
 const degrade = (g: GenView): Move =>
   to({ ...GEN_ACTIVE, proven: g.proven && !g.hostEnded }, 'degraded', ['release-deliveries', 'raise-item']);
 
-/** A failure before the receipt's first half (§3.3.11): "returns the generation to `active` with a hold-off if it was
- *  proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not" (the
- *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). */
-const back = (g: GenView): Move => (g.proven
-  ? to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])
-  : degrade(g));
+/** A renewal that stopped before the restart (#5670, spec 2026-12-26-renewal-checks-design.md section 3): its conversation did not
+ *  change, so there is no new result, and the generation is what it was. A failed one goes back to the stay it left, with no new
+ *  item; any other back to `active`, proven or not, with whatever mark it carried. The usual hold-off applies. */
+const undo = (g: GenView): Move => (g.wasFailed === true && !g.proven
+  ? to({ ...GEN_ACTIVE, proven: false, wasFailed: true }, 'degraded', ['release-deliveries', 'set-hold-off'])
+  : to({ ...GEN_ACTIVE, proven: g.proven, ...(g.proven || g.notVerified === undefined ? {} : { notVerified: g.notVerified }),
+    ...(g.proven || g.uncounted === undefined ? {} : { uncounted: g.uncounted }) }, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work']));
 
-/** A live walk whose row was switched off ends at once (review 2149 F13): before the receipt's first half it goes back as
- *  a failure before it does, and after it (or once a fresh conversation was minted, never proven) it degrades. */
-const disarm = (g: GenView): Move => (g.hostEnded ? degrade(g) : back(g));
+/** A refusal before the receipt's first half other than a busy session (§3.3.11): "returns the generation to `active` with a
+ *  hold-off if it was proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not" (the
+ *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). */
+const back = (g: GenView): Move => (g.proven ? undo(g) : degrade(g));
+
+/** A live walk whose row was switched off ends at once (review 2149 F13): before the receipt's first half it stopped before the
+ *  restart, and after it it degrades. A fresh conversation (`carded`, `probing`) is past the restart, so it goes `back`, as before. */
+const disarm = (g: GenView): Move => (g.hostEnded ? degrade(g) : g.state === 'carded' || g.state === 'probing' ? back(g) : undo(g));
 
 /** Into `clearing`: the host ends the conversation and starts a fresh one; this is the try's one `renew`. */
 const clear = (g: GenView): Move => to(g, 'clearing', ['renew'], { tries: 1, hostEnded: false });
 
-/** A failed `renew` in `clearing` (`host-failed`): before the receipt's first half it goes back; after it, or with the half
- *  unknown, it retries within the deadline. A passing refusal before the call (wave 361) takes the same edge as a ccd refusal. */
-const hostFailed = (g: GenView, e: { readonly afterEnd: boolean }): Move => {
-  if (!g.hostEnded && !e.afterEnd) return back(g);
+/** A failed `renew` in `clearing` (`host-failed`): before the receipt's first half it goes back, and a busy session's is as it was
+ *  (#5670); after it, or with the half unknown, it retries within the deadline. A passing refusal before the call (wave 361) takes
+ *  the same edge as a ccd refusal. */
+const hostFailed = (g: GenView, e: { readonly afterEnd: boolean; readonly busy?: true }): Move => {
+  if (!g.hostEnded && !e.afterEnd) return e.busy === true ? undo(g) : back(g);
   return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });
 };
 
@@ -138,7 +191,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     if (e.kind === 'drained') {
       return g.cls === 'hard' ? clear(g) : to(g, 'checkpointed', ['assemble-checkpoint', 'ask-handover']);
     }
-    if (e.kind === 'deadline') return back(g);
+    if (e.kind === 'deadline') return undo(g);
     if (e.kind === 'started') return startedHere(g);
     return same(g);
   },
@@ -160,7 +213,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     // passing one takes the ccd refusal's edge, before the first half.
     if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });
     if (e.kind === 'host-failed') return hostFailed(g, e);
-    if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : back(g);
+    if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : undo(g);
     if (e.kind === 'started') return startedHere(g);
     return same(g);
   },
@@ -201,7 +254,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
   // renewal item it raised for the stay, if one is still open (`itemsToSettle`).
   degraded: (g, e) => {
     if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);
-    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');
+    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard', { wasFailed: true });
     if (e.kind === 'started') return startedHere(g);
     return same(g);
   },
@@ -234,6 +287,7 @@ export function endsConversation(e: GenEvent, next: GenView): boolean {
  *  error here until it is listed. */
 const VIEW_FIELDS: Readonly<Record<keyof GenView, true>> = {
   state: true, tries: true, cls: true, renudged: true, probeRounds: true, hostEnded: true, proven: true, notVerified: true,
+  uncounted: true, wasFailed: true,
 };
 const VIEW_KEYS = Object.keys(VIEW_FIELDS) as readonly (keyof GenView)[];
 

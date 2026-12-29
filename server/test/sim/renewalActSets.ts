@@ -239,11 +239,34 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
     'each renew answer lands on its side of the receipt\'s first half; unknown and unproven count as after it': () => {
       expect(Object.fromEntries(Object.entries(ANSWERS).map(([k, r]) => [k, m.renewAnswerEvent(r)]))).toEqual({
         started: { kind: 'host-ended' },
-        refused: { kind: 'host-failed', afterEnd: false }, 'kill-failed': { kind: 'host-failed', afterEnd: false },
+        refused: { kind: 'host-failed', afterEnd: false, busy: true }, 'kill-failed': { kind: 'host-failed', afterEnd: false },
         'capability-missing': { kind: 'host-failed', afterEnd: false },
         'wake-failed': { kind: 'host-gave-up' }, 'wake-unrestored': { kind: 'host-failed', afterEnd: true },
         unproven: { kind: 'host-failed', afterEnd: true }, unreachable: { kind: 'host-failed', afterEnd: true },
       });
+      // #5670: ccd's word `busy` alone is told apart. A refusal for any other reason is the failure it was, `marker` included, which
+      // stands for a session in the middle of a reply and for a turn marker that could not be read alike.
+      expect(m.renewAnswerEvent({ kind: 'refused', reason: 'held' })).toEqual({ kind: 'host-failed', afterEnd: false });
+      expect(m.renewAnswerEvent({ kind: 'refused', reason: 'marker' })).toEqual({ kind: 'host-failed', afterEnd: false });
+    },
+    '#5670: the live check a step says the Overlord owes: begun by an end or a call that may have ended it, taken back only over an unclear answer with the old process alive': () => {
+      const calls = (...answers: (string | null)[]) => ({ ok: true as const, calls: answers.map((answer, i) => ({ try: i + 1, answer })) }) as unknown as NonNullable<Parameters<FeedModule['liveCheckDebt']>[4]>;
+      const lost = { ok: false, detail: 'd' } as unknown as NonNullable<Parameters<FeedModule['liveCheckDebt']>[4]>;
+      // Outside clearing no call was made, so only the step's own word begins one.
+      expect([m.liveCheckDebt('draining', 'active', false, true, null), m.liveCheckDebt('clearing', 'clearing', true, false, null), m.liveCheckDebt('probing', 'active', true, true, calls('unreachable'))]).toEqual([null, 'begins', 'begins']);
+      const over = (kept: boolean, ended: boolean, c: ReturnType<typeof calls>, next: GenerationState = 'active') => m.liveCheckDebt('clearing', next, ended, kept, c);
+      for (const kept of [false, true]) {
+        // No call, a definite refusal: nothing was ended. No answer yet, an end, the old conversation put back, a word not known, calls
+        // that do not read: owed, and no process found alive takes it back.
+        for (const c of [calls(), calls('refused'), calls('refused', 'kill-failed', 'capability-missing')]) expect([null, 'taken-back'], JSON.stringify([kept, c])).toContain(over(kept, false, c));
+        for (const c of [calls(null), calls('started'), calls('wake-failed'), calls('wake-unrestored'), calls('unproven'), calls('a-later-word'), calls('unreachable', null), calls('unreachable', 'started'), lost]) {
+          expect(over(kept, false, c), JSON.stringify([kept, c])).toBe('begins');
+        }
+      }
+      for (const c of [calls('unreachable'), calls('refused', 'unreachable'), calls('unreachable', 'unreachable')]) {
+        expect([over(false, false, c), over(true, false, c), over(true, false, c, 'clearing'), over(true, false, c, 'degraded')], JSON.stringify(c)).toEqual(['begins', 'taken-back', null, 'taken-back']);
+      }
+      expect([over(true, false, calls()), over(false, false, calls('refused')), over(false, true, calls('refused'))]).toEqual([null, null, 'begins']);
     },
     'a clearing generation owes its current try once, and nothing outside clearing': () => {
       expect(m.renewOwed('clearing', 1, [])).toBe(1);
@@ -1154,7 +1177,18 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A13 an answer in a later stay does not cover it', old: ' || (i.closedAt !== null && i.closedAt >= stay)', new: '' },
     { id: 'A14 an answer at the stay\'s entry is an earlier stay\'s', old: 'i.closedAt >= stay', new: 'i.closedAt > stay' },
     { id: 'A7 every item says the session works on', old: '  switch (about) {\n', new: '  switch (undefined as ItemAbout | undefined) {\n' },
-    { id: 'A3 a kill failure read as after', old: "case 'refused': case 'kill-failed': case 'capability-missing':", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };\n    case 'refused': case 'capability-missing':" },
+    { id: 'A3 a kill failure read as after', old: "case 'kill-failed': case 'capability-missing':", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };\n    case 'capability-missing':" },
+    // #5670: the busy refusal, and the debt a step begins or takes back.
+    { id: 'A15 a busy session is any refusal', old: "...(r.reason === 'busy' ? { busy: true as const } : {})", new: '' },
+    { id: 'A16 every refusal is a busy session', old: "r.reason === 'busy' ?", new: 'true ?' },
+    { id: 'A17 marker is a busy session too', old: "r.reason === 'busy' ?", new: "r.reason === 'busy' || r.reason === 'marker' ?" },
+    { id: 'A18 the old process alive is not asked', old: 'if (kept && calls.ok', new: 'if (calls.ok' },
+    { id: 'A19 an answer that says it ended is forgiven', old: '!callsMayHaveEnded({ ok: true, calls: calls.calls.filter((c) => c.answer !== \'unreachable\') })', new: 'true' },
+    { id: 'A20 an unclear answer is never taken back', old: ".filter((c) => c.answer !== 'unreachable')", new: '' },
+    { id: 'A21 taken back while it still walks', old: "return next === 'clearing' ? null : 'taken-back';", new: "return 'taken-back';" },
+    { id: 'A22 taken back with no call made', old: 'calls.calls.length > 0 && ', new: '' },
+    { id: 'A23 the calls begin no debt', old: "return ended || callsMayHaveEnded(calls) ? 'begins' : null;", new: "return ended ? 'begins' : null;" },
+    { id: 'A24 the step begins no debt', old: "return ended || callsMayHaveEnded(calls) ? 'begins' : null;", new: "return callsMayHaveEnded(calls) ? 'begins' : null;" },
     { id: 'O1 a claimed try owed again', old: 'return claimedTries.includes(attempts) ? null : attempts;', new: 'return attempts;' },
     { id: 'O2 owed outside clearing', old: "if (state !== 'clearing' || attempts < 1) return null;", new: 'if (attempts < 1) return null;' },
     { id: 'S1 a renew run straight off a step', old: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });",

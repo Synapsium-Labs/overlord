@@ -286,7 +286,9 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
 export function renewAnswerEvent(r: RenewResult): GenEvent {
   switch (r.kind) {
     case 'started': return { kind: 'host-ended' };
-    case 'refused': case 'kill-failed': case 'capability-missing': return { kind: 'host-failed', afterEnd: false };
+    // #5670: a session in the middle of a reply is ccd's own word `busy`. Every other refusal is told apart from it.
+    case 'refused': return { kind: 'host-failed', afterEnd: false, ...(r.reason === 'busy' ? { busy: true as const } : {}) };
+    case 'kill-failed': case 'capability-missing': return { kind: 'host-failed', afterEnd: false };
     case 'wake-failed': return { kind: 'host-gave-up' };
     case 'wake-unrestored': case 'unproven': case 'unreachable': return { kind: 'host-failed', afterEnd: true };
     default: { const never: never = r; return never; }
@@ -301,6 +303,23 @@ export function callsMayHaveEnded(calls: { readonly ok: true; readonly calls: re
     const e = answer === null ? null : renewAnswerEvent({ kind: answer } as RenewResult);
     return !(e?.kind === 'host-failed' && e.afterEnd === false);
   });
+}
+
+/** What a live step says of the live check the Overlord owes (#5670): the debt begins, the one this renewal began is taken back, or
+ *  neither.
+ *  It begins where the old conversation ended or may have, and where a step leaves `clearing` while its calls, read now, do not deny
+ *  it: such a step (switched off, or out of time) carries no answer of its own.
+ *  It is taken back as the renewal stops, only where the old process was found alive (`kept`) and every call was answered, each with a
+ *  word that puts it before the restart or with `unreachable`, which says neither. A call with no answer may still land, and
+ *  `started`, a wake that failed, the old conversation put back and a word this build does not know all say that it was ended,
+ *  whatever runs now: those stay owed. */
+export type DebtStep = 'begins' | 'taken-back' | null;
+export function liveCheckDebt(from: GenerationState, next: GenerationState, ended: boolean, kept: boolean, calls: Parameters<typeof callsMayHaveEnded>[0] | null): DebtStep {
+  if (from !== 'clearing' || calls === null) return ended ? 'begins' : null;
+  if (kept && calls.ok && calls.calls.length > 0 && !callsMayHaveEnded({ ok: true, calls: calls.calls.filter((c) => c.answer !== 'unreachable') })) {
+    return next === 'clearing' ? null : 'taken-back';
+  }
+  return ended || callsMayHaveEnded(calls) ? 'begins' : null;
 }
 
 /** The try a generation owes a `renew` call for: its current try (`attempts`) while it is `clearing` and no call was

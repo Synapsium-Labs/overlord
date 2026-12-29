@@ -174,7 +174,8 @@ function installation(file: string, id = OVERLORD) {
     why: (): string | null => {
       const rows = s.liveGenerations();
       const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
-      const g = fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id);
+      const g = fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id, undefined,
+        { wallMs: wall, monoMs: wall, proc: 'p1', live: s.renewalSwitch() === 'live' });
       return g.kind === 'live' ? g.notVerified?.why ?? null : null;
     },
     close: async (): Promise<void> => { await app.close(); s.db.close(); },
@@ -186,7 +187,7 @@ function beforeTheRule(file: string, edit: (db: DatabaseSync) => void = () => un
   const db = new DatabaseSync(file);
   db.exec('DROP TABLE overlord_live_check');
   db.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown');
-  db.exec('ALTER TABLE continuity_generations DROP COLUMN notVerified');
+  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
   db.exec('ALTER TABLE continuity_probes DROP COLUMN askedLive');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN switchChanged');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN beforeDebt');
@@ -655,7 +656,7 @@ describe('what begins the debt, and what does not', () => {
 
   it('a live renewal that fails still drops the reason: the failure is what stands', async () => {
     const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(false); expect(f.gen()!.notVerified).toBe('nothing-fair');
-    f.renewalDue({ kind: 'refused', why: 'busy' } as never); f.renewalOver(); for (let i = 0; i < 10 && f.gen()!.state !== 'degraded'; i += 1) { f.wait(3_600_000); f.pass(); await f.act(); }
+    f.renewalDue({ kind: 'refused', reason: 'held' }); f.pass(); f.renewalOver(); await f.act(); expect(f.calls()).toBe(1);
     expect(f.gen()).toMatchObject({ state: 'degraded', proven: false, notVerified: null });
     await f.close();
   });
@@ -806,7 +807,7 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     const f = installation(':memory:'); f.designate(); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
     f.renewalStands(); f.pass(); f.renewalOver();
     const g = f.gen()!; expect(g.walk).toBe('shadow'); const before = f.s.liveCheck().state;
-    expect(f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, false), state: 'clearing', tries: 1, hostEnded: true }, false, f.now(), null, undefined, true)).toEqual({ changed: true });
+    expect(f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, false), state: 'clearing', tries: 1, hostEnded: true }, false, f.now(), null, undefined, 'begins')).toEqual({ changed: true });
     expect([before, f.s.liveCheck().state, f.level()]).toEqual(['none', 'none', 'full']);
     await f.close();
   });
@@ -1013,6 +1014,8 @@ describe('what ends the debt: the store decides, whatever it is offered', () => 
       ['a check after a compaction', `${probes} kind = 'compaction'`],
       ['another session', `${generation} identity = sessionId || '-b'`],
       ['not verified', `${generation} proven = 0`],
+      ['verified in a rehearsal', `${generation} provenBy = 'rehearsal'`],
+      ['verified, and no record says by which check', `${generation} provenBy = NULL`],
       ['not running', `${generation} state = 'degraded'`],
     ] as const) {
       const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
@@ -1057,10 +1060,13 @@ describe('whose check the record names', () => {
     await f.close();
   });
 
-  it('a generation that is not proven stays at Chat, though the record names it as passed', async () => {
-    const f = await verified(); f.s.db.exec('UPDATE continuity_generations SET proven = 0'); // no writer leaves the two so
-    expect(f.s.liveCheck()).toMatchObject({ state: 'passed', generationId: f.gen()!.id }); expect(f.level()).toBe('chat');
-    await f.close();
+  it('a generation that is not proven by a live check stays at Chat, though the record names it as passed', async () => {
+    // No writer of this build leaves the two so. A database from before the origin was kept does (its live pass has no origin).
+    for (const row of ['proven = 0', "provenBy = 'rehearsal'", 'provenBy = NULL', "provenBy = 'a-later-word'"]) {
+      const f = await verified(); f.s.db.exec(`UPDATE continuity_generations SET ${row}`);
+      expect(f.s.liveCheck(), row).toMatchObject({ state: 'passed', generationId: f.gen()!.id }); expect(f.level(), row).toBe('chat');
+      await f.close();
+    }
   });
 
   it('an open start question asked before its session began to run is not closed for another, and one asked since is', async () => {
@@ -1226,20 +1232,160 @@ describe('a session that is not verified', () => {
     const unread = await start("UPDATE continuity_snapshots SET facts = '{'", true); expect(unread.why()).toBe(null); unread.wait(3_600_000); unread.pass(2);
     read['facts-unread'] = unread.why(); await unread.close();
     const over = await start('', true); over.turn('shadow'); over.turn('live'); over.pass(2); read['switch-changed'] = over.why(); await over.close();
+    // Checked in a rehearsal, and no word is stored: while renewal is live the frame still says it is not verified, and why.
+    const rehearsed = installation(':memory:'); rehearsed.designate(); rehearsed.begin(); await rehearsed.readCard(true); expect(await rehearsed.answer()).toBe('passed');
+    expect(rehearsed.why()).toBe(null); rehearsed.turn('live'); rehearsed.pass(2); expect(rehearsed.gen()?.notVerified).toBe(null); read['no-live-check'] = rehearsed.why();
+    rehearsed.turn('shadow'); rehearsed.pass(2); expect(rehearsed.why()).toBe(null); await rehearsed.close();
     expect(read).toEqual(Object.fromEntries(NOT_VERIFIED_WORDS.map((w) => [w, w])));
     // The word the console was built to read first: a renamed one would show as an unknown reason.
     expect(NOT_VERIFIED_WORDS).toContain('nothing-fair');
   });
 });
 
+describe('who proved a generation, over a database from before it was kept (migration 196)', () => {
+  const OWN = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN provenBy')) + 1;
+  /** The database at `file` put back to the schema just before this record, its rows as they were. */
+  const beforeTheRecord = (file: string): void => {
+    const db = new DatabaseSync(file);
+    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+    db.exec('ALTER TABLE overlord_live_check DROP COLUMN begunBy');
+    db.exec(`PRAGMA user_version = ${OWN - 1}`); db.close();
+  };
+  /** What the operator and the fleet frame read, and the generation's own row. */
+  const reads = (f: ReturnType<typeof installation>) => ({ level: f.level(), why: f.why(), check: f.s.liveCheck(),
+    row: [f.gen()!.state, f.gen()!.proven, f.gen()!.notVerified, f.gen()!.enteredAt] });
+  const NONE = { provenBy: null, notVerifiedBy: null, failedAt: null };
+
+  for (const [name, switched, fair] of [
+    ['renewal never turned on, its check passed', false, true], ['renewal never turned on, its check not measured', false, false],
+    ['turned on and off again, its check passed', true, true], ['turned on and off again, its check not measured', true, false],
+  ] as const) it(`every level, frame and mark reads as before with renewal off, and no origin is invented: ${name}`, async () => {
+    expect(OWN).toBe(SLOT + 1);
+    const file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+    const old = installation(file); old.designate(); if (switched) old.turn('live');
+    old.begin(); await old.readCard(fair); if (fair) expect(await old.answer()).toBe('passed');
+    if (switched) old.turn('shadow');
+    old.pass(3); const before = reads(old); await old.close();
+    beforeTheRecord(file);
+    const f = installation(file); const first = reads(f); expect(f.gen()).toMatchObject(NONE); f.pass(3);
+    expect([first, reads(f)]).toEqual([before, before]);
+    expect([before.level, before.why]).toEqual([switched && !fair ? 'chat' : 'full', fair ? null : 'nothing-fair']);
+    // Turned on now, a proof with no origin verifies nobody, and nothing but a check writes one. (A live round that the older
+    // schema already recorded as asked and passed live is such a check.)
+    if (!switched) { f.turn('live'); f.pass(3); expect([f.level(), f.why(), f.gen()!.provenBy]).toEqual(['chat', fair ? 'no-live-check' : 'nothing-fair', null]); }
+    await f.close();
+  });
+
+  it('from before the rule itself, an Overlord whose renewal was never turned on keeps the operator\'s level, and no origin is invented', async () => {
+    const file = await used(false); beforeTheRule(file);
+    const f = installation(file); expect([f.level(), f.why(), f.s.liveCheck().state]).toEqual(['full', null, 'none']);
+    expect(f.gen()).toMatchObject({ proven: true, ...NONE }); f.pass(3); expect([f.level(), f.why()]).toEqual(['full', null]);
+    await f.close();
+  });
+});
+
+describe('a renewal that stops before the restart (#5670, the checks design section 3)', () => {
+  const BUSY: RenewResult = { kind: 'refused', reason: 'busy' };
+  /** The renewal goes on until its one call is answered. */
+  const refused = async (f: ReturnType<typeof installation>, say: RenewResult): Promise<void> => { f.renewalDue(say); f.pass(); f.renewalOver(); expect(f.gen()!.state).toBe('clearing'); await f.act(); expect(f.calls()).toBe(1); };
+  /** Every raise the lane plans or takes over the next passes, a standing item's included. */
+  const raised = async (f: ReturnType<typeof installation>): Promise<string[]> => {
+    const all: string[] = []; const items = (): void => { for (const p of f.planned()) if (p.act.kind === 'raise-item') all.push(p.act.why); };
+    items(); for (let i = 0; i < 3; i += 1) { f.pass(); items(); await f.act(); }
+    return all;
+  };
+  const stops = [
+    ['switched off while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.turn('shadow'); }],
+    ['out of time while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.wait(3_600_000); }],
+    ['refused as busy', async (f: ReturnType<typeof installation>) => { await refused(f, BUSY); }],
+  ] as const;
+
+  /** What a failed renewal leaves behind: the stays noted for the session, the operator's items, and the mail it was sent. The renewal
+   *  act raises a refusal's item itself, so the lane's plan alone would not show one. */
+  const left = (f: ReturnType<typeof installation>): number[] => { const stays = f.s.degradeStaysOf(OVERLORD);
+    return [stays.ok ? stays.rows.length : -1, (f.s.db.prepare('SELECT count(*) AS n FROM operator_items').get() as { n: number }).n, f.mails.filter((m) => m.subject !== SPOT_PROBE_SUBJECT).length]; };
+
+  it('raises nothing, notes nothing and mails nothing, planned or taken, whatever the session was; a refusal for another reason still fails', async () => {
+    const read: Record<string, unknown> = {}; const want: Record<string, unknown> = {};
+    for (const was of ['not verified', 'verified', 'failed'] as const) for (const [how, stop] of [...stops, ['refused as held', async (f: ReturnType<typeof installation>) => { await refused(f, { kind: 'refused', reason: 'held' }); }]] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+      if (was === 'not verified') await f.readCard(false);
+      else if (was === 'verified') { await f.readCard(true); expect(await f.answer()).toBe('passed'); }
+      else for (let i = 0; i < 2; i += 1) { await f.readCard(true); expect(await f.answer('no such answer')).toBe('failed'); }
+      await raised(f); f.wait(24 * 3_600_000); f.pass(2);
+      const state = f.gen()!.state; const said = f.degraded.length; const entered = f.gen()!.enteredAt; const before = left(f);
+      await stop(f); const now = await raised(f);
+      const name = `${was}, ${how}`; const fails = how === 'refused as held' && was !== 'verified';
+      const more = left(f).map((n, i) => n - before[i]!);
+      read[name] = [f.gen()!.state, f.degraded.length - said, now.length, more, was === 'failed' && f.gen()!.enteredAt === entered];
+      // The control: a session refused for another reason fails, as before: the new stay is noted, and the operator's item and the
+      // session's notice come with the first one (its item stands, and it is told once a generation).
+      want[name] = [fails ? 'degraded' : state, 0, 0, !fails ? [0, 0, 0] : was === 'failed' ? [1, 0, 0] : [1, 1, 1], was === 'failed' && !fails];
+      await f.close();
+    }
+    expect(read).toEqual(want);
+  });
+
+  it('leaves a session that was only ever checked in a rehearsal not verified while renewal is live, with its rehearsed proof as it was', async () => {
+    for (const [how, stop] of stops) {
+      const f = installation(':memory:'); f.designate(); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      expect([f.level(), f.gen()!.provenBy], how).toEqual(['full', 'rehearsal']);
+      f.turn('live'); f.pass(2); const before = [f.gen()!.state, f.level(), f.why()]; expect(before, how).toEqual(['active', 'chat', 'no-live-check']);
+      await stop(f); const said = await raised(f); f.turn('live'); f.pass();
+      expect([[f.gen()!.state, f.level(), f.why()], said, f.gen()!.proven, f.gen()!.provenBy], how).toEqual([before, [], true, 'rehearsal']);
+      // Only a live pass verifies it, and then renewal off or on again changes nothing.
+      f.wait(60_000); await f.readCard(true); expect(await f.answer(), how).toBe('passed');
+      expect([f.level(), f.why(), f.gen()!.provenBy], how).toEqual(['full', null, 'live']);
+      await f.close();
+    }
+  });
+
+  it('takes back only a debt it can read as its own: one whose record does not say so stays owed', async () => {
+    const mine = 'begunBy'; const read: Record<string, unknown> = {}; const names: string[] = [];
+    for (const [name, edit, want] of [
+      ['as written, the control', '', ['full', 'passed']],
+      ['no renewal named', `${mine} = NULL`, ['chat', 'owed']],
+      ['not JSON', `${mine} = '{'`, ['chat', 'owed']],
+      ['null', `${mine} = 'null'`, ['chat', 'owed']],
+      ['another generation', `${mine} = json_set(${mine}, '$.generationId', 99)`, ['chat', 'owed']],
+      ['another renewal of it', `${mine} = json_set(${mine}, '$.episode', 1)`, ['chat', 'owed']],
+      ['an earlier record that was owed', `${mine} = json_set(${mine}, '$.prior.state', 'owed')`, ['chat', 'owed']],
+      ['an earlier pass by no generation', `${mine} = json_set(${mine}, '$.prior.generationId', NULL)`, ['chat', 'owed']],
+      ['an earlier record with no time', `${mine} = json_remove(${mine}, '$.prior.at')`, ['chat', 'owed']],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      const stood = f.s.liveCheck(); f.foundAlive(); await refused(f, { kind: 'unreachable', detail: 'd' }); expect([f.level(), f.s.liveCheck().state], name).toEqual(['chat', 'owed']);
+      if (edit !== '') f.s.db.exec(`UPDATE overlord_live_check SET ${edit}`);
+      f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver(); expect(f.gen()!.state, name).toBe('active');
+      names.push(name); read[name] = [f.level(), f.s.liveCheck().state]; expect(read[name], name).toEqual(want);
+      if (edit === '') expect(f.s.liveCheck()).toEqual(stood);
+      await f.close();
+    }
+    expect(names).toHaveLength(9);
+  });
+
+  it('does not take back a debt that anything else began after the unclear answer', async () => {
+    for (const [name, other] of [
+      ['renewal switched off, and on again', (f: ReturnType<typeof installation>) => { f.turn('shadow'); f.turn('live'); }],
+      ['a start reported', (f: ReturnType<typeof installation>) => { f.report('startup'); }],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      f.foundAlive(); await refused(f, { kind: 'unreachable', detail: 'd' }); other(f);
+      f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver();
+      expect([f.level(), f.s.liveCheck().state], name).toEqual(['chat', 'owed']);
+      await f.close();
+    }
+  });
+});
+
 // What a rehearsal says of a session, and what a renewal that stops before the restart changes (#5670, spec
-// `docs/superpowers/specs/2026-12-26-renewal-checks-design.md` section 3, slice `rehearsal-results`): one case per scenario, each a strict
-// expected failure until the rule is built, and each whole in itself, as the review gate reads an appended case. They read what the
+// `docs/superpowers/specs/2026-12-26-renewal-checks-design.md` section 3, slice `rehearsal-results`): one case per scenario, each
+// whole in itself, as the review gate reads an appended case. They read what the
 // server reports, over synthetic sessions: the session's state in the fleet frame, the failures on record, and the Overlord's authority.
 // `must` holds what is already true today: a control that breaks is an unhandled rejection, which fails the run by itself, and each case
 // ends with one that says every arm ran.
 // @promise OVD-S232
-it.fails('a session checked in a rehearsal is not verified once renewal is on, until a live check passes', async () => {
+it('a session checked in a rehearsal is not verified once renewal is on, until a live check passes', async () => {
   type Made = ReturnType<typeof installation>;
   const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
   const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;
@@ -1303,7 +1449,7 @@ it.fails('a session checked in a rehearsal is not verified once renewal is on, u
 }, 60_000);
 
 // @promise OVD-S233
-it.fails('a stored proof that does not say how it was made verifies no session while renewal is live', async () => {
+it('a stored proof that does not say how it was made verifies no session while renewal is live', async () => {
   type Made = ReturnType<typeof installation>;
   const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
   const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;
@@ -1367,7 +1513,7 @@ it.fails('a stored proof that does not say how it was made verifies no session w
 }, 60_000);
 
 // @promise OVD-S234
-it.fails('a renewal that stops before the restart leaves the session as it was, with no failure on record and no check owed for it', async () => {
+it('a renewal that stops before the restart leaves the session as it was, with no failure on record and no check owed for it', async () => {
   type Made = ReturnType<typeof installation>;
   const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
   const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;

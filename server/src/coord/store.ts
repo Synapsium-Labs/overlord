@@ -111,6 +111,7 @@ import type { PushSilentWhy } from '../../../shared/push-outbox.js';
 import type { TimerActor, TimerCancelReason } from '../../../shared/continuity-timers.js';
 import type { AttemptOutcome, DesignationRead } from '../../../shared/overlord-designation.js';
 import type { GenView } from '../continuity/generationMachine.js';
+import type { DebtStep } from '../continuity/renewalFeed.js';
 import type { Observed } from '../time/observed.js';
 import type { BookState, ContinuityReadDoor, HandoverNote, RenewalMode, RenewalTrigger, StartSource } from '../../../shared/continuity.js';
 import type { Invitation } from './peerBound.js';
@@ -6246,14 +6247,14 @@ export class CoordStore {
   /** One step of a generation's walk (`continuityStore.ts#stepGeneration`). `registryOf`, given by the generations lane, is the
    *  registry's reading of a session at this pass: with it, a live step that proves the generation's conversation (`probing` to
    *  `active`, or the late proof out of `degraded`) carries the session's programme binding to that conversation in the step's own transaction
-   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. `ended` is `endsConversation`'s word (#5670). */
+   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. `debt` is `liveCheckDebt`'s word (#5670). */
   stepGeneration(id: number, e: GenExpect, next: GenView, live: boolean, now: number, card: { hash: string; snapshotId: string } | null = null,
-    registryOf?: (sessionId: string) => RegistryReading, ended = false): StepResult & { readonly rebound?: SessionRebind } {
+    registryOf?: (sessionId: string) => RegistryReading, debt: DebtStep = null): StepResult & { readonly rebound?: SessionRebind } {
     let rebound: SessionRebind | undefined;
     const onProven = registryOf === undefined ? null : (): void => {
       rebound = rebind.goLiveRebindInTx(this.db, id, registryOf, now, (n) => `went live (generation ${n} read its card and passed its probes)`);
     };
-    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven, ended);
+    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven, debt);
     return r.changed && rebound !== undefined ? { ...r, rebound } : r;
   }
 

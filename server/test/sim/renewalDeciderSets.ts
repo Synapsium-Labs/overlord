@@ -665,6 +665,7 @@ export const GEN_EVENTS: GEvent[] = [
   { kind: 'nudge-due' }, { kind: 'deadline' }, { kind: 'host-gave-up' }, { kind: 'disarmed' }, { kind: 'host-kept' },
   { kind: 'late-proof', readAt: 1, passedAt: 2 }, { kind: 'probes-unmeasured', why: 'nothing-fair' },
   { kind: 'refused-before-call', lasting: true, why: 'w' }, { kind: 'refused-before-call', lasting: false, why: 'w' },
+  { kind: 'host-failed', afterEnd: false, busy: true },
 ];
 
 /** Every view: each state with `cls` and the counters at their edge values. */
@@ -675,8 +676,14 @@ export function genViews(): GView[] {
       for (const hostEnded of [false, true]) for (const proven of [false, true]) out.push({ state, tries, cls, renudged, probeRounds, hostEnded, proven });
   return out;
 }
+/** #5670: every unproven view again, with each thing a walk may carry for the generation it left: why it was not verified, a stored
+ *  proof that does not count, and the failed stay. */
+export function carryingViews(): GView[] {
+  return genViews().filter((g) => !g.proven).flatMap((g): GView[] => [{ ...g, notVerified: 'no-record' }, { ...g, uncounted: true },
+    { ...g, notVerified: 'no-record', uncounted: true }, { ...g, wasFailed: true }]);
+}
 
-const FRESH = { tries: 0, cls: null, renudged: false, probeRounds: 0, hostEnded: false, proven: true } as const;
+const FRESH = { tries: 0, cls: null, renudged: false, probeRounds: 0, hostEnded: false, proven: true, notVerified: undefined, uncounted: undefined, wasFailed: undefined } as const;
 type Want = { readonly state: GState; readonly over?: Partial<GView>; readonly actions: readonly GAction[] };
 /** Table 3.3.11a and §3.3.11's sentences, one rule each, first match. `same` is "any event a state does not name". */
 type Rule = { readonly why: string; readonly st: readonly GState[]; readonly ev: (e: GEvent) => boolean;
@@ -691,6 +698,13 @@ const BACK = (g: GView): Want => (g.proven
   // Plan M2-3 (spec §10.4): a proven `back()` returns a conversation that was asked for its note and then left: it owes the wake.
   ? { state: 'active', over: FRESH, actions: ['release-deliveries', 'set-hold-off', 'wake-if-work'] }
   : { state: 'degraded', over: { ...FRESH, proven: false }, actions: ['release-deliveries', 'raise-item'] });
+/** #5670, the checks design section 3: "A renewal that stops before the restart SHALL return the session to what it was, verified,
+ *  not verified or failed, SHALL record no failure". Written from those words: a failed one goes back to its stay with no item, any
+ *  other to `active` with its proof, its reason and its uncounted proof as they were. The usual hold-off applies to both. */
+const AS_IT_WAS = (g: GView): Want => (g.wasFailed === true && !g.proven
+  ? { state: 'degraded', over: { ...FRESH, proven: false, wasFailed: true }, actions: ['release-deliveries', 'set-hold-off'] }
+  : { state: 'active', over: { ...FRESH, proven: g.proven, ...(g.proven ? {} : { notVerified: g.notVerified, uncounted: g.uncounted }) },
+    actions: ['release-deliveries', 'set-hold-off', 'wake-if-work'] });
 const LIVE: readonly GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'carded', 'probing', 'degraded'];
 export const GEN_RULES: readonly Rule[] = [
   { why: '"Every start mints a generation": n ends, n+1 is minted at carded', st: LIVE, ev: (e) => e.kind === 'started',
@@ -699,18 +713,20 @@ export const GEN_RULES: readonly Rule[] = [
     then: (g) => ({ state: 'draining', over: { cls: g.cls, tries: 0, renudged: false, probeRounds: 0, hostEnded: false }, actions: ['hold-deliveries'] }) },
   { why: '"degraded blocks soft triggers only. A hard trigger still renews"; so does Renew now, which arrives as a hard due', st: ['degraded'],
     ev: (e) => e.kind === 'due' && e.cls === 'hard',
-    then: () => ({ state: 'draining', over: { cls: 'hard', tries: 0, renudged: false, probeRounds: 0, hostEnded: false }, actions: ['hold-deliveries'] }) },
+    then: () => ({ state: 'draining', over: { cls: 'hard', tries: 0, renudged: false, probeRounds: 0, hostEnded: false, wasFailed: true }, actions: ['hold-deliveries'] }) },
   { why: 'draining, drained on a hard trigger: checkpointed is skipped', st: ['draining'], ev: (e) => e.kind === 'drained',
     when: (g) => g.cls === 'hard', then: () => ({ state: 'clearing', over: { tries: 1, hostEnded: false }, actions: ['renew'] }) },
   { why: 'draining, drained: the checkpoint is assembled and the note asked for', st: ['draining'], ev: (e) => e.kind === 'drained',
     then: () => ({ state: 'checkpointed', actions: ['assemble-checkpoint', 'ask-handover'] }) },
-  { why: 'draining "120": a failure before the first half (active if proven, else degraded with an item)', st: ['draining'], ev: (e) => e.kind === 'deadline', then: BACK },
+  { why: 'draining "120": the renewal stopped before the restart (#5670)', st: ['draining'], ev: (e) => e.kind === 'deadline', then: AS_IT_WAS },
   { why: 'checkpointed: the note, or "180 (60 before wave 357), then clearing without the note"', st: ['checkpointed'],
     ev: (e) => e.kind === 'handover' || e.kind === 'deadline', then: () => ({ state: 'clearing', over: { tries: 1, hostEnded: false }, actions: ['renew'] }) },
   { why: 'the coordinator\'s ruling F13 on review 2149: a live walk whose row is switched off ends at once, degraded after the first half',
     st: ['draining', 'checkpointed', 'clearing', 'carded', 'probing'], ev: (e) => e.kind === 'disarmed', when: (g) => g.hostEnded, then: DEGRADE },
-  { why: 'F13: before the first half, a disarmed walk goes back as a failure before it does',
-    st: ['draining', 'checkpointed', 'clearing', 'carded', 'probing'], ev: (e) => e.kind === 'disarmed', then: BACK },
+  { why: '#5670: before the first half, a walk switched off stopped before the restart',
+    st: ['draining', 'checkpointed', 'clearing'], ev: (e) => e.kind === 'disarmed', then: AS_IT_WAS },
+  { why: 'F13: past the restart, a fresh conversation switched off goes back as a failure does',
+    st: ['carded', 'probing'], ev: (e) => e.kind === 'disarmed', then: BACK },
   { why: 'the coordinator\'s ruling F5 on review 2149: wake-failed is terminal, so clearing degrades at once, after the first half',
     st: ['clearing'], ev: (e) => e.kind === 'host-gave-up', then: (g) => DEGRADE({ ...g, hostEnded: true }) },
   { why: 'clearing: the receipt\'s first half', st: ['clearing'], ev: (e) => e.kind === 'host-ended',
@@ -726,13 +742,15 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'wave 361: the same refusal on a retry after the first half retries within the deadline, as a ccd refusal does',
     st: ['clearing'], ev: (e) => e.kind === 'refused-before-call',
     then: (g) => ({ state: 'clearing', over: { tries: g.tries + 1, hostEnded: true }, actions: ['renew'] }) },
+  { why: '#5670: refused because the session was in the middle of a reply: the renewal stopped before the restart', st: ['clearing'],
+    ev: (e) => e.kind === 'host-failed' && !e.afterEnd && e.busy === true, when: (g) => !g.hostEnded, then: AS_IT_WAS },
   { why: '"A failure before the first half returns the generation to active with a hold-off if it was proven"', st: ['clearing'],
     ev: (e) => e.kind === 'host-failed' && !e.afterEnd, when: (g) => !g.hostEnded, then: BACK },
   { why: '"A failure after it retries within the state\'s deadline"; renew is idempotent on n', st: ['clearing'],
     ev: (e) => e.kind === 'host-failed', then: (g) => ({ state: 'clearing', over: { tries: g.tries + 1, hostEnded: true }, actions: ['renew'] }) },
   { why: 'clearing "90, for all tries", after the first half: degraded', st: ['clearing'], ev: (e) => e.kind === 'deadline',
     when: (g) => g.hostEnded, then: DEGRADE },
-  { why: 'clearing times out before the first half: a failure before the first half', st: ['clearing'], ev: (e) => e.kind === 'deadline', then: BACK },
+  { why: 'clearing times out before the first half: the renewal stopped before the restart (#5670)', st: ['clearing'], ev: (e) => e.kind === 'deadline', then: AS_IT_WAS },
   { why: 'carded: the served hash comes back', st: ['carded'], ev: (e) => e.kind === 'card-read' && e.hashMatches,
     then: () => ({ state: 'probing', over: { probeRounds: 0 }, actions: ['start-probes'] }) },
   { why: 'carded "45, with one re-nudge": the re-nudge at its nudge point, once', st: ['carded'], ev: (e) => e.kind === 'nudge-due',
@@ -782,6 +800,10 @@ function runChain(m: GenModule, start: GView, events: readonly GEvent[]): { view
 }
 
 const ev = (kind: GEvent['kind'], x: Record<string, unknown> = {}): GEvent => ({ kind, ...x }) as GEvent;
+/** What ends a hard renewal before the restart (#5670): a refusal, which fails it as before, and each stop, which leaves it as it was. */
+const REFUSED = [ev('drained'), ev('host-failed', { afterEnd: false })];
+const EARLY_STOPS = [[ev('drained'), ev('host-failed', { afterEnd: false, busy: true })], [ev('drained'), ev('deadline')], [ev('deadline')],
+  [ev('disarmed')], [ev('drained'), ev('disarmed')]];
 
 export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
   return {
@@ -797,21 +819,63 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       expect([...new Set(GEN_EVENTS.map((e) => e.kind))].sort()).toEqual(Object.keys(GEN_EVENT_KINDS).sort());
       for (const g of views) for (const e of GEN_EVENTS) expect(m.generationStep(g, e), JSON.stringify([g, e])).toEqual(expectedStep(g, e));
     },
+    'EXHAUSTIVE, #5670: the same table over every unproven view that carries what the generation was': () => {
+      const views = carryingViews();
+      expect(views.length).toBe(2304);
+      for (const g of views) for (const e of GEN_EVENTS) expect(m.generationStep(g, e), JSON.stringify([g, e])).toEqual(expectedStep(g, e));
+    },
+    '#5670: which stored proof counts, and why a running generation is not verified, by the switch': () => {
+      const row = (over: Record<string, unknown>) => ({ state: 'active' as const, proven: true, provenBy: 'live' as string | null, notVerified: null as string | null, ...over });
+      const read = (over: Record<string, unknown>) => [true, false].map((live) => [m.proofCounts(row(over), live), m.notVerifiedOf(row(over), live)]);
+      expect(read({})).toEqual([[true, null], [true, null]]);
+      for (const provenBy of ['rehearsal', null, 'a-later-word', '']) expect(read({ provenBy }), String(provenBy)).toEqual([[false, 'no-live-check'], [true, null]]);
+      expect(read({ proven: false, provenBy: null })).toEqual([[false, 'no-live-check'], [false, null]]);
+      expect(read({ proven: false, provenBy: null, notVerified: 'no-record' })).toEqual([[false, 'no-record'], [false, 'no-record']]);
+      for (const state of G_STATES) if (state !== 'active') expect(m.notVerifiedOf(row({ state, provenBy: null, notVerified: 'no-record' }), true), state).toBe(null);
+    },
+    '#5670: what a step leaves on the record: who proved it, who marked it, and what neither a rehearsal nor a stop may change': () => {
+      type Rec = Parameters<GenModule['checkRecordAfter']>[0];
+      const rec = (proven: boolean, provenBy: string | null, notVerified: string | null = null, notVerifiedBy: string | null = null): Rec => ({ proven, provenBy, notVerified, notVerifiedBy });
+      const on = m.GEN_ACTIVE; const off = { ...on, proven: false }; const marked = { ...off, notVerified: 'no-record' as const };
+      const rows: [string, Rec, GView, boolean, Rec][] = [
+        ['a live pass', rec(false, null), on, true, rec(true, 'live')],
+        ['a rehearsed pass', rec(false, null), on, false, rec(true, 'rehearsal')],
+        ['a live pass over a rehearsed proof', rec(true, 'rehearsal'), on, true, rec(true, 'live')],
+        ['a live pass over a proof of unknown origin', rec(true, null), on, true, rec(true, 'live')],
+        ['a rehearsed step of a proof of unknown origin invents no origin', rec(true, null), on, false, rec(true, null)],
+        ['a rehearsed pass over a live proof', rec(true, 'live'), on, false, rec(true, 'live')],
+        ['a rehearsal that fails over a live proof', rec(true, 'live'), off, false, rec(true, 'live')],
+        ['a rehearsal that fails over a rehearsed proof', rec(true, 'rehearsal'), off, false, rec(false, null)],
+        ['a live failure', rec(true, 'live'), off, true, rec(false, null)],
+        ['a live walk that carries a proof that does not count', rec(true, 'rehearsal'), { ...off, uncounted: true }, true, rec(true, 'rehearsal')],
+        ['a live check not measured', rec(false, null), marked, true, rec(false, null, 'no-record', 'live')],
+        ['a rehearsed check not measured', rec(false, null), marked, false, rec(false, null, 'no-record', 'rehearsal')],
+        ['a live walk that carries a rehearsal\'s mark', rec(false, null, 'no-record', 'rehearsal'), marked, true, rec(false, null, 'no-record', 'rehearsal')],
+        ['another word, live', rec(false, null, 'nothing-fair', 'rehearsal'), marked, true, rec(false, null, 'no-record', 'live')],
+        ['a live pass clears any mark', rec(false, null, 'no-record', 'live'), on, true, rec(true, 'live')],
+        ['a rehearsed pass clears a rehearsal\'s mark', rec(false, null, 'no-record', 'rehearsal'), on, false, rec(true, 'rehearsal')],
+        ['a rehearsed pass leaves a live mark', rec(false, null, 'no-record', 'live'), on, false, rec(true, 'rehearsal', 'no-record', 'live')],
+        ['a rehearsed pass leaves a mark of unknown origin', rec(false, null, 'no-record', null), on, false, rec(true, 'rehearsal', 'no-record', null)],
+        ['a rehearsal that fails leaves any mark', rec(false, null, 'no-record', 'rehearsal'), off, false, rec(false, null, 'no-record', 'rehearsal')],
+        ['a live failure drops the mark', rec(false, null, 'no-record', 'live'), off, true, rec(false, null)],
+      ];
+      for (const [name, was, next, live, want] of rows) expect(m.checkRecordAfter(was, next, live), name).toEqual(want);
+    },
     'every step into degraded carries raise-item, a carded deadline and an unproven back() included (plan Step 1; review 1912, F1)': () => {
       for (const g of genViews()) for (const e of GEN_EVENTS) {
         const s = m.generationStep(g, e);
         if (s.next.state === 'degraded' && g.state !== 'degraded') expect(s.actions, JSON.stringify([g, e])).toContain('raise-item');
       }
     },
-    'REACHABLE: a renewal begun in degraded always returns there when it fails before the first half, from the one degraded view the machine produces, reached here by a carded timeout and by a clearing timeout after the first half (review 1920, R4; review 1925, N3)': () => {
+    'REACHABLE: a renewal begun in degraded always returns there when it fails before the first half, with an item for a refusal and as it was for a stop (#5670), from the one degraded view the machine produces, reached here by a carded timeout and by a clearing timeout after the first half (review 1920, R4; review 1925, N3)': () => {
       const origins = [runChain(m, m.GEN_MINTED, [ev('deadline')]).views.at(-1)!,
         runChain(m, m.GEN_ACTIVE, [ev('due', { cls: 'hard' }), ev('drained'), ev('host-ended'), ev('deadline')]).views.at(-1)!];
       for (const o of origins) {
         expect(o).toMatchObject({ state: 'degraded', proven: false });
-        for (const failure of [[ev('drained'), ev('host-failed', { afterEnd: false })], [ev('drained'), ev('deadline')], [ev('deadline')]]) {
+        for (const failure of [REFUSED, ...EARLY_STOPS]) {
           const r = runChain(m, o, [ev('due', { cls: 'hard' }), ...failure]);
           expect(r.views.at(-1), JSON.stringify(failure)).toMatchObject({ state: 'degraded', proven: false });
-          expect(r.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
+          expect(r.actions.at(-1), JSON.stringify(failure)).toEqual(['release-deliveries', failure === REFUSED ? 'raise-item' : 'set-hold-off']);
         }
       }
     },
@@ -830,7 +894,9 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
         // `atClearing`: the proof the conversation held when `clearing` began. `host-kept` (wave 356) is the measured denial of
         // the first half, so that conversation and its proof stand again. `late-proof` (wave 356) is, by its definition, a
         // matching card read and a passed start round in the degraded stay's conversation.
+        // `rest` (#5670): the running or failed view the renewal in flight left, which a stop before the restart puts back.
         let g: GView = m.GEN_ACTIVE; let cardOk = false; let proof = true; let atClearing = true; let renudges = 0; let starts = 0; let mints = 0;
+        let rest: GView = g;
         for (let k = 0; k < 30; k++) {
           const e = GEN_EVENTS[Math.floor(rnd() * GEN_EVENTS.length)]!;
           const s = m.generationStep(g, e);
@@ -847,10 +913,15 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
           if (g.state !== 'clearing' && s.next.state === 'clearing') atClearing = proof;
           if (g.state === 'clearing' && e.kind === 'host-kept') proof = atClearing;
           if ((g.state === 'degraded' || g.state === 'active') && e.kind === 'late-proof') proof = true;
-          if (s.next.state === 'active' && g.state !== 'active' && !proof && e.kind !== 'probes-unmeasured') throw new Error(`${where}: active while not proven`);
+          // #5670: a renewal that left a running, not verified generation and stopped before the restart puts that one back, its
+          // reason with it. It is the one other way into `active` unproven, and only for such a one.
+          if ((g.state === 'active' || g.state === 'degraded') && s.next.state === 'draining') rest = g;
+          const walked = g.state === 'draining' || g.state === 'checkpointed' || g.state === 'clearing';
+          const putBack = walked && rest.state === 'active' && !rest.proven && !s.next.proven && s.next.notVerified === rest.notVerified;
+          if (s.next.state === 'active' && g.state !== 'active' && !proof && e.kind !== 'probes-unmeasured' && !putBack) throw new Error(`${where}: active while not proven`);
           // #5670: running and not verified is entered by that one event, stays until a proof or a renewal, and always names why.
           const stays = g.state === 'active' && !g.proven && !s.changed;
-          if (s.next.state === 'active' && !s.next.proven && !stays && !(g.state === 'probing' && e.kind === 'probes-unmeasured')) throw new Error(`${where}: active with proven false`);
+          if (s.next.state === 'active' && !s.next.proven && !stays && !putBack && !(g.state === 'probing' && e.kind === 'probes-unmeasured')) throw new Error(`${where}: active with proven false`);
           if (s.next.state === 'active' && s.next.proven !== (s.next.notVerified === undefined)) throw new Error(`${where}: not verified and proven disagree`);
           if ((s.next.state === 'active' || s.next.state === 'degraded') && s.next.proven && !proof) throw new Error(`${where}: settled proven with no read card and passed round`);
           if (g.state === 'carded') renudges += s.actions.filter((a) => a === 'renudge-card').length;
@@ -894,13 +965,13 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     },
     // The shape the generation day's seed 17 found under the bare 'active' reading (review 1920, R8: named by what it
     // does, since the day's draws move).
-    'a generation degraded before it ever passed returns to degraded with an item, never to active (§3.3.11)': () => {
+    'a generation degraded before it ever passed returns to degraded, never to active (§3.3.11): with an item when it is refused, with none when it stops (#5670)': () => {
       const r0 = runChain(m, m.GEN_MINTED, [ev('nudge-due'), ev('deadline')]);
       expect(r0.views.at(-1)).toMatchObject({ state: 'degraded', proven: false });
-      for (const failure of [[ev('drained'), ev('host-failed', { afterEnd: false })], [ev('drained'), ev('deadline')], [ev('deadline')]]) {
+      for (const failure of [REFUSED, ...EARLY_STOPS]) {
         const r = runChain(m, r0.views.at(-1)!, [ev('due', { cls: 'hard' }), ...failure]);
         expect(r.views.at(-1), JSON.stringify(failure)).toMatchObject({ state: 'degraded', proven: false });
-        expect(r.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
+        expect(r.actions.at(-1), JSON.stringify(failure)).toEqual(['release-deliveries', failure === REFUSED ? 'raise-item' : 'set-hold-off']);
       }
     },
     'carded: one re-nudge at its nudge point, a second nudge is nothing, and its one deadline degrades': () => {
@@ -933,11 +1004,11 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       const unkept = runChain(m, m.GEN_ACTIVE, [...lost, ev('deadline')]);
       expect(unkept.views.at(-1)).toMatchObject({ state: 'degraded', proven: false });
       expect(unkept.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
-      // An unproven generation still degrades with its item: the re-measure denies the half, not the missing proof.
+      // A failed generation goes back to its failed stay with no new item (#5670): the re-measure says the restart never happened.
       const r0 = runChain(m, m.GEN_MINTED, [ev('deadline')]).views.at(-1)!;
       const r = runChain(m, r0, [ev('due', { cls: 'hard' }), ev('drained'), ev('host-failed', { afterEnd: true }), ev('host-kept'), ev('deadline')]);
       expect(r.views.at(-1)).toMatchObject({ state: 'degraded', proven: false });
-      expect(r.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
+      expect(r.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off']);
       for (const st of ['active', 'draining', 'checkpointed', 'carded', 'probing', 'degraded'] as const) {
         const g = { ...m.GEN_ACTIVE, state: st, hostEnded: true };
         expect(m.generationStep(g, ev('host-kept')), st).toEqual({ next: g, actions: [], changed: false });
@@ -955,12 +1026,13 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
         expect(m.generationStep(g, ev('late-proof')), st).toEqual({ next: g, actions: [], changed: false });
       }
     },
-    '#5670: the word a not verified generation carries: kept while it runs and renews, dropped by a proof and by a degrade': () => {
+    '#5670: the word a not verified generation carries: kept while it runs, renews and stops early, dropped by a proof and by a degrade': () => {
       const g = runChain(m, m.GEN_MINTED, [ev('card-read', { hashMatches: true }), ev('probes-unmeasured', { why: 'no-record' })]).views.at(-1)!;
       expect(g).toStrictEqual({ ...m.GEN_ACTIVE, proven: false, notVerified: 'no-record' });
       expect(m.generationStep(g, ev('due', { cls: 'soft' })).next).toMatchObject({ state: 'draining', proven: false, notVerified: 'no-record' });
       expect(m.generationStep(g, ev('late-proof', { readAt: 1, passedAt: 2 })).next).toStrictEqual(m.GEN_ACTIVE);
-      const failed = runChain(m, g, [ev('due', { cls: 'soft' }), ev('deadline')]).views.at(-1)!;
+      for (const stop of EARLY_STOPS) expect(runChain(m, g, [ev('due', { cls: 'hard' }), ...stop]).views.at(-1), JSON.stringify(stop)).toStrictEqual(g);
+      const failed = runChain(m, g, [ev('due', { cls: 'hard' }), ...REFUSED]).views.at(-1)!;
       expect(failed.state).toBe('degraded');
       expect(failed.notVerified).toBeUndefined();
     },
@@ -979,18 +1051,18 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G1', old: "if (e.kind === 'card-read' && e.hashMatches) return", new: "if (e.kind === 'card-read') return" },
     { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);" },
     { id: 'G3', old: "return g.cls === 'hard' ? clear(g)", new: "return false && g.cls === 'hard' ? clear(g)" },
-    { id: 'G4', old: "if (!g.hostEnded && !e.afterEnd) return back(g);", new: 'if (!e.afterEnd) return back(g);' },
-    { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work'])" },
-    { id: 'G6', old: "if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');", new: "if (e.kind === 'due') return drain(g, 'hard');" },
+    { id: 'G4', old: "if (!g.hostEnded && !e.afterEnd) return e.busy", new: 'if (!e.afterEnd) return e.busy' },
+    { id: 'G5', old: "'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])", new: "'active', ['release-deliveries', 'wake-if-work'])" },
+    { id: 'G6', old: "if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard', { wasFailed: true });", new: "if (e.kind === 'due') return drain(g, 'hard', { wasFailed: true });" },
     { id: 'G7', old: "if (e.kind === 'nudge-due' && !g.renudged)", new: "if (e.kind === 'nudge-due')" },
     { id: 'G16', old: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return degrade(g);", new: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return g.renudged ? degrade(g) : to(g, 'carded', ['renudge-card'], { renudged: true });" },
     { id: 'G8', old: "return g.probeRounds >= 1 ? degrade(g) :", new: 'return g.probeRounds >= 2 ? degrade(g) :' },
-    { id: 'G9', old: "if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : back(g);", new: "if (e.kind === 'deadline') return degrade(g);" },
+    { id: 'G9', old: "if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : undo(g);", new: "if (e.kind === 'deadline') return degrade(g);" },
     { id: 'G10', old: "  ended: (g) => same(g),", new: "  ended: (g, e) => (e.kind === 'started' ? startedHere(g) : same(g))," },
     { id: 'G14', old: 'const back = (g: GenView): Move => (g.proven', new: 'const back = (g: GenView): Move => (true' },
     { id: 'G15', old: "proven: g.proven && !g.hostEnded }, 'degraded'", new: "proven: true }, 'degraded'" },
     { id: 'G17', old: 'proven: g.proven && !g.hostEnded', new: 'proven: g.proven' },
-    { id: 'G18', old: '  : degrade(g));', new: "  : to({ ...GEN_ACTIVE, proven: false }, 'degraded', ['release-deliveries']));" },
+    { id: 'G18', old: ' : degrade(g));', new: " : to({ ...GEN_ACTIVE, proven: false }, 'degraded', ['release-deliveries']));" },
     { id: 'G12', old: "return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });", new: "return to(g, 'clearing', ['renew', 'renew'], { tries: g.tries + 1, hostEnded: true });" },
     // review 2023 F5: `changed` compares the whole view, not the state alone (the lane's old skip).
     { id: 'G19', old: 'changed: VIEW_KEYS.some((k) => m.next[k] !== g[k])', new: 'changed: m.next.state !== g.state' },
@@ -1013,13 +1085,38 @@ const GEN_SET: MutantSet<GenModule> = {
     // D-9771: a passed round settles the session's open degrade items.
     { id: 'G29b the passed round settles nothing', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'settle-item', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);" },
     { id: 'G30', old: "'degraded', ['release-deliveries', 'raise-item'])", new: "'degraded', ['release-deliveries', 'raise-item', 'wake-if-work'])" },
-    { id: 'G31', old: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n", new: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n    if (e.kind === 'host-kept') return to(GEN_ACTIVE, 'active', ['release-deliveries']);\n" },
+    { id: 'G31', old: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard', { wasFailed: true });\n", new: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard', { wasFailed: true });\n    if (e.kind === 'host-kept') return to(GEN_ACTIVE, 'active', ['release-deliveries']);\n" },
     // Wave 361: the refusal before the call: its edge deleted, a lasting one read as passing, a passing one degrading, and a
     // lasting one left proven.
     { id: 'G23', old: "    if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });\n", new: '' },
     { id: 'G24', old: 'return e.lasting ? degrade({ ...g, proven: false })', new: 'return false ? degrade({ ...g, proven: false })' },
     { id: 'G25', old: ": hostFailed(g, { afterEnd: false });", new: ': degrade(g);' },
     { id: 'G26', old: 'degrade({ ...g, proven: false })', new: 'degrade(g)' },
+    // #5670, a renewal that stops before the restart: each stop read as a failure, a refusal read as a stop, and each thing the
+    // generation was before it, lost on the way back.
+    { id: 'G37 a busy session fails its renewal', old: 'return e.busy === true ? undo(g) : back(g);', new: 'return back(g);' },
+    { id: 'G38 every refusal is a stop', old: 'return e.busy === true ? undo(g) : back(g);', new: 'return undo(g);' },
+    { id: 'G39 the drain out of time fails it', old: "    if (e.kind === 'deadline') return undo(g);\n", new: "    if (e.kind === 'deadline') return back(g);\n" },
+    { id: 'G40 the clearing out of time fails it', old: 'return g.hostEnded ? degrade(g) : undo(g);', new: 'return g.hostEnded ? degrade(g) : back(g);' },
+    { id: 'G41 the switch-off fails it', old: "? back(g) : undo(g));", new: '? back(g) : back(g));' },
+    { id: 'G42 a fresh conversation switched off is a stop', old: "g.state === 'carded' || g.state === 'probing' ? back(g)", new: 'false ? back(g)' },
+    { id: 'G43 a failed one comes back running', old: 'g.wasFailed === true && !g.proven', new: 'false' },
+    { id: 'G44 a failed one raises its item again', old: "'degraded', ['release-deliveries', 'set-hold-off'])", new: "'degraded', ['release-deliveries', 'set-hold-off', 'raise-item'])" },
+    { id: 'G45 a failed one loses its stay', old: "proven: false, wasFailed: true }, 'degraded'", new: "proven: false }, 'degraded'" },
+    { id: 'G46 the walk forgets the failed stay', old: "drain(g, 'hard', { wasFailed: true })", new: "drain(g, 'hard')" },
+    { id: 'G47 the reason is lost', old: '{ notVerified: g.notVerified })', new: '{})' },
+    { id: 'G48 the uncounted proof is lost', old: '{ uncounted: g.uncounted })', new: '{})' },
+    // #5670, whose proof counts, and what a step writes of it.
+    { id: 'G49 any proof counts while live', old: "r.proven && (!live || r.provenBy === ('live' satisfies CheckedBy))", new: 'r.proven' },
+    { id: 'G50 only a recorded rehearsal does not count', old: "r.provenBy === ('live' satisfies CheckedBy)", new: "r.provenBy !== 'rehearsal'" },
+    { id: 'G51 no word for an unproven one', old: "'no-live-check' satisfies NotVerifiedWord : null", new: 'null : null' },
+    { id: 'G52 the switch is not asked', old: 'live && !proofCounts(r, true)', new: '!proofCounts(r, true)' },
+    { id: 'G53 a stop loses the stored proof', old: 'next.uncounted === true || ', new: '' },
+    { id: 'G54 a rehearsal writes over a live proof', old: ' || (!live && proofCounts(was, true))', new: '' },
+    { id: 'G55 a rehearsal clears a live mark', old: "!(next.proven && was.notVerifiedBy === ('rehearsal' satisfies CheckedBy))", new: '!next.proven' },
+    { id: 'G56 a live pass leaves the mark', old: 'live ? word === was.notVerified', new: 'false ? word === was.notVerified' },
+    { id: 'G57 a carried mark changes its maker', old: '{ notVerified: was.notVerified, notVerifiedBy: was.notVerifiedBy }', new: '{ notVerified: was.notVerified, notVerifiedBy: by }' },
+    { id: 'G58 an origin is invented', old: '{ proven: was.proven, provenBy: was.provenBy }', new: '{ proven: was.proven, provenBy: was.provenBy ?? by }' },
   ],
   suite: generationStepCases,
 };

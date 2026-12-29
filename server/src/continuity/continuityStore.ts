@@ -17,8 +17,8 @@ import {
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.js';
-import { oweLiveCheckInTx } from './owedCheckStore.js';
-import { callsMayHaveEnded } from './renewalFeed.js';
+import { oweLiveCheckInTx, takeBackLiveCheckInTx } from './owedCheckStore.js';
+import { callsMayHaveEnded, type DebtStep } from './renewalFeed.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
 import {
   TIMER_STATES, cancelActorOf, isTimerCancelReason, timerMoveAllowed, type TimerActor, type TimerCancelReason, type TimerDoor, type TimerState,
@@ -27,7 +27,7 @@ import type { Observed } from '../time/observed.js';
 import { isTickMailSubject } from '../coord/ledgersMail.js';
 import { isDigestCorrectionSubject } from '../coord/digest.js';
 import { isRulingSource, type Checkpoint, type CheckpointHandover, type CheckpointNote, type Ruling } from './checkpoint.js';
-import { provesConversation, type GenView } from './generationMachine.js';
+import { checkRecordAfter, proofCounts, provesConversation, type GenView } from './generationMachine.js';
 import { tx } from '../coord/tx.js';
 import type { GenerationLineage, IncarnationLineage, IncarnationRead, RegistryRowRead, RowConversations } from '../coord/incarnationRebindPolicy.js';
 import { stampSequenceInTx } from '../coord/overlordSequenceStore.js';
@@ -294,6 +294,12 @@ export interface GenRow {
   /** Why a running generation is not verified (#5670), as stored; null for every other generation. A word this build does not
    *  know is kept, so the generation still reads as not verified. */
   readonly notVerified: string | null;
+  /** Who made the stored proof, and who made that mark (#5670): `live`, `rehearsal`, or null, no record. As stored, so a word
+   *  this build does not know is kept and counts as no record (`proofCounts`). */
+  readonly provenBy: string | null;
+  readonly notVerifiedBy: string | null;
+  /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
+  readonly failedAt: number | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -327,13 +333,19 @@ export function effectiveGeneration(r: GenRow, live: boolean): EffectiveGenerati
   return { state: r.shadowState ?? r.state, deadlineAt: r.shadowState === null ? null : r.shadowDeadlineAt, column: 'shadowState', shadowResidue };
 }
 
+/** Is the generation verified, as its walk's own mode counts it (#5670, `proofCounts`)? A live walk goes on counting live proofs
+ *  only after its switch is off, as it goes on writing `state`. */
+export const provenNow = (r: GenRow, live: boolean): boolean => proofCounts(r, effectiveGeneration(r, live).column === 'state');
+
 /** The machine's view of a generation (`generationStep`'s argument), from its effective state and its columns. */
 export function genViewOf(r: GenRow, live: boolean): GenView {
+  const proven = provenNow(r, live);
   return {
     state: effectiveGeneration(r, live).state, tries: r.attempts, cls: r.walkClass, renudged: r.renudged,
-    probeRounds: r.probeRounds, hostEnded: r.hostEnded, proven: r.proven,
+    probeRounds: r.probeRounds, hostEnded: r.hostEnded, proven,
     // The stored word, one this build does not know included: the machine only carries it, or drops it with a proof.
     ...(r.notVerified === null ? {} : { notVerified: r.notVerified as NotVerifiedWord }),
+    ...(r.proven && !proven ? { uncounted: true as const } : {}), ...(r.failedAt === null ? {} : { wasFailed: true as const }),
   };
 }
 
@@ -347,7 +359,8 @@ const deadlineFor = (s: GenerationState, now: number): number | null => {
 const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, state, shadowState, walk, walkClass, enteredAt, '
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
-  + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified';
+  + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
+  + 'provenBy, notVerifiedBy, failedAt';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -416,7 +429,8 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     outcome, resumed: num('resumed') === 1, startId, startReportedAt,
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
-    notVerified: strOrNull(raw.notVerified),
+    notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
+    failedAt: num('failedAt'),
   };
 }
 
@@ -803,12 +817,12 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
  *  A step that enters `checkpointed`, in either walk, writes `checkpointedAt` (`now`) in the same UPDATE as the state, its one
  *  writer (wave 358, migration 170): any other step keeps it, so a retry in `clearing` keeps the walk's entry, and the next
  *  walk's entry overwrites it. The seal reads it as its window's start (`checkpointedEntryOf`).
- *  #5670: `ended` is the machine's word that the step records the end of the old conversation (`endsConversation`): on a live
- *  step of the Overlord's generation the owed live check begins in this transaction. `notVerified` is written with the view, but a
- *  shadow step that leaves the generation unproven keeps the word that stands: the walk was a rehearsal, so however it ends it says
- *  nothing of the conversation, and `clearShadowWalk` must still find it. */
+ *  #5670: `debt` is the feed's word on the live check the Overlord owes (`liveCheckDebt`): on a live step of its generation the
+ *  debt begins, or the one this renewal began is taken back, in this transaction. The proof, the mark and who made each are written
+ *  as `checkRecordAfter` decides. A walk that leaves a failed stay keeps the stay's entry time (`failedAt`), and one that stops
+ *  early returns to that same stay: its time is restored, so no second failure is recorded or raised for it. */
 export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, next: GenView, live: boolean, now: number,
-  card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null, ended = false): StepResult {
+  card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null, debt: DebtStep = null): StepResult {
   if (next.state === 'ended' || !GENERATION_STATES.includes(next.state)) return { changed: false };
   const mode: WalkMode = expect.walk ?? (live ? 'live' : 'shadow');
   const current = mode === 'live' ? expect.state : (expect.shadowState ?? expect.state);
@@ -817,22 +831,35 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
   const stateCol = mode === 'live' ? 'state' : 'shadowState';
   const deadlineCol = mode === 'live' ? 'deadlineAt' : 'shadowDeadlineAt';
   const deadlineSet = entering ? `, ${deadlineCol} = ?` : '';
-  const args: (number | string | null)[] = [next.state, walk, next.cls, next.proven ? 1 : 0, next.renudged ? 1 : 0, next.probeRounds,
-    next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null, next.notVerified ?? null];
-  if (entering) args.push(now, deadlineFor(next.state, now));
-  if (card !== null) args.push(card.hash, card.snapshotId);
   const cardSet = card === null ? '' : ', cardHash = ?, snapshotId = ?';
   // One transaction (the step opens it: no caller holds one): a live walk entering a state stamps its line with the row, so
   // a refused line leaves the row unchanged. A shadow step and a step that stays in its state stamp nothing.
   try {
     return tx(db, (): StepResult => {
-      const was = stmt(db, 'SELECT identity, proven FROM continuity_generations WHERE id = ?').get(id) as { identity: unknown; proven: unknown } | undefined;
-      const proves = mode === 'live' && provesConversation(current, next.state, intOrNull(was?.proven) === 1, next.proven);
-      const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ${mode === 'shadow' && !next.proven ? 'COALESCE(notVerified, ?)' : '?'}${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+      const raw = stmt(db, 'SELECT identity, enteredAt, failedAt, proven, provenBy, notVerified, notVerifiedBy FROM continuity_generations WHERE id = ?')
+        .get(id) as Record<string, unknown> | undefined;
+      if (raw === undefined) return { changed: false };
+      const enteredAt = intOrNull(raw.enteredAt) ?? now;
+      const failedAt = intOrNull(raw.failedAt);
+      const was = { proven: intOrNull(raw.proven) === 1, provenBy: strOrNull(raw.provenBy), notVerified: strOrNull(raw.notVerified), notVerifiedBy: strOrNull(raw.notVerifiedBy) };
+      const checks = checkRecordAfter(was, next, mode === 'live');
+      const proves = mode === 'live' && provesConversation(current, next.state, proofCounts(was, true), next.proven);
+      // The failed stay the walk left: its time is kept while the walk is on, and the step back to it restores it.
+      const stay = next.wasFailed !== true ? null : current === 'degraded' ? enteredAt : failedAt;
+      const backToStay = entering && next.state === 'degraded' ? stay : null;
+      const args: (number | string | null)[] = [next.state, walk, next.cls, checks.proven ? 1 : 0, checks.provenBy, next.renudged ? 1 : 0, next.probeRounds,
+        next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null, checks.notVerified, checks.notVerifiedBy, walk === null ? null : stay];
+      if (entering) args.push(backToStay ?? now, deadlineFor(next.state, now));
+      if (card !== null) args.push(card.hash, card.snapshotId);
+      const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, provenBy = ?, renudged = ?, `
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
-      if (w.changed && mode === 'live' && ended && was?.identity === 'overlord') oweLiveCheckInTx(db, now);
+      if (w.changed && mode === 'live' && raw.identity === 'overlord') {
+        const renewal = current === 'clearing' ? { generationId: id, episode: enteredAt } : null;
+        if (debt === 'begins') oweLiveCheckInTx(db, now, renewal);
+        else if (debt === 'taken-back' && renewal !== null) takeBackLiveCheckInTx(db, renewal);
+      }
       // D-9771: a live step that proves a conversation ends the session's degrade streak, in this transaction, so the streak and
       // the proof never disagree: every stay of the session still uncleared is cleared (`degradeStaysOf` no longer reads it).
       if (w.changed && proves) {
@@ -853,17 +880,16 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
 }
 
 /** The row is live and a walk begun in shadow left its residue: remove it, and the next due trigger starts a live walk.
- *  A row whose `state` is `active` is a working generation again, as `GEN_ACTIVE` (proven, no counters); a `degraded` one
- *  keeps its `proven` and its counters (review 2003 F12), so a generation the machine degraded is never marked proven by
- *  a shadow walk's clearing. #5670: nor is one whose rehearsal was not measured (`notVerified`): turning renewal on verifies
- *  nothing, so it keeps its mark and stays unproven until a later check passes. */
+ *  A row whose `state` is `active` is at rest again with no counters; a `degraded` one keeps its counters (review 2003 F12), and
+ *  the time of its failed stay where the rehearsal had left it. #5670: this WRITES NO PROOF, for any row: turning renewal on
+ *  verifies nothing, so the record of the checks stays as it stands and only a live check adds to it (`proofCounts`). */
 export function clearShadowWalk(db: DatabaseSync, id: number, expect: GenExpect, now: number): { changed: boolean } {
   if (expect.walk === 'live') return { changed: false };
   const atRest = (col: string, value: number | 'NULL'): string => `${col} = CASE WHEN state = 'active' THEN ${value} ELSE ${col} END`;
   try {
     return changedOf(stmt(db, 'UPDATE continuity_generations SET shadowState = NULL, shadowDeadlineAt = NULL, walk = NULL, '
-      + `${atRest('walkClass', 'NULL')}, proven = CASE WHEN state = 'active' AND notVerified IS NULL THEN 1 ELSE proven END, ${atRest('renudged', 0)}, ${atRest('probeRounds', 0)}, `
-      + `${atRest('hostEnded', 0)}, ${atRest('attempts', 0)}, enteredAt = ? WHERE ${CAS}`)
+      + `${atRest('walkClass', 'NULL')}, ${atRest('renudged', 0)}, ${atRest('probeRounds', 0)}, `
+      + `${atRest('hostEnded', 0)}, ${atRest('attempts', 0)}, enteredAt = CASE WHEN state = 'degraded' THEN COALESCE(failedAt, ?1) ELSE ?1 END, failedAt = NULL WHERE ${CAS}`)
       .run(now, ...casArgs(id, expect)));
   } catch {
     return { changed: false };
@@ -1789,11 +1815,13 @@ export interface ProbeRow extends ProbeInsertQuestion {
   readonly switchChanged: boolean;
   /** The Overlord began to owe a live check after the round was asked (#5670, `owedCheckStore.ts#oweLiveCheckInTx`). */
   readonly beforeDebt: boolean;
+  /** Renewal was live as the round was asked (#5670): false for one asked in a rehearsal, and for one with no record of it. */
+  readonly askedLive: boolean;
 }
 export type ProbeRowsRead = { ok: true; rows: ProbeRow[] } | { ok: false; detail: string };
 
 const PROBE_COLUMNS = 'id, roundId, qid, sessionId, generationId, kind, cls, question, choices, expected, snapshotId, depthTokens, '
-  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book, switchChanged, beforeDebt';
+  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book, switchChanged, beforeDebt, askedLive';
 
 function choicesOf(v: unknown): readonly string[] | null | undefined {
   if (v === null) return null;
@@ -1821,7 +1849,7 @@ function probeRowOf(raw: Record<string, unknown>): ProbeRow | string {
     question: raw.question, choices, expected: raw.expected, snapshotId: strOrNull(raw.snapshotId), depthTokens: intOrNull(raw.depthTokens),
     modelClass: strOrNull(raw.modelClass), roundUnmeasured: intOrNull(raw.roundUnmeasured) === 1, askedAt,
     answeredAt: intOrNull(raw.answeredAt), answer: strOrNull(raw.answer), grade: raw.grade as ProbeGrade | null, book: raw.book as BookState | null,
-    switchChanged: intOrNull(raw.switchChanged) === 1, beforeDebt: intOrNull(raw.beforeDebt) === 1,
+    switchChanged: intOrNull(raw.switchChanged) === 1, beforeDebt: intOrNull(raw.beforeDebt) === 1, askedLive: intOrNull(raw.askedLive) === 1,
   };
 }
 function probeRowsOf(raws: readonly Record<string, unknown>[]): ProbeRowsRead {

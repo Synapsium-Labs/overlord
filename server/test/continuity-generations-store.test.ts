@@ -184,16 +184,66 @@ describe('the walk (ruling F1): a column is decided per walk, not per pass', () 
     expect(only(s)).toMatchObject({ state: 'active', shadowState: 'degraded', walk: null, deadlineAt: null, shadowDeadlineAt: null });
   });
 
-  it('live, a shadow walk\'s residue is cleared and nothing of it reaches `state`', () => {
+  it('live, a shadow walk\'s residue is cleared, nothing of it reaches `state`, and the clearing writes no proof (#5670)', () => {
     const s = store();
     s.mintGeneration(mintIn(startOf(s)), null, false);
     const r = only(s);
     expect(effectiveGeneration(r, true)).toMatchObject({ state: 'carded', column: 'shadowState', shadowResidue: true });
     expect(s.clearShadowWalk(r.id, genExpectOf(r), NOW + 5)).toEqual({ changed: true });
     const c = only(s);
-    expect(c).toMatchObject({ state: 'active', shadowState: null, walk: null, shadowDeadlineAt: null, proven: true });
+    expect(c).toMatchObject({ state: 'active', shadowState: null, walk: null, shadowDeadlineAt: null, proven: false, provenBy: null });
     expect(effectiveGeneration(c, true)).toEqual({ state: 'active', deadlineAt: null, column: 'state', shadowResidue: false });
-    expect(genViewOf(c, true)).toEqual(GEN_ACTIVE);
+    expect(genViewOf(c, true)).toEqual({ ...GEN_ACTIVE, proven: false });
+  });
+
+  it('a rehearsal after a live pass never writes over the live proof\'s record, however it ends (#5670)', () => {
+    for (const end of ['stopped', 'failed', 'passed again', 'cleared by the switch'] as const) {
+      const s = store();
+      s.mintGeneration(mintIn(startOf(s)), null, true);
+      let r = only(s);
+      const step = (over: Partial<GenView>, on: boolean, at: number): void => { expect(s.stepGeneration(r.id, genExpectOf(r), view(over), on, at), end).toMatchObject({ changed: true }); r = only(s); };
+      step({}, true, NOW + 1_000);
+      expect([r.proven, r.provenBy], end).toEqual([true, 'live']);
+      step({ state: 'draining', cls: 'hard' }, false, NOW + 2_000);
+      if (end === 'stopped') step({}, false, NOW + 3_000);
+      if (end === 'failed') step({ state: 'degraded', proven: false }, false, NOW + 3_000);
+      if (end === 'passed again') { step({ state: 'probing', proven: false }, false, NOW + 3_000); step({}, false, NOW + 4_000); }
+      if (end === 'cleared by the switch') { expect(s.clearShadowWalk(r.id, genExpectOf(r), NOW + 3_000)).toEqual({ changed: true }); r = only(s); }
+      expect([r.state, r.walk, r.proven, r.provenBy], end).toEqual(['active', null, true, 'live']);
+      expect(genViewOf(r, true), end).toEqual(GEN_ACTIVE);
+    }
+  });
+
+  it('a failed stay left by a renewal that stopped early is the same stay, its time with it; a new failure is a new one (#5670)', () => {
+    for (const on of [true, false]) for (const [end, over, at] of [
+      ['stopped', { state: 'degraded', proven: false, wasFailed: true }, NOW + 1_000],
+      ['failed again', { state: 'degraded', proven: false }, NOW + 5_000],
+    ] as const) {
+      const s = store();
+      s.mintGeneration(mintIn(startOf(s)), null, on);
+      let r = only(s);
+      const step = (v: Partial<GenView>, when: number): void => { expect(s.stepGeneration(r.id, genExpectOf(r), view(v), on, when)).toMatchObject({ changed: true }); r = only(s); };
+      step({ state: 'degraded', proven: false }, NOW + 1_000);
+      expect([r.enteredAt, r.failedAt]).toEqual([NOW + 1_000, null]);
+      step({ state: 'draining', proven: false, cls: 'hard', wasFailed: true }, NOW + 2_000);
+      expect([r.enteredAt, r.failedAt]).toEqual([NOW + 2_000, NOW + 1_000]);
+      step({ state: 'clearing', proven: false, cls: 'hard', wasFailed: true, tries: 1 }, NOW + 3_000);
+      expect(genViewOf(r, on).wasFailed).toBe(true);
+      step(over, NOW + 5_000);
+      expect([end, on, r.enteredAt, r.failedAt]).toEqual([end, on, at, null]);
+      expect(genViewOf(r, on)).toEqual({ ...GEN_ACTIVE, state: 'degraded', proven: false });
+    }
+  });
+
+  it('turning renewal on over a rehearsal that had left a failed stay gives back that stay, with its time (#5670)', () => {
+    const s = store();
+    s.mintGeneration(mintIn(startOf(s)), null, true);
+    let r = only(s);
+    s.stepGeneration(r.id, genExpectOf(r), view({ state: 'degraded', proven: false }), true, NOW + 1_000); r = only(s);
+    s.stepGeneration(r.id, genExpectOf(r), view({ state: 'draining', proven: false, cls: 'hard', wasFailed: true }), false, NOW + 2_000); r = only(s);
+    expect(r).toMatchObject({ state: 'degraded', shadowState: 'draining', failedAt: NOW + 1_000 });
+    expect(s.clearShadowWalk(r.id, genExpectOf(r), NOW + 3_000)).toEqual({ changed: true });
+    expect(only(s)).toMatchObject({ state: 'degraded', walk: null, enteredAt: NOW + 1_000, failedAt: null });
   });
 
   it('clearing a shadow walk on a degraded row keeps its `proven` and counters: only an active row is reset (review 2003 F12)', () => {

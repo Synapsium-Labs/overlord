@@ -389,7 +389,7 @@ async function feedEvent(deps: RenewalActsDeps, t: ActTarget, tryN: number, even
   const g = now.g;
   const step = generationStep(genViewOf(g, true), event);
   if (!step.changed) return { kind: 'unchanged' };
-  if (!deps.coord.stepGeneration(g.id, genExpectOf(g), step.next, true, deps.now(), null, undefined, endsConversation(event, step.next)).changed) { say(`try ${tryN}'s answer was not written`); return { kind: 'unwritten' }; }
+  if (!deps.coord.stepGeneration(g.id, genExpectOf(g), step.next, true, deps.now(), null, undefined, endsConversation(event, step.next) ? 'begins' : null).changed) { say(`try ${tryN}'s answer was not written`); return { kind: 'unwritten' }; }
   // The step's own acts (the release, the hold-off, the item); a retry's `renew` is owed on the next pass.
   for (const next of actsOfStep(step.actions, g.state, event, about)) await actOnce(deps, t, next, r);
   return { kind: 'fed', next: step.next.state };

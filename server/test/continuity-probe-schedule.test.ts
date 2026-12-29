@@ -85,6 +85,10 @@ describe('startNoticeOf and emptyRoundFeed (wave 350)', () => {
     expect(schedule.unmeasuredWordOf([row])).toBe('facts-unread');
     expect(schedule.unmeasuredWordOf([row, { ...row, grade: 'unmeasured' }])).toBe('not-judged');
     expect(schedule.unmeasuredWordOf([{ ...row, grade: 'unmeasured' }, { ...row, switchChanged: true }])).toBe('switch-changed');
+    // For a live walk, a question that was not asked live is no live check; a rehearsal does not ask.
+    const said = (askedLive: boolean | undefined, live: boolean) => schedule.unmeasuredWordOf([{ ...row, grade: 'unmeasured', askedLive }], live);
+    expect([said(false, true), said(true, true), said(undefined, true), said(false, false)]).toEqual(['no-live-check', 'not-judged', 'not-judged', 'not-judged']);
+    expect(schedule.unmeasuredWordOf([{ ...row, askedLive: false, switchChanged: true }], true)).toBe('switch-changed');
   });
 
   it('wave 356: a passed start round is `probes` passed, and in degraded with its proof, the late proof', () => {
