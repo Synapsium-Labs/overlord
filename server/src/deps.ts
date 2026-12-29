@@ -314,6 +314,10 @@ export interface Deps {
   /** D-8166 (plan TC12): the ONE `TestboxAdminOps` arm, chosen in `index.ts` by `cfg.fleetMode` only (`testboxAdminOpsFor`).
    *  The test box admin routes are its consumer; absent, they answer `fleetFailed` once the gate passes. */
   testboxAdmin?: TestboxAdminOps;
+  /** The Atlassian CLI's staging run (Kit wave 23 PR B): whether a TLS connection to a host opens from this server, and how long two asks
+   *  of a run stand apart. Test seams: absent, `kit/twgWiring.ts` has its own. */
+  twgConnect?: (host: string) => Promise<boolean>;
+  twgPollMs?: number;
   /** D-8289: the capture queue's transport to the test box, built in `index.ts`. Absent (a test, a script): builds are
    *  recorded and no job is sent. */
   buildCapture?: BuildCaptureTransport;

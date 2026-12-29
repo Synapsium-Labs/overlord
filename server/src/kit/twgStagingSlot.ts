@@ -118,10 +118,11 @@ export function twgSignedInFacts(slot: string): { sites: number | null; scopes: 
   };
 }
 
-/** The names of a file's keys: every key of a JSON file, or what stands before `=` or `:` on a line of any other text. */
+/** The names of a file's keys: every key of a JSON file, or, in any other text, a short word of letters before `=` or `:` with a value after
+ *  it. A line of an encoded token is no such line: it is longer or holds digits, and nothing follows its closing `=`. */
 function keysOf(text: string | null): string[] {
   const v = jsonOf(text);
-  const names = v !== undefined ? twgObjectsIn(v).flatMap(Object.keys) : [...(text ?? '').matchAll(/^[ \t]*([A-Za-z][\w.-]*)[ \t]*[=:]/gm)].map((m) => m[1]!);
+  const names = v !== undefined ? twgObjectsIn(v).flatMap(Object.keys) : [...(text ?? '').matchAll(/^[ \t]*([A-Za-z][A-Za-z_.-]{0,31})[ \t]*[=:][ \t]*[^\s=]/gm)].map((m) => m[1]!);
   return [...new Set(names)];
 }
 

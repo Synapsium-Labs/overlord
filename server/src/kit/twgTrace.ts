@@ -21,7 +21,8 @@ const CALLS = [
 export const TWG_TRACE_OPTIONS = ['-f', '-yy', '-s', '4096', '-e', `trace=${CALLS.map((c) => `?${c}`).join(',')}`] as const;
 
 export interface TwgTraceDeps {
-  /** The directories a run may write in, and the single files beside them that are the program's own. */
+  /** The directories a run may write in, and the single files beside them that are the program's own: only the first process of the trace
+   *  and its threads may write those, so nothing the program started can change what it reports unseen. */
   readonly inside: readonly string[];
   readonly own: readonly string[];
   /** The directory the traced program was started in. */
@@ -169,11 +170,19 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
   const hosts = new Set<string>();
   const named = new Set<string>();
   const reached = new Set<string>();
+  /** Sockets to a name resolver's port on which no question was read yet, by process and descriptor. */
+  const unasked = new Set<string>();
+  /** The first process and its threads. */
+  const first = new Set<string>();
+  let silent = 0;
   let outside = 0;
 
   const placeOf = (pid: string): { dir: string | null } => {
     let p = places.get(pid);
-    if (p === undefined) places.set(pid, p = { dir: places.size === 0 ? d.cwd : null });
+    if (p === undefined) {
+      if (places.size === 0) first.add(pid);
+      places.set(pid, p = { dir: places.size === 0 ? d.cwd : null });
+    }
     return p;
   };
   /** Where a path leads, through `..` and the run's own links, or null when nothing says where it starts. */
@@ -193,12 +202,12 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
     }
     return `/${at.join('/')}`;
   };
-  const isInside = (file: string | null): boolean =>
-    file !== null && (d.own.includes(file) || d.inside.some((dir) => file === dir || file.startsWith(`${dir}/`)));
-  const changed = (file: string | null): void => { if (file === null || !(NO_FILE.test(file) || isInside(file))) outside++; };
+  const isInside = (pid: string, file: string): boolean =>
+    (first.has(pid) && d.own.includes(file)) || d.inside.some((dir) => file === dir || file.startsWith(`${dir}/`));
 
   /** One whole call. `result` null: it never came back, so what it asked for may have been done. */
   const call = (pid: string, name: string, args: readonly string[], result: string | null): void => {
+    const changed = (file: string | null): void => { if (file === null || !(NO_FILE.test(file) || isInside(pid, file))) outside++; };
     const failed = result?.startsWith('-1') ?? false;
     const place = placeOf(pid);
     const pathAt = ([at, from]: readonly [number, number | null]): string | null => {
@@ -210,6 +219,7 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
       const child = /^(\d+)/.exec(result ?? '')?.[1];
       if (child === undefined) return;
       started.add(child);
+      if (first.has(pid) && args.join().includes('CLONE_THREAD')) first.add(child);
       places.set(child, args.join().includes('CLONE_FS') ? place : { dir: place.dir });
       return;
     }
@@ -232,17 +242,24 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
       if (name.startsWith('symlink') && !failed && at[0] != null) links.set(at[0], textOf(stringsIn(args[0] ?? '')[0] ?? ''));
       return;
     }
+    const socket = `${pid} ${/^\d+/.exec(args[0] ?? '')?.[0] ?? ''}`;
     if (/^(?:connect|sendto|sendmsg|sendmmsg)$/.test(name)) {
       for (const { address, port } of contactsIn(args)) {
         if (address === null) bad = true;
-        // Port 53 is the system's name resolver: what it is asked is read from the question itself.
-        else if (port !== 53 && !onThisMachine(address)) reached.add(address);
+        // Port 53 is a name resolver's: what it is asked is read from the question itself. A socket to it on which none is read, one of the
+        // stream kind among them, is a contact this reader cannot name.
+        else if (port === 53) {
+          if (failed && !result!.startsWith('-1 EINPROGRESS')) continue;
+          if (name === 'connect' && unasked.has(socket)) silent++;
+          unasked.add(socket);
+        } else if (!onThisMachine(address)) reached.add(address);
       }
     }
     if (/^(?:send|recv)/.test(name) && !failed && !/<TCP/.test(args[0] ?? '')) {
       for (const arg of args) for (const s of stringsIn(arg)) {
         const dns = twgDnsOf(bytesOf(s));
         if (dns === null) continue;
+        unasked.delete(socket);
         hosts.add(dns.name);
         for (const a of dns.addresses) named.add(a);
       }
@@ -286,7 +303,7 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
       for (const [pid, { name, text }] of held) call(pid, name, argsOf(text).args, null);
       held.clear();
       const state = bad || started.size === 0 ? 'unreadable' : [...started].every((p) => ended.has(p)) ? 'complete' : 'ended-early';
-      return { state, hosts: [...hosts].sort(), unnamed: [...reached].filter((a) => !named.has(a)).length, outside };
+      return { state, hosts: [...hosts].sort(), unnamed: [...reached].filter((a) => !named.has(a)).length + silent + unasked.size, outside };
     },
   };
 }

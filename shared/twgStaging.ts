@@ -106,11 +106,13 @@ export interface TwgStagingJudged { verdict: 'passed' | 'failed'; reasons: TwgSt
 
 /** What the start door answers, once, to its caller alone. */
 export interface TwgStagingStarted { ok: true; job: string; url: string; code: string; expiresAt: number }
-/** What the state door answers; never the address or the code. `grantMayRemain`: no report says that every slot signed out. */
+/** What the state door answers; never the address or the code. `grantMayRemain`: no report says that every slot signed out. `trouble`: why the
+ *  last ask of a run under way brought nothing back, as a refusal word. `stale`: the last full report is of another version or of other run
+ *  rules, so it no longer counts. */
 export interface TwgStagingAnswer {
   ok: true;
-  job: { id: string; run: TwgStagingRun; step: TwgStagingStep; end: TwgStagingEnd | null; grantMayRemain: boolean } | null;
-  full: TwgStagingJudged | null; limited: { report: TwgStagingReport; at: number } | null; signingOff: boolean;
+  job: { id: string; run: TwgStagingRun; step: TwgStagingStep; end: TwgStagingEnd | null; grantMayRemain: boolean; trouble?: string } | null;
+  full: TwgStagingJudged | null; limited: { report: TwgStagingReport; at: number } | null; signingOff: boolean; stale?: true;
 }
 
 // ─── The box's frames ───────────────────────────────────────────────────────────

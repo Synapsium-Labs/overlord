@@ -1,6 +1,6 @@
 import {
   BACKUP_OP, DISK_OP, MODELS_OP, MODELS_OP_REQUEST_TIMEOUT_MS, OVERLORD_HISTORY_OP, PRESSURE_OP, READDIR_MTIMES_OP, TESTBOX_ADMIN_OP, TESTBOX_CAPTURE_OP,
-  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_KIT_OP, TESTBOX_KIT_REQUEST_MS, readTestboxKitReply, TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
+  TESTBOX_CAPTURE_REQUEST_MS, TESTBOX_KIT_OP, TESTBOX_KIT_REQUEST_MS, readTestboxKitReply, TESTBOX_TWG_OP, TESTBOX_TWG_REQUEST_MS, readTestboxTwgReply,TESTBOX_OP, TESTBOX_OP_REQUEST_MS, TESTBOX_TOOLS_SYNC_OP, buildModelsArgv, isReadFromRange, readModelsOpAnswer,
   OWN_LISTS_UNREAD_DETAIL, ownListsReplyUnread, readTestboxAdminOpAnswer, readTestboxCaptureReply, readTestboxOpReply, readTestboxToolsSyncReply, testboxAdminRequestTimeoutMs, type ModelsReq, type TailData,
   type TailReset,
 } from '../../../shared/agent-protocol.js';
@@ -450,6 +450,19 @@ export function createIo(client: FleetClient): FleetIO {
       try {
         const raw: unknown = await client.request({ t: 'req', op: TESTBOX_KIT_OP, ...req }, TESTBOX_KIT_REQUEST_MS);
         return readTestboxKitReply(raw, req) ?? { ok: false, reason: 'transport' };
+      } catch (e) {
+        if (e instanceof LinkNotSentError) return { ok: false, reason: 'transport' };
+        if (e instanceof AgentOpError && e.code === 'bad-request') return { ok: false, reason: 'no-op' };
+        return { ok: false, reason: e instanceof Error && !(e instanceof AgentOpError) && e.message === 'timeout' ? 'timeout' : 'transport' };
+      }
+    },
+
+    /** The agent's `testbox-twg` op (Kit wave 23 PR B): `testboxKit`'s rules, word for word, for its own two requests. */
+    async testboxTwg(req) {
+      if (!(client.state.agentOps ?? []).includes(TESTBOX_TWG_OP)) return { ok: false, reason: 'no-op' };
+      try {
+        const raw: unknown = await client.request({ t: 'req', op: TESTBOX_TWG_OP, ...req }, TESTBOX_TWG_REQUEST_MS);
+        return readTestboxTwgReply(raw, req) ?? { ok: false, reason: 'transport' };
       } catch (e) {
         if (e instanceof LinkNotSentError) return { ok: false, reason: 'transport' };
         if (e instanceof AgentOpError && e.code === 'bad-request') return { ok: false, reason: 'no-op' };

@@ -6,15 +6,17 @@
 //
 // NOTHING RUNS WHEN IT IS BUILT. No file is read, no directory made and no process started until a door, a call or a tick asks.
 //
-// WHAT IS NOT RECORDED IS SAID, NEVER ASSUMED: the staging record and the recorded contract are written by PR B's later slices, so
-// until then each reads as absent here and the arm refuses Live for each by its own cause.
+// WHAT IS NOT RECORDED IS SAID, NEVER ASSUMED: a record that is not there reads as absent, and the arm refuses Live for each by its own
+// cause.
 //
 // WHAT LEAVES THIS SERVER goes through the one `fetch` handed in, to the two pinned addresses: the binary's (Place binary) and the
-// update policy's (once a day, only while the pinned binary stands).
+// update policy's (once a day, only while the pinned binary stands); through `connect`, a TLS connection with nothing sent on it, to the
+// three Atlassian hosts of a staging pass; and through the fleet agent, the staging run's signed frames.
 import { spawn } from 'node:child_process';
 import { constants as osConstants } from 'node:os';
 import type { TwgServiceView } from '../../../shared/kit.js';
 import { TWG_MANIFEST, type TwgRelease } from '../../../shared/twgManifest.js';
+import { loadOrCreateApprovalSigner, serverApprovalsDisabled } from '../coord/approvalsign.js';
 import type { CoordStore } from '../coord/store.js';
 import type { IsolationReader } from '../isolationFacts.js';
 import { linkKernel } from '../isolationWord.js';
@@ -25,6 +27,7 @@ import {
   type TwgLinkKernel,
 } from './twgArm.js';
 import { placeTwgBinary, readTwgBinary, twgSlotOf, type TwgPlaceResult } from './twgBinary.js';
+import { checkTwgNetwork, twgNetworkOf, twgTlsConnect } from './twgNetwork.js';
 import {
   TWG_POLICY_RETRY_MS, twgContractHolds, twgPolicyDue, twgPolicyNotice, twgPolicyOf, twgPolicyRead, twgPolicyRecordOf, type TwgPolicy,
   type TwgPolicyRecord,
@@ -34,6 +37,7 @@ import type { TwgRecordKind, TwgRecords } from './twgRecords.js';
 import { readTwgPolicyFile } from './twgRelease.js';
 import { makeTwgRunner, type TwgHeldRunner } from './twgRunner.js';
 import { makeTwgSignIn, type TwgSignIn } from './twgSession.js';
+import { makeTwgStaging, TWG_POLL_MS, type TwgStaging, type TwgStagingDeps } from './twgStagingJob.js';
 
 export interface TwgWiringDeps {
   readonly ccrcDir: string;
@@ -57,6 +61,12 @@ export interface TwgWiringDeps {
   readonly records?: TwgRecords;
   /** Tells the operator once per key. It never throws. Absent: nobody is told. */
   readonly notice?: (n: { dedupeKey: string; title: string; body: string }) => void;
+  /** The fleet agent's way to the test box. Absent: no agent carries the staging run, so a start answers `fleet-not-ready`. */
+  readonly box?: TwgStagingDeps['box'];
+  /** Whether a TLS connection to a host opens from here: `twgTlsConnect` when absent. */
+  readonly connect?: (host: string) => Promise<boolean>;
+  /** How long two asks of a staging run stand apart: `TWG_POLL_MS` when absent. */
+  readonly pollMs?: number;
 }
 
 export interface TwgWiring {
@@ -74,6 +84,10 @@ export interface TwgWiring {
   /** The watcher's look: reads the update policy when it is due and the pinned binary stands. One at a time is its caller's to keep:
    *  the watcher's `twgPolicy` lane does. */
   readonly policyTick: () => Promise<void>;
+  /** The staging run on the test box. */
+  readonly run: TwgStaging;
+  /** Tries the hosts the standing pass used from here, and keeps the answer. It never rejects. */
+  readonly checkNetwork: () => Promise<void>;
   /** What stands at the moment of a call. Two rows read, no file. */
   readonly callFacts: () => TwgCallFacts;
   /** What Live on the `kit-gateway-cli` row asks, measured now. */
@@ -124,13 +138,30 @@ export function twgWiringOf(deps: TwgWiringDeps): TwgWiring {
     return link.link === 'ready' ? linkKernel(link) : 'no-link';
   };
   const host = (): TwgHost => twgHostOf(deps.mode, kernel());
+  const contract = (): TwgArmFacts['contract'] =>
+    twgContractHolds(recorded('contract'), TWG_MANIFEST.ops, { version: pin.version, sha256: pin.sha256, manifest: TWG_MANIFEST.id });
   const facts = async (link: TwgLinkKernel): Promise<TwgArmFacts & { policy: TwgPolicy }> => ({
     host: twgHostOf(deps.mode, link),
     platform: platform(),
     binary: await readBinary(slot, pin),
-    contract: twgContractHolds(recorded('contract'), TWG_MANIFEST.ops, { version: pin.version, sha256: pin.sha256, manifest: TWG_MANIFEST.id }),
+    contract: contract(),
     policy: policy(),
     stagingPassed: stagingPassed(),
+    network: twgNetworkOf(recorded('network'), staging()),
+  });
+
+  const records: TwgRecords = deps.records ?? { read: () => ({ kind: 'absent' }), write: () => false };
+  const checkNetwork = async (): Promise<void> => {
+    try { await checkTwgNetwork({ records, connect: deps.connect ?? twgTlsConnect, now: deps.now }); } catch { console.warn('ccrc-server: twg: the network check failed with a throw'); }
+  };
+  const run = makeTwgStaging({
+    records, host, now: deps.now, pollMs: deps.pollMs ?? TWG_POLL_MS, passed: checkNetwork,
+    box: deps.box ?? (async () => ({ ok: false, reason: 'no-op' })),
+    // The key and the switch are this server's own files, read at each frame, as an approval's are.
+    sign: (frame) => loadOrCreateApprovalSigner(deps.ccrcDir).signStagingFrame(frame),
+    signingOff: () => serverApprovalsDisabled(deps.ccrcDir),
+    contractHolds: () => contract().holds === true,
+    pins: { manifest: TWG_MANIFEST.id, sha256: pin.sha256, runDigest },
   });
 
   /** When a file that is there but not the pin's was last checked for a policy read: the check hashes the whole build, so it is not
@@ -165,7 +196,7 @@ export function twgWiringOf(deps: TwgWiringDeps): TwgWiring {
   };
 
   return {
-    slot, staging, platform, runDigest, runner, host, policyTick,
+    slot, staging, platform, runDigest, runner, host, policyTick, run, checkNetwork,
     signIn: makeTwgSignIn({ slot, pin, now: deps.now, ...building }),
     place: () => (placing ??= placeOnce()),
     callFacts: () => ({ host: host(), stagingPassed: stagingPassed(), policy: policy() }),
