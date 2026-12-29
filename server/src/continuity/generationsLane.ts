@@ -89,7 +89,7 @@ import { observeTime, observedStepCapMs, type ObservedGap } from '../time/observ
 import type { MeasuredStat } from '../io.js';
 import type { UsageRead } from '../usage.js';
 import { compactionInFlight, compactionsBegunSince, compactionsSince, newestCompactionAt, type CompactionsRead } from './compactions.js';
-import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, type GenRow, type MintInput } from './continuityStore.js';
+import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, provenNow, type GenRow, type MintInput } from './continuityStore.js';
 import { renewNowStands, renewalModeOf } from './renewNow.js';
 import { precompactField, precompactFieldReadsCount, precompactRetractions } from './precompact.js';
 import { markAges, markProgrammesOf, operatorQuietOf } from './operatorMark.js';
@@ -119,7 +119,7 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, callsMayHaveEnded, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  actsOfStep, beforeDeadline, liveCheckDebt, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
@@ -423,8 +423,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       deps.log(`ccrc-server: generations: ${r.session ?? 'a session'}'s item for a programme left behind could not be raised: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null, _registry = undefined, ended = false) => {
-    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt, ended);
+  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null, _registry = undefined, debt = null) => {
+    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt, debt);
     if (!w.changed && w.why === 'stamp-refused') deps.log(`ccrc-server: generations: generation ${id}'s step was not written: the sequence refused its line`);
     const line = w.changed && w.rebound !== undefined ? reboundLine(id, w.rebound) : null;
     if (line !== null) deps.log(line);
@@ -677,12 +677,15 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     for (const g of forProbes.rows) {
       const rows = coord.probeRows(g.id);
       if (!rows.ok) { fail('probes', rows.detail, `generation ${g.id}'s probes wait for the next pass, and`); continue; }
-      const rounds = roundsOf(rows.rows);
+      const eff = effectiveGeneration(g, live);
+      // #5670: a live walk, or a session under live renewal, counts live checks only, for its rounds and for its stored proof.
+      const liveOnly = eff.column === 'state';
+      const proven = provenNow(g, live);
+      const rounds = roundsOf(rows.rows, liveOnly);
       const card = coord.cardReadOfStart(g.startId);
       const newestRead: Reading<string | null> = card.ok ? { kind: 'measured', value: card.read?.snapshotId ?? null } : later(card.detail);
       const tried = deps.emptyTries.get(g.id);
       const compSnap = roundSnapshotOf('compaction', g.snapshotId, newestRead);
-      const eff = effectiveGeneration(g, live);
       // A try is remembered with the read it was composed over (#5670), so a re-read of the same card is asked about again.
       const tryKey = (readId: number | undefined, k: string): string => `${k}@${readId ?? ''}`;
       const newestId = card.ok ? card.read?.id : undefined;
@@ -692,7 +695,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const check = g.identity === 'overlord' ? coord.liveCheck() : null;
       if (check !== null && lastStart?.verdict === 'passed') passes.push({ genId: g.id, roundId: lastStart.roundId });
       // A degraded generation takes the late proof's own path; what it is told here is only that a live check is owed.
-      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(g.proven, g.id, live, check);
+      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(proven, g.id, live, check);
       const s = probeSchedule({
         state: eff.state, probeRounds: g.probeRounds, rounds,
         cardReadAt: card.ok ? { kind: 'measured', value: card.read?.at ?? null } : later(card.detail),
@@ -701,7 +704,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         // Wave 356: a degraded generation's late proof is scheduled over its stay and a read of its current card.
         degradedSince: g.enteredAt, cardReadCurrent: card.ok && card.read?.current === true,
         // #5670: a running generation that is not verified, or an Overlord that owes a live check, is asked again on its next read.
-        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven: g.proven,
+        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven,
           stalled: compSnap.kind === 'measured' && tried?.get('start') === tryKey(newestId, emptyTryKey('start', compSnap.value, null, null)) } }),
       });
       probeFailed.set(g.id, s.probeFailedUnfixed);
@@ -714,7 +717,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const fedAt = rounds.filter((r) => r.kind === 'start')[g.probeRounds]?.answeredAt ?? now;
       if (s.feed !== null && beforeDeadline(fedAt, eff.deadlineAt)) {
         const event: GenEvent = 'unmeasured' in s.feed
-          ? { kind: 'probes-unmeasured', why: unmeasuredWordOf(rows.rows.filter((r) => r.roundId === (s.feed as { unmeasured: string }).unmeasured)) }
+          ? { kind: 'probes-unmeasured', why: unmeasuredWordOf(rows.rows.filter((r) => r.roundId === (s.feed as { unmeasured: string }).unmeasured), liveOnly) }
           : s.feed.passed ? startPassedEvent(eff.state, s.feed.lateProof) : { kind: 'probes', passed: false };
         events.push({ gen: g, event, card: null });
       }
@@ -909,14 +912,16 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     });
     // The events were ordered for the state the pass read; once one moves the state, the rest (`deadline` above all) belong
     // to a state the generation has left, so the walk stops and the next pass reads the new state's facts.
+    let kept = false;
     for (const e of events) {
+      // The old process was found alive (`renewalFeed`'s `host-kept`), which the debt's rule asks of the step that follows it.
+      if (e.kind === 'host-kept') kept = true;
       const from = effectiveGeneration(g, live).state;
       const step = D.generationStep(genViewOf(g, live), e);
       if (!step.changed) continue;
-      // #5670: these steps carry no answer (switched off, or out of time), so one in `clearing` owes the live check unless its
-      // calls, read now, say that none of them ended the old conversation. Calls that do not read say no such thing.
-      const ended = endsConversation(e, step.next) || (from === 'clearing' && callsMayHaveEnded(coord.renewCallsOf(g.id, g.enteredAt)));
-      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, ended).changed) break;
+      // #5670: these steps carry no answer (switched off, or out of time), so the debt is asked of the calls, read now.
+      const debt = liveCheckDebt(from, step.next.state, endsConversation(e, step.next), kept, from === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null);
+      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, debt).changed) break;
       if (e.kind === 'due' && g.dueWhy === 'resumed-long') resumedLongFed += 1;
       const again = coord.liveGenerations();
       const next = again.ok ? again.rows.find((x) => x.id === g.id) : undefined;
@@ -1370,7 +1375,7 @@ export function applyFedEvents(coord: Pick<GenerationsCoord, 'stepGeneration'>, 
   for (const { gen, event, card } of events) {
     const step = stepOf(genViewOf(gen, live), event);
     if (!step.changed) continue;
-    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card, undefined, endsConversation(event, step.next)).changed) continue;
+    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card, undefined, endsConversation(event, step.next) ? 'begins' : null).changed) continue;
     wrote += 1;
     onStep?.(gen, effectiveGeneration(gen, live).state, step, event);
   }

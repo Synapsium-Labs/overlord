@@ -763,6 +763,7 @@ describe('a renewed session that is not verified (#5670)', () => {
     const known = NOT_VERIFIED_WORDS.map((why) => said({ why }));
     expect(new Set(known).size).toBe(NOT_VERIFIED_WORDS.length);
     for (const [i, text] of known.entries()) { expect(text).toMatch(/^Renewed, not verified · \S+ /); expect(text).not.toContain(NOT_VERIFIED_WORDS[i]); }
+    expect(said({ why: 'no-live-check' })).toBe('Renewed, not verified · it has not passed a live check');
     const unknown = said({ why: 'later-word' });
     expect(unknown).toMatch(/^Renewed, not verified · /); expect(unknown).not.toContain('later-word'); expect(known).not.toContain(unknown);
     // A mark this build cannot read is still a mark: a generation without one reads as verified.

@@ -135,6 +135,7 @@ export const NOT_VERIFIED_REASONS: Readonly<Record<NotVerifiedWord, string>> = {
   'not-judged': 'its answer could not be judged',
   'facts-unread': 'what its card showed could not be read',
   'switch-changed': 'the renewal switch was changed during the check',
+  'no-live-check': 'it has not passed a live check',
 };
 /** A reason from a newer server, in a word this build does not know. */
 export const NOT_VERIFIED_UNKNOWN = 'the check was not measured, and this page does not know the reason';

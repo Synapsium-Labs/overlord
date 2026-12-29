@@ -97,7 +97,7 @@ function harness(db: DatabaseSync = openDb()) {
     mailDisabled: (names) => (names === null ? 'unmeasurable' : 'clear'),
     identityOf: (id) => { if (s.identityThrows) throw new Error('identity boom'); return id; },
     liveGeneration: (identity) => { calls.liveGeneration.push(identity); return { ok: true, row: s.gen }; },
-    effective: (r) => ({ state: r.state, deadlineAt: r.deadlineAt }),
+    effective: (r) => ({ state: r.state, deadlineAt: r.deadlineAt, notVerified: Boolean(r.notVerified) }),
     restartsSince: (identity) => { calls.restartsSince.push(identity); return { ok: true, count: s.restarts }; },
     candidates: () => s.candidates,
     resets: () => ({ ok: true, value: {} }),

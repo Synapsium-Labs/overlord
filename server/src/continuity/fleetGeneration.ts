@@ -20,6 +20,7 @@ import type {
 } from '../../../shared/sessionGeneration.js';
 import type { GenerationState, RenewalTrigger, TriggerClass } from '../../../shared/continuity.js';
 import { identityOf, type DesignationFact } from '../roleOf.js';
+import { notVerifiedOf } from './generationMachine.js';
 import { RENEWING_STATES, holdOffStands } from './renewalFeed.js';
 
 /** The columns of a live generation this decision reads (a `GenRow` is one). */
@@ -32,6 +33,8 @@ export interface FleetGenerationRow {
   readonly holdOffUntilObservedMs: number | null;
   /** Why it runs and is not verified (#5670, `continuity_generations.notVerified`). Absent or null: it carries no such mark. */
   readonly notVerified?: string | null;
+  /** The stored proof and who made it (#5670): while renewal is live only a live check's counts (`proofCounts`). */
+  readonly proven: boolean; readonly provenBy?: string | null;
 }
 
 /** The generations lane's last pass, sampled by the process whose lane stamps the accumulators (`proc`, the lane's own) right
@@ -41,9 +44,11 @@ export interface GenerationLaneSample {
   readonly wallMs: number; readonly monoMs: number; readonly proc: string; readonly live: boolean;
 }
 
-/** One assembly's reads: the live generations, or what could not be read (`the generations` or `the designation`). */
+/** One assembly's reads: the live generations, or what could not be read (`the generations` or `the designation`). `renewal`: the
+ *  store's own renewal switch, read where the lane has given no sample yet (#5670); absent where nothing asked it. */
 export type FleetGenerationReads =
-  | { readonly ok: true; readonly rows: readonly FleetGenerationRow[]; readonly designation: DesignationFact }
+  | { readonly ok: true; readonly rows: readonly FleetGenerationRow[]; readonly designation: DesignationFact;
+      readonly renewal?: 'live' | 'off' | 'unread' }
   | { readonly ok: false; readonly what: string };
 
 /** The phase a generation's `state` column says, or none when it is plainly live. `ended` never reaches here: the read
@@ -95,12 +100,15 @@ export function fleetGenerationOf(reads: FleetGenerationReads, sessionId: string
   if (row === undefined) return { kind: 'none' };
   const phase = generationPhaseOf(row.state);
   const holdOff = generationHoldOffOf(row, sample ?? null);
+  // #5670: only a running generation reads "not verified": one in a walk or degraded has its phase's words. Before the lane's first
+  // pass there is no sample, so the store's switch says whether only a live proof counts, and one that could not be read claims no
+  // more than one that is live. A caller that read neither is told the row's own mark alone.
+  const unverified = notVerifiedOf(row, sample?.live ?? (reads.renewal !== undefined && reads.renewal !== 'off'));
   return {
     kind: 'live', term: row.term, n: row.n, ...(phase === null ? {} : { phase }), due: generationDueOf(row),
     ...(headroom === undefined ? {} : { headroom: headroom.get(row.id) ?? NOT_JUDGED }),
     ...(holdOff === null ? {} : { holdOff }),
     ...(sample === undefined || sample === null ? {} : { lane: sample.live ? 'live' : 'shadow' }),
-    // #5670: only a running generation reads "not verified": one in a walk or degraded has its phase's words.
-    ...(row.state !== 'active' || row.notVerified === undefined || row.notVerified === null ? {} : { notVerified: { why: row.notVerified } }),
+    ...(unverified === null ? {} : { notVerified: { why: unverified } }),
   };
 }

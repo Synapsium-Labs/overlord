@@ -136,7 +136,8 @@ export const beforeRenewWords = (r: BeforeRenewRefusal): string =>
 
 /**
  * The machine's event for a try the write-set refused, which the act feeds keyed to that try, as it feeds a held call: a
- * lasting refusal degrades the generation once; a passing one fails as a ccd refusal does, before the first half.
+ * lasting refusal degrades the generation once; a passing one ends as a ccd refusal does, before the first half, so the
+ * generation is as it was (#5670).
  */
 export const refusedBeforeCallEvent = (r: BeforeRenewRefusal): GenEvent =>
   ({ kind: 'refused-before-call', lasting: r.lasting, why: beforeRenewWords(r) });

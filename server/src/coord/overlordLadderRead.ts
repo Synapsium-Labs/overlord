@@ -2,6 +2,7 @@
 import { LADDER_CAUSE_MAP, LADDER_CAUSES, RUNGS, rungNeeds, type ConditionReading, type LadderConditionCause, type LadderWire, type NarrowingState } from '../../../shared/overlord-ladder.js';
 import type { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { liveGenerationOf } from '../continuity/liveGeneration.js';
+import { proofCounts } from '../continuity/generationMachine.js';
 import { degradedReading, effectiveRung, latchKnown, narrowingState, offModelReading, renewalReading, rungAvailable, rungWordReading, type EffectiveRung } from './overlordLadder.js';
 import { offModelOf, type SidecarClass } from '../continuity/hookReports.js';
 import { profileEngagedOf } from '../continuity/sandboxCheck.js';
@@ -68,7 +69,7 @@ export function ladderConditionInputs(deps: { coord: InputStore & Partial<Pick<C
         const check = coord.liveCheck();
         return renewalReading(designation, live, {
           owed: check.state === 'owed', mayHaveEnded: designation.kind === 'designated' && coord.overlordRenewMayHaveEnded(),
-          unverifiedLive: typeof live === 'object' && live.live && !(live.row.proven && check.state === 'passed' && check.generationId === live.row.id),
+          unverifiedLive: typeof live === 'object' && live.live && !(proofCounts(live.row, true) && check.state === 'passed' && check.generationId === live.row.id),
         });
       } catch { return 'unmeasured'; }
     },
