@@ -1,5 +1,6 @@
 // Context C12 Kit, L0 vocabulary (Kit W26, slice kit-document-read; spec docs/superpowers/specs/2026-12-25-kit-json-document-design.md
-// §2): the whole kit as one JSON document. This file is its shape and `readKitDocument`, the one reader of its text on every side.
+// §2): the whole kit as one JSON document. This file is its shape and its one reader on every side: `judgeKitDocument` judges a parsed
+// document, and `readKitDocument` reads a text a person gives, whose size is limited, through it.
 // The server composes the document (`server/src/kit/kitDocument.ts`); nothing here writes one.
 //
 // THE READER JUDGES THE SHAPE, NEVER THE STORE. Whether a source, a package or a layer entry is one the store holds, and whether a
@@ -19,7 +20,7 @@ import { utf8Bytes } from './utf8.js';
 
 /** The one version this build writes and reads. */
 export const KIT_DOCUMENT_VERSION = 1;
-/** The most UTF-8 bytes of a document's text (256 KiB). */
+/** The most UTF-8 bytes of a text a person gives (256 KiB). The server's own answer has no limit: the read shows the whole store. */
 export const KIT_DOCUMENT_MAX_BYTES = 256 * 1024;
 
 /** One stored source. `kind` is the store's word as text: whether it matches the store is the planner's question. */
@@ -156,14 +157,21 @@ function readLayers(p: Problems, v: unknown): void {
   }
 }
 
-/** THE ONE READER of the kit document's text, on every side: the document as it was given, or every problem with its path and its
- *  word. The size is asked first, in bytes, before anything is parsed. A document of another version (any value but the number 1,
- *  whatever its type) is refused by that alone: this build does not know its fields. */
+const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [{ path, word }] });
+
+/** The reader of a text a person gives (pasted or staged): its size is asked first, in bytes, before anything is parsed, and the
+ *  parsed value is judged by `judgeKitDocument`. */
 export function readKitDocument(text: string): KitDocumentRead {
-  const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [{ path, word }] });
   if (utf8Bytes(text) > KIT_DOCUMENT_MAX_BYTES) return refuse('', 'too-large');
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return refuse('', 'bad-document'); }
+  return judgeKitDocument(doc);
+}
+
+/** THE ONE JUDGE of a parsed kit document, on every side: the document as it was given, or every problem with its path and its
+ *  word. It asks no size, so the console reads the server's own answer through it, however large the kit is. A document of another
+ *  version (any value but the number 1, whatever its type) is refused by that alone: this build does not know its fields. */
+export function judgeKitDocument(doc: unknown): KitDocumentRead {
   if (!isObj(doc)) return refuse('', 'bad-document');
   if (Object.hasOwn(doc, 'version') && doc['version'] !== KIT_DOCUMENT_VERSION) return refuse('version', 'document-version');
   const p = new Problems();

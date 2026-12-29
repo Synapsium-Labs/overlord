@@ -9,6 +9,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { boundedExec } from '../../agent/src/testbox/exec.js';
 import { CHILD_DENY_RULES } from '../../shared/api.js';
+import { KIT_DOCUMENT_MAX_BYTES } from '../../shared/kitDocument.js';
 import { loadConfig } from '../src/config.js';
 import { Tmux } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
@@ -41,6 +42,15 @@ describe('ccrc kit show, when there is no document to print', () => {
     const r = await show(box(answering(JSON.stringify({ ok: true, document: DOC }))));
     expect(r.status, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual(DOC);
+  });
+
+  it('prints a kit over the limit of a given text whole (review 6718 R1)', async () => {
+    const packages = Array.from({ length: 3000 }, (_, i) => ({ name: `pkg-${i}-${'x'.repeat(40)}`, source: '', version: '0.9.0' }));
+    const body = JSON.stringify({ ok: true, document: { ...DOC, packages } });
+    expect(body.length, 'the kit is small, so this case proves nothing').toBeGreaterThan(KIT_DOCUMENT_MAX_BYTES);
+    const r = await show(box(answering(body)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({ ...DOC, packages });
   });
 
   it.each<[string, string, number, RegExp]>([

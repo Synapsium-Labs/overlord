@@ -1,9 +1,10 @@
 // The words and pure readings of the Kit page's Edit as JSON (Kit W26, slice kit-document-read). Ring L1, context C12: no React, no
 // fetch, no DOM. `KitDocumentPanel.tsx` draws them and decides nothing.
 //
-// THE DOCUMENT HAS ONE READER, `shared/kitDocument.ts#readKitDocument`. The server's answer is read through it here, so the panel never
-// shows a value nothing parsed, and an answer it refuses reads as unreadable, never as an empty kit.
-import { readKitDocument, type KitDocument } from '../../../shared/kitDocument';
+// THE DOCUMENT HAS ONE READER, `shared/kitDocument.ts#judgeKitDocument`. The server's answer is read through it here, so the panel never
+// shows a value nothing judged, and an answer it refuses reads as unreadable, never as an empty kit. The size limit is for a text a
+// person gives (`readKitDocument`), so a large kit is shown whole.
+import { judgeKitDocument, type KitDocument } from '../../../shared/kitDocument';
 import { isRecord } from '../lib/wire';
 import { doorWordText, readKit, type KitRead } from './kitWords';
 
@@ -17,6 +18,7 @@ export const DOCUMENT_WORDS = {
   copyFailed: 'The browser did not allow the copy. Select the text and copy it by hand.',
   readAgain: 'Read the document again',
   reading: 'Reading the kit document…',
+  shown: 'The kit document is shown.',
   label: 'Kit document',
   older: 'This server is older than this console and has no kit document. Update the server to read the kit as JSON.',
   unreadable: 'This console could not read the kit document. It may be older than the server: reload it.',
@@ -26,8 +28,8 @@ export const DOCUMENT_WORDS = {
 
 /** The document of an `ok` answer, or null for any body the one reader refuses. */
 function documentOf(body: unknown): KitDocument | null {
-  if (!isRecord(body) || body['ok'] !== true || !isRecord(body['document'])) return null;
-  const read = readKitDocument(JSON.stringify(body['document']));
+  if (!isRecord(body) || body['ok'] !== true) return null;
+  const read = judgeKitDocument(body['document']);
   return read.ok ? read.document : null;
 }
 

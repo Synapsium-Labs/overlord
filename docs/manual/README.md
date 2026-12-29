@@ -4235,7 +4235,7 @@ seed, adding a package and trusting a source take the step-up.
 **Edit as JSON**, at the foot of the page, shows the whole kit as one JSON document: every source, package and layer, names
 and versions only, with **Copy**. For now it only reads; changing the kit by editing the document is in progress.
 **`overlord kit show`** prints the same document in a terminal on the fleet box. It writes nothing, and any session may run it.
-A value Overlord recognises as a secret is masked in both, and a server from before this says that it is older.
+A value Overlord recognises as a secret is masked in both. With a server from before this, both say that the server is older.
 
 **Kit at launch** is one shadow lane per role: in shadow the fleet box records what each launch would carry and the
 session starts as before, with its account home's own plugins; live, it starts with the kit alone. **`overlord run`**

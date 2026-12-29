@@ -89,6 +89,13 @@ describe('readKitDocument: what a mask excuses, and what it does not', () => {
     expect(after((d) => { d.layers['project'] = { [`team/${notice}`]: [] }; })).toEqual(refusedWith(`layers.project.team/${notice}`, 'bad-project'));
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['manifest', { kind: 'twg-release', manifest: SECRET_MASK }], ['plugin', { kind: 'marketplace-plugin', repo: 'owner/ui-kit', plugin: SECRET_MASK, ref: null }],
+    ['repository', { ...REPO, repo: SECRET_MASK }], ['path', { ...REPO, path: SECRET_MASK }],
+  ])('an install object whose %s is masked is accepted, what it hides unjudged (review 6718 M8)', (_what, install) => {
+    expect(after((d) => { d.packages[1]!['install'] = install; }).ok).toBe(true);
+  });
+
   it.each<[string, unknown]>([
     ['no object', 'owner/ui-kit'], ['null', null], ['a path that climbs', { ...REPO, path: '../x' }], ['a ref that is an option', { ...REPO, ref: '--upload-pack' }],
     ['a masked ref beside a bad repository', { ...REPO, repo: 'ui-kit', ref: SECRET_MASK }], ['a masked ref beside a key of its own', { ...REPO, ref: SECRET_MASK, commit: 'x' }],

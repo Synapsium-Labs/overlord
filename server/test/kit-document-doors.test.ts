@@ -5,8 +5,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readKitDocument } from '../../shared/kitDocument.js';
+import { KIT_DOCUMENT_MAX_BYTES, judgeKitDocument, readKitDocument } from '../../shared/kitDocument.js';
 import type { KitLayer, KitPackage, KitSource, SeedPlan } from '../../shared/kit.js';
+import { utf8Bytes } from '../../shared/utf8.js';
 import { hashLine } from '../src/auth/secret.js';
 import { loadConfig } from '../src/config.js';
 import { openCoordDb } from '../src/coord/db.js';
@@ -16,7 +17,7 @@ import { Tmux } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { localIOFor } from '../src/io.js';
 import { composeKitDocument, kitStoreDigestOf } from '../src/kit/kitDocument.js';
-import { applySeed } from '../src/kit/kitStore.js';
+import { applySeed, setLayer } from '../src/kit/kitStore.js';
 import { buildServer } from '../src/server.js';
 import { systemTimePorts } from '../src/time/system.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -72,6 +73,20 @@ describe('composeKitDocument', () => {
     expect(composeKitDocument(facts({ layers: [layer([])] })).storeDigest).not.toBe(one.storeDigest);
   });
 
+  it('every list is in name order, whatever order the store gives, and a layer names a package once (review 6718 M5)', () => {
+    const doc = composeKitDocument(facts({
+      sources: [src('market-c'), src('market-a'), src('market-b')],
+      packages: [pkg('pkg-c@market-a'), pkg('pkg-a@market-a'), pkg('pkg-b@market-a')],
+      layers: [
+        { scope: 'project', key: 'project-a', packages: ['pkg-b@market-a', 'pkg-a@market-a'] },
+        { scope: 'role', key: 'worker', packages: ['pkg-c@market-a', 'pkg-a@market-a', 'pkg-c@market-a', 'pkg-b@market-a'] },
+      ],
+    }));
+    expect(doc.sources.map((s) => s.name)).toEqual(['market-a', 'market-b', 'market-c']);
+    expect(doc.packages.map((p) => p.name)).toEqual(['pkg-a@market-a', 'pkg-b@market-a', 'pkg-c@market-a']);
+    expect(doc.layers).toEqual({ role: { worker: ['pkg-a@market-a', 'pkg-b@market-a', 'pkg-c@market-a'] }, project: { 'project-a': ['pkg-a@market-a', 'pkg-b@market-a'] } });
+  });
+
   it('the digest of a document as read is its own storeDigest, whatever order a layer lists', () => {
     const doc = composeKitDocument(facts({ sources: [src('market-a')], packages: [pkg('pkg-b@market-a'), pkg('pkg-a@market-a')], layers: [{ scope: 'role', key: 'worker', packages: ['pkg-a@market-a', 'pkg-b@market-a'] }] }));
     expect(kitStoreDigestOf(doc)).toBe(doc.storeDigest);
@@ -93,6 +108,27 @@ describe('GET /api/kit/document', () => {
     const [a, b] = docs as [Record<string, unknown>, Record<string, unknown>];
     expect({ ...a, storeDigest: null }).toEqual({ ...b, storeDigest: null });
     expect(a['storeDigest']).not.toBe(b['storeDigest']);
+  });
+
+  it('a project named as a member of every object is in the answer\'s own text, past the mask (review 6718 I1)', async () => {
+    const { app, coord } = await open({ plan: { packages: [pkg('pkg-a@market-a')], sources: [src('market-a')] } });
+    for (const key of ['__proto__', 'constructor', 'project-a']) setLayer(coord!.db, { scope: 'project', key, packages: ['pkg-a@market-a'] }, 'actor-a', 2);
+    const res = await read(app);
+    expect(res.statusCode, res.body).toBe(200);
+    for (const key of ['__proto__', 'constructor', 'project-a']) expect(res.body).toContain(`"${key}":["pkg-a@market-a"]`);
+  });
+
+  it('a kit over the limit of a given text is answered whole: the limit is not the server\'s own answer\'s (review 6718 R1)', async () => {
+    const names = Array.from({ length: 3000 }, (_, i) => `pkg-${String(i).padStart(4, '0')}-${'x'.repeat(40)}@market-a`);
+    const { app } = await open({ plan: { packages: names.map((n) => pkg(n)), sources: [src('market-a')] } });
+    const res = await read(app);
+    expect(res.statusCode).toBe(200);
+    const { document } = res.json() as { document: { packages: { name: string }[] } };
+    const text = JSON.stringify(document);
+    expect(utf8Bytes(text), 'the kit is small, so this case proves nothing').toBeGreaterThan(KIT_DOCUMENT_MAX_BYTES);
+    expect(document.packages.map((p) => p.name)).toEqual(names);
+    expect(judgeKitDocument(document)).toEqual({ ok: true, document });
+    expect(readKitDocument(text)).toEqual({ ok: false, problems: [{ path: '', word: 'too-large' }] });
   });
 
   it('answers while sign-in is dark with no credential, as every dual-credential read does, and is never cached', async () => {
