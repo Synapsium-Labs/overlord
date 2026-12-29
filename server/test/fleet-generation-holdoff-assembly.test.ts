@@ -739,8 +739,12 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
         await x.go(how === 'it completes after a reply' || how === 'the limit stops it' ? 900_000 : 240_000);
         const g = await x.shown(); must(!how.startsWith('it completes') || x.restarted.length === 1, `${how}: it is restarted, not ${JSON.stringify(g)}`);
         const nudges = x.typed.slice(typed).filter((t) => !t.text.includes('card')); const told = x.typed.filter((t) => !t.inReply && x.restarted.some((r) => t.at >= r) && t.text.includes('take the next steps')).length;
-        read.push([how, `it ends ${String(g.phase)}`, ...await kept(), `held messages taken ${held.map((d) => x.taken.filter((t) => t === d).length).join(' and ')}`, `told of them ${nudges.length} times, ${nudges.filter((t) => t.inReply).length} in a reply`, `${x.restarted.length - told} restarted without its next steps`]);
-        want.push([how, 'it ends at rest', ...before, 'held messages taken 1 and 1', 'told of them 1 times, 0 in a reply', '0 restarted without its next steps']);
+        // Each thing the scenario names is a control of its own, ahead of the comparison that fails today: it holds with the marker and without it.
+        const after = await kept(); for (const [i, had] of before.entries()) must(after[i] === had, `${how}: nothing is lost: ${had}, not ${after[i]}`);
+        const taken = held.map((d) => x.taken.filter((t) => t === d).length).join(' and '); must(taken === '1 and 1', `${how}: each held message is taken once, not ${taken}`);
+        must(nudges.length === 1 && !nudges[0]!.inReply, `${how}: it is told of them once, outside a reply, not ${nudges.length} times`);
+        read.push([how, `it ends ${String(g.phase)}`, `${x.restarted.length - told} restarted without its next steps`]);
+        want.push([how, 'it ends at rest', '0 restarted without its next steps']);
         await x.close();
       }
       done = true;
