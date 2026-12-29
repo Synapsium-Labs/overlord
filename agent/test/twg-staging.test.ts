@@ -106,8 +106,11 @@ const put = (file: string, text: string, mode = 0o644): void => { mkdirSync(path
 
 const closing: (() => unknown)[] = [];
 afterEach(async () => {
-  for (const c of closing.splice(0).reverse()) await c();
-  vi.unstubAllEnvs();
+  try {
+    for (const c of closing.splice(0).reverse()) await c();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 /** A promise the case opens, and that the case's end opens in any event. */
@@ -494,16 +497,18 @@ fs.writeFileSync(file, JSON.stringify(table)); process.exit(0);
 `;
 
 /** What the system manager would read of one unit: the unit file, then its drop-in. For a setting with one value the last line wins, and an
- *  empty value drops every one before it. */
+ *  empty value drops every one before it. The system manager does not reset a dependency (`BindsTo=` and the like) so, and this reader does:
+ *  no case may ask it for one that a unit also gives empty. An empty value alone reads as no line at all, for every setting. */
 interface Directives { all: (key: string) => string[]; last: (key: string) => string | undefined }
 
-/** One unit file's lines as the system manager takes them: no comments, and a line that ends in a backslash goes on in the next one. */
+/** One unit file's lines as the system manager takes them: no comments, and a line goes on in the next one where it ends in an odd number of
+ *  backslashes, an even number being escaped ones. */
 const unitLines = (text: string): string[] => {
   const lines: string[] = [];
   let held = '';
   for (const l of text.split('\n')) {
     if (/^\s*[#;]/.test(l)) continue;
-    if (l.endsWith('\\')) { held += `${l.slice(0, -1)} `; continue; }
+    if (/\\*$/.exec(l)![0].length % 2 === 1) { held += `${l.slice(0, -1)} `; continue; }
     lines.push((held + l).trim());
     held = '';
   }
@@ -547,20 +552,21 @@ tbs_rule_firewall
   expect(made.status, made.stderr).toBe(0);
   const placed = path.join(dir, 'system', 'etc', 'systemd', 'system');
   const held = (): Record<string, string[]> => (JSON.parse(readFileSync(path.join(dir, 'nft.json'), 'utf8')) as { sets: Record<string, string[]> }).sets;
+  const unit = (name: string): Directives => {
+    const lines = [path.join(placed, name), path.join(placed, `${name}.d`, '50-ccrc-testbox.conf')].filter((f) => existsSync(f))
+      .flatMap((f) => unitLines(readFileSync(f, 'utf8'))).filter((l) => /^[A-Za-z]+=/.test(l))
+      .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()] as const);
+    const all = (key: string): string[] => {
+      const values = lines.filter(([k]) => k === key).map(([, v]) => v);
+      return values.slice(values.lastIndexOf('') + 1);
+    };
+    return { all, last: (key) => all(key).at(-1) };
+  };
   return {
     dir, root, tree, etc, bash, held,
     calls: (): string[] => readFileSync(path.join(dir, 'calls'), 'utf8').split('\n').filter((l) => l !== ''),
     units: (): string[] => readdirSync(placed).filter((f) => f.endsWith('.service')),
-    unit: (name: string): Directives => {
-      const lines = [path.join(placed, name), path.join(placed, `${name}.d`, '50-ccrc-testbox.conf')].filter((f) => existsSync(f))
-        .flatMap((f) => unitLines(readFileSync(f, 'utf8'))).filter((l) => /^[A-Za-z]+=/.test(l))
-        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()] as const);
-      const all = (key: string): string[] => {
-        const values = lines.filter(([k]) => k === key).map(([, v]) => v);
-        return values.slice(values.lastIndexOf('') + 1);
-      };
-      return { all, last: (key) => all(key).at(-1) };
-    },
+    unit,
     /** The firewall's rules of one chain, in order, as the box loads them. */
     rules: (chain: 'output' | 'input'): string[] => {
       const text = readFileSync(path.join(etc, 'ccrc-testbox.nft'), 'utf8');
@@ -578,8 +584,7 @@ tbs_rule_firewall
     /** The unit's input, as the service writes it. */
     input: (s: TwgStagingStart): void => put(path.join(root, 'specs', TWG_STAGING_FILES.input), Object.entries(s).map(([k, v]) => `${k}\t${v}\n`).join('')),
     sh: (command: string, runtime: string) => {
-      const file = path.join(placed, STAGING_UNIT);
-      const own = existsSync(file) ? /^RuntimeDirectory=(.+)$/m.exec(readFileSync(file, 'utf8'))?.[1]?.trim() : undefined;
+      const own = unit(STAGING_UNIT).last('RuntimeDirectory');
       return bash((own === undefined ? command : command.replaceAll(`%t/${own}`, runtime)).replace(/^[-+!:@]*/, ''), { RUNTIME_DIRECTORY: runtime });
     },
   };
@@ -618,6 +623,7 @@ describe('the test box, whatever the staging run adds', () => {
     conn.send({ t: 'no.such-frame' });
     expect(await conn.next('no.such-frame')).toBe('closed');
     expect(conn.closed()).toBe(1008);
+    expect(box.units.started, 'and none since').toEqual([]);
   }, 60_000);
 
   it('the fleet agent reaches it over the address and token its own settings name, and says so when it does not', async () => {
@@ -649,9 +655,10 @@ describe('the installed box, whatever the staging unit adds', () => {
     for (const [row] of box.names()) for (const v of ['v4', 'v6']) expect(Object.keys(box.held()), `${String(row)}_${v}`).toContain(`${String(row)}_${v}`);
 
     // A unit is read as the system manager reads it: an empty value drops those before it, and a backslash joins the next line.
-    put(path.join(box.dir, 'system', 'etc', 'systemd', 'system', 'example.service'), '[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\n');
+    put(path.join(box.dir, 'system', 'etc', 'systemd', 'system', 'example.service'), '[Service]\nExecStart=/bin/a\nExecStart=\nExecStart=/bin/b one \\\n# a comment\n  two\nSlice=x.slice\nSlice=\nDescription=two \\\\\nType=exec\n');
     const example = box.unit('example.service');
     expect(example.all('ExecStart').map((v) => v.split(/\s+/)), 'the unit reader').toEqual([['/bin/b', 'one', 'two']]);
+    expect(example.all('Type'), 'the line after an escaped backslash').toEqual(['exec']);
     expect(example.last('Slice'), 'the unit reader, a value taken back').toBeUndefined();
   }, 60_000);
 
