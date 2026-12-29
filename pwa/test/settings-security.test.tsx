@@ -306,6 +306,52 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     return b;
   };
   const signInCard = (): HTMLElement => screen.getByRole('region', { name: 'Your sign-in' });
+
+  const unavailableSetup = async (reason: 'address' | 'browser' | 'older-server') => {
+    canEnrol();
+    if (reason === 'browser') vi.stubGlobal('AuthenticatorAttestationResponse', undefined);
+    const ready = reason === 'older-server' ? undefined : reason !== 'address';
+    const b = box('passphrase', [KEY_A]);
+    const original = b.f.getMockImplementation()!;
+    b.f.mockImplementation(async (url, init) => {
+      if (String(url).startsWith('/api/auth/status')) {
+        return json(200, { authed: true, mode: 'passphrase', passkeysEnrolled: 1, passkeySetupReady: ready });
+      }
+      return original(url, init);
+    });
+    host('ccrc.example');
+    quietReads();
+    renderSettings('security');
+    await screen.findByRole('region', { name: 'Your sign-in' });
+    await settle();
+    const card = within(signInCard());
+    expect(card.getByRole('button', { name: 'Revoke passkey ' + KEY_A.label })).toBeEnabled();
+    expect(b.calls('/api/auth/passkeys')).toBe(1);
+    expect(b.calls('/api/auth/passkey/register/start', 'POST')).toBe(0);
+    return card;
+  };
+
+  // @promise OVD-S261
+  it.fails('keeps revocation but replaces registration with address guidance on an unavailable console', async () => {
+    const card = await unavailableSetup('address');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/unavailable at this console address/i);
+  });
+
+  // @promise OVD-S261
+  it.fails('explains the browser requirement without hiding existing keys', async () => {
+    const card = await unavailableSetup('browser');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/browser that supports passkeys on a secure connection/i);
+  });
+
+  // @promise OVD-S261
+  it.fails('offers a fresh check instead of registration when an older server omits readiness', async () => {
+    const card = await unavailableSetup('older-server');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(card.getByRole('button', { name: /check again|retry/i })).toBeEnabled();
+  });
+
   const revokeAndConfirm = async (label: string): Promise<void> => {
     fireEvent.click(within(signInCard()).getByRole('button', { name: `Revoke passkey ${label}` }));
     const sheet = await screen.findByRole('dialog');
