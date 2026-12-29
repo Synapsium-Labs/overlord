@@ -758,6 +758,15 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       }
     });
 
+    // A loader may take the close of a frontmatter that holds nothing for part of its text, and read on past it
+    it.each([
+      ['no line', '---\n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+      ['only blank lines', '---\n\n  \n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+    ])('manifest-unreadable: a frontmatter that holds %s', (_n, text) => {
+      unreadable(plugin({ 'skills/skill-a/SKILL.md': text }));
+      unreadable(plugin({ 'agents/helper.md': text }));
+    });
+
     // Round 4, 6: a 4 KiB cut can split a CRLF pair, so one `\r` at the very end of the text is not a lone CR
     it('does not take a CR at the very end of the text for a lone CR, and still refuses one earlier', () => {
       const closed = '---\nname: x\nhooks:\n  Stop:\n    - x: 1\n---\nbody\r';
@@ -791,6 +800,133 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an inline flow value on the hooks line', 'hooks: {}'],
       ['an inline block scalar on the hooks line', 'hooks: |\n  Stop: []'],
       ['an inline scalar on the hooks line', 'hooks: none\n  Stop: []'],
+      // Text after a closed value, and an open value that continues without indentation or never closes (kit-check-open-values-1)
+      ...([
+        ['a double-quoted value', '"x"', '"x', 'y"'], ['a single-quoted value', "'x'", "'x", "y'"],
+        ['a flow sequence', '[x]', '[x,', 'y]'], ['a flow mapping', '{x: 1}', '{x: 1,', 'y: 1}'],
+      ] as const).flatMap(([n, one, from, to]): [string, string][] => [
+        [`a key after ${n}`, `a: ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} of two lines`, `a: ${from}\n  ${to} hooks:\n  Stop: []`],
+        [`a merge key after ${n}`, `a: ${one} <<: *b`],
+        [`a merge key after ${n} of two lines`, `a: ${from}\n  ${to} <<: *b`],
+        [`a key after ${n} in a list item`, `a:\n  - ${one} b: 1`],
+        [`a key after ${n} in a column-0 list item`, `a:\n- ${one} b: 1`],
+        [`a key after ${n} with an anchor`, `a: &c ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} with a tag`, `a: !t ${one} hooks:\n  Stop: []`],
+        [`an event after ${n}`, `hooks:\n  Stop: ${one} Notification: []`],
+        [`an event after ${n} of two lines`, `hooks:\n  Stop: ${from}\n    ${to} Notification: []`],
+        [`${n} continued at column 0`, `a: ${from}\nb: ${to}`],
+        [`${n} continued at column 0 before a later event`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  Notification: []`],
+        [`${n} continued at column 0 before a later event with an escaped name`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  "Notif\\u0069cation": []`],
+        [`${n} continued at the indent of its own line`, `hooks:\n  Stop: ${from}\n  k: ${to}`],
+        [`${n} still open at the end`, `a: ${from}\n  b`],
+      ]),
+      ['a key after a quoted value at the start of a line', 'a:\n  "x" hooks:\n    Stop: []'],
+      ['a comment with no space before it after a quoted value', 'a: "x"# c'],
+      ['a key after a quoted value that a # line closes', 'a: "x\n  # y" b:\n  c: "'],
+      ['a key after a quoted value with a blank line in it', 'a: "x\n\n  y" hooks:\n  Stop: []'],
+      ['a # line at column 0 inside a quoted value', 'a: "x\n# y"\nb: 1'],
+      ['a key after a flow sequence with a comment line in it', 'a: [x\n  # ]\n  ] hooks:\n  Stop: []'],
+      ['a key after a double-quoted value with an escaped quote', 'a: "x\\" y" hooks:\n  Stop: []'],
+      ['a key after a double-quoted value that ends in a backslash', 'a: "x\\\\" hooks: "y"\nb: 1'],
+      ['a key after a single-quoted value with a doubled quote', "a: 'x'' y' hooks:\n  Stop: []"],
+      ['a key after a nested flow value', 'a: [x, {y: [z]}] hooks:\n  Stop: []'],
+      ['a key after a flow value whose quotes hold its brackets', 'a: ["]", \'}\'] hooks:\n  Stop: []'],
+      ['a flow value closed by the other bracket', 'a: [x}\nb: [y]'],
+      ['a quoted value after an anchor and a tag, continued at column 0', 'a: &c !t "x\nb: y"'],
+      ['a quoted value after a quoted key, continued at column 0', '"a": "x\nb: y"'],
+      ['a key after a quoted value that follows a block scalar', 'a: |\n  x\nb: "x" hooks:\n  Stop: []'],
+      ['a key after a quoted value beside a block scalar in a list item', 'a:\n  - k: |\n      x\n    j: "x" b: 1'],
+      ['a second colon after a quoted value', 'a: "x": 1'],
+      ['a key after a tag with a comma in it', 'a: !<x,y> "x" hooks:\n  Stop: []'],
+      ['a colon and a quote where a flow item starts', 'a: [:"x] hooks: [y"]\nb: 1'],
+      ['two quoted items with no comma', 'a: ["x" "y"]'],
+      ...[['a colon', ':"x]', 'y"]'], ['a question mark', '?"x]', 'y"]'], ['an anchor', '&c "x]', 'y"]'], ['a tag', '!!str "x]', 'y"]'], ['a # after a comma', 'x,#]', 'y]']]
+        .map(([n, from, to]): [string, string] => [`a flow item that starts with ${n}, before a later event`, `hooks:\n  Stop: [${from}\nk: ${to}\n  Notification: []`]),
+      ['a key after an alias', 'a: *b hooks:\n  Stop: []'],
+      ['a merge key after an alias', 'a: *b <<: *b'],
+      ['an event after an alias', 'hooks:\n  Stop: *b Notification: []'],
+      ['a key after an alias in a list item', 'a:\n  - *b c: 1'],
+      ['an explicit key after a key', 'a: ? hooks'],
+      ['an explicit key after an event', 'hooks:\n  Stop: ? Notification'],
+      ['an explicit key after an alias', 'a: *b ? hooks'],
+      ['an explicit key in a list item', 'a:\n  - ? b'],
+      ['a second colon after a key', 'a: : x'],
+      // No value and no flow item has an anchor or a tag
+      ...[['an anchor', '&c'], ['a tag', '!t'], ['a tag of the core schema', '!!str']].flatMap(([n, m]): [string, string][] => [
+        [`${n} before a plain value`, `a: ${m} x`], [`${n} before a quoted value`, `a: ${m} "x"`], [`${n} with its value on the next line`, `a: ${m}\n  k: 1`],
+        [`${n} in a list item`, `a:\n  - ${m} x`], [`${n} after a key in a list item`, `a:\n  - k: ${m} x`],
+        [`${n} in a flow sequence`, `a: [x, ${m} y]`], [`${n} in a flow mapping`, `a: {x: ${m} y}`],
+      ]),
+      ['an alias beside its anchor', 'a: &c x\nb: *c'],
+      // A value that starts with a star is read only when the rest of its line, a comment included, holds no colon and no question mark,
+      // or when only a comment follows a first word that holds neither
+      ['a star value whose first word ends in a colon', 'a: *b: x'],
+      ['a star value with a colon later in it', 'a: **Note**: x'],
+      ['a star value whose first word holds a question mark', 'a: *b? x'],
+      ['a star value with a question mark later in it', 'a: *b x ? y'],
+      ['a comment that holds a colon after two words of a star value', 'a: *b c # d: e'],
+      ['a comment with no space before it after a star value', 'a: *b# c: d'],
+      ['a comment after a star value whose first word ends in a colon', 'a: *b: # c'],
+      ['a comment after a star value whose first word ends in a question mark', 'a: *b? # c'],
+      ['a quoted value still open on a deeper line after a star value', 'a: *b\n  c: "x'],
+      ['a flow item that starts with a star', 'a: [*.md, *.ts]'],
+      ['a later flow item that starts with a star', 'a: [x, *b]'],
+      ['a flow mapping value that starts with a star', 'a: {x: *b}'],
+      ['a quoted value still open on a deeper line after a star value with a comment', 'a: *b # c\n  d: "x'],
+      // No line starts with a colon that a blank or the end of the line follows, one deeper than a plain value or in block text among them
+      ['a deeper line that starts with a colon after a plain value', 'a: x\n  : &b y'],
+      ['a deeper line that starts with a colon and a tab', 'a: x\n  :\ty'],
+      ['a deeper line that is a colon', 'a: x\n  :\n    y'],
+      ['a deeper line that starts with a colon after an event', 'hooks:\n  Stop: x\n    : &b y'],
+      ['a line of block text that starts with a colon', 'a: |\n  : x'],
+      // Marked values before a later event or key; the starred items and list items below each with and without an anchor line
+      ['an anchored value that runs on, then a key', "a: &c x: 'y\nk: ' hooks: {Stop: []} #'"],
+      ['an anchored value that runs on, then a key with a block', "a: &c x: 'y\nk: ' hooks: #'\n  Stop: []"],
+      ['an anchored value that runs on, then a merge key', "meta: &b\n  hooks:\n    Stop: []\na: &c x: 'y\nk: ' <<: *b #'"],
+      ['an anchored value that runs on, before a later event', 'hooks:\n  Stop: &c x: "y\nk: z"\n  Notification: []'],
+      ...['&c: 1', '&c?x: 1', '&c:: 1', '&c: *b'].map((v): [string, string] =>
+        [`the anchored list item ${v} before a later event`, `hooks:\n  Stop:\n    - ${v}\n      m: "x\nk: y"\n  Notification:\n    - x: 1`]),
+      ...[['', ''], [', with its anchor', 'meta: &b x\n']].flatMap(([w, def]): [string, string][] => [
+        [`a starred flow item that runs on, then a key${w}`, `${def}a: [*b :"x]\nk: y"] hooks:\n  Stop: []`],
+        ...[['[*b :"x]', 'y"]', def], ['[*b:"x]', 'y"]', def], ["[*b :'x]", "y']", def], ['{*b :"x}', 'y"}', def], ['[*.x :"x]', 'y"]', def && 'meta: &.x x\n']]
+          .map(([from, to, d]): [string, string] => [`the starred flow item ${from} before a later event${w}`, `${d}hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
+        ...[['*b: "x', 'y"'], ["*b: 'x", "y'"], ['*b: [x,', 'y]'], ['- *b: "x', 'y"'], ['*b: 1\n      m: "x', 'y"']]
+          .map(([from, to]): [string, string] => [`the starred list item ${JSON.stringify(from)} before a later event${w}`, `${def}hooks:\n  Stop:\n    - ${from}\nk: ${to}\n  Notification: []`]),
+      ]),
+      // A tab stands where a space may
+      ['a key after a quoted value that a tab comes before', 'a:\t"x" hooks:\n  Stop: []'],
+      ['a key after a quoted value that a space and a tab come before', 'a: \t"x" hooks:\n  Stop: []'],
+      ['a key after a quoted value that a quoted key and a tab come before', '"a":\t"x" hooks:\n  Stop: []'],
+      ['a quoted value after a dash and a tab, continued at column 0', 'a:\n-\t"x\nb: y"'],
+      ['a quoted flow item after a tab, continued at column 0', 'a: [\t"x]\nb: y"]'],
+      ['a key after a flow sequence with a comment after a tab in it', 'a: [x\t# ]\n  ] hooks:\n  Stop: []'],
+      ['a colon and a quote after a nested close, before a later event', 'hooks:\n  Stop: [[p] :"x]\nk: y"]\n  Notification: []'],
+      ...[['a colon and a tab', '{m:\t"x}', 'y"}'], ['a colon at the end of the line', '{m:\n    "x}', 'y"}'], ['a comma after a finished item', '["x", "y]', 'z"]']]
+        .map(([n, from, to]): [string, string] => [`a quoted flow item after ${n}, before a later event`, `hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
+      ['a quoted value in a bracket inside a plain flow item', 'a: [x["y]]\nb: z'],
+      ['a quoted value on the lines after a comment, before a later event', 'hooks:\n  Stop: # c\n    - m: "x\nk: y"\n  Notification: []'],
+      ['a quoted value in a column-0 list item, continued at column 0', 'a:\n- "x\nb: y"'],
+      ['a quoted value in a list item after a key, continued at column 0', 'a: - k: "x\nb: y"'],
+      ['a quoted value still open on a deeper line after one of two lines', 'a: "x\n  y"\n  b: "z'],
+      ['a quoted key with no space after its colon', '"a":b'],
+      // A second bracket group is read only when it holds plain words, closes on its line and is no key
+      ['a key after a second bracket group', 'a: [x] [y] hooks:\n  Stop: []'],
+      ['a merge key after a second bracket group', 'a: [x] [y] <<: *b'],
+      ['an event after a second bracket group', 'hooks:\n  Stop: [x] [y] Notification: []'],
+      ['a second bracket group after a bracketed value of two lines', 'a: [x,\n  y] [z]'],
+      ['a second bracket group as a key', 'a: [x] [y]: 1'],
+      ['a second bracket group still open at the end of its line', 'a: [x] [y\nb: z]'],
+      ['a quoted value after a second bracket group, still open at the end of its line', 'a: [x] [y] "z\nb: "'],
+      ['plain words after a second bracket group', 'a: [x] [y] z'],
+      ['plain words after a bracketed value', 'a: [x] y'],
+      ['a second bracket group with no space before it', 'a: [x][y]'],
+      ['a braced group after a bracketed value', 'a: [x] {y}'],
+      ['a second bracket group after a quoted value', 'a: "x" [y]'],
+      ['a second bracket group after a braced value', 'a: {x: 1} [y]'],
+      ...[['a colon', 'y: z'], ['a question mark', '? y'], ['a comment', 'y #'], ['a double quote', '"y'], ['a single quote', "'y"], ['a bracket', '[y'], ['a brace', '{y'],
+        ['a comma', 'y, z'], ['an anchor', '&c y'], ['an alias', '*c'], ['a tag', '!t y'], ['a backslash', 'y\\']]
+        .map(([n, x]): [string, string] => [`a second bracket group that holds ${n}`, `a: [x] [${x}]`]),
     ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
       unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
@@ -798,6 +934,46 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it('reads quoted child keys and a comment after hooks:', () => {
       const fm = 'hooks: # the hooks\n  "Stop": []\n  \'Notification\' : []\n  # a comment\n\n  SubagentStop:\n    - matcher: x\n      hooks:\n        - type: command';
       expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) })).hookEvents).toEqual(['Notification', 'Stop', 'SubagentStop']);
+    });
+
+    // Ordinary values the open-value rules must leave readable: at the top level, before a hooks block, and inside one
+    it.each([
+      ['an indented double-quoted value of several lines', 'description: "one\n  two: x\n    three"'],
+      ['an indented single-quoted value of several lines', "description: 'one\n  it''s two\n  three'"],
+      ['a quoted value that starts on the next line', 'description:\n  "one\n  two"\nnotes:\n  - k: \'one\n    two\''],
+      ['a quoted value with a blank line in it', 'description: "one\n\n  two"'],
+      ['a quoted value with a # line in it', 'description: "one\n  # two\n  three"'],
+      ['a quoted value with a comment after it', 'description: "one" # "two\nmodel: \'x\'\t# [y'],
+      ['a flow sequence with quoted items', 'tools: ["Read", \'Bash\', "a]b", don\'t, C#]'],
+      ['a flow sequence over several lines', 'tools: ["Read", # one ]\n  \'Bash\',\n\n  # two ]\n  Write ]'],
+      ['a flow mapping with nested values', 'meta: {a: [x, "y}"], "b":"z", u: http://x/y}'],
+      ['a flow value as a key in a list item', 'a:\n  - [x, y]: "z"'],
+      ['a quote inside a plain value','description: Use the "x" tool: it helps\nnote: don\'t [stop\nhint: Which "x" tool ? this'],
+      ['a plain value whose next lines start with a quote', 'description: Use it for\n  "one" and "two\n  \'three\' too'],
+      ['a plain value that starts on the next line', 'description:\n  Use it for\n  "one" and "two'],
+      ['a literal block scalar', 'description: |\n  "one" runs on\n\n  \'two" more\n    "three": x "'],
+      ['a folded block scalar with a header and a comment', 'description: >-2 # c\n    "one" runs on'],
+      ['a block scalar in a list item, and a comment that holds a colon', 'a:\n  - k: |\n      "one" runs on\n    j: "x"\n  - "y"\n  - don\'t # note: "z" y'],
+      ['an escaped quote, a backslash at the end and a doubled quote', 'a: "x\\"y" # c\nb: "x\\\\"\nc: \'x\'\'y\''],
+      ['a value that starts with a star, alone and before a comment', 'b: *c\nd: *c # e: f\ng: *c\t# h? i'],
+      ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
+      ['a colon and a question mark with no space after them where a value starts', 'a: :x\nb: ?x'],
+      ['a deeper line that starts with a colon and no space', 'a: x\n  :y\nb: |\n  :z'],
+      ['a mark inside a plain value','description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
+      ['a second colon and a quote inside a plain value', 'description: Use it: "now" or later'],
+      ['a tab before a colon and before a comment', '"a"\t: "x"\nb:\n  - x\t# c: "d'],
+      ['a tab after the colon of a quoted key', '"a":\t"x"'],
+      ['a colon with no space after it, then a quote, in a list item', 'a:\n  - see:"x y'],
+      ['a second bracket group after a bracketed value', 'argument-hint: [file] [options]'],
+      ['a second bracket group that holds an option and a placeholder', 'argument-hint: [system] [--source <path>]'],
+      ['several bracket groups before a comment', 'argument-hint: [file]  [a|b] [out.md ...] # c: "d'],
+    ])('still reads %s', (_n, fm) => {
+      const inside = fm.split('\n').map((l) => (l === '' ? l : `      ${l}`)).join('\n');
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: skillWith(fm) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: skillWith(`${fm}\nhooks:\n  Stop:\n    - x: 1\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+        expect(parts(plugin({ [path]: skillWith(`hooks:\n  Stop:\n    -\n${inside}\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+      }
     });
 
     // Round 3, 5: a block sequence under an empty-valued key

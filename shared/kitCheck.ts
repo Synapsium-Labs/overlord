@@ -236,7 +236,7 @@ function carriedBytesAtLeast(raw: string): number {
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
  *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
- *  does not count), whose YAML
+ *  does not count) or holds no text before its close, whose YAML
  *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
@@ -283,6 +283,9 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     // never sees: refuse such a close (D-9954, fix round 8). The opener's `trimEnd` judgement stands.
     if (!/^---[ \t]*$/.test(lines[end]!)) throw unreadable(`the frontmatter of ${path} closes on a --- line with whitespace after it this check does not read`);
     const fm = lines.slice(1, end);
+    // A loader may need a line of text before the close, take the close of a frontmatter that holds none for that line, and read on to a
+    // later `---`. Which cut the real loader makes is not measured, so such a frontmatter is refused.
+    if (fm.every((l) => l.trim() === '')) throw unreadable(`the frontmatter of ${path} holds no text before its close`);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {
       if (!HOOKS_KEY.test(line)) return;
@@ -325,22 +328,46 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  screen behind another spelling of its key. A positive whitelist: every column-0 line that is not blank or a comment must be a
  *  key `TOP_KEY` reads, or a `- ` block-sequence item of the top-level key just above it when that key has an empty value (never
  *  under `hooks:`); the first content line must not be indented (a uniformly indented mapping would hide `hooks:`); and no line,
- *  at any indent, starts with `?`, `<<` (after one quote or none), an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`.
+ *  at any indent, starts with `?`, `<<` (after one quote or none), an anchor `&`, an alias `*`, a tag `!`, a flow opener `{` or `[`, or a
+ *  `:` that a space, a tab or the end of the line follows (a loader may read a key there, even deeper than a plain value; a line of block
+ *  text that starts so is refused too).
  *  A line that merely mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
  *  an ideographic or em space, a form feed or a mark is indentation to `trimStart`, but a loader may read the line as a top-level
- *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8). */
+ *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8).
+ *  A quoted or flow value is followed from line to line (kit-check-open-values-1): only spaces, or a space and a comment, may come
+ *  after its close (`MORE_GROUPS` is the one exception), or a loader could read a key there; every line it runs on to is indented deeper
+ *  than the line that opened it (or as deep, for a value on a line of its own), or the hooks walk would take that line for the end of its block; and it closes before
+ *  the frontmatter does. No value may start with `? ` or `: `, and no value or flow item with an anchor or a tag: a frontmatter with no
+ *  anchor has no alias that works, so a value that starts with `*` names nothing and a loader stops at it; this check reads it in the
+ *  forms `STAR_VALUE` names (a flow item that starts with one is refused).
+ *  All this is about loaders that stop at an error, as they do by default: one told to carry on past its errors may read more. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
   let first = true;
   let listOwner = false; // the last top-level key has an empty value, so a column-0 `- ` item is its own
+  let open: OpenValue | null = null; // the quoted or flow value no line has closed yet
+  let opener = ''; // the line that opened it
+  let past = Infinity; // the last value runs on over lines indented deeper than this; in a plain one or a block scalar a quote opens nothing
   for (const l of fm) {
     if (/[^ ]/.test(/^\s*/.exec(l)![0])) throw unreadable(`the frontmatter of ${path} has a line indented with something other than spaces`);
     const t = l.trimStart();
-    if (t === '' || t.startsWith('#')) continue;
-    const col0 = t.length === l.length;
+    if (t === '' || (open === null && t.startsWith('#'))) continue;
+    const indent = l.length - t.length;
+    const col0 = indent === 0;
     if (first && !col0) throw refuse(l);
     first = false;
-    if (t.startsWith('?') || /^['"]?<</.test(t) || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (t.startsWith('?') || /^:(?:[ \t]|$)/.test(t) || /^['"]?<</.test(t) || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (open !== null) {
+      if (indent <= past) throw refuse(l);
+      const end = readOn(l, indent, open);
+      if (end === 'unread' || (end !== 'open' && !AFTER_VALUE.test(l.slice(end)))) throw refuse(l);
+      if (end !== 'open') { open = null; past = Infinity; }
+    } else if (indent <= past) {
+      const left = readLine(l, indent);
+      if (left === 'unread') throw refuse(l);
+      ({ open, past } = left);
+      opener = l;
+    }
     if (!col0) continue;
     if (/^-(?:[ \t]|$)/.test(l)) {
       if (!listOwner) throw refuse(l);
@@ -349,6 +376,93 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
     const key = TOP_KEY.exec(l);
     if (key === null) throw refuse(l);
     listOwner = !HOOKS_KEY.test(l) && l.slice(key[0].length).replace(/#.*$/, '').trim() === '';
+  }
+  if (open !== null) throw refuse(opener);
+}
+
+/** A quoted or flow value not closed yet: the quote it is in, the brackets that close it (innermost last), and, inside a bracket,
+ *  whether the next character starts an item, runs on in a plain one, or follows a finished one. */
+interface OpenValue { quote: '"' | "'" | null; closers: string[]; at: 'start' | 'plain' | 'done' }
+/** What may come after a value's closing quote or bracket: spaces, or a space and a comment. */
+const AFTER_VALUE = /^[ \t]*(?:$|(?<=[ \t])#)/;
+/** The bracket groups that may stand between a bracketed value of one line and that (`argument-hint: [file] [options]`): each closes
+ *  on the line and holds plain words only, so no quote, bracket, comma, colon, `?`, `#`, anchor, alias or tag in one can hide a key. */
+const MORE_GROUPS = /^(?: +\[[\w <>|.-]*\])*/;
+/** A value that starts with `*` and is read, such as `*.md, *.ts`: the rest of its line holds no `:` and no `?`, so no key, or only a
+ *  comment follows a first word that holds neither. */
+const STAR_VALUE = /^(?:[^:?]*|[^\s:?]*[ \t]+#.*)$/;
+const isBlankAt = (l: string, i: number): boolean => i >= l.length || l[i] === ' ' || l[i] === '\t';
+
+/** Reads `v` on from `l[i]`: the place after its close, `open` when the line ends first, or `unread` for a flow value in a form this
+ *  check does not read. A quote opens only where an item starts, so one inside a plain item is a character of it. */
+function readOn(l: string, i: number, v: OpenValue): number | 'open' | 'unread' {
+  for (; i < l.length; i += 1) {
+    const c = l[i]!;
+    if (v.quote !== null) {
+      if (v.quote === '"' && c === '\\') i += 1;
+      else if (c === v.quote) {
+        if (c === "'" && l[i + 1] === "'") { i += 1; continue; }
+        v.quote = null;
+        v.at = 'done';
+        if (v.closers.length === 0) return i + 1;
+      }
+    } else if (c === ' ' || c === '\t') continue;
+    else if (c === '#' && isBlankAt(l, i - 1)) return 'open';
+    else if (c === ']' || c === '}') {
+      if (v.closers.pop() !== c) return 'unread';
+      v.at = 'done';
+      if (v.closers.length === 0) return i + 1;
+    } else if (c === ',') v.at = 'start';
+    else if (c === ':' && (v.at === 'done' || isBlankAt(l, i + 1))) v.at = 'start';
+    else if (v.at === 'done') return 'unread';
+    else if (c === '[' || c === '{') {
+      v.closers.push(c === '[' ? ']' : '}');
+      v.at = 'start';
+    } else if (v.at === 'start') {
+      if (c === '"' || c === "'") v.quote = c;
+      else if (/[&*!?:#]/.test(c)) return 'unread';
+      else v.at = 'plain';
+    }
+  }
+  return 'open';
+}
+
+/** Reads one line from its first character, past each `- ` and one key, to the value it holds. `open` is a quoted or flow value the
+ *  line does not close; `past` is the column its further lines, or those of a plain value or a block scalar, are indented past
+ *  (`Infinity` for a line with no value, a finished quoted or flow value and one that starts with `*`: the next line is read afresh);
+ *  `unread` is a line in a form this check does not read. */
+function readLine(l: string, i: number): { open: OpenValue | null; past: number } | 'unread' {
+  const indent = i;
+  const finished = { open: null, past: Infinity };
+  let column = i - 1; // of the key or the `- ` the value belongs to; a value on a line of its own belongs to one further left
+  let keyed = false;
+  for (;;) {
+    while (l[i] === ' ' || l[i] === '\t') i += 1;
+    const c = l[i];
+    if (c === undefined || c === '#') return finished;
+    if (c === '&' || c === '!' || ((c === '?' || c === ':') && isBlankAt(l, i + 1))) return 'unread';
+    if (c === '*') return STAR_VALUE.test(l.slice(i)) ? finished : 'unread';
+    if (c === '-' && isBlankAt(l, i + 1)) {
+      column = i;
+      keyed = false;
+      i += 1;
+    } else if (/["'[{]/.test(c)) {
+      const v: OpenValue = { quote: null, closers: [], at: 'start' };
+      const end = readOn(l, i, v);
+      if (end === 'unread') return end;
+      if (end === 'open') return { open: v, past: Math.min(column, indent) };
+      const colon = keyed ? null : /^[ \t]*:(?=[ \t]|$)/.exec(l.slice(end));
+      if (colon === null) return AFTER_VALUE.test(c === '[' ? l.slice(end).replace(MORE_GROUPS, '') : l.slice(end)) ? finished : 'unread';
+      column = i;
+      keyed = true;
+      i = end + colon[0].length;
+    } else {
+      const key = keyed ? null : /^(?:(?![ \t]#).)*?:(?=[ \t]|$)/.exec(l.slice(i));
+      if (key === null) return { open: null, past: column };
+      column = i;
+      keyed = true;
+      i += key[0].length;
+    }
   }
 }
 
