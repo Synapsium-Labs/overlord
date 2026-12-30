@@ -362,7 +362,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
     const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
-      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed', marker: '', gone: false };
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, began: 0, after: 0, n: 0, read: 0, right: o.was !== 'failed', marker: '', gone: false };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
       const replying = (): boolean => now < s.until;
       const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
@@ -375,7 +375,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
         file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
         const failed = !busy && s.marker === 'failed';
-        file(`.cc-sessions/${ID}.turn.json`, !busy && s.marker === 'unreadable' ? '{"v":1,"sta' : { v: 1, state: busy ? 'working' : failed ? 'failed' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : failed ? 'StopFailure' : 'Stop', at, turnAt: s.started,
+        file(`.cc-sessions/${ID}.turn.json`, !busy && s.marker === 'unreadable' ? '{"v":1,"sta' : { v: 1, state: busy ? 'working' : failed ? 'failed' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : failed ? 'StopFailure' : 'Stop', at, turnAt: replying() && s.hidden ? s.started : Math.max(s.started, s.began),
           stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: failed ? 'invalid_request' : null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
         file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
       };
@@ -490,8 +490,8 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
       // for a session that is still busy and for one whose reply ends at that very moment. In the last arm the server restarts just before the limit and first looks
       // 30 seconds after it, and stops then.
       for (const [was, word, restart, how] of [['verified', 'marker', false, 'short'], ['verified', 'marker', false, 'idle'], ['not verified', 'busy', false, 'busy'], ['failed', 'marker', false, 'busy'], ['verified', 'busy', true, 'busy'],
-        ['verified', 'busy', true, 'visible'], ['verified', 'busy', false, 'again'], ['verified', 'busy', true, 'late']] as const) {
-        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}${how === 'visible' ? ' with the reply in its sight' : ''}${how === 'idle' ? ', idle as the limit passes' : ''}${how === 'again' ? ', then by a second reply that began as the first ended' : ''}${how === 'late' ? ' and again as the limit passes' : ''}`;
+        ['verified', 'busy', true, 'visible'], ['verified', 'busy', false, 'again'], ['verified', 'marker', false, 'again'], ['verified', 'busy', true, 'late']] as const) {
+        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}${how === 'visible' ? ' with the reply in its sight' : ''}${how === 'idle' ? ', idle as the limit passes' : ''}${how === 'again' ? ', then by a second reply that began a second after the first ended' : ''}${how === 'late' ? ' and again as the limit passes' : ''}`;
         // A log line's form: the fixture's own path, which says busy, taken out, and its numbers put aside.
         const x = await world({ was, word }); const form = (l: string): string => l.split(x.home).join('').replace(/\d+/g, '#'); const heardBefore = heard.length;
         // What the session has on record as a failed renewal: its stays in `degraded` that no check has cleared, and the mail that tells it of one.
@@ -500,9 +500,10 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time. Across a server
         // restart it reads idle for a minute longer, so the new server is refused as well, and that refusal is not the first.
         // In the `visible` arm it sees the reply all along, so the new server does not ask at all, and the limit runs on what the old one left.
-        // `again`: one reply ends and the next begins at once, so the server reads idle for one look. The limit still runs from ccd's first refusal.
+        // `again`: seven minutes in, the first reply ends and a second begins a second later. For one look the server still reads the first one's end, then the
+        // second one's own start. The limit still runs from ccd's first refusal.
         x.s.hidden = was === 'failed' || (restart && how !== 'visible'); await x.go(300_000, 60_000); if (restart) await x.restart(); else x.s.hidden = false;
-        await x.pass(60_000); x.s.hidden = how === 'again'; await x.pass(60_000); x.s.hidden = false; await x.go(120_000, 60_000); if (how === 'short') await x.pass(59_999);
+        await x.pass(60_000); if (how === 'again') Object.assign(x.s, { hidden: true, since: now + 58_000, began: now + 59_000 }); await x.pass(60_000); x.s.hidden = false; await x.go(120_000, 60_000); if (how === 'short') await x.pass(59_999);
         must(now === from + (how === 'short' ? 599_999 : 540_000), 'the last pass before the limit');
         read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`, how === 'visible' ? `${x.asked.length} calls in all` : 'calls not counted', failures()]);
         want.push([name, 'just before', 'renewing', '0 typed', how === 'visible' ? '1 calls in all' : 'calls not counted', had]);
