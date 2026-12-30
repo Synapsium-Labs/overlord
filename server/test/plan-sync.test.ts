@@ -1312,6 +1312,7 @@ describe('end to end through runCcrcOp, Linear faked at FetchLike (recorded answ
 
 describe('final-review fixes (D-8182)', () => {
   const LAST = PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1];
+  const mineProject = { name: 'Epic one', createdAt: '2026-01-01T00:00:00.000Z', creatorId: VIEWER, teamKeys: ['AAA'] };
   const conflict: CcrcOpOutcome = { ok: false, word: 'linear-invalid', maybeSent: false, detail: 'conflict' };
 
   it("C-2 (C2'): after prog-a's rate-limited project create, prog-a never adopts prog-b's same-titled project", async () => {
@@ -1362,7 +1363,7 @@ describe('final-review fixes (D-8182)', () => {
     r.asks.length = 0;
     r.t.now += LAST + 1_000;
     await r.sync.tick(r.t.now);
-    expect(opsOf(r)).not.toContain('initiativeCreate');                   // refused as invalid: time alone sends it no more
+    expect(opsOf(r)).not.toContain('initiativeCreate');                   // refused as invalid: not again within the day
     r.asks.length = 0;
     r.db.prepare("UPDATE programs SET title = 'Programme A2' WHERE slug = ?").run(SLUG);   // the inputs requeue
     r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1;
@@ -1488,21 +1489,46 @@ describe('final-review fixes (D-8182)', () => {
   it.each([
     ['a ticket whose id Linear says is taken and does not show', 'issueCreate', 'issueOwned', { ok: false, word: 'not-found', maybeSent: false }, 'ticket'],
     ['an epic whose by-id read is refused outside the table', 'projectCreate', 'projectById', { ok: false, word: 'unreachable', maybeSent: false, outsideTable: true }, 'epic'],
-  ] as const)('%s fails linear-invalid with what Linear said of the create, and is not sent again', async (_n, create, read, answer, kind) => {
+    ['an initiative whose by-id read is refused outside the table', 'initiativeCreate', 'initiativeById', { ok: false, word: 'unreachable', maybeSent: false, outsideTable: true }, 'programme'],
+  ] as const)('%s fails linear-invalid at once with what Linear said of the create, and is sent once a day', async (_n, create, read, answer, kind) => {
     const r = await rig();
     r.respond.current = (ask) => (ask.op === create ? { ...conflict, said: 'conflict on insert: already exists' } as CcrcOpOutcome : ask.op === read ? answer : defaultRespond(ask, 0));
-    for (let i = 0; i < PLAN_SYNC_BACKOFF_MS.length + 2; i += 1) {
-      await r.sync.tick(afterDebounce(r));
-      r.t.now += LAST + 1_000;
-    }
+    const sent = () => opsOf(r).filter((o) => o === create).length;
+    const tickFor = async (ms: number) => { for (const end = r.t.now + ms; r.t.now + LAST + 1_000 < end;) { r.t.now += LAST + 1_000; await r.sync.tick(r.t.now); } };
+    const DAY = 24 * 3_600_000;
+    await r.sync.tick(afterDebounce(r));
     expect(bindingOfKind(r, kind)).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
-    const told = mails(r).filter((m) => m.subject.includes(kind));
+    await tickFor(DAY);
+    expect(sent()).toBe(1);
+    await tickFor(DAY);
+    expect(sent()).toBe(2);
+    const told = mails(r).filter((m) => m.subject.includes(`: ${kind} `));
     expect(told).toHaveLength(1);
     expect(told[0]!.body).toContain('"conflict on insert: already exists"');
-    expect(told[0]!.body).not.toContain('retries by itself');
-    const sent = opsOf(r).filter((o) => o === create).length;
-    for (let i = 0; i < 3; i += 1) { r.t.now += LAST + 1_000; await r.sync.tick(r.t.now); }
-    expect(opsOf(r).filter((o) => o === create)).toHaveLength(sent);
+    expect(told[0]!.body).toContain('once a day');
+  });
+
+  it.each([
+    ['a dropped connection', fail('unreachable')],
+    ['a rate limit', { ok: false, word: 'rate-limited', retryAfterS: 60, from: 'linear' }],
+  ] as [string, CcrcOpOutcome][])('%s on the read after a conflict keeps its backoff: the epic stays pending, unmailed, and is adopted once the read answers', async (_n, answer) => {
+    const r = await rig();
+    let id: unknown = null;
+    r.respond.current = (ask) => {
+      if (ask.op === 'projectCreate') { id = ask.input['requestId']; return conflict; }
+      return ask.op === 'projectById' ? answer : defaultRespond(ask, 0);
+    };
+    await r.sync.tick(afterDebounce(r));
+    expect(bindingOfKind(r, 'epic')).toMatchObject({ state: 'pending', failedWord: null });
+    expect(mails(r)).toEqual([]);
+    r.respond.current = (ask) => {
+      if (ask.op === 'projectCreate') return conflict;
+      if (ask.op === 'projectById') return ok({ project: { id, name: 'Epic one' } });
+      if (ask.op === 'projectsByName') return ok({ nodes: [{ ...mineProject, id }] });
+      return defaultRespond(ask, 0);
+    };
+    r.t.now += LAST; await r.sync.tick(r.t.now);
+    expect(bindingOfKind(r, 'epic')).toMatchObject({ state: 'bound', linearId: id });
   });
 
   it("I-2 (C17): a bound project's refused update, requeued, sends one projectUpdate and no create", async () => {

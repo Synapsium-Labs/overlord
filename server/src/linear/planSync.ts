@@ -870,10 +870,12 @@ export class PlanSync {
    *  fails the binding `linear-invalid` (`conflictReadWord`), mailed once with what Linear said of the create, and never sends a second create. Adopted bindings carry the `adopted` fingerprint. */
   private async bindExisting(step: Extract<SyncStep, { kind: 'create' }>, b: BindingRow, s: Subject, built: NonNullable<ReturnType<PlanSync['snapshot']>>, create: Failure): Promise<Flow> {
     const id = step.requestId;
-    const readRefused = (read: Failure): Flow => this.onFailure(read, s, () => {
-      const word = conflictReadWord(read);
-      this.fail(s, word, saidOf(word === read.word ? read : create));
-    });
+    // A read that says the object is not there to adopt settles it now: holding it would send the create again at every backoff step.
+    const readRefused = (read: Failure): Flow => {
+      if (conflictReadWord(read) === read.word) return this.onFailure(read, s);
+      this.fail(s, conflictReadWord(read), saidOf(create));
+      return 'next';
+    };
     let kind: AdoptionKind;
     let nodes: AdoptionNode[];
     let identifier: string | null = null;
