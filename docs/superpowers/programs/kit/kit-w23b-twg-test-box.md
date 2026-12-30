@@ -593,26 +593,51 @@ with a wait, hangs the test run instead of failing a case, so it was counted by 
 ### Fix round 1
 
 The first review found nine important and twelve minor points. The three rulings with a number are in the plan: D-10086 (the unit is fenced
-off this machine's own addresses), D-10087 (the entered values serve one run) and D-10088 (a second listing of each slot).
+off loopback), D-10087 (the entered values serve one run) and D-10088 (a second listing of each slot).
 
 - **A stop during the start.** The start reads the live record again after every wait. When the stop came before
   the frame, no frame leaves. When it came after, the box is told to stop, and the run is followed until the box says it ended. Either
   way the start answers `twg-staging-stopped`, a new refusal word, and never a code.
 - **A lost link** no longer promises a stop. The page says that it lost sight of the run and keeps asking.
-- **A firewall reload from a count of 0.** The step after the stop looks at the site's two address sets first. Both empty after an open
+- **A firewall reload during a run.** The step after the stop looks at the site's two address sets first. Both empty after an open
   that filled them means that the whole ruleset was loaded again in between, so it writes no second count and the run reads as not
-  measured. One limit stays: a load of the box's own firewall file alone keeps every set, so from a count of 0 it is not noticed.
+  measured. One limit stays: a load of the box's own firewall file alone begins the count again and keeps every set. It is not noticed
+  whenever the new count has reached the old one: 3 before and 3 after reads as none dropped, 3 and 8 as five. Box changes are refused
+  `runs-in-progress`, or wait, while the unit is active, so it takes a load by hand during a run.
+- **Loopback.** The fence and the trace's reader cover loopback, and the reader the unspecified address too. The box's own network address
+  stays open: a contact with it leaves by `lo`, the firewall accepts it uncounted, and it is caught only when no name answer gave it.
 - **The listing of files.** The program runs under a umask of 077, so the listing shows the files as the CLI makes them under that umask.
   The server's runner sets no umask. There, it is the slot's own directories, made 0700 and refused when they are looser, that keep others out.
 - **A listing that failed** has no word of its own in the report, whose shape does not change. It empties the list, and `file-readable`
   stands for that too; the page's sentence says both.
 - **A ninth handle** at the fleet agent is not the one refused. The oldest gives way: its connection is closed and its handle refused.
-- **The copy's sign-out.** A copy that got a new token after its own sign-out is signed out again at the end. So is one whose first
-  sign-out failed.
+- **The copy's sign-out.** A copy that got a new token from the refresh after its own sign-out is signed out again at the end. So is one
+  whose first sign-out failed. A token that the read before that refresh brought was missed until fix round 2.
 
-62 defects, at least one for each guard this round added or gave a case, one at a time in scratch copies: all are caught. One survived at
-first, a handle left in place at its first use, because the closed connection refuses the second send as well. Two sends at once tell them
-apart, and that is now a case.
+62 defects, one at a time in scratch copies: all are caught. One survived at first, a handle left in place at its first use, because the
+closed connection refuses the second send as well. Two sends at once tell them apart, and that is now a case. The set did not reach every
+guard of the round: the second review found five with no case.
+
+### Fix round 2
+
+The second review found five important and six minor points. No number is new; D-10082, D-10086, D-10087 and D-10088 are corrected in place.
+
+- **A silent system manager.** The adapter read a `systemctl show` that failed, was cut off or answered nothing as "no unit runs". It throws
+  now, and both callers take that as running. The staging desk holds the box, at the service's start and after a run, until the
+  manager answers; then it removes a former run's values and gives the box back. The run lane holds a slot with a run left in it, and cleans
+  it at a later sweep, where it cleaned it at once before.
+- **A copy signed in again.** The mark of its token is taken right after its sign-out, before the read, so a token that the read or the
+  refresh brought is followed by a second sign-out. So is a read or a refresh that was not refused and left no token this program can read.
+  When the second sign-out fails, the report says that the grant may remain.
+- **An emptied copy.** The second sign-out lists the copy again, and the first may have left it with no file. That one empty listing is no
+  failure; one that cannot be made still is.
+- **Cases for five guards that had none:** a listing that brings nothing before one that works, one file at two modes, a site that the
+  firewall does not close, a second start stopped before its frame, and an unspecified address given by a name answer.
+- **Words.** The page says that a stop is sent until the test box takes it, not that it works; that a run which has signed in signs
+  out first; and, for an empty list of files, that none were listed or the listing failed.
+
+45 defects in this round's code and in the guards beside it, one at a time in scratch copies, some of them kinds of round 1 repeated on
+the changed lines: all are caught. That says nothing of guards outside the set.
 
 ### What only a real box shows
 
@@ -624,7 +649,9 @@ apart, and that is now a case.
 - Whether the binary, started from the box's own folder, runs under the unit's sandbox.
 - That the box's resolver answers on `127.0.0.53`, the one loopback address the unit may reach. If it does not, the open step fails with
   "the site did not resolve", and no run starts.
-- Whether the CLI opens a loopback listener of its own. If it does, the run fails and says that it met a contact it cannot name.
+- Whether the CLI opens a listener on loopback. The trace sees connections, not `bind`, `listen` or `accept`. If something in the run also
+  connects to it, the run fails with a named reason; a listener nobody connects to is not seen.
+- How often a real system manager does not answer, and whether the real CLI renews its token on a read after `logout`.
 - macOS, and a heavily loaded box.
 
 ## Carried to later slices
