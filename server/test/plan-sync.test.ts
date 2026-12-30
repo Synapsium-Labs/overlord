@@ -1360,7 +1360,12 @@ describe('final-review fixes (D-8182)', () => {
     expect(opsOf(r).slice(0, 4)).toEqual(['initiativesByName', 'initiativeCreate', 'initiativeById', 'initiativesByName']);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
     r.asks.length = 0;
-    r.t.now += LAST + 1_000;                                              // C10: the 30 min requeue
+    r.t.now += LAST + 1_000;
+    await r.sync.tick(r.t.now);
+    expect(opsOf(r)).not.toContain('initiativeCreate');                   // refused as invalid: time alone sends it no more
+    r.asks.length = 0;
+    r.db.prepare("UPDATE programs SET title = 'Programme A2' WHERE slug = ?").run(SLUG);   // the inputs requeue
+    r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1;
     await r.sync.tick(r.t.now);
     expect(opsOf(r).slice(0, 4)).toEqual(['initiativesByName', 'initiativeCreate', 'initiativeById', 'initiativesByName']);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
@@ -1368,7 +1373,7 @@ describe('final-review fixes (D-8182)', () => {
     expect(mails(r).filter((m) => m.subject.includes('programme'))).toHaveLength(1);
   });
 
-  it('F4 measured (D-8699 stays a follow-up): an own object off the by-name first page fails the binding and mails once per binding and word, not once per requeue', async () => {
+  it('F4 measured (D-8699 stays a follow-up): an own object off the by-name first page fails the binding and mails once per binding and word, and only changed inputs send it again', async () => {
     const r = await rig();
     const rowid = r.plan.programmeRowId(SLUG)!;
     const rid = requestIdOf('programme', rowid, WS.a.id);
@@ -1384,14 +1389,56 @@ describe('final-review fixes (D-8182)', () => {
     await r.sync.tick(afterDebounce(r));
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
     expect(programmeMails()).toHaveLength(1);
-    r.t.now += LAST + 1_000; await r.sync.tick(r.t.now);              // the time requeue
+    const creates = () => r.asks.filter((a) => a.op === 'initiativeCreate').length;
+    r.t.now += LAST + 1_000; await r.sync.tick(r.t.now);              // the last backoff step
     r.dir.filledAt = r.t.now + 1; r.t.now += 2_000; await r.sync.tick(r.t.now);   // a directory refill
     await r.sync.tick(r.t.now + PLAN_SYNC_DEBOUNCE_MS + 1);
+    expect(creates()).toBe(1);                                        // neither sends the same input again
     r.db.prepare('UPDATE programs SET title = ? WHERE slug = ?').run('Programme A renamed', SLUG);   // the inputs trigger
     r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1; await r.sync.tick(r.t.now);
-    expect(r.asks.filter((a) => a.op === 'initiativeCreate').length).toBeGreaterThanOrEqual(3);    // it was retried each time
+    expect(creates()).toBe(2);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
     expect(programmeMails()).toHaveLength(1);
+  });
+
+  it('an issue create refused as invalid is not sent again by an identical refill, and is by one that changes the id it sends', async () => {
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? fail('linear-invalid') : defaultRespond(ask, 0));
+    await r.sync.tick(afterDebounce(r));
+    const creates = () => r.asks.filter((a) => a.op === 'issueCreate');
+    expect(bindingOfKind(r, 'ticket')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
+    const refill = async (entries: LinearDirectoryEntries) => {
+      r.t.now += LAST + 1_000; r.dir.entries = entries; r.dir.filledAt = r.t.now;
+      r.t.now += 1_000; await r.sync.tick(r.t.now);
+    };
+    await refill(structuredClone(DIRECTORY));
+    expect(creates()).toHaveLength(1);
+    expect(dueAt(r)).toBeNull();                                          // looked at once, then settled
+    await r.sync.tick(r.t.now + 1_000);
+    expect(dueAt(r)).toBeNull();
+    await refill({ ...DIRECTORY, states: DIRECTORY.states.map((s) => ({ ...s, id: U(7_000) })) });
+    expect(creates()).toHaveLength(2);
+    expect(creates()[1]!.input['stateId']).toBe(U(7_000));
+  });
+
+  it.each([
+    ['a ticket whose id Linear says is taken and does not show', 'issueCreate', 'issueOwned', { ok: false, word: 'not-found', maybeSent: false }, 'ticket'],
+    ['an epic whose by-id read is refused outside the table', 'projectCreate', 'projectById', { ok: false, word: 'unreachable', maybeSent: false, outsideTable: true }, 'epic'],
+  ] as const)('%s fails linear-invalid with what Linear said of the create, and is not sent again', async (_n, create, read, answer, kind) => {
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === create ? { ...conflict, said: 'conflict on insert: already exists' } as CcrcOpOutcome : ask.op === read ? answer : defaultRespond(ask, 0));
+    for (let i = 0; i < PLAN_SYNC_BACKOFF_MS.length + 2; i += 1) {
+      await r.sync.tick(afterDebounce(r));
+      r.t.now += LAST + 1_000;
+    }
+    expect(bindingOfKind(r, kind)).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
+    const told = mails(r).filter((m) => m.subject.includes(kind));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.body).toContain('"conflict on insert: already exists"');
+    expect(told[0]!.body).not.toContain('retries by itself');
+    const sent = opsOf(r).filter((o) => o === create).length;
+    for (let i = 0; i < 3; i += 1) { r.t.now += LAST + 1_000; await r.sync.tick(r.t.now); }
+    expect(opsOf(r).filter((o) => o === create)).toHaveLength(sent);
   });
 
   it("I-2 (C17): a bound project's refused update, requeued, sends one projectUpdate and no create", async () => {

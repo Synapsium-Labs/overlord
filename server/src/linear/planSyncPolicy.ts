@@ -360,7 +360,9 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
   }
   const decide = (d: Decide): void => {
     const local: Local = { kind: d.kind, id: d.id };
-    const inputs = plannedFingerprint({ ...d.planned, teamKey: d.teamKey, workspaceId: d.workspaceId });
+    // With no object yet, what is sent is the create's input, which may hold an id `planned` leaves out (a checkpoint's project, a leave ticket's state).
+    const unmade = d.b === undefined || d.b.linearId === null;
+    const inputs = plannedFingerprint({ ...d.planned, ...(unmade ? d.create().input : {}), teamKey: d.teamKey, workspaceId: d.workspaceId });
     if (d.b?.state === 'failed') { failedInputs.push({ bindingId: d.b.id, inputs }); return; }
     if (!d.ready) return;
     const forced = d.b === undefined ? undefined : force.get(d.b.id);
@@ -886,19 +888,31 @@ export function issueReadVerdict(issue: IssueRead, step: { stateType?: string; s
   return sameRest ? 'same' : 'state-held';
 }
 
+/** The word a binding fails with when its create was refused as a conflict and the read after it was refused too: Linear holds the id
+ *  and does not show the object (`not-found`, or an error outside the table), so the create's own refusal stands. Any other word is the read's. */
+export const conflictReadWord = (read: { word: string; outsideTable?: true }): string =>
+  (read.word === 'not-found' || read.outsideTable === true ? 'linear-invalid' : read.word);
+
 /** Why a failed binding is asked about: the tick's sweep (a directory refresh after the failure, or the last backoff step
- *  passed), or the pass's inputs trigger (the inputs the deciders report for it now). */
-export type RequeueWhy = { kind: 'time'; filledAt: number | null; olderThan: number } | { kind: 'inputs'; inputs: string };
-export type RequeueVerdict = 'stay' | 'to-bound' | 'to-pending';
+ *  passed; `lookedAt` is the sweep before it), or the pass's inputs trigger (the inputs the deciders report for it now). */
+export type RequeueWhy = { kind: 'time'; filledAt: number | null; olderThan: number; lookedAt?: number } | { kind: 'inputs'; inputs: string };
+/** `recheck`: the binding stays failed, and its programme is due so that the pass compares its inputs again. */
+export type RequeueVerdict = 'stay' | 'recheck' | 'to-bound' | 'to-pending';
 
 /**
  * C10 and C17: whether a `failed` binding gets another try, and where it goes. It is retried when its workspace's directory
  * was filled after the failure (`filledAt`, null when none is held), when it failed before `olderThan`, or when its inputs
  * changed. A binding with a Linear object goes back to `bound` with its stored fingerprint, so the deciders emit an update
  * (or a move, or a link) and never a create; one with none goes back to `pending`.
+ *
+ * `linear-invalid` is Linear's refusal of the input itself, so only changed inputs send it again: time never does, and a refill only
+ * asks for the comparison (`recheck`, once per fill), as it may have changed an id the input holds.
  */
-export function requeueVerdict(b: Pick<BindingRow, 'state' | 'failedAt' | 'failedInputs' | 'linearId'>, why: RequeueWhy): RequeueVerdict {
+export function requeueVerdict(b: Pick<BindingRow, 'state' | 'failedAt' | 'failedWord' | 'failedInputs' | 'linearId'>, why: RequeueWhy): RequeueVerdict {
   if (b.state !== 'failed') return 'stay';
+  if (b.failedWord === 'linear-invalid' && why.kind === 'time') {
+    return why.filledAt !== null && b.failedAt !== null && b.failedAt < why.filledAt && why.filledAt >= (why.lookedAt ?? 0) ? 'recheck' : 'stay';
+  }
   const due = why.kind === 'inputs'
     ? b.failedInputs !== why.inputs
     : b.failedAt !== null && ((why.filledAt !== null && b.failedAt < why.filledAt) || b.failedAt < why.olderThan);

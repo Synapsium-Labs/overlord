@@ -13,6 +13,7 @@
  * first) from every bucket before its first call (`take`), and reports after (`settle`), which gives back what it did
  * not spend and, on Linear's own `rate-limited` answer, closes the slot until the wait that answer carried: every
  * call to that slot, ccrc's own included, is then refused locally, so nothing presses on Linear while it refuses.
+ * The one exception is an answer that proves one endpoint's own limit (`client.ts`): it closes only the lane that met it.
  * A caller whose calls go out one at a time through a layer that takes per call (`runCcrcOp`), and which must know before
  * it starts that all of them may go, takes its worst case with `hold` instead and hands the layer the hold's taker
  * (linear-hierarchy wave 8, the one attached-issues capture).
@@ -74,8 +75,9 @@ export type LinearRateTake =
   | { ok: true; grant: LinearRateGrant }
   | { ok: false; detail: LinearRateRefusal; retryAfterS: number };
 
-/** What a caller reports: the calls it made, and the wait of a `rate-limited` answer (null for any other). */
-export interface LinearRateOutcome { spent: number; closeForS: number | null }
+/** What a caller reports: the calls it made, and the wait of a `rate-limited` answer (null for any other). `laneOnly`: Linear named one
+ *  endpoint's own limit, so the wait closes the lane that met it and not the slot. */
+export interface LinearRateOutcome { spent: number; closeForS: number | null; laneOnly?: true }
 
 /** What a caller that takes and settles needs of the service: the service itself, or a hold's taker (`hold`). */
 export interface LinearRateTaker {
@@ -88,9 +90,11 @@ export type LinearRateHold =
   | { ok: true; taker: LinearRateTaker; release: () => void }
   | { ok: false; detail: LinearRateRefusal; retryAfterS: number };
 
-/** The outcome of one call that was made: one spent, and a `rate-limited` answer closes the slot for its wait. */
-export const oneCallOutcome = (r: { ok: boolean; reason?: string; retryAfterS?: number }): LinearRateOutcome => ({
+/** The outcome of one call that was made: one spent, and a `rate-limited` answer closes the slot for its wait, or the call's lane
+ *  only for one endpoint's own limit. */
+export const oneCallOutcome = (r: { ok: boolean; reason?: string; retryAfterS?: number; endpoint?: true }): LinearRateOutcome => ({
   spent: 1, closeForS: !r.ok && r.reason === 'rate-limited' && r.retryAfterS !== undefined ? r.retryAfterS : null,
+  ...(r.endpoint === true ? { laneOnly: true as const } : {}),
 });
 
 // ── the pure transitions ──
@@ -122,6 +126,8 @@ const SESSION_WRITES: Size = { size: LINEAR_SESSION_BUDGET.writesPerHour, window
 /** The legacy slot's own fixed key: a file slot's id is a UUID, so the two never meet. */
 const slotKey = (slot: LinearSlotRef): string => (slot.source === 'legacy' ? 'legacy' : `file:${slot.id}`);
 
+const laneKeyOf = (slot: string, lane: LinearRateLane): string => `${slot}\u0000${lane}`;
+
 interface SessionBuckets { hour: Bucket; minute: Bucket; writes: Bucket }
 interface OpenGrant extends LinearRateGrant { slot: string; session: string | null; write: boolean }
 
@@ -130,6 +136,7 @@ const SESSION_PRUNE_AT = 256;
 
 export class LinearRateService implements LinearRateTaker {
   private readonly lanes = new Map<string, Bucket>();
+  /** By slot, and by slot and lane (`laneKeyOf`) for a lane closed alone. */
   private readonly closedUntil = new Map<string, number>();
   private readonly sessions = new Map<string, SessionBuckets>();
   private readonly open = new WeakSet<LinearRateGrant>();
@@ -145,11 +152,11 @@ export class LinearRateService implements LinearRateTaker {
   take(ask: LinearRateAsk): LinearRateTake {
     const now = this.now();
     const slot = slotKey(ask.slot);
-    const wait = this.closedWait(slot, now);
+    const wait = this.closedWait(slot, ask.lane, now);
     if (wait !== null) return { ok: false, detail: 'linear', retryAfterS: wait };
 
     const calls = Math.max(1, Math.ceil(ask.calls));
-    const laneKey = `${slot}\u0000${ask.lane}`;
+    const laneKey = laneKeyOf(slot, ask.lane);
     const size = laneSize(ask.lane);
     const lane = refilled(this.lanes.get(laneKey) ?? { level: size.size * LINEAR_RESTART_SHARE, at: Math.min(this.bornAt, now) }, size, now);
     this.lanes.set(laneKey, lane);
@@ -185,7 +192,7 @@ export class LinearRateService implements LinearRateTaker {
     return { ok: true, grant };
   }
 
-  /** Reports a granted take, once: gives back the calls it did not spend, and closes the slot on `closeForS`. */
+  /** Reports a granted take, once: gives back the calls it did not spend, and closes the slot (or its lane, `laneOnly`) on `closeForS`. */
   settle(grant: LinearRateGrant, outcome: LinearRateOutcome): void {
     if (!this.open.has(grant)) return;
     this.open.delete(grant);
@@ -194,7 +201,7 @@ export class LinearRateService implements LinearRateTaker {
     const spent = Math.min(g.calls, Math.max(0, Math.ceil(outcome.spent)));
     const back = g.calls - spent;
     if (back > 0) {
-      const laneKey = `${g.slot}\u0000${g.lane}`;
+      const laneKey = laneKeyOf(g.slot, g.lane);
       const lane = this.lanes.get(laneKey);
       if (lane !== undefined) this.lanes.set(laneKey, giveBack(lane, laneSize(g.lane), back, now));
       const s = g.session === null ? undefined : this.sessions.get(g.session);
@@ -210,7 +217,8 @@ export class LinearRateService implements LinearRateTaker {
     const close = outcome.closeForS;
     if (close !== null && Number.isFinite(close) && close > 0) {
       const until = now + Math.ceil(close) * 1000;
-      this.closedUntil.set(g.slot, Math.max(this.closedUntil.get(g.slot) ?? 0, until));
+      const key = outcome.laneOnly === true ? laneKeyOf(g.slot, g.lane) : g.slot;
+      this.closedUntil.set(key, Math.max(this.closedUntil.get(key) ?? 0, until));
     }
   }
 
@@ -234,7 +242,7 @@ export class LinearRateService implements LinearRateTaker {
       take: (a) => {
         const calls = Math.max(1, Math.ceil(a.calls));
         if (slotKey(a.slot) !== held.slot || a.lane !== held.lane || a.session !== undefined || calls > left) return this.take(a);
-        const wait = this.closedWait(held.slot, this.now());
+        const wait = this.closedWait(held.slot, held.lane, this.now());
         if (wait !== null) return { ok: false, detail: 'linear', retryAfterS: wait };
         left -= calls;
         const grant: OpenGrant = { lane: held.lane, calls, slot: held.slot, session: null, write: false };
@@ -250,14 +258,17 @@ export class LinearRateService implements LinearRateTaker {
     return { ok: true, taker, release };
   }
 
-  /** The whole seconds a slot stays closed after Linear's own refusal (at least one), or null when it is open; an elapsed
-   *  closing is forgotten here. */
-  private closedWait(slot: string, now: number): number | null {
-    const until = this.closedUntil.get(slot);
-    if (until === undefined) return null;
-    if (until > now) return Math.max(1, Math.ceil((until - now) / 1000));
-    this.closedUntil.delete(slot);
-    return null;
+  /** The whole seconds a slot's lane stays closed after Linear's own refusal (at least one), by the slot's closing or its own, or
+   *  null when it is open; an elapsed closing is forgotten here. */
+  private closedWait(slot: string, lane: LinearRateLane, now: number): number | null {
+    let wait: number | null = null;
+    for (const key of [slot, laneKeyOf(slot, lane)]) {
+      const until = this.closedUntil.get(key);
+      if (until === undefined) continue;
+      if (until > now) wait = Math.max(wait ?? 1, Math.ceil((until - now) / 1000));
+      else this.closedUntil.delete(key);
+    }
+    return wait;
   }
 
   /** Forgets sessions whose buckets are full again: one is then exactly what a new entry would be. */

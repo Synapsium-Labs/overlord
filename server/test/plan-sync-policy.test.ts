@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BindingRow, CheckpointRow, EpicRow, StoredPlan, TicketRow } from '../src/coord/planStore.js';
 import {
   adoptionVerdict, deferralOf, deferralUntil, deferralUsesBackoff, dispatchWaitVerdict, probeEpisodeText, probeRecheckDue, directoryMissed, directoryWaitVerdict, DIRECTORY_EPISODE_REFILLS, issueReadVerdict, nextDirectoryStreak, probeWaitsVerdict, plannedFingerprint, withoutPutBack, putBackTicketsOf, fitProjectName, initiativeDescription, LINEAR_PROJECT_NAME_MAX_CHARS, planSyncSteps,
-  linearFailureClass, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactsOfTeam, textVerdictOf, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
+  linearFailureClass, conflictReadWord, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactsOfTeam, textVerdictOf, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
 } from '../src/linear/planSyncPolicy.js';
 import { givenUpReason, givenUpWord, inboundActVerdict, inboundHeld, keyWaitMail } from '../src/linear/inboundPolicy.js';
 import { LINEAR_INITIATIVE_STATUSES } from '../src/linear/hierarchyOps.js';
@@ -376,7 +376,7 @@ describe('final-review rulings: the pure verdicts (D-8182)', () => {
   });
 
   const failed = (o: Partial<BindingRow> = {}): BindingRow => bind({ localKind: 'epic', localId: 1, state: 'failed', failedAt: 1_000, failedInputs: 'in-1', ...o });
-  const REQUEUES: { name: string; b: BindingRow; why: Parameters<typeof requeueVerdict>[1]; verdict: 'stay' | 'to-bound' | 'to-pending' }[] = [
+  const REQUEUES: { name: string; b: BindingRow; why: Parameters<typeof requeueVerdict>[1]; verdict: ReturnType<typeof requeueVerdict> }[] = [
     { name: 'a bound binding stays', b: bind({ localKind: 'epic', localId: 1 }), why: { kind: 'time', filledAt: 5_000, olderThan: 5_000 }, verdict: 'stay' },
     { name: 'C10: a refresh after the failure, never created: back to pending', b: failed({ linearId: null }), why: { kind: 'time', filledAt: 2_000, olderThan: 0 }, verdict: 'to-pending' },
     { name: 'C17: a refresh after the failure, an object known: back to bound', b: failed(), why: { kind: 'time', filledAt: 2_000, olderThan: 0 }, verdict: 'to-bound' },
@@ -386,9 +386,38 @@ describe('final-review rulings: the pure verdicts (D-8182)', () => {
     { name: 'C10: the same inputs', b: failed(), why: { kind: 'inputs', inputs: 'in-1' }, verdict: 'stay' },
     { name: 'C10+C17: changed inputs, an object known', b: failed(), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-bound' },
     { name: 'C10: changed inputs, never created', b: failed({ linearId: null }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-pending' },
+    { name: 'linear-invalid: past the last backoff step', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: null, olderThan: 5_000 }, verdict: 'stay' },
+    { name: 'linear-invalid: a refill since the failure and the last look: only its inputs are compared again', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 2_000, olderThan: 5_000, lookedAt: 1_500 }, verdict: 'recheck' },
+    { name: 'linear-invalid: a refill already looked at', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 2_000, olderThan: 5_000, lookedAt: 2_001 }, verdict: 'stay' },
+    { name: 'linear-invalid: a refill before the failure', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 999, olderThan: 5_000 }, verdict: 'stay' },
+    { name: 'linear-invalid: the same inputs', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'inputs', inputs: 'in-1' }, verdict: 'stay' },
+    { name: 'linear-invalid: changed inputs, never created', b: failed({ failedWord: 'linear-invalid', linearId: null }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-pending' },
+    { name: 'linear-invalid: changed inputs, an object known', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-bound' },
+    ...['linear-forbidden', 'not-found', 'malformed', 'status-missing'].map((failedWord) => (
+      { name: `${failedWord}: past the last backoff step, as before`, b: failed({ failedWord }), why: { kind: 'time' as const, filledAt: null, olderThan: 5_000 }, verdict: 'to-bound' as const })),
   ];
   it.each(REQUEUES)('requeueVerdict: $name', (row) => {
     expect(requeueVerdict(row.b, row.why)).toBe(row.verdict);
+  });
+
+  it('a create refused as a conflict keeps its own word when the read after it finds nothing or is refused outside the table, and no other', () => {
+    expect(conflictReadWord({ word: 'not-found' })).toBe('linear-invalid');
+    expect(conflictReadWord({ word: 'unreachable', outsideTable: true })).toBe('linear-invalid');
+    expect(conflictReadWord({ word: 'malformed' })).toBe('malformed');           // an answer nobody could read says nothing about the object
+    expect(conflictReadWord({ word: 'linear-forbidden' })).toBe('linear-forbidden');
+  });
+
+  it("a create's inputs are everything it sends: a checkpoint's project, and the state a leave project's done ticket is created in", () => {
+    const failedCp = snapBound({ cps: [cp()] }, [bind({ localKind: 'checkpoint', localId: 1, state: 'failed', linearId: null, failedInputs: 'x' })]);
+    const inputsOf = (s: SyncSnapshot): string => planSyncSteps(s).failedInputs[0]!.inputs;
+    const moved = { ...failedCp, bindings: failedCp.bindings.map((b) => (b.localKind === 'epic' ? { ...b, linearId: U(777) } : b)) };
+    expect(inputsOf(moved)).not.toBe(inputsOf(failedCp));
+
+    const failedTk = snapBound({ tickets: [tk({ state: 'done' })] }, [bind({ localKind: 'ticket', localId: 1, state: 'failed', linearId: null, failedInputs: 'x' })]);
+    const leave = { ...failedTk, projects: failedTk.projects.map((p) => ({ ...p, ticketDone: 'leave' as const })) };
+    const newStates = { ...leave, workspaces: leave.workspaces.map((w) => ({ ...w, directory: { ...w.directory!, states: w.directory!.states.map((x) => ({ ...x, id: U(778) })) } })) };
+    expect(inputsOf(newStates)).not.toBe(inputsOf(leave));
+    expect(inputsOf({ ...leave, workspaces: structuredClone(leave.workspaces) })).toBe(inputsOf(leave));   // an identical refill
   });
 
   it("C16: a PR link step's inputs are the inputs the issue's binding reports when failed", () => {
