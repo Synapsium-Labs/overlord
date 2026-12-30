@@ -6,11 +6,11 @@
 
 ```horkos-slices
 slice: factor-state
-  scenarios: TBD-factor-stage, TBD-factor-commit, TBD-factor-fault, TBD-factor-inventory, TBD-factor-restore
+  scenarios: TBD-factor-stage, TBD-factor-commit, TBD-factor-fault, TBD-factor-inventory, TBD-factor-restore, TBD-factor-reset
 slice: factor-authentication
-  scenarios: TBD-factor-login, TBD-factor-replay, TBD-factor-policy, TBD-factor-budget
+  scenarios: TBD-factor-login, TBD-factor-replay, TBD-factor-policy, TBD-factor-budget, TBD-factor-machine
 slice: factor-recovery
-  scenarios: TBD-factor-recover, TBD-factor-rotate
+  scenarios: TBD-factor-recover, TBD-factor-rotate, TBD-factor-codes
 slice: factor-experience
   scenarios: TBD-factor-privacy
 ```
@@ -25,9 +25,9 @@ Map every session issuance, refresh, passphrase check, passkey change, CLI reset
 
 For each slice use a fresh main after the previous merge. Coordinate IDs and rehearse Promise generation. Open a tests-only PR, prove each new expected failure without its marker and preserve existing controls. Only after the tests merge, implement and sync the register with the kit on a new branch. Require exact-head preflight, technical review, hosted checks and normal queue validation throughout. Keep all issuance unreachable until all dependent controls are present.
 
-1. Test the domain with disposable encrypted storage and an injected clock. Inject failures on each persistence boundary. Prove that an interrupted activation cannot create an unprotected account. Verify old clients and downgrade handling before enabling writes.
-2. Exercise the real request gate, login and same-session confirmation using isolated fixtures. Run concurrent submissions, stale generations, browser swaps, replay after restart and clock changes. Check that a partial proof cannot mint a privileged cookie.
-3. Test restricted recovery independently against every protected route. Verify spent-code races, interrupted replacement and rotation. Exercise restore, loss of key material and operator recovery without changing any real session.
+1. Test the domain with disposable encrypted storage and an injected clock. Inject failures on each persistence boundary. Prove that an interrupted activation cannot create an unprotected account. Race host and server writers. Exercise the CLI, hash helper, missing passphrase file and authentication disable path. Test every release switch in the specification, including automatic restore and explicit downgrade flags, before enabling writes.
+2. Exercise the real request gate, login and same-session confirmation using isolated fixtures. Run concurrent submissions, stale generations, browser swaps, replay after restart and clock changes. Check that a partial proof cannot mint a privileged cookie. Verify machine credentials retain only their existing route permissions. Replay the activation proof at login and confirmation.
+3. Test restricted recovery independently against every protected route. Verify spent-code races, interrupted replacement and rotation. Verify retirement on removal, pending code refusal, socket closure, pending writes, artifact revocation and independent notices. Exercise restore, loss of key material and operator recovery without changing any real session.
 4. Connect the reviewed controls to Security and login. Check screen reader announcements, keyboard navigation, paste, QR and manual entry, cancellation, expiry and return on phone and desktop. Update the manual and rehearse loss of the only device on a disposable installation.
 
 ## Release boundary
