@@ -358,7 +358,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
     const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
-      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed' };
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed', marker: '' };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
       const replying = (): boolean => now < s.until;
       const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
@@ -370,8 +370,9 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         row(ID, s.uuid);
         file(`.cc-sessions/${ID}.hookstate.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, pid: 4242, event: null, updatedAt: at, ask: null, subagents: [] });
         file('.claude/sessions/4242.json', { pid: 4242, sessionId: s.uuid, cwd: '/w/demo', name: null, nameSource: null, status: busy ? 'busy' : 'idle', statusUpdatedAt: at, startedAt: s.started, version: '2.1.220' });
-        file(`.cc-sessions/${ID}.turn.json`, { v: 1, state: busy ? 'working' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : 'Stop', at, turnAt: s.started,
-          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
+        const failed = !busy && s.marker === 'failed';
+        file(`.cc-sessions/${ID}.turn.json`, !busy && s.marker === 'unreadable' ? '{"v":1,"sta' : { v: 1, state: busy ? 'working' : failed ? 'failed' : 'done', sessionId: s.uuid, event: busy ? 'UserPromptSubmit' : failed ? 'StopFailure' : 'Stop', at, turnAt: s.started,
+          stopAt: busy ? null : at, restartAt: null, bg: 0, bgKinds: '', bgIds: '', err: failed ? 'invalid_request' : null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 });
         file(`.cc-sessions/usage/${ID}.json`, { ts: Math.floor(now / 1000), uuid: s.uuid, model: 'claude-opus-5-5', ctxTokens: s.ctx, ctxWindow: 1_000_000, ctxPct: 1, effort: 'high', cost: 1 });
       };
       const pane = async (_cmd: string, args: readonly string[]) => {
@@ -455,15 +456,21 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         s.ctx = 100_000; await until('it is due', async () => (await shown()).phase === 'renewing', 60_000);
         await until('the handover is asked for', () => coord.outstandingMailFor(ID).some((m) => m.subject === 'handover'));
       };
-      return { was, run, refusedFirst, askedForNote, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
+      /** From here ccd refuses with `line`, for good, and what it says is so: the marker reads that way, or the session's row holds the file ccd names. */
+      const lasts = (line: string): void => {
+        answers[0] = line; s.marker = line.includes('reads failed') ? 'failed' : line.includes('nothing readable') ? 'unreadable' : '';
+        if (line.startsWith('opted-out')) file(`.cc-sessions/${ID}.no-roll`, ''); if (line.startsWith('held')) file(`.cc-sessions/${ID}.hold`, `program:prog-a wave:1 run:${run}`);
+      };
+      return { was, run, refusedFirst, askedForNote, lasts, home, io: base.io, file, row, mail, s, coord, typed, asked, restarted, taken, answers, replying, pass, go, until, shown, restart, get, post, card, act, write, close: async () => { await server.app.close(); await quietWatcher(server.w); coord.db.close(); } };
     };
     const read: string[][] = []; const want: string[][] = []; let done = false;
     try {
-      // The controls: a refusal that lasts ends the renewal at once and is not tried again inside the wait.
-      for (const line of ['marker — the turn marker reads nothing readable, not done', 'marker — the turn marker reads failed, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`]) {
+      // The controls: a refusal that lasts ends the renewal at once and is not tried again inside the wait. ccd is the first to see it: the server read an idle session just before.
+      const lasting = ['marker — the turn marker reads nothing readable, not done', 'marker — the turn marker reads failed, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`];
+      for (const line of lasting) {
         const x = await world({}); x.answers.push(line); x.s.ctx = 900_000;
         await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing'); const held = x.mail();
-        await x.until('ccd is asked', () => x.asked.length > 0);
+        await x.until('ccd is asked', () => x.asked.length > 0); x.lasts(line);
         must(JSON.stringify(await x.shown()) === JSON.stringify(x.was), `${line}: the renewal ends at once, not ${JSON.stringify(await x.shown())}`);
         await x.go(540_000, 60_000); must(x.asked.length === 1 && x.taken.filter((d) => d === held).length === 1, `${line}: one call, and the held message once`);
         await x.close();
@@ -475,8 +482,10 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         // A log line's form: the fixture's own path, which says busy, taken out, and its numbers put aside.
         const x = await world({ was, word }); const form = (l: string): string => l.split(x.home).join('').replace(/\d+/g, '#'); const heardBefore = heard.length;
         const held = await x.refusedFirst(); const from = x.asked[0]!; const before = x.typed.length;
-        // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time.
-        x.s.hidden = was === 'failed'; await x.go(300_000, 60_000); x.s.hidden = false; if (restart) await x.restart(); await x.go(240_000, 60_000); if (how === 'short') await x.pass(59_999);
+        // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time. Across a server
+        // restart it reads idle for a minute longer, so the new server is refused as well, and that refusal is not the first.
+        x.s.hidden = was === 'failed' || restart; await x.go(300_000, 60_000); if (restart) await x.restart(); else x.s.hidden = false;
+        await x.pass(60_000); x.s.hidden = false; await x.go(180_000, 60_000); if (how === 'short') await x.pass(59_999);
         must(now === from + (how === 'short' ? 599_999 : 540_000), 'the last pass before the limit');
         read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`]); want.push([name, 'just before', 'renewing', '0 typed']);
         const lines = heard.length; const known = heard.slice(heardBefore).map(form); const calls = x.asked.length; if (how === 'idle') x.s.until = from + 600_000;
@@ -489,19 +498,21 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         await x.go(150_000); read.push([name, 'after the pause', `${x.restarted.length} restarts`]); want.push([name, 'after the pause', '1 restarts']);
         await x.close();
       }
-      // A refusal that lasts ends the wait too: here the reply that kept ccd busy ends in a failure, and the next answer says so.
-      {
-        const name = 'refused busy, then for good'; const x = await world({}); const held = await x.refusedFirst(); const calls = x.asked.length;
-        x.answers.push('marker — the turn marker reads failed, not done'); x.s.until = now; await x.go(60_000);
-        read.push([name, 'a minute later', JSON.stringify(await x.shown()), `${x.asked.length - calls} further calls`, `${x.taken.filter((d) => d === held).length} taken`]);
-        want.push([name, 'a minute later', JSON.stringify(x.was), '1 further calls', '1 taken']);
+      // A refusal that lasts ends a wait that has begun, too: the reply that kept ccd busy ends, and what ccd says next is true on disk as well.
+      // A server that reads that for itself may end the wait without asking again, and one that asks once a minute has asked by then.
+      for (const line of lasting) {
+        const name = `refused busy, then ${line}`; const x = await world({}); const held = await x.refusedFirst(); const calls = x.asked.length;
+        x.lasts(line); x.s.until = now; await x.go(90_000); const more = x.asked.length - calls;
+        read.push([name, '90 seconds later', JSON.stringify(await x.shown()), more > 1 ? `${more} further calls` : 'at most 1 further call', `${x.taken.filter((d) => d === held).length} taken`]);
+        want.push([name, '90 seconds later', JSON.stringify(x.was), 'at most 1 further call', '1 taken']);
         await x.close();
       }
-      // The 10 minutes start afresh for each renewal: the reply outlasts the stop and the pause, and the next renewal, refused in its turn, waits as the first did.
+      // The 10 minutes start afresh for each renewal: the reply outlasts the stop and the pause, and the next renewal, refused in its turn, waits as long as the first did.
       {
         const name = 'one reply through two renewals'; const x = await world({}); await x.refusedFirst(); await x.go(600_000); const calls = x.asked.length;
-        await x.until('ccd is asked again after the pause', () => x.asked.length > calls); await x.go(60_000);
-        read.push([name, 'a minute after the next refusal', (await x.shown()).phase as string, `${x.restarted.length} restarts`]); want.push([name, 'a minute after the next refusal', 'renewing', '0 restarts']);
+        await x.until('ccd is asked again after the pause', () => x.asked.length > calls); const next = x.asked[calls]!;
+        await x.go(next + 570_000 - now); read.push([name, '570 s after the next refusal', (await x.shown()).phase as string, `${x.restarted.length} restarts`]); want.push([name, '570 s after the next refusal', 'renewing', '0 restarts']);
+        await x.go(next + 600_000 - now); read.push([name, '600 s after the next refusal', (await x.shown()).phase as string, `${x.restarted.length} restarts`]); want.push([name, '600 s after the next refusal', 'at rest', '0 restarts']);
         await x.close();
       }
       done = true;
