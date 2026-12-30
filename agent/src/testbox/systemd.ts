@@ -38,6 +38,7 @@ export interface UnitEnd { readonly exit: number; readonly result: string }
 export interface SystemManager {
   run(unit: string): Promise<UnitEnd>;
   stop(unit: string): Promise<void>;
+  /** Whether the unit runs, one going up or down included. Throws when the system manager did not say: every caller takes that as running. */
   active(unit: string): Promise<boolean>;
   /** Whether the system manager has the unit at all (`LoadState`; `active` answers a missing unit and a stopped one alike). Null when
    *  it did not say: a manager that does not answer is never read as a unit that is not there. Needs no root. */
@@ -114,6 +115,7 @@ export function systemctlManager(short: Exec, long: Exec, systemctl = 'systemctl
     async active(unit) {
       const r = await exec(systemctl, ['show', '-p', 'ActiveState', checkUnit(unit)]);
       const s = parseShow(r.stdout).get('ActiveState');
+      if (r.status !== 0 || r.killed || s === undefined || s === '') throw new Error(`the system manager did not say whether ${unit} runs`);
       return s === 'active' || s === 'activating' || s === 'deactivating' || s === 'reloading';
     },
     async loaded(unit) {

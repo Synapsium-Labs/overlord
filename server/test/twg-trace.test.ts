@@ -131,7 +131,7 @@ describe('a host', () => {
     const mapped = 'connect(9<TCPv6:[2]>, {sa_family=AF_INET6, sin6_port=htons(443), sin6_flowinfo=htonl(0), inet_pton(AF_INET6, "::ffff:192.0.2.7", &sin6_addr), sin6_scope_id=0}, 28) = 0';
     expect(one(...resolves('api.atlassian.com', [192, 0, 2, 7]), mapped).unnamed).toBe(0);
   });
-  it('counts each address of this machine tried on a port other than the resolver\'s, whether it was reached or not, and whatever name an answer gave it', () => {
+  it('counts each loopback address, and the unspecified one, tried on a port other than the resolver\'s, whether it was reached or not, and whatever name an answer gave it', () => {
     for (const result of ['0', '-1 EINPROGRESS (Operation now in progress)', '-1 ECONNREFUSED (Connection refused)', '-1 EPERM (Operation not permitted)']) {
       expect(one(v4('127.0.0.1', 4873, result)).unnamed, result).toBe(1);
     }
@@ -140,6 +140,11 @@ describe('a host', () => {
     for (const address of ['::1', '::', '::ffff:127.0.0.1']) expect(one(v6(address)).unnamed, address).toBe(1);
     expect(one(v4('127.0.0.1', 4873), v4('127.0.0.1', 80), v6('::1')).unnamed, 'each address once').toBe(2);
     expect(one(...resolves('api.atlassian.com', [127, 0, 0, 1]), v4('127.0.0.1'))).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'], unnamed: 1 });
+    // A resolver may answer the unspecified address for a name it blocks, and a contact with it stays on this machine.
+    expect(one(...resolves('api.atlassian.com', [0, 0, 0, 0]), v4('0.0.0.0'))).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'], unnamed: 1 });
+    for (const last of [0, 1]) {
+      expect(one(...resolves('api.atlassian.com', [...Array<number>(15).fill(0), last]), v6(last === 0 ? '::' : '::1')), String(last)).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'], unnamed: 1 });
+    }
     // The resolver's own contact stays what it was: read from its question.
     expect(one(...resolves('api.atlassian.com', [192, 0, 2, 7]).map((l) => l.replaceAll('192.0.2.53', '127.0.0.53')), v4('192.0.2.7'))).toEqual({ ...CLEAN, hosts: ['api.atlassian.com'] });
   });

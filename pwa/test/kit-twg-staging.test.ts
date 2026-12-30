@@ -52,6 +52,8 @@ describe('the state door\'s answer', () => {
     expect(twgStopSaid({ ok: true, cancelled: true })).toEqual([W.stopping]);
     expect(twgStopSaid({ ok: true, cancelled: false })).toEqual([W.nothingToStop]);
     expect(twgStopSaid({ ok: true })).toEqual([W.unreadableAnswer]);
+    // A stop that came before anything reached the box is answered alike, and there nothing was signed in.
+    expect(W.stopping).toBe('The stop was taken. A run that has signed in signs out first.');
   });
 
   it('polls only while a run is under way', () => {
@@ -105,8 +107,13 @@ describe('the words', () => {
       expect(lost!.text).not.toMatch(/being stopped/);
       expect(twgStagingRefusalText(trouble)).toMatch(/If a run had started, it is being stopped\.$/);
     }
-    for (const said of ['lost sight of the run', 'may still be going on the test box', 'keeps asking', `${W.cancel} still works`]) expect(W.lost).toContain(said);
-    expect(twgJobLines(answer({ job: { ...job('reads')!, trouble: 'twg-unreadable' } })).at(-1)!.text).toBe(`${W.lost} ${twgStagingRefusalText('twg-unreadable')}`);
+    for (const said of ['lost sight of the run', 'may still be going on the test box', 'keeps asking', `${W.cancel} can still be pressed: it is sent until the test box takes it`]) expect(W.lost).toContain(said);
+    // The box refuses every request then, a stop among them, so none is said to work.
+    for (const trouble of ['twg-unreadable', 'twg-box-key-mismatch', 'twg-frame-refused']) {
+      const text = twgJobLines(answer({ job: { ...job('reads')!, trouble } })).at(-1)!.text;
+      expect(text).toBe(`${W.lost} ${twgStagingRefusalText(trouble)}`);
+      expect(text, trouble).not.toMatch(/still works/);
+    }
   });
 
   it('says what the site must hold, and never that it is empty', () => {
@@ -127,6 +134,8 @@ describe('the words', () => {
     expect(twgReportLines(report())[0]).toBe('Sign-in: completed, 1 site, 4 scopes.');
     expect(twgReportLines(report({ signIn: { completed: true, sites: 2, scopes: 1, processLeft: false } }))[0]).toBe('Sign-in: completed, 2 sites, 1 scope.');
     expect(twgReportLines(report()).join('\n')).toContain('Hosts contacted or tried: api.atlassian.com, <site>;');
+    expect(twgReportLines(report()).join('\n')).toContain('Files of the sign-in: config/<profile>.json (600).');
+    expect(twgReportLines(report({ slot: [] })).join('\n')).toContain('Files of the sign-in: none were listed, or the listing failed.');
     expect(lines).not.toContain('null');
     expect(twgReportLines(report()).join('\n')).toContain('1 of 2 answered in the recorded form. Not: jira.workitem.search (NOT_FOUND, exit 3)');
   });

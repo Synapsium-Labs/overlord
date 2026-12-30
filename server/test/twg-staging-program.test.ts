@@ -123,7 +123,9 @@ describe.runIf(LINUX)('the staging program', () => {
       ['first', op('jira.workitem.transition', { key, to: 'To do' })],
       ['first', op('jira.workitem.get', { key: `${project}-99999999` })], ['first', op('jira.workitem.get', { key: hidden })],
       ['skills', ['skills', 'refresh']], ['copy', act('logout')],
-      ['copy', op('jira.project.list', { limit })], ['first', op('jira.project.list', { limit })], ['copy', act('refresh')], ['first', act('logout')],
+      ['copy', op('jira.project.list', { limit })], ['first', op('jira.project.list', { limit })], ['copy', act('refresh')],
+      // It refuses nothing after a sign-out either, and shows no token: the copy may be signed in again.
+      ['copy', act('logout')], ['first', act('logout')],
     ]);
     for (const e of r.execs()) {
       const slot = path.join(r.runtime, STAGING_SLOTS, e.slot);
@@ -173,6 +175,23 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(report.logout).toEqual([{ slot: 'first', answered: true, exit: 0 }]);
   }, 60_000);
 
+  const NO_LIST = "fs.rmSync(process.env.TWG_CACHE_DIR, { recursive: true }); fs.writeFileSync(process.env.TWG_CACHE_DIR, 'x');";
+  it.each([
+    ['the third slot\'s, which is empty', "if (slot === 'skills') fs.rmSync(conf);"],
+    ['the third slot\'s, which cannot be made after a skill refresh that failed', `if (slot === 'skills') { ${NO_LIST} done = true; process.exitCode = 1; }`],
+    ['the copy\'s, which is empty before its sign-out', "if (slot === 'first' && words.startsWith('jira project get')) token('a'); if (slot === 'copy' && !before.includes('copy logout')) fs.rmSync(conf);"],
+    ['the copy\'s, which cannot be made once it has signed out', `if (slot === 'copy' && words === 'auth refresh' && before.includes('copy logout')) { ${NO_LIST} }`],
+  ])('a full run in which one listing brings nothing ends with no list and a failed check, though a later listing works: %s', async (_name, more) => {
+    own();
+    const r = rig({ more });
+    const report = await r.go('full');
+    // The first slot is listed last, and its files stand there.
+    expect(r.lines().at(-1)).toBe('first logout');
+    expect(report.slot).toEqual([]);
+    expect(readable(report.slot)).toBe(true);
+    expect(twgGrantMayRemain(report)).toBe(false);
+  }, 60_000);
+
   const HANGS = "done = true; fs.writeFileSync(D + '/hung', ''); setInterval(() => {}, 1000);";
   it('signs out of every open slot and sends the report where the last step cannot be shown', async () => {
     const r = rig({ more: `if (slot === 'skills') { fs.rmSync(D + '/run/state.json'); fs.mkdirSync(D + '/run/state.json'); ${HANGS} }` });
@@ -193,33 +212,57 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(report.logout).toEqual([{ slot: 'copy', answered: true, exit: 0 }, { slot: 'first', answered: true, exit: 0 }]);
   }, 60_000);
 
-  describe('a refresh that brings the copy a new token after its own sign-out', () => {
-    const RENEWS = "if (slot === 'copy' && words === 'auth refresh' && before.includes('copy logout')) token('b');";
-    const ofCopy = (lines: string[]): string[] => lines.filter((l) => l.startsWith('copy '));
-    it('is followed by one more sign-out of the copy, and none follows a refresh that brought nothing', async () => {
-      const r = rig({ more: RENEWS });
+  describe('the copy after its own sign-out', () => {
+    /** The copy's read and its refresh once it has signed out: each refused as a signed-out CLI refuses, unless the case says otherwise. */
+    const after = (o: { read?: string; refresh?: string; logout?: string }): string => {
+      const REFUSES = 'done = true; process.exitCode = 77;';
+      return `if (slot === 'copy' && before.includes('copy logout')) { if (words === 'logout') { ${o.logout ?? ''} } else if (words === 'auth refresh') { ${o.refresh ?? REFUSES} } else { ${o.read ?? REFUSES} } }`;
+    };
+    const ofCopy = (lines: string[]): string[] => lines.slice(lines.indexOf('copy logout')).filter((l) => l.startsWith('copy ')).map((l) => l.replace(/^copy (\S+ \S+).*$/, '$1').replace('copy ', ''));
+    const [READ, REFRESH, OUT] = ['jira project', 'auth refresh', 'logout'];
+    const REFUSED = { kind: 'error', code: null, exit: 77 };
+    const NO_EXPIRY = "fs.writeFileSync(conf, JSON.stringify({ access_token: 'b' }));";
+    const renewed: [string, { read?: string; refresh?: string }, string[], object][] = [
+      ['its read brought a new token, and the refresh that followed failed', { read: "token('b');" }, [OUT, READ, REFRESH, OUT], REFUSED],
+      ['its read brought a new token with no expiry, so nothing was due and no refresh ran', { read: NO_EXPIRY }, [OUT, READ, OUT], { kind: 'unmeasured' }],
+      ['its refresh brought a new token', { refresh: "token('b');" }, [OUT, READ, REFRESH, OUT], { kind: 'changed' }],
+      ['its refresh was answered, and no token can be read', { refresh: '' }, [OUT, READ, REFRESH, OUT], { kind: 'unmeasured' }],
+      ['its read was answered, and no token can be read', { read: '' }, [OUT, READ, REFRESH, OUT], REFUSED],
+    ];
+    it.each(renewed)('is signed out once more where %s', async (_name, o, ran, seen) => {
+      own();
+      const r = rig({ more: after(o) });
       const report = await r.go('full');
-      expect(report.refresh?.copyAfterLogout).toEqual({ kind: 'changed' });
-      expect(ofCopy(r.lines()).slice(-2)).toEqual(['copy auth refresh', 'copy logout']);
-      expect(report.logout).toHaveLength(2);
+      expect(ofCopy(r.lines())).toEqual(ran);
+      expect(report.refresh?.copyAfterLogout).toEqual(seen);
+      expect(report.logout).toEqual([{ slot: 'copy', answered: true, exit: 0 }, { slot: 'first', answered: true, exit: 0 }]);
       expect(twgGrantMayRemain(report)).toBe(false);
-      const none = rig();
-      expect((await none.go('full')).refresh?.copyAfterLogout).toEqual({ kind: 'unmeasured' });
-      expect(ofCopy(none.lines()).filter((l) => l === 'copy logout')).toHaveLength(1);
+      // A sign-out leaves no file in the stand-in's slot, which is no failed listing.
+      expect(readable(report.slot), JSON.stringify(report.slot)).toBe(false);
     }, 60_000);
-    it('and whose last sign-out fails leaves a report that says the grant may remain', async () => {
-      const report = await rig({ more: `${RENEWS} if (slot === 'copy' && words === 'logout' && before.includes('copy logout')) { done = true; process.exitCode = 1; }` }).go('full');
-      expect(report.logout).toContainEqual({ slot: 'copy', answered: false, exit: 1 });
-      expect(report.logout).toHaveLength(2);
+    it.each(renewed)('and the report says that the grant may remain when that sign-out fails: %s', async (_name, o) => {
+      const report = await rig({ more: after({ ...o, logout: 'done = true; process.exitCode = 1;' }) }).go('full');
+      expect(report.logout).toEqual([{ slot: 'copy', answered: false, exit: 1 }, { slot: 'first', answered: true, exit: 0 }]);
       expect(twgGrantMayRemain(report)).toBe(true);
     }, 60_000);
-    it('and is stopped before it answers is followed by that sign-out too', async () => {
-      const r = rig({ more: `${RENEWS.slice(0, RENEWS.indexOf(" token('b')"))} { token('b'); ${HANGS} }` });
+    it.each([
+      ['both were refused', '', [OUT, READ, REFRESH], REFUSED],
+      // It holds no expiry, so no refresh runs on it.
+      ['both left the token its sign-out had left', "if (slot === 'copy' && words === 'logout') { done = true; }", [OUT, READ], { kind: 'unmeasured' }],
+    ])('is not signed out twice where nothing was renewed: %s', async (_name, more, ran, seen) => {
+      const r = rig({ more: `${after({})}\n${more}` });
+      const report = await r.go('full');
+      expect(ofCopy(r.lines())).toEqual(ran);
+      expect(report.refresh?.copyAfterLogout).toEqual(seen);
+      expect(twgGrantMayRemain(report)).toBe(false);
+    }, 60_000);
+    it.each([['read', READ], ['refresh', REFRESH]] as const)('is signed out once more after a stop before its %s answered', async (which, last) => {
+      const r = rig({ more: after({ [which]: `token('b'); ${HANGS}` }) });
       const going = r.go('full');
       await r.hung();
       r.stop.abort();
       await going;
-      expect(ofCopy(r.lines()).slice(-2)).toEqual(['copy auth refresh', 'copy logout']);
+      expect(ofCopy(r.lines()).slice(-2)).toEqual([last, OUT]);
     }, 60_000);
   });
 

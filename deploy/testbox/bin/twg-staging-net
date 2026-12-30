@@ -16,7 +16,9 @@
 #
 # A RELOAD OF THE FIREWALL begins the count again, so a count from before it says nothing. A reload that flushes the whole ruleset, as the
 # distribution's own does, empties the site's two sets as well: `close` looks at them first, and with both empty it writes no `after` line.
-# A load of the box's own file alone, which the installer makes through bin/firewall, keeps every set, and from a count of 0 it is not noticed.
+# A load of the box's own file alone, which the installer makes through bin/firewall, begins the count again and keeps every set. It is not
+# noticed once the new count has reached the old one: 3 before and 3 after reads as none dropped, 3 and 8 as five. Only a smaller count says
+# that a reload came between. It takes a load by hand during a run: the box's own changes are refused, `runs-in-progress`, or wait while one is on.
 #
 # WHO WRITES WHAT. The run root is this program's user's (root, on a box). `specs` and `out/twg-staging` are the test service's: root reads
 # one name from a file it did not write and writes one file in a directory it does not own. So each directory is entered first and checked from

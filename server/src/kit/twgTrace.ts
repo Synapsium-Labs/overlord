@@ -172,7 +172,7 @@ export function makeTwgTraceReader(d: TwgTraceDeps): TwgTraceReader {
   const hosts = new Set<string>();
   const named = new Set<string>();
   const reached = new Set<string>();
-  /** This machine's own addresses that were tried on any port but a resolver's. No answer names one, whatever name it gave it. */
+  /** The loopback and unspecified addresses that were tried on any port but a resolver's. No answer names one, whatever name it gave it. */
   const here = new Set<string>();
   /** Sockets to a name resolver's port on which no question was read yet, by process and descriptor. */
   const unasked = new Set<string>();

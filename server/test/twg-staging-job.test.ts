@@ -171,6 +171,26 @@ describe('a stop while the start is under way', () => {
     expect(r.record('staging-job')!['id']).not.toBe(older);
     await s.stop();
   });
+  it('and its value on the way ends the job there in a server that has sent a start before, too', async () => {
+    const r = rig();
+    const s = await run(r, {});
+    expect(r.sent.some((f) => f.act === 'start')).toBe(true);
+    const older = s.answer().job!.id;
+    const g = gate();
+    r.box.valueWait = g.wait;
+    // What the box would say of a job it never heard of.
+    r.box.say = () => ({ known: false });
+    const n = r.sent.length;
+    const starting = s.start(STAGING_START);
+    await g.begun;
+    const stopping = s.cancel();
+    g.open();
+    expect(await stopping).toEqual({ kind: 'asked', cancelled: true });
+    expect(await starting).toEqual(STOPPED);
+    expect(r.sent.length, 'nothing was sent').toBe(n);
+    expect(s.answer().job).toMatchObject({ end: 'cancelled', step: 'ended', grantMayRemain: false });
+    expect(s.answer().job!.id).not.toBe(older);
+  });
   it('and its value never coming leaves the stop standing too', async () => {
     const r = rig();
     const g = gate();

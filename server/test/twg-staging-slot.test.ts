@@ -82,6 +82,8 @@ describe('a slot\'s files', () => {
   it('makes one list of several: a repeated entry once, another mode or key of the same file beside it, and a readable file never left out at the bound', () => {
     const f = (file: string, mode = '600', keys: string[] = []) => ({ file, mode, keys });
     expect(twgSlotListed([f('config/a'), f('config/b'), f('config/a'), f('config/a', '600', ['k'])])).toEqual([f('config/a'), f('config/b'), f('config/a', '600', ['k'])]);
+    // Readable at one listing and tightened by the next, or the other way round: both stand, the readable one first.
+    for (const modes of [['644', '600'], ['600', '644']]) expect(twgSlotListed(modes.map((m) => f('config/a', m, ['k'])))).toEqual([f('config/a', '644', ['k']), f('config/a', '600', ['k'])]);
     const many = twgSlotListed([...Array.from({ length: 300 }, (_, n) => f(`config/${String(n)}`)), f('config/a', '644')]);
     expect(many).toHaveLength(256);
     expect(many[0]).toEqual(f('config/a', '644'));

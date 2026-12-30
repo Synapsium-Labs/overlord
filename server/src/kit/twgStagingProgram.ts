@@ -170,17 +170,18 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
   /** A listing that was empty or could not be made. */
   let unlisted = false;
   /** A slot's files as they stand now join the report's list (D-10088). Once one listing brought nothing the list is empty for good, which the
-   *  judge takes as a failed check: what the others held would read as all there was. It never throws, so it can stand before a sign-out. */
-  const list = (slot: string): void => {
-    let found: TwgStagingMeasured['slot'] = [];
+   *  judge takes as a failed check: what the others held would read as all there was. Only a slot that has signed out before may be empty:
+   *  that is what a sign-out may leave. It never throws, so it can stand before a sign-out. */
+  const list = (slot: string, signedOut = false): void => {
+    let found: TwgStagingMeasured['slot'] | null = null;
     try { found = twgSlotListing(slot, start); } catch (e) { note(`the files of a slot: ${wordOf(e)}`); }
-    unlisted ||= found.length === 0;
-    report.slot = unlisted ? [] : twgSlotListed([...report.slot, ...found]);
+    unlisted ||= found === null || (found.length === 0 && !signedOut);
+    report.slot = unlisted ? [] : twgSlotListed([...report.slot, ...(found ?? [])]);
   };
 
   /** A slot's answer to `logout`, the last one it gave, once its files are listed as its last use left them. */
   const signOut = async (name: 'first' | 'copy'): Promise<void> => {
-    list(open.get(name)!);
+    list(open.get(name)!, report.logout.some((l) => l.slot === name && l.answered));
     let answer: (typeof report.logout)[number] = { slot: name, answered: false, exit: null };
     try {
       const r = await run(open.get(name)!, twgArgvOf({ kind: 'act', act: 'logout' }), 'logout', LOGOUT_MS);
@@ -291,12 +292,17 @@ export async function stagingProgram(i: StagingInput, stop: AbortSignal, note: (
 
     await signOut('copy');
     go();
-    report.readAfterLogout = { copy: answeredOf(await read(copy)), first: answeredOf(await read(first)) };
-    // A refresh that brings the copy a new token signs it in again, so its sign-out is owed once more: while it runs, and after it did.
+    // Either of the next two runs of the copy may bring it a new token, which signs it in again. So its sign-out is owed once more while they
+    // run, and stays owed unless both left the copy as the sign-out did. The mark is of before the first: a token the read brought is new too.
     const [owed, was] = [open.has('copy'), twgTokenMark(copy)];
     open.set('copy', copy);
+    const copyRead = await read(copy);
+    report.readAfterLogout = { copy: answeredOf(copyRead), first: answeredOf(await read(first)) };
     const copyAfterLogout = await refreshAsItStands(copy);
-    if (!owed && twgTokenMark(copy) === was) open.delete('copy');
+    const now = twgTokenMark(copy);
+    // Where no token can be read, a run that was not refused may have kept one in a form this program does not know.
+    const unread = now === null && [seenOf(copyRead, false), copyAfterLogout].some((s) => s.kind !== 'error');
+    if (!owed && now === was && !unread) open.delete('copy');
     report.refresh = { ...seen, copyAfterLogout, firstAfterLogout: await refreshAsItStands(first) };
   }
 

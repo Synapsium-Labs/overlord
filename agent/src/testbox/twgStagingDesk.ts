@@ -92,8 +92,9 @@ const clear = (file: string): void => { try { unlinkSync(file); } catch (e) { if
 
 const count = (v: string | undefined): number | null => (v !== undefined && /^[0-9]{1,15}$/.test(v) ? Number(v) : null);
 /** The packets the firewall refused this run, or null when either count is missing or the second is the smaller: a firewall reload in between
- *  begins the count again. One from a count of 0 goes back nowhere, so root's step writes no second count where it can tell of the reload
- *  (`deploy/testbox/bin/twg-staging-net` says when it cannot). */
+ *  begins the count again. A count that has reached the first one again by then looks like an ordinary one, so root's step writes no second
+ *  count where it can tell of the reload. Where it cannot (`deploy/testbox/bin/twg-staging-net` says when), this difference is too small, and
+ *  0 for two equal counts. */
 export function droppedOf(text: string): number | null {
   const f = tabFields(text);
   const before = count(f.get('before'));
@@ -112,7 +113,7 @@ export function stagingEndOf(f: { end: UnitEnd; cancelled: boolean; silent: bool
 
 export class TwgStagingDesk {
   private job: Job | null = null;
-  /** A unit found at the service's start still runs. */
+  /** A unit that is no job of this desk's still runs, or may: one found at the service's start, or one that outlasted its job's end. */
   private leftOver = false;
   private readonly given = new WeakMap<object, GivenValue>();
 
@@ -127,17 +128,17 @@ export class TwgStagingDesk {
   /** The run under way has ended (a takeover waits on it). */
   async settled(): Promise<void> { while (this.job !== null) await this.job.over; }
 
-  /** At the service's start: a unit that runs is no job of this process, so it is stopped, and the box is held until it has. Where none does,
-   *  a values' file still standing is of a run that a power cut ended, and goes: it serves no other run. */
+  /** At the service's start: a unit that runs is no job of this process, so it is stopped, and the box is held until the system manager says
+   *  that it has ended. Where none runs, a values' file still standing is of a run that a power cut ended, and goes. */
   async start(): Promise<void> {
     if (await this.found()) {
       this.leftOver = true;
-      this.log('a run of a former service was found, and is stopped');
+      this.log('a run of a former service was found, or the system manager did not say, so it is stopped');
       await this.stop();
       if (await this.found()) { void this.waitForLeftOver(); return; }
       this.leftOver = false;
     }
-    try { clear(path.join(this.d.root, 'specs', STAGING_INPUT)); } catch (e) { this.log(`the values of a former run were not removed: ${e instanceof Error ? e.message : String(e)}`); }
+    this.clearValues();
   }
 
   private async waitForLeftOver(): Promise<void> {
@@ -145,8 +146,15 @@ export class TwgStagingDesk {
       await sleep(LEFT_OVER_MS);
       await this.stop();
     } while (await this.found());
+    // While the box is still held: a start that is let in writes values of its own under the same name.
+    this.clearValues();
     this.leftOver = false;
     this.d.freed();
+  }
+
+  /** The values of a run that has ended serve no other one (D-10087). A file that stays is said, and holds nothing up. */
+  private clearValues(): void {
+    try { clear(path.join(this.d.root, 'specs', STAGING_INPUT)); } catch (e) { this.log(`the values of a former run were not removed: ${e instanceof Error ? e.message : String(e)}`); }
   }
 
   /** Whether the unit runs; a system manager that does not say is taken as yes. */
@@ -269,7 +277,7 @@ export class TwgStagingDesk {
       // The box is given back only once the unit is seen to be gone: the system manager's answer to the start may have been lost.
       if (await this.found()) {
         this.leftOver = true;
-        this.log('the unit still runs after its end was told, and is stopped');
+        this.log('the unit still runs after its end was told, or the system manager did not say, so it is stopped');
         void this.waitForLeftOver();
       }
     }

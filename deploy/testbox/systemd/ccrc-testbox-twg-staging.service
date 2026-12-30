@@ -11,9 +11,11 @@
 # Slice=, because the firewall matches a cgroup at this depth.
 #
 # The firewall lets everything through on loopback, and the box's registry proxy listens there and reaches a host this unit may not. So the
-# two IPAddress lines fence the unit off this machine's own addresses, all but the one the name resolver answers on (D-10086). In systemd an
-# address in the allow list wins and one in neither list is let through, so what is outside stays the firewall's to rule and to count. What
-# this fence drops is not in that count; the trace's reader counts each such contact as one it cannot name.
+# two IPAddress lines fence the unit off loopback, all but the one address the name resolver answers on (D-10086). In systemd an address in
+# the allow list wins and one in neither list is let through, so what is outside stays the firewall's to rule and to count. What this fence
+# drops is not in that count; the trace's reader counts each contact with a loopback address, or the unspecified one, as one it cannot name.
+# The box's own network address stays open: a contact with it leaves by lo too, the firewall lets it through uncounted, and the reader
+# counts it only when no name answer gave that address.
 #
 # STANDARD OUTPUT is the run's report, one JSON text, and nothing else may write there, so what goes wrong goes to the journal. `file:` does
 # not empty the file (`truncate:` would, again for each command below, and wipe the report): the service removes the last one before a start.

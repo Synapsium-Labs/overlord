@@ -176,7 +176,7 @@ describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)'
     ]);
   });
 
-  it('twg-staging: fenced off every address of this machine but the resolver\'s, so the registry proxy is out of its reach, and nothing outside is named (D-10086)', () => {
+  it('twg-staging: fenced off every loopback address but the resolver\'s, so the registry proxy is out of its reach, and nothing outside is named (D-10086)', () => {
     const lines = unit('ccrc-testbox-twg-staging.service').filter((l) => l.startsWith('[Service] IPAddress'));
     expect(lines).toEqual(['[Service] IPAddressDeny=127.0.0.0/8 ::1/128', '[Service] IPAddressAllow=127.0.0.53/32']);
     // As systemd reads the two lists: an allowed address passes, then a denied one does not, then every other one passes.
@@ -1167,8 +1167,8 @@ describe('twg-staging-net: root\'s two steps around the Atlassian CLI\'s staging
   const SITE = 'project-a.atlassian.net';
   /** A run root as the installer leaves it, a firewall that logs its batches, says its count and lists the site's sets, and a resolver of one
    *  site. `foreign` is the path under the run root that `ls` shows as another user's; `sets` is which of the site's sets hold an address when
-   *  they are listed, both unless the case says so; `keeps`: a file is not removed. */
-  const netBox = (o: { count?: string; foreign?: string; sets?: string; keeps?: boolean } = {}) => {
+   *  they are listed, both unless the case says so; `keeps`: a file is not removed; `stuck`: the firewall takes no batch. */
+  const netBox = (o: { count?: string; foreign?: string; sets?: string; keeps?: boolean; stuck?: boolean } = {}) => {
     const dir = realpathSync(mkTmp('ccrc-twg-net-'));
     const root = path.join(dir, 'box');
     for (const d of ['specs', 'out/twg-staging']) mkdirSync(path.join(root, d), { recursive: true, mode: 0o750 });
@@ -1177,7 +1177,7 @@ describe('twg-staging-net: root\'s two steps around the Atlassian CLI\'s staging
     const script = (name: string, body: string): string => { const f = path.join(bin, name); writeFileSync(f, `#!/usr/bin/env bash\n${body}`, { mode: 0o755 }); chmodSync(f, 0o755); return f; };
     const sys = script('sys', `printf '%s\\n' "$*" >> "${dir}/calls"
 case "$1 $2" in
-  'nft -f') cat >> "${dir}/nft" ;;
+  'nft -f') if [ -n "$STUCK" ]; then cat > /dev/null; echo 'nft: refused' >&2; exit 1; fi; cat >> "${dir}/nft" ;;
   'nft list') case $3 in
     chain) [ -z "$COUNT" ] || printf '\\t\\tsocket cgroupv2 level 2 @twg_cg counter packets %s bytes 60\\n' "$COUNT" ;;
     set) printf 'table inet ccrc_testbox {\\n\\tset other_v4 {\\n\\t\\telements = { 192.0.2.99 }\\n\\t}\\n\\tset %s {\\n\\t\\ttype ipv4_addr\\n' "$6"
@@ -1200,7 +1200,7 @@ if [ "$at" = "$FOREIGN" ]; then /bin/ls "$@" | awk '{ $3 = $3 + 1; print }'; els
     const input = (text: string): void => writeFileSync(at('specs/twg-staging'), text, { mode: 0o640 });
     input(`run\tfull\nsite\t${SITE}\nproject\tPROJA\n`);
     const go = (what: 'open' | 'close') => exec(path.join(PKG, 'bin', 'twg-staging-net'), what === 'open' ? [what, root, names] : [what, root],
-      { PATH: `${bin}:${process.env['PATH'] ?? ''}`, TB_SYS: sys, COUNT: o.count ?? '', FOREIGN: o.foreign === undefined ? '' : at(o.foreign), SETS: o.sets ?? 'twgsite_v4 twgsite_v6', KEEPS: o.keeps === true ? 'yes' : '' });
+      { PATH: `${bin}:${process.env['PATH'] ?? ''}`, TB_SYS: sys, COUNT: o.count ?? '', FOREIGN: o.foreign === undefined ? '' : at(o.foreign), SETS: o.sets ?? 'twgsite_v4 twgsite_v6', KEEPS: o.keeps === true ? 'yes' : '', STUCK: o.stuck === true ? 'yes' : '' });
     return { dir, root, at, input, go, nft: () => read(path.join(dir, 'nft')), dropped: () => read(at('out/twg-staging/dropped')), calls: () => read(path.join(dir, 'calls')) };
   };
   const SHUT = 'flush set inet ccrc_testbox twgsite_v4\nflush set inet ccrc_testbox twgsite_v6\n';
@@ -1263,6 +1263,16 @@ if [ "$at" = "$FOREIGN" ]; then /bin/ls "$@" | awk '{ $3 = $3 + 1; print }'; els
     expect(b.nft()).toBe(SHUT);
     expect(b.dropped()).toBe('before\t7\nafter\t7\n');
     expect(readdirSync(b.at('specs'))).toEqual(['twg-staging']);
+  });
+
+  it('a site that the firewall does not close fails the stop with a line that says so, once the values are gone, and leaves no second count', async () => {
+    const b = netBox({ count: '7', stuck: true });
+    writeFileSync(b.at('out/twg-staging/dropped'), 'before\t7\n');
+    const r = await b.go('close');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("the site's addresses are not closed");
+    expect(readdirSync(b.at('specs'))).toEqual([]);
+    expect(b.dropped()).toBe('before\t7\n');
   });
 
   it.each<[string, string, (b: ReturnType<typeof netBox>) => void, string?]>([
