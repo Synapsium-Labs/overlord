@@ -371,7 +371,7 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   const written = deps.coord.answerRenewCall(key, answer.kind,
     answer.kind === 'refused' && refusalWaits(answer) ? { cause: refusalText(answer), at: deps.now() } : undefined);
   if (!written.ok) say(`try ${tryN}'s answer (${answer.kind}) could not be recorded on its claim`);
-  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${refusalText(answer)})` :'detail' in answer ? ` (${answer.detail})` : ''}`);
+  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${refusalText(answer)})` : 'detail' in answer ? ` (${answer.detail})` : ''}`);
   // Review 5813 R3-3: the answer is fed first, and exit 6's own item is raised from what the feed wrote, never from a predicted
   // step, so a step the store refused or a generation that moved on is never described as a step taken.
   const fed = await feedAnswer(deps, t, tryN, answer, r, say);

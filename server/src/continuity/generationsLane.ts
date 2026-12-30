@@ -57,7 +57,8 @@
 // caller hands them to `runRenewalActs` (`renewalActs.ts`), and in shadow each step is recorded in the log instead, its
 // actions named, so shadow sends nothing and holds nothing (`state` stays `active`; the walk moves `shadowState`). A
 // `clearing` generation's `renew` is owed by `renewDue` from the calls the acts claimed, so a retry waits for the next pass
-// and its receipt read, and one after a refusal that waits (#5670) for a session this pass read as idle. After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
+// and its receipt read, and one after a refusal that waits (#5670) for a session this pass read as idle.
+// After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
 // while live plans its mail, and so does a start round still unanswered a lane period after it opened (`startNoticeOf`, wave
 // 350, the start probe race: the round opens on the pass that feeds the card read, after a session that obeys its first
 // prompt has already asked, so the probe door answers `probe-not-yet-open` until then and the notice catches the rest).

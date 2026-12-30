@@ -63,6 +63,8 @@ async function world(who: Who) {
     pane: (): SendResult => ({ ok: true }),
     /** Runs between the claim and the call, as whatever else is on the session's queue does. */
     between: (): void => undefined,
+    /** Did the designation's own start type this generation's first prompt? */
+    designated: false,
   };
   const calls: number[] = []; const prompts: { at: number; ok: boolean }[] = [];
   const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { ids += 1; return ids % n; },
@@ -87,7 +89,7 @@ async function world(who: Who) {
       fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, usage: async () => ({ kind: 'absent' }), startsOf: (id, n) => s.startsOf(id, n), log: (l) => { logs.push(l); },
       send: async () => { const a = x.pane(); prompts.push({ at: wall, ok: a.ok }); return a; },
     });
-    await m.acts.runRenewalActs({ coord: s, host, now: () => wall, log: (l) => { logs.push(l); }, memo: kept.memo, mail: () => true,
+    await m.acts.runRenewalActs({ coord: s, host, now: () => wall, log: (l) => { logs.push(l); }, memo: kept.memo, mail: () => true, designationPrompted: () => x.designated,
       turns: { locked: (_id, fn) => fn(), call: (_id, _hold, fn) => { x.between(); return fn(); } } }, r.planned);
   };
   if (who === 'overlord') {
@@ -115,6 +117,15 @@ async function world(who: Who) {
     reopen: async (): Promise<void> => {
       s.db.close(); vi.resetModules(); m = await freshProcess(); s = new m.store.CoordStore(m.db.openCoordDb(file)); proc += 1;
       kept = { retried: new Set(), emptyTries: new Map() as never, memo: new Set() };
+    },
+    sql: (q: string): void => { s.db.exec(q); },
+    /** What the lane's own gather reads for this session, its drain counted. */
+    gather: async (): Promise<{ drain: DrainRead | undefined; drains: number }> => {
+      let drains = 0;
+      const r = await m.lane.gatherGenerationReadings(s, { usage: async () => ({ kind: 'absent' }), eventsStamp: async () => ({ ok: false, reason: 'absent' }),
+        journalStamp: async () => ({ ok: false, reason: 'absent' }), compactions: async () => ({ kind: 'absent' }), turnMark: async () => NO_MARK, processStartedAt: async () => 100,
+        release: async () => ({ kind: 'installed', at: 200 }), drainOf: async () => { drains += 1; return HELD.drain; } } as never, new Map());
+      return { drain: r.get(gen().id)?.drain, drains };
     },
     items: () => (s.db.prepare('SELECT count(*) AS n FROM operator_items').get() as { n: number }).n,
     stays: () => (s.db.prepare('SELECT count(*) AS n FROM continuity_degrade_stays').get() as { n: number }).n,
@@ -281,6 +292,19 @@ describe.each(['coordinator', 'overlord'] as const)('the wait of a refused renew
     }
   });
 
+  it('the lane\'s own gather reads the drain of a renewal that waits', async () => {
+    const w = await world(who); await w.refused(says(BUSY));
+    expect(await w.gather()).toEqual({ drain: HELD.drain, drains: 1 });
+    w.close();
+  });
+
+  it('half a stored wait is a row that does not read, never "no wait": nothing is judged and no call is made', async () => {
+    const w = await world(who); await w.refused(says(BUSY)); w.sql('UPDATE continuity_renew_calls SET waitAt = NULL WHERE waitCause IS NOT NULL');
+    await w.go(120_000);
+    expect(w.gen().state).toBe('clearing'); expect(w.calls).toHaveLength(1); expect(w.logs.some((l) => l.includes('does not read'))).toBe(true);
+    w.close();
+  });
+
   it('the wait is written on the live columns alone, never on a rehearsal\'s', async () => {
     const w = await world(who); const from = await w.refused(says(BUSY)); w.x.sees = () => HELD;
     await w.go(PERIOD); const row = w.gen();
@@ -350,6 +374,13 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
     expect(w.gen().state).toBe('carded'); expect(w.prompts.filter((p) => p.ok)).toEqual([]);
     w.x.pane = () => ({ ok: true }); await w.go(PERIOD); await w.reopen(); await w.go(PERIOD - 1);
     expect(w.prompts.filter((p) => p.ok).length).toBe(1 + (w.gen().renudged ? 1 : 0));
+    w.close();
+  });
+
+  it('a prompt the designation\'s own start typed meanwhile is not typed again, and the card is awaited from then', async () => {
+    const w = await replying(who); await w.go(120_000); w.x.designated = true; w.x.pane = () => ({ ok: true }); const tried = w.prompts.length;
+    w.wait(PERIOD); await w.pass();
+    expect(w.prompts).toHaveLength(tried); expect(w.gen()).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
     w.close();
   });
 
