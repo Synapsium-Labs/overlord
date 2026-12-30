@@ -9,6 +9,7 @@ import { HIBERNATE_FRESH_CAP } from '../src/ccdargv.js';
 import { snapshotFactsJson } from '../src/continuity/card.js';
 import type { GenReadings } from '../src/continuity/generationsLane.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
+import type { BeforeRenewAnswer } from '../src/continuity/renewalPreCall.js';
 import type { CcdResult } from '../src/coord/ports.js';
 import type { SendResult } from '../src/inject/send.js';
 import { cardShown } from './sim/cardShown.js';
@@ -63,10 +64,17 @@ async function world(who: Who) {
     pane: (): SendResult => ({ ok: true }),
     /** Runs between the claim and the call, as whatever else is on the session's queue does. */
     between: (): void => undefined,
+    /** Runs while a prompt looks at the pane, before its first key, and right after that key. */
+    looking: async (): Promise<void> => undefined,
+    typing: async (): Promise<void> => undefined,
+    /** The Overlord's write-set step before each restart call. */
+    before: (): BeforeRenewAnswer => ({ ok: true }),
     /** Did the designation's own start type this generation's first prompt? */
     designated: false,
   };
   const calls: number[] = []; const prompts: { at: number; ok: boolean }[] = [];
+  /** Every line whose first key was pressed: a prompt that waited (it asks before that key), or any other. */
+  const typed: ('owed' | 'other')[] = [];
   const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { ids += 1; return ids % n; },
     uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
   let kept = { retried: new Set<number>(), emptyTries: new Map() as never, memo: new Set<string>() };
@@ -87,9 +95,16 @@ async function world(who: Who) {
     const host = m.host.ccdSessionHost({
       runCcd: async () => { calls.push(wall); const a = x.ccd(); if (a.ok) begin(); return a; },
       fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, usage: async () => ({ kind: 'absent' }), startsOf: (id, n) => s.startsOf(id, n), log: (l) => { logs.push(l); },
-      send: async () => { const a = x.pane(); prompts.push({ at: wall, ok: a.ok }); return a; },
+      // As `sendPrompt` does: every look that types nothing first, then the caller's word, then the first key.
+      send: async (_id, _key, beforeTyping) => {
+        const a = x.pane(); prompts.push({ at: wall, ok: a.ok }); await x.looking();
+        if (!a.ok && a.error !== 'verify-failed') return a;
+        if (beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
+        typed.push(beforeTyping === undefined ? 'other' : 'owed'); await x.typing();
+        return a;
+      },
     });
-    await m.acts.runRenewalActs({ coord: s, host, now: () => wall, log: (l) => { logs.push(l); }, memo: kept.memo, mail: () => true, designationPrompted: () => x.designated,
+    await m.acts.runRenewalActs({ coord: s, host, now: () => wall, log: (l) => { logs.push(l); }, memo: kept.memo, mail: () => true, designationPrompted: () => x.designated, beforeRenew: async () => x.before(),
       turns: { locked: (_id, fn) => fn(), call: (_id, _hold, fn) => { x.between(); return fn(); } } }, r.planned);
   };
   if (who === 'overlord') {
@@ -107,7 +122,9 @@ async function world(who: Who) {
   }
   s.setLaneArm(CONTINUITY_LANE, 'live', wall);
   const w = {
-    x, calls, prompts, logs, gen, pass, begin,
+    x, calls, prompts, typed, logs, gen, pass, begin,
+    /** The renewal's stored calls, oldest first. */
+    stored: () => s.db.prepare('SELECT answer, waitCause FROM continuity_renew_calls ORDER BY at, try').all().map((r) => ({ ...r })),
     now: () => wall,
     /** Time passes with no lane pass. */
     wait: (ms: number): void => { wall += ms; },
@@ -269,8 +286,24 @@ describe.each(['coordinator', 'overlord'] as const)('the wait of a refused renew
       const w = await world(who); const was = shown(w); await w.refused(says(BUSY));
       w.x.ccd = () => says(line); await w.go(PERIOD);
       expect(w.calls, line).toHaveLength(2); expect(shown(w), line).toEqual(was); expect([w.items(), w.stays()], line).toEqual([0, 0]);
+      expect(w.stored(), `${line}: only a refusal that waits is stored as a wait`).toEqual([{ answer: 'refused', waitCause: 'busy: mid-turn' }, { answer: 'refused', waitCause: null }]);
       w.close();
     }
+  });
+
+  it('a step before the call that fails for the moment does not end the wait; one that lasts does', async () => {
+    const step = (lasting: boolean): BeforeRenewAnswer => ({ ok: false, step: 'facts', detail: 'd', lasting });
+    const w = await world(who); await w.refused(says(BUSY)); w.x.before = () => step(false); w.x.ccd = () => ccd(0);
+    await w.go(2 * PERIOD);
+    // Only the Overlord has the step: a coordinator's restart has gone through.
+    if (who === 'coordinator') { expect(w.gen()).toMatchObject({ n: 2, state: 'carded' }); w.close(); return; }
+    expect(w.gen().state).toBe('clearing'); expect(w.calls).toHaveLength(1);
+    w.x.before = () => ({ ok: true }); await w.go(2 * PERIOD);
+    expect(w.calls).toHaveLength(2); expect(w.gen()).toMatchObject({ n: 2, state: 'carded' }); expect([w.items(), w.stays()]).toEqual([0, 0]);
+    w.close();
+    const l = await world(who); await l.refused(says(BUSY)); l.x.before = () => step(true); await l.go(PERIOD);
+    expect(l.gen().state).not.toBe('clearing'); expect(l.calls).toHaveLength(1);
+    l.close();
   });
 
   it('a pane ccd cannot read, or a dialog it finds open, waits too, though the server reads the session idle all along', async () => {
@@ -396,16 +429,57 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
   it('a card read during the reply counts, and the prompt is then no longer owed', async () => {
     const w = await replying(who); await w.go(120_000); w.readCard(); w.x.pane = () => ({ ok: true });
     const tried = w.prompts.length; await w.go(PERIOD);
-    expect(w.gen().state).toBe('probing'); expect(w.prompts.length).toBe(tried);
+    expect(w.gen()).toMatchObject({ state: 'probing', promptWaitsSince: null }); expect(w.prompts.length).toBe(tried);
     w.close();
   });
 
-  it('a prompt that waited stays owed behind a dialog, which types nothing, and not behind an answer that may have typed it', async () => {
-    const w = await replying(who); w.x.pane = () => ({ ok: false, error: 'dialog-open' }); await w.go(120_000);
-    expect(w.gen()).toMatchObject({ state: 'carded', deadlineAt: null });
-    w.x.pane = () => ({ ok: false, error: 'verify-failed' }); await w.go(PERIOD); const tried = w.prompts.length;
-    expect(w.gen().deadlineAt).toBe(w.now() + 45_000);
-    await w.go(45_000); expect(w.gen().state).toBe('degraded'); expect(w.prompts.length - tried).toBeLessThanOrEqual(1);
+  it('a prompt that waited stays owed behind every answer that typed nothing, and is typed once when the pane is free', async () => {
+    for (const error of ['dialog-open', 'auto-continue-armed', 'stash-occupied', 'stash-failed', 'box-unreadable'] as const) {
+      const w = await replying(who); w.x.pane = () => ({ ok: false, error }); await w.go(120_000);
+      expect(w.gen(), error).toMatchObject({ state: 'carded', deadlineAt: null, renudged: false }); expect(w.typed, error).toEqual([]);
+      w.x.pane = () => ({ ok: true }); await w.go(PERIOD);
+      expect(w.typed, error).toEqual(['owed']); expect(w.gen(), error).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
+      w.close();
+    }
+  });
+
+  it('a prompt that waited is owed no more once a key was pressed, nor behind a session that is gone: the ordinary window begins', async () => {
+    for (const error of ['verify-failed', 'not-alive'] as const) {
+      const w = await replying(who); w.x.pane = () => ({ ok: false, error }); await w.go(PERIOD);
+      expect(w.gen(), error).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
+      await w.go(45_000); expect(w.gen().state, error).toBe('degraded'); expect(w.typed.filter((k) => k === 'owed'), error).toHaveLength(error === 'verify-failed' ? 1 : 0);
+      w.close();
+    }
+  });
+
+  it('a generation that moved on during the look at the pane is typed nothing', async () => {
+    const w = await replying(who); w.x.pane = () => ({ ok: true });
+    w.x.looking = async () => { w.sql(`UPDATE continuity_generations SET term = term + 1 WHERE id = ${w.gen().id}`); };
+    await w.go(PERIOD);
+    expect(w.typed).toEqual([]); expect(w.logs.some((l) => l.includes('the card\'s window could not be written'))).toBe(true);
+    w.close();
+  });
+
+  it('a server that dies while a look at the pane is out still owes the prompt, and types it once', async () => {
+    const w = await replying(who); await w.go(120_000); const since = w.gen().promptWaitsSince;
+    let out = (): void => undefined; const looked = new Promise<void>((r) => { out = r; });
+    w.x.looking = () => { out(); return new Promise(() => undefined); };
+    w.wait(PERIOD); void w.pass(); await looked; await w.reopen();
+    w.x.looking = async () => undefined;
+    expect(w.gen()).toMatchObject({ promptWaitsSince: since, deadlineAt: null });
+    await w.go(300_000); expect(w.gen().state).toBe('carded'); expect(w.typed).toEqual([]);
+    w.x.pane = () => ({ ok: true }); await w.go(PERIOD);
+    expect(w.typed).toEqual(['owed']);
+    w.close();
+  });
+
+  it('a server that dies after the prompt\'s first key never types it again: its card has the ordinary window and nudge', async () => {
+    const w = await replying(who); await w.go(120_000); w.x.pane = () => ({ ok: true });
+    let out = (): void => undefined; const pressed = new Promise<void>((r) => { out = r; });
+    w.x.typing = () => { out(); return new Promise(() => undefined); };
+    w.wait(PERIOD); void w.pass(); await pressed; const at = w.now(); await w.reopen(); w.x.typing = async () => undefined;
+    expect(w.gen()).toMatchObject({ promptWaitsSince: null, deadlineAt: at + 45_000 });
+    await w.go(PERIOD); expect(w.typed).toEqual(['owed', 'other']);
     w.close();
   });
 

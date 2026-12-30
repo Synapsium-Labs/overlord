@@ -56,7 +56,7 @@ import {
 import {
   heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
-import { refusalText, refusalWaits } from './renewalRefusal.js';
+import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
@@ -294,28 +294,33 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
  *  start may have ended it since the pass planned it), and never after the designation's own Restart typed it into the same
  *  session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
  *  #5670: refused because the fresh conversation is replying, it waits (`firstPromptWaits`), stored on the generation, and the lane
- *  plans it again at every look. A prompt that waited begins the card's window BEFORE it is typed, so a server that dies there
- *  leaves the ordinary window and its nudge, never a prompt typed twice; and again once it was typed, so the card is awaited
- *  from then. */
+ *  plans it again at every look. A look that types nothing writes nothing, so the prompt stays owed whenever the server dies. A
+ *  prompt that waited begins the card's window just before its first key, so it is never typed twice. */
 async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
   const now = reread(deps, t.genId);
   if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
   if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
   const { g } = now;
   const waited = typeof g.promptWaitsSince === 'number';
-  if (waited && !deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now()).changed) { r.failed += 1; say('the first prompt was not typed: the card\'s window could not be written'); return; }
-  if (deps.designationPrompted?.(t.sessionId, t.genId) === true) { r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return; }
-  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role]);
-  if (d.kind === 'sent') {
-    r.delivered += 1;
-    if (waited) deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now());
-    return;
+  const window = (): boolean => deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now()).changed;
+  if (deps.designationPrompted?.(t.sessionId, t.genId) === true) {
+    if (waited) window();
+    r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return;
   }
-  if (firstPromptWaits(d, waited)) {
+  let typed = false;
+  const beforeTyping = (): 'go' | 'stop' => {
+    typed = window();
+    if (!typed) say('the first prompt was not typed: the card\'s window could not be written');
+    return typed ? 'go' : 'stop';
+  };
+  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], waited ? beforeTyping : undefined);
+  if (d.kind === 'sent') { r.delivered += 1; return; }
+  if (firstPromptWaits(d, waited, typed)) {
     // One line as the wait begins, none at each look after it.
-    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), g.promptWaitsSince ?? deps.now()).changed) { r.skipped += 1; if (!waited) say('the first prompt waits: the new conversation is replying'); return; }
+    if (waited) { r.skipped += 1; return; }
+    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), deps.now()).changed) { r.skipped += 1; say('the first prompt waits: the new conversation is replying'); return; }
     say('the first prompt\'s wait could not be written');
-  }
+  } else if (waited && !typed) window();
   r.failed += 1; say(`the first-prompt was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`);
 }
 
@@ -334,6 +339,9 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     if (!w.ok) {
       r.failed += 1;
       say(`try ${tryN} not made: ${w.step} refused before it${w.lasting ? ', lasting' : ''} (${w.detail})`);
+      // #5670: a refusal that passes does not end a renewal that waits. Nothing was claimed, so the next pass asks again.
+      const calls = w.lasting ? null : deps.coord.renewCallsOf(t.genId, t.episode);
+      if (calls !== null && calls.ok && busyWaitOf(calls.calls) !== null) return;
       await feedEvent(deps, t, tryN, refusedBeforeCallEvent(w), undefined, r, say);
       return;
     }

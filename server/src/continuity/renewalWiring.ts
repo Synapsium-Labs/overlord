@@ -46,18 +46,19 @@ export function renewalHostOf(
     runCcd: deps.runCcd, fleetState: deps.fleetState,
     // One `sendPrompt` per row the port can name (`RenewalPrompt` has five: the three first lines, D-9704's carry-on line and
     // the continue nudge), each typed by reference to the list.
-    send: (id, key) => {
+    send: (id, key, beforeTyping) => {
+      const hook = beforeTyping === undefined ? {} : { beforeTyping };
       switch (key) {
         case 'overlord-first-prompt':
-          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
         case 'coordinator-renewal-first-prompt':
-          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['coordinator-renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['coordinator-renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
         case 'renewal-continue':
-          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue'].text, { onDraft: 'stash', ...SEND_OPTS });
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
         case 'renewal-continue-nudge':
-          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue-nudge'].text, { onDraft: 'stash', ...SEND_OPTS });
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue-nudge'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
         case 'renewal-first-prompt':
-          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
         default: { const never: never = key; return never; }
       }
     },

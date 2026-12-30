@@ -348,13 +348,12 @@ export function waitStopWords(calls: readonly StoredCall[]): string | null {
     : `the renewal stopped ${BUSY_WAIT_LIMIT_MS / 60_000} minutes after ccd first refused its restart: the session was still busy (${wait.cause})`;
 }
 
-/** The first prompt's refusals that typed nothing (`inject/send.ts#sendPrompt`, each before its first key): a prompt that already
- *  waits goes on waiting behind them. Any other refusal can follow a key, so the prompt is not typed again. */
-export const TYPED_NOTHING = ['turn-running', 'auto-continue-armed', 'dialog-open', 'draft-present'] as const;
-/** Is the first prompt still owed after this answer (#5670)? A conversation that is replying begins the wait; once it `waits`, every
- *  refusal that typed nothing keeps it. */
-export function firstPromptWaits(answer: DeliverResult, waits: boolean): boolean {
-  return answer.kind === 'refused' && (answer.reason === 'turn-running' || (waits && (TYPED_NOTHING as readonly string[]).includes(answer.reason)));
+/** Is the first prompt still owed after this answer (#5670)? A conversation that is replying begins the wait. Once it `waits`, every
+ *  answer that came before a key was pressed (`typed` false) keeps it, but for a session that is gone, which has the ordinary window:
+ *  nothing else would ever give up on it. */
+export function firstPromptWaits(answer: DeliverResult, waits: boolean, typed: boolean): boolean {
+  if (!waits) return answer.kind === 'refused' && answer.reason === 'turn-running';
+  return !typed && !(answer.kind === 'refused' && answer.reason === 'not-alive');
 }
 
 /** One act the lane takes for a generation: the port's calls, the system mail, the checkpoint, the item and the hold-off. */

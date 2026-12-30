@@ -90,7 +90,8 @@ export type SendResult =
         // (the earlier send may have landed). `submitEnter`'s word for the same fact.
         | 'nothing-to-submit'
         // `recheck` answered `stop` inside the session's queue slot, before a key was pressed: the caller's decision about WHERE
-        // this text goes changed while the call waited. Nothing was typed; the caller acts on its new decision.
+        // this text goes changed while the call waited. Nothing was typed; the caller acts on its new decision. `beforeTyping`'s
+        // `stop` answers it too, just before the first character; a draft this call stashed is given back.
         | 'target-moved';
       draft?: string;
       pane?: string;
@@ -1469,7 +1470,10 @@ export function sendPrompt(
           ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
           refuseIfTurnRunning?: boolean;
           /** Asked inside the session's queue slot, before the first key: `stop` returns `target-moved` and types nothing. */
-          recheck?: () => 'go' | 'stop' } = {},
+          recheck?: () => 'go' | 'stop';
+          /** #5670: asked once every check that types nothing has passed, just before the first character: the caller stores that
+           *  its text is about to be typed. `stop` returns `target-moved` and types nothing. Never asked, nothing was typed. */
+          beforeTyping?: () => 'go' | 'stop' } = {},
 ): Promise<SendResult> {
   const sleep = d.sleep ?? defaultSleep;
   const onDraft: OnDraft = opts.onDraft ?? 'refuse';
@@ -1684,6 +1688,7 @@ export function sendPrompt(
     // clear below is NOT run on this arm: with `--` in place, what is left to
     // make tmux refuse a literal is the session or the link failing (inferred,
     // not measured), and a clear would meet the same failure.
+    if (opts.beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
     if (carry.held !== null) carry.typed = parts;   // D-6010: from here on the box holds our text over the stash
     if (!(await typeComposedLines(d.tmux, id, parts))) return { ok: false, error: 'type-failed' };
 

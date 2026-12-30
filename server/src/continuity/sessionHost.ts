@@ -32,8 +32,9 @@ export interface SessionHost {
    *  renewal's generation number, carried for the record: the caller keeps the call idempotent on `(n, try)` by reading
    *  the receipt before any retry, and never asks twice for one try. */
   renew(sessionId: string, n: number): Promise<RenewResult>;
-  /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. */
-  deliver(sessionId: string, prompt: RenewalPrompt): Promise<DeliverResult>;
+  /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. `beforeTyping`
+   *  (#5670) is asked just before its first character, and `stop` types nothing; never asked, nothing was typed. */
+  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping): Promise<DeliverResult>;
   /** The session's context, from a fresh usage sidecar; a stale or missing one is unmeasured. */
   contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>>;
   /** The second half of the receipt: the newest fresh conversation's start (`startup`) reported since a start id, under a
@@ -55,6 +56,9 @@ export type RenewResult =
 
 /** The words of `RenewResult`, for a reader that must name each. */
 export type RenewKind = RenewResult['kind'];
+
+/** The caller's last word before a prompt's first character. */
+export type BeforeTyping = () => 'go' | 'stop';
 
 /** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. */
 export type DeliverResult =
