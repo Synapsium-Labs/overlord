@@ -280,6 +280,11 @@ describe("Linear's own words for a refusal (`said`)", () => {
     expect(Buffer.byteLength(said)).toBeLessThanOrEqual(300);
   });
 
+  it('is of the error that decided the word, not of the first', async () => {
+    const r = await rig(() => ok({ data: null, errors: [{ message: 'something new', extensions: { code: 'SOMETHING_NEW' } }, { message: 'out of bounds', extensions: { code: 'INVALID_INPUT' } }] }));
+    expect(await runCcrcOp(r.deps, WRITE)).toMatchObject({ word: 'linear-invalid', said: 'out of bounds' });
+  });
+
   it('an error with no message, and a refusal with no body, carry none', async () => {
     expect('said' in await runCcrcOp((await answering({ extensions: { code: 'INVALID_INPUT' } })).deps, WRITE)).toBe(false);
     const r = await rig(() => Promise.resolve(linearAnswer({ ok: false, status: 403, json: async () => ({ errors: [{ message: 'no' }] }) })));

@@ -363,7 +363,8 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
     // With no object yet, what is sent is the create's input, which may hold an id `planned` leaves out (a checkpoint's project, a leave ticket's state).
     const unmade = d.b === undefined || d.b.linearId === null;
     const inputs = plannedFingerprint({ ...d.planned, ...(unmade ? d.create().input : {}), teamKey: d.teamKey, workspaceId: d.workspaceId });
-    if (d.b?.state === 'failed') { failedInputs.push({ bindingId: d.b.id, inputs }); return; }
+    // Compared only when all it resolves from is here: a missing directory, status or milestone reads as null, which is no change of plan.
+    if (d.b?.state === 'failed') { if (d.ready && !d.statusMissing) failedInputs.push({ bindingId: d.b.id, inputs }); return; }
     if (!d.ready) return;
     const forced = d.b === undefined ? undefined : force.get(d.b.id);
     if (d.b?.state === 'bound' && d.b.linearId !== null) {
@@ -905,13 +906,13 @@ export type RequeueVerdict = 'stay' | 'recheck' | 'to-bound' | 'to-pending';
  * changed. A binding with a Linear object goes back to `bound` with its stored fingerprint, so the deciders emit an update
  * (or a move, or a link) and never a create; one with none goes back to `pending`.
  *
- * `linear-invalid` is Linear's refusal of the input itself, so only changed inputs send it again: time never does, and a refill only
- * asks for the comparison (`recheck`, once per fill), as it may have changed an id the input holds.
+ * A refused create (`isRefusedCreate`) is Linear's refusal of the input itself: a refill only asks for the comparison (`recheck`, once
+ * per fill), as it may have changed an id the input holds. `olderThan` is the caller's `now` less `requeueAfterMs`.
  */
 export function requeueVerdict(b: Pick<BindingRow, 'state' | 'failedAt' | 'failedWord' | 'failedInputs' | 'linearId'>, why: RequeueWhy): RequeueVerdict {
   if (b.state !== 'failed') return 'stay';
-  if (b.failedWord === 'linear-invalid' && why.kind === 'time') {
-    return why.filledAt !== null && b.failedAt !== null && b.failedAt < why.filledAt && why.filledAt >= (why.lookedAt ?? 0) ? 'recheck' : 'stay';
+  if (isRefusedCreate(b) && why.kind === 'time' && b.failedAt !== null && b.failedAt >= why.olderThan) {
+    return why.filledAt !== null && b.failedAt < why.filledAt && why.filledAt >= (why.lookedAt ?? 0) ? 'recheck' : 'stay';
   }
   const due = why.kind === 'inputs'
     ? b.failedInputs !== why.inputs
@@ -926,6 +927,15 @@ export const requeueTarget = (hasLinearId: boolean): 'to-pending' | 'to-bound' =
 
 /** The backoff steps a held step waits through (a deferral's n-th wait); also the migration's send budget. */
 export const PLAN_SYNC_BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000] as const;
+
+/** How long an unchanged refused create waits: slow, as the same input earns the same answer, and not for ever, as access or an object
+ *  may come back in Linear. */
+export const REFUSED_CREATE_RETRY_MS = 24 * 3_600_000;
+/** A create Linear refused as invalid: the binding failed `linear-invalid` and has no Linear object. */
+export const isRefusedCreate = (b: Pick<BindingRow, 'failedWord' | 'linearId'>): boolean => b.failedWord === 'linear-invalid' && b.linearId === null;
+/** How long after its failure a binding is tried again when nothing changed. */
+export const requeueAfterMs = (b: Pick<BindingRow, 'failedWord' | 'linearId'>): number =>
+  (isRefusedCreate(b) ? REFUSED_CREATE_RETRY_MS : PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1]!);
 
 /** What the sync does with a failed op, by its word (D-9222, moved as is from the sync's `onFailure`): `hold` waits and tries again,
  *  `outside-grammar` is Linear's answer outside the closed table (held, and failed `malformed` after the last backoff step),

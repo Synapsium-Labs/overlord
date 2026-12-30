@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { BindingRow, CheckpointRow, EpicRow, StoredPlan, TicketRow } from '../src/coord/planStore.js';
 import {
   adoptionVerdict, deferralOf, deferralUntil, deferralUsesBackoff, dispatchWaitVerdict, probeEpisodeText, probeRecheckDue, directoryMissed, directoryWaitVerdict, DIRECTORY_EPISODE_REFILLS, issueReadVerdict, nextDirectoryStreak, probeWaitsVerdict, plannedFingerprint, withoutPutBack, putBackTicketsOf, fitProjectName, initiativeDescription, LINEAR_PROJECT_NAME_MAX_CHARS, planSyncSteps,
-  linearFailureClass, conflictReadWord, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactsOfTeam, textVerdictOf, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
+  linearFailureClass, conflictReadWord, PLAN_SYNC_BACKOFF_MS, requeueAfterMs, requeueVerdict, requestIdOf, uuidOf, linkMarkOf, withLinkMark, textFactsOf, textRefusalOf, textFactsOfTeam, textVerdictOf, type AdoptionKind, type DeferCause, type Deferral, type AdoptionNode, type ProgrammeSnapshot, type SyncSnapshot, type SyncStep,
 } from '../src/linear/planSyncPolicy.js';
 import { givenUpReason, givenUpWord, inboundActVerdict, inboundHeld, keyWaitMail } from '../src/linear/inboundPolicy.js';
 import { LINEAR_INITIATIVE_STATUSES } from '../src/linear/hierarchyOps.js';
@@ -376,6 +376,7 @@ describe('final-review rulings: the pure verdicts (D-8182)', () => {
   });
 
   const failed = (o: Partial<BindingRow> = {}): BindingRow => bind({ localKind: 'epic', localId: 1, state: 'failed', failedAt: 1_000, failedInputs: 'in-1', ...o });
+  const refusedCreate = failed({ failedWord: 'linear-invalid', linearId: null });
   const REQUEUES: { name: string; b: BindingRow; why: Parameters<typeof requeueVerdict>[1]; verdict: ReturnType<typeof requeueVerdict> }[] = [
     { name: 'a bound binding stays', b: bind({ localKind: 'epic', localId: 1 }), why: { kind: 'time', filledAt: 5_000, olderThan: 5_000 }, verdict: 'stay' },
     { name: 'C10: a refresh after the failure, never created: back to pending', b: failed({ linearId: null }), why: { kind: 'time', filledAt: 2_000, olderThan: 0 }, verdict: 'to-pending' },
@@ -386,18 +387,39 @@ describe('final-review rulings: the pure verdicts (D-8182)', () => {
     { name: 'C10: the same inputs', b: failed(), why: { kind: 'inputs', inputs: 'in-1' }, verdict: 'stay' },
     { name: 'C10+C17: changed inputs, an object known', b: failed(), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-bound' },
     { name: 'C10: changed inputs, never created', b: failed({ linearId: null }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-pending' },
-    { name: 'linear-invalid: past the last backoff step', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: null, olderThan: 5_000 }, verdict: 'stay' },
-    { name: 'linear-invalid: a refill since the failure and the last look: only its inputs are compared again', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 2_000, olderThan: 5_000, lookedAt: 1_500 }, verdict: 'recheck' },
-    { name: 'linear-invalid: a refill already looked at', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 2_000, olderThan: 5_000, lookedAt: 2_001 }, verdict: 'stay' },
-    { name: 'linear-invalid: a refill before the failure', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 999, olderThan: 5_000 }, verdict: 'stay' },
-    { name: 'linear-invalid: the same inputs', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'inputs', inputs: 'in-1' }, verdict: 'stay' },
-    { name: 'linear-invalid: changed inputs, never created', b: failed({ failedWord: 'linear-invalid', linearId: null }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-pending' },
-    { name: 'linear-invalid: changed inputs, an object known', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-bound' },
+    { name: 'a refused create: past its own wait', b: refusedCreate, why: { kind: 'time', filledAt: null, olderThan: 5_000 }, verdict: 'to-pending' },
+    { name: 'a refused create: a refill since the failure and the last look: only its inputs are compared again', b: refusedCreate, why: { kind: 'time', filledAt: 2_000, olderThan: 0, lookedAt: 1_500 }, verdict: 'recheck' },
+    { name: 'a refused create: a refill already looked at', b: refusedCreate, why: { kind: 'time', filledAt: 2_000, olderThan: 0, lookedAt: 2_001 }, verdict: 'stay' },
+    { name: 'a refused create: a refill before the failure', b: refusedCreate, why: { kind: 'time', filledAt: 999, olderThan: 0 }, verdict: 'stay' },
+    { name: 'a refused create: the same inputs', b: refusedCreate, why: { kind: 'inputs', inputs: 'in-1' }, verdict: 'stay' },
+    { name: 'a refused create: changed inputs', b: refusedCreate, why: { kind: 'inputs', inputs: 'in-2' }, verdict: 'to-pending' },
+    { name: 'a refused update of an object that exists: a refill, as any other word', b: failed({ failedWord: 'linear-invalid' }), why: { kind: 'time', filledAt: 2_000, olderThan: 0, lookedAt: 2_001 }, verdict: 'to-bound' },
     ...['linear-forbidden', 'not-found', 'malformed', 'status-missing'].map((failedWord) => (
       { name: `${failedWord}: past the last backoff step, as before`, b: failed({ failedWord }), why: { kind: 'time' as const, filledAt: null, olderThan: 5_000 }, verdict: 'to-bound' as const })),
   ];
   it.each(REQUEUES)('requeueVerdict: $name', (row) => {
     expect(requeueVerdict(row.b, row.why)).toBe(row.verdict);
+  });
+
+  it('only a create refused as invalid waits a day; every other failure waits the last backoff step', () => {
+    const last = PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1];
+    expect(requeueAfterMs(refusedCreate)).toBe(24 * 3_600_000);
+    expect(requeueAfterMs(failed({ failedWord: 'linear-invalid' }))).toBe(last);
+    expect(requeueAfterMs(failed({ failedWord: 'not-found', linearId: null }))).toBe(last);
+  });
+
+  it('a failed binding reports no inputs while something they resolve from is missing', () => {
+    const dirOf = (s: SyncSnapshot, directory: null | Partial<NonNullable<SyncSnapshot['workspaces'][number]['directory']>>): SyncSnapshot =>
+      ({ ...s, workspaces: s.workspaces.map((w) => ({ ...w, directory: directory === null ? null : { ...w.directory!, ...directory } })) });
+    const ticket = snapBound({ cps: [cp()], tickets: [tk({ checkpointId: 1 })] }, [
+      bind({ localKind: 'checkpoint', localId: 1 }), bind({ localKind: 'ticket', localId: 1, state: 'failed', linearId: null, failedInputs: 'x' })]);
+    const epic = snap({ bindings: [bind({ localKind: 'epic', localId: 1, state: 'failed', linearId: null, failedInputs: 'x' })] });
+    expect(planSyncSteps(ticket).failedInputs).toHaveLength(1);
+    expect(planSyncSteps(dirOf(ticket, null)).failedInputs).toEqual([]);                    // no directory: no state id
+    expect(planSyncSteps(epic).failedInputs).toHaveLength(1);
+    expect(planSyncSteps(dirOf(epic, { projectStatuses: [] })).failedInputs).toEqual([]);   // no project status read
+    const cpDown = { ...ticket, bindings: ticket.bindings.map((b) => (b.localKind === 'checkpoint' ? { ...b, state: 'pending' as const, linearId: null } : b)) };
+    expect(planSyncSteps(cpDown).failedInputs).toEqual([]);                                 // no milestone id
   });
 
   it('a create refused as a conflict keeps its own word when the read after it finds nothing or is refused outside the table, and no other', () => {

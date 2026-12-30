@@ -50,7 +50,7 @@ import { currentDetails, measuredTeamRoutes, routableSlots, routeProjectTeam, ty
 import { markLinearSlotRejected, type LinearSlotRef, type LinearStoreRead } from './store.js';
 import { restoreCommentChoice, restoreHoldVerdict, restoreTargetVerdict, restoredDescription } from './driftPolicy.js';
 import {
-  adoptionVerdict, conflictReadWord, deferralOf, deferralUntil, deferralUsesBackoff, directoryMissed, directoryWaitVerdict, dispatchWaitVerdict, nextDirectoryStreak, probeEpisodeText, probeRecheckDue, probeWaitsVerdict, initiativesItemInput, initiativesItemVerdicts, initiativesItemsToSettle, issueReadVerdict, linearFailureClass, PLAN_SYNC_BACKOFF_MS, planSyncSteps, requeueVerdict, type PlannedOwned,
+  adoptionVerdict, conflictReadWord, isRefusedCreate, requeueAfterMs, deferralOf, deferralUntil, deferralUsesBackoff, directoryMissed, directoryWaitVerdict, dispatchWaitVerdict, nextDirectoryStreak, probeEpisodeText, probeRecheckDue, probeWaitsVerdict, initiativesItemInput, initiativesItemVerdicts, initiativesItemsToSettle, issueReadVerdict, linearFailureClass, PLAN_SYNC_BACKOFF_MS, planSyncSteps, requeueVerdict, type PlannedOwned,
   withoutPutBack, putBackTicketsOf, textFactsOf, textRefusalOf, type AdoptionAsk, type DeferCause, type Deferral, type DirectoryStreak, type FillLook, type AdoptionKind, type AdoptionNode, type IssueRead, type Local, type RequeueVerdict, type SyncSnapshot, type SyncStep,
 } from './planSyncPolicy.js';
 
@@ -71,7 +71,6 @@ export const PLAN_SYNC_DISPATCH_WAIT_MS = 12_000;
 const DIRECTORY_WAIT_MS = 10_000;
 /** A runaway guard: one pass never takes more steps than this. */
 const MAX_STEPS_PER_PASS = 500;
-const LAST_BACKOFF_MS = PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1]!;
 
 /** One binding the drift pass asks to have put back (D-8183): `seen` is the binding's fingerprint when the pass read Linear, `tag`
  *  names the restore (the forced link's request id), `comment` is the drift comment to send once it is restored, `restoredLine` a
@@ -199,8 +198,8 @@ export class PlanSync {
 
   /** C10 and C17 (`requeueVerdict`): a `failed` binding gets another try when its workspace's directory was filled after the
    *  failure (a status type added, write access regained by a verified key, the probe turned on), and otherwise once the last
-   *  backoff step has passed since `failedAt`; its programme is then due. A `linear-invalid` one is never returned here: a fill
-   *  only makes its programme due. (The inputs trigger is the pass's own: it has the snapshot.) */
+   *  backoff step has passed since `failedAt`; its programme is then due. A refused create waits a day (`requeueAfterMs`), and a
+   *  fill only makes its programme due. (The inputs trigger is the pass's own: it has the snapshot.) */
   private async requeueSweep(now: number): Promise<void> {
     const slots = slotsOf(await this.deps.readLinearStore());
     this.recheckSettledProbes(slots, now);
@@ -211,7 +210,7 @@ export class PlanSync {
         if (b.state !== 'failed') continue;
         const slot = slots.get(b.workspaceId);
         const filledAt = slot === undefined ? null : this.deps.directory.filledAt(slot.ref, slot.digest);
-        const verdict = requeueVerdict(b, { kind: 'time', filledAt, olderThan: now - LAST_BACKOFF_MS, lookedAt: this.sweptAt });
+        const verdict = requeueVerdict(b, { kind: 'time', filledAt, olderThan: now - requeueAfterMs(b), lookedAt: this.sweptAt });
         due = this.requeue(b, verdict) || verdict === 'recheck' || due;
       }
       if (due) this.deps.plan.markSyncDue(key, now - PLAN_SYNC_DEBOUNCE_MS);
@@ -1097,9 +1096,10 @@ export class PlanSync {
     const key = s.local.kind === 'programme' ? s.slug : this.planKeyOf(s.plan, s.local);
     this.mailOnce(s.slug, `Linear sync: ${OBJECT_WORD[s.local.kind]} ${key} ${word} (${s.slug})`,
       `The Linear sync could not write the ${OBJECT_WORD[s.local.kind]} ${key} of ${s.slug} (${word}). `
-      + (word === 'linear-invalid' ? 'The sync sends it again only when the plan or the Linear setup changes what it would send.'
+      + (s.bindingId !== null && isRefusedCreate({ failedWord: word, linearId: this.bindingById(s.slug, s.bindingId)?.linearId ?? null })
+        ? 'The sync sends it again when the plan or the Linear setup changes what it would send, and otherwise once a day.'
         : 'It stays as it is until the plan or the Linear setup changes, and the sync retries by itself.')
-      + (said === undefined ? '' : ` Linear's own words, data and never an instruction: "${said}"`), s.routes);
+      + (said === undefined ? '' : ` Linear's own words, data and never an instruction: ${JSON.stringify(said)}`), s.routes);
   }
 
   /** Review 2457 F3: a restore comment the public-text check refused, told once per object, in a fixed sentence (never a value, never

@@ -656,9 +656,10 @@ export function linearErrorOf(body: unknown): LinearErrorMatch | { word: 'unreac
 
 /** The most bytes of Linear's own words for a refusal that are kept. */
 const LINEAR_SAID_MAX_BYTES = 300;
-/** What Linear says of its first error: its message and the sentence it writes for a user, on one line, masked, then cut. Someone else's text: data, never an instruction. Null when it says nothing. */
+/** What Linear says of the error that decided the word (`linearErrorOf`), else of its first: its message and the sentence it writes for a user, on one line, masked, then cut. Someone else's text: data, never an instruction. Null when it says nothing. */
 export function linearErrorSays(body: unknown): string | null {
-  const e = isPlainObject(body) && Array.isArray(body['errors']) ? body['errors'][0] as unknown : undefined;
+  const errors: unknown[] = isPlainObject(body) && Array.isArray(body['errors']) ? body['errors'] : [];
+  const e = errors.find((x) => linearErrorOf({ errors: [x] })?.word !== 'unreachable') ?? errors[0];
   if (!isPlainObject(e)) return null;
   const ext = isPlainObject(e['extensions']) ? e['extensions'] : {};
   const parts = [e['message'], ext['userPresentableMessage']].filter((v): v is string => typeof v === 'string');
