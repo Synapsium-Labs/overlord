@@ -192,6 +192,18 @@ describe.runIf(LINUX)('the staging program', () => {
     expect(twgGrantMayRemain(report)).toBe(false);
   }, 60_000);
 
+  it.each([
+    ['the first slot\'s, emptied after the copy has signed out', "if (slot === 'first' && words.startsWith('jira project list') && before.includes('copy logout')) fs.rmSync(conf);", { slot: 'first', answered: true, exit: 0 }],
+    ['the copy\'s, left empty by a first sign-out that failed', "if (slot === 'copy' && words === 'logout' && !before.includes('copy logout')) { fs.rmSync(conf); done = true; process.exitCode = 1; }", { slot: 'copy', answered: true, exit: 0 }],
+  ])('excuses an empty listing only of a slot that has itself answered a sign-out: %s', async (_name, more, out) => {
+    own();
+    const report = await rig({ more }).go('full');
+    expect(report.slot).toEqual([]);
+    expect(readable(report.slot)).toBe(true);
+    // The sign-out that follows the empty listing runs all the same.
+    expect(report.logout).toContainEqual(out);
+  }, 60_000);
+
   const HANGS = "done = true; fs.writeFileSync(D + '/hung', ''); setInterval(() => {}, 1000);";
   it('signs out of every open slot and sends the report where the last step cannot be shown', async () => {
     const r = rig({ more: `if (slot === 'skills') { fs.rmSync(D + '/run/state.json'); fs.mkdirSync(D + '/run/state.json'); ${HANGS} }` });

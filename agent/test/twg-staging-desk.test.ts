@@ -226,6 +226,15 @@ describe('the service\'s start', () => {
     expect(r.unit.stops).toBe(0);
     expect(r.desk.held()).toBe(false);
   });
+  it('removes the values of a run whose unit was still found, once its stop has ended it, and holds the box no longer', async () => {
+    const r = rig();
+    r.unit.live = true;
+    writeFileSync(r.input, 'run\tfull\n');
+    await r.desk.start();
+    expect(r.unit.stops).toBe(1);
+    expect(existsSync(r.input)).toBe(false);
+    expect(r.desk.held()).toBe(false);
+  });
   it('says so when a former run\'s values cannot be removed, and gives the box back all the same, whether the unit was found or not', async () => {
     for (const live of [false, true]) {
       const r = rig({ deafTo: 1 });
