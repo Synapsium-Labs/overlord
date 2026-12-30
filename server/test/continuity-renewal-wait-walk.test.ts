@@ -304,6 +304,11 @@ describe.each(['coordinator', 'overlord'] as const)('the wait of a refused renew
     const l = await world(who); await l.refused(says(BUSY)); l.x.before = () => step(true); await l.go(PERIOD);
     expect(l.gen().state).not.toBe('clearing'); expect(l.calls).toHaveLength(1);
     l.close();
+    // It begins no 10 minutes of its own: failing all along, the renewal stops at the same limit.
+    const s = await world(who); const was = shown(s); const from = await s.refused(says(BUSY)); s.x.before = () => step(false);
+    await s.go(from + LIMIT - 1 - s.now()); expect(s.gen()).toMatchObject({ state: 'clearing', deadlineAt: from + LIMIT });
+    s.wait(1); await s.pass(); expect(shown(s)).toEqual(was); expect(s.calls).toHaveLength(1); expect([s.items(), s.stays()]).toEqual([0, 0]);
+    s.close();
   });
 
   it('a pane ccd cannot read, or a dialog it finds open, waits too, though the server reads the session idle all along', async () => {
@@ -447,6 +452,7 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
     for (const error of ['verify-failed', 'not-alive'] as const) {
       const w = await replying(who); w.x.pane = () => ({ ok: false, error }); await w.go(PERIOD);
       expect(w.gen(), error).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
+      expect(w.logs.some((l) => l.includes(`the first-prompt was not delivered (${error})`)), error).toBe(true);
       await w.go(45_000); expect(w.gen().state, error).toBe('degraded'); expect(w.typed.filter((k) => k === 'owed'), error).toHaveLength(error === 'verify-failed' ? 1 : 0);
       w.close();
     }
