@@ -255,6 +255,8 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
         if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
         asked.push(now);
         const no = answers[0] ?? (replying() ? refusal : null);
+        // ccd reads the marker file and then answers, so the file already says what the answer does. The server's reads are behind again from the next pass.
+        if (no === refusal && refusal.startsWith('marker')) { const behind = s.hidden; s.hidden = false; write(); s.hidden = behind; }
         if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
         restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
         write(); started();
@@ -323,16 +325,18 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
         read.push(['an idle session asked for its note', `${ms} ms on`, `${x.asked.length} restart calls`]); want.push(['an idle session asked for its note', `${ms} ms on`, `${calls} restart calls`]);
         await x.close();
       }
+      // In the last case the server restarts in the wait, and the new one still owes the restart when the reply ends.
       // `busy` waits whatever its detail: ccd says it for a pane it cannot read and for an open dialog too, in the words below.
       for (const [name, word, how, detail] of [
         ['ccd refuses with the turn marker, then the server sees the reply', 'marker', 'seen', undefined], ['ccd refuses with the turn marker, and the server reads idle all along', 'marker', 'hidden', undefined],
         ['ccd cannot read the pane, and the server reads idle all along', 'busy', 'hidden', 'pane-unreadable: tmux capture-pane rc=1'],
         ['ccd sees a dialog open, and the server reads idle all along', 'busy', 'hidden', 'no-box: no input box on screen, a dialog is open'], ['the handover deadline passes in the reply', 'marker', 'deadline', undefined],
+        ['the server restarts in the wait, and then the reply ends', 'busy', 'restart', undefined],
       ] as const) {
         const x = await world({ word, detail, soft: how === 'deadline' });
         let t = 0;
         if (how === 'deadline') { await x.askedForNote(); t = now; await x.go(60_000); x.s.until = now + 220_000; } else { await x.refusedFirst(); x.s.hidden = how === 'hidden'; x.s.until = now + 190_000; }
-        const end = x.s.until; await x.go(480_000);
+        const end = x.s.until; if (how === 'restart') { await x.go(60_000); await x.restart(); } await x.go(480_000);
         // After ccd's first refusal the server does not ask again while it reads the session as busy itself. Where it reads idle it may. The first call is not held
         // back: at the handover deadline it is made in a reply the server can see.
         must(how !== 'seen' || x.asked.slice(1).every((t) => t >= end), `${name}: no second call while the server sees the reply, not ${x.asked.map((t) => t - end).join(', ')} ms from its end`);
@@ -358,7 +362,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     /** One coordinator on a fixture home, behind the real watcher, host adapter, mail gate and doors. Only the pane and ccd are played. */
     const world = async (o: { was?: 'verified' | 'not verified' | 'failed'; word?: 'marker' | 'busy'; detail?: string; soft?: boolean }) => {
       const home = mkTmp('ccrc-busy-restart-'); const reg = path.join(home, '.cc-sessions'); const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db'))); const t0 = now; const token = 'f'.repeat(64);
-      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed', marker: '' };
+      const s = { uuid: OLD, box: '', ctx: 20_000, started: t0 - 3_600_000, since: t0 - 600_000, until: 0, hidden: false, after: 0, n: 0, read: 0, right: o.was !== 'failed', marker: '', gone: false };
       const typed: { text: string; at: number; inReply: boolean }[] = []; const asked: number[] = []; const restarted: number[] = []; const taken: number[] = [];
       const replying = (): boolean => now < s.until;
       const file = (name: string, value: unknown): void => { const at = path.join(home, name); mkdirSync(path.dirname(at), { recursive: true }); writeFileSync(at, typeof value === 'string' ? value : JSON.stringify(value)); };
@@ -398,6 +402,9 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
         if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
         asked.push(now);
         const no = answers[0] ?? (replying() ? refusal : null);
+        // ccd reads the marker file and then answers, so the file already says what the answer does. The server's reads are behind again from the next pass.
+        if (no === refusal && refusal.startsWith('marker')) { const behind = s.hidden; s.hidden = false; write(); s.hidden = behind; }
+        if (answers[0] !== undefined && s.marker === '') { lasts(answers[0], s.gone); write(); }
         if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
         restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
         write(); started();
@@ -468,34 +475,41 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
     const read: string[][] = []; const want: string[][] = []; let done = false;
     try {
       // The controls: a refusal that lasts ends the renewal at once and is not tried again inside the wait. ccd is the first to see it: the server read an idle session just before.
+      // ccd says the same of a marker file that is gone as of one it cannot read, and the server tells them apart, so both are played, here and after a wait.
       const lasting = ['marker — the turn marker reads nothing readable, not done', 'marker — the turn marker reads failed, not done', `opted-out — ${ID} carries a no-roll marker`, `held — ${ID} is held: a program has declared it is mid-flight here`];
-      for (const line of lasting) {
-        const x = await world({}); x.answers.push(line); x.s.ctx = 900_000;
+      const plays = [...lasting.map((l) => [l, false] as const), [lasting[0]!, true] as const];
+      for (const [line, gone] of plays) {
+        const name = `${line}${gone ? ', the marker file gone' : ''}`; const x = await world({}); x.answers.push(line); x.s.gone = gone; x.s.ctx = 900_000;
         await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing'); const held = x.mail();
-        await x.until('ccd is asked', () => x.asked.length > 0); x.lasts(line);
-        must(JSON.stringify(await x.shown()) === JSON.stringify(x.was), `${line}: the renewal ends at once, not ${JSON.stringify(await x.shown())}`);
-        await x.go(540_000, 60_000); must(x.asked.length === 1 && x.taken.filter((d) => d === held).length === 1, `${line}: one call, and the held message once`);
+        await x.until('ccd is asked', () => x.asked.length > 0);
+        must(JSON.stringify(await x.shown()) === JSON.stringify(x.was), `${name}: the renewal ends at once, not ${JSON.stringify(await x.shown())}`);
+        await x.go(540_000, 60_000); must(x.asked.length === 1 && x.taken.filter((d) => d === held).length === 1, `${name}: one call, and the held message once`);
         await x.close();
       }
       // The server looks every 30 seconds, so one arm has its last look a millisecond short of the limit, and the others look at the limit exactly: it has passed then,
-      // for a session that is still busy and for one whose reply ends at that very moment.
+      // for a session that is still busy and for one whose reply ends at that very moment. In the last arm the server restarts just before the limit and first looks
+      // 30 seconds after it, and stops then.
       for (const [was, word, restart, how] of [['verified', 'marker', false, 'short'], ['verified', 'marker', false, 'idle'], ['not verified', 'busy', false, 'busy'], ['failed', 'marker', false, 'busy'], ['verified', 'busy', true, 'busy'],
-        ['verified', 'busy', true, 'visible']] as const) {
-        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}${how === 'visible' ? ' with the reply in its sight' : ''}${how === 'idle' ? ', idle as the limit passes' : ''}`;
+        ['verified', 'busy', true, 'visible'], ['verified', 'busy', false, 'again'], ['verified', 'busy', true, 'late']] as const) {
+        const name = `${was}, refused ${word}${restart ? ', the server restarted in the wait' : ''}${how === 'visible' ? ' with the reply in its sight' : ''}${how === 'idle' ? ', idle as the limit passes' : ''}${how === 'again' ? ', then by a second reply that began as the first ended' : ''}${how === 'late' ? ' and again as the limit passes' : ''}`;
         // A log line's form: the fixture's own path, which says busy, taken out, and its numbers put aside.
         const x = await world({ was, word }); const form = (l: string): string => l.split(x.home).join('').replace(/\d+/g, '#'); const heardBefore = heard.length;
+        // What the session has on record as a failed renewal: its stays in `degraded` that no check has cleared, and the mail that tells it of one.
+        const failures = (): string => { const r = x.coord.degradeStaysOf(ID); return `${r.ok ? r.rows.length : r.detail} failures, ${x.coord.outstandingMailFor(ID).filter((m) => m.subject.includes('degraded')).length} told`; }; const had = failures();
         const held = await x.refusedFirst(); const from = x.asked[0]!; const before = x.typed.length;
         // Where the server reads idle for the first five minutes, ccd may refuse again and again: the limit still runs from the first time. Across a server
         // restart it reads idle for a minute longer, so the new server is refused as well, and that refusal is not the first.
-        // In the last arm it sees the reply all along, so the new server is not refused at all, and the limit runs on what the old one left.
+        // In the `visible` arm it sees the reply all along, so the new server does not ask at all, and the limit runs on what the old one left.
+        // `again`: one reply ends and the next begins at once, so the server reads idle for one look. The limit still runs from ccd's first refusal.
         x.s.hidden = was === 'failed' || (restart && how !== 'visible'); await x.go(300_000, 60_000); if (restart) await x.restart(); else x.s.hidden = false;
-        await x.pass(60_000); x.s.hidden = false; await x.go(180_000, 60_000); if (how === 'short') await x.pass(59_999);
+        await x.pass(60_000); x.s.hidden = how === 'again'; await x.pass(60_000); x.s.hidden = false; await x.go(120_000, 60_000); if (how === 'short') await x.pass(59_999);
         must(now === from + (how === 'short' ? 599_999 : 540_000), 'the last pass before the limit');
-        read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`]); want.push([name, 'just before', 'renewing', '0 typed']);
+        read.push([name, 'just before', (await x.shown()).phase as string, `${x.typed.length - before} typed`, how === 'visible' ? `${x.asked.length} calls in all` : 'calls not counted', failures()]);
+        want.push([name, 'just before', 'renewing', '0 typed', how === 'visible' ? '1 calls in all' : 'calls not counted', had]);
         const lines = heard.length; const known = heard.slice(heardBefore).map(form); const calls = x.asked.length; if (how === 'idle') x.s.until = from + 600_000;
-        await x.pass(how === 'short' ? 30_001 : 60_000); const stopped = now; must(how === 'short' || stopped === from + 600_000, 'a pass at the limit exactly');
-        read.push([name, 'just after', JSON.stringify(await x.shown()), heard.slice(lines).some((l) => l.includes(ID) && form(l).includes('busy') && !known.includes(form(l)) && !/try \d+: refused/.test(l)) ? 'the reason: busy' : 'no reason']);
-        want.push([name, 'just after', JSON.stringify(x.was), 'the reason: busy']);
+        if (how === 'late') await x.restart(); await x.pass(how === 'short' ? 30_001 : how === 'late' ? 90_000 : 60_000); const stopped = now; must(how === 'short' || stopped === from + (how === 'late' ? 630_000 : 600_000), 'a pass at the limit exactly, or 30 seconds after it');
+        read.push([name, 'just after', JSON.stringify(await x.shown()), heard.slice(lines).some((l) => l.includes(ID) && form(l).includes('busy') && !known.includes(form(l)) && !/try \d+: refused/.test(l)) ? 'the reason: busy' : 'no reason', failures()]);
+        want.push([name, 'just after', JSON.stringify(x.was), 'the reason: busy', had]);
         if (how !== 'idle') x.s.until = now + 10_000; await x.go(stopped + 570_000 - now);
         read.push([name, 'its held message', `${x.taken.filter((d) => d === held).length} taken`, `${x.typed.length - before} typed`, `${x.asked.length - calls} calls in the pause`]);
         want.push([name, 'its held message', '1 taken', '1 typed', '0 calls in the pause']);
@@ -504,8 +518,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
       }
       // A refusal that lasts ends a wait that has begun, too: the reply that kept ccd busy ends, and what ccd says next is true on disk as well.
       // A server that reads that for itself may end the wait without asking again, and one that asks once a minute has asked by then.
-      // ccd says the same of a marker file that is gone as of one it cannot read, and the server tells them apart, so both are played.
-      for (const [line, gone] of [...lasting.map((l) => [l, false] as const), [lasting[0]!, true] as const]) {
+      for (const [line, gone] of plays) {
         const name = `refused busy, then ${line}${gone ? ', the marker file gone' : ''}`; const x = await world({}); const held = await x.refusedFirst(); const calls = x.asked.length;
         x.lasts(line, gone); x.s.until = now; await x.go(90_000); const more = x.asked.length - calls;
         read.push([name, '90 seconds later', JSON.stringify(await x.shown()), more > 1 ? `${more} further calls` : 'at most 1 further call', `${x.taken.filter((d) => d === held).length} taken`]);
@@ -644,12 +657,13 @@ it.fails('the first prompt of a session still replying after its restart is sent
     };
     const read: string[][] = []; const want: string[][] = []; let done = false;
     try {
-      // The new conversation has 45 seconds to read its card. Two of the replies outlast that, and the prompt is still owed when they end.
-      for (const [name, after, hidden] of [['idle at once', 0, false], ['a short reply, and the server sees it', 40_000, false], ['a long reply, and the server sees it', 90_000, false],
-        ['a long reply, and only the host sees it', 90_000, true]] as const) {
+      // The new conversation has 45 seconds to read its card. Three of the replies outlast that, and the prompt is still owed when they end,
+      // also when the server restarts in the reply.
+      for (const [name, after, hidden, again] of [['idle at once', 0, false, false], ['a short reply, and the server sees it', 40_000, false, false], ['a long reply, and the server sees it', 90_000, false, false],
+        ['a long reply, and only the host sees it', 90_000, true, false], ['a long reply, and the server restarts in it', 90_000, false, true]] as const) {
         const x = await world({}); x.s.after = after; x.s.ctx = 900_000; await x.until('it is renewing', async () => (await x.shown()).phase === 'renewing');
         x.s.hidden = hidden; await x.until('it is restarted', () => x.restarted.length > 0); const end = x.restarted[0]! + after;
-        await x.go(240_000);
+        if (again) { await x.go(30_000); await x.restart(); } await x.go(240_000);
         const first = x.typed.filter((t) => t.at >= x.restarted[0]! && t.text.includes('take the next steps your card ends with')); const g = await x.shown();
         const row = [name, `sent ${first.length} times`, first.every((t) => !t.inReply && t.at >= end) ? 'outside a reply' : 'into the reply', `generation ${String(g.n)} ${g.phase}, ${g.check}`];
         if (after === 0) must(row.join() === [name, 'sent 1 times', 'outside a reply', 'generation 2 at rest, none owed'].join(), `an idle session takes its first prompt: ${row.join()}`);
@@ -708,6 +722,8 @@ it.fails('a renewal that completes or stops keeps its messages, run, worker, not
         if (argv[0] !== 'hibernate' || !argv.includes('--fresh')) return say(0);
         asked.push(now);
         const no = answers[0] ?? (replying() ? refusal : null);
+        // ccd reads the marker file and then answers, so the file already says what the answer does. The server's reads are behind again from the next pass.
+        if (no === refusal && refusal.startsWith('marker')) { const behind = s.hidden; s.hidden = false; write(); s.hidden = behind; }
         if (no !== null) return say(3, `ccd: session-busy: ${no}; nothing was touched\n`);
         restarted.push(now); s.n += 1; s.uuid = `${String(s.n).repeat(8)}-1111-4111-8111-111111111111`; s.ctx = 20_000; s.started = now; s.since = now; s.until = now + s.after;
         write(); started();
