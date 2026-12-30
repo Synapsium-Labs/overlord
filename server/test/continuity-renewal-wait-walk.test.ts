@@ -11,6 +11,7 @@ import type { GenReadings } from '../src/continuity/generationsLane.js';
 import type { DrainRead } from '../src/continuity/renewalDrain.js';
 import type { BeforeRenewAnswer } from '../src/continuity/renewalPreCall.js';
 import type { CcdResult } from '../src/coord/ports.js';
+import type { SessionVerdict } from '../src/exec.js';
 import type { SendResult } from '../src/inject/send.js';
 import { cardShown } from './sim/cardShown.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -62,6 +63,8 @@ async function world(who: Who) {
     ccd: (): CcdResult => ccd(0),
     /** What the pane answers a prompt. */
     pane: (): SendResult => ({ ok: true }),
+    /** Whether the session itself is there, asked apart from any look at its pane. */
+    session: async (): Promise<SessionVerdict> => ({ verdict: 'live' }),
     /** Runs between the claim and the call, as whatever else is on the session's queue does. */
     between: (): void => undefined,
     /** Runs while a prompt looks at the pane, before its first key, and right after that key. */
@@ -105,6 +108,7 @@ async function world(who: Who) {
       },
     });
     await m.acts.runRenewalActs({ coord: s, host, now: () => wall, log: (l) => { logs.push(l); }, memo: kept.memo, mail: () => true, designationPrompted: () => x.designated, beforeRenew: async () => x.before(),
+      sessionVerdict: () => x.session(),
       turns: { locked: (_id, fn) => fn(), call: (_id, _hold, fn) => { x.between(); return fn(); } } }, r.planned);
   };
   if (who === 'overlord') {
@@ -136,6 +140,11 @@ async function world(who: Who) {
       kept = { retried: new Set(), emptyTries: new Map() as never, memo: new Set() };
     },
     sql: (q: string): void => { s.db.exec(q); },
+    /** The Overlord is retired; answers its generation's row as that leaves it. */
+    retire: (): unknown => {
+      const { id } = gen(); s.db.exec('BEGIN'); m.rows.endOverlordGeneration(s.db, ID, wall); s.db.exec('COMMIT');
+      return { ...s.db.prepare('SELECT state, promptWaitsSince, deadlineAt FROM continuity_generations WHERE id = ?').get(id) };
+    },
     /** What the lane's own gather reads for this session, its drain counted. */
     gather: async (): Promise<{ drain: DrainRead | undefined; drains: number }> => {
       let drains = 0;
@@ -255,7 +264,7 @@ describe.each(['coordinator', 'overlord'] as const)('the wait of a refused renew
     w.close();
   });
 
-  it('a drain that is not read never holds the first call, never allows a second, and does not move the limit', async () => {
+  it('a drain that is not read never holds the first call, holds the next one while the newest call was refused, and does not move the limit', async () => {
     const w = await world(who); const from = await w.refused(says(WORKING)); w.x.ccd = () => ccd(0);
     for (const drain of [undefined, { held: true, reason: 'unmeasured' }] as const) {
       w.x.sees = () => ({ drain: drain as DrainRead | undefined, turn: mark('done') });
@@ -448,9 +457,27 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
     }
   });
 
-  it('a prompt that waited is owed no more once a key was pressed, nor behind a session that is gone: the ordinary window begins', async () => {
+  it('one look at the pane that failed is not a session that is gone: the prompt stays owed, and is typed once when the pane reads idle', async () => {
+    const readings: Record<string, () => Promise<SessionVerdict>> = {
+      'the session is there': async () => ({ verdict: 'live' }),
+      'whether it is there could not be read': async () => ({ verdict: 'unknown', detail: 'link dropped' }),
+      'the question itself failed': async () => { throw new Error('link dropped'); },
+    };
+    for (const [name, session] of Object.entries(readings)) {
+      const w = await replying(who); await w.go(300_000); const since = w.gen().promptWaitsSince; expect(since, name).not.toBeNull();
+      w.x.pane = () => ({ ok: false, error: 'not-alive' }); w.x.session = session; await w.go(PERIOD);
+      expect(w.gen(), name).toMatchObject({ state: 'carded', promptWaitsSince: since, deadlineAt: null, renudged: false }); expect(w.typed, name).toEqual([]);
+      w.x.pane = () => ({ ok: true }); await w.go(PERIOD);
+      expect(w.typed, name).toEqual(['owed']); expect(w.gen(), name).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
+      w.wait(10_000); w.readCard(); await w.go(PERIOD);
+      expect(w.gen().state, name).toBe('probing'); expect(w.typed, name).toEqual(['owed']); expect([w.items(), w.stays()], name).toEqual([0, 0]);
+      w.close();
+    }
+  });
+
+  it('a prompt that waited is owed no more once a key was pressed, nor behind a session that is measured gone: the ordinary window begins', async () => {
     for (const error of ['verify-failed', 'not-alive'] as const) {
-      const w = await replying(who); w.x.pane = () => ({ ok: false, error }); await w.go(PERIOD);
+      const w = await replying(who); w.x.pane = () => ({ ok: false, error }); w.x.session = async () => ({ verdict: error === 'not-alive' ? 'gone' : 'live' }); await w.go(PERIOD);
       expect(w.gen(), error).toMatchObject({ promptWaitsSince: null, deadlineAt: w.now() + 45_000 });
       expect(w.logs.some((l) => l.includes(`the first-prompt was not delivered (${error})`)), error).toBe(true);
       await w.go(45_000); expect(w.gen().state, error).toBe('degraded'); expect(w.typed.filter((k) => k === 'owed'), error).toHaveLength(error === 'verify-failed' ? 1 : 0);
@@ -499,6 +526,12 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
     }
   });
 });
+it('an Overlord retired while its first prompt waits leaves an ended generation that waits for nothing', async () => {
+  const w = await replying('overlord'); await w.go(120_000); expect(w.gen().promptWaitsSince).not.toBeNull();
+  expect(w.retire()).toEqual({ state: 'ended', promptWaitsSince: null, deadlineAt: null });
+  w.close();
+});
+
 /** Renewed, and the first prompt answered `pane` at once. */
 async function replyingNot(who: Who, pane: SendResult): Promise<World> {
   const w = await world(who); w.x.pane = () => pane; w.x.full = true;

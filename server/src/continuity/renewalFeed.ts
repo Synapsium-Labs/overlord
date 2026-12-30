@@ -349,11 +349,17 @@ export function waitStopWords(calls: readonly StoredCall[]): string | null {
 }
 
 /** Is the first prompt still owed after this answer (#5670)? A conversation that is replying begins the wait. Once it `waits`, every
- *  answer that came before a key was pressed (`typed` false) keeps it, but for a session that is gone, which has the ordinary window:
- *  nothing else would ever give up on it. */
-export function firstPromptWaits(answer: DeliverResult, waits: boolean, typed: boolean): boolean {
+ *  answer that came before a key was pressed (`typed` false) keeps it, but for a session measured `gone`, which has the ordinary
+ *  window: no later look would find it. `gone` is asked only where `firstPromptAsksGone` says so. */
+export function firstPromptWaits(answer: DeliverResult, waits: boolean, typed: boolean, gone: boolean): boolean {
   if (!waits) return answer.kind === 'refused' && answer.reason === 'turn-running';
-  return !typed && !(answer.kind === 'refused' && answer.reason === 'not-alive');
+  return !typed && !gone;
+}
+
+/** Must the session itself be asked for before a first prompt that waits is judged (#5670)? `not-alive` alone does not say it is
+ *  gone: one look at the pane that failed gives the same answer. */
+export function firstPromptAsksGone(answer: DeliverResult, waits: boolean, typed: boolean): boolean {
+  return waits && !typed && answer.kind === 'refused' && answer.reason === 'not-alive';
 }
 
 /** One act the lane takes for a generation: the port's calls, the system mail, the checkpoint, the item and the hold-off. */

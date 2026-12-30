@@ -1,7 +1,7 @@
 // `sendPrompt`'s `beforeTyping` (#5670): asked once, after every check that types nothing has passed and before the first character,
 // so a caller can store that its text is about to be typed. A pane that refuses is never asked about.
 import { describe, expect, it } from 'vitest';
-import { renewalHostOf } from '../src/continuity/renewalWiring.js';
+import { renewalActsOf, renewalHostOf } from '../src/continuity/renewalWiring.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, type SendResult } from '../src/inject/send.js';
@@ -57,5 +57,18 @@ describe('sendPrompt asks beforeTyping just before the first character', () => {
       expect(await host.deliver('lane-a-proj', key, () => { asked += 1; return 'stop'; }), key).toEqual({ kind: 'refused', reason: 'target-moved' });
       expect(asked, key).toBe(1);
     }
+  });
+  it.each([
+    ['tmux says the session is gone', "can't find session: cc-lane-a-proj", 1], ['tmux gives no such answer', 'error connecting to the server', 0],
+  ] as const)('the renewal wiring asks tmux itself once a pane cannot be read: %s', async (_name, stderr, windows) => {
+    // The pane cannot be read in either case, so only the second question tells them apart.
+    const run: Runner = async (_cmd, args) => ({ ran: true, code: 1, stdout: '', stderr: args[0] === 'has-session' ? stderr : "can't find pane" });
+    const target = { genId: 7, identity: 'lane-a-proj', sessionId: 'lane-a-proj', role: 'coordinator', n: 2, startId: 1, episode: 0 };
+    let begun = 0;
+    const coord = { startsOf: () => ({ ok: true, rows: [] }), beginCardWindow: () => { begun += 1; return { changed: true }; },
+      liveGenerations: () => ({ ok: true, rows: [{ id: 7, sessionId: 'lane-a-proj', state: 'carded', walk: 'live', promptWaitsSince: 1 }] }) };
+    const wiring = renewalActsOf({ tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
+    await wiring.run([{ target, act: { kind: 'first-prompt' } }] as never);
+    expect(begun).toBe(windows);
   });
 });

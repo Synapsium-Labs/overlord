@@ -794,15 +794,15 @@ export function oweForOpenRenewInTx(db: DatabaseSync, at: number, sessionId: str
 }
 
 /** Retire's writer (Overlord designation A, F4): end the live `overlord` generation of `sessionId` with outcome `retired`, as a mint
- *  ends one (state, outcome, walk and deadlines), so a later designate's first mint finds no live `overlord` row. A pending rebind's
- *  body mints under its own id until it goes live (`roleOf.ts#identityOf`), so that identity is ended too when its attempt fails
- *  or is cancelled (designation B). It runs INSIDE the caller's transaction and opens none, and stamps each generation it ends
+ *  ends one (state, outcome, walk, deadlines and a first prompt that waited), so a later designate's first mint finds no live
+ *  `overlord` row. A pending rebind's body mints under its own id until it goes live (`roleOf.ts#identityOf`), so that identity is
+ *  ended too when its attempt fails or is cancelled (designation B). It runs INSIDE the caller's transaction and opens none, and stamps each generation it ends
  *  `ended` at `at` there (a refused stamp throws, so the caller's transaction rolls back). A renewal it cuts short owes the
  *  live check first, where one of its calls may have ended the conversation (`oweForOpenRenewInTx`, #5670). */
 export function endOverlordGeneration(db: DatabaseSync, sessionId: string, at: number): { changed: boolean } {
   oweForOpenRenewInTx(db, at, sessionId);
   const ended = stmt(db, "UPDATE continuity_generations SET state = 'ended', outcome = 'retired', walk = NULL, deadlineAt = NULL, "
-    + "shadowDeadlineAt = NULL WHERE identity IN ('overlord', ?) AND sessionId = ? AND state <> 'ended' RETURNING id").all(sessionId, sessionId) as { id: number }[];
+    + "shadowDeadlineAt = NULL, promptWaitsSince = NULL WHERE identity IN ('overlord', ?) AND sessionId = ? AND state <> 'ended' RETURNING id").all(sessionId, sessionId) as { id: number }[];
   for (const g of ended) stampGeneration(db, Number(g.id), 'ended', at);
   return { changed: ended.length > 0 };
 }

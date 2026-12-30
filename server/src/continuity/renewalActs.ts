@@ -47,7 +47,7 @@ import { endsConversation, generationStep, type GenEvent } from './generationMac
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
-  firstPromptWaits, handoverInRenewal,
+  firstPromptAsksGone, firstPromptWaits, handoverInRenewal,
   itemAboutOf, itemWordsOf, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemStanding,
   degradeItemOwed, degradeItemStands, degradeNoticeBody, degradeNoticeSubject, degradeStreakOf, degradeTakesStreak, degradedItemsToSettle,
   renewalItemKindOf, renewalSessionPrefix,
@@ -58,6 +58,7 @@ import {
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
+import type { SessionVerdict } from '../exec.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
 
@@ -103,6 +104,9 @@ export interface RenewalActsDeps {
    *  357, fix B and fix round 1, F3; `overlordStartSteps.ts#recordFirstPrompts`)? Then the mint's first prompt is not typed
    *  again. A Create types none (Overlord wave 392). Absent: never (a test, a box with no designation). */
   readonly designationPrompted?: (sessionId: string, genId: number) => boolean;
+  /** Is the session itself there (#5670)? Asked when a look at the pane of a first prompt that waits answered `not-alive`. Only
+   *  `gone` is gone: `unknown`, a throw, and no reader at all (a test) are not, so the prompt stays owed. */
+  readonly sessionVerdict?: (sessionId: string) => Promise<SessionVerdict>;
   /** The renew act's turns (the header). Absent: each step runs as it is, in the same order (a test with no serialiser). */
   readonly turns?: RenewTurns;
   /** Plan M2-3: the wake's durable once-only record, a record-only feed notice keyed by `wakeKeyOf` (the idle nudge's record),
@@ -293,9 +297,11 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
 /** The first prompt. Wave 357, fix B: it is typed only into the generation that is still the identity's live carded one (a later
  *  start may have ended it since the pass planned it), and never after the designation's own Restart typed it into the same
  *  session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
- *  #5670: refused because the fresh conversation is replying, it waits (`firstPromptWaits`), stored on the generation, and the lane
- *  plans it again at every look. A look that types nothing writes nothing, so the prompt stays owed whenever the server dies. A
- *  prompt that waited begins the card's window just before its first key, so it is never typed twice. */
+ *  #5670: refused because the pane shows a running turn, it waits (`firstPromptWaits`), stored on the generation, and the lane plans
+ *  it again at every look. (A pane that never shows one, as with remote control on, begins no wait: a gate before live renewal.) A
+ *  prompt that waited begins the card's window just before its first key, so it is never typed twice. A look that types nothing
+ *  leaves it owed, a failed one included, with nothing written, so it stays owed whenever the server dies. Two cases begin the
+ *  window with nothing typed here: the session is measured gone, or the designation's own start typed the prompt. */
 async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
   const now = reread(deps, t.genId);
   if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
@@ -315,13 +321,19 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
   };
   const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], waited ? beforeTyping : undefined);
   if (d.kind === 'sent') { r.delivered += 1; return; }
-  if (firstPromptWaits(d, waited, typed)) {
+  const gone = firstPromptAsksGone(d, waited, typed) && await measuredGone(deps, t.sessionId);
+  if (firstPromptWaits(d, waited, typed, gone)) {
     // One line as the wait begins, none at each look after it.
     if (waited) { r.skipped += 1; return; }
     if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), deps.now()).changed) { r.skipped += 1; say('the first prompt waits: the new conversation is replying'); return; }
     say('the first prompt\'s wait could not be written');
   } else if (waited && !typed) window();
   r.failed += 1; say(`the first-prompt was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`);
+}
+
+/** Is the session measured gone (`RenewalActsDeps.sessionVerdict`)? A reading that failed is not. */
+async function measuredGone(deps: RenewalActsDeps, sessionId: string): Promise<boolean> {
+  try { return (await deps.sessionVerdict?.(sessionId))?.verdict === 'gone'; } catch { return false; }
 }
 
 async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Counts, say: (l: string) => void): Promise<void> {

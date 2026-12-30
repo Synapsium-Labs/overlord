@@ -120,7 +120,7 @@ export function renewalActsOf(
     },
     run: (planned) => runRenewalActs({
       coord, host, now, log: (line) => console.warn(line), memo,
-      routePrecompact, beforeRenew, designationPrompted, turns, notice: wakeNoticeOf(deps, coord),
+      routePrecompact, beforeRenew, designationPrompted, turns, notice: wakeNoticeOf(deps, coord), sessionVerdict: (id) => deps.tmux.sessionVerdict(id),
       mail: (toId, subject, body) => queueSystemMail(coord, null, { fromId: 'operator', toId, runId: null, kind: 'status', subject, body }).queued,
     }, planned),
     retract: async (ids) => {
