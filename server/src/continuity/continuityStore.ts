@@ -903,11 +903,11 @@ export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; d
   }
 }
 
-/** #5670: a live `carded` generation's first prompt was refused because its conversation is replying, so it waits, from the first
+/** #5670: a live `carded` generation's first prompt was refused because its conversation is replying, so it waits, `since` the first
  *  such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
- *  window calls a card read late. */
-export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
-  return cardWindow(db, id, expect, 'promptWaitsSince = COALESCE(promptWaitsSince, ?), deadlineAt = NULL', at);
+ *  window calls a card read late. The caller names `since`: `beginCardWindow` clears it before each later look's try. */
+export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
+  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL', since);
 }
 /** #5670: the card's window begins at `at`, and nothing waits any more: written before a prompt that waited is typed, so a server
  *  that dies there leaves the ordinary window with its nudge, and again once it was typed. */

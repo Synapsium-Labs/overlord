@@ -360,6 +360,7 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
     w.x.pane = () => (w.now() < from + reply ? RUNNING : { ok: true });
     await w.go(from + reply - 1 - w.now());
     expect(w.gen()).toMatchObject({ state: 'carded', renudged: false }); expect(w.prompts.filter((p) => p.ok)).toEqual([]);
+    expect(w.gen().promptWaitsSince, 'since the first refusal, whatever the later ones').toBe(from);
     expect(w.logs.filter((l) => l.includes('first prompt')), 'said once, not at every look').toHaveLength(1);
     w.wait(1); await w.pass(); const typed = w.now();
     expect(w.prompts.filter((p) => p.ok)).toEqual([{ at: typed, ok: true }]); expect(w.gen().deadlineAt).toBe(typed + 45_000);

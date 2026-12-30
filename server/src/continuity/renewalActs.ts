@@ -313,7 +313,7 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
   }
   if (firstPromptWaits(d, waited)) {
     // One line as the wait begins, none at each look after it.
-    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), deps.now()).changed) { r.skipped += 1; if (!waited) say('the first prompt waits: the new conversation is replying'); return; }
+    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), g.promptWaitsSince ?? deps.now()).changed) { r.skipped += 1; if (!waited) say('the first prompt waits: the new conversation is replying'); return; }
     say('the first prompt\'s wait could not be written');
   }
   r.failed += 1; say(`the first-prompt was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`);

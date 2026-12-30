@@ -6327,7 +6327,7 @@ export class CoordStore {
   answerRenewCall(k: RenewCallKey, answer: string, wait?: RenewCallRow['wait']): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer, wait); }
   /** #5670: a refused renewal's deadline as its stored calls say, and the owed first prompt with the card's window. */
   keepClearingDeadline(g: GenRow): ReturnType<typeof keepClearingDeadline> { return keepClearingDeadline(this.db, g); }
-  holdFirstPrompt(id: number, e: GenExpect, at: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, at); }
+  holdFirstPrompt(id: number, e: GenExpect, since: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since); }
   beginCardWindow(id: number, e: GenExpect, at: number): { changed: boolean } { return beginCardWindow(this.db, id, e, at); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
