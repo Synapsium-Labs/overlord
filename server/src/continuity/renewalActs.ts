@@ -47,15 +47,16 @@ import { endsConversation, generationStep, type GenEvent } from './generationMac
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
-  handoverInRenewal,
+  firstPromptWaits, handoverInRenewal,
   itemAboutOf, itemWordsOf, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemStanding,
   degradeItemOwed, degradeItemStands, degradeNoticeBody, degradeNoticeSubject, degradeStreakOf, degradeTakesStreak, degradedItemsToSettle,
   renewalItemKindOf, renewalSessionPrefix,
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, type BeforeRenewAnswer, type HeldCall,
+  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
+import { refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
@@ -67,7 +68,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 /** The store members the acts reach, declared by this consumer. */
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
-  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch'>;
+  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -208,18 +209,10 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
   const say = (line: string): void => deps.log(`ccrc-server: renewal: ${t.sessionId} n=${t.n}: ${line}`);
   switch (a.kind) {
     case 'renew': return renew(deps, t, a.try, r, say);
-    case 'first-prompt': case 'renudge-card': {
-      // Wave 357, fix B: the first prompt is typed only into the generation that is still the identity's live carded one
-      // (a later start may have ended it since the pass planned it), and never after the designation's own Restart typed it into
-      // the same session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
-      if (a.kind === 'first-prompt') {
-        const now = reread(deps, t.genId);
-        if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
-        if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
-        if (deps.designationPrompted?.(t.sessionId, t.genId) === true) { r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return; }
-      }
+    case 'first-prompt': return firstPrompt(deps, t, r, say);
+    case 'renudge-card': {
       // Spec §10.3 (M2-2): only the first prompt carries a coordinator's next steps; the re-nudge asks for the card again.
-      const d = await deps.host.deliver(t.sessionId, a.kind === 'first-prompt' ? FIRST_PROMPT_OF_ROLE[t.role] : RENUDGE_PROMPT_OF_ROLE(t.role));
+      const d = await deps.host.deliver(t.sessionId, RENUDGE_PROMPT_OF_ROLE(t.role));
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the ${a.kind} was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -297,6 +290,35 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
   return g === undefined ? { kind: 'gone' } : { kind: 'live', g };
 }
 
+/** The first prompt. Wave 357, fix B: it is typed only into the generation that is still the identity's live carded one (a later
+ *  start may have ended it since the pass planned it), and never after the designation's own Restart typed it into the same
+ *  session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
+ *  #5670: refused because the fresh conversation is replying, it waits (`firstPromptWaits`), stored on the generation, and the lane
+ *  plans it again at every look. A prompt that waited begins the card's window BEFORE it is typed, so a server that dies there
+ *  leaves the ordinary window and its nudge, never a prompt typed twice; and again once it was typed, so the card is awaited
+ *  from then. */
+async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
+  const now = reread(deps, t.genId);
+  if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
+  if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
+  const { g } = now;
+  const waited = typeof g.promptWaitsSince === 'number';
+  if (waited && !deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now()).changed) { r.failed += 1; say('the first prompt was not typed: the card\'s window could not be written'); return; }
+  if (deps.designationPrompted?.(t.sessionId, t.genId) === true) { r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return; }
+  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role]);
+  if (d.kind === 'sent') {
+    r.delivered += 1;
+    if (waited) deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now());
+    return;
+  }
+  if (firstPromptWaits(d, waited)) {
+    // One line as the wait begins, none at each look after it.
+    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), deps.now()).changed) { r.skipped += 1; if (!waited) say('the first prompt waits: the new conversation is replying'); return; }
+    say('the first prompt\'s wait could not be written');
+  }
+  r.failed += 1; say(`the first-prompt was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`);
+}
+
 async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Counts, say: (l: string) => void): Promise<void> {
   if (tryN > 1) {
     const receipt = await deps.host.receipt(t.sessionId, t.startId);
@@ -325,8 +347,10 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
-    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), deps.coord.renewCallsOf(t.genId, t.episode));
-    const v = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
+    const calls = deps.coord.renewCallsOf(t.genId, t.episode);
+    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls);
+    const on = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
+    const v = on.go && calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : on;
     if (!v.go) return { called: false, held: v };
     return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
   };
@@ -343,9 +367,11 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     return;
   }
   const answer = turn.answer;
-  const written = deps.coord.answerRenewCall(key, answer.kind);
+  // #5670: a refusal that waits is stored with its words and when it came: the renewal's first one begins its 10 minutes.
+  const written = deps.coord.answerRenewCall(key, answer.kind,
+    answer.kind === 'refused' && refusalWaits(answer) ? { cause: refusalText(answer), at: deps.now() } : undefined);
   if (!written.ok) say(`try ${tryN}'s answer (${answer.kind}) could not be recorded on its claim`);
-  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${answer.reason})` : 'detail' in answer ? ` (${answer.detail})` : ''}`);
+  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${refusalText(answer)})` :'detail' in answer ? ` (${answer.detail})` : ''}`);
   // Review 5813 R3-3: the answer is fed first, and exit 6's own item is raised from what the feed wrote, never from a predicted
   // step, so a step the store refused or a generation that moved on is never described as a step taken.
   const fed = await feedAnswer(deps, t, tryN, answer, r, say);

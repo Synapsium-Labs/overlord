@@ -44,8 +44,10 @@ export interface SessionHost {
 /** `renew`'s answers, each on its side of the receipt's first half (the header). */
 export type RenewResult =
   | { readonly kind: 'started' }                                   // both halves pending the start report
-  | { readonly kind: 'refused'; readonly reason: string }          // nothing touched: before the first half
-  | { readonly kind: 'kill-failed' }                               // before the first half; the unit was stopped
+  // Nothing touched: before the first half. `reason` is ccd's word, `cause` the listed code beside it (`renewalRefusal.ts`, #5670),
+  // which says whether the refusal passes when the session is idle.
+  | { readonly kind: 'refused'; readonly reason: string; readonly cause?: string }
+  | { readonly kind: 'kill-failed' }                              // before the first half; the unit was stopped
   | { readonly kind: 'wake-failed' } | { readonly kind: 'wake-unrestored' }   // after the first half
   | { readonly kind: 'unproven' }                                  // exit 7: the old uuid is back; try again later
   | { readonly kind: 'unreachable'; readonly detail: string }      // no answer: the half is unknown

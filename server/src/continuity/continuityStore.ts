@@ -19,6 +19,7 @@ import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.js';
 import { oweLiveCheckInTx, takeBackLiveCheckInTx } from './owedCheckStore.js';
 import { callsMayHaveEnded, type DebtStep } from './renewalFeed.js';
+import { clearingDeadlineOf } from './renewalRefusal.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
 import {
   TIMER_STATES, cancelActorOf, isTimerCancelReason, timerMoveAllowed, type TimerActor, type TimerCancelReason, type TimerDoor, type TimerState,
@@ -300,6 +301,9 @@ export interface GenRow {
   readonly notVerifiedBy: string | null;
   /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
   readonly failedAt: number | null;
+  /** When this `carded` generation's first prompt was first refused because its conversation was replying (#5670), or null: none
+   *  waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
+  readonly promptWaitsSince: number | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -360,7 +364,7 @@ const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, sta
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
   + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
-  + 'provenBy, notVerifiedBy, failedAt';
+  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -430,7 +434,7 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
     notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
-    failedAt: num('failedAt'),
+    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'),
   };
 }
 
@@ -699,7 +703,7 @@ export function mintGeneration(db: DatabaseSync, input: MintInput, expect: GenEx
         // An `operator` due ends with its generation (ruling F1 on review 2312): the operator's Renew now was for this
         // conversation, so an ended row never carries one.
         const ended = stmt(db, "UPDATE continuity_generations SET state = 'ended', outcome = ?, walk = NULL, deadlineAt = NULL, "
-          + "shadowDeadlineAt = NULL, dueSince = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSince END, "
+          + "shadowDeadlineAt = NULL, promptWaitsSince = NULL, dueSince = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSince END, "
           + "dueSinceObservedMs = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSinceObservedMs END, "
           + "dueClass = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueClass END, "
           + "dueWhy = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueWhy END "
@@ -755,11 +759,12 @@ const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
 export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number, live = false):
   { changed: boolean; recarded: WalkMode | null } {
   // Departure 9994: the clock write below (`enteredAt`, `renudged` and the walk's deadline column) sets a deadline for a state
-  // the row is already in, beside the machine's steps; it is the one writer that does (`stepGeneration`'s I2 note).
+  // the row is already in, beside the machine's steps (`stepGeneration`'s I2 note names every writer that does). A first prompt
+  // that waited (#5670) is not owed past it: the go-live types the body its own.
   const deadline = deadlineFor('carded', at);
   const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
   const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
-    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, `
+    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, promptWaitsSince = NULL, `
     + `deadlineAt = CASE WHEN ${CARDED_LIVE_SQL} THEN ? ELSE deadlineAt END, `
     + `shadowDeadlineAt = CASE WHEN ${CARDED_SHADOW_SQL} THEN ? ELSE shadowDeadlineAt END `
     + "WHERE sessionId = ? AND state <> 'ended' AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o "
@@ -808,8 +813,9 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
 
 /** One step of a walk: the machine's next view, written to the walk's column (`effectiveGeneration`'s `column`).
  *  Entering a state with a deadline sets that column's deadline from `STATE_DEADLINE_S`; staying in a state leaves it
- *  as it was (ruling I2: no step takes a new deadline for a state the row is already in; the one writer outside the steps
- *  that does is the go-live's re-stamp, `restampOverlordGeneration`, departure 9994); entering `active` or
+ *  as it was (ruling I2: no step takes a new deadline for a state the row is already in; the writers outside the steps that do
+ *  are the go-live's re-stamp, `restampOverlordGeneration`, departure 9994, and #5670's two: `keepClearingDeadline`, for a refused
+ *  renewal that waits, and the owed first prompt's `holdFirstPrompt` and `beginCardWindow`); entering `active` or
  *  `degraded` clears it and ends the walk. A step never ends a generation: only a mint does, so `ended` is refused.
  *  `card`, when given (a `card-read` step), records the card hash and snapshot the generation read, in the same write.
  *  `onProven`, when given, runs inside the step's transaction after a live step `provesConversation` (L1); a throw from it
@@ -852,7 +858,7 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
       if (entering) args.push(backToStay ?? now, deadlineFor(next.state, now));
       if (card !== null) args.push(card.hash, card.snapshotId);
       const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, provenBy = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
       if (w.changed && mode === 'live' && raw.identity === 'overlord') {
@@ -875,6 +881,44 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
     if (e instanceof StampRefused) return { changed: false, why: 'stamp-refused' };
     // Anything else (a throw from `onProven`'s rebind, or the write itself) rolled the step back: say so, never silently.
     console.warn(`ccrc-server: continuity: generation ${id}'s step to ${next.state} was rolled back: ${e instanceof Error ? e.message : String(e)}`);
+    return { changed: false };
+  }
+}
+
+/** #5670: the deadline of a live `clearing` generation whose renewal ccd refused because the session is busy, kept as its stored
+ *  calls say (`renewalRefusal.ts#clearingDeadlineOf`). The lane asks it once a pass, before anything is judged by that deadline.
+ *  The state's entry time never moves, since it names the renewal's calls. Answers the deadline that stands, `moved` when this call
+ *  wrote it. */
+export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; deadlineAt: number | null; moved: boolean } | { ok: false; detail: string } {
+  if (g.state !== 'clearing' || g.walk !== 'live') return { ok: true, deadlineAt: g.deadlineAt, moved: false };
+  const calls = renewCallsOf(db, g.id, g.enteredAt);
+  if (!calls.ok) return calls;
+  const at = clearingDeadlineOf(calls.calls);
+  if (at === null || at === g.deadlineAt) return { ok: true, deadlineAt: g.deadlineAt, moved: false };
+  try {
+    const w = changedOf(stmt(db, `UPDATE continuity_generations SET deadlineAt = ? WHERE enteredAt = ? AND ${CAS}`).run(at, g.enteredAt, ...casArgs(g.id, genExpectOf(g))));
+    return w.changed ? { ok: true, deadlineAt: at, moved: true } : { ok: false, detail: `continuity_generations row ${g.id} moved on before its deadline was written` };
+  } catch (e) {
+    return { ok: false, detail: `continuity_generations write failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** #5670: a live `carded` generation's first prompt was refused because its conversation is replying, so it waits, from the first
+ *  such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
+ *  window calls a card read late. */
+export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
+  return cardWindow(db, id, expect, 'promptWaitsSince = COALESCE(promptWaitsSince, ?), deadlineAt = NULL', at);
+}
+/** #5670: the card's window begins at `at`, and nothing waits any more: written before a prompt that waited is typed, so a server
+ *  that dies there leaves the ordinary window with its nudge, and again once it was typed. */
+export function beginCardWindow(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
+  return cardWindow(db, id, expect, 'promptWaitsSince = NULL, deadlineAt = ?', deadlineFor('carded', at)!);
+}
+function cardWindow(db: DatabaseSync, id: number, expect: GenExpect, set: string, value: number): { changed: boolean } {
+  if (expect.state !== 'carded' || expect.walk !== 'live') return { changed: false };
+  try {
+    return changedOf(stmt(db, `UPDATE continuity_generations SET ${set} WHERE ${CAS}`).run(value, ...casArgs(id, expect)));
+  } catch {
     return { changed: false };
   }
 }
@@ -1627,6 +1671,9 @@ export function outcomeBefore(db: DatabaseSync, identity: string, liveGeneration
  *  lane reads the receipt first). */
 export interface RenewCallRow {
   readonly generationId: number; readonly episode: number; readonly try: number; readonly at: number; readonly answer: string | null;
+  /** #5670: on a call ccd refused because the session is busy, the refusal's listed words and when it was answered; absent on every
+   *  other call. The renewal's first one begins its wait (`renewalRefusal.ts#busyWaitOf`). */
+  readonly wait?: { readonly cause: string; readonly at: number };
 }
 export type RenewCallsRead = { ok: true; calls: RenewCallRow[] } | { ok: false; detail: string };
 /** Which call: the generation, its renewal's episode and the try within it. */
@@ -1646,11 +1693,11 @@ export function claimRenewCall(db: DatabaseSync, k: RenewCallKey, at: number): {
 }
 
 /** Records a claimed try's answer word, once: the first answer stands, and a try never claimed has no row to answer
- *  (`recorded: false` for both). */
-export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: string): { ok: true; recorded: boolean } | { ok: false } {
+ *  (`recorded: false` for both). `wait` (#5670): the refusal waits for the session to be idle, stored with the answer. */
+export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: string, wait: RenewCallRow['wait'] = undefined): { ok: true; recorded: boolean } | { ok: false } {
   try {
-    const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
-      .run(answer, k.generationId, k.episode, k.try);
+    const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ?, waitCause = ?, waitAt = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
+      .run(answer, wait?.cause ?? null, wait?.at ?? null, k.generationId, k.episode, k.try);
     return { ok: true, recorded: Number(res.changes) === 1 };
   } catch {
     return { ok: false };
@@ -1742,15 +1789,17 @@ export function checkpointedEntryOf(db: DatabaseSync, generationId: number): Che
 /** One renewal's calls (a generation's episode), in try order. */
 export function renewCallsOf(db: DatabaseSync, generationId: number, episode: number): RenewCallsRead {
   try {
-    const rows = stmt(db, 'SELECT generationId, episode, try, at, answer FROM continuity_renew_calls WHERE generationId = ? AND episode = ? ORDER BY try')
+    const rows = stmt(db, 'SELECT generationId, episode, try, at, answer, waitCause, waitAt FROM continuity_renew_calls WHERE generationId = ? AND episode = ? ORDER BY try')
       .all(generationId, episode) as Record<string, unknown>[];
     const calls: RenewCallRow[] = [];
     for (const r of rows) {
       const g = intOrNull(r.generationId); const ep = intOrNull(r.episode); const t = intOrNull(r.try); const at = intOrNull(r.at);
-      if (g === null || ep === null || t === null || at === null || (r.answer !== null && typeof r.answer !== 'string')) {
+      const cause = strOrNull(r.waitCause); const waitAt = intOrNull(r.waitAt);
+      // Half a wait is no wait this build can count from, and never "no wait" (#5670).
+      if (g === null || ep === null || t === null || at === null || (r.answer !== null && typeof r.answer !== 'string') || (cause === null) !== (waitAt === null)) {
         return { ok: false, detail: `continuity_renew_calls row (${String(r.generationId)}, ${String(r.episode)}, ${String(r.try)}) does not read` };
       }
-      calls.push({ generationId: g, episode: ep, try: t, at, answer: r.answer as string | null });
+      calls.push({ generationId: g, episode: ep, try: t, at, answer: r.answer as string | null, ...(cause === null || waitAt === null ? {} : { wait: { cause, at: waitAt } }) });
     }
     return { ok: true, calls };
   } catch (e) {

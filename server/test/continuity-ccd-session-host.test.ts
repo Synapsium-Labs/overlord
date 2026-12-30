@@ -44,8 +44,9 @@ describe('renew', () => {
     expect(await host.renew(ID, 2)).toEqual({ kind: 'refused', reason: 'held' });
   });
   it('exit 3 without the line is still refused', async () => {
-    expect(await harness({ result: ran(3, 'something odd\nmore') }).host.renew(ID, 2)).toEqual({ kind: 'refused', reason: 'something odd' });
-    expect(await harness({ result: ran(3, '') }).host.renew(ID, 2)).toEqual({ kind: 'refused', reason: 'ccd refused the roll (exit 3) and gave no reason' });
+    // #5670: what ccd wrote can hold a path, so a line with no listed word is one fixed word.
+    expect(await harness({ result: ran(3, 'something odd\nmore') }).host.renew(ID, 2)).toEqual({ kind: 'refused', reason: 'unrecognised' });
+    expect(await harness({ result: ran(3, '') }).host.renew(ID, 2)).toEqual({ kind: 'refused', reason: 'unrecognised' });
   });
   it('an unknown code is unreachable and logged', async () => {
     const { host, logs } = harness({ result: ran(9) });

@@ -40,6 +40,9 @@ export type GenEvent =
   // (`ccd hibernate --roll --fresh` always replaces the process), so no try of it ended the conversation, whatever answer was
   // lost (`renewalFeed`'s re-measure at the clearing deadline).
   | { readonly kind: 'host-kept' }
+  // #5670: ccd refused the restart because the session is busy (`renewalRefusal.ts#refusalWaits`): nothing was touched, and another
+  // try is owed once the session is idle. The wait's limit is the state's deadline, moved by the lane (`keepClearingDeadline`).
+  | { readonly kind: 'host-busy' }
   // Wave 356: a `degraded` generation proved itself late: its conversation read its current card and passed a start round, both
   // after it degraded (`probeSchedule`'s `degraded` branch decides it, after a matching card read only). The two times are the
   // proof's, for the words the settled item carries; the machine reads neither.
@@ -170,8 +173,8 @@ const disarm = (g: GenView): Move => (g.hostEnded ? degrade(g) : g.state === 'ca
 /** Into `clearing`: the host ends the conversation and starts a fresh one; this is the try's one `renew`. */
 const clear = (g: GenView): Move => to(g, 'clearing', ['renew'], { tries: 1, hostEnded: false });
 
-/** A `renew` that did not restart the session, in `clearing` (`host-failed`): before the receipt's first half the renewal stopped
- *  before the restart, whatever word ccd refused with, so the generation is as it was (#5670); after it, or with the half unknown,
+/** A `renew` that did not restart the session, in `clearing` (`host-failed`; a session that is only busy is `host-busy`): before the
+ *  receipt's first half the renewal stopped before the restart, so the generation is as it was (#5670); after it, or with the half unknown,
  *  it retries within the deadline. A passing refusal before the call (wave 361) takes the same edge as a ccd refusal. */
 const hostFailed = (g: GenView, e: { readonly afterEnd: boolean; readonly cannot?: true }): Move => {
   if (!g.hostEnded && !e.afterEnd) return e.cannot === true ? back(g) : undo(g);
@@ -217,6 +220,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     // passing one takes the ccd refusal's edge, before the first half.
     if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });
     if (e.kind === 'host-failed') return hostFailed(g, e);
+    if (e.kind === 'host-busy') return to(g, 'clearing', ['renew'], { tries: g.tries + 1 });
     if (e.kind === 'deadline') return g.hostEnded ? degrade(g) : undo(g);
     if (e.kind === 'started') return startedHere(g);
     return same(g);

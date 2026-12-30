@@ -28,6 +28,8 @@ import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js
 import type { SoftAnswer, SoftWait } from './softRenewal.js';
 import type { DeliverResult, RenewalPrompt, RenewResult } from './sessionHost.js';
 import type { DrainRead } from './renewalDrain.js';
+import { BUSY_WAIT_LIMIT_MS, busyWaitOf, refusalWaits, renewMayGo, sessionSeen, type StoredCall } from './renewalRefusal.js';
+import type { TurnMarkRead } from '../coord/stall.js';
 import type { CompactionUserEntry } from '../idlenudge.js';
 import type { Reading } from './renewalDue.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
@@ -286,9 +288,10 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
 export function renewAnswerEvent(r: RenewResult): GenEvent {
   switch (r.kind) {
     case 'started': return { kind: 'host-ended' };
-    // #5670: whatever word ccd refused with (`marker` for a session in the middle of a reply, `busy` for any other pane it cannot
-    // use, and the rest), and exit 6: the renewal stopped before the restart. Exit 6's own item is `answerActs`'s.
-    case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false };
+    // #5670: a refusal that passes when the session is idle waits (`refusalWaits`). Any other, and exit 6: the renewal stopped
+    // before the restart. Exit 6's own item is `answerActs`'s.
+    case 'refused': return refusalWaits(r) ? { kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false };
+    case 'kill-failed': return { kind: 'host-failed', afterEnd: false };
     case 'capability-missing': return { kind: 'host-failed', afterEnd: false, cannot: true };
     case 'wake-failed': return { kind: 'host-gave-up' };
     case 'wake-unrestored': case 'unproven': case 'unreachable': return { kind: 'host-failed', afterEnd: true };
@@ -328,6 +331,30 @@ export function liveCheckDebt(from: GenerationState, next: GenerationState, ende
 export function renewOwed(state: GenerationState, attempts: number, claimedTries: readonly number[]): number | null {
   if (state !== 'clearing' || attempts < 1) return null;
   return claimedTries.includes(attempts) ? null : attempts;
+}
+
+/** The owed try, where its call may go out at `now` (#5670, `renewMayGo`): never into a reply the server sees once ccd has refused,
+ *  and never past the wait's limit. Null: none is owed, or it waits for a later pass. */
+export function renewDue(attempts: number, calls: readonly StoredCall[], drain: DrainRead | undefined, turn: TurnMarkRead | undefined, now: number): number | null {
+  const owed = renewOwed('clearing', attempts, calls.map((c) => c.try));
+  return owed !== null && renewMayGo(calls, sessionSeen(drain, turn), now) ? owed : null;
+}
+
+/** The log's words for a renewal that ran out of time while ccd refused it (#5670), or null for any other: its newest answered call
+ *  did not get through, and one of its refusals waited. Listed words only, never ccd's own text. */
+export function waitStopWords(calls: readonly StoredCall[]): string | null {
+  const wait = busyWaitOf(calls);
+  return wait === null || calls.at(-1)?.answer !== 'refused' ? null
+    : `the renewal stopped ${BUSY_WAIT_LIMIT_MS / 60_000} minutes after ccd first refused its restart: the session was still busy (${wait.cause})`;
+}
+
+/** The first prompt's refusals that typed nothing (`inject/send.ts#sendPrompt`, each before its first key): a prompt that already
+ *  waits goes on waiting behind them. Any other refusal can follow a key, so the prompt is not typed again. */
+export const TYPED_NOTHING = ['turn-running', 'auto-continue-armed', 'dialog-open', 'draft-present'] as const;
+/** Is the first prompt still owed after this answer (#5670)? A conversation that is replying begins the wait; once it `waits`, every
+ *  refusal that typed nothing keeps it. */
+export function firstPromptWaits(answer: DeliverResult, waits: boolean): boolean {
+  return answer.kind === 'refused' && (answer.reason === 'turn-running' || (waits && (TYPED_NOTHING as readonly string[]).includes(answer.reason)));
 }
 
 /** One act the lane takes for a generation: the port's calls, the system mail, the checkpoint, the item and the hold-off. */
