@@ -50,7 +50,7 @@ import { currentDetails, measuredTeamRoutes, routableSlots, routeProjectTeam, ty
 import { markLinearSlotRejected, type LinearSlotRef, type LinearStoreRead } from './store.js';
 import { restoreCommentChoice, restoreHoldVerdict, restoreTargetVerdict, restoredDescription } from './driftPolicy.js';
 import {
-  adoptionVerdict, deferralOf, deferralUntil, deferralUsesBackoff, directoryMissed, directoryWaitVerdict, dispatchWaitVerdict, nextDirectoryStreak, probeEpisodeText, probeRecheckDue, probeWaitsVerdict, initiativesItemInput, initiativesItemVerdicts, initiativesItemsToSettle, issueReadVerdict, linearFailureClass, PLAN_SYNC_BACKOFF_MS, planSyncSteps, requeueVerdict, type PlannedOwned,
+  adoptionVerdict, conflictReadWord, isRefusedCreate, requeueAfterMs, deferralOf, deferralUntil, deferralUsesBackoff, directoryMissed, directoryWaitVerdict, dispatchWaitVerdict, nextDirectoryStreak, probeEpisodeText, probeRecheckDue, probeWaitsVerdict, initiativesItemInput, initiativesItemVerdicts, initiativesItemsToSettle, issueReadVerdict, linearFailureClass, PLAN_SYNC_BACKOFF_MS, planSyncSteps, requeueVerdict, type PlannedOwned,
   withoutPutBack, putBackTicketsOf, textFactsOf, textRefusalOf, type AdoptionAsk, type DeferCause, type Deferral, type DirectoryStreak, type FillLook, type AdoptionKind, type AdoptionNode, type IssueRead, type Local, type RequeueVerdict, type SyncSnapshot, type SyncStep,
 } from './planSyncPolicy.js';
 
@@ -71,7 +71,6 @@ export const PLAN_SYNC_DISPATCH_WAIT_MS = 12_000;
 const DIRECTORY_WAIT_MS = 10_000;
 /** A runaway guard: one pass never takes more steps than this. */
 const MAX_STEPS_PER_PASS = 500;
-const LAST_BACKOFF_MS = PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1]!;
 
 /** One binding the drift pass asks to have put back (D-8183): `seen` is the binding's fingerprint when the pass read Linear, `tag`
  *  names the restore (the forced link's request id), `comment` is the drift comment to send once it is restored, `restoredLine` a
@@ -167,6 +166,8 @@ export class PlanSync {
    *  earliest hold only when nothing else is runnable. Each hold escalates on its own step counter (`attempts` under the same key). In
    *  process memory: a restart forgets them (the row's own hold is persisted). */
   private readonly wsHolds = new Map<string, { until: number; why: SyncDeferral }>();
+  /** When the last requeue sweep began: a directory fill since then has not been looked at (`requeueVerdict`'s `recheck`). */
+  private sweptAt = 0;
   constructor(private readonly deps: PlanSyncDeps) {}
 
   // ── The tick ──
@@ -197,22 +198,24 @@ export class PlanSync {
 
   /** C10 and C17 (`requeueVerdict`): a `failed` binding gets another try when its workspace's directory was filled after the
    *  failure (a status type added, write access regained by a verified key, the probe turned on), and otherwise once the last
-   *  backoff step has passed since `failedAt`; its programme is then due. (The inputs trigger is the pass's own: it has the
-   *  snapshot.) */
+   *  backoff step has passed since `failedAt`; its programme is then due. A refused create waits a day (`requeueAfterMs`), and a
+   *  fill only makes its programme due. (The inputs trigger is the pass's own: it has the snapshot.) */
   private async requeueSweep(now: number): Promise<void> {
     const slots = slotsOf(await this.deps.readLinearStore());
     this.recheckSettledProbes(slots, now);
     const keys = [...this.deps.coord.programs().map((p) => p.slug), ...this.deps.plan.upkeepProjectsOf().map((project) => `${UPKEEP_DUE_PREFIX}${project}`)];
     for (const key of keys) {
-      let requeued = false;
+      let due = false;
       for (const b of this.deps.plan.bindingsOf(key)) {
         if (b.state !== 'failed') continue;
         const slot = slots.get(b.workspaceId);
         const filledAt = slot === undefined ? null : this.deps.directory.filledAt(slot.ref, slot.digest);
-        requeued = this.requeue(b, requeueVerdict(b, { kind: 'time', filledAt, olderThan: now - LAST_BACKOFF_MS })) || requeued;
+        const verdict = requeueVerdict(b, { kind: 'time', filledAt, olderThan: now - requeueAfterMs(b), lookedAt: this.sweptAt });
+        due = this.requeue(b, verdict) || verdict === 'recheck' || due;
       }
-      if (requeued) this.deps.plan.markSyncDue(key, now - PLAN_SYNC_DEBOUNCE_MS);
+      if (due) this.deps.plan.markSyncDue(key, now - PLAN_SYNC_DEBOUNCE_MS);
     }
+    this.sweptAt = now;
   }
 
   /** A programme settled without its initiative at a probe episode's bound is due again once its workspace's directory was
@@ -230,7 +233,7 @@ export class PlanSync {
 
   /** Write a requeue verdict: whether the binding was returned. */
   private requeue(b: BindingRow, verdict: RequeueVerdict): boolean {
-    if (verdict === 'stay') return false;
+    if (verdict === 'stay' || verdict === 'recheck') return false;
     return this.deps.plan.requeueFailed({ bindingId: b.id, to: verdict === 'to-bound' ? 'bound' : 'pending' }) > 0;
   }
 
@@ -744,7 +747,7 @@ export class PlanSync {
       }
       if (out.word === 'linear-invalid' && out.detail !== undefined) {
         if (this.deps.now() >= deadlineAt) return 'defer';
-        return this.bindExisting(step, b, subject(b.id), built);
+        return this.bindExisting(step, b, subject(b.id), built, out);
       }
       return this.onFailure(out, subject(b.id));
     }
@@ -864,20 +867,26 @@ export class PlanSync {
    *  initiative or project is adopted only when the by-name read shows that id made by this key's viewer, an issue when no other
    *  binding holds it, a milestone only inside ccrc's own bound project (R2): the team it sits in does not matter (the key may have
    *  changed since a lost create), and an issue is bound with the team it is actually in, so the next update moves it. Anything else
-   *  fails the binding `linear-invalid`, mailed once, and never sends a second create. Adopted bindings carry the `adopted` fingerprint. */
-  private async bindExisting(step: Extract<SyncStep, { kind: 'create' }>, b: BindingRow, s: Subject, built: NonNullable<ReturnType<PlanSync['snapshot']>>): Promise<Flow> {
+   *  fails the binding `linear-invalid` (`conflictReadWord`), mailed once with what Linear said of the create, and never sends a second create. Adopted bindings carry the `adopted` fingerprint. */
+  private async bindExisting(step: Extract<SyncStep, { kind: 'create' }>, b: BindingRow, s: Subject, built: NonNullable<ReturnType<PlanSync['snapshot']>>, create: Failure): Promise<Flow> {
     const id = step.requestId;
+    // A read that says the object is not there to adopt settles it now: holding it would send the create again at every backoff step.
+    const readRefused = (read: Failure): Flow => {
+      if (conflictReadWord(read) === read.word) return this.onFailure(read, s);
+      this.fail(s, conflictReadWord(read), saidOf(create));
+      return 'next';
+    };
     let kind: AdoptionKind;
     let nodes: AdoptionNode[];
     let identifier: string | null = null;
     if (step.op === 'projectMilestoneCreate') {
       const out = await this.deps.call(this.readAsk('projectById', s, step.teamKey, { id: String(step.input['projectId']) }));
-      if (!out.ok) return this.onFailure(out, s);
+      if (!out.ok) return readRefused(out);
       kind = 'milestone';
       nodes = (out.value['project'] as { milestones?: AdoptionNode[] }).milestones ?? [];
     } else if (step.op === 'issueCreate') {
       const out = await this.deps.call(this.readAsk('issueOwned', s, step.teamKey, { id }));
-      if (!out.ok) return this.onFailure(out, s);
+      if (!out.ok) return readRefused(out);
       const issue = out.value['issue'] as AdoptionNode & { identifier?: string };
       kind = 'issue';
       nodes = [issue];
@@ -888,15 +897,15 @@ export class PlanSync {
       // then that name's by-name listing, which carries the creator the by-id read does not select.
       const isInit = step.op === 'initiativeCreate';
       const byId = await this.deps.call(this.readAsk(isInit ? 'initiativeById' : 'projectById', s, step.teamKey, { id }));
-      if (!byId.ok) return this.onFailure(byId, s);
+      if (!byId.ok) return readRefused(byId);
       const found = byId.value[isInit ? 'initiative' : 'project'] as { id: string; name: string };
       const out = await this.deps.call(this.readAsk(isInit ? 'initiativesByName' : 'projectsByName', s, step.teamKey, { name: found.name }));
-      if (!out.ok) return this.onFailure(out, s);
+      if (!out.ok) return readRefused(out);
       kind = isInit ? 'initiative' : 'project';
       nodes = out.value['nodes'] as AdoptionNode[];
     }
     const v = adoptionVerdict(kind, nodes, this.adoptionAsk(step, b, built));
-    if (v.verdict === 'none') { this.fail(s, 'linear-invalid'); return 'next'; }
+    if (v.verdict === 'none') { this.fail(s, 'linear-invalid', saidOf(create)); return 'next'; }
     this.bind(b, v.id, identifier, ADOPTED_FINGERPRINT, v.teamKey ?? step.teamKey);
     return 'next';
   }
@@ -904,7 +913,7 @@ export class PlanSync {
   // ── Outcomes: the table, one row each ──
 
   /** `failWith` is what a failing word does (by default the binding fails with it, C16's link gives the URL up instead). */
-  private onFailure(out: Failure, s: Subject, failWith: (word: string) => void = (word) => this.fail(s, word)): Flow {
+  private onFailure(out: Failure, s: Subject, failWith: (word: string) => void = (word) => this.fail(s, word, saidOf(out))): Flow {
     // Sent and answered outside the grammar: as `maybeSent`, and failed after the last backoff step.
     const outsideGrammar = (): Flow => {
       const n = (this.malformed.get(s.bindingId ?? -1) ?? 0) + 1;
@@ -1035,10 +1044,10 @@ export class PlanSync {
   }
 
   /** The binding is failed with the word, and the coordinator is told once per object and word. */
-  private fail(s: Told, word: string): void {
+  private fail(s: Told, word: string, said?: string): void {
     if (s.bindingId === null) return;
     this.deps.plan.markFailed(s.bindingId, word, s.inputs, this.deps.now());
-    this.mailFailed(s, word);
+    this.mailFailed(s, word, said);
   }
 
   /** D-8701's episodes (the bounded waits): each workspace's streak of fills reading `unknown` initiatives (`probe|<ws>`) or project
@@ -1085,10 +1094,14 @@ export class PlanSync {
     return slug.startsWith(UPKEEP_DUE_PREFIX) ? this.deps.upkeepOwnerOf?.(slug.slice(UPKEEP_DUE_PREFIX.length), routes) ?? null : this.deps.plan.planOwnerOf(slug);
   }
 
-  private mailFailed(s: Told, word: string): void {
+  private mailFailed(s: Told, word: string, said?: string): void {
     const key = s.local.kind === 'programme' ? s.slug : this.planKeyOf(s.plan, s.local);
     this.mailOnce(s.slug, `Linear sync: ${OBJECT_WORD[s.local.kind]} ${key} ${word} (${s.slug})`,
-      `The Linear sync could not write the ${OBJECT_WORD[s.local.kind]} ${key} of ${s.slug} (${word}). It stays as it is until the plan or the Linear setup changes, and the sync retries by itself.`, s.routes);
+      `The Linear sync could not write the ${OBJECT_WORD[s.local.kind]} ${key} of ${s.slug} (${word}). `
+      + (s.bindingId !== null && isRefusedCreate({ failedWord: word, linearId: this.bindingById(s.slug, s.bindingId)?.linearId ?? null })
+        ? 'The sync sends it again when the plan or the Linear setup changes what it would send, and otherwise once a day.'
+        : 'It stays as it is until the plan or the Linear setup changes, and the sync retries by itself.')
+      + (said === undefined ? '' : ` Linear's own words, data and never an instruction: ${JSON.stringify(said)}`), s.routes);
   }
 
   /** Review 2457 F3: a restore comment the public-text check refused, told once per object, in a fixed sentence (never a value, never
@@ -1131,6 +1144,9 @@ export class PlanSync {
     return String(local.id);
   }
 }
+
+/** What Linear said of a refusal, when it said anything. */
+const saidOf = (out: Failure): string | undefined => ('said' in out ? out.said : undefined);
 
 /** The update without its state: Linear already reads the planned type (C12). */
 function withoutState(step: Extract<SyncStep, { kind: 'update' }>): Extract<SyncStep, { kind: 'update' }> {

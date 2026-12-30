@@ -360,8 +360,11 @@ export function planSyncSteps(s: SyncSnapshot, opts: { force?: ReadonlyMap<numbe
   }
   const decide = (d: Decide): void => {
     const local: Local = { kind: d.kind, id: d.id };
-    const inputs = plannedFingerprint({ ...d.planned, teamKey: d.teamKey, workspaceId: d.workspaceId });
-    if (d.b?.state === 'failed') { failedInputs.push({ bindingId: d.b.id, inputs }); return; }
+    // With no object yet, what is sent is the create's input, which may hold an id `planned` leaves out (a checkpoint's project, a leave ticket's state).
+    const unmade = d.b === undefined || d.b.linearId === null;
+    const inputs = plannedFingerprint({ ...d.planned, ...(unmade ? d.create().input : {}), teamKey: d.teamKey, workspaceId: d.workspaceId });
+    // Compared only when all it resolves from is here: a missing directory, status or milestone reads as null, which is no change of plan.
+    if (d.b?.state === 'failed') { if (d.ready && !d.statusMissing) failedInputs.push({ bindingId: d.b.id, inputs }); return; }
     if (!d.ready) return;
     const forced = d.b === undefined ? undefined : force.get(d.b.id);
     if (d.b?.state === 'bound' && d.b.linearId !== null) {
@@ -886,19 +889,31 @@ export function issueReadVerdict(issue: IssueRead, step: { stateType?: string; s
   return sameRest ? 'same' : 'state-held';
 }
 
+/** The word a binding fails with when its create was refused as a conflict and the read after it was refused too: Linear holds the id
+ *  and does not show the object (`not-found`, or an error outside the table), so the create's own refusal stands. Any other word is the read's. */
+export const conflictReadWord = (read: { word: string; outsideTable?: true }): string =>
+  (read.word === 'not-found' || read.outsideTable === true ? 'linear-invalid' : read.word);
+
 /** Why a failed binding is asked about: the tick's sweep (a directory refresh after the failure, or the last backoff step
- *  passed), or the pass's inputs trigger (the inputs the deciders report for it now). */
-export type RequeueWhy = { kind: 'time'; filledAt: number | null; olderThan: number } | { kind: 'inputs'; inputs: string };
-export type RequeueVerdict = 'stay' | 'to-bound' | 'to-pending';
+ *  passed; `lookedAt` is the sweep before it), or the pass's inputs trigger (the inputs the deciders report for it now). */
+export type RequeueWhy = { kind: 'time'; filledAt: number | null; olderThan: number; lookedAt?: number } | { kind: 'inputs'; inputs: string };
+/** `recheck`: the binding stays failed, and its programme is due so that the pass compares its inputs again. */
+export type RequeueVerdict = 'stay' | 'recheck' | 'to-bound' | 'to-pending';
 
 /**
  * C10 and C17: whether a `failed` binding gets another try, and where it goes. It is retried when its workspace's directory
  * was filled after the failure (`filledAt`, null when none is held), when it failed before `olderThan`, or when its inputs
  * changed. A binding with a Linear object goes back to `bound` with its stored fingerprint, so the deciders emit an update
  * (or a move, or a link) and never a create; one with none goes back to `pending`.
+ *
+ * A refused create (`isRefusedCreate`) is Linear's refusal of the input itself: a refill only asks for the comparison (`recheck`, once
+ * per fill), as it may have changed an id the input holds. `olderThan` is the caller's `now` less `requeueAfterMs`.
  */
-export function requeueVerdict(b: Pick<BindingRow, 'state' | 'failedAt' | 'failedInputs' | 'linearId'>, why: RequeueWhy): RequeueVerdict {
+export function requeueVerdict(b: Pick<BindingRow, 'state' | 'failedAt' | 'failedWord' | 'failedInputs' | 'linearId'>, why: RequeueWhy): RequeueVerdict {
   if (b.state !== 'failed') return 'stay';
+  if (isRefusedCreate(b) && why.kind === 'time' && b.failedAt !== null && b.failedAt >= why.olderThan) {
+    return why.filledAt !== null && b.failedAt < why.filledAt && why.filledAt >= (why.lookedAt ?? 0) ? 'recheck' : 'stay';
+  }
   const due = why.kind === 'inputs'
     ? b.failedInputs !== why.inputs
     : b.failedAt !== null && ((why.filledAt !== null && b.failedAt < why.filledAt) || b.failedAt < why.olderThan);
@@ -912,6 +927,15 @@ export const requeueTarget = (hasLinearId: boolean): 'to-pending' | 'to-bound' =
 
 /** The backoff steps a held step waits through (a deferral's n-th wait); also the migration's send budget. */
 export const PLAN_SYNC_BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000] as const;
+
+/** How long an unchanged refused create waits: slow, as the same input earns the same answer, and not for ever, as access or an object
+ *  may come back in Linear. */
+export const REFUSED_CREATE_RETRY_MS = 24 * 3_600_000;
+/** A create Linear refused as invalid: the binding failed `linear-invalid` and has no Linear object. */
+export const isRefusedCreate = (b: Pick<BindingRow, 'failedWord' | 'linearId'>): boolean => b.failedWord === 'linear-invalid' && b.linearId === null;
+/** How long after its failure a binding is tried again when nothing changed. */
+export const requeueAfterMs = (b: Pick<BindingRow, 'failedWord' | 'linearId'>): number =>
+  (isRefusedCreate(b) ? REFUSED_CREATE_RETRY_MS : PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1]!);
 
 /** What the sync does with a failed op, by its word (D-9222, moved as is from the sync's `onFailure`): `hold` waits and tries again,
  *  `outside-grammar` is Linear's answer outside the closed table (held, and failed `malformed` after the last backoff step),

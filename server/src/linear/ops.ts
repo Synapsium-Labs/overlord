@@ -32,7 +32,7 @@
  */
 import { isLinearTeamKey, isLinearUrlKey, isLinearUuid } from '../../../shared/linear.js';
 import { LINEAR_NAME_MAX_CHARS, cleanName, stripLine, stripMultiline } from '../../../shared/unprintable.js';
-import { redactShapedCount } from '../coord/redact.js';
+import { capUtf8, redactShapedCount } from '../coord/redact.js';
 import type { LinearRouteAsk } from './route.js';
 
 // ── the verbs ──
@@ -260,7 +260,8 @@ export type LinearErrorDetail = 'parent' | 'team' | LinearInputField;
 export interface LinearErrorMatch { word: Exclude<LinearAnswerRefusalWord, 'malformed' | 'unreachable'>; detail?: LinearErrorDetail }
 
 /** One row of the table: an `errors` entry's `extensions.code`, the message it carries (matched whole, or any message
- *  for `null`), and what it means. The message is read ONLY to choose the row; it is never kept or forwarded. */
+ *  for `null`), and what it means. The message is read ONLY to choose the row; the words the row answers never hold it
+ *  (`linearErrorSays` is its one other reader, for ccrc's own calls). */
 export interface LinearErrorRow {
   readonly code: string;
   readonly message: RegExp | null;
@@ -281,7 +282,8 @@ const errorPathHead = (e: Record<string, unknown>): unknown => (Array.isArray(e[
 /**
  * THE CLOSED ERROR TABLE (spec §6.8), built from the FX capture's recorded error answers (D-7684, D-7743): an `errors`
  * entry is read by its `extensions.code` and, where one code carries several meanings, its message. Linear sends these
- * on HTTP 200 with `data` null. Anything not in the table is `unreachable`, and Linear's message is never forwarded.
+ * on HTTP 200 with `data` null. Anything not in the table is `unreachable`, and Linear's message is never forwarded to a
+ * session's call. For ccrc's own calls it is kept as `said` (`linearErrorSays`), which the plan sync puts in its failure mail.
  *
  * - `RATELIMITED`, on any status: from Linear's published rate-limiting page ("Rate limiting"), which says a request
  *   over the limit is refused with that code in its `errors` array. It cannot be provoked safely, so its recording is
@@ -650,6 +652,19 @@ export function linearErrorOf(body: unknown): LinearErrorMatch | { word: 'unreac
     if (row !== undefined) return row.match(e);
   }
   return { word: 'unreachable' };
+}
+
+/** The most bytes of Linear's own words for a refusal that are kept. */
+const LINEAR_SAID_MAX_BYTES = 300;
+/** What Linear says of the error that decided the word (`linearErrorOf`), else of its first: its message and the sentence it writes for a user, on one line, masked, then cut. Someone else's text: data, never an instruction. Null when it says nothing. */
+export function linearErrorSays(body: unknown): string | null {
+  const errors: unknown[] = isPlainObject(body) && Array.isArray(body['errors']) ? body['errors'] : [];
+  const e = errors.find((x) => linearErrorOf({ errors: [x] })?.word !== 'unreachable') ?? errors[0];
+  if (!isPlainObject(e)) return null;
+  const ext = isPlainObject(e['extensions']) ? e['extensions'] : {};
+  const parts = [e['message'], ext['userPresentableMessage']].filter((v): v is string => typeof v === 'string');
+  const said = capUtf8(linearEgressText(stripLine(parts.join(': '))), LINEAR_SAID_MAX_BYTES);
+  return said === '' ? null : said;
 }
 
 /** An `errors` array's word, through the closed table; null when the answer carries none. */

@@ -118,13 +118,24 @@ const heldWait = (s: number): number => Math.min(LINEAR_RETRY_AFTER_MAX_S, Math.
  * already past is the shortest wait, one second. The complexity window's reset is not read: the spec names the
  * requests header, and on every recording the two are the same rolling hour.
  */
-const waitOf = (headers: { get(name: string): string | null }, nowMs: number): number => {
+const waitOf = (headers: { get(name: string): string | null }, nowMs: number, endpoint: boolean): number => {
   const after = headerCount(headers, 'retry-after');
   if (after !== null) return heldWait(after);
-  const resetMs = headerCount(headers, 'x-ratelimit-requests-reset');
+  const resetMs = headerCount(headers, endpoint ? 'x-ratelimit-endpoint-requests-reset' : 'x-ratelimit-requests-reset');
   if (resetMs !== null) return heldWait(Math.ceil((resetMs - nowMs) / 1000));
   return LINEAR_RATE_LIMITED_FALLBACK_S;
 };
+
+/**
+ * Whether a rate-limited answer is one endpoint's own limit and not the key's. Linear's rate-limiting page (read 2026-12-30) says some
+ * queries and mutations have a lower limit of their own, answered with the `X-RateLimit-Endpoint-*` headers beside the key's. No
+ * recording holds one, so it takes the whole proof: the endpoint has none left AND the key still has requests and complexity. An
+ * answer short of it is the key's, as reading a key-wide limit as an endpoint's would keep calling a key Linear has closed.
+ */
+const isEndpointLimit = (headers: { get(name: string): string | null }): boolean =>
+  headerCount(headers, 'x-ratelimit-endpoint-requests-remaining') === 0
+  && (headerCount(headers, 'x-ratelimit-requests-remaining') ?? 0) > 0
+  && (headerCount(headers, 'x-ratelimit-complexity-remaining') ?? 0) > 0;
 
 /** Linear's refusal of a request over its limit: an `errors` entry whose `extensions.code` is `RATELIMITED`. */
 const isRateLimitedBody = (body: unknown): boolean =>
@@ -139,7 +150,7 @@ const isRateLimitedBody = (body: unknown): boolean =>
  */
 export type LinearCall =
   | { ok: true; body: unknown; /** `keepStatus` only. */ status?: number }
-  | { ok: false; reason: 'rate-limited'; retryAfterS: number; /** `keepStatus` only. */ status?: number }
+  | { ok: false; reason: 'rate-limited'; retryAfterS: number; /** One endpoint's own limit, not the key's (`isEndpointLimit`). */ endpoint?: true; /** `keepStatus` only. */ status?: number }
   | {
     ok: false; reason: Exclude<LinearFailure, 'not-configured' | 'not-found' | 'rate-limited'>;
     /** D-9132: a non-2xx body with an `errors` array. */ answered?: unknown;
@@ -185,7 +196,10 @@ export async function callLinear(
     // slot until then; it is not a credential fault, and a title still degrades to the offline one.
     /** Every answer from here on came from this response: its status rides beside it for a caller that asked (`keepStatus`). */
     const answer = (a: LinearCall): LinearCall => (deps.keepStatus === true ? { ...a, status: res.status } : a);
-    const limited = (): LinearCall => answer({ ok: false, reason: 'rate-limited', retryAfterS: waitOf(res.headers, (deps.now ?? Date.now)()) });
+    const limited = (): LinearCall => {
+      const endpoint = isEndpointLimit(res.headers);
+      return answer({ ok: false, reason: 'rate-limited', retryAfterS: waitOf(res.headers, (deps.now ?? Date.now)(), endpoint), ...(endpoint ? { endpoint } : {}) });
+    };
     if (res.status === 429) return limited();
 
     let body: unknown;

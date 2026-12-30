@@ -170,14 +170,14 @@ describe('runCcrcOp (D-8180)', () => {
   // other reader); `outsideTable` tells it from a transport failure. The body is constructed: no live answer was recorded.
   it('D-9132: a write answered with an errors body the closed table does not know is unreachable, marked outsideTable, and journaled unknown', async () => {
     const r = await rig(() => ok({ data: null, errors: [{ message: 'something new', extensions: { code: 'SOMETHING_NEW' } }] }));
-    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true });
+    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true, said: 'something new' });
     expect(rows(r.fx)[0]).toMatchObject({ outcome: 'unknown', code: 'unreachable' });
   });
 
   // Round 1 A6: the same closed-table read for a non-2xx answer that carries an errors body. A code in the table now answers its word.
   it('D-9132: a write answered 400 with an errors body the closed table does not know is unreachable, marked outsideTable', async () => {
     const r = await rig(() => Promise.resolve(linearAnswer({ ok: false, status: 400, json: async () => ({ errors: [{ message: 'something new', extensions: { code: 'SOMETHING_NEW' } }] }) })));
-    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true });
+    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true, said: 'something new' });
   });
 
   it('D-9132: a write answered 500 with no parseable body is unreachable, maybe sent, and not outsideTable', async () => {
@@ -208,7 +208,7 @@ describe('runCcrcOp (D-8180)', () => {
   it('D-9132 (round 2 A3a): a write answered 400 with an errors body whose code is in the closed table answers its table word, not maybe sent, journaled failed', async () => {
     const r = await rig(() => Promise.resolve(linearAnswer({ ok: false, status: 400, json: async () => ({ data: null, errors: [{ message: 'bad', extensions: { code: 'INVALID_INPUT' } }] }) })));
     const out = await runCcrcOp(r.deps, WRITE);
-    expect(out).toEqual({ ok: false, word: 'linear-invalid', maybeSent: false });
+    expect(out).toEqual({ ok: false, word: 'linear-invalid', maybeSent: false, said: 'bad' });
     expect('outsideTable' in out).toBe(false);
     expect(rows(r.fx)[0]).toMatchObject({ outcome: 'failed', code: 'linear-invalid' });
   });
@@ -221,7 +221,7 @@ describe('runCcrcOp (D-8180)', () => {
     const r = await rig(() => Promise.resolve(linearAnswer({ ok: false, status: 400, json: async () => ({
       data: { projectCreate: { success: true, project: { id: CREATED } } }, errors: [{ message: 'x', extensions: { code: 'SOMETHING_NEW' } }] }) })));
     const out = await runCcrcOp(r.deps, WRITE);
-    expect(out).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true });
+    expect(out).toEqual({ ok: false, word: 'unreachable', maybeSent: true, outsideTable: true, said: 'x' });
     expect(rows(r.fx)[0]).toMatchObject({ outcome: 'unknown' });
   });
 
@@ -256,7 +256,71 @@ describe('runCcrcOp retry-guard answers (C1)', () => {
   ] as const)('%s answers linear-invalid with detail %s, journaled failed linear-invalid', async (op, fixture, detail) => {
     const r = await rig(() => Promise.resolve(recordedAnswer(fixture)));
     const out = await runCcrcOp(r.deps, { ...WRITE, op, teamKey: op === 'issueCreate' ? 'AAA' : null, fields: op === 'issueCreate' ? ['title'] : ['name'] });
-    expect(out).toEqual({ ok: false, word: 'linear-invalid', maybeSent: false, detail });
+    expect(out).toEqual({ ok: false, word: 'linear-invalid', maybeSent: false, detail, said: expect.stringMatching(/^(conflict on insert of|name not unique: A project milestone)/) });
     expect(rows(r.fx)[0]).toMatchObject({ outcome: 'failed', code: 'linear-invalid' });
+  });
+});
+
+describe("Linear's own words for a refusal (`said`)", () => {
+  const answering = (error: Record<string, unknown>) => rig(() => ok({ data: null, errors: [error] }));
+
+  it('the recorded too-long name answers what Linear says of it, and the journal keeps the word only', async () => {
+    const r = await rig(() => Promise.resolve(recordedAnswer('error-project-name-too-long')));
+    const out = await runCcrcOp(r.deps, WRITE);
+    expect(out).toMatchObject({ word: 'linear-invalid', said: expect.stringContaining('name must be shorter than or equal to 80 characters') });
+    expect(JSON.stringify(rows(r.fx))).not.toContain('shorter');
+  });
+
+  it('is one line, masked before it is cut, and bounded', async () => {
+    const secret = `lin_api_${'A1b2C3d4'.repeat(5)}`;
+    const r = await answering({ message: `${'x'.repeat(270)} ${secret}\n\u202Eend ${'y'.repeat(5_000)}`, extensions: { code: 'INVALID_INPUT' } });
+    const { said } = await runCcrcOp(r.deps, WRITE) as { said: string };
+    expect(said).not.toContain('lin_api_A1');
+    expect(said).not.toMatch(/[\n\u202E]/);
+    expect(Buffer.byteLength(said)).toBeLessThanOrEqual(300);
+  });
+
+  it('is of the error that decided the word, not of the first', async () => {
+    const r = await rig(() => ok({ data: null, errors: [{ message: 'something new', extensions: { code: 'SOMETHING_NEW' } }, { message: 'out of bounds', extensions: { code: 'INVALID_INPUT' } }] }));
+    expect(await runCcrcOp(r.deps, WRITE)).toMatchObject({ word: 'linear-invalid', said: 'out of bounds' });
+  });
+
+  it('an error with no message, and a refusal with no body, carry none', async () => {
+    expect('said' in await runCcrcOp((await answering({ extensions: { code: 'INVALID_INPUT' } })).deps, WRITE)).toBe(false);
+    const r = await rig(() => Promise.resolve(linearAnswer({ ok: false, status: 403, json: async () => ({ errors: [{ message: 'no' }] }) })));
+    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'linear-forbidden', maybeSent: false });
+  });
+});
+
+describe("a limit of one Linear endpoint, told from the key's own", () => {
+  const T0 = 1_800_000_000_000;
+  const ENDPOINT = {
+    'x-ratelimit-endpoint-name': 'projectCreate', 'x-ratelimit-endpoint-requests-remaining': '0', 'x-ratelimit-endpoint-requests-reset': String(T0 + 90_000),
+    'x-ratelimit-requests-remaining': '2000', 'x-ratelimit-requests-reset': String(T0 + 3_600_000), 'x-ratelimit-complexity-remaining': '2900000',
+  };
+  const limited = (headers: Record<string, string>) => rig((n) => (n === 1
+    ? Promise.resolve(linearAnswer({ ok: false, status: 429, headers, json: async () => RATELIMITED_ERRORS }))
+    : ok({ data: { initiatives: { nodes: [] } } })));
+  const other = (r: Rig) => r.fx.rate.take({ lane: 'proxy', slot: WRITE.slot, calls: 1 });
+
+  it('closes the lane that met it until that endpoint resets, and leaves the other lanes open', async () => {
+    const r = await limited(ENDPOINT);
+    expect(await runCcrcOp(r.deps, WRITE)).toEqual({ ok: false, word: 'rate-limited', retryAfterS: 90, from: 'linear' });
+    expect(other(r).ok).toBe(true);
+    expect(await runCcrcOp(r.deps, WRITE)).toMatchObject({ word: 'rate-limited', from: 'share' });
+    r.t.now += 91_000;
+    expect(await runCcrcOp(r.deps, READ)).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ['the key has no request left either', { ...ENDPOINT, 'x-ratelimit-requests-remaining': '0' }],
+    ['the key has no complexity left either', { ...ENDPOINT, 'x-ratelimit-complexity-remaining': '0' }],
+    ['the endpoint has requests left', { ...ENDPOINT, 'x-ratelimit-endpoint-requests-remaining': '3' }],
+    ['no key-wide count is given', { 'x-ratelimit-endpoint-name': 'projectCreate', 'x-ratelimit-endpoint-requests-remaining': '0' }],
+    ['no endpoint header is given', { 'x-ratelimit-requests-remaining': '2000', 'x-ratelimit-complexity-remaining': '2900000' }],
+  ])('closes the whole slot when %s', async (_n, headers) => {
+    const r = await limited(headers as Record<string, string>);
+    await runCcrcOp(r.deps, WRITE);
+    expect(other(r)).toMatchObject({ ok: false, detail: 'linear' });
   });
 });
