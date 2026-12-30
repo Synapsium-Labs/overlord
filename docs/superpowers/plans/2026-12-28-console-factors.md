@@ -17,7 +17,7 @@ slice: factor-experience
 
 ## Security review first
 
-Before this sequence, separately specify, review and verify passkey mutation confirmation and operator-only host recovery. Verify that a changed session, expired confirmation or concurrent key change cannot finish a registration. Rehearse a lost sole key without granting a session or weakening confirmation. Keep the existing readiness read independent of these policy changes.
+Before this sequence, review and verify passkey changes and operator-only host recovery under the [passkey recovery specification](../specs/2026-12-28-passkey-recovery-design.md). Verify that a changed session, expired confirmation or concurrent key change cannot finish a registration. Rehearse a lost sole key without granting a session or weakening confirmation. Keep the existing readiness read independent of these policy changes.
 
 Map every session issuance, refresh, passphrase check, passkey change, CLI reset, machine credential and recovery operation to a specific authority and failure mode. Record the decision for each in the specification before marking it ready. Resolve key storage, durable activation, restore and downgrade protection, dependency approval, throttling and expiry. Require review of both enrolment and lockout recovery. Do not issue credentials as part of this review.
 
@@ -27,7 +27,7 @@ For each slice use a fresh main after the previous merge. Coordinate IDs and reh
 
 1. Test the domain with disposable encrypted storage and an injected clock. Inject failures on each persistence boundary. Prove that an interrupted activation cannot create an unprotected account. Race host and server writers. Exercise the CLI, hash helper, missing passphrase file and authentication disable path. Test every release switch in the specification, including automatic restore and explicit downgrade flags, before enabling writes.
 2. Exercise the real request gate, login and same-session confirmation using isolated fixtures. Run concurrent submissions, stale generations, browser swaps, replay after restart and clock changes. Check that a partial proof cannot mint a privileged cookie. Verify machine credentials retain only their existing route permissions. Replay the activation proof at login and confirmation.
-3. Test restricted recovery independently against every protected route. Verify spent-code races, interrupted replacement and rotation. Verify retirement on removal, pending code refusal, socket closure, pending writes, artifact revocation and independent notices. Exercise restore, loss of key material and operator recovery without changing any real session.
+3. Test restricted recovery independently against every protected route. Verify spent-code races, interruption, rotation and app recovery ticket expiry at five minutes or earlier. Check that ordinary key changes invalidate confirmation but preserve sessions, while lost-key host replacement ends sessions. Verify retirement on removal, pending code refusal, socket closure, pending writes, artifact revocation and independent notices. Exercise restore, loss of key material and operator recovery without changing any real session.
 4. Connect the reviewed controls to Security and login. Check screen reader announcements, keyboard navigation, paste, QR and manual entry, cancellation, expiry and return on phone and desktop. Update the manual and rehearse loss of the only device on a disposable installation.
 
 ## Release boundary
