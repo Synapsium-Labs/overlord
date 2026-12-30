@@ -45,18 +45,18 @@ const own = <T extends object>(map: T, key: string): key is Extract<keyof T, str
 export function refusalOf(stderr: string): Refusal {
   const said = /^ccd: session-busy: ?(\S+)(?: — (.*))?/m.exec(stderr);
   // The word alone may end in the line's own `; nothing was touched`.
-  const word = said?.[1]?.replace(/;$/, '') ?? '';
-  if (!own(REFUSAL_WORD_MAP, word)) return { reason: UNRECOGNISED };
+  const reason = said?.[1]?.replace(/;$/, '') ?? '';
+  if (!own(REFUSAL_WORD_MAP, reason)) return { reason: UNRECOGNISED };
   const detail = said?.[2] ?? '';
-  if (word === 'busy') {
+  if (reason === 'busy') {
     const code = /^([a-z-]+)[:;]/.exec(detail)?.[1] ?? '';
-    return { reason: word, cause: own(BUSY_CODE_MAP, code) ? code : UNRECOGNISED };
+    return { reason, cause: own(BUSY_CODE_MAP, code) ? code : UNRECOGNISED };
   }
-  if (word === 'marker') {
+  if (reason === 'marker') {
     const read = /^the turn marker reads (.+?), not done/.exec(detail)?.[1] ?? '';
-    return { reason: word, cause: own(MARKER_CAUSE_MAP, read) ? MARKER_CAUSE_MAP[read] : UNRECOGNISED };
+    return { reason, cause: own(MARKER_CAUSE_MAP, read) ? MARKER_CAUSE_MAP[read] : UNRECOGNISED };
   }
-  return { reason: word };
+  return { reason };
 }
 
 /** Does a renewal refused so wait for its session to be idle? For ccd's `busy`, whatever its detail, and for a turn marker ccd
