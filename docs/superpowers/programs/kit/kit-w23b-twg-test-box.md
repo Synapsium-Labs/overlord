@@ -602,10 +602,13 @@ off loopback), D-10087 (the entered values serve one run) and D-10088 (a second 
 - **A firewall reload during a run.** The step after the stop looks at the site's two address sets first. Both empty after an open
   that filled them means that the whole ruleset was loaded again in between, so it writes no second count and the run reads as not
   measured. One limit stays: a load of the box's own firewall file alone begins the count again and keeps every set. It is not noticed
-  whenever the new count has reached the old one: 3 before and 3 after reads as none dropped, 3 and 8 as five. Box changes are refused
-  `runs-in-progress`, or wait, while the unit is active, so it takes a load by hand during a run.
-- **Loopback.** The fence and the trace's reader cover loopback, and the reader the unspecified address too. The box's own network address
-  stays open: a contact with it leaves by `lo`, the firewall accepts it uncounted, and it is caught only when no name answer gave it.
+  whenever the new count has reached the old one: 3 before and 3 after reads as none dropped, 3 and 8 as five. A box settings edit is
+  refused, or waits, while a run is on. Apply release and Repair do not ask: they load the file and then restart the service, which ends the
+  run as failed, so its count is not judged. What is left is a load by hand during a run, or a run that ends in the moment between that load
+  and the restart.
+- **Loopback.** The fence and the trace's reader cover loopback, and the reader the unspecified address too, on any port but 53. The box's
+  own network address stays open: a contact with it leaves by `lo`, the firewall accepts it uncounted, and it is caught only when no name
+  answer gave it.
 - **The listing of files.** The program runs under a umask of 077, so the listing shows the files as the CLI makes them under that umask.
   The server's runner sets no umask. There, it is the slot's own directories, made 0700 and refused when they are looser, that keep others out.
 - **A listing that failed** has no word of its own in the report, whose shape does not change. It empties the list, and `file-readable`
@@ -638,6 +641,12 @@ The second review found five important and six minor points. No number is new; D
 
 45 defects in this round's code and in the guards beside it, one at a time in scratch copies, some of them kinds of round 1 repeated on
 the changed lines: all are caught. That says nothing of guards outside the set.
+
+### The last repair
+
+The third review found nothing wrong in what the program does, and two guards with no case. Both have one now: an empty listing is excused
+only of a slot that has itself answered a sign-out, and the values go when a unit was found and its stop ended it. The four defects that
+showed the gap are caught. The rest was wording: which of the box's acts ask whether a run is on (D-10082), and port 53 (D-10086).
 
 ### What only a real box shows
 
