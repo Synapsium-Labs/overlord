@@ -34,10 +34,19 @@ export const tmux = (code: number, more: { killed?: boolean; signal?: string | n
   ({ ran: true, code, stdout: '', stderr: code === 0 ? '' : 'no current client', ...more });
 export const notRun = (reason: 'spawn' | 'transport' | 'timeout'): ExecResult => ({ ran: false, reason, detail: 'd', code: 1, stdout: '', stderr: 'd' });
 
+/** One line in rows of `w`: cut wherever the row is full, or, with `words`, at the last space that fits (a longer word is cut). */
+function wrapped(line: string, w: number, words: boolean): string[] {
+  const out: string[] = []; let rest = line;
+  while (rest.length > w) {
+    const at = words ? rest.lastIndexOf(' ', w) : -1; const cut = at > 0 && rest.slice(0, at).trim() !== '' ? at : w;
+    out.push(rest.slice(0, cut)); rest = at === cut ? rest.slice(cut).trimStart() : rest.slice(cut);
+  }
+  return [...out, rest];
+}
 /** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, and a pane of `height` rows keeps the last
  *  (height - 10) / 2 of them in view, `❯` on the first it shows. */
-function boxRowsOf(text: string, cols: number, height: number): string {
-  const rows = text.split('\n').flatMap((l) => (l === '' ? [''] : l.match(new RegExp(`.{1,${cols - 2}}`, 'g'))!));
+function boxRowsOf(text: string, cols: number, height: number, words: boolean): string {
+  const rows = text.split('\n').flatMap((l) => wrapped(l, cols - 2, words));
   const shown = height === 0 ? rows : rows.slice(-Math.floor((height - 10) / 2));
   return shown.map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n');
 }
@@ -47,6 +56,8 @@ export interface Terminal {
   box: string; stash: string | null; running: boolean;
   /** The pane's width, and its height: 0 draws only what it shows, and then no box is ever at its row limit. */
   cols: number; height: number;
+  /** Whether a long line wraps at its spaces, or wherever the row is full. */
+  words: boolean;
   /** How many Enters an overlay swallows before one submits. */
   swallow: number;
   /** What a look answers in place of the pane: `null` a failed capture, a string that screen. */
@@ -61,14 +72,14 @@ export function terminal(): Terminal {
   // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
   const t: Terminal = {
-    box: '', stash: null, running: false, cols: 200, height: 0, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
+    box: '', stash: null, running: false, cols: 200, height: 0, words: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {
       if (args[0] === 'capture-pane') {
         t.at?.('look', '');
         const other = t.look?.();
         if (other === null) return tmux(1);
         const top = `${t.running ? '✻ Working… (3s · esc to interrupt)\n' : ''}${t.stash === null ? '' : ' › stashed ·\n'}`;
-        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box, t.cols, t.height)}\n${rule}\n  ? for shortcuts`;
+        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box, t.cols, t.height, t.words)}\n${rule}\n  ? for shortcuts`;
         return { ...tmux(0), stdout: other ?? `${'\n'.repeat(Math.max(0, t.height - drawn.split('\n').length))}${drawn}` };
       }
       if (args[0] !== 'send-keys') return tmux(0);

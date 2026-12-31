@@ -846,7 +846,7 @@ describe('sweepMail: the send', () => {
     // `resumeIfOwn` recognizes the marker row as our own text and finishes
     // the submit: no C-u, no retyping (`literalSends` stays empty — it is
     // never composed again), exactly one `Enter`.
-    const h = harness({ panes: [echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [echoedBox(NUDGE), echoedBox(NUDGE), emptyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);
@@ -898,7 +898,7 @@ describe('sweepMail: the send', () => {
   // still pinned directly, for a generic multi-line caller, in
   // `send.test.ts`'s own "resumeIfOwn discriminates PER DELIVERY" suite.
   it('a stale OWN nudge is resumed regardless of WHICH queued delivery this sweep actually attempts — nothing left to mis-attribute', async () => {
-    const h = harness({ panes: [echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [echoedBox(NUDGE), echoedBox(NUDGE), emptyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);

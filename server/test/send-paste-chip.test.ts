@@ -513,7 +513,7 @@ describe('adversarial cases (the branch verifier)', () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed, entered: [afterEnter] });
     const res = await sendPrompt(deps(tmux), 'lane-a', text);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(enters(calls)).toBe(2);
+    expect(enters(calls)).toBe(1); // no retry: the box is not our whole text in view (#6005)
   });
   it('B2 a box whose closing rule is missing after Enter (text still there) is NOT read as submitted', async () => {
     const { lines: rows, close } = boxSpan(TALL40);
@@ -521,7 +521,7 @@ describe('adversarial cases (the branch verifier)', () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: TALL40, entered: [noRule] });
     const res = await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(enters(calls)).toBe(2);
+    expect(enters(calls)).toBe(1); // no retry: the box is not our whole text in view (#6005)
   });
   // THE SHORT-LINE SPLIT (inferred, not reproduced on macOS): if the head of a tall message of SHORT lines left as its
   // own turn, the remainder exactly fills the cap and is a suffix of ours. The arm cannot tell it from a hidden head.

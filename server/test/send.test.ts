@@ -874,6 +874,7 @@ describe('sendPrompt resumeIfOwn (F3 / bug #21)', () => {
   it('finishes submitting a draft that already matches the caller\'s own text — no retype, one Enter', async () => {
     const { tmux, calls } = fakeTmux([
       boxPane(['hello world']), // initial capture — OUR OWN text, left by a prior lost Enter
+      boxPane(['hello world']), // the fresh look right before Enter (#6005)
       EMPTY_BOX,                // after Enter — box emptied
     ]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hello world', { resumeIfOwn: true });
@@ -914,7 +915,7 @@ describe("sendPrompt resumeIfOwn: 'whole' (D-6367, Retry resumes our own text)",
   const ENTER = ['tmux', 'send-keys', '-t', '=cc-x:', 'Enter'];
 
   it('a resume over our own text, read whole, sends one Enter and types nothing', async () => {
-    const { tmux, calls } = fakeTmux([boxPane(['hello world']), EMPTY_BOX]);
+    const { tmux, calls } = fakeTmux([boxPane(['hello world']), boxPane(['hello world']), EMPTY_BOX]);
     const res = await sendPrompt(deps(tmux), 'x', 'hello world', { resumeIfOwn: 'whole' });
     expect(res).toEqual({ ok: true });
     // No `-l` literal send and exactly one Enter: the text was never retyped, only submitted.
@@ -923,11 +924,12 @@ describe("sendPrompt resumeIfOwn: 'whole' (D-6367, Retry resumes our own text)",
 
   it('a resume over our own wrapped two-paragraph text sends one Enter', async () => {
     // The first paragraph wraps across two visual rows (Claude Code breaks at a space), then a blank row, then the
-    // second paragraph. Joined rows would read 'alpha …foxtrot\ngolf …' and differ from the composed text at the wrap.
+    // second paragraph. Joined rows would read 'alpha …india\njuliet …' and differ from the composed text at the wrap.
     const para1 = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike';
     const para2 = 'second paragraph, short';
     const { tmux, calls } = fakeTmux([
-      boxPane(['alpha bravo charlie delta echo foxtrot', 'golf hotel india juliet kilo lima mike', '', para2]),
+      boxPane(['alpha bravo charlie delta echo foxtrot golf hotel india', 'juliet kilo lima mike', '', para2]),
+      boxPane(['alpha bravo charlie delta echo foxtrot golf hotel india', 'juliet kilo lima mike', '', para2]),
       EMPTY_BOX,
     ]);
     const res = await sendPrompt(deps(tmux), 'x', `${para1}\n\n${para2}`, { resumeIfOwn: 'whole' });
@@ -1021,7 +1023,7 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
   });
 
   it('resumes ITS OWN real envelope — no retype, one Enter', async () => {
-    const { tmux, calls } = fakeTmux([boxPane(envelopeA.split('\n')), EMPTY_BOX]);
+    const { tmux, calls } = fakeTmux([boxPane(envelopeA.split('\n')), boxPane(envelopeA.split('\n')), EMPTY_BOX]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', envelopeA, { resumeIfOwn: true });
     expect(res).toEqual({ ok: true });
     // No `-l` literal send anywhere: the envelope was never retyped, only submitted.
@@ -1045,7 +1047,7 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
   it('resumes envelope B once it is actually B sitting in the box', async () => {
     // The other half of the same discrimination: once the box genuinely
     // holds B's own un-submitted text, delivering B (not A) resumes it.
-    const { tmux, calls } = fakeTmux([boxPane(envelopeB.split('\n')), EMPTY_BOX]);
+    const { tmux, calls } = fakeTmux([boxPane(envelopeB.split('\n')), boxPane(envelopeB.split('\n')), EMPTY_BOX]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', envelopeB, { resumeIfOwn: true });
     expect(res).toEqual({ ok: true });
     expect(sendKeysCalls(calls)).toEqual([['tmux', 'send-keys', '-t', '=cc-x:', 'Enter']]);
@@ -1125,7 +1127,7 @@ describe('sendPrompt: a paste chip or a ccrc-mail fence is a draft like any othe
 
   it('resumeIfOwn still takes priority: a stale OWN nudge is resumed with Enter only, never retyped', async () => {
     const nudge = 'ccrc-mail: you have new mail. List it.';
-    const { tmux, calls } = fakeTmux([boxPane([nudge]), EMPTY_BOX]);
+    const { tmux, calls } = fakeTmux([boxPane([nudge]), boxPane([nudge]), EMPTY_BOX]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', nudge,
       { resumeIfOwn: true },
@@ -1445,12 +1447,12 @@ describe('sendPrompt with attachments', () => {
     expect(sendKeysCalls(calls).some((c) => c[c.length - 1] === 'Enter')).toBe(false);
   });
 
-  it('clears the box when a send with attachments fails to verify', async () => {
+  it('presses no clear when a send with attachments fails to verify over a box that shows nothing of ours', async () => {
     const { tmux, calls } = fakeTmux(['❯ \n']); // box stays empty — never echoes
-    await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'x', { attachments: [P] });
-    // Otherwise the paths are stranded in the live box — the exact state this
-    // whole design exists to remove.
-    expect(sendKeysCalls(calls)).toContainEqual(['tmux', 'send-keys', '-t', '=cc-x:', 'C-u']);
+    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'x', { attachments: [P] });
+    // #6005: a clear goes only to text the box shows to be ours, so the paths may stay in a box whose drawing is late.
+    expect(res).toMatchObject({ ok: false, error: 'verify-failed' });
+    expect(cuPresses(calls)).toBe(0);
   });
 
   it('still refuses a scrollback-only match when attachments are present', async () => {
@@ -1464,7 +1466,7 @@ describe('sendPrompt with attachments', () => {
     expect(sendKeysCalls(calls).some((c) => c[c.length - 1] === 'Enter')).toBe(false);
   });
 
-  it('fires the full 2-per-row floor even when the pane claims the box is already empty', async () => {
+  it('fires no blind floor of presses when the pane claims the box is already empty (#6005)', async () => {
     // The guarantee this test exists to hold is "never fewer presses than the
     // text costs". Was "one C-u per typed line" (3 for a 3-line prompt), too
     // few — clearing 3 rows costs 5. But a clear that merely LOOKS after each
@@ -1478,10 +1480,10 @@ describe('sendPrompt with attachments', () => {
       { tmux, queue: new KeyedQueue(), sleep: noSleep },
       'x', 'caption', { attachments: [P, P2] },
     );
-    expect(cuPresses(calls)).toBe(5); // 2 paths + caption = 3 rows → 2*3-1
+    expect(cuPresses(calls)).toBe(0); // 2 paths + caption: was 2*3-1 blind presses
   });
 
-  it('sizes the floor by VISUAL rows, so a caption that wraps still gets cleared', async () => {
+  it('fires none for a caption that wraps either (#6005)', async () => {
     // C-u kills a visual ROW, not a logical line: a 260-char line at 120
     // columns occupied 3 rows and took 3 presses (measured 2026-07-27). A floor
     // computed from `split('\n').length` alone would under-press by one per
@@ -1492,10 +1494,10 @@ describe('sendPrompt with attachments', () => {
     await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', long, { attachments: [P] },
     );
-    expect(cuPresses(calls)).toBe(7);        // path (1 row) + caption (3) = 4 rows → 2*4-1
+    expect(cuPresses(calls)).toBe(0);        // path (1 row) + caption (3) = 4 rows: was 2*4-1 blind presses
   });
 
-  it('reports the residual draft when C-u fails to clear after a failed verify', async () => {
+  it('reports text that is not ours after a failed verify, and presses nothing on it', async () => {
     // C-u is kill-to-line-start and is now fired once per typed line (see the
     // test above), but whether that actually empties a Claude Code draft is not
     // observable from a fake pane — this only exercises the reporting path for
@@ -1510,7 +1512,7 @@ describe('sendPrompt with attachments', () => {
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', '', { attachments: [P] },
     );
     expect(res).toMatchObject({ ok: false, error: 'verify-failed', draft: 'stubborn leftover' });
-    expect(sendKeysCalls(calls)).toContainEqual(['tmux', 'send-keys', '-t', '=cc-x:', 'C-u']);
+    expect(cuPresses(calls)).toBe(0);
   });
 });
 
@@ -1523,7 +1525,7 @@ describe('sendPrompt with attachments', () => {
 describe('the failed-send cleanup actually empties the box', () => {
   const P = '/home/u/.cc-clips/claude9-Proj/clip-20260726-150340-a1b2.png';
 
-  it('empties the box even though the pane NEVER re-renders — the reason the verify failed', async () => {
+  it('leaves the message in the box when the pane NEVER re-renders: nothing shows the text there is ours (#6005)', async () => {
     // `staleFrames: Infinity` is the case that matters: the pane goes on showing
     // the pre-typing frame forever, which is the commonest reason an echo check
     // fails in the first place. So every read the cleanup takes says "the box is
@@ -1537,29 +1539,29 @@ describe('the failed-send cleanup actually empties the box', () => {
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'what is this', { attachments: [P] },
     );
     expect(res).toMatchObject({ ok: false, error: 'verify-failed' });
-    expect(box.lines).toEqual(['']);          // ← the assertion. Box state, not the pane's story about it.
-    expect(draftOf(box.render())).toBe('');   // no clip path left for the next send to trip on
+    expect(box.lines).toEqual([P, 'what is this']); // ← the assertion. Box state, not the pane's story about it.
     expect((res as { draft?: string }).draft).toBeUndefined();
-    expect(cuPresses(calls)).toBe(3);         // 2 rows → 2*2-1, fired blind
+    expect(cuPresses(calls)).toBe(0);         // was 2*2-1, fired blind
+    expect(sendKeysCalls(calls).filter((c) => c.at(-1) === 'Enter')).toEqual([]);
   });
 
-  it('a 3-line attachment prompt needs 5 presses and gets them, stale pane or not', async () => {
+  it('a 3-line attachment prompt behind a stale pane gets no press (#6005)', async () => {
     const P2 = '/home/u/.cc-clips/claude9-Proj/clip-20260726-150341-c3d4.jpg';
     const { tmux, calls, box } = boxTmux({ staleFrames: Infinity });
     await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'caption', { attachments: [P, P2] },
     );
-    expect(box.lines).toEqual(['']);
-    expect(cuPresses(calls)).toBe(5);
+    expect(box.lines).toEqual([P, P2, 'caption']);
+    expect(cuPresses(calls)).toBe(0);
   });
 
-  it('a 1-row prompt costs a single press', async () => {
+  it('a 1-row prompt behind a stale pane gets none either (#6005)', async () => {
     const { tmux, calls, box } = boxTmux({ staleFrames: Infinity });
     await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', '', { attachments: [P] },
     );
-    expect(box.lines).toEqual(['']);
-    expect(cuPresses(calls)).toBe(1);
+    expect(box.lines).toEqual([P]);
+    expect(cuPresses(calls)).toBe(0);
   });
 
   it('replaceDraft clears a 3-line user draft instead of reporting draft-clear-failed', async () => {
@@ -1634,7 +1636,7 @@ describe('a menu that opens mid-clear stops the clear', () => {
     expect(sendKeysCalls(calls).some((c) => c.includes('-l'))).toBe(false);
   });
 
-  it('the attachment cleanup stops pressing and reports no residual draft', async () => {
+  it('the attachment cleanup presses nothing and reports no residual draft', async () => {
     const panes = [...Array(ECHO_WAIT_POLLS + 2).fill('❯ \n'), MENU];
     const { tmux, calls } = fakeTmux(panes);
     const res = await sendPrompt(
@@ -1642,7 +1644,7 @@ describe('a menu that opens mid-clear stops the clear', () => {
     );
     expect(res).toMatchObject({ ok: false, error: 'verify-failed' });
     expect((res as { draft?: string }).draft).toBeUndefined();  // never "1. Yes"
-    expect(cuPresses(calls)).toBe(3);   // the blind floor, then it sees the menu and stops
+    expect(cuPresses(calls)).toBe(0);   // was 3, the blind floor (#6005)
   });
 });
 
@@ -1656,22 +1658,23 @@ describe('a clear cannot hold the session queue open', () => {
   /** Wall clock the clear itself spent, i.e. from the last typed keystroke on. */
   const clearElapsed = (clock: { now: () => number }, before: number) => clock.now() - before;
 
-  it('a 500-line attachment prompt is bounded by the 3 s budget, not by its line count', async () => {
+  it('a 500-line attachment prompt the pane never shows ends inside the 3 s budget, not by its line count', async () => {
     const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
     const { tmux, calls, clock } = boxTmux({ staleFrames: Infinity });
     let atClear = 0;
     const sleep = async (ms: number) => {
-      // the clear is the only thing that sleeps CLEAR_POLL_MS after typing
-      if (atClear === 0 && ms === 150) atClear = clock.now();
+      // the first sleep once the path and the 500 lines are typed: 501 literals and 500 line breaks
+      if (atClear === 0 && sendKeysCalls(calls).length >= 1001) atClear = clock.now();
       await clock.sleep(ms);
     };
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep, now: clock.now }, 'x', text, { attachments: [P] },
     );
     expect(res).toMatchObject({ ok: false, error: 'verify-failed' });
-    // Unbounded, this is 1002 presses; the budget stops the blind burst partway.
-    expect(cuPresses(calls)).toBeLessThan(500);
-    expect(clearElapsed(clock, atClear - 150)).toBeLessThan(3500);
+    // The blind burst this case bounded (up to 1002 presses) is gone.
+    expect(cuPresses(calls)).toBe(0);
+    expect(atClear).toBeGreaterThan(0);
+    expect(clearElapsed(clock, atClear)).toBeLessThan(ECHO_BUDGET_MS + 3500); // the echo wait, then no more than a clear may take
   });
 
   it('a box that will not clear releases the queue inside the budget, so /interrupt is not stuck behind it', async () => {
@@ -2075,7 +2078,7 @@ describe('a box that has scrolled out of the capture window is UNMEASURED, not e
     // reading of nothing.
     expect(res.ok === false && 'submittable' in res).toBe(false);
     expect(res.ok === false && 'draft' in res).toBe(false);
-    expect(sendKeysCalls(calls).filter((c) => c[c.length - 1] === 'Enter')).toHaveLength(2);
+    expect(sendKeysCalls(calls).filter((c) => c[c.length - 1] === 'Enter')).toHaveLength(1); // #6005: no second Enter on a box nobody read
   });
 
   it('stops a replace-clear the moment the box leaves the capture, instead of hammering C-u blind', async () => {
@@ -2302,15 +2305,15 @@ describe('a lost reply after Enter does not end the proof (D-6366)', () => {
     expect(await send(tmux)).toEqual({ ok: true });
   });
 
-  it('a box that reads blind through both Enters and then reads without our text is ok', async () => {
-    // The final read after two Enters is the last chance to learn the text left; it asks.
-    const { tmux } = enterRig({ enterCode: 1, afterEnter: [...Array(2 * SUBMIT_TRIES).fill(null), EMPTY] });
+  it('a box that reads blind through the watch and then reads without our text is ok', async () => {
+    // The final read is the last chance to learn the text left; it asks. A blind watch gets no second Enter (#6005).
+    const { tmux } = enterRig({ enterCode: 1, afterEnter: [...Array(SUBMIT_TRIES).fill(null), EMPTY] });
     expect(await send(tmux)).toEqual({ ok: true });
   });
 
-  it('a box that reads blind through both Enters and then reads OTHER text is ok too', async () => {
+  it('a box that reads blind through the watch and then reads OTHER text is ok too', async () => {
     // Other non-empty text that does not start with ours is what a taken turn and a busy session's queue hint look like.
-    const { tmux } = enterRig({ enterCode: 1, afterEnter: [...Array(2 * SUBMIT_TRIES).fill(null), '❯ some other text\n'] });
+    const { tmux } = enterRig({ enterCode: 1, afterEnter: [...Array(SUBMIT_TRIES).fill(null), '❯ some other text\n'] });
     expect(await send(tmux)).toEqual({ ok: true });
   });
 

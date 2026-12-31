@@ -688,8 +688,10 @@ async function enterIgnored(
 
 /** How long to let the pane settle after a C-u before reading the box again. */
 const CLEAR_POLL_MS = 150;
+/** The same settle where the text is proven our own (#6005): a press per look, twice a row, for a box of up to twenty rows. */
+const CLEAR_OWN_POLL_MS = 50;
 /**
- * Wall-clock ceiling on ONE clear, blind presses included.
+ * Wall-clock ceiling on ONE clear, the looks between its presses included.
  *
  * The whole of `sendPrompt` runs inside the session's `KeyedQueue` slot, so
  * every millisecond spent here is a millisecond in which that session accepts
@@ -700,9 +702,8 @@ const CLEAR_POLL_MS = 150;
  */
 const CLEAR_BUDGET_MS = 3000;
 /**
- * Look-rounds allowed AFTER the blind floor at the attachment site, where the
- * floor is already sized to the text we typed. Slack for a widget that costs
- * more presses than measured, not the primary mechanism.
+ * Presses allowed beyond the two a row that our own text is measured to cost.
+ * Slack for a widget that costs more, or a press that did not land.
  */
 const CLEAR_EXTRA_PRESSES = 6;
 /**
@@ -745,13 +746,20 @@ const paneWidth = (pane: string): number =>
  * between every press).
  *
  * So charging 2 per visual row OVER-estimates a wrapped draft and is exact for
- * an unwrapped one. That is the direction we want: the floor is fired blind, an
+ * an unwrapped one. That is the direction we want: it bounds the presses, an
  * under-estimate would strand text, and over-pressing an empty box is a no-op
- * (measured: 12 presses at a 2-line draft left a clean box). The look phase
- * after the floor catches any case where this bound is nonetheless too low.
+ * (measured: 12 presses at a 2-line draft left a clean box).
  */
 const visualRows = (lines: readonly string[], width: number): number =>
   lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / Math.max(1, width - 2))), 0);
+
+/** The box's rows as a capture shows them, the marker row first, less the blank ones at the bottom: a kill leaves a blank row behind
+ *  until the next press joins it away. A box whose closing rule is out of view is read as far as its rows go. */
+function rowsShown(ansiPane: string): string[] {
+  const rows = [draftOf(ansiPane), ...continuationRows(ansiPane)].map((r) => r.trim());
+  while (rows.length > 0 && rows.at(-1) === '') rows.pop();
+  return rows;
+}
 
 type ClearOutcome =
   | { state: 'cleared' }
@@ -771,17 +779,10 @@ type ClearOutcome =
  * against a live Claude Code 2.1.220 box on 2026-07-27, capture between every
  * press: 1→1, 2→3, 3→5, 4→7).
  *
- * Two phases, because the two failure modes need opposite things:
- *
- *  - `blind`: presses fired back-to-back with NO reads. This is what actually
- *    clears the box, and it is deliberately render-INDEPENDENT. The clear runs
- *    on the verify-failed path, and the commonest reason a verify fails is that
- *    the pane is not rendering what we typed — so a loop that stops when the
- *    box "reads empty" stops on the FIRST read of exactly that stale frame and
- *    strands the whole prompt. Bursting is safe on the real widget: 5 back-to-
- *    back C-u with no settle emptied a 3-line draft completely (measured).
- *  - the look rounds: press, settle, re-read. Slack for a widget whose cost is
- *    not what we measured, and the only way to learn what is actually left.
+ * ONE LOOK BEFORE EVERY PRESS (#6005). `from` is the capture the caller judged the box by, taken as its last act: it is the look before
+ * the first press. Each later press goes only after a new one that shows what our own presses leave: the same rows, or the same rows
+ * less some at the bottom (kills run bottom-up). Any other text appeared meanwhile and is a person's: nothing more is pressed, and it
+ * is answered as `residue`. No press is fired blind: a box that does not show the text cannot prove whose it is.
  *
  * Terminating a look round on the box's FIRST row alone was sound only while
  * that row had started NON-blank: kills run bottom-up and `draftOf` reads row
@@ -799,25 +800,22 @@ type ClearOutcome =
  * the last — which is why the bound below is wall-clock and not "presses that
  * changed nothing".
  *
- * Every path is bounded by CLEAR_BUDGET_MS, checked in both phases, because
- * this runs holding the session's queue slot.
+ * Every path is bounded by CLEAR_BUDGET_MS and by `presses`, because this runs
+ * holding the session's queue slot.
  */
 async function clearBox(
   d: SendDeps,
   id: string,
   sleep: (ms: number) => Promise<void>,
-  opts: { blind: number; look: number },
+  opts: { from: string; presses: number; settleMs: number },
 ): Promise<ClearOutcome> {
   const now = d.now ?? Date.now;
   const deadline = now() + CLEAR_BUDGET_MS;
+  let rows = rowsShown(opts.from);
+  await d.tmux.sendKey(id, 'C-u');
 
-  for (let i = 0; i < Math.max(1, opts.blind); i++) {
-    if (i > 0 && now() >= deadline) break;   // always at least one press
-    await d.tmux.sendKey(id, 'C-u');
-  }
-
-  for (let i = 0; ; i++) {
-    await sleep(CLEAR_POLL_MS);
+  for (let i = 1; ; i++) {
+    await sleep(opts.settleMs);
     const ansi = await d.tmux.captureAnsi(id);
     if (ansi === null) return { state: 'dead' };
     // A dialog can open between the draft check at the top of sendPrompt and
@@ -841,7 +839,10 @@ async function clearBox(
     // The caller's own refusal is what carries the full text (`draft-present`,
     // which reports `boxText`).
     const left = draftOf(ansi);
-    if (i >= opts.look || now() >= deadline) return { state: 'residue', draft: left };
+    const shown = rowsShown(ansi);
+    if (!shown.every((row, n) => row === rows[n])) return { state: 'residue', draft: left };
+    rows = shown;
+    if (i >= opts.presses || now() >= deadline) return { state: 'residue', draft: left };
     await d.tmux.sendKey(id, 'C-u');
   }
 }
@@ -1111,17 +1112,74 @@ function renderedAsTyped(ansiPane: string, parts: readonly string[], head: 'tail
   return inView.replace(/\\+$/, '').slice(-ECHO_NEEDLE);
 }
 
+/** How far short of the pane's width a full row may end: the box's own columns, and a wide character that did not fit. */
+const WRAP_SLACK = 8;
+/** At least the columns `text` takes: anything outside ASCII is counted as two, so a row is never thought shorter than it is. */
+const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c > '\x7e' ? 2 : 1), 0);
+
+/**
+ * #6005. Are the box's rows `parts` row by row, SPACES INCLUDED? `renderedAsTyped` compares up to whitespace, so a space somebody took
+ * out or put in between two words is no difference to it; this is asked beside it, before an Enter and before a cleanup key.
+ *  - A line begins on a row of its own, its indent as typed, after the box's own two columns.
+ *  - Inside a row every space is as typed. A row's end is the box's padding, so spaces there are not compared.
+ *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. Spaces
+ *    at that join are not compared: the row's end hides them. A space lost or added exactly there cannot be seen.
+ *  - A long line drawn as one bare paste chip is that chip's row (`renderedAsTyped` holds it to its place among the others).
+ *  - `tail`: the first row in view may be anywhere in the text, for a box at its row limit.
+ */
+function rowsAsTyped(ansiPane: string, parts: readonly string[], tail: boolean): boolean {
+  const pane = ansiPane.split('\n');
+  const span = boxSpanOf(pane);
+  if (span === null || span.close === null) return false;
+  const width = boxRowText(pane[span.close]!).trimEnd().length;
+  const rows = pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd());
+  /** Is this the end of a row the terminal broke, with `rest` of the line still to come? */
+  const wraps = (row: string, rest: string): boolean => {
+    const next = /^\s/.test(rest) ? 1 + columnsOf(rest.trimStart().split(/\s/, 1)[0]!) : 0;
+    return columnsOf(row) + next >= width - WRAP_SLACK;
+  };
+  const from = (line: number, at: number): boolean => {
+    let row = 0;
+    for (; line < parts.length; line++, at = 0) {
+      const text = parts[line]!;
+      if (row >= rows.length) return false;
+      if (text.length > PASTE_COLLAPSE_FLOOR && BARE_PASTE_CHIP.test(rows[row]!)) { row++; continue; }
+      for (let first = true; ; first = false) {
+        if (row >= rows.length) return false;
+        const seen = first ? rows[row]! : rows[row]!.trimStart();
+        if (!text.startsWith(seen, at)) return false;
+        const rest = text.slice(at + seen.length);
+        row++;
+        if (rest.trim() === '') break;
+        if (!wraps(rows[row - 1]!, rest)) return false;
+        at = text.length - rest.trimStart().length;
+      }
+    }
+    // A last row that is exactly full leaves the caret on a blank one of its own.
+    return row === rows.length || (row === rows.length - 1 && rows[row] === '' && columnsOf(rows[row - 1]!) >= width - WRAP_SLACK);
+  };
+  if (from(0, 0)) return true;
+  if (!tail) return false;
+  const head = rows[0]!.trimStart();
+  for (let line = 0; line < parts.length; line++) {
+    if (from(line, 0)) return true;
+    for (let at = head === '' ? -1 : parts[line]!.indexOf(head, 1); at > 0; at = parts[line]!.indexOf(head, at + 1)) if (from(line, at)) return true;
+  }
+  return false;
+}
+
 /**
  * #6005. Does the box, read whole, hold `parts` and nothing else? `renderedAsTyped` in `'whole'` mode, for text an earlier call typed
- * (`provenance` `unproven`: a resume). For text this call typed into a box it had proven empty, two more shapes are ours: our own
- * paste chip (`ownPasteChip`), and a box at its row limit whose every row in view is the end of our text (`ownRenderedBox`): a message
- * taller than the box never shows its first rows, so what is above the window stays unproven there. A text with nothing visible in it
- * is held by a box with nothing visible in it.
+ * (`provenance` `unproven`: a resume). Text this call typed into a box it had proven empty is ours when its rows, from the first to the
+ * last, are as typed, a line over the paste floor drawn in full among them. Two more shapes are ours there: our own paste chip (`ownPasteChip`), and a box at its row limit whose every row in view is the end of our text (`ownRenderedBox`): a message
+ * taller than the box never shows its first rows, so what is above the window stays unproven there. Those two compare up to
+ * whitespace, so `rowsAsTyped` is asked beside them. A text with nothing visible in it is held by a box with nothing visible in it.
  */
 function holdsWhole(ansiPane: string, parts: readonly string[], provenance: TypeProvenance): boolean {
   if (squash(parts.join('')) === '') return squash((boxRows(ansiPane) ?? ['?']).join('')) === '';
-  if (provenance === 'unproven') return renderedAsTyped(ansiPane, parts, 'whole') !== null;
-  return ownRenderedBox(ansiPane, parts, provenance) !== null || ownPasteChip(ansiPane, parts, provenance) !== null;
+  if (provenance === 'unproven') return renderedAsTyped(ansiPane, parts, 'whole') !== null && rowsAsTyped(ansiPane, parts, false);
+  if (rowsAsTyped(ansiPane, parts, false)) return true;
+  return (ownRenderedBox(ansiPane, parts, provenance) !== null && rowsAsTyped(ansiPane, parts, true)) || ownPasteChip(ansiPane, parts, provenance) !== null;
 }
 
 /** #6005. The rows a refused send left in a session's box, for `submitEnter`: its caller is shown one of them, and one Enter sends them
@@ -1144,6 +1202,20 @@ const rowsKey = (ansiPane: string): string => (boxRows(ansiPane) ?? []).map((r) 
 const stillContains = (tail: string): StillInBox => (pane) => {
   const rows = boxRows(pane);
   return rows === null || squash(rows.join('')).includes(tail);
+};
+
+/** Too few characters to say that a box which holds them somewhere holds our text. */
+const PART_FLOOR = 8;
+/**
+ * #6005. `echoed`, or the box still holds the end of `text` anywhere in it. A person can put words in front of a text whose Enter was
+ * swallowed, or take a space out of its first row: the marker row then no longer starts as ours does, and that read as "the turn was
+ * taken" for a text nobody sent. Compared without spaces, as an edit of them is no departure; trailing backslashes are left out for
+ * `renderedAsTyped`'s reason. The start alone says nothing here: a person's next draft can share it.
+ */
+const stillHolds = (text: string, echoed: StillInBox): StillInBox => {
+  const own = squash(text).replace(/\\+$/, '');
+  const end = own.length < PART_FLOOR ? null : own.slice(-ECHO_NEEDLE);
+  return (pane, draft) => echoed(pane, draft) || (end !== null && squash([draft, ...continuationRows(pane)].join('')).includes(end));
 };
 
 /** The exact text `dispatch.ts` types into a resumed worker's box before a
@@ -1224,8 +1296,9 @@ const boxHolds = (ansiPane: string, text: string): boolean =>
 interface HeldStash { text: string; turnWasRunning: boolean }
 
 /** D-6010. What one `sendPrompt` call did on the stash path, for `giveBackStash`: the draft it may have stashed
- *  (set just before its `C-s`), and the lines it began typing after the box read empty (`null` until then). */
-interface StashCarry { held: HeldStash | null; typed: readonly string[] | null }
+ *  (set just before its `C-s`), and the lines tmux confirmed it wrote into the box after that read empty (#6005): a line that failed,
+ *  or whose answer never came, is not among them, whatever the box shows. */
+interface StashCarry { held: HeldStash | null; typed: readonly string[] }
 
 /**
  * D-5911, spec §2.1 steps 2 to 4. Guard on a held stash, press `C-s` once, and verify the box emptied. Called only
@@ -1383,10 +1456,11 @@ function withoutBoxClaims(res: SendResult): SendResult {
  * read an empty box as empty, and a held stash is lost with the session. So, on one fresh capture:
  *  - no held-stash indicator: the draft is not in the stash (it came back, or the human took it), nothing to do;
  *  - a menu, or no box in the capture: nothing can be pressed safely; a warn line says where the draft is;
- *  - the box holds text: it is cleared only when it is provably OURS — this call typed it (`typed`) after the box
- *    read empty under the stash, and it is a prefix of what we typed. The indicator still showing is what makes that
- *    proof sound: the stash pops only at a submit, so a held stash means the box cannot be the restored draft. Any
- *    other text is left alone (the box is not empty, so the draft is not stranded behind an empty one);
+ *  - the box holds text: it is cleared only when it is provably OURS — the whole box, marker row to closing rule, equals
+ *    the lines tmux confirmed this call wrote (`typed`) after the box read empty under the stash (#6005). A start in
+ *    common proves nothing: a person types over a saved draft too, and their first letters can be ours. The indicator
+ *    still showing means the box cannot be the restored draft: the stash pops only at a submit. Any other text is left
+ *    alone and so is the stash, and the warn line says where the draft is;
  *  - then the shared pop (`popHeldStash`).
  * The refusal's word is unchanged; its box claims are withdrawn once a key was pressed (`withoutBoxClaims`).
  */
@@ -1410,10 +1484,8 @@ async function giveBackStash(
   if (draftOfMeasured(fresh).box === 'absent') return strand('the box is not in the capture');
   const now = boxText(fresh);
   if (now !== '' || hasContentBelowMarker(fresh)) {
-    const ours = carry.typed !== null && now !== '' && carry.typed.join('\n').startsWith(now);
-    if (!ours) return strand('the box holds text this send cannot prove its own');
-    const cleared = await clearBox(d, id, sleep,
-      { blind: 2 * visualRows(carry.typed!, paneWidth(fresh)) - 1, look: CLEAR_EXTRA_PRESSES });
+    if (carry.typed.length === 0 || !holdsWhole(fresh, carry.typed, 'unproven')) return strand('the box holds text this send cannot prove its own');
+    const cleared = await clearBox(d, id, sleep, { from: fresh, presses: 2 * visualRows(carry.typed, paneWidth(fresh)) + CLEAR_EXTRA_PRESSES, settleMs: CLEAR_OWN_POLL_MS });
     if (cleared.state !== 'cleared') return withoutBoxClaims(strand(`our text did not clear: ${cleared.state}`));
   }
   // From here the box holds nothing of ours, so `enter-ignored`'s claim that it does is no longer true.
@@ -1447,13 +1519,15 @@ export type SendMoment = 'queue' | 'first-key' | 'typing' | 'enter' | 'enter-aga
  *  newline inside Claude Code's input box), stopping at the first line tmux refused, with what was typed so far left in
  *  the box. `false`: a line was refused. `sendPrompt` types every message through it, and the box frames recipe's driver
  *  (`deliveryDrive.ts`) types its drafts through it, so the recipe draws the box from the send's own keys and no second
- *  copy of them exists. It presses no Enter. #5670: `stopped`, when given, is told which line failed and why. */
+ *  copy of them exists. It presses no Enter. #5670: `stopped`, when given, is told which line failed and why; #6005: `wrote`,
+ *  how many lines tmux has confirmed so far. */
 export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly string[],
-  stopped?: (at: Pick<TypeStop, 'line' | 'why'>) => void): Promise<boolean> {
+  stopped?: (at: Pick<TypeStop, 'line' | 'why'>) => void, wrote?: (lines: number) => void): Promise<boolean> {
   for (let i = 0; i < parts.length; i++) {
     if (i > 0) await tmux.sendKey(id, 'M-Enter');
     let why: LineFailure = UNMEASURED;
     if (!(await tmux.sendLiteral(id, parts[i]!, (w) => { why = w; }))) { stopped?.({ line: i === 0 ? 'first' : 'later', why }); return false; }
+    wrote?.(i + 1);
   }
   return true;
 }
@@ -1668,16 +1742,20 @@ export function sendPrompt(
         const tail = stripSgr(now).slice(-PANE_TAIL);
         const seen = draftOfMeasured(now);
         if (seen.box === 'absent') return { press: false, refused: { ok: false, error: 'box-unreadable', pane: tail } };
+        // A whole resume whose text left between its first look and this one: `nothing-to-submit`, as for a box found empty.
+        if (opts.resumeIfOwn === 'whole' && boxEmptyAndFree(now)) return { press: false, refused: { ok: false, error: 'nothing-to-submit' } };
         return { press: false, refused: provenance === 'unproven' ? { ok: false, error: 'draft-present', draft: boxText(now) }
           : { ok: false, error: 'verify-failed', pane: tail, draft: seen.draft } };
       },
     };
-    const submit = (still: StillInBox): Promise<SendResult> =>
-      carry.held !== null
+    const submit = (echoed: StillInBox): Promise<SendResult> => {
+      const still = stillHolds(parts.join(''), echoed);
+      return carry.held !== null
         ? submitAroundStash(d, id, sleep, still, carry.held, own)
         : heldBefore
           ? submitOverHeldStash(d, id, sleep, still, turnBefore, own)
           : pressEnterAndConfirm(d, id, sleep, still, own);
+    };
     if (draft || hasContentBelowMarker(pane)) {
       // D-6367, `resumeIfOwn: 'whole'`: Retry's resume of text a refused send left in the box. A MODE of the resume
       // above, not a third path to Enter: it compares the box READ WHOLE (every visual row, `renderedAsTyped`, the
@@ -1747,7 +1825,7 @@ export function sendPrompt(
       // ```ccrc-mail fence gets no clear of its own: no string tells our chip from
       // a person's, so it takes that same fork (wave 266).
       if (opts.ownStrandedClear === true && isStrandedClear(pane)) {
-        const cleared = await clearBox(d, id, sleep, { blind: 1, look: REPLACE_MAX_PRESSES - 1 });
+        const cleared = await clearBox(d, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         if (cleared.state === 'menu') return { ok: false, error: 'dialog-open' };
         // A clear whose own reads went blind cannot claim either outcome; the
@@ -1775,10 +1853,10 @@ export function sendPrompt(
       } else {
         // A single C-u could never clear a draft of two or more lines (see
         // clearBox), so "replace" failed with draft-clear-failed on any user
-        // draft that had a line break in it. No blind floor is available here —
-        // draftOf sees the box's first row only, so the draft's size is unknown —
-        // so every press is paid for with a look, bounded by the clear's budget.
-        const cleared = await clearBox(d, id, sleep, { blind: 1, look: REPLACE_MAX_PRESSES - 1 });
+        // draft that had a line break in it. draftOf sees the box's first row only, so
+        // the draft's size is unknown: every press is paid for with a look, bounded
+        // by the clear's budget.
+        const cleared = await clearBox(d, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         // A menu that opened while we were clearing owns the keyboard exactly as
         // one that was up before we started does, and gets the same answer.
@@ -1808,9 +1886,11 @@ export function sendPrompt(
     // #6002: asked again here, since the looks above took time. A draft this call saved is given back (`giveBackStash`).
     if (moved('typing')) return TARGET_MOVED;
     if (opts.beforeTyping?.() === 'stop') return TARGET_MOVED;
-    if (carry.held !== null) carry.typed = parts;   // D-6010: from here on the box holds our text over the stash
     let at: Pick<TypeStop, 'line' | 'why'> | null = null;
-    if (!(await typeComposedLines(d.tmux, id, parts, (s) => { at = s; }))) {
+    if (!(await typeComposedLines(d.tmux, id, parts, (s) => {
+      at = s;
+      if (s.line === 'later') carry.typed = [...carry.typed, '']; // the line break before the line that failed
+    }, (n) => { carry.typed = parts.slice(0, n); }))) {
       return { ok: false, error: 'type-failed', ...(opts.beforeTyping === undefined || at === null ? {} : { typeStop: await typeStopOf(d, id, at) }) };
     }
 
@@ -1849,9 +1929,8 @@ export function sendPrompt(
       // the capture window, so the ordinary sequence is a FIRST poll that still
       // sees the box — mid-render, before our text lands, which is the very race
       // this loop polls for — and later polls that see none. An ever-saw-a-box
-      // flag is disarmed by that first poll, and on THIS arm the fall-through
-      // fires the blind floor below into a box nothing can read: the operator's
-      // own hundreds of rows, shredded by a clear that cannot see them.
+      // flag is disarmed by that first poll, and the refusal would then say
+      // something about a box nothing can read.
       let lastBox: BoxRead | null = null;
       const nextPoll = echoPoller(d, sleep);
       while (!echoed && await nextPoll()) {
@@ -1864,34 +1943,24 @@ export function sendPrompt(
       }
       if (!echoed) {
         after ??= await d.tmux.capture(id);
-        // BEFORE THE CLEAR, because the clear is the dangerous half. The floor
-        // below is fired BLIND — 2 presses per visual row of OUR text, sized off
-        // what we typed and not off what the box holds — and the box we cannot
-        // read may hold an operator's own hundreds of rows. Firing into it would
-        // shred exactly the draft this file's refuse-never-destroy ruling exists
-        // to protect. Say the box is unreadable and touch nothing.
+        // BEFORE THE CLEAR: a box we cannot read may hold an operator's own
+        // hundreds of rows. Say the box is unreadable and touch nothing.
         // A `null` reading is NOT this case: every capture failed, the session
-        // is gone, and the clear below reports `dead` — which is what turns it
-        // into `not-alive`. Only a pane that came back WITHOUT a box lands here.
+        // is gone, and the fresh look below answers `not-alive`. Only a pane
+        // that came back WITHOUT a box lands here.
         if (lastBox !== null && lastBox.box === 'absent') return { ok: false, error: 'box-unreadable', pane: (after ?? '').slice(-PANE_TAIL) };
-        // A failed send must not stand a bare clip path in the live box — but
-        // C-u can fail just like the `onDraft: 'replace'` clear above can, so clearBox
-        // re-reads and reports what's left rather than assuming it worked.
-        //
-        // This used to press `parts.length` times, which under-clears every
-        // multi-line prompt: C-u costs 2 presses per row, so an attachment
-        // prompt (always ≥2 lines) kept its FIRST line — a bare clip path —
-        // and the next send came back `draft-present` carrying exactly what
-        // this feature exists to keep out of the box.
-        //
-        // The floor is fired BLIND, because we are here precisely because the
-        // box would not show us what we typed: a clear that stops when the box
-        // "reads empty" believes the same stale frame that failed the echo and
-        // stops after one press. We know exactly what we typed, so we know
-        // what it costs — 2 presses per visual row — and no read is needed to
-        // spend it. The look rounds after it only report residue.
-        const floor = 2 * visualRows(parts, paneWidth(pane)) - 1;
-        const cleared = await clearBox(d, id, sleep, { blind: floor, look: CLEAR_EXTRA_PRESSES });
+        // A failed send should not stand a bare clip path in the live box, so OUR text is cleared, and only ours (#6005): a fresh look
+        // must show the whole box equal to the lines typed. A box that shows other text, part of ours, or more rows than it can show
+        // at once gets no key, and its row is reported: what stays in it is the operator's to clear. One that shows nothing gets none
+        // either, as nothing in it can be proven ours. `clearBox` looks again before every press.
+        const fresh = await d.tmux.captureAnsi(id);
+        if (fresh === null) return { ok: false, error: 'not-alive' };
+        const box = draftOfMeasured(fresh);
+        const cleared: ClearOutcome = hasMenu(stripSgr(fresh)) ? { state: 'menu' }
+          : box.box === 'absent' ? { state: 'unreadable' }
+            : holdsWhole(fresh, parts, 'unproven')
+              ? await clearBox(d, id, sleep, { from: fresh, presses: 2 * visualRows(parts, paneWidth(fresh)) + CLEAR_EXTRA_PRESSES, settleMs: CLEAR_OWN_POLL_MS })
+              : box.draft === '' && !hasContentBelowMarker(fresh) ? { state: 'cleared' } : { state: 'residue', draft: box.draft };
         // A pane that died mid-clear is `not-alive`, the same as at the
         // `onDraft: 'replace'` site: `verify-failed` with no residue is byte-identical
         // to a clean clear, so reporting it that way told the caller "cleared"
@@ -1899,9 +1968,8 @@ export function sendPrompt(
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         // THE THIRD CLEAR SITE, and the last place the new distinction was
         // still narrowed back. The box was readable on the last echo poll — the
-        // refusal above proves it — and left the window WHILE the clear was
-        // running, which the blind floor can do all by itself by growing what
-        // it was meant to shrink. Reporting that as `verify-failed` claims
+        // refusal above proves it — and left the window at the fresh look or WHILE
+        // the clear was running. Reporting that as `verify-failed` claims
         // something about a box ("it never echoed") that nothing can see, and
         // drops the one sentence that names the remedy. `menu` keeps its own
         // spread below for the reason its comment gives; this is not that.
@@ -2069,7 +2137,7 @@ export function sendPrompt(
   };
   return d.queue.run(id, async (): Promise<SendResult> => {
     if (opts.recheck?.() === 'stop' || moved('queue')) return TARGET_MOVED;
-    const carry: StashCarry = { held: null, typed: null };
+    const carry: StashCarry = { held: null, typed: [] };
     leftBy(d.queue).delete(id);
     const res = await attempt(carry);
     return res.ok || carry.held === null ? res : giveBackStash(d, id, sleep, carry, res);
@@ -2279,7 +2347,7 @@ export function submitEnter(
     // The same proof sendPrompt uses: OUR TEXT left the box, not "the box is
     // empty" — a busy session swaps the row for its queue hint instead.
     const needle = draft.slice(0, ECHO_NEEDLE);
-    return (await submitted(d, id, sleep, stillStartsWith(needle)))
+    return (await submitted(d, id, sleep, stillHolds((boxRows(pane) ?? [draft]).join(''), stillStartsWith(needle))))
       ? { ok: true as const }
       : { ok: false, error: 'enter-ignored' as const };
   });

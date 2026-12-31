@@ -1,0 +1,138 @@
+// The sender's cleanup keys, `C-u` and the pop of a saved draft, never touch a person's text (#6005). Text is the sender's own only
+// when the WHOLE box equals the lines tmux confirmed this call wrote; a start in common proves nothing. Anything else in the box: no
+// key, the box and the stash both stay, and the warn line says where the draft is.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renewalHostOf } from '../src/continuity/renewalWiring.js';
+import { Tmux, type ExecResult } from '../src/exec.js';
+import { KeyedQueue } from '../src/inject/queue.js';
+import { ECHO_BUDGET_MS, ECHO_POLL_MS, sendPrompt, type SendResult } from '../src/inject/send.js';
+import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
+import { notRun, terminal, tmux, type Terminal } from './renewalTargetWorld.js';
+
+const ID = 'lane-a-project-a';
+const DRAFT = 'half a thought';
+const TEXT = 'please look at the failing build and say what broke';
+const LINES = `${TEXT}\nand a second line\nand a third line`;
+let warned: string[] = [];
+beforeEach(() => { warned = []; vi.spyOn(console, 'warn').mockImplementation((l: unknown) => { warned.push(String(l)); }); });
+afterEach(() => { vi.restoreAllMocks(); });
+
+type Opts = NonNullable<Parameters<typeof sendPrompt>[3]>;
+const send = (t: Terminal, text = TEXT, opts: Opts = { onDraft: 'stash' }): Promise<SendResult> => sendPrompt({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, text, opts);
+const count = (t: Terminal, key: string): number => t.keys.filter((k) => k === key).length;
+/** `then` runs as the first look after `key` was taken `n` times. */
+function afterKey(t: Terminal, key: string | ((k: string) => boolean), n: number, then: () => void): void {
+  const is = typeof key === 'string' ? (k: string) => k === key : key; let seen = 0;
+  t.at = (what, k) => { if (what === 'look' && seen >= n) { t.at = null; then(); } if (what === 'key' && is(k)) seen += 1; };
+}
+const literal = (k: string): boolean => k.length > 8;
+
+const FAILS: [string, ExecResult][] = [['never started', notRun('spawn')], ['was refused by tmux', { ...tmux(1), stderr: "can't find pane" }], ['timed out', notRun('timeout')], ['lost its link', notRun('transport')]];
+const FIRST_PROMPTS = ['renewal-first-prompt', 'coordinator-renewal-first-prompt', 'overlord-first-prompt'] as const;
+
+describe('text typed over a saved draft after a first line that went nowhere', () => {
+  describe.each(FAILS)('the line %s', (_f, answer) => {
+    describe.each(FIRST_PROMPTS)('%s', (type) => {
+      it.each([1, 8])('%d characters that match its start: both texts kept, no cleanup key', async (n) => {
+        const t = terminal(); t.box = DRAFT; t.fails = { answer }; const typed = INJECTED_PROMPTS[type].text.slice(0, n);
+        afterKey(t, literal, 1, () => { t.box = typed; });
+        const host = renewalHostOf({ tmux: new Tmux(t.run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, { startsOf: () => ({ ok: true, rows: [] }) } as never);
+        expect((await host.deliver(ID, type)).kind).not.toBe('sent');
+        expect([t.box, t.stash, t.sent]).toEqual([typed, DRAFT, []]); expect([count(t, 'C-u'), count(t, 'C-s'), count(t, 'Enter')]).toEqual([0, 1, 0]);
+        expect(warned.join('\n')).toContain("with the draft still in Claude Code's stash");
+      });
+    });
+    it('different text: both kept', async () => {
+      const t = terminal(); t.box = DRAFT; t.fails = { answer }; afterKey(t, literal, 1, () => { t.box = 'their own'; });
+      expect(await send(t)).toMatchObject({ ok: false, error: 'type-failed' }); expect([t.box, t.stash]).toEqual(['their own', DRAFT]); expect(count(t, 'C-u')).toBe(0);
+    });
+    it('the very words of the line, typed by hand: still not confirmed, so both are kept', async () => {
+      const t = terminal(); t.box = DRAFT; t.fails = { answer }; afterKey(t, literal, 1, () => { t.box = TEXT; });
+      await send(t); expect([t.box, t.stash]).toEqual([TEXT, DRAFT]); expect(count(t, 'C-u')).toBe(0);
+    });
+    it('control: an empty box gets the draft back', async () => {
+      const t = terminal(); t.box = DRAFT; t.fails = { answer }; await send(t);
+      expect([t.box, t.stash]).toEqual([DRAFT, null]); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([0, 2]);
+    });
+  });
+  it.each([1, 8])('part of the line went in before it was cut off (%d characters): not confirmed, so both are kept', async (lands) => {
+    const t = terminal(); t.box = DRAFT; t.fails = { answer: notRun('timeout'), lands }; await send(t);
+    expect([t.box, t.stash]).toEqual([TEXT.slice(0, lands), DRAFT]); expect(count(t, 'C-u')).toBe(0);
+  });
+});
+
+describe('a later line that fails, after lines that went in', () => {
+  /** The third line fails; two are confirmed. */
+  const start = (answer: ExecResult, lands = 0): Terminal => {
+    const t = terminal(); t.box = DRAFT; let lines = 0;
+    t.at = (what, k) => { if (what === 'key' && literal(k)) { lines += 1; if (lines === 3) { t.fails = { answer, lands }; t.at = null; } } };
+    return t;
+  };
+  it.each(FAILS)('it %s: the two confirmed lines are the whole box, so they are cleared and the draft comes back', async (_f, answer) => {
+    const t = start(answer); expect(await send(t, LINES)).toMatchObject({ ok: false, error: 'type-failed' });
+    expect([t.box, t.stash]).toEqual([DRAFT, null]); expect(count(t, 'C-u')).toBeGreaterThan(0);
+  });
+  it('part of the third is in the box: more than was confirmed, so both are kept', async () => {
+    const t = start(notRun('timeout'), 5); await send(t, LINES);
+    expect([t.box, t.stash]).toEqual([`${TEXT}\nand a second line\nand a`, DRAFT]); expect(count(t, 'C-u')).toBe(0);
+  });
+});
+
+describe('our own whole text, both Enters swallowed over a saved draft', () => {
+  const stuck = (): Terminal => { const t = terminal(); t.box = DRAFT; t.swallow = 2; return t; };
+  it.each([['one line', TEXT, 0], ['three lines', LINES, 0], ['one line that wraps', TEXT, 30]])('%s: cleared, and the draft comes back', async (_n, text, cols) => {
+    const t = stuck(); if (cols > 0) t.cols = cols;
+    expect(await send(t, text)).toMatchObject({ ok: false, error: 'enter-ignored-restored' }); expect([t.box, t.stash, t.sent]).toEqual([DRAFT, null, []]);
+  });
+  it.each<[string, string]>([['an extra row', `${LINES}\nmine`], ['words added to the last row', `${LINES} mine`], ['only the start of ours', TEXT], ['words of their own', 'mine']])(
+    'the box shows %s between a look and the next C-u: no further key, both kept', async (_n, box) => {
+      const t = stuck(); afterKey(t, 'C-u', 1, () => { t.box = box === TEXT ? `${TEXT.slice(0, 8)}` : box; }); const now = box === TEXT ? TEXT.slice(0, 8) : box;
+      await send(t, LINES); expect([t.box, t.stash]).toEqual([now, DRAFT]); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([1, 1]);
+    });
+  it.each<[string, () => string | null]>([['fails', () => null], ['shows no box', () => 'nothing here\n'], ['shows a dialog', () => 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to cancel\n']])(
+    'a look between two C-u %s: no further key', async (_n, look) => {
+      const t = stuck(); afterKey(t, 'C-u', 1, () => { t.look = look; });
+      await send(t, LINES); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([1, 1]); expect(t.stash).toBe(DRAFT);
+    });
+  it('one space changed inside our text before the first C-u: not wholly ours, so no key', async () => {
+    const t = stuck(); t.at = (what) => { if (what === 'look' && count(t, 'Enter') === 2) t.box = t.box.replace('look at', 'lookat'); };
+    await send(t, LINES); expect([t.box, t.stash]).toEqual([LINES.replace('look at', 'lookat'), DRAFT]); expect(count(t, 'C-u')).toBe(0);
+  });
+  it('text that appears once the box is clear, before the pop: no pop', async () => {
+    const t = stuck(); const look = { n: 0 };
+    // The clear's own last look sees an empty box; the next one, right before the pop, sees a person's text.
+    t.at = (what) => { if (what === 'look' && count(t, 'C-u') > 0 && t.box === '') { look.n += 1; if (look.n === 2) { t.at = null; t.box = TEXT.slice(0, 8); } } };
+    await send(t); expect([t.box, t.stash]).toEqual([TEXT.slice(0, 8), DRAFT]); expect(count(t, 'C-s')).toBe(1);
+  });
+});
+
+describe('the other clears look before every press too', () => {
+  const OLD = 'the first line of an old draft\nits second\nits third';
+  it("'replace', the operator's own: clears what they were shown, then sends", async () => {
+    const t = terminal(); t.box = OLD; expect(await send(t, TEXT, { onDraft: 'replace' })).toEqual({ ok: true }); expect(t.sent).toEqual([TEXT]);
+  });
+  it("'replace' stops at text that was not there, and says what is left", async () => {
+    const t = terminal(); t.box = OLD; afterKey(t, 'C-u', 1, () => { t.box = 'newer words'; });
+    expect(await send(t, TEXT, { onDraft: 'replace' })).toEqual({ ok: false, error: 'draft-clear-failed', draft: 'newer words' }); expect(count(t, 'C-u')).toBe(1); expect(t.lines).toEqual([]);
+  });
+  it('a /clear the caller left there is cleared; one a person changed meanwhile is not', async () => {
+    const t = terminal(); t.box = '/clear'; expect(await send(t, TEXT, { ownStrandedClear: true })).toEqual({ ok: true }); expect(t.sent).toEqual([TEXT]);
+    const u = terminal(); u.box = '/clear'; afterKey(u, 'C-u', 1, () => { u.box = 'mine now'; }); u.at = ((at) => (w: 'look' | 'key', k: string) => at?.(w, k))(u.at);
+    expect(await send(u, TEXT, { ownStrandedClear: true })).toMatchObject({ ok: false }); expect(u.box).toBe('mine now'); expect(count(u, 'C-u')).toBe(1);
+  });
+  const CLIP = '/home/u/.cc-clips/lane-a-project-a/shot.png';
+  it('an attachment that never echoed, with other text in the box: no C-u at all', async () => {
+    const t = terminal(); afterKey(t, literal, 1, () => { t.box = 'their own words'; });
+    expect(await send(t, TEXT, { attachments: [CLIP] })).toMatchObject({ ok: false, error: 'verify-failed', draft: 'their own words' }); expect(count(t, 'C-u')).toBe(0); expect(t.box).toBe('their own words');
+  });
+  it('an attachment that shows up whole only after the wait is ours, and is cleared', async () => {
+    const t = terminal(); let looks = 0;
+    t.look = () => { if (t.lines.length === 0) return undefined; looks += 1; return looks > ECHO_BUDGET_MS / ECHO_POLL_MS + 1 ? undefined : `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`; };
+    const res = await send(t, TEXT, { attachments: [CLIP] });
+    expect(res).toMatchObject({ ok: false, error: 'verify-failed' }); expect(res).not.toHaveProperty('draft'); expect([t.box, t.sent]).toEqual(['', []]);
+  });
+  it('an attachment the box never shows: nothing can be proven ours, so no C-u', async () => {
+    const t = terminal(); t.look = () => (t.lines.length === 0 ? undefined : `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`);
+    expect(await send(t, TEXT, { attachments: [CLIP] })).toMatchObject({ ok: false, error: 'verify-failed' }); expect(count(t, 'C-u')).toBe(0);
+  });
+});

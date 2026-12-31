@@ -424,7 +424,7 @@ describe('write routes', () => {
   const boxPane = (text: string): string => `earlier turn\n${RULE}\n❯ ${text}\n${RULE}\n  👤 team·max\n`;
 
   it('a /prompt body with resume: true resumes the box whole: one Enter, nothing typed', async () => {
-    const { app, calls } = await makeApp([boxPane('hello'), boxPane('')]);
+    const { app, calls } = await makeApp([boxPane('hello'), boxPane('hello'), boxPane('')]);
     const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hello', resume: true } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
@@ -450,7 +450,7 @@ describe('write routes', () => {
     expect(sendKeysCalls(empty.calls)).toEqual([]);
     await empty.app.close();
 
-    const own = await makeApp([boxPane('hello'), boxPane('')]);
+    const own = await makeApp([boxPane('hello'), boxPane('hello'), boxPane('')]);
     const ownRes = await own.app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hello', resume: true } });
     expect(ownRes.statusCode).toBe(200);
     expect(ownRes.json()).toEqual({ ok: true });

@@ -191,7 +191,8 @@ describe('a late echo keeps the echo proof (D-6366)', () => {
   it('a late echo on a pane where the two proofs disagree is submitted on the echo proof', async () => {
     // Before the Enter the box is empty until echo poll ECHO_TRIES, then holds the whole message (a box
     // `ownRenderedBox` proves). After it the box holds a PREFIX of the message that still starts with the needle but
-    // no longer holds the tail: the echo proof says "still ours" (retry Enter, then refuse), the tail proof "gone".
+    // no longer holds the tail: the echo proof says "still ours" (refuse; no retry Enter, as
+    // the box is no longer our whole text, #6005), the tail proof "gone".
     let typed = false;
     let entered = false;
     let polls = 0;
@@ -213,7 +214,7 @@ describe('a late echo keeps the echo proof (D-6366)', () => {
     const res = await sendPrompt(d, 'x', MSG);
     expect(polls).toBe(ECHO_TRIES);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(keys.filter((k) => k === 'Enter')).toHaveLength(2);
+    expect(keys.filter((k) => k === 'Enter')).toHaveLength(1);
   });
 });
 
@@ -244,8 +245,9 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
     const d = { tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async (ms: number) => { t += ms; }, now: () => t };
     const res = await sendPrompt(d, 'x', 'hello from the lane');
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    // Base: one capture per watch (a failed one ends it) and the final read's two: four after the first Enter.
-    expect(capturesAfterEnter).toBe(4);
+    // One capture for the watch (a failed one ends it) and the final read's two. No second Enter goes to a box nobody read (#6005),
+    // so there is no second watch.
+    expect(capturesAfterEnter).toBe(3);
     expect(t - firstEnterAt).toBeLessThanOrEqual(65_000);
   });
 });
@@ -256,7 +258,8 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
 describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
   /** Captures after the first Enter fail at the k values in `failAt` and show no box at those in `absentAt` (k from 1);
    *  the box keeps our text, so every Enter is ignored. Answers the captures taken between the first Enter and the
-   *  retry Enter: the first watch's polls. */
+   *  retry Enter: the first watch's polls. A watch that ends blind gets no retry Enter (#6005): there it is every capture
+   *  after the Enter less the final read's two. */
   async function firstWatchPolls(failAt: ReadonlySet<number>, captureMs = 200, absentAt: ReadonlySet<number> = new Set()): Promise<number> {
     let t = 0;
     let typed = false;
@@ -283,7 +286,7 @@ describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
     const d = { tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async (ms: number) => { t += ms; }, now: () => t };
     const res = await sendPrompt(d, 'x', 'hello from the lane');
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    return atRetry;
+    return atRetry === -1 ? k - 2 : atRetry;
   }
   const run = (from: number, n: number): Set<number> => new Set(Array.from({ length: n }, (_, i) => from + i));
 

@@ -50,6 +50,16 @@ describe.each(TYPES)('%s, through the renewal host', (type) => {
       expect((await deliver(t)).kind).toBe('refused');
       expect(keysOf(t)).toBe('line,Enter'); expect([t.box, t.sent]).toEqual([text, []]);
     });
+    // A space inside a row, away from any join: the one that ends the first word is on the first row on every display here.
+    const edits: [string, (b: string) => string][] = [['removed', (b) => b.replace(' ', '')], ['added', (b) => b.replace(' ', '  ')]];
+    it.each(edits)('one space %s inside a row after the typing: no Enter, not sent', async (_n, edit) => {
+      const t = at(); afterTyping(t, () => { t.box = edit(t.box); });
+      expect((await deliver(t)).kind).toBe('refused'); expect(keysOf(t)).toBe('line'); expect([t.box, t.sent]).toEqual([edit(text), []]);
+    });
+    it.each(edits)('one space %s inside a row after an ignored first Enter: no second one, not sent', async (_n, edit) => {
+      const t = at(); t.swallow = 1; afterFirstEnter(t, () => { t.box = edit(t.box); });
+      expect((await deliver(t)).kind).toBe('refused'); expect(keysOf(t)).toBe('line,Enter'); expect([t.box, t.sent]).toEqual([edit(text), []]);
+    });
     it('control: an ignored first Enter and the box unchanged and readable is exactly one more Enter, sent once', async () => {
       const t = at(); t.swallow = 1;
       expect(await deliver(t)).toEqual({ kind: 'sent' }); expect(keysOf(t)).toBe('line,Enter,Enter'); expect(t.sent).toEqual([text]);
@@ -82,11 +92,11 @@ describe.each(PATHS)('a send into %s', (name, set, opts) => {
     afterFirstEnter(t, () => { t.box = draft; });
     const res = await send(t, TEXT, opts);
     expect(enters(t)).toBe(1); expect(t.sent).toEqual([TEXT]); expect(t.box).toBe(draft);
-    // Read from the marker row alone, a draft that starts as ours does may be ours. A whole resume goes by our last characters, and those left.
+    // By its marker row, a draft that starts as ours does may be ours. A whole resume goes by our last characters, and those left.
     if (shared === 24 && opts.resumeIfOwn !== 'whole') expect(res).toMatchObject({ ok: false });
     if (!res.ok) expect(res).not.toHaveProperty('submittable');
   });
-  it.each([['an extra row', `${TEXT}\nmore`], ['a longer draft', `${TEXT} more`]])('%s after an ignored first Enter: no second one, not ok, nothing cleared', async (_n, box) => {
+  it.each([['an extra row', `${TEXT}\nmore`], ['a longer draft', `${TEXT} more`], ['words in front of ours', `wait, ${TEXT}`], ['a row above ours', `wait\n${TEXT}`]])('%s after an ignored first Enter: no second one, not ok, nothing cleared', async (_n, box) => {
     const t = start(); t.swallow = 1; afterFirstEnter(t, () => { t.box = box; });
     const res = await send(t, TEXT, opts);
     expect(res).toMatchObject({ ok: false }); expect(res).not.toHaveProperty('submittable'); expect(enters(t)).toBe(1); expect([t.box, t.sent]).toEqual([box, []]);
@@ -114,7 +124,59 @@ describe.each(PATHS)('a send into %s', (name, set, opts) => {
       const t = start(); let looks = 0; t.at = (what) => { if (what === 'look') { looks += 1; if (looks === 2) t.box = box; } };
       expect(await send(t, TEXT, opts)).toMatchObject({ ok: false, error: 'draft-present', draft: box }); expect(t.keys).toEqual([]);
     });
+    it('the box emptied right before the first Enter: none is pressed, and it is not ok', async () => {
+      const t = start(); let looks = 0; t.at = (what) => { if (what === 'look') { looks += 1; if (looks === 2) t.box = ''; } };
+      expect(await send(t, TEXT, opts)).toMatchObject({ ok: false, error: opts.resumeIfOwn === 'whole' ? 'nothing-to-submit' : 'draft-present' }); expect(t.keys).toEqual([]);
+    });
   }
+});
+
+describe('spaces are compared row by row', () => {
+  const wraps = (words: boolean): Terminal => { const t = terminal(); t.cols = 40; t.words = words; return t; };
+  const LONG = `please read https://example.test/${'a-long-path/'.repeat(6)}end and  say what   broke there today`;
+  it.each([['at spaces', true], ['wherever the row is full', false]])('control: unchanged text the terminal wraps %s, a long word included, is one Enter', async (_n, words) => {
+    for (const text of [TEXT, LONG, `${LONG}\n\n    an indented line under a blank one\n${LONG}`]) {
+      const t = wraps(words); expect(await send(t, text), text).toEqual({ ok: true }); expect(enters(t)).toBe(1); expect(t.sent).toEqual([text]);
+    }
+  });
+  it.each<[string, (b: string) => string]>([
+    ['a double space made single', (b) => b.replace('and  say', 'and say')], ['a space more in a later row', (b) => b.replace('broke there', 'broke  there')], ['a space inside the long word', (b) => b.replace('https://ex', 'https:// ex')],
+    ['an indent lost', (b) => b.replace('    an ind', 'an ind')], ['an indent grown', (b) => b.replace('    an ind', '     an ind')], ['a blank row more at the end', (b) => `${b}\n`], ['the blank row gone', (b) => b.replace('\n\n', '\n')],
+    ['a line broken in two', (b) => b.replace('an indented line', 'an\nindented line')], ['two lines joined', (b) => b.replace('short\nand', 'short and')],
+  ])('%s: no Enter, and none after an ignored first', async (_n, edit) => {
+    const text = `${LONG}\n\n    an indented line under a blank one\nshort\nand over`; expect(edit(text)).not.toBe(text);
+    const first = wraps(true); first.at = (what) => { if (what === 'look' && first.lines.length === 5) { first.at = null; first.box = edit(first.box); } };
+    expect(await send(first, text)).toMatchObject({ ok: false }); expect(enters(first)).toBe(0); expect(first.box).toBe(edit(text));
+    const second = wraps(true); second.swallow = 1; afterFirstEnter(second, () => { second.box = edit(second.box); });
+    expect(await send(second, text)).toMatchObject({ ok: false }); expect(enters(second)).toBe(1); expect(second.sent).toEqual([]);
+  });
+  // A line over 800 characters is a paste chip on Linux, and was drawn as text on macOS (`renderedAsTyped`, guard 3).
+  it('a line over the paste floor drawn in full: one Enter unchanged, none with a space less', async () => {
+    const text = `${LONG} `.repeat(7).trim(); expect(text.length).toBeGreaterThan(800);
+    const same = wraps(true); same.cols = 200; expect(await send(same, text)).toEqual({ ok: true }); expect([enters(same), same.sent]).toEqual([1, [text]]);
+    const cut = wraps(true); cut.cols = 200; cut.at = (what) => { if (what === 'look' && cut.lines.length > 0 && cut.box === text) cut.box = text.replace('and  say', 'and say'); };
+    expect(await send(cut, text)).toMatchObject({ ok: false }); expect(enters(cut)).toBe(0);
+  });
+  it('at the row limit too: one space less in a row in view', async () => {
+    const text = Array.from({ length: 30 }, (_v, i) => `row number ${i + 1} of this message`).join('\n');
+    const t = terminal(); t.height = 50; t.at = (what) => { if (what === 'look' && t.lines.length === 30) { t.at = null; t.box = t.box.replace('row number 25', 'rownumber 25'); } };
+    expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
+  });
+});
+
+describe('a box that does not end in its closing rule is never submitted', () => {
+  // These panes are drawn here row by row, broken on purpose: no helper completes them.
+  const RULE = '─'.repeat(200);
+  it.each<[string, (text: string) => string]>([
+    ['no closing rule, a footer below', (x) => `${RULE}\n❯ ${x}\n\n  ? for shortcuts\n`], ['no rule at all', (x) => `❯ ${x}\n`], ['its bottom out of view', (x) => `${RULE}\n❯ ${x}`],
+  ])('%s: no Enter, nothing cleared or typed again, not ok', async (_n, draw) => {
+    const typed = terminal(); typed.look = () => (typed.lines.length === 0 ? undefined : draw(TEXT));
+    expect(await send(typed)).toMatchObject({ ok: false }); expect(keysOf(typed)).toBe('line'); expect([typed.box, typed.sent]).toEqual([TEXT, []]);
+    const again = terminal(); again.swallow = 1; afterFirstEnter(again, () => { again.look = () => draw(TEXT); });
+    const res = await send(again); expect(res).toMatchObject({ ok: false, error: 'enter-ignored' }); expect(res).not.toHaveProperty('submittable'); expect(keysOf(again)).toBe('line,Enter');
+    const resumed = terminal(); resumed.box = TEXT; resumed.look = () => draw(TEXT);
+    expect(await send(resumed, TEXT, { resumeIfOwn: 'whole' })).toMatchObject({ ok: false }); expect(resumed.keys).toEqual([]);
+  });
 });
 
 describe('a first Enter waits for the whole text to be drawn', () => {
