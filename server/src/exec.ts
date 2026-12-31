@@ -7,7 +7,7 @@ import { readTmuxSocketSetting, tmuxRoute, tmuxTarget, type TmuxSocketSetting } 
 /** The unmeasured vocabulary lives in `./unmeasured.js` (D-5896): it is a word, not an exec, and `lifecycle.ts`
  *  reached `node:child_process` only to read it. Re-exported so every other import keeps working. */
 export { UNMEASURED, type Unmeasured, type NotRan, type NotRanReason } from './unmeasured.js';
-import type { NotRan } from './unmeasured.js';
+import { UNMEASURED, type LineFailure, type NotRan } from './unmeasured.js';
 
 /** `killed` is OPTIONAL and that is not a style choice: 249 bare
  *  `{code, stdout, stderr}` literals across 32 test files make a required field
@@ -37,6 +37,14 @@ export type ExecResult =
   | (ExecAnswer & { ran: true })
   | (ExecAnswer & NotRan);
 export type Runner = (cmd: string, args: string[]) => Promise<ExecResult>;
+
+/** #5670: why a typed line failed, from the answer of its call. Only an exit measured as tmux's own is a refusal: a missing `killed`
+ *  or `signal` is unmeasured, never "nothing ended it" (`ExecAnswer`). */
+function lineFailureOf(r: ExecResult): LineFailure {
+  if (r.ran === false) return r.reason;
+  if (r.killed === true || typeof r.signal === 'string') return 'cut-short';
+  return r.killed === false && r.signal === null ? 'refused' : UNMEASURED;
+}
 
 /** §1.7: `local` mode is a PRODUCER of the cut-short measurement too, and it used
  *  to answer neither half — so every `local` ccd call reached `cutShort` as
@@ -395,9 +403,13 @@ export class Tmux {
    *  return check could see that drop. After `--` every dash shape measured
    *  was typed verbatim, an empty text still exits 0, and a missing session
    *  still exits 1. The text stays ONE argv token, so the agent's `send-keys`
-   *  prefix grant admits it and nothing on the wire adds a token of its own. */
-  async sendLiteral(id: string, text: string): Promise<boolean> {
-    return (await this.run('tmux', ['send-keys', '-t', tmuxTarget(id), '-l', '--', text])).code === 0;
+   *  prefix grant admits it and nothing on the wire adds a token of its own.
+   *  #5670: `failed`, when given, is told why a line did not succeed, so that a call that never ran, one that may have, and a
+   *  refusal by tmux itself are not one `false`. */
+  async sendLiteral(id: string, text: string, failed?: (why: LineFailure) => void): Promise<boolean> {
+    const r = await this.run('tmux', ['send-keys', '-t', tmuxTarget(id), '-l', '--', text]);
+    if (r.code !== 0) failed?.(lineFailureOf(r));
+    return r.code === 0;
   }
   async sendKey(id: string, key: string): Promise<boolean> {
     return (await this.run('tmux', ['send-keys', '-t', tmuxTarget(id), key])).code === 0;

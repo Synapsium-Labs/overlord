@@ -97,7 +97,7 @@ function harness(db: DatabaseSync = openDb()) {
     mailDisabled: (names) => (names === null ? 'unmeasurable' : 'clear'),
     identityOf: (id) => { if (s.identityThrows) throw new Error('identity boom'); return id; },
     liveGeneration: (identity) => { calls.liveGeneration.push(identity); return { ok: true, row: s.gen }; },
-    effective: (r) => ({ state: r.state, deadlineAt: r.deadlineAt }),
+    effective: (r) => ({ state: r.state, deadlineAt: r.deadlineAt, notVerified: Boolean(r.notVerified) }),
     restartsSince: (identity) => { calls.restartsSince.push(identity); return { ok: true, count: s.restarts }; },
     candidates: () => s.candidates,
     resets: () => ({ ok: true, value: {} }),
@@ -706,6 +706,17 @@ describe('the ready clock is the ready row\'s own session (R2)', () => {
     expect((await h.pass(UP(), 1_000))?.word).toBe('ready');
     h.advance(READINESS_DEAF_MS);
     expect((await h.pass(UP()))?.word).toBe('deaf');
+  });
+});
+
+describe('a session that runs and is not verified (#5670)', () => {
+  it('reads ready like a verified one, where a start still being checked reads renewing: its authority is the ladder\'s to hold', async () => {
+    const h = harness();
+    h.s.gen = genRow({ state: 'active', proven: false, notVerified: 'nothing-fair' });
+    await h.pass(UP());
+    expect((await h.pass(UP(), 1_000))?.word).toBe('ready');
+    h.s.gen = genRow({ state: 'active', proven: false, notVerified: null });
+    expect((await h.pass(UP(), 1_000))?.word).toBe('renewing');
   });
 });
 

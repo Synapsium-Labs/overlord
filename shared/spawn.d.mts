@@ -84,6 +84,8 @@ export interface BoundedStdinSpawnOptions {
   maxOutputBytes: number;
   /** The drain deadline after the SIGKILL (`ACCOUNT_OP_DRAIN_MS`). */
   drainMs: number;
+  /** Keeps stdin open until it resolves (Kit wave 23, the staging run's stop); absent, stdin is written and ended at once. */
+  stdinUntil?: Promise<unknown>;
 }
 
 /** Every account-op outcome but `refused`, which the builder answers before any spawn. */

@@ -7,10 +7,10 @@
 // THE RULES, one generation at a time, at most one round open per generation:
 // - `probing`: the first start round opens at once; the round for this step (`probeRounds` counts FAILED rounds, review 1912
 //   F3) feeds `probes` once it is graded `passed` or `failed`; after a failed first round, the second opens only once the
-//   card was read again after that round was answered. A round graded `unmeasured` feeds nothing (review 1999 F4b: the lane
-//   never records it as `passed: false`), and the generation waits there (slug unmeasured-round-waits). So does a start round
-//   the door grades `unmeasured` (`gradeAnswers`: a question it cannot grade as served, or an answer masked away): the
-//   generation stays in `probing` until the renewal act's `deadline` feeder moves it (review 2068 F8).
+//   card was read again after that round was answered. A round graded `unmeasured` (a question the door cannot grade as served,
+//   an answer masked away, a round the renewal switch was changed over) is never recorded as `passed: false` (review 1999 F4b):
+//   since #5670 it feeds `probes-unmeasured`, so the session goes back to work not verified, unless it already answered wrongly.
+//   A composition with nothing fair to ask, or over a read with no record of what it showed, is fed the same way by the lane.
 // - `active`: a compaction since the newest snapshot round, or since the generation entered `active`, opens a `compaction`
 //   round over the newest snapshot the conversation read (`roundSnapshotOf`, review 2063 F2). A failed compaction round asks
 //   for a re-read: the next compaction round opens only once the card was read after it, and if that one fails too,
@@ -25,7 +25,11 @@
 //   round and a spot round read the context only from a reading newer than the compaction's newest line, since the sidecar may
 //   still hold the depth before it: with none newer a compaction round records 0, never the old depth, and a spot round opens
 //   none (`ctxSinceCompaction`, review 2068 F1).
+//   A generation that wants a later check (#5670: it runs and is not verified, or it is the Overlord's and owes a live one,
+//   `laterCheckWanted`) opens a start round on each new read of its current card, on the late proof's rule and with no time limit.
+//   The checks after a compaction keep this schedule: one that is due opens first, and supersedes an unanswered later round.
 // - Any other state opens nothing.
+import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
 import { RENEWAL_LANE_PERIOD_MS, SPOT_PROBE_EVERY_TOKENS, type GenerationState, type ProbeGrade, type ProbeRoundKind } from '../../../shared/continuity.js';
 import type { CardFacts, CardMail, CardNote } from '../../../shared/continuity-card.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
@@ -37,6 +41,12 @@ import type { GenEvent } from './generationMachine.js';
 export interface ProbeRowFacts {
   readonly roundId: string; readonly kind: ProbeRoundKind; readonly askedAt: number; readonly answeredAt: number | null;
   readonly grade: ProbeGrade | null; readonly roundUnmeasured: boolean; readonly depthTokens: number | null;
+  /** The renewal switch was changed after the round was asked (#5670). Absent: not changed. */
+  readonly switchChanged?: boolean;
+  /** The Overlord began to owe a live check after the round was asked (#5670). Absent: it did not. */
+  readonly beforeDebt?: boolean;
+  /** Renewal was live as the round was asked (#5670). Absent: this caller does not say. */
+  readonly askedLive?: boolean;
 }
 
 /** One round of a generation: when it was asked and answered, and its verdict once every question is graded. */
@@ -46,28 +56,51 @@ export interface RoundSummary {
   readonly answeredAt: number | null;
   readonly verdict: RoundVerdict | null;
   readonly depthTokens: number | null;
+  /** It was asked in another mode than the one it is read in (#5670): the renewal switch was changed after it, or, for a live
+   *  walk, it was not asked live. Absent: it was not. */
+  readonly switchChanged?: true;
+  /** The Overlord began to owe a live check after it was asked (#5670). Absent: it did not. */
+  readonly beforeDebt?: true;
 }
 
-/** The rows grouped into rounds, in the order each round's first row comes. */
-export function roundsOf(rows: readonly ProbeRowFacts[]): readonly RoundSummary[] {
+/** A start round's verdict once the switch is known (#5670): a pass that spans a change of the renewal switch is not measured,
+ *  since a question asked in one mode proves nothing in the other. A wrong answer stays the session's. */
+const verdictOver = (kind: ProbeRoundKind, v: RoundVerdict, switchChanged: boolean): RoundVerdict =>
+  kind === 'start' && v === 'passed' && switchChanged ? 'unmeasured' : v;
+
+/** Why a start round was not measured (#5670), from its own rows: the word its generation carries while it is not verified. `live`:
+ *  the generation's walk is a live one, for which a question not asked live is no live check. */
+export function unmeasuredWordOf(rows: readonly ProbeRowFacts[], live = false): NotVerifiedWord {
+  if (rows.some((r) => r.switchChanged === true)) return 'switch-changed';
+  if (live && rows.some((r) => r.askedLive === false)) return 'no-live-check';
+  return rows.some((r) => r.grade === 'unmeasured') ? 'not-judged' : 'facts-unread';
+}
+
+/** The rows grouped into rounds, in the order each round's first row comes. `live`: they are read for a live walk or a session under
+ *  live renewal, which no rehearsed question verifies (#5670), nor one with no record that it was asked live. */
+export function roundsOf(rows: readonly ProbeRowFacts[], live = false): readonly RoundSummary[] {
   const byId = new Map<string, ProbeRowFacts[]>();
   for (const r of rows) byId.set(r.roundId, [...(byId.get(r.roundId) ?? []), r]);
   return [...byId.values()].map((rs) => {
     const first = rs[0]!;
     const graded = rs.every((r) => r.answeredAt !== null && r.grade !== null);
+    const switchChanged = rs.some((r) => r.switchChanged === true || (live && r.kind === 'start' && r.askedLive === false));
     return {
       roundId: first.roundId, kind: first.kind, askedAt: first.askedAt,
       answeredAt: graded ? Math.max(...rs.map((r) => r.answeredAt!)) : null,
-      verdict: graded ? roundVerdict(rs.map((r) => r.grade!), first.roundUnmeasured) : null,
-      depthTokens: first.depthTokens,
+      verdict: graded ? verdictOver(first.kind, roundVerdict(rs.map((r) => r.grade!), first.roundUnmeasured), switchChanged) : null,
+      depthTokens: first.depthTokens, ...(switchChanged ? { switchChanged } : {}), ...(rs.some((r) => r.beforeDebt === true) ? { beforeDebt: true as const } : {}),
     };
   });
 }
 
 /** Where the compactions that open a `compaction` round are counted from: the newest snapshot round's ask, or the time the
- *  generation entered its state, whichever is later. The lane counts the compactions since it (`compactionsSince`). */
-export function compactionWindowStart(enteredAt: number, rounds: readonly RoundSummary[]): number {
-  const asked = rounds.filter((r) => r.kind !== 'spot').map((r) => r.askedAt);
+ *  generation entered its state, whichever is later. The lane counts the compactions since it (`compactionsSince`). A later start
+ *  round of a running generation (#5670, `runningSince`, the time it began to run) never moves the window: a compaction before
+ *  it still gets its own check. */
+export function compactionWindowStart(enteredAt: number, rounds: readonly RoundSummary[], runningSince = Infinity): number {
+  const counted = rounds.filter((r) => !(r.kind === 'start' && r.askedAt >= runningSince));
+  const asked = counted.filter((r) => r.kind !== 'spot').map((r) => r.askedAt);
   return Math.max(enteredAt, ...asked);
 }
 
@@ -96,6 +129,21 @@ export interface ProbeScheduleInput {
    *  current card. Absent: no late proof is scheduled. */
   readonly degradedSince?: number;
   readonly cardReadCurrent?: boolean;
+  /** A later check is wanted (#5670, `laterCheckWanted`). `owed`: because the Overlord owes a live check, and then no round asked
+   *  before that debt began satisfies it. In `degraded` it is given only then, so the way back stays open. `proven` is the generation's own: one that is proven already takes no late proof. `stalled`: the newest
+   *  read held nothing fair to ask, remembered by the lane's memo, so it opens none and holds no spot check back. Absent: none
+   *  wanted. */
+  readonly later?: { readonly owed: boolean; readonly proven: boolean; readonly stalled: boolean };
+}
+
+/** Whether a running generation wants a later check (#5670). One that is not verified always does,
+ *  whichever role it has. The Overlord's does too while it owes a live check, and while renewal is live and its last live check
+ *  was another generation's, whatever its own record says. `check` is null for every other session. */
+export function laterCheckWanted(proven: boolean, generationId: number, live: boolean,
+  check: { readonly state: 'owed' | 'none' | 'passed'; readonly generationId: number | null } | null): boolean {
+  if (check !== null && check.state === 'owed') return true;
+  if (check !== null && live && !(check.state === 'passed' && check.generationId === generationId)) return true;
+  return !proven;
 }
 
 /** One usage reading: the context's size in tokens and when the statusline wrote it (epoch ms). */
@@ -105,8 +153,9 @@ export interface CtxReading { readonly tokens: number; readonly at: number }
 export interface LateProof { readonly readAt: number; readonly passedAt: number }
 
 export interface ProbeSchedule {
-  /** The graded round to feed the machine as `probes`, or null; a `degraded` generation's passed round carries its proof. */
-  readonly feed: { readonly passed: boolean; readonly lateProof?: LateProof } | null;
+  /** The graded round to feed the machine as `probes`, or null; a `degraded` generation's passed round, and a running one's
+   *  later round (#5670), carries its proof. `unmeasured` names the start round of `probing` that was not measured. */
+  readonly feed: { readonly passed: boolean; readonly lateProof?: LateProof } | { readonly unmeasured: string } | null;
   /** The round to open, or null: a spot or compaction round records the depth it opened at (the spot baseline), and a
    *  compaction round names the unanswered spot round it supersedes. */
   readonly open: { readonly kind: ProbeRoundKind; readonly depthTokens: number | null; readonly supersedes: string | null } | null;
@@ -166,13 +215,26 @@ export function probeSchedule(i: ProbeScheduleInput): ProbeSchedule {
     const target = i.rounds.filter((r) => r.kind === 'start')[i.probeRounds];
     if (target !== undefined) {
       if (target.verdict === 'passed' || target.verdict === 'failed') return { ...none, feed: { passed: target.verdict === 'passed' } };
-      return none;
+      return target.verdict === 'unmeasured' ? { ...none, feed: { unmeasured: target.roundId } } : none;
     }
     return startRoundOpens(i.probeRounds, i.rounds, i.cardReadAt) ? { ...none, open: { kind: 'start', depthTokens: null, supersedes: null } } : none;
   }
 
   if (i.state === 'degraded') return lateProofSchedule(i, none);
   if (i.state !== 'active') return none;
+  // #5670: the later check beside today's schedule. A check after a compaction opens first, over an unanswered later round; a
+  // spot check waits while a later one is open or opens.
+  const waiting = i.later === undefined ? undefined : i.rounds.find((r) => r.kind === 'start' && r.answeredAt === null);
+  const today = runningSchedule(waiting === undefined ? i : { ...i, rounds: i.rounds.filter((r) => r !== waiting) }, none, probeFailedUnfixed);
+  const later = i.later === undefined ? none : laterCheckSchedule(i, i.later, none);
+  if (today.open?.kind === 'compaction') {
+    return { ...today, feed: later.feed, open: { ...today.open, supersedes: waiting?.roundId ?? today.open.supersedes } };
+  }
+  return waiting !== undefined || later.feed !== null || later.open !== null ? later : today;
+}
+
+/** An `active` generation's checks after a compaction and on the spot. */
+function runningSchedule(i: ProbeScheduleInput, none: ProbeSchedule, probeFailedUnfixed: Reading<boolean>): ProbeSchedule {
   const openRound = i.rounds.find((r) => r.answeredAt === null);
   if (openRound !== undefined && openRound.kind !== 'spot') return none;
   const depth = ctxSinceCompaction(i.ctx, i.compactedAt, i.compactionInFlight);
@@ -193,11 +255,40 @@ export function probeSchedule(i: ProbeScheduleInput): ProbeSchedule {
   return none;
 }
 
+/** The proof a passed later round carries: the card read it followed, and when it passed. */
+const lateProofOf = (read: Reading<number | null>, r: RoundSummary): LateProof =>
+  ({ readAt: read.kind === 'measured' && read.value !== null ? Math.min(read.value, r.askedAt) : r.askedAt, passedAt: r.answeredAt! });
+
+/** The round was asked before the live check that is owed began to be, so it passes for nothing here (#5670). The order is the
+ *  store's mark, never a comparison of times. One still open then can pay nothing either, so the next read's round takes its place. */
+const spent = (later: ProbeScheduleInput['later'], r: RoundSummary): boolean => later?.owed === true && r.beforeDebt === true;
+/** The time a read must be later than to be asked about: the last start round's answer, and the ask of the round it would close. */
+const askedOver = (last: RoundSummary | undefined, open: RoundSummary | undefined): number =>
+  Math.max(last?.answeredAt ?? -Infinity, open === undefined || open.kind === 'spot' ? -Infinity : open.askedAt);
+
+/** A running generation's later check (#5670, spec 2026-12-26-renewal-checks-design.md section 2, "Later proof"): the late
+ *  proof's path, from `active`. The newest start round that passed since the check was wanted verifies a generation that is not
+ *  verified. Otherwise each read of the current card opens at most one round, once no round is open but a spot one or
+ *  one the debt has spent, which it supersedes: the read must be newer than the answer of the last start round this generation
+ *  had, and than the ask of the one it supersedes. A wrong answer, or one that
+ *  was not measured, feeds nothing, and there is no time limit. */
+function laterCheckSchedule(i: ProbeScheduleInput, later: NonNullable<ProbeScheduleInput['later']>, none: ProbeSchedule): ProbeSchedule {
+  const starts = i.rounds.filter((r) => r.kind === 'start');
+  const last = starts[starts.length - 1];
+  if (!later.proven && last?.verdict === 'passed' && !spent(later, last)) return { ...none, feed: { passed: true, lateProof: lateProofOf(i.cardReadAt, last) } };
+  const open = i.rounds.find((r) => r.answeredAt === null);
+  if ((open !== undefined && open.kind !== 'spot' && !spent(later, open)) || i.cardReadCurrent !== true || later.stalled) return none;
+  const read = i.cardReadAt.kind === 'measured' ? i.cardReadAt.value : null;
+  if (read === null || !(read > askedOver(last, open))) return none;
+  return { ...none, open: { kind: 'start', depthTokens: null, supersedes: open?.roundId ?? null } };
+}
+
 /** A `degraded` generation's late proof (wave 356): the same proof `probing` asks for, made in the stay. A start round opens once
  *  the session's conversation has read its current card in the stay and no round of it is open; the newest start round asked in
  *  the stay feeds `passed` once it passes, which the lane feeds as `late-proof` (`startPassedEvent`). A failed one feeds nothing
- *  (the generation stays degraded with its item) and another opens only after the card is read again after it was answered; one
- *  graded `unmeasured` waits, as in `probing`. Rounds asked before the stay are an earlier walk's and count for nothing. */
+ *  (the generation stays degraded with its item) and another opens only after the card is read again after it was answered; so
+ *  does one the renewal switch was changed over, or any that was asked before a live check began to be owed or was not measured while one is (#5670). Any other round
+ *  that was not measured stops this path, as before. Rounds asked before the stay are an earlier walk's and count for nothing. */
 function lateProofSchedule(i: ProbeScheduleInput, none: ProbeSchedule): ProbeSchedule {
   const since = i.degradedSince;
   if (since === undefined) return none;
@@ -205,34 +296,32 @@ function lateProofSchedule(i: ProbeScheduleInput, none: ProbeSchedule): ProbeSch
   const readAt = read.kind === 'measured' && read.value !== null && read.value >= since && i.cardReadCurrent === true ? read.value : null;
   const starts = i.rounds.filter((r) => r.kind === 'start' && r.askedAt >= since);
   const last = starts[starts.length - 1];
-  if (last !== undefined && last.verdict === 'passed') {
-    const at = read.kind === 'measured' && read.value !== null ? Math.min(read.value, last.askedAt) : last.askedAt;
-    return { ...none, feed: { passed: true, lateProof: { readAt: at, passedAt: last.answeredAt! } } };
+  if (last !== undefined && !spent(i.later, last) && last.verdict === 'passed') {
+    return { ...none, feed: { passed: true, lateProof: lateProofOf(read, last) } };
   }
-  if (readAt === null || i.rounds.some((r) => r.answeredAt === null)) return none;
-  if (last !== undefined && (last.verdict !== 'failed' || !(readAt > last.answeredAt!))) return none;
-  return { ...none, open: { kind: 'start', depthTokens: null, supersedes: null } };
+  const open = i.rounds.find((r) => r.answeredAt === null);
+  if (readAt === null || (open !== undefined && !spent(i.later, open))) return none;
+  const again = last === open || last?.verdict === 'failed' || last?.verdict === 'passed' || (last?.verdict === 'unmeasured' && (last.switchChanged === true || i.later !== undefined));
+  if ((last !== undefined && !again) || !(readAt > askedOver(last, open))) return none;
+  return { ...none, open: { kind: 'start', depthTokens: null, supersedes: open?.roundId ?? null } };
 }
 
 /** The machine's event for a passed start round: `probes` passed, and in `degraded` the late proof (wave 356), carrying the card
- *  read that opened it and when it passed, for the settled item's words. One rule for the lane's two feeds of a pass: a graded
- *  round, and an empty start round over a measured snapshot (`emptyRoundFeed`). */
+ *  read that opened it and when it passed, for the settled item's words. So does a running generation's later round (#5670). */
 export function startPassedEvent(state: GenerationState, proof: LateProof | undefined): GenEvent {
-  return state === 'degraded' && proof !== undefined ? { kind: 'late-proof', readAt: proof.readAt, passedAt: proof.passedAt } : { kind: 'probes', passed: true };
+  return (state === 'degraded' || state === 'active') && proof !== undefined ? { kind: 'late-proof', readAt: proof.readAt, passedAt: proof.passedAt } : { kind: 'probes', passed: true };
 }
 
-/** The empty start round (wave 350, shape 2; the coordinator's ruling on ask 1019, run 5264, a departure from slug
- *  an-empty-round-is-not-opened, which assumed every coordinator has an open run to be asked about): what a round whose
- *  composition asked nothing does. A start round over a carded snapshot that was read and measured empty has nothing on the
- *  card to recall, so the matching card read that moved the generation to `probing` stands as the proof: `pass`, fed as a
- *  passed round. One that failed reads made empty (`unmeasured`) is never folded into empty: `wait-unmeasured`, nothing is
- *  fed and the generation waits, as a round graded `unmeasured` does (review 1999 F4b, slug unmeasured-round-waits). A
- *  snapshot the lane could not read at all never reaches this: it composes nothing and waits for the next pass. Any other
- *  kind is `not-asked`: an empty compaction or spot round is not asked, as before. */
-export type EmptyRoundAnswer = { readonly kind: 'pass' } | { readonly kind: 'wait-unmeasured' } | { readonly kind: 'not-asked' };
+/** What a round whose composition asked nothing does (#5670, spec 2026-12-26-renewal-checks-design.md section 2, which replaces
+ *  wave 350's rule that the card read then stood as the proof). A start round with nothing fair to ask is `not-measured`: the card
+ *  held nothing to recall, so nothing says whether the session knows it. One that failed reads made empty (`unmeasured`) is never
+ *  folded into that: `wait-unmeasured`, nothing is fed and the generation waits for its time limit. A snapshot the lane could not
+ *  read at all never reaches this: it composes nothing and is tried again on the next pass. Any other kind is `not-asked`: an
+ *  empty compaction or spot round is not asked, as before. */
+export type EmptyRoundAnswer = { readonly kind: 'not-measured' } | { readonly kind: 'wait-unmeasured' } | { readonly kind: 'not-asked' };
 export function emptyRoundFeed(kind: ProbeRoundKind, unmeasured: boolean): EmptyRoundAnswer {
   if (kind !== 'start') return { kind: 'not-asked' };
-  return unmeasured ? { kind: 'wait-unmeasured' } : { kind: 'pass' };
+  return unmeasured ? { kind: 'wait-unmeasured' } : { kind: 'not-measured' };
 }
 
 /** How long a start round stands unanswered before its notice is sent: one lane period. A session that follows its first
@@ -245,9 +334,10 @@ export const START_NOTICE_AFTER_MS = RENEWAL_LANE_PERIOD_MS;
  *  that is still unanswered `START_NOTICE_AFTER_MS` after it was asked. The renewal act sends it once a round (its memo) and
  *  the mail store queues none while one is outstanding, so this answers on every pass while it holds. */
 export function startNoticeOf(state: GenerationState, rounds: readonly RoundSummary[], now: number, degradedSince?: number): string | null {
-  // Wave 356: a `degraded` generation's late-proof round is announced too, a round of its stay only.
-  if (state !== 'probing' && !(state === 'degraded' && degradedSince !== undefined)) return null;
-  const from = state === 'degraded' ? degradedSince! : -Infinity;
+  // Wave 356: a `degraded` generation's late-proof round is announced too, a round of its stay only; and since #5670 a running
+  // generation's later round, which nothing else would tell its session of. `degradedSince` is when it entered its state.
+  if (state !== 'probing' && !((state === 'degraded' || state === 'active') && degradedSince !== undefined)) return null;
+  const from = state === 'probing' ? -Infinity : degradedSince!;
   const open = rounds.find((r) => r.kind === 'start' && r.answeredAt === null && r.askedAt >= from);
   return open !== undefined && now - open.askedAt >= START_NOTICE_AFTER_MS ? open.roundId : null;
 }
@@ -257,7 +347,8 @@ export function startNoticeOf(state: GenerationState, rounds: readonly RoundSumm
  *  before the ask is not the session's to be failed on), the carded one when it has read none since, and unmeasured when
  *  that read failed, so the round waits. A `degraded` generation's late start round (wave 356, `late`) is drawn from the newest
  *  read too: the card its conversation read in the stay, which the schedule opened the round on, since a generation that
- *  degraded at `carded` never recorded the one it was carded with. */
+ *  degraded at `carded` never recorded the one it was carded with. So are a running generation's later round and the second
+ *  start round of a `probing`, which each follow a re-read (#5670). */
 export function roundSnapshotOf(kind: ProbeRoundKind, carded: string | null, newestRead: Reading<string | null>, late = false): Reading<string | null> {
   if (kind === 'spot') return measured(null);
   if (kind === 'start' && !late) return measured(carded);
@@ -276,8 +367,9 @@ export function emptyTryKey(kind: ProbeRoundKind, snapshotId: string | null, dep
 }
 
 /** The facts a spot round is drawn from: only the rows of this generation, the notes it wrote and the mail it was sent since
- *  `since` (the time it entered its state), so the question is about a row the snapshot does not carry. Every other fact
- *  reads as an empty list in that scope: those rows are not this generation's to be asked about. */
+ *  `since` (the time it entered its state). Every other fact reads as an empty list in that scope: those rows are not this
+ *  generation's to be asked about. Since #5670 the caller hands it the rows its newest card read showed, so it is never asked
+ *  about one the card did not. */
 export function spotFactsOf(sessionId: string, role: FleetRole, at: number, notes: readonly CardNote[], mail: readonly CardMail[],
   since: number): CardFacts {
   const read = <T>(value: T) => ({ kind: 'read' as const, value });

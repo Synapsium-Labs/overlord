@@ -2,7 +2,7 @@ import { constants as fsConstants, createReadStream, watch, type FSWatcher } fro
 import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxKitReply, TestboxKitReq, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
+import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxKitReply, TestboxKitReq, TestboxTwgReply, TestboxTwgReq, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../shared/testbox-admin.js';
 import type { DiskMeasured } from '../../shared/disk.js';
 import { measureDisk } from '../../agent/src/disk.js';
@@ -320,6 +320,11 @@ export interface FleetIO {
    *  whose answer the AGENT's own frame reader refuses (an older box's check, which lacks a field this side requires: the box
    *  has already packed and kept its tar). None is ever `ok`. */
   testboxKit(req: TestboxKitReq): Promise<TestboxKitReply>;
+  /** The `testbox-twg` op (Kit wave 23 PR B, slice 4): the test box's one-time value for a connection, or one signed staging frame on the
+   *  connection a handle names. The adapter reads neither the signed text nor what a state means: `kit/twgStagingJob.ts` does.
+   *  Failure contract: never rejects. The four words are `testboxKit`'s: `no-op` was never sent (a local fleet answers it too), and
+   *  `timeout` and `transport` may each stand for a frame the box has acted on; `transport` is also a handle that is spent or gone. */
+  testboxTwg<R extends TestboxTwgReq>(req: R): Promise<TestboxTwgReply<R>>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is
    *  `refused` (nothing sent), an agent that does not list the op is `unsupported` (never sent it), a frame that never left
@@ -667,6 +672,8 @@ export const localIO: FleetIO = {
   testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, os.homedir(), recipe, third),
   // Local mode has no agent link, so no `testbox-kit` op to ask (Kit W25): the install lane reads `no-op` as "update the fleet box".
   testboxKit: async () => ({ ok: false, reason: 'no-op' }),
+  // The same for the staging run: with no agent link its sessions are this server's own, where staging is refused anyway.
+  testboxTwg: async () => ({ ok: false, reason: 'no-op' }),
   // The server's local arm spawns the verb itself (`testboxAdmin.ts#localTestboxAdminOps`); this seam is the agent arm's.
   testboxAdmin: async () => ({ kind: 'unsupported' }),
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against

@@ -1,11 +1,13 @@
 // L1, context C3 (Session Conversation): the renewal call's two decisions about its turn (Overlord wave 360, option D of
 // wave 359's task note; the roll's D-7541 and D-7552 for the renewal). Pure: the act (`renewalActs.ts#renew`, L4) reads, and
 // orders its reads and its call; these rules say whether the call keeps the coordination serialiser, and whether the
-// generation and the claim it read just before the call are still the ones it claimed for. Wave 361 adds the step before the
+// generation and the claim it read just before the call are still the ones it claimed for, and (#5670) whether renewal is still
+// switched on. Wave 361 adds the step before the
 // claim, the Overlord's write-set (`RenewalActsDeps.beforeRenew`): which step refused, whether the refusal lasts, and the event
 // that feeds it to the machine (`refusedBeforeCallEvent`).
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { GenEvent } from './generationMachine.js';
+import { busyWaitOf, type StoredCall } from './renewalRefusal.js';
 
 /**
  * Does this role's renewal call keep the coordination serialiser across the call? Only the Overlord's (the coordinator's
@@ -37,11 +39,11 @@ export type PreCallClaims =
   | { readonly ok: true; readonly calls: readonly { readonly try: number; readonly answer: string | null }[] }
   | { readonly ok: false; readonly detail: string };
 
-/** The call goes ahead, or it does not, and why: `gone` and `moved` are the generation's, `claim` the claim row's, `unread` a
- *  read that failed (never "unchanged"). */
+/** The call goes ahead, or it does not, and why: `gone` and `moved` are the generation's, `claim` the claim row's, `off` the
+ *  renewal switch's (#5670), `limit` a refused renewal's 10 minutes (#5670), `unread` a read that failed (never "unchanged"). */
 export type PreCallVerdict =
   | { readonly go: true }
-  | { readonly go: false; readonly why: 'gone' | 'moved' | 'claim' | 'unread'; readonly detail: string };
+  | { readonly go: false; readonly why: 'gone' | 'moved' | 'claim' | 'off' | 'limit' | 'unread'; readonly detail: string };
 
 /**
  * The pre-call re-read's rule. The call goes ahead only when the generation is still live and is still the one the claim
@@ -65,6 +67,24 @@ export function preCallVerdict(t: PreCallTarget, gen: PreCallGeneration, claims:
   return { go: true };
 }
 
+/** The renewal switch as the same turn reads it (#5670): no call goes out once renewal is off, for any role, however long ago it was
+ *  planned or claimed, and none while the switch cannot be read. */
+export function renewalSwitchVerdict(read: 'live' | 'off' | 'unread'): PreCallVerdict {
+  switch (read) {
+    case 'live': return { go: true };
+    case 'off': return { go: false, why: 'off', detail: 'renewal was switched off' };
+    case 'unread': return { go: false, why: 'unread', detail: 'the renewal switch could not be read' };
+    default: { const never: never = read; return never; }
+  }
+}
+
+/** A refused renewal's limit, asked again in the call's own turn (#5670): the call was planned before it, and can have waited in the
+ *  queue past it. No call goes out at the limit or after it. */
+export function waitLimitVerdict(calls: readonly StoredCall[], now: number): PreCallVerdict {
+  const wait = busyWaitOf(calls);
+  return wait === null || now < wait.until ? { go: true } : { go: false, why: 'limit', detail: 'its wait for the busy session is over' };
+}
+
 /** A call the rule held. */
 export type HeldCall = Extract<PreCallVerdict, { go: false }>;
 
@@ -83,7 +103,10 @@ export function heldCallAnswer(v: HeldCall): { readonly kind: 'refused'; readonl
  * be made and a row that moved are: the feed re-reads the generation and feeds only the same live try (`clearing`, the
  * episode and the try the claim was made on), so a hold costs the try no more than a ccd refusal does, and a generation that
  * ended or moved to another try is left alone there. A generation gone from the live rows (retired, ended) is never fed, and
- * neither is a claim that is not this try's unanswered one: that try's answer is not this act's to give.
+ * neither is a claim that is not this try's unanswered one: that try's answer is not this act's to give. Nor is a call held because
+ * renewal is off (#5670): the lane's next pass ends that walk as switched off (`disarmed`). If renewal is on again by then, the
+ * walk waits for its `clearing` deadline, which finds nothing ended. Nor is one held at the wait's limit (#5670): the lane's next
+ * pass stops that renewal, in its one place.
  */
 export const heldCallFeeds = (v: HeldCall): boolean => v.why === 'unread' || v.why === 'moved';
 
@@ -122,7 +145,8 @@ export const beforeRenewWords = (r: BeforeRenewRefusal): string =>
 
 /**
  * The machine's event for a try the write-set refused, which the act feeds keyed to that try, as it feeds a held call: a
- * lasting refusal degrades the generation once; a passing one fails as a ccd refusal does, before the first half.
+ * lasting refusal degrades the generation once; a passing one ends as a ccd refusal does, before the first half, so the
+ * generation is as it was (#5670).
  */
 export const refusedBeforeCallEvent = (r: BeforeRenewRefusal): GenEvent =>
   ({ kind: 'refused-before-call', lasting: r.lasting, why: beforeRenewWords(r) });

@@ -40,10 +40,12 @@ import type {
   TestboxRepoRow, TestboxSync, TestboxToolVersions,
 } from '../../../shared/testbox.js';
 import type { KitActedFrame, KitActFrame, KitStateFrame, KitSubmit } from '../../../shared/kitInstall.js';
+import type { TwgStagingFrame, TwgStagingStateFrame, TwgValueFrame } from '../../../shared/twgStaging.js';
 import type { MirrorOps } from './mirror.js';
 import type { CaptureDesk } from './captureDesk.js';
 import type { KitDesk } from './kitDesk.js';
 import type { ProbeDesk } from './probeDesk.js';
+import type { TwgStagingDesk } from './twgStagingDesk.js';
 import { admit, cancel as queueCancel, enqueue, EMPTY_QUEUE, finish, positions, queueCounts, type QueueState } from './queue.js';
 import { cachedFiles, dropCached, registryCacheDir } from './registry.js';
 import { lastLine, logTail, OUTPUT_DRAIN_MS, OutputTail, PREPARE_STDERR, readReport, RUN_LOG, SLOT_OUTPUT_FILES } from './results.js';
@@ -55,9 +57,12 @@ import {
   adopt, buildEnded, buildQueued, copyEnded, due, emptyStore, expire, lifecycleInputPaths, nodeChanged, pristineLists, seen, undoom,
   type InstallInput, type PristineSettings, type PristineStore,
 } from './pristine.js';
-import { buildInstallSpec, buildRunSpec, runPaths, writeInstallSpec, writeSpec, type RunSpec, type SpecSettings } from './spec.js';
+import { buildInstallSpec, buildRunSpec, buildTerminalSpec, runPaths, writeInstallSpec, writeSpec, type InstallSpec, type RunSpec, type SpecSettings } from './spec.js';
 import { statusAnswer, type MeasuredTools, type ProbeResult, type StatusFacts } from './status.js';
 import { units, type SystemManager, type UnitEnd } from './systemd.js';
+import {
+  TERMINAL_KEY, TERMINAL_PACKAGE, terminalDue, terminalEnded, terminalInputs, terminalStands, type TerminalDeps, type TerminalFailure,
+} from './terminalModule.js';
 
 /** The settings the run manager reads, all from `config.ts`. */
 export interface ServiceSettings extends SpecSettings {
@@ -87,6 +92,9 @@ export interface ServiceDeps {
   readonly tools?: () => MeasuredTools | null;
   /** The pristine installs (TB5, D-7543); absent, every run installs nothing beyond its prepare. */
   readonly pristine?: PristineDeps;
+  /** The terminal module of the box's own release (Kit wave 23), built through the pristine installs' queue, unit and retry delays;
+   *  absent, or without them, never built. */
+  readonly terminal?: TerminalDeps;
   /** Whether a waiting run may start now (TB6, D-7426: a tool-sync takeover closes admissions while submissions still
    *  queue); absent, always. The run limit the status answer reports stays the configured one. */
   readonly admitting?: () => boolean;
@@ -99,6 +107,9 @@ export interface ServiceDeps {
   readonly captures?: CaptureDesk;
   /** The kit desk (Kit W25: fetch, check and pack a package); absent, a `kit.submit` and a `kit.act` are refused. */
   readonly kits?: KitDesk;
+  /** The Atlassian CLI's staging desk (Kit wave 23, slice 4): while its run is under way nothing else of the box starts; absent, its two
+   *  frames are refused. */
+  readonly staging?: TwgStagingDesk;
   /** Where the service's notes go (D-8966: a lifecycle script it could not read for a package's install inputs; D-9005:
    *  a retention arm that failed); absent, stderr, as the drain's driver writes its own. */
   readonly log?: (line: string) => void;
@@ -134,7 +145,7 @@ export interface RunSink {
 
 /** A connection, as the dispatch table sees it: a run's frames, or a probe's (D-8290). */
 export interface Conn {
-  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer | KitStateFrame | KitActedFrame): void;
+  send(frame: RunLog | RunSummary | ProbeAnswer | CaptureAnswer | KitStateFrame | KitActedFrame | TwgValueFrame | TwgStagingStateFrame): void;
   /** Close the connection: the box will not take what it sent. */
   refuse(reason: string): void;
 }
@@ -168,6 +179,8 @@ export class TestboxService {
   private readonly fleetTools: TestboxToolVersions | null = null;
   private readonly driving = new Set<Promise<void>>();
   private store: PristineStore | null;
+  /** The terminal module's last failed build, until one succeeds. */
+  private terminalFailure: TerminalFailure | null = null;
   /** The notes already written (D-8966). */
   private readonly noted = new Set<string>();
 
@@ -184,6 +197,7 @@ export class TestboxService {
   async start(): Promise<void> {
     for (const dir of ['specs', 'results', 'logs']) mkdirSync(path.join(this.s.root, dir), { recursive: true });
     for (let k = 1; k <= this.s.runs; k++) mkdirSync(path.join(this.s.root, 'out', String(k)), { recursive: true });
+    await this.d.staging?.start();
     this.reflink = await this.d.probe();
     const seen = [];
     for (let k = 1; k <= this.s.runs; k++) {
@@ -219,7 +233,8 @@ export class TestboxService {
       reflink: this.reflink,
       mirrors: this.d.rows.map((r) => ({ name: r.name, mirrorPath: r.mirrorPath, present: existsSync(path.join(r.mirrorPath, 'HEAD')) })),
       release: this.d.release, serviceVersion: this.d.serviceVersion, tools: this.d.tools?.() ?? null, fleetTools: this.fleetTools,
-      sync: this.sync, inProgress: counts.inProgress, limit: this.s.runs, queueDepth: counts.queueDepth,
+      // A staging run is one in progress, which is what a settings edit reads before it restarts the service.
+      sync: this.sync, inProgress: Math.min(this.s.runs, this.inProgress()), limit: this.s.runs, queueDepth: counts.queueDepth,
       ...this.pristineFacts(), heldRunUsers: heldUsers(this.pool, this.s.runUserPrefix),
       probes: this.d.probes?.configured() === true ? this.d.probes.view() : null,
     });
@@ -256,6 +271,18 @@ export class TestboxService {
     }
   }
 
+  /** A connection's one-time value for a staging frame (Kit wave 23, slice 4): the desk's, or refused when this service has none. */
+  twgValue(conn: Conn): void {
+    if (this.d.staging === undefined) { conn.refuse('twg.value-ask is not a frame this service takes'); return; }
+    conn.send(this.d.staging.value(conn));
+  }
+
+  /** A signed staging frame: the desk's, answered with `twg.state`. */
+  async twgStaging(f: TwgStagingFrame, conn: Conn): Promise<void> {
+    if (this.d.staging === undefined) { conn.refuse('twg.staging is not a frame this service takes'); return; }
+    conn.send(await this.d.staging.take(f, conn));
+  }
+
   /** A probe submission (D-8290): the desk's, or refused when this service has none. */
   probe(f: ProbeSubmit, conn: Conn): void {
     if (this.d.probes === undefined) { conn.refuse('probe.submit is not a frame this service takes'); return; }
@@ -265,9 +292,12 @@ export class TestboxService {
   private pristineFacts(): Pick<StatusFacts, 'pristine' | 'failedKeys'> {
     if (this.store === null) return { pristine: [], failedKeys: [] };
     const l = pristineLists(this.store);
+    // The terminal module's failed build is one more failed install on the card, under its own word where a key stands.
+    const t = this.terminalFailure;
+    const failed = [...l.failed, ...(t === null ? [] : [{ ...t, repository: 'release', package: TERMINAL_PACKAGE, key: TERMINAL_KEY }])];
     return {
       pristine: l.pristine,
-      failedKeys: l.failed.map((f) => ({ repository: f.repository, package: f.package, key: f.key, exit: Math.min(FAILED_END.exit, f.exit), attempts: f.attempts, nextAttempt: utcSecond(f.nextAttemptAt) })),
+      failedKeys: failed.map((f) => ({ repository: f.repository, package: f.package, key: f.key, exit: Math.min(FAILED_END.exit, f.exit), attempts: f.attempts, nextAttempt: utcSecond(f.nextAttemptAt) })),
     };
   }
 
@@ -305,14 +335,20 @@ export class TestboxService {
     this.d.queued?.();
   }
 
-  /** No run, pristine build or capture is in progress (D-8907: what a drain waits for before it answers). */
-  quiet(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true) && (this.d.kits?.idle() ?? true); }
+  /** No run, pristine build, capture or staging run is in progress (D-8907: what a drain waits for before it answers). */
+  quiet(): boolean { return this.free() && !this.stagingHolds(); }
+
+  /** Nothing of the service's but a staging run is in progress: what a staging run asks before it starts. */
+  free(): boolean { return this.driving.size === 0 && (this.d.captures?.idle() ?? true) && (this.d.kits?.idle() ?? true); }
+
+  /** The box is the staging run's alone: no run, build, capture, probe or package check starts. */
+  private stagingHolds(): boolean { return this.d.staging?.held() ?? false; }
 
   /** The kit desk's reaper, run by the entry point every minute (Kit W25, decision 8); absent desk, nothing. */
   reapKits(now: number): void { this.d.kits?.reap(now); }
 
   /** How many runs and builds are in progress, as the status answer counts them (D-8907: the drain's answer). */
-  inProgress(): number { return queueCounts(this.queue).inProgress; }
+  inProgress(): number { return queueCounts(this.queue).inProgress + (this.stagingHolds() ? 1 : 0); }
 
   /** D-8907: every waiting run leaves this service's queue, each with the connection its frames go to. The drain's
    *  driver calls it once those runs are on disk (`toolsync.ts#ToolSync.handOverWaiting`), so the queue has one home;
@@ -332,6 +368,13 @@ export class TestboxService {
 
   /** Admission reopened (D-8907: a drain's request was withdrawn or ran out): start what the queue admits. */
   admitNow(): void { this.pump(); }
+
+  /** The staging run is over: whatever waited for it starts. */
+  stagingFreed(): void {
+    this.pump();
+    this.d.probes?.admitNow();
+    this.d.captures?.admitNow();
+  }
 
   /** A cancel (the session's Ctrl-C, or a lost run): a waiting run leaves the queue, a running one is stopped and then
    *  cleaned up as any run is. */
@@ -353,12 +396,12 @@ export class TestboxService {
 
   /** Start every run the queue admits. */
   private pump(): void {
-    const open = this.d.admitting?.() ?? true;
+    const open = (this.d.admitting?.() ?? true) && !this.stagingHolds();
     const limits = { runs: open ? Math.max(0, this.s.runs - this.held()) : 0, sessionRuns: this.s.sessionRuns };
     const { state, started } = admit(this.queue, limits);
     this.queue = state;
     for (const e of started) {
-      const p = (e.kind === 'run' ? this.drive(e.id) : this.build(e.id)).finally(() => { this.driving.delete(p); });
+      const p = (e.kind === 'run' ? this.drive(e.id) : e.id === TERMINAL_KEY ? this.buildTerminal() : this.build(e.id)).finally(() => { this.driving.delete(p); });
       this.driving.add(p);
     }
   }
@@ -448,11 +491,13 @@ export class TestboxService {
   }
 
   /** Every run and every capture started so far has ended (tests and the takeover wait on it). A tool sync's takeover
-   *  replaces the release the capture's recorder runs from, so it waits for captures too (review 3226 F8). */
+   *  replaces the release the capture's recorder runs from, so it waits for captures too (review 3226 F8), and it restarts
+   *  the service, which stops the staging unit bound to it, so it waits for a staging run as well. */
   async idle(): Promise<void> {
     do {
       while (this.driving.size > 0) await Promise.all([...this.driving]);
       await this.d.captures?.settled();
+      await this.d.staging?.settled();
     } while (this.driving.size > 0);
   }
 
@@ -645,7 +690,48 @@ export class TestboxService {
     if (pd === undefined || this.store === null) return;
     const now = this.d.now();
     this.store = expire(nodeChanged(this.store, pd.node(), now), now, pd.settings.keepMs);
+    this.queueTerminal(pd, now);
     this.queueBuilds();
+  }
+
+  /** The terminal module's build queued as a pristine one when it is due (`terminalModule.ts#terminalDue`); one already queued or
+   *  running stays the only one. A box that does not know its own release has no tree to build for. */
+  private queueTerminal(pd: PristineDeps, now: number): void {
+    const t = this.d.terminal;
+    if (t === undefined || this.d.release === null) return;
+    const node = pd.node();
+    const held = t.held();
+    const stands = held && terminalStands(t.tree, this.d.release, node);
+    if (stands) this.terminalFailure = null;
+    if (!terminalDue({ held, stands, failure: this.terminalFailure, node, now })) return;
+    this.queue = enqueue(this.queue, { id: TERMINAL_KEY, session: PRISTINE_SESSION, kind: 'pristine' }) ?? this.queue;
+  }
+
+  /** The terminal module's build: the install unit over the release's own files; its last step places the module in the release tree. */
+  private async buildTerminal(): Promise<void> {
+    const pd = this.d.pristine!;
+    const node = pd.node();
+    const inputs = terminalInputs(this.d.terminal!.tree);
+    if (inputs === null) this.note('the release tree lacks a file the terminal module is built from');
+    let exit = inputs === null ? FAILED_END.exit
+      : await this.runInstall(buildTerminalSpec(TERMINAL_KEY, TERMINAL_PACKAGE, this.d.release!, node, inputs, this.s));
+    // A unit that ended well and left no module that stands is a failure too, or every tick would build it again.
+    if (exit === 0 && !terminalStands(this.d.terminal!.tree, this.d.release!, node)) exit = FAILED_END.exit;
+    this.terminalFailure = terminalEnded(this.terminalFailure, node, exit, this.d.now(), pd.settings.retryMs);
+    this.queue = finish(this.queue, TERMINAL_KEY);
+    this.pump();
+  }
+
+  /** One run of the install unit over `spec`, then `clean@install` whatever the end; answers the unit's exit. */
+  private async runInstall(spec: InstallSpec): Promise<number> {
+    writeInstallSpec(this.s.root, spec);
+    const p = runPaths(this.s.root, 'install', '-');
+    mkdirSync(p.out, { recursive: true });
+    // A build the service lost (a restart mid-build) left `install/run`; the first step refuses to reuse it.
+    if (existsSync(p.runDir)) await this.unitRun(units.clean('install'));
+    const { exit } = await this.unitRun(units.install());
+    await this.unitRun(units.clean('install'));
+    return exit;
   }
 
   /** One key's build: the install unit (its first step lays the inputs out fresh and removes the doomed keys; on
@@ -655,13 +741,7 @@ export class TestboxService {
     let exit: number = FAILED_END.exit;
     if (entry !== undefined && entry.package !== null && this.store !== null) {
       const doomed = [...this.store.doomed];
-      writeInstallSpec(this.s.root, buildInstallSpec(key, entry.package, entry.inputs, doomed, this.s));
-      const p = runPaths(this.s.root, 'install', '-');
-      mkdirSync(p.out, { recursive: true });
-      // A build the service lost (a restart mid-build) left `install/run`; the first step refuses to reuse it.
-      if (existsSync(p.runDir)) await this.unitRun(units.clean('install'));
-      exit = (await this.unitRun(units.install())).exit;
-      await this.unitRun(units.clean('install'));
+      exit = await this.runInstall(buildInstallSpec(key, entry.package, entry.inputs, doomed, this.s));
       this.store = undoom(this.store, doomed);
     }
     if (this.store !== null) this.store = buildEnded(this.store, key, exit, this.d.now(), this.d.pristine!.settings.retryMs);
@@ -687,4 +767,6 @@ export const FRAME_HANDLERS: Readonly<Partial<Record<TestboxFrameType, FrameHand
   'capture.submit': (svc, f, conn) => svc.capture(f as CaptureSubmit, conn),
   'kit.submit': (svc, f, conn) => svc.kitSubmit(f as KitSubmit, conn),
   'kit.act': (svc, f, conn) => svc.kitAct(f as KitActFrame, conn),
+  'twg.value-ask': (svc, _f, conn) => svc.twgValue(conn),
+  'twg.staging': (svc, f, conn) => svc.twgStaging(f as TwgStagingFrame, conn),
 };

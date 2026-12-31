@@ -33,7 +33,7 @@
 // The predicates read only the sequence's lines: generation rows and the fake clock, never sweep phases.
 import { DatabaseSync } from 'node:sqlite';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
-import type { CardFacts } from '../../../shared/continuity-card.js';
+import type { CardFacts, CardNote } from '../../../shared/continuity-card.js';
 import { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { LEAST_AGE_MS, RENEWAL_BUDGET_S, RENEWAL_LANE_PERIOD_MS, SOFT_BUDGET, STATE_DEADLINE_S } from '../../../shared/continuity.js';
 import { MIGRATIONS } from '../../src/coord/schema.js';
@@ -50,6 +50,7 @@ import type { Reading } from '../../src/continuity/renewalDue.js';
 import { runRenewalActs, type RenewalActsDeps } from '../../src/continuity/renewalActs.js';
 import { RENEWAL_HANDOVER_SUBJECT, RENEWING_STATES, renewalHoldsMail } from '../../src/continuity/renewalFeed.js';
 import { snapshotFactsJson } from '../../src/continuity/card.js';
+import { cardShown } from './cardShown.js';
 import type { DeliverResult, ReceiptRead, RenewResult, SessionHost } from '../../src/continuity/sessionHost.js';
 import type { Scenario } from './run.js';
 import type { Invariant, SequenceLine, Violation } from './sequence.js';
@@ -71,7 +72,13 @@ export interface GenDayModules {
   readonly permit?: Pick<typeof import('../../src/continuity/renewalFeed.js'), 'renewalPermit'>;
   /** The runner of the planned acts; `runRenewalActs` unless a mutation row hands a mutated copy of it. */
   readonly acts?: typeof runRenewalActs;
+  /** What the day's `k`-th first prompt meets (#5670), in place of what was drawn for it; every draw is still made. */
+  readonly prompts?: (k: number) => Partial<PromptDraw> | undefined;
 }
+
+/** What the fake host drew for one prompt: the link drops, the pane refuses it, the call's length, and once it is typed how long until
+ *  the session reads its card and whether that read matches. */
+export interface PromptDraw { readonly drop: boolean; readonly refuse: boolean; readonly latency: number; readonly late: number; readonly matches: boolean }
 
 export const GEN_DAY_EDGES = ['soft-renewal', 'hard-renewal', 'renewed', 'crash-gap', 'freeze-gap', 'start-while-down', 'degraded',
   'hold-off', 'budget-wait', 'probe-retry', 'renudge', 'unplanned-start', 'overlord-first', 'clearing-timeout-back',
@@ -80,7 +87,11 @@ export const GEN_DAY_EDGES = ['soft-renewal', 'hard-renewal', 'renewed', 'crash-
   'renew-refused', 'renew-after-half-failed', 'renew-late-start', 'renew-hang', 'link-drop', 'retry-skipped-by-receipt',
   'crash-before-acts', 'crash-at-port-call', 'mail-held',
   // wave 356
-  'late-proof'] as const;
+  'late-proof',
+  // #5670: a start check that was not measured, and a running generation verified by a later one.
+  'not-verified', 'verified-later',
+  // #5670: a first prompt that waited behind its pane or its link, and whose card window then began.
+  'first-prompt-waited'] as const;
 export type GenDayEdge = (typeof GEN_DAY_EDGES)[number];
 
 const START = Date.parse('2026-11-13T00:00:00Z');
@@ -127,21 +138,26 @@ function dayDb(): DatabaseSync {
   }
   arm(DISARMED);
   simDb.exec(DAY_TABLES.map((t) => `DELETE FROM ${t};`).join('\n'));
+  // The one row the migration seeds (#5670), as a new installation has it: an earlier seed's debt is not this one's.
+  simDb.exec("UPDATE overlord_live_check SET state = 'none', generationId = NULL, at = 0");
   return simDb;
 }
 interface Facts {
   ctx: number; compactions: number; compLines: { at: number }[]; idleSince: number | null; readers: number;
 }
 
-/** The card the world's sessions read: facts the probes can be drawn from, for the role. */
-function cardFactsOf(who: string, role: FleetRole): CardFacts {
+/** The card the world's sessions read: facts the probes can be drawn from, for the role. The Overlord's card draws no run and no
+ *  item (`BODY_FACTS`), so it holds three notes; `bare` leaves them out, which leaves nothing fair to ask it (#5670). */
+function cardFactsOf(who: string, role: FleetRole, bare: boolean): CardFacts {
+  const notes: CardNote[] = role !== 'overlord' || bare ? [] : [1, 2, 3].map((id) => ({ id, at: id, kind: 'thread', key: `run ${id}`, keyFact: 'live',
+    waitsOn: 'the review', next: `next ${id}` }));
   return {
     sessionId: who, role, roleWhy: 'sim', at: 0,
     runs: { kind: 'read', value: [{ id: 41, programme: 'prog-a', wave: 1, waveOf: 99, state: 'working', planPath: null, kind: 'work' }] },
     ledger: { kind: 'read', value: [] }, claims: { kind: 'read', value: [] }, intent: { kind: 'read', value: true },
     itemsRaised: { kind: 'read', value: [{ id: 7, programme: 'prog-a', kind: 'decide', state: 'open', neededBy: 'soon', at: 1, text: 'i',
       everTicked: false, held: false }] },
-    mailOutstanding: { kind: 'read', value: [] }, mailMore: false, notes: { kind: 'read', value: [] }, checkpoint: { kind: 'read', value: null },
+    mailOutstanding: { kind: 'read', value: [] }, mailMore: false, notes: { kind: 'read', value: notes }, checkpoint: { kind: 'read', value: null },
     history: { kind: 'read', value: { verb: 'ccrc history describe', node: null } }, timers: { kind: 'read', value: [] },
   };
 }
@@ -221,13 +237,26 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         const who = before.identity; const id = idOf(who, before.n);
         if (next.renudged && !prev.renudged) cover('renudge');
         if (prev.state === 'probing' && next.state === 'probing' && next.probeRounds > prev.probeRounds) cover('probe-retry');
+        // #5670: the later proof of a generation that was running and not verified, held to G1 as the late proof's is.
+        if (prev.state === 'active' && next.state === 'active' && !prev.proven && next.proven) {
+          line('card', id, lateCard.get(id) === true ? 'match' : 'mismatch', 'lane');
+          lateCard.delete(id);
+          line('probes', id, lastGrade.get(who) === true ? 'passed' : 'failed', 'lane');
+          lastGrade.delete(who);
+          line('verified', id, 'later', 'lane');
+          cover('verified-later');
+        }
         if (next.state === prev.state) return;
         const from = prev.state;
         if (from === 'carded' && next.state === 'probing' && card !== null) {
           const uuid = startUuid(before.startId);
           line('card', id, uuid !== undefined && cardReadHash.get(uuid) === servedHash.get(who) ? 'match' : 'mismatch', 'lane');
         }
-        if (from === 'probing' && next.state === 'active') {
+        if (from === 'probing' && next.state === 'active' && !next.proven) {
+          line('probes', id, 'unmeasured', 'lane');
+          lastGrade.delete(who);
+          cover('not-verified');
+        } else if (from === 'probing' && next.state === 'active') {
           line('probes', id, lastGrade.get(who) === true ? 'passed' : 'failed', 'lane');
           lastGrade.delete(who);
           cover('renewed');
@@ -268,6 +297,19 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       // generations lane's own cursor fires it (fix round 1, m5), so a pass that skipped step TWO never mints at another
       // cursor's read after the walk; the beat's after-pass call mints then instead.
       const mintHook: { due: (() => void) | null } = { due: null };
+      /** One write of the first prompt's wait, and a line where the store's row then says that the wait began or ended (#5670). */
+      const cardWindowLine = (id: number, write: () => { changed: boolean }): { changed: boolean } => {
+        const before = rowById(id);
+        const w = write();
+        liveNow = null;
+        const after = w.changed ? rowById(id) : undefined;
+        if (before !== undefined && after !== undefined && (before.promptWaitsSince === null) !== (after.promptWaitsSince === null)) {
+          const waits = after.promptWaitsSince !== null;
+          if (!waits) cover('first-prompt-waited');
+          line('card-window', idOf(after.identity, after.n), waits ? 'waits' : 'begins', 'lane');
+        }
+        return w;
+      };
       const traced = Object.assign(Object.create(base) as object, {
         generationsCursor: (...a: Parameters<CoordStore['generationsCursor']>) => {
           if (a[0] === GENERATIONS_LANE) {
@@ -295,6 +337,9 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           if (w.ok) traceMint(a[0].identity, w.n);
           return w;
         },
+        holdFirstPrompt: (...a: Parameters<CoordStore['holdFirstPrompt']>) => cardWindowLine(a[0], () => store.holdFirstPrompt(...a)),
+        beginCardWindow: (...a: Parameters<CoordStore['beginCardWindow']>) => cardWindowLine(a[0], () => store.beginCardWindow(...a)),
+        firstPromptSent: (...a: Parameters<CoordStore['firstPromptSent']>) => cardWindowLine(a[0], () => store.firstPromptSent(...a)),
         setHoldOff: (...a: Parameters<CoordStore['setHoldOff']>) => {
           const w = store.setHoldOff(...a);
           liveNow = null;
@@ -306,7 +351,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         openRound: (...a: Parameters<CoordStore['openRound']>) => {
           const g = rowById(a[0].generationId);
           const w = store.openRound(...a);
-          if (w.ok && g !== undefined && g.state === 'degraded' && a[0].kind === 'start') {
+          if (w.ok && g !== undefined && (g.state === 'degraded' || g.state === 'active') && a[0].kind === 'start') {
             const uuid = startUuid(g.startId);
             lateCard.set(idOf(g.identity, g.n), uuid !== undefined && cardReadHash.get(uuid) === servedHash.get(g.identity));
           }
@@ -386,7 +431,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       /** The session reads its card, a match or not (a card served after its read makes the read a stale one). */
       const readCard = (who: string, matches: boolean): void => {
         snaps += 1;
-        const facts0 = snapshotFactsJson(cardFactsOf(who, roleOfWho(who)));
+        const facts0 = snapshotFactsJson(cardFactsOf(who, roleOfWho(who), snaps % 4 === 0));
         const put = (suffix: string, at: number): string => {
           const id = `snap-${snaps}${suffix}`; const hash = `${'c'.repeat(59)}${String(1000 + snaps)}${suffix}`.slice(-64);
           if (!store.insertSnapshot({ id, sessionId: who, at, facts: facts0, hash }).ok) throw new Error('generation-day: a snapshot was not stored');
@@ -395,7 +440,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         };
         const id = put('a', wall());
         const hash = servedHash.get(who)!;
-        if (!store.insertCardRead({ sessionId: who, uuid: uuids.get(who)!, snapshotId: id, hash, pages: 1, at: wall() }).ok) {
+        if (!store.insertCardRead({ sessionId: who, uuid: uuids.get(who)!, snapshotId: id, hash, pages: 1, at: wall(), shown: cardShown(facts0, roleOfWho(who)) }).ok) {
           throw new Error('generation-day: a card read was not stored');
         }
         cardReadHash.set(uuids.get(who)!, hash);
@@ -432,6 +477,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         });
       };
       let slowBudget = 0;      // a pass's acts hang at most once
+      let firstPrompts = 0;    // the day's first prompts so far (`GenDayModules.prompts`)
       let crashDownFor = 0;
       const crashNow = (): void => {
         if (world.isDown() || frozen()) return;
@@ -477,12 +523,21 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           await hostDelay(latency);
           return { kind: 'started' };
         },
-        async deliver(who): Promise<DeliverResult> {
-          const drop = chance(entropy, 0.04); const refuse = chance(entropy, 0.03);
-          const latency = between(1, 3) * SEC; const late = between(2, 60) * SEC; const matches = chance(entropy, 0.9);
+        // As the ccd adapter and the sender do it (#5670): `beforeTyping`, which only a first prompt gives, is asked just before the
+        // first key of a prompt that will be typed, never of one that is refused or never reaches the host.
+        async deliver(who, _prompt, beforeTyping): Promise<DeliverResult> {
+          const drawn: PromptDraw = { drop: chance(entropy, 0.04), refuse: chance(entropy, 0.03),
+            latency: between(1, 3) * SEC, late: between(2, 60) * SEC, matches: chance(entropy, 0.9) };
+          const id = idOf(who, row(who).n);
+          const says = (state: string): void => { if (beforeTyping !== undefined) line('first-prompt', id, state, 'host'); };
+          if (beforeTyping !== undefined) firstPrompts += 1;
+          const { drop, refuse, latency, late, matches } = { ...drawn, ...(beforeTyping === undefined ? {} : mods.prompts?.(firstPrompts)) };
+          says('asked');
           await hostDelay(latency);
-          if (drop) { cover('link-drop'); return { kind: 'unreachable', detail: 'the agent link dropped' }; }
-          if (refuse) return { kind: 'refused', reason: 'a dialog is open' };
+          if (drop) { cover('link-drop'); says('dropped'); return { kind: 'unreachable', detail: 'the agent link dropped' }; }
+          if (refuse) { says('refused'); return { kind: 'refused', reason: 'dialog-open' }; }
+          if (beforeTyping?.() === 'stop') { says('stopped'); return { kind: 'refused', reason: 'target-moved' }; }
+          says('typed');
           world.envAfter(late, () => doorWrite(() => readCard(who, matches)));
           return { kind: 'sent' };
         },
@@ -516,6 +571,9 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           putCheckpoint: guard((...a: Parameters<CoordStore['putCheckpoint']>) => traced.putCheckpoint(...a)),
           stepGeneration: guard((...a: Parameters<CoordStore['stepGeneration']>) => traced.stepGeneration(...a)),
           setHoldOff: guard((...a: Parameters<CoordStore['setHoldOff']>) => traced.setHoldOff(...a)),
+          holdFirstPrompt: guard((...a: Parameters<CoordStore['holdFirstPrompt']>) => traced.holdFirstPrompt(...a)),
+          beginCardWindow: guard((...a: Parameters<CoordStore['beginCardWindow']>) => traced.beginCardWindow(...a)),
+          firstPromptSent: guard((...a: Parameters<CoordStore['firstPromptSent']>) => traced.firstPromptSent(...a)),
           raiseItem: guard((...a: Parameters<CoordStore['raiseItem']>) => traced.raiseItem(...a)),
         }) as unknown as RenewalActsDeps['coord'];
       };
@@ -566,8 +624,20 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           if (w.ok) lastGrade.set(who, plan.grade === 'pass');
         }
       };
+      // #5670: a session that runs and is not verified reads its card again every ten minutes, so its later check can open. No
+      // draw is made for it, so every other draw of a seed keeps its place.
+      const lateReadAt = new Map<string, number>();
+      const readAgain = (now: number): void => {
+        for (const [who] of WHO) {
+          const g = genViewOf(row(who), live);
+          if (world.isDown() || frozen() || g.state !== 'active' || g.proven || now - (lateReadAt.get(who) ?? 0) < 10 * MIN) continue;
+          lateReadAt.set(who, now);
+          doorWrite(() => readCard(who, true));
+        }
+      };
       const worldBeat = (): void => {
         const now = server.clock.wall();
+        readAgain(now);
         if (now >= operatorFlipAt) { operatorHere = !operatorHere; operatorFlipAt = now + between(10, operatorHere ? 90 : 120) * MIN; }
         const operatorWrites = chance(entropy, 0.3);
         if (operatorHere && operatorWrites) operatorPending = true;
@@ -800,14 +870,16 @@ const H1 = 3_600_000;
 const num = (state: string, key: string): number => Number(new RegExp(`${key}=(-?\\d+)`).exec(state)?.[1] ?? Number.NaN);
 
 export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
-  { name: 'G1', says: 'no generation is active without a read card hash and a passed round',
+  { name: 'G1', says: 'no generation is active without a read card hash and a passed round, or, never verified, a check that was not measured (#5670)',
     check(lines) {
-      const minted = new Set<string>(); const card = new Set<string>(); const passed = new Set<string>();
+      const minted = new Set<string>(); const card = new Set<string>(); const passed = new Set<string>(); const unverified = new Set<string>();
       for (const l of lines) {
         if (l.kind === 'gen' && l.actor === 'mint') minted.add(l.id);
         if (l.kind === 'card' && l.state === 'match') card.add(l.id);
         if (l.kind === 'probes' && l.state === 'passed' && card.has(l.id)) passed.add(l.id);
-        if (l.kind === 'gen' && l.state === 'active' && minted.has(l.id) && !(card.has(l.id) && passed.has(l.id))) {
+        if (l.kind === 'probes' && l.state === 'unmeasured' && card.has(l.id)) unverified.add(l.id);
+        if (l.kind === 'verified' && !(card.has(l.id) && passed.has(l.id))) return violation('G1', l, `${l.id} verified without a read card and a passed round`);
+        if (l.kind === 'gen' && l.state === 'active' && minted.has(l.id) && !(card.has(l.id) && (passed.has(l.id) || unverified.has(l.id)))) {
           return violation('G1', l, `${l.id} active without a read card and a passed round`);
         }
       }
@@ -893,12 +965,14 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
       }
       return null;
     } },
-  { name: 'G6', says: 'each transient state ends within its deadline plus one lane period plus the act-held span (the time the lane spent inside acts after that deadline, each span counted up to the host\'s longest hang), and a renewal that lands (a later generation active) spends at most RENEWAL_BUDGET_S from checkpointed or clearing, plus one lane period per state, unless the server was down or frozen meanwhile',
+  { name: 'G6', says: 'each transient state ends within its deadline plus one lane period plus the act-held span (the time the lane spent inside acts after that deadline, each span counted up to the host\'s longest hang), and a renewal that lands (a later generation active) spends at most RENEWAL_BUDGET_S from checkpointed or clearing, plus one lane period per state, unless the server was down or frozen meanwhile; a card whose first prompt waited is bounded from the window that then begins, and the budget gives back the stored wait alone (#5670)',
     check(lines) {
       // The lane sees a deadline at its next pass, so each state may run one period past it (review 1912, F10).
       const slack = RENEWAL_LANE_PERIOD_MS;
       const budget = RENEWAL_BUDGET_S * 1_000 + BUDGET_STATES.length * slack;
-      const cur = new Map<string, { state: string; at: number; n: number; waived: boolean }>();
+      // `waits` (#5670): when the first prompt's stored wait began, while it stands. Nothing bounds `carded` until it ends.
+      interface Cur { state: string; at: number; readonly n: number; waived: boolean; waits?: number }
+      const cur = new Map<string, Cur>();
       const began = new Map<string, { at: number; n: number; waived: boolean }>();
       // The lane runs one pass at a time, so a beat that falls inside acts is skipped and a deadline is judged after them (wave
       // 357, calls 4573 and 4620). Each act-held span, from the acts' own start and end lines, widens a state's bound by the part
@@ -915,6 +989,18 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         }
         return held;
       };
+      const outlasted = (c: Cur, l: SequenceLine): Violation | null => {
+        const deadlineS = STATE_DEADLINE_S[c.state as keyof typeof STATE_DEADLINE_S];
+        if (deadlineS === undefined || c.waived || c.waits !== undefined
+          || l.at - c.at <= deadlineS * 1_000 + slack + heldPast(c.at + deadlineS * 1_000, l.at)) return null;
+        return violation('G6', l, `${l.id}: ${c.state} lasted ${l.at - c.at} ms, past its ${deadlineS} s, one lane period and the act-held span`);
+      };
+      /** The wait ends, by the window's start or with the state: the renewal's budget gets that span back. */
+      const waitEnds = (who: string, c: Cur, at: number): void => {
+        const b = began.get(who);
+        if (c.waits !== undefined && b !== undefined) b.at += at - c.waits;
+        delete c.waits;
+      };
       for (const l of lines) {
         if (l.kind === 'server' && (l.state === 'down' || l.state.startsWith('frozen'))) {
           for (const c of cur.values()) c.waived = true;
@@ -926,14 +1012,21 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
           else if (open !== null) { spans.push({ from: open, to: l.at }); open = null; }
           continue;
         }
-        if (l.kind !== 'gen') continue;
+        if (l.kind !== 'gen' && l.kind !== 'card-window') continue;
         const who = l.id.slice(0, l.id.lastIndexOf('#')); const n = Number(l.id.slice(l.id.lastIndexOf('#') + 1));
         const c = cur.get(who);
-        const deadlineS = c === undefined ? undefined : STATE_DEADLINE_S[c.state as keyof typeof STATE_DEADLINE_S];
-        if (c !== undefined && c.n === n && deadlineS !== undefined && !c.waived
-          && l.at - c.at > deadlineS * 1_000 + slack + heldPast(c.at + deadlineS * 1_000, l.at)) {
-          return violation('G6', l, `${l.id}: ${c.state} lasted ${l.at - c.at} ms, past its ${deadlineS} s, one lane period and the act-held span`);
+        if (l.kind === 'card-window') {
+          if (c === undefined || c.n !== n || c.state !== 'carded') continue;
+          // A wait is stored inside the window it takes away: one stored later excuses nothing.
+          const late = outlasted(c, l);
+          if (late !== null) return late;
+          if (l.state === 'waits') c.waits = l.at;
+          else if (c.waits !== undefined) { waitEnds(who, c, l.at); c.at = l.at; }
+          continue;
         }
+        const late = c === undefined || c.n !== n ? null : outlasted(c, l);
+        if (late !== null) return late;
+        if (c !== undefined) waitEnds(who, c, l.at);
         cur.set(who, { state: l.state, at: l.at, n, waived: false });
         if ((l.state === 'checkpointed' || l.state === 'clearing') && !began.has(who)) began.set(who, { at: l.at, n, waived: false });
         if (l.state === 'degraded') began.delete(who);   // the renewal ended without landing, on either generation
@@ -1018,10 +1111,10 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
       }
       return null;
     } },
-  { name: 'G10', says: 'every renewal ends: within RENEWAL_BUDGET_S (plus one lane period per state) from checkpointed or clearing, or in degraded, or back in active with a hold-off (the act that sets it follows the step, so it is owed until the generation\'s next renewal or the day\'s end, unless the server died in between), and back to active only for a generation that was proven (a live arm\'s rule; an unproven one ends in degraded); a crash or a freeze waives the time bound',
+  { name: 'G10', says: 'every renewal ends: within RENEWAL_BUDGET_S (plus one lane period per state) from checkpointed or clearing, or in degraded, or back in active with a hold-off (the act that sets it follows the step, so it is owed until the generation\'s next renewal or the day\'s end, unless the server died in between), and back to active only for a generation that was running or proven when the renewal began (a live arm\'s rule; a failed one ends in degraded, #5670); a crash or a freeze waives the time bound',
     check(lines) {
       const limit = RENEWAL_BUDGET_S * 1_000 + BUDGET_STATES.length * RENEWAL_LANE_PERIOD_MS;
-      interface Open { id: string; n: number; clock: number | null; proven: boolean; waived: boolean }
+      interface Open { id: string; n: number; clock: number | null; proven: boolean; failed: boolean; waived: boolean }
       const open = new Map<string, Open>();
       /** Generations that went back to active and whose hold-off has not been written: the line, and whether the server died since. */
       const owes = new Map<string, { line: SequenceLine; died: boolean }>();
@@ -1039,7 +1132,7 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
           if (owed !== undefined && !owed.died) return violation('G10', owed.line, `${l.id}: back to active with no hold-off, and renewed again`);
           owes.delete(l.id);
           const who = l.id.slice(0, l.id.lastIndexOf('#'));
-          open.set(who, { id: l.id, n: Number(l.id.slice(l.id.lastIndexOf('#') + 1)), clock: null, proven: /proven=1/.test(l.state), waived: false });
+          open.set(who, { id: l.id, n: Number(l.id.slice(l.id.lastIndexOf('#') + 1)), clock: null, proven: /proven=1/.test(l.state), failed: /from=degraded/.test(l.state), waived: false });
           continue;
         }
         for (const [who, r] of open) if (late(r, l)) return violation('G10', l, `${r.id}: the renewal of ${who} has not ended ${l.at - r.clock!} ms after its checkpointed or clearing`);
@@ -1050,7 +1143,7 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         if (r.clock === null && (l.state === 'checkpointed' || l.state === 'clearing')) r.clock = l.at;
         if (l.state === 'degraded') open.delete(who);
         if (l.state === 'active') {
-          if (n === r.n && live && !r.proven) return violation('G10', l, `${l.id}: an unproven generation went back to active (it ends in degraded)`);
+          if (n === r.n && live && r.failed && !r.proven) return violation('G10', l, `${l.id}: a failed generation went back to active (it ends in degraded)`);
           // In the day's last minutes no acts start (`ACTS_END`), so no hold-off is owed for a step taken then.
           if (n === r.n && live && l.at < ACTS_END) owes.set(l.id, { line: l, died: false });
           if (n >= r.n) open.delete(who);
@@ -1098,6 +1191,35 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         if (o !== undefined) {
           open.delete(who);
           if (!o.called && !o.died) return violation('G12', l, `${o.id}: left clearing (${l.state}) without a renew call ever reaching the host`);
+        }
+      }
+      return null;
+    } },
+  { name: 'G13', says: 'a first prompt\'s wait begins only at an answer that came before its first key, a waiting one is asked again at every pass unless the server dies or freezes, and at most one is typed per generation (#5670)',
+    check(lines) {
+      const answered = new Map<string, string>(); const typed = new Set<string>();
+      /** The waiting first prompts, and whether a pass ran since the last time each was asked. */
+      const waiting = new Map<string, { due: boolean }>();
+      for (const l of lines) {
+        if (l.kind === 'server' && (l.state === 'down' || l.state.startsWith('frozen'))) for (const w of waiting.values()) w.due = false;
+        if (l.kind === 'gen') waiting.delete(l.id);
+        if (l.kind === 'first-prompt') {
+          const w = waiting.get(l.id);
+          if (w !== undefined) w.due = false;
+          if (l.state === 'typed' && typed.has(l.id)) return violation('G13', l, `${l.id}: its first prompt was typed twice`);
+          if (l.state === 'typed') typed.add(l.id);
+          answered.set(l.id, l.state);
+        }
+        if (l.kind === 'card-window' && l.state === 'waits') {
+          const a = answered.get(l.id);
+          if (a !== 'refused' && a !== 'dropped' && a !== 'stopped') return violation('G13', l, `${l.id}: its first prompt waits after ${a ?? 'no answer'}`);
+          waiting.set(l.id, { due: false });
+        } else if (l.kind === 'card-window') waiting.delete(l.id);
+        if (l.kind === 'pass') {
+          for (const [id, w] of waiting) {
+            if (w.due) return violation('G13', l, `${id}: its waiting first prompt was not asked again after a pass`);
+            w.due = l.at < ACTS_END;   // no acts start in the day's last minutes
+          }
         }
       }
       return null;

@@ -971,46 +971,111 @@ for (const jq of jqBinaries()) {
   });
 }
 
+function workTurn(progress: string, identity: Rec): Rec[] {
+  return [
+    user(1, 'go'),
+    asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
+      content: [text(progress), toolUse('call1', { private: 'omit me' })] } }),
+    toolResult(3, 'call1', 'omit output'),
+    asst(4, [text('Ready'), text('Review first')]),
+  ].map(row => ({ ...row, ...identity }));
+}
+
+const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '') => {
+  const f = path.join(dir, `work-report-${seq++}.jsonl`);
+  writeFileSync(f, jsonl(source), 'utf8');
+  const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
+    '--arg', 'previous', previous,
+    'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
+    { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
+  expect(r.status, r.stderr).toBe(0);
+  return JSON.parse(String(r.stdout)) as Rec;
+};
+
+const identity = { sessionId: U(20), generation: 1 };
+const progress = String.fromCodePoint(128994) + ' Checking';
+const complete = workTurn(progress, identity);
+const prior = [user(9, 'earlier prompt', identity), asst(10, [text('earlier answer')], identity)];
+
+function expectUnfolded(source: Array<Rec | string>): void {
+  const binaries = jqBinaries();
+  expect(binaries.length).toBeGreaterThan(0);
+  for (const jq of binaries) {
+    const row = workReport(jq)(source, 512);
+    expect(row).toMatchObject({ entryUuid: U(4), text: progress + '\n\nReady\n\nReview first' });
+    expect(row).not.toHaveProperty('work');
+    expect(JSON.stringify(row)).not.toContain('omit');
+  }
+}
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when both identifiers are missing', () => {
+  expectUnfolded(workTurn(progress, {}));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the generation is missing', () => {
+  expectUnfolded(workTurn(progress, { sessionId: identity.sessionId }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the session is missing', () => {
+  expectUnfolded(workTurn(progress, { generation: identity.generation }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for an empty session and null generation', () => {
+  expectUnfolded(workTurn(progress, { sessionId: '', generation: null }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for a malformed interior row', () => {
+  expectUnfolded([...complete.slice(0, 2), '{"type":"assistant",', ...complete.slice(2)]);
+});
+
+// @promise OVD-S156
+it('Keeps warnings visible without verified identity', () => {
+  const warning = 'Approval required before restarting';
+  for (const jq of jqBinaries()) {
+    const readReport = workReport(jq);
+    const row = readReport(workTurn(warning, {}), 512);
+    expect(row).toMatchObject({ entryUuid: U(4), text: warning + '\n\nReady\n\nReview first' });
+    expect(row).not.toHaveProperty('work');
+  }
+});
+
+// @promise OVD-S156
+it('Rejects a fold on a truncated reply, incomplete tool chain or ambiguous opening', () => {
+  for (const jq of jqBinaries()) {
+    const readReport = workReport(jq);
+    expect(readReport(complete, 16)).not.toHaveProperty('work');
+    expect(readReport(complete.slice(0, 3), 512)).not.toHaveProperty('work');
+    expect(readReport(complete.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
+    for (const opening of [[], [user(11, 'extra', identity), complete[0]!], [user(2, 'duplicate id', identity)],
+      [user(1, 'different generation', { ...identity, generation: 2 })],
+      [user(1, 'different session', { ...identity, sessionId: U(21) })]]) {
+      const ambiguous = readReport([...prior, ...opening, ...complete.slice(1)], 512, U(10));
+      expect(ambiguous['text']).toBe(progress + '\n\nReady\n\nReview first');
+      expect(ambiguous).not.toHaveProperty('work');
+    }
+  }
+});
+
 // @promise OVD-S156
 it('Reports a scalar boundary only for complete verified work before the final message', () => {
   const evidence = [];
   for (const jq of jqBinaries()) {
-    const rows = [
-      user(1, 'go'),
-      asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
-        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', { private: 'omit me' })] } }),
-      toolResult(3, 'call1', 'omit output'),
-      asst(4, [text('Ready'), text('Review first')]),
-    ];
-    const readReport = (source: Rec[], limit: number, previous = '') => {
-      const f = path.join(dir, 'work-report.jsonl');
-      writeFileSync(f, jsonl(source), 'utf8');
-      const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
-        '--arg', 'previous', previous,
-        'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
-        { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
-      expect(r.status, r.stderr).toBe(0);
-      return JSON.parse(String(r.stdout)) as Rec;
-    };
+    const rows = complete;
+    const readReport = workReport(jq);
     const row = readReport(rows, 512);
     expect(row['text']).toBe(String.fromCodePoint(128994) + ' Checking\n\nReady\n\nReview first');
     expect(JSON.stringify(row)).not.toContain('omit');
-    expect(readReport(rows, 16)).not.toHaveProperty('work');
-    expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');
-    expect(readReport(rows.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
     // Stop normally supplies the last reply key. Its row precedes the next
     // prompt, whereas a key missing from the tail falls back to that prompt.
-    const prior = [user(9, 'earlier prompt'), asst(10, [text('earlier answer')])];
     const keyed = readReport([...prior, ...rows], 512, U(10));
     expect(keyed).toMatchObject({ entryUuid: U(4), text: row['text'], opener: 'prompt' });
     const fallback = readReport(rows, 512, U(10));
     expect(fallback['text']).toBe(row['text']);
-    for (const opening of [[], [user(11, 'extra'), rows[0]!], [user(2, 'duplicate id')],
-      [user(1, 'different generation', { generation: 2 })]]) {
-      const ambiguous = readReport([...prior, ...opening, ...rows.slice(1)], 512, U(10));
-      expect(ambiguous['text']).toBe(row['text']);
-      expect(ambiguous).not.toHaveProperty('work');
-    }
     evidence.push(row['work'], keyed['work'], fallback['work']);
   }
   expect(evidence).toContainEqual({ answerAt: 12, toolCount: 1 });

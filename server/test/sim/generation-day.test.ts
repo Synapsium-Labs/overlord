@@ -9,12 +9,12 @@ import * as machine from '../../src/continuity/generationMachine.js';
 import * as renewal from '../../src/continuity/renewalDue.js';
 import * as soft from '../../src/continuity/softRenewal.js';
 import * as observed from '../../src/time/observed.js';
-import { GEN_DAY_INVARIANTS, generationDay, type GenDayEdge, type GenDayModules } from './generationDay.js';
+import { GEN_DAY_INVARIANTS, generationDay, type GenDayEdge, type GenDayModules, type PromptDraw } from './generationDay.js';
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as feed from '../../src/continuity/renewalFeed.js';
-import type { runRenewalActs } from '../../src/continuity/renewalActs.js';
+import { runRenewalActs } from '../../src/continuity/renewalActs.js';
 import { rewriteRelativeImports } from './mutate.js';
 import { mkTmp } from '../tmpHelpers.js';
 import { assertCovered, runSeeds, seedRanges, simSeeds, simulate } from './run.js';
@@ -55,6 +55,8 @@ const RANGES = seedRanges(SEEDS, 20);
  *  mutant at seed 8 since the coordinator's soft renewals come from wave ends, C1-1), so twenty seeds' worth meets the worst
  *  of them several times over. */
 const MUTATION_MS = 20 * SEED_MS;
+/** A live seed whose first renewal nothing disturbs for 90 s after its restart: the scripted first prompts are read on it (#5670). */
+const SCRIPT_SEED = 15;
 
 describe('the generation day\'s invariants go red on a hand-made sequence', () => {
   it('CONTROL: G1 is red on a minted generation that is active without a passed round', () => {
@@ -170,6 +172,54 @@ describe('the generation day\'s invariants go red on a hand-made sequence', () =
     expect(byName('G6').check(timed([['gen', 'o#2', 'carded', 'mint', 0], ['acts', 'server', 'start', 'lane', 30_000],
       ['gen', 'o#2', 'degraded', 'lane', 90_000]]))).toBeNull();
   });
+  it('CONTROL: G6 counts carded from the stored card window once a first prompt waited, counts nothing while it waits, and keeps the bound from the mint where no wait is stored (#5670)', () => {
+    const carded = (end: number, ...stored: Array<[state: string, at: number]>): SequenceLine[] => timed([['gen', 'o#2', 'carded', 'mint', 0],
+      ...stored.map(([state, at]): TRow => ['card-window', 'o#2', state, 'lane', at]), ['gen', 'o#2', 'degraded', 'lane', end]]);
+    // The window begins at 301 s: 45 s and one lane period from there, and not a millisecond more.
+    expect(byName('G6').check(carded(376_000, ['waits', 1_000], ['begins', 301_000]))).toBeNull();
+    expect(byName('G6').check(carded(376_001, ['waits', 1_000], ['begins', 301_000]))?.invariant).toBe('G6');
+    // Ended while it waits, however late.
+    expect(byName('G6').check(carded(900_000, ['waits', 1_000]))).toBeNull();
+    // No wait stored: a refusal alone changes nothing, and neither does another generation's wait.
+    expect(byName('G6').check(carded(75_001))?.invariant).toBe('G6');
+    expect(byName('G6').check(timed([['gen', 'o#2', 'carded', 'mint', 0], ['first-prompt', 'o#2', 'refused', 'host', 1_000], ['card-window', 'o#1', 'waits', 'lane', 1_000],
+      ['gen', 'o#2', 'degraded', 'lane', 75_001]]))?.invariant).toBe('G6');
+    // A wait stored after the window was over excuses nothing.
+    expect(byName('G6').check(carded(80_000, ['waits', 75_000]))).toBeNull();
+    expect(byName('G6').check(carded(80_000, ['waits', 75_001]))?.invariant).toBe('G6');
+  });
+  it('CONTROL: G6 gives a landed renewal\'s budget back the stored wait alone, never the time from the mint to the first refusal (#5670)', () => {
+    const to = (...rest: TRow[]): SequenceLine[] => timed([['gen', 'o#1', 'checkpointed', 'lane', 0], ['gen', 'o#1', 'clearing', 'lane', 210_000],
+      ['gen', 'o#1', 'ended', 'lane', 330_000], ['gen', 'o#2', 'carded', 'mint', 330_000], ['card-window', 'o#2', 'waits', 'lane', 340_000], ...rest]);
+    // Waited 340 s to 370 s: the 600 s become 630 s.
+    const sent = (end: number): SequenceLine[] => to(['card-window', 'o#2', 'begins', 'lane', 370_000], ['gen', 'o#2', 'probing', 'lane', 440_000], ['gen', 'o#2', 'active', 'lane', end]);
+    expect(byName('G6').check(sent(630_000))).toBeNull();
+    expect(byName('G6').check(sent(630_001))?.message).toContain('a renewal took');
+    // Ended while it waited, 340 s to 800 s, and the next generation landed: 1060 s.
+    const ended = (end: number): SequenceLine[] => to(['gen', 'o#2', 'ended', 'lane', 800_000], ['gen', 'o#3', 'carded', 'mint', 800_000],
+      ['gen', 'o#3', 'probing', 'lane', 870_000], ['gen', 'o#3', 'active', 'lane', end]);
+    expect(byName('G6').check(ended(1_060_000))).toBeNull();
+    expect(byName('G6').check(ended(1_060_001))?.message).toContain('a renewal took');
+  });
+  it('CONTROL: G13 is red on a wait no refused first prompt began, on a pass that does not ask a waiting one again, and on a second one typed (#5670)', () => {
+    const says = (...rows: TRow[]): string | undefined => byName('G13').check(timed([['gen', 'o#2', 'carded', 'mint', 0], ...rows]))?.invariant;
+    const ask = (answer: string, at: number): TRow[] => [['first-prompt', 'o#2', 'asked', 'host', at], ['first-prompt', 'o#2', answer, 'host', at + 1_000]];
+    const waits = (at: number): TRow => ['card-window', 'o#2', 'waits', 'lane', at];
+    const pass = (at: number): TRow => ['pass', 'server', 'o=2', 'lane', at];
+    // A wait begins at an answer that came before the first key.
+    for (const answer of ['refused', 'dropped', 'stopped']) expect(says(...ask(answer, 0), waits(1_000)), answer).toBeUndefined();
+    expect(says(waits(1_000))).toBe('G13');
+    expect(says(...ask('typed', 0), waits(1_000))).toBe('G13');
+    // Each pass asks again, unless the server died or froze, or the generation moved on.
+    const refused = [...ask('refused', 0), waits(1_000), pass(30_000)];
+    expect(says(...refused, ...ask('refused', 30_000), pass(60_000))).toBeUndefined();
+    expect(says(...refused, pass(60_000))).toBe('G13');
+    expect(says(...refused, ['server', 'crash', 'down', 'sim', 31_000], pass(60_000))).toBeUndefined();
+    expect(says(...refused, ['server', 'freeze', 'frozen;for=1', 'sim', 31_000], pass(60_000))).toBeUndefined();
+    expect(says(...refused, ['gen', 'o#2', 'ended', 'lane', 31_000], pass(60_000))).toBeUndefined();
+    // Typed once.
+    expect(says(...ask('typed', 0), ...ask('typed', 30_000))).toBe('G13');
+  });
   it('CONTROL: G7 is red on a soft renewal from degraded, and on one inside the hold-off (review 1912, F9)', () => {
     const soft = (age: number, from = 'active'): Row => ['soft-renewal', 'o', `obs=1;age=${age};n=1;from=${from}`, 'lane'];
     expect(byName('G7').check(seqOf([soft(H, 'degraded')]))?.invariant).toBe('G7');
@@ -193,8 +243,8 @@ describe('the generation day\'s invariants go red on a hand-made sequence', () =
     expect(byName('G9').check(seqOf([began, start, ['gen', 'c#1', 'active', 'lane'], began, start]))).toBeNull();
     expect(byName('G9').check(seqOf([began, start, ['renew-start', 'c#2', 'after=1', 'host'], start]))?.invariant).toBe('G9');
   });
-  it('CONTROL: G10 is red on a renewal that never ends, on an unproven generation back in active, and on a back to active that is never given a hold-off', () => {
-    const began = (proven: number): Row => ['renewal', 'c#1', `began;proven=${proven};from=active`, 'lane'];
+  it('CONTROL: G10 is red on a renewal that never ends, on a failed generation back in active, and on a back to active that is never given a hold-off', () => {
+    const began = (proven: number, from = 'active'): Row => ['renewal', 'c#1', `began;proven=${proven};from=${from}`, 'lane'];
     const live: Row = ['arm', 'continuity', 'live', 'sim'];
     // A renewal in clearing for longer than the budget plus one period per state (480 + 4 × 30 s since wave 357's checkpointed
     // of 180; 360 + 120 before), with the day running on.
@@ -204,8 +254,13 @@ describe('the generation day\'s invariants go red on a hand-made sequence', () =
     // A crash waives the time bound.
     expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(1), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['server', 'crash', 'down', 'sim', 2_000],
       ['sim', 'generation-day', 'end', 'sim', 900_000]]))).toBeNull();
-    // Back to active: an unproven generation ends in degraded; a proven one needs its hold-off before it renews again or the day ends.
-    expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(0), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'active', 'lane', 2_000]]))?.invariant).toBe('G10');
+    // Back to active: a failed generation ends in degraded; any other needs its hold-off before it renews again or the day ends.
+    const stopped = (from: string, hold: boolean): SequenceLine[] => timed([[...live, 0] as TRow, [...began(0, from), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'active', 'lane', 2_000],
+      ...(hold ? [['hold-off', 'c#1', 'until=1', 'lane', 3_000] as TRow] : []), ['sim', 'generation-day', 'end', 'sim', 400_000]]);
+    expect(byName('G10').check(stopped('degraded', true))?.invariant).toBe('G10');
+    // #5670: one that was running and not verified, and stopped before the restart, is running and not verified again.
+    expect(byName('G10').check(stopped('active', true))).toBeNull();
+    expect(byName('G10').check(stopped('active', false))?.invariant).toBe('G10');
     expect(byName('G10').check(timed([[...live, 0] as TRow, [...began(0), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000], ['gen', 'c#1', 'degraded', 'lane', 2_000],
       ['sim', 'generation-day', 'end', 'sim', 3_000]]))).toBeNull();
     const back = (hold: boolean, between?: TRow): SequenceLine[] => timed([[...live, 0] as TRow, [...began(1), 0], ['gen', 'c#1', 'clearing', 'lane', 1_000],
@@ -296,12 +351,12 @@ describe('the generation day over seeded runs', () => {
     if (process.env.CCRC_SIM_SEED === undefined && process.env.CCRC_SIM_SEEDS === undefined) expect(SEEDS).toEqual(DEFAULTS);
   });
 
-  // Each range holds G1 to G12 on its seeds; the edges they reached are pooled, and the last case checks the pool, so
+  // Each range holds G1 to G13 on its seeds; the edges they reached are pooled, and the last case checks the pool, so
   // reaching every edge stays a property of the whole run. `ran` is what the range cases ran, in order.
   const reached = new Set<GenDayEdge>();
   const ran: number[] = [];
   for (const seeds of RANGES) {
-    it(`holds G1 to G12 on seeds ${seeds[0]} to ${seeds[seeds.length - 1]}`, async () => {
+    it(`holds G1 to G13 on seeds ${seeds[0]} to ${seeds[seeds.length - 1]}`, async () => {
       for (const e of await runSeeds(generationDay(REAL), GEN_DAY_INVARIANTS, { seeds, testFile: FILE })) reached.add(e);
       ran.push(...seeds);
     }, seeds.length * SEED_MS);
@@ -310,6 +365,38 @@ describe('the generation day over seeded runs', () => {
     expect(ran).toEqual(SEEDS);
     assertCovered(generationDay(REAL), reached);
   });
+
+  // #5670: the day's own sender, scripted. The day's first first prompt is `first`; the next is typed after one second, and its card is
+  // read 70 s after the restart.
+  const scripted = async (first: Partial<PromptDraw>, acts?: typeof runRenewalActs) => {
+    const { lines, violations } = await simulate(generationDay({ ...REAL, ...(acts === undefined ? {} : { acts }), prompts: (k) =>
+      k === 1 ? { drop: false, refuse: false, latency: 1_000, ...first } : k === 2 ? { drop: false, refuse: false, latency: 1_000, late: 39_000, matches: true } : { latency: 1_000 } }),
+    SCRIPT_SEED, GEN_DAY_INVARIANTS);
+    const id = lines.find((l) => l.kind === 'first-prompt')!.id;
+    const mint = lines.find((l) => l.id === id && l.actor === 'mint')!.at;
+    return { lines, violations, id, story: lines.filter((l) => l.id === id && l.at <= mint + 90_000).map((l) => `${(l.at - mint) / 1_000} ${l.kind} ${l.state}`) };
+  };
+  const WAITED = (answer: string): string[] => ['0 gen carded', '0 first-prompt asked', `1 first-prompt ${answer}`, '1 card-window waits', '30 first-prompt asked', '31 card-window begins',
+    '31 first-prompt typed', '90 card match', '90 gen probing'];
+  it('CONTROL: a first prompt refused at the restart is typed at the next pass, not again at the one after, and its card read in the window that began then is in time (#5670)', async () => {
+    const r = await scripted({ refuse: true });
+    expect(r.story).toEqual(WAITED('refused'));
+    expect(r.violations).toEqual([]);
+    expect((await scripted({ drop: true })).story).toEqual(WAITED('dropped'));
+  }, 4 * SEED_MS);
+  it('CONTROL: the sender asks just before its first key, and on a stop types nothing and lets no card be read (#5670)', async () => {
+    const answers: unknown[] = [];
+    const stops: typeof runRenewalActs = (deps, planned) => runRenewalActs({ ...deps, host: { ...deps.host, deliver: async (s, p, ask) => {
+      const a = await deps.host.deliver(s, p, ask === undefined ? undefined : () => 'stop');
+      if (ask !== undefined) answers.push(a);
+      return a;
+    } } }, planned);
+    const r = await scripted({}, stops);
+    expect(answers[0]).toEqual({ kind: 'refused', reason: 'target-moved' });
+    expect(r.story).toEqual(['0 gen carded', '0 first-prompt asked', '1 first-prompt stopped', '1 card-window waits', '30 first-prompt asked', '31 first-prompt stopped',
+      '60 first-prompt asked', '61 first-prompt stopped', '90 first-prompt asked']);
+    expect(r.lines.some((l) => l.id === r.id && l.kind === 'card')).toBe(false);
+  }, 2 * SEED_MS);
 
   it('MUTATION: a generationStep that takes any card read as a match goes red on G1 within the CI seeds (review I4)', async () => {
     expect(await redSeed({ ...REAL, machine: { ...machine,

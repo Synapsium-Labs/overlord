@@ -15,6 +15,11 @@ import {
   type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type StartSource, type TriggerClass,
 } from '../../../shared/continuity.js';
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
+import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
+import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.js';
+import { oweLiveCheckInTx, takeBackLiveCheckInTx } from './owedCheckStore.js';
+import { callsMayHaveEnded, type DebtStep } from './renewalFeed.js';
+import { clearingDeadlineOf } from './renewalRefusal.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
 import {
   TIMER_STATES, cancelActorOf, isTimerCancelReason, timerMoveAllowed, type TimerActor, type TimerCancelReason, type TimerDoor, type TimerState,
@@ -23,7 +28,7 @@ import type { Observed } from '../time/observed.js';
 import { isTickMailSubject } from '../coord/ledgersMail.js';
 import { isDigestCorrectionSubject } from '../coord/digest.js';
 import { isRulingSource, type Checkpoint, type CheckpointHandover, type CheckpointNote, type Ruling } from './checkpoint.js';
-import { provesConversation, type GenView } from './generationMachine.js';
+import { checkRecordAfter, proofCounts, provesConversation, type GenView } from './generationMachine.js';
 import { tx } from '../coord/tx.js';
 import type { GenerationLineage, IncarnationLineage, IncarnationRead, RegistryRowRead, RowConversations } from '../coord/incarnationRebindPolicy.js';
 import { stampSequenceInTx } from '../coord/overlordSequenceStore.js';
@@ -287,6 +292,20 @@ export interface GenRow {
    *  role `overlord`, stamps null. A row minted before the column or by an older build also stores null; `classChangedOf`
    *  reads null as unmeasured. */
   readonly designatedClass: string | null;
+  /** Why a running generation is not verified (#5670), as stored; null for every other generation. A word this build does not
+   *  know is kept, so the generation still reads as not verified. */
+  readonly notVerified: string | null;
+  /** Who made the stored proof, and who made that mark (#5670): `live`, `rehearsal`, or null, no record. As stored, so a word
+   *  this build does not know is kept and counts as no record (`proofCounts`). */
+  readonly provenBy: string | null;
+  readonly notVerifiedBy: string | null;
+  /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
+  readonly failedAt: number | null;
+  /** When this `carded` generation's first prompt was first refused with none of it typed (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
+  readonly promptWaitsSince: number | null;
+  /** How far this generation's first prompt got (#5670): `begun`, written before its first key; `sent`, once the sender said so; or
+   *  null. As stored, so a word this build does not know is kept, and says no more than null (`renewalFeed.ts#reminderWithheld`). */
+  readonly promptWrite: string | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -320,11 +339,19 @@ export function effectiveGeneration(r: GenRow, live: boolean): EffectiveGenerati
   return { state: r.shadowState ?? r.state, deadlineAt: r.shadowState === null ? null : r.shadowDeadlineAt, column: 'shadowState', shadowResidue };
 }
 
+/** Is the generation verified, as its walk's own mode counts it (#5670, `proofCounts`)? A live walk goes on counting live proofs
+ *  only after its switch is off, as it goes on writing `state`. */
+export const provenNow = (r: GenRow, live: boolean): boolean => proofCounts(r, effectiveGeneration(r, live).column === 'state');
+
 /** The machine's view of a generation (`generationStep`'s argument), from its effective state and its columns. */
 export function genViewOf(r: GenRow, live: boolean): GenView {
+  const proven = provenNow(r, live);
   return {
     state: effectiveGeneration(r, live).state, tries: r.attempts, cls: r.walkClass, renudged: r.renudged,
-    probeRounds: r.probeRounds, hostEnded: r.hostEnded, proven: r.proven,
+    probeRounds: r.probeRounds, hostEnded: r.hostEnded, proven,
+    // The stored word, one this build does not know included: the machine only carries it, or drops it with a proof.
+    ...(r.notVerified === null ? {} : { notVerified: r.notVerified as NotVerifiedWord }),
+    ...(r.proven && !proven ? { uncounted: true as const } : {}), ...(r.failedAt === null ? {} : { wasFailed: true as const }),
   };
 }
 
@@ -338,7 +365,8 @@ const deadlineFor = (s: GenerationState, now: number): number | null => {
 const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, state, shadowState, walk, walkClass, enteredAt, '
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
-  + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass';
+  + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
+  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -407,6 +435,8 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     outcome, resumed: num('resumed') === 1, startId, startReportedAt,
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
+    notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
+    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite),
   };
 }
 
@@ -525,8 +555,8 @@ const READ_OWN_CARD_SQL = 'EXISTS (SELECT 1 FROM continuity_card_reads r WHERE r
  *    that start (`cardReadOfStart`'s match), and that no generation of another row ever recorded. A start report is stored as
  *    sent, so a minted generation alone proves nothing about its conversation (review F1); the card read is the conversation's
  *    own act. Whether the row was marked `proven` is not asked (review G1): a degrade writes `proven` false for a generation
- *    that read its card and passed (`degrade`, after its host ended), and `clearShadowWalk` writes it true with no read at
- *    all, so the flag says nothing about the conversation.
+ *    that read its card and passed (`degrade`, after its host ended), and a row from before migration 196 may hold one that
+ *    turning renewal on wrote with no read at all (#5670), so the flag says nothing about the conversation.
  *  - `unproven`: a conversation of the same row with no such read (a walk cleared from shadow, a generation minted before the
  *    lane went live, a renewal that degraded before its card was read), and that no other row recorded. It is never moved;
  *    go-live makes it visible (G1 (b)).
@@ -675,7 +705,7 @@ export function mintGeneration(db: DatabaseSync, input: MintInput, expect: GenEx
         // An `operator` due ends with its generation (ruling F1 on review 2312): the operator's Renew now was for this
         // conversation, so an ended row never carries one.
         const ended = stmt(db, "UPDATE continuity_generations SET state = 'ended', outcome = ?, walk = NULL, deadlineAt = NULL, "
-          + "shadowDeadlineAt = NULL, dueSince = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSince END, "
+          + "shadowDeadlineAt = NULL, promptWaitsSince = NULL, dueSince = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSince END, "
           + "dueSinceObservedMs = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueSinceObservedMs END, "
           + "dueClass = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueClass END, "
           + "dueWhy = CASE WHEN dueWhy = 'operator' THEN NULL ELSE dueWhy END "
@@ -697,6 +727,8 @@ export function mintGeneration(db: DatabaseSync, input: MintInput, expect: GenEx
         JSON.stringify(observed), carried, strOrNull(newest?.lane), input.designatedClass ?? null);
       const id = Number(res.lastInsertRowid);
       stampGeneration(db, id, mode === 'live' ? 'carded' : 'active', input.now);
+      // #5670: a start that opens a new conversation of the Overlord while renewal is live owes a live check from here.
+      if (mode === 'live' && input.identity === 'overlord') oweLiveCheckInTx(db, input.now);
       if (cursor !== null && !advanceCursorIn(db, cursor)) throw new Superseded();
       return { ok: true as const, id, n };
     });
@@ -714,36 +746,66 @@ const CARDED_SHADOW_SQL = "(walk = 'shadow' AND shadowState = 'carded')";
  *  runs INSIDE the caller's transaction (`tx` does not nest), so it opens none and answers `changed: false` rather than
  *  throwing when the identity `overlord` already holds a live generation of another session (the live-identity index).
  *  Overlord wave 405: the same write restarts the `carded` clock of a generation it re-stamps that is still `carded` on its walk's
- *  column. While the designation waits on the body its card door refuses every recorded read (`renewing`, step 9 of
- *  `overlordGate.ts`), and the lane feeds that generation neither its re-nudge nor its deadline (`renewalFeed.ts#renewalFeed`'s
- *  `pending`), so the clock counts from the go-live at `at`: entered again then, its deadline `STATE_DEADLINE_S.carded` from then
- *  and its re-nudge unspent. This is the one exception to setting a deadline only on entry (slug
- *  deadline-set-once-rounds-fit-inside): an attempt's `carded` is no renewal's, so it spends no renewal budget. A generation past
- *  `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names the walk restarted, or null. */
-export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number):
+ *  column. While the designation waits on the body the lane feeds that generation neither its re-nudge nor its deadline
+ *  (`renewalFeed.ts#renewalFeed`'s `pending`), whatever the attempt's kind. For a `designate` attempt the card door refuses every
+ *  recorded read until the go-live (`renewing`, step 9 of `overlordGate.ts`). A rebind's pending body has no place in the gate, so
+ *  its reads are served; it is held too, by ruling (Overlord wave 406), but only while its generation is still `carded`: a read
+ *  the lane applies before the go-live moves it on, and it then keeps its clock. The attempt's own deadline bounds the hold, and
+ *  the deadline sweep acts on it only while renewal is live. So a held clock counts from the go-live at `at`: entered again then, its deadline
+ *  `STATE_DEADLINE_S.carded` from then and its re-nudge unspent. This is the one exception to setting a deadline only on entry
+ *  (slug deadline-set-once-rounds-fit-inside, departure 9994): an attempt's `carded` is no renewal's, so it spends no renewal
+ *  budget. A generation past `carded` (its card read) keeps its clock. No state moves, so no line is stamped. `recarded` names
+ *  the walk restarted, or null.
+ *  #5670: `live` is the renewal switch as the go-live reads it. A body that becomes the Overlord while renewal is live, or on a
+ *  live walk whatever the switch reads now, is a live start of the Overlord, so its owed live check begins here. */
+export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, term: number, at: number, live = false):
   { changed: boolean; recarded: WalkMode | null } {
+  // Departure 9994: the clock write below (`enteredAt`, `renudged` and the walk's deadline column) sets a deadline for a state
+  // the row is already in, beside the machine's steps (`stepGeneration`'s I2 note names every writer that does). A first prompt
+  // that waited (#5670) is not owed past it, and in production nothing types it then: the go-live's own first prompt is not wired yet
+  // (deviation 9995). Whether a prompt was sent stays as it was: the conversation is the same one.
   const deadline = deadlineFor('carded', at);
   const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
   const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
-    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, `
+    + `enteredAt = CASE WHEN ${carded} THEN ? ELSE enteredAt END, renudged = CASE WHEN ${carded} THEN 0 ELSE renudged END, promptWaitsSince = NULL, `
     + `deadlineAt = CASE WHEN ${CARDED_LIVE_SQL} THEN ? ELSE deadlineAt END, `
     + `shadowDeadlineAt = CASE WHEN ${CARDED_SHADOW_SQL} THEN ? ELSE shadowDeadlineAt END `
     + "WHERE sessionId = ? AND state <> 'ended' AND identity IN (?, 'overlord') AND NOT EXISTS (SELECT 1 FROM continuity_generations o "
     + "WHERE o.identity = 'overlord' AND o.state <> 'ended' AND o.sessionId <> ?) "
-    + `RETURNING CASE WHEN ${CARDED_LIVE_SQL} THEN 'live' WHEN ${CARDED_SHADOW_SQL} THEN 'shadow' END AS recarded`)
-    .all(term, at, deadline, deadline, sessionId, sessionId, sessionId) as { recarded: unknown }[];
+    + `RETURNING CASE WHEN ${CARDED_LIVE_SQL} THEN 'live' WHEN ${CARDED_SHADOW_SQL} THEN 'shadow' END AS recarded, walk`)
+    .all(term, at, deadline, deadline, sessionId, sessionId, sessionId) as { recarded: unknown; walk: unknown }[];
+  if (live || rows.some((r) => r.walk === 'live')) oweLiveCheckInTx(db, at);
   const walks = rows.map((r) => r.recarded);
   return { changed: rows.length === 1, recarded: walks.includes('live') ? 'live' : walks.includes('shadow') ? 'shadow' : null };
 }
 
+/** #5670: does the Overlord's live renewal stand in `clearing` with a call that may have ended the old conversation
+ *  (`callsMayHaveEnded`): one that is out, one whose answer does not deny it, or calls that do not read? The authority reader asks
+ *  it on every read (`overlordLadderRead.ts`), since no lane pass runs while a call is out. Only a live walk writes `clearing` to
+ *  `state`. `sessionId`: only that session's generation. A read that throws is the caller's to take as not measured. */
+export function openRenewMayHaveEnded(db: DatabaseSync, sessionId: string | null = null): boolean {
+  const g = stmt(db, "SELECT id, enteredAt FROM continuity_generations WHERE identity = 'overlord' AND state = 'clearing' AND sessionId = coalesce(?, sessionId)")
+    .get(sessionId) as { id: number; enteredAt: number } | undefined;
+  return g !== undefined && callsMayHaveEnded(renewCallsOf(db, g.id, g.enteredAt));
+}
+
+/** #5670: that renewal is cut short by something other than an answer, INSIDE the transaction that does it: renewal switched off
+ *  (`CoordStore.setLaneArm`), or its generation retired. Nobody asks for its calls again, so if one of them may have ended the old
+ *  conversation the live check is owed from here. The lane's own steps out of `clearing` ask the same rule. */
+export function oweForOpenRenewInTx(db: DatabaseSync, at: number, sessionId: string | null = null): void {
+  if (openRenewMayHaveEnded(db, sessionId)) oweLiveCheckInTx(db, at);
+}
+
 /** Retire's writer (Overlord designation A, F4): end the live `overlord` generation of `sessionId` with outcome `retired`, as a mint
- *  ends one (state, outcome, walk and deadlines), so a later designate's first mint finds no live `overlord` row. A pending rebind's
- *  body mints under its own id until it goes live (`roleOf.ts#identityOf`), so that identity is ended too when its attempt fails
- *  or is cancelled (designation B). It runs INSIDE the caller's transaction and opens none, and stamps each generation it ends
- *  `ended` at `at` there (a refused stamp throws, so the caller's transaction rolls back). */
+ *  ends one (state, outcome, walk, deadlines and a first prompt that waited), so a later designate's first mint finds no live
+ *  `overlord` row. A pending rebind's body mints under its own id until it goes live (`roleOf.ts#identityOf`), so that identity is
+ *  ended too when its attempt fails or is cancelled (designation B). It runs INSIDE the caller's transaction and opens none, and stamps each generation it ends
+ *  `ended` at `at` there (a refused stamp throws, so the caller's transaction rolls back). A renewal it cuts short owes the
+ *  live check first, where one of its calls may have ended the conversation (`oweForOpenRenewInTx`, #5670). */
 export function endOverlordGeneration(db: DatabaseSync, sessionId: string, at: number): { changed: boolean } {
+  oweForOpenRenewInTx(db, at, sessionId);
   const ended = stmt(db, "UPDATE continuity_generations SET state = 'ended', outcome = 'retired', walk = NULL, deadlineAt = NULL, "
-    + "shadowDeadlineAt = NULL WHERE identity IN ('overlord', ?) AND sessionId = ? AND state <> 'ended' RETURNING id").all(sessionId, sessionId) as { id: number }[];
+    + "shadowDeadlineAt = NULL, promptWaitsSince = NULL WHERE identity IN ('overlord', ?) AND sessionId = ? AND state <> 'ended' RETURNING id").all(sessionId, sessionId) as { id: number }[];
   for (const g of ended) stampGeneration(db, Number(g.id), 'ended', at);
   return { changed: ended.length > 0 };
 }
@@ -754,16 +816,23 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
 
 /** One step of a walk: the machine's next view, written to the walk's column (`effectiveGeneration`'s `column`).
  *  Entering a state with a deadline sets that column's deadline from `STATE_DEADLINE_S`; staying in a state leaves it
- *  as it was (ruling I2: no function takes a new deadline for a state the row is already in); entering `active` or
+ *  as it was (ruling I2: no step takes a new deadline for a state the row is already in; the writers outside the steps that do
+ *  are the go-live's re-stamp, `restampOverlordGeneration`, departure 9994, and #5670's: `keepClearingDeadline`, for a refused
+ *  renewal that waits, and the owed first prompt's `holdFirstPrompt`, `beginCardWindow` and `firstPromptSent`, the last two only
+ *  when a wait stands); entering `active` or
  *  `degraded` clears it and ends the walk. A step never ends a generation: only a mint does, so `ended` is refused.
  *  `card`, when given (a `card-read` step), records the card hash and snapshot the generation read, in the same write.
  *  `onProven`, when given, runs inside the step's transaction after a live step `provesConversation` (L1); a throw from it
  *  rolls the step back, so it answers its refusals as values.
  *  A step that enters `checkpointed`, in either walk, writes `checkpointedAt` (`now`) in the same UPDATE as the state, its one
  *  writer (wave 358, migration 170): any other step keeps it, so a retry in `clearing` keeps the walk's entry, and the next
- *  walk's entry overwrites it. The seal reads it as its window's start (`checkpointedEntryOf`). */
+ *  walk's entry overwrites it. The seal reads it as its window's start (`checkpointedEntryOf`).
+ *  #5670: `debt` is the feed's word on the live check the Overlord owes (`liveCheckDebt`): on a live step of its generation the
+ *  debt begins, or the one this renewal began is taken back, in this transaction. The proof, the mark and who made each are written
+ *  as `checkRecordAfter` decides. A walk that leaves a failed stay keeps the stay's entry time (`failedAt`), and one that stops
+ *  early returns to that same stay: its time is restored, so no second failure is recorded or raised for it. */
 export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, next: GenView, live: boolean, now: number,
-  card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null): StepResult {
+  card: { readonly hash: string; readonly snapshotId: string } | null = null, onProven: (() => void) | null = null, debt: DebtStep = null): StepResult {
   if (next.state === 'ended' || !GENERATION_STATES.includes(next.state)) return { changed: false };
   const mode: WalkMode = expect.walk ?? (live ? 'live' : 'shadow');
   const current = mode === 'live' ? expect.state : (expect.shadowState ?? expect.state);
@@ -772,28 +841,44 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
   const stateCol = mode === 'live' ? 'state' : 'shadowState';
   const deadlineCol = mode === 'live' ? 'deadlineAt' : 'shadowDeadlineAt';
   const deadlineSet = entering ? `, ${deadlineCol} = ?` : '';
-  const args: (number | string | null)[] = [next.state, walk, next.cls, next.proven ? 1 : 0, next.renudged ? 1 : 0, next.probeRounds,
-    next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null];
-  if (entering) args.push(now, deadlineFor(next.state, now));
-  if (card !== null) args.push(card.hash, card.snapshotId);
   const cardSet = card === null ? '' : ', cardHash = ?, snapshotId = ?';
   // One transaction (the step opens it: no caller holds one): a live walk entering a state stamps its line with the row, so
   // a refused line leaves the row unchanged. A shadow step and a step that stays in its state stamp nothing.
   try {
     return tx(db, (): StepResult => {
-      const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt)${entering ? ', enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+      const raw = stmt(db, 'SELECT identity, enteredAt, failedAt, proven, provenBy, notVerified, notVerifiedBy FROM continuity_generations WHERE id = ?')
+        .get(id) as Record<string, unknown> | undefined;
+      if (raw === undefined) return { changed: false };
+      const enteredAt = intOrNull(raw.enteredAt) ?? now;
+      const failedAt = intOrNull(raw.failedAt);
+      const was = { proven: intOrNull(raw.proven) === 1, provenBy: strOrNull(raw.provenBy), notVerified: strOrNull(raw.notVerified), notVerifiedBy: strOrNull(raw.notVerifiedBy) };
+      const checks = checkRecordAfter(was, next, mode === 'live');
+      const proves = mode === 'live' && provesConversation(current, next.state, proofCounts(was, true), next.proven);
+      // The failed stay the walk left: its time is kept while the walk is on, and the step back to it restores it.
+      const stay = next.wasFailed !== true ? null : current === 'degraded' ? enteredAt : failedAt;
+      const backToStay = entering && next.state === 'degraded' ? stay : null;
+      const args: (number | string | null)[] = [next.state, walk, next.cls, checks.proven ? 1 : 0, checks.provenBy, next.renudged ? 1 : 0, next.probeRounds,
+        next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null, checks.notVerified, checks.notVerifiedBy, walk === null ? null : stay];
+      if (entering) args.push(backToStay ?? now, deadlineFor(next.state, now));
+      if (card !== null) args.push(card.hash, card.snapshotId);
+      const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, provenBy = ?, renudged = ?, `
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
+      if (w.changed && mode === 'live' && raw.identity === 'overlord') {
+        const renewal = current === 'clearing' ? { generationId: id, episode: enteredAt } : null;
+        if (debt === 'begins') oweLiveCheckInTx(db, now, renewal);
+        else if (debt === 'taken-back' && renewal !== null) takeBackLiveCheckInTx(db, renewal);
+      }
       // D-9771: a live step that proves a conversation ends the session's degrade streak, in this transaction, so the streak and
       // the proof never disagree: every stay of the session still uncleared is cleared (`degradeStaysOf` no longer reads it).
-      if (w.changed && mode === 'live' && provesConversation(current, next.state)) {
+      if (w.changed && proves) {
         stmt(db, 'UPDATE continuity_degrade_stays SET clearedAt = ? WHERE clearedAt IS NULL AND sessionId = '
           + '(SELECT sessionId FROM continuity_generations WHERE id = ?)').run(now, id);
       }
       // A live step that proves the generation's conversation runs `onProven` LAST, in this transaction (the caller's rebind of
       // the session's programme, D-9495), so the binding moves with the go-live or not at all.
-      if (w.changed && mode === 'live' && onProven !== null && provesConversation(current, next.state)) onProven();
+      if (w.changed && proves && onProven !== null) onProven();
       return w.changed ? { changed: true } : { changed: false };
     });
   } catch (e) {
@@ -804,17 +889,63 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
   }
 }
 
+/** #5670: the deadline of a live `clearing` generation whose renewal ccd refused because the session is busy, kept as its stored
+ *  calls say (`renewalRefusal.ts#clearingDeadlineOf`). The lane asks it once a pass, before anything is judged by that deadline.
+ *  The state's entry time never moves, since it names the renewal's calls. Answers the deadline that stands, `moved` when this call
+ *  wrote it. */
+export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; deadlineAt: number | null; moved: boolean } | { ok: false; detail: string } {
+  if (g.state !== 'clearing' || g.walk !== 'live') return { ok: true, deadlineAt: g.deadlineAt, moved: false };
+  const calls = renewCallsOf(db, g.id, g.enteredAt);
+  if (!calls.ok) return calls;
+  const at = clearingDeadlineOf(calls.calls);
+  if (at === null || at === g.deadlineAt) return { ok: true, deadlineAt: g.deadlineAt, moved: false };
+  try {
+    const w = changedOf(stmt(db, `UPDATE continuity_generations SET deadlineAt = ? WHERE enteredAt = ? AND ${CAS}`).run(at, g.enteredAt, ...casArgs(g.id, genExpectOf(g))));
+    return w.changed ? { ok: true, deadlineAt: at, moved: true } : { ok: false, detail: `continuity_generations row ${g.id} moved on before its deadline was written` };
+  } catch (e) {
+    return { ok: false, detail: `continuity_generations write failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** #5670: a live `carded` generation's first prompt was refused with none of it typed, so it waits, `since` the first such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
+ *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it. */
+export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
+  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL, promptWrite = NULL', [since]);
+}
+/** A prompt's wait ends and the window begins at the bound deadline; one that never waited keeps the deadline its mint gave it. */
+const WAIT_ENDS_SQL = 'deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL';
+/** #5670: the first prompt's write begins, just before its first key, and in the same write the card's window begins at `at` if the
+ *  prompt waited (one that never waited keeps the window its mint gave it). So a server that dies before this still owes a prompt that
+ *  waited, and one that dies after it leaves a prompt nobody knows the end of: never typed again, and no reminder follows it.
+ *  Without `typing` the window begins with no key pressed (the session is gone), and no write is stored as begun. */
+export function beginCardWindow(db: DatabaseSync, id: number, expect: GenExpect, at: number, typing: boolean): { changed: boolean } {
+  return cardWindow(db, id, expect, `${typing ? "promptWrite = 'begun', " : ''}${WAIT_ENDS_SQL}`, [deadlineFor('carded', at)!]);
+}
+/** #5670: the first prompt was sent, by the sender's word or by the designation's own start, which is what lets the window's reminder
+ *  follow it. One that is still marked as waiting waits no more: its window begins at `at`, so a sent prompt is never typed again. */
+export function firstPromptSent(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
+  return cardWindow(db, id, expect, `promptWrite = 'sent', ${WAIT_ENDS_SQL}`, [deadlineFor('carded', at)!]);
+}
+function cardWindow(db: DatabaseSync, id: number, expect: GenExpect, set: string, values: readonly number[]): { changed: boolean } {
+  if (expect.state !== 'carded' || expect.walk !== 'live') return { changed: false };
+  try {
+    return changedOf(stmt(db, `UPDATE continuity_generations SET ${set} WHERE ${CAS}`).run(...values, ...casArgs(id, expect)));
+  } catch {
+    return { changed: false };
+  }
+}
+
 /** The row is live and a walk begun in shadow left its residue: remove it, and the next due trigger starts a live walk.
- *  A row whose `state` is `active` is a working generation again, as `GEN_ACTIVE` (proven, no counters); a `degraded` one
- *  keeps its `proven` and its counters (review 2003 F12), so a generation the machine degraded is never marked proven by
- *  a shadow walk's clearing. */
+ *  A row whose `state` is `active` is at rest again with no counters; a `degraded` one keeps its counters (review 2003 F12), and
+ *  the time of its failed stay where the rehearsal had left it. #5670: this WRITES NO PROOF, for any row: turning renewal on
+ *  verifies nothing, so the record of the checks stays as it stands and only a live check adds to it (`proofCounts`). */
 export function clearShadowWalk(db: DatabaseSync, id: number, expect: GenExpect, now: number): { changed: boolean } {
   if (expect.walk === 'live') return { changed: false };
   const atRest = (col: string, value: number | 'NULL'): string => `${col} = CASE WHEN state = 'active' THEN ${value} ELSE ${col} END`;
   try {
     return changedOf(stmt(db, 'UPDATE continuity_generations SET shadowState = NULL, shadowDeadlineAt = NULL, walk = NULL, '
-      + `${atRest('walkClass', 'NULL')}, ${atRest('proven', 1)}, ${atRest('renudged', 0)}, ${atRest('probeRounds', 0)}, `
-      + `${atRest('hostEnded', 0)}, ${atRest('attempts', 0)}, enteredAt = ? WHERE ${CAS}`)
+      + `${atRest('walkClass', 'NULL')}, ${atRest('renudged', 0)}, ${atRest('probeRounds', 0)}, `
+      + `${atRest('hostEnded', 0)}, ${atRest('attempts', 0)}, enteredAt = CASE WHEN state = 'degraded' THEN COALESCE(failedAt, ?1) ELSE ?1 END, failedAt = NULL WHERE ${CAS}`)
       .run(now, ...casArgs(id, expect)));
   } catch {
     return { changed: false };
@@ -943,13 +1074,16 @@ export interface CardReadInsert {
   readonly hash: string;
   readonly pages: number;
   readonly at: number;
+  /** What the read showed (#5670): the card's renderer and the sections trimming kept. Absent writes no record, and then nothing
+   *  is ever asked about this read. */
+  readonly shown?: CardShown;
 }
 
 /** Record one full read: every page of one card hash was served to the session. */
 export function insertCardRead(db: DatabaseSync, r: CardReadInsert): { ok: true; id: number } | { ok: false } {
   try {
-    const res = stmt(db, 'INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(r.sessionId, r.uuid, r.snapshotId, r.hash, r.pages, r.at);
+    const res = stmt(db, 'INSERT INTO continuity_card_reads (sessionId, uuid, snapshotId, hash, pages, at, shown) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(r.sessionId, r.uuid, r.snapshotId, r.hash, r.pages, r.at, r.shown === undefined ? null : JSON.stringify(r.shown));
     return { ok: true, id: Number(res.lastInsertRowid) };
   } catch {
     return { ok: false };
@@ -961,27 +1095,44 @@ export function insertCardRead(db: DatabaseSync, r: CardReadInsert): { ok: true;
  *  when that conversation has read none since. */
 export interface CardReadOfStart {
   readonly id: number; readonly hash: string; readonly snapshotId: string; readonly at: number; readonly current: boolean;
+  /** What it showed, or null when the read has no record this build can read (#5670). */
+  readonly shown: CardShown | null;
+}
+
+/** The `shown` column: null for a read made before migration 195, and for anything this build does not read as a record. Nothing
+ *  is reconstructed. */
+function cardShownOf(v: unknown): CardShown | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const o = JSON.parse(v) as Record<string, unknown> | null;
+    if (typeof o !== 'object' || o === null || !isCardRenderer(o.card) || !Array.isArray(o.kept)) return null;
+    return o.kept.every((k): k is string => typeof k === 'string') ? { card: o.card, kept: o.kept } : null;
+  } catch { return null; }
 }
 export type CardReadRead = { ok: true; read: CardReadOfStart | null } | { ok: false; detail: string };
 
 /** The generations lane's read (`card-read` for a generation in `carded`): matched by the start's session and conversation
  *  uuid, so a read made before the lane minted the generation still counts and no cursor can pass over it, and bounded to
  *  reads made at or after the start's `receivedAt` (both the server's wall clock), so a resumed conversation, which keeps
- *  its uuid, never counts a read of its previous generation (review 2023 F3). */
-export function cardReadOfStart(db: DatabaseSync, startId: number): CardReadRead {
+ *  its uuid, never counts a read of its previous generation (review 2023 F3).
+ *  `through` (#5670) asks instead for the first read of the card the generation left `carded` with, by row order and never by
+ *  time: the step follows a read this same query finds and no code deletes one, so the first was there before the step whatever
+ *  the clock did, and a re-read after the step never stands in for it. Of two reads made before the step, the newest made it and
+ *  the first is answered here: both are of the same card and the same facts. */
+export function cardReadOfStart(db: DatabaseSync, startId: number, through: { readonly hash: string; readonly snapshotId: string } | null = null): CardReadRead {
   try {
     const row = stmt(db,
-      'SELECT r.id AS id, r.hash AS hash, r.snapshotId AS snapshotId, r.at AS at, '
+      'SELECT r.id AS id, r.hash AS hash, r.snapshotId AS snapshotId, r.at AS at, r.shown AS shown, '
       + '(r.hash = (SELECT c.hash FROM continuity_snapshots c WHERE c.sessionId = r.sessionId ORDER BY c.served DESC LIMIT 1)) AS current '
       + 'FROM continuity_starts s JOIN continuity_card_reads r ON r.sessionId = s.sessionId AND r.uuid = s.uuid '
-      + 'WHERE s.id = ? AND r.at >= s.receivedAt ORDER BY r.id DESC LIMIT 1',
-    ).get(startId) as Record<string, unknown> | undefined;
+      + `WHERE s.id = ? AND r.at >= s.receivedAt ${through === null ? 'ORDER BY r.id DESC' : 'AND r.hash = ? AND r.snapshotId = ? ORDER BY r.id ASC'} LIMIT 1`,
+    ).get(startId, ...(through === null ? [] : [through.hash, through.snapshotId])) as Record<string, unknown> | undefined;
     if (row === undefined) return { ok: true, read: null };
     const id = intOrNull(row.id); const at = intOrNull(row.at);
     if (id === null || at === null || typeof row.hash !== 'string' || typeof row.snapshotId !== 'string') {
       return { ok: false, detail: `continuity_card_reads row ${String(row.id)} does not read` };
     }
-    return { ok: true, read: { id, hash: row.hash, snapshotId: row.snapshotId, at, current: intOrNull(row.current) === 1 } };
+    return { ok: true, read: { id, hash: row.hash, snapshotId: row.snapshotId, at, current: intOrNull(row.current) === 1, shown: cardShownOf(row.shown) } };
   } catch (e) {
     return { ok: false, detail: `continuity_card_reads read failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -1532,6 +1683,9 @@ export function outcomeBefore(db: DatabaseSync, identity: string, liveGeneration
  *  lane reads the receipt first). */
 export interface RenewCallRow {
   readonly generationId: number; readonly episode: number; readonly try: number; readonly at: number; readonly answer: string | null;
+  /** #5670: on a call ccd refused because the session is busy, the refusal's listed words and when it was answered; absent on every
+   *  other call. The renewal's first one begins its wait (`renewalRefusal.ts#busyWaitOf`). */
+  readonly wait?: { readonly cause: string; readonly at: number };
 }
 export type RenewCallsRead = { ok: true; calls: RenewCallRow[] } | { ok: false; detail: string };
 /** Which call: the generation, its renewal's episode and the try within it. */
@@ -1551,11 +1705,11 @@ export function claimRenewCall(db: DatabaseSync, k: RenewCallKey, at: number): {
 }
 
 /** Records a claimed try's answer word, once: the first answer stands, and a try never claimed has no row to answer
- *  (`recorded: false` for both). */
-export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: string): { ok: true; recorded: boolean } | { ok: false } {
+ *  (`recorded: false` for both). `wait` (#5670): the refusal waits for the session to be idle, stored with the answer. */
+export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: string, wait: RenewCallRow['wait'] = undefined): { ok: true; recorded: boolean } | { ok: false } {
   try {
-    const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
-      .run(answer, k.generationId, k.episode, k.try);
+    const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ?, waitCause = ?, waitAt = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
+      .run(answer, wait?.cause ?? null, wait?.at ?? null, k.generationId, k.episode, k.try);
     return { ok: true, recorded: Number(res.changes) === 1 };
   } catch {
     return { ok: false };
@@ -1647,15 +1801,17 @@ export function checkpointedEntryOf(db: DatabaseSync, generationId: number): Che
 /** One renewal's calls (a generation's episode), in try order. */
 export function renewCallsOf(db: DatabaseSync, generationId: number, episode: number): RenewCallsRead {
   try {
-    const rows = stmt(db, 'SELECT generationId, episode, try, at, answer FROM continuity_renew_calls WHERE generationId = ? AND episode = ? ORDER BY try')
+    const rows = stmt(db, 'SELECT generationId, episode, try, at, answer, waitCause, waitAt FROM continuity_renew_calls WHERE generationId = ? AND episode = ? ORDER BY try')
       .all(generationId, episode) as Record<string, unknown>[];
     const calls: RenewCallRow[] = [];
     for (const r of rows) {
       const g = intOrNull(r.generationId); const ep = intOrNull(r.episode); const t = intOrNull(r.try); const at = intOrNull(r.at);
-      if (g === null || ep === null || t === null || at === null || (r.answer !== null && typeof r.answer !== 'string')) {
+      const cause = strOrNull(r.waitCause); const waitAt = intOrNull(r.waitAt);
+      // Half a wait is no wait this build can count from, and never "no wait" (#5670).
+      if (g === null || ep === null || t === null || at === null || (r.answer !== null && typeof r.answer !== 'string') || (cause === null) !== (waitAt === null)) {
         return { ok: false, detail: `continuity_renew_calls row (${String(r.generationId)}, ${String(r.episode)}, ${String(r.try)}) does not read` };
       }
-      calls.push({ generationId: g, episode: ep, try: t, at, answer: r.answer as string | null });
+      calls.push({ generationId: g, episode: ep, try: t, at, answer: r.answer as string | null, ...(cause === null || waitAt === null ? {} : { wait: { cause, at: waitAt } }) });
     }
     return { ok: true, calls };
   } catch (e) {
@@ -1704,8 +1860,11 @@ export interface RoundInsert {
   readonly roundId: string; readonly sessionId: string; readonly generationId: number; readonly kind: ProbeRoundKind;
   readonly questions: readonly ProbeInsertQuestion[]; readonly snapshotId: string | null; readonly depthTokens: number | null;
   readonly modelClass: string | null; readonly roundUnmeasured: boolean; readonly askedAt: number;
-  /** An unanswered spot round of the same generation this round supersedes (review 2063 F3), or null. */
+  /** An unanswered round of the same generation this round supersedes (review 2063 F3), or null: a spot round, and since #5670 the
+   *  later start round of a running generation, which a check after a compaction takes precedence over. */
   readonly supersedes: string | null;
+  /** Renewal was live as the round was asked (#5670). Absent writes no: a round not known to be asked live pays no debt. */
+  readonly askedLive?: boolean;
 }
 /** One row of `continuity_probes`, as read. */
 export interface ProbeRow extends ProbeInsertQuestion {
@@ -1713,11 +1872,17 @@ export interface ProbeRow extends ProbeInsertQuestion {
   readonly kind: ProbeRoundKind; readonly snapshotId: string | null; readonly depthTokens: number | null;
   readonly modelClass: string | null; readonly roundUnmeasured: boolean; readonly askedAt: number;
   readonly answeredAt: number | null; readonly answer: string | null; readonly grade: ProbeGrade | null; readonly book: BookState | null;
+  /** The renewal switch was changed after the round was asked (#5670, `noteSwitchChanged`). */
+  readonly switchChanged: boolean;
+  /** The Overlord began to owe a live check after the round was asked (#5670, `owedCheckStore.ts#oweLiveCheckInTx`). */
+  readonly beforeDebt: boolean;
+  /** Renewal was live as the round was asked (#5670): false for one asked in a rehearsal, and for one with no record of it. */
+  readonly askedLive: boolean;
 }
 export type ProbeRowsRead = { ok: true; rows: ProbeRow[] } | { ok: false; detail: string };
 
 const PROBE_COLUMNS = 'id, roundId, qid, sessionId, generationId, kind, cls, question, choices, expected, snapshotId, depthTokens, '
-  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book';
+  + 'modelClass, roundUnmeasured, askedAt, answeredAt, answer, grade, book, switchChanged, beforeDebt, askedLive';
 
 function choicesOf(v: unknown): readonly string[] | null | undefined {
   if (v === null) return null;
@@ -1745,6 +1910,7 @@ function probeRowOf(raw: Record<string, unknown>): ProbeRow | string {
     question: raw.question, choices, expected: raw.expected, snapshotId: strOrNull(raw.snapshotId), depthTokens: intOrNull(raw.depthTokens),
     modelClass: strOrNull(raw.modelClass), roundUnmeasured: intOrNull(raw.roundUnmeasured) === 1, askedAt,
     answeredAt: intOrNull(raw.answeredAt), answer: strOrNull(raw.answer), grade: raw.grade as ProbeGrade | null, book: raw.book as BookState | null,
+    switchChanged: intOrNull(raw.switchChanged) === 1, beforeDebt: intOrNull(raw.beforeDebt) === 1, askedLive: intOrNull(raw.askedLive) === 1,
   };
 }
 function probeRowsOf(raws: readonly Record<string, unknown>[]): ProbeRowsRead {
@@ -1763,30 +1929,45 @@ class RoundHeld extends Error {}
 
 /** The lane's writer: every question of one round, in ONE transaction. `open` when the generation already has a round with
  *  no answer (one open round at a time, compared and set here, so two passes never open two); a round with no question is
- *  never written (`empty`). A round that supersedes an unanswered spot round closes it first, in the same transaction, every
- *  question graded `unmeasured` with no answer (review 2063 F3): it was never the session's to answer, so it never fails. */
+ *  never written (`empty`). A round that supersedes an unanswered spot round, or a running generation's later start round
+ *  or any round asked before the live check that is owed began to be (#5670), closes it first, in the same transaction, every question graded `unmeasured` with no answer (review 2063 F3): it was
+ *  never the session's to answer, so it never fails. */
 export function openRound(db: DatabaseSync, r: RoundInsert): { ok: true } | { ok: false; kind: 'open' | 'empty' | 'write-failed' } {
   if (r.questions.length === 0) return { ok: false, kind: 'empty' };
   try {
     return tx(db, () => {
       if (r.supersedes !== null) {
+        // A start round gives way only on a generation that was already running when it was asked (a later check, #5670): the
+        // start check that decides a renewal is never closed for another. One asked before a debt began can pay nothing, so it does.
         stmt(db, "UPDATE continuity_probes SET answeredAt = ?, answer = NULL, grade = 'unmeasured', book = 'unmeasured' "
-          + "WHERE roundId = ? AND generationId = ? AND kind = 'spot' AND answeredAt IS NULL").run(r.askedAt, r.supersedes, r.generationId);
+          + "WHERE roundId = ? AND generationId = ? AND answeredAt IS NULL AND (kind = 'spot' OR beforeDebt = 1 OR (kind = 'start' AND EXISTS (SELECT 1 "
+          + "FROM continuity_generations g WHERE g.id = generationId AND g.state = 'active' AND askedAt >= g.enteredAt)))").run(r.askedAt, r.supersedes, r.generationId);
       }
       if (stmt(db, 'SELECT 1 FROM continuity_probes WHERE generationId = ? AND answeredAt IS NULL LIMIT 1').get(r.generationId) !== undefined) {
         throw new RoundHeld();
       }
       const ins = stmt(db, 'INSERT INTO continuity_probes (roundId, qid, sessionId, generationId, kind, cls, question, choices, expected, '
-        + 'snapshotId, depthTokens, modelClass, roundUnmeasured, askedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        + 'snapshotId, depthTokens, modelClass, roundUnmeasured, askedAt, askedLive) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const q of r.questions) {
         ins.run(r.roundId, q.qid, r.sessionId, r.generationId, r.kind, q.cls, q.question, q.choices === null ? null : JSON.stringify(q.choices),
-          q.expected, r.snapshotId, r.depthTokens, r.modelClass, r.roundUnmeasured ? 1 : 0, r.askedAt);
+          q.expected, r.snapshotId, r.depthTokens, r.modelClass, r.roundUnmeasured ? 1 : 0, r.askedAt,
+          r.askedLive === true ? 1 : 0);
       }
       return { ok: true as const };
     });
   } catch (e) {
     return { ok: false, kind: e instanceof RoundHeld ? 'open' : 'write-failed' };
   }
+}
+
+/** The renewal switch was written (#5670), INSIDE the transaction that writes it (`CoordStore.setLaneArm`): every round already
+ *  asked is marked, so a check whose question and answer span a change never counts, however close the two changes were. A start
+ *  round still open is closed as not measured, with no answer: what the session says to it can no longer verify anything. A
+ *  check after a compaction or on the spot stays open, because its answer is recorded and verifies nobody. */
+export function noteSwitchChanged(db: DatabaseSync, at: number): void {
+  stmt(db, 'UPDATE continuity_probes SET switchChanged = 1 WHERE switchChanged = 0').run();
+  stmt(db, "UPDATE continuity_probes SET answeredAt = ?, answer = NULL, grade = 'unmeasured', book = 'unmeasured' "
+    + "WHERE kind = 'start' AND answeredAt IS NULL").run(at);
 }
 
 /** One answered question, as the door records it. */

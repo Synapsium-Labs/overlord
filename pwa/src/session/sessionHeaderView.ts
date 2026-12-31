@@ -402,7 +402,7 @@ export function sessionHeaderView({
   return {
     title, crumb, renames: workspace, coordinatorRole: facts?.coordinatorRole === true, chips, menu: sessionMenu(session, renew),
     browserRow: session,
-    generation: renewLine(generationLineOf(session), renew),
+    generation: renewLine(generationLineOf(session, renew), renew),
     stop: { shown: !finePointer, enabled: busy },
     programme: programme !== null && programmeIsOpenable(programme.slug) ? programme : null,
     fault,

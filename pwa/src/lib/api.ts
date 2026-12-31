@@ -29,7 +29,9 @@ import {
 } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import { readKitInstalls } from '../kit/kitInstallWords';
+import { readKitTwgStaging } from '../kit/kitTwgStagingWords';
 import { readKitTwgFlow } from '../kit/kitTwgWords';
+import type { TwgStagingStart } from '../../../shared/twgStaging';
 import type { KitInstallSource } from '../../../shared/kitInstall';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
@@ -43,6 +45,7 @@ import type { PageMemoryBatch, PageMemoryClear } from '../../../shared/pageMemor
 import type { PageMemoryTarget } from '../docs/mockup/memoryWire';
 import { questionAnswerRequest } from '../session/answerLifecycle';
 import { ANSWERED, readDoorAnswer, readDoorRefusal, type DoorAnswer, answered, linearViewOf, linearWorkspacesOf, linearWorkspacesNotConnectedOf, rotateRefusalOf, readRotateStarted, linearNotConnectedOf, readResolve, readProjectAdd, readWorkspaceAdd, readWorkspaceTitle, archiveBody, workspaceAddBody, type ArchiveOptions, type UpdateIntentRequest, type WorkspaceAddAnswer, type WorkspaceAddOptions, type WorkspaceTitleAnswer, type WorkspaceTitleChange, type LinearWorkspacesRead } from './wireReaders';
+import type { CoordinatorStartAnswer } from '../../../shared/programmeLifecycle';
 import { TOKEN_ROTATE_PATH } from '../../../shared/box-token';
 import { READER_LAB_RUNS_PATH, readerLabClosePath, readerLabProbePath, readerLabRunPath } from '../../../shared/readerLab';
 import {
@@ -531,6 +534,11 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     kitTwgCancel: () => postJsonOr<unknown>('/api/kit/twg/sign-in/cancel', 'unreadable'),
     kitTwgCheck: () => postJsonOr<unknown>('/api/kit/twg/check', 'unreadable'),
     kitTwgSignOut: () => postJsonOr<unknown>('/api/kit/twg/sign-out', 'unreadable'),
+    /** The CLI's staging run on the test box: the start takes the step-up, and its answer carries that run's one-time code, under the same
+     *  rule. The state read is a `KitRead`. */
+    kitTwgStagingStart: (values: TwgStagingStart) => postJsonOr<unknown>('/api/kit/twg/staging', 'unreadable', values),
+    kitTwgStaging: (signal?: AbortSignal) => readAnswer('/api/kit/twg/staging', signal === undefined ? undefined : { signal }, readKitTwgStaging, KIT_NO_ANSWER),
+    kitTwgStagingCancel: () => postJsonOr<unknown>('/api/kit/twg/staging/cancel', 'unreadable'),
     /** The package install doors (Kit W25; `server/src/kit/installRoutes.ts`): the newest installs read as a `KitRead`, and three writes.
      *  A write's refusal rejects with its `ApiError`, which `kitInstallWords.ts#installRefusalText` reads. Confirm and Decline run off
      *  the request, so the screen reads their result by polling the list. */
@@ -1558,7 +1566,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       (await request(`/api/programmes/${encodeURIComponent(slug)}/secrets/${encodeURIComponent(slot)}`, {
         method: 'DELETE', headers: { accept: 'application/json' },
       })).json() as Promise<SecretRemoveAnswer>,
-    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause, Resume, Reopen or End of one
+    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause, Reopen or End of one
      *  programme, with the why the door requires; an End names its outcome and, Abandoned only, `abandonRuns`
      *  (`ProgrammeStateBody`, matching the route's parser). Pause works while sign-in is dark (recorded `flag-off`); the rest
      *  take the account gate's step-up. A refusal (`why-required`, `not-paused`, `programme-runs-open`, `programme-ended`,
@@ -1574,6 +1582,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     programmeHandOver: (slug: string, body: { readonly session: string; readonly why: string }) =>
       postJson<{ readonly ok: true; readonly slug: string; readonly from: string | null; readonly to: string; readonly runIds: readonly number[] }>(
         `/api/programmes/${encodeURIComponent(slug)}/coordinator`, body),
+    /** `POST /api/programmes/:slug/coordinator/start`: Resume, and Start coordinator. It answers the session that coordinates the
+     *  programme now; a start can take a minute. A refusal rejects with an `ApiError` (`coordinatorStartRefusalText` reads it). */
+    programmeStartCoordinator: (slug: string, why: string) =>
+      postJson<CoordinatorStartAnswer>(`/api/programmes/${encodeURIComponent(slug)}/coordinator/start`, { why }),
     /** `POST /api/items/:id/dismiss` (PL4): refused `programme-live` while the programme has an open run. */
     dismissItem: (id: number) => postJson<{ readonly ok: true; readonly item: ItemView }>(`/api/items/${id}/dismiss`),
     /** `POST /api/items/:id/decide-yourself` (programme console C2): sends an open item back to its coordinator to decide. No body;

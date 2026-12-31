@@ -20,7 +20,8 @@
 // .curlrc.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { BlockList } from 'node:net';
 import path from 'node:path';
 import { units, UNIT_NAME } from '../../agent/src/testbox/systemd.js';
 import { encodeSpec, type RunSpec } from '../../agent/src/testbox/spec.js';
@@ -104,11 +105,11 @@ const SANDBOX = (rw: string): string[] => [
 const LOOPBACK = ['[Service] IPAddressDeny=any', '[Service] IPAddressAllow=127.0.0.1/32 ::1/128'];
 
 describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)', () => {
-  it('the tree holds the eight units and the three slices, and nothing else', () => {
+  it('the tree holds the ten units and the three slices, and nothing else', () => {
     expect(existsSync(SYSTEMD) ? readdirSync(SYSTEMD).sort() : []).toEqual([
       'ccrc-testbox-clean@.service', 'ccrc-testbox-egress.service', 'ccrc-testbox-egress.timer', 'ccrc-testbox-install.service',
       'ccrc-testbox-install.slice', 'ccrc-testbox-prepare@.service', 'ccrc-testbox-run.slice', 'ccrc-testbox-run@.service',
-      'ccrc-testbox-tools.service', 'ccrc-testbox.service', 'ccrc-testbox.slice',
+      'ccrc-testbox-tools.service', 'ccrc-testbox-twg-capture.service', 'ccrc-testbox-twg-staging.service', 'ccrc-testbox.service', 'ccrc-testbox.slice',
     ]);
   });
 
@@ -145,6 +146,60 @@ describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)'
     ]);
   });
 
+  it('twg-capture: the CLI\'s own user, no network at all, the install slice\'s caps, a kept runtime directory as its one place to write, five minutes', () => {
+    expect(unit('ccrc-testbox-twg-capture.service')).toEqual([
+      '[Unit] Description=ccrc test box: the Atlassian CLI capture',
+      '[Service] Type=exec', '[Service] User=ccrc-tb-twg', '[Service] Slice=ccrc-testbox-install.slice',
+      '[Service] ExecStart=@@TOOLS@@/current/node @@TREE@@/server/dist/server/src/kit/twgCaptureProgram.js @@ROOT@@/twg',
+      '[Service] RuntimeDirectory=ccrc-testbox-twg-capture', '[Service] RuntimeDirectoryMode=0755', '[Service] RuntimeDirectoryPreserve=yes',
+      '[Service] RuntimeMaxSec=5min', '[Service] UMask=0022', '[Service] PrivateNetwork=yes', '[Service] IPAddressDeny=any',
+      '[Service] ProtectProc=invisible', '[Service] NoNewPrivileges=yes', '[Service] PrivateDevices=yes', '[Service] PrivateTmp=yes',
+      '[Service] RemoveIPC=yes', '[Service] ProtectSystem=strict',
+    ]);
+  });
+
+  it('twg-staging: the CLI\'s own user behind the firewall\'s own set, root\'s steps around it, half an hour, its runtime directory open to its group alone, the sandbox and no io_uring', () => {
+    expect(unit('ccrc-testbox-twg-staging.service')).toEqual([
+      '[Unit] Description=ccrc test box: the Atlassian CLI staging run', '[Unit] After=nftables.service ccrc-testbox.service',
+      '[Unit] Requires=nftables.service', '[Unit] BindsTo=ccrc-testbox.service',
+      '[Service] Type=exec', '[Service] User=ccrc-tb-twg',
+      '[Service] ExecStartPre=+@@TREE@@/deploy/testbox/bin/twg-staging-net open @@ROOT@@ @@ETC@@/egress',
+      '[Service] ExecStart=@@TOOLS@@/current/node @@TREE@@/server/dist/server/src/kit/twgStagingLauncher.js @@ROOT@@/twg @@ROOT@@/specs/twg-staging',
+      '[Service] ExecStopPost=+@@TREE@@/deploy/testbox/bin/twg-staging-net close @@ROOT@@',
+      '[Service] StandardOutput=file:@@ROOT@@/out/twg-staging/stdout', '[Service] StandardError=journal',
+      '[Service] RuntimeDirectory=ccrc-testbox-twg-staging', '[Service] RuntimeDirectoryMode=0710',
+      '[Service] RuntimeMaxSec=30min', '[Service] TimeoutStopSec=60s', '[Service] KillMode=mixed', '[Service] UMask=0022',
+      '[Service] NFTSet=cgroup:inet:ccrc_testbox:twg_cg', '[Service] IPAddressDeny=127.0.0.0/8 ::1/128', '[Service] IPAddressAllow=127.0.0.53/32',
+      '[Service] SystemCallArchitectures=native', '[Service] SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register', '[Service] SystemCallErrorNumber=EPERM',
+      '[Service] ProtectProc=invisible', '[Service] NoNewPrivileges=yes', '[Service] PrivateDevices=yes', '[Service] PrivateTmp=yes',
+      '[Service] RemoveIPC=yes', '[Service] ProtectSystem=strict',
+    ]);
+  });
+
+  it('twg-staging: fenced off every loopback address but the resolver\'s, so the registry proxy is out of its reach, and nothing outside is named (D-10086)', () => {
+    const lines = unit('ccrc-testbox-twg-staging.service').filter((l) => l.startsWith('[Service] IPAddress'));
+    expect(lines).toEqual(['[Service] IPAddressDeny=127.0.0.0/8 ::1/128', '[Service] IPAddressAllow=127.0.0.53/32']);
+    // As systemd reads the two lists: an allowed address passes, then a denied one does not, then every other one passes.
+    const list = (of: string): BlockList => {
+      const b = new BlockList();
+      for (const net of lines.find((l) => l.startsWith(`[Service] ${of}=`))!.split('=')[1]!.split(' ')) { const [at, bits] = net.split('/'); b.addSubnet(at!, Number(bits), at!.includes(':') ? 'ipv6' : 'ipv4'); }
+      return b;
+    };
+    const [deny, allow] = [list('IPAddressDeny'), list('IPAddressAllow')];
+    const passes = (a: string): boolean => { const v = a.includes(':') ? 'ipv6' : 'ipv4'; return allow.check(a, v) || !deny.check(a, v); };
+    // Where the box's registry proxy listens unless its operator says otherwise.
+    const proxy = /^# CCRC_TESTBOX_REGISTRY_PROXY=(.*):\d+$/m.exec(readFileSync(path.join(PKG, 'ccrc.env.example'), 'utf8'))![1]!;
+    for (const a of [proxy, '127.0.0.1', '127.0.0.54', '127.255.255.254', '::1']) expect(passes(a), a).toBe(false);
+    for (const a of ['127.0.0.53', '192.0.2.1', '2001:db8::1']) expect(passes(a), a).toBe(true);
+  });
+
+  it('twg-staging: one SystemCallFilter line and it only denies, so no later line lets io_uring in again (strace cannot see what a ring sends)', () => {
+    const filters = unit('ccrc-testbox-twg-staging.service').filter((l) => l.startsWith('[Service] SystemCallFilter='));
+    expect(filters).toHaveLength(1);
+    const [, denied] = filters[0]!.split('=~');
+    expect(denied?.split(' ')).toEqual(expect.arrayContaining(['io_uring_setup', 'io_uring_enter', 'io_uring_register']));
+  });
+
   it('clean@, tools, the service, egress and its timer: root\'s fixed scripts from the installed release; the service restarts always (D-7426)', () => {
     expect(unit('ccrc-testbox-clean@.service')).toEqual([
       '[Unit] Description=ccrc test box: clean %i', '[Service] Type=exec', '[Service] ExecStart=@@TREE@@/deploy/testbox/bin/clean @@ROOT@@/specs/%i',
@@ -161,7 +216,7 @@ describe('the static units equal spec §2.3, literally (D-7409, D-7451, D-7501)'
     expect(unit('ccrc-testbox-egress.service')).toContain('[Service] ExecStart=@@TREE@@/deploy/testbox/bin/egress @@ETC@@/egress');
     // The firewall's load is ExecStartPost= of nftables.service: a failed load fails that unit, and the units the
     // firewall fences out of the network do not start without it (D-7568).
-    for (const f of ['ccrc-testbox.service', 'ccrc-testbox-tools.service', 'ccrc-testbox-egress.service']) {
+    for (const f of ['ccrc-testbox.service', 'ccrc-testbox-tools.service', 'ccrc-testbox-egress.service', 'ccrc-testbox-twg-staging.service']) {
       expect(unit(f), f).toContain('[Unit] Requires=nftables.service');
       expect(unit(f).filter((l) => /^\[Unit\] After=/.test(l)).join(' '), f).toContain('nftables.service');
     }
@@ -239,7 +294,7 @@ describe('the polkit rule: the service user starts and stops the static units an
   });
 
   it('accepts every name systemd.ts starts', () => {
-    const names = [units.prepare(1), units.prepare(12), units.run(1), units.run(4), units.clean(3), units.clean('install'), units.install(), units.tools()];
+    const names = [units.prepare(1), units.prepare(12), units.run(1), units.run(4), units.clean(3), units.clean('install'), units.install(), units.tools(), units.twgCapture(), units.twgStaging()];
     for (const n of names) expect(re().test(n), n).toBe(true);
   });
 
@@ -248,7 +303,7 @@ describe('the polkit rule: the service user starts and stops the static units an
       'ccrc-testbox.service', 'ccrc-testbox-run@x.service', 'ccrc-testbox-run@.service', 'ccrc-testbox-prepare@install.service',
       'ccrc-testbox-clean@.service', 'ccrc-testbox-egress.service', 'ccrc-testbox-egress.timer', 'ccrc-testbox-run@1.service.d',
       'ccrc-testbox-tools.service2', 'xccrc-testbox-tools.service', 'sshd.service', 'ccrc.service', 'ccrc-agent.service',
-      'ccrc-testbox-install@1.service', 'ccrc-testbox-run@1.slice',
+      'ccrc-testbox-install@1.service', 'ccrc-testbox-run@1.slice', 'ccrc-testbox-twg-capture@1.service', 'ccrc-testbox-twg.service', 'ccrc-testbox-twg-staging@1.service',
     ]) expect(re().test(n), n).toBe(false);
   });
 
@@ -263,22 +318,42 @@ describe('the polkit rule: the service user starts and stops the static units an
 // The firewall (spec §2.0).
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Spec §2.0's egress table: each row's first cell and who uses it. */
+/** The spec that opened a row after §2.0 was written: the Atlassian CLI's release origin (Kit wave 23, its section 5.2; D-10079). */
+const TWG_SPEC = path.join(REPO, 'docs', 'superpowers', 'specs', '2026-12-23-kit-twg-test-box-design.md');
+/** The rows of that spec's own table, one per host and unit it is open to: the name in the first cell and who uses it. The site has no
+ *  name there, so it is `the site`. A host open to the service comes first, as its set does in the firewall. */
+function twgEgressRows(text = read(TWG_SPEC)): { name: string; who: string }[] {
+  const start = text.indexOf('| Host | Open to | For |');
+  expect(start, "section 5.2's table is there").toBeGreaterThan(0);
+  const rows = text.slice(start, text.indexOf('\n\n', start)).split('\n').slice(2).flatMap((l) => {
+    const c = l.split('|').map((x) => x.trim());
+    const host = /`([a-z0-9.-]+)`/.exec(c[1]!)?.[1];
+    const name = host === undefined ? 'the site' : `\`${host}\``;
+    return [/\bthe service\b/i, /\bthe staging unit\b/i].flatMap((who, i) => (who.test(c[2]!) ? [{ name, who: ['the service', 'the staging unit'][i]! }] : []));
+  });
+  return [...rows.filter((r) => r.who === 'the service'), ...rows.filter((r) => r.who !== 'the service')];
+}
+/** Every row the firewall opens: spec §2.0's egress table, each row's first cell and who uses it, then the later spec's. */
 function egressTable(): { name: string; who: string }[] {
   const text = read(SPEC);
   const start = text.indexOf('| name | for | who uses it |');
   expect(start, "spec §2.0's table is there").toBeGreaterThan(0);
   const end = text.indexOf('\n\n', start);
-  return text.slice(start, end).split('\n').slice(2).map((l) => {
+  const rows = text.slice(start, end).split('\n').slice(2).map((l) => {
     const c = l.split('|').map((s) => s.trim());
     return { name: c[1]!, who: c[3]! };
   });
+  return [...rows, ...twgEgressRows()];
 }
-/** The firewall's set for each row of the table, by the row's own words. */
+/** The firewall's set for each row of the table, by the row's own words: its name, then who uses it. The CLI's release host has two rows,
+ *  a set for each unit that may reach it; its sign-in and API hosts share one. */
 const ROW_SET: [RegExp, string][] = [
-  [/^`github\.com`$/, 'github'], [/npm upstream/, 'registry'], [/release host/, 'release'], [/^`nodejs\.org`$/, 'nodejs'],
+  [/^`github\.com` /, 'github'], [/npm upstream/, 'registry'], [/release host/, 'release'], [/^`nodejs\.org` /, 'nodejs'],
   [/storage\.googleapis\.com/, 'chrome'], [/OS package mirror/, 'osmirror'],
+  [/^`teamwork-graph\.atlassian\.com` the service$/, 'twgfiles'], [/^`teamwork-graph\.atlassian\.com` the staging unit$/, 'twg'],
+  [/^`(auth|api)\.atlassian\.com` the staging unit$/, 'twgapi'], [/^the site the staging unit$/, 'twgsite'],
 ];
+const setOf = (r: { name: string; who: string }): string | undefined => ROW_SET.find(([re]) => re.test(`${r.name} ${r.who}`))?.[1];
 
 /** The firewall file's statements and rules, every non-comment line trimmed, in order: the closed census (D-7568). The
  *  first table block declares the sets and the two chains with their hooks and adds to what a box already holds; the
@@ -288,8 +363,8 @@ const ROW_RULES = (cg: string, set: string, ports = '443'): string[] => [
 ];
 const FIREWALL: string[] = [
   'table inet ccrc_testbox {',
-  ...['service_cg', 'tools_cg', 'tailnet_cg', 'dns_cg', 'ntp_cg'].map((c) => `set ${c} { type cgroupsv2; }`),
-  ...['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror'].flatMap((r) => [
+  ...['service_cg', 'tools_cg', 'tailnet_cg', 'dns_cg', 'ntp_cg', 'twg_cg'].map((c) => `set ${c} { type cgroupsv2; }`),
+  ...['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twgfiles', 'twg', 'twgapi', 'twgsite'].flatMap((r) => [
     `set ${r}_v4 { type ipv4_addr; flags interval; }`, `set ${r}_v6 { type ipv6_addr; flags interval; }`,
   ]),
   'chain output {', 'type filter hook output priority filter; policy drop;', '}',
@@ -310,6 +385,10 @@ const FIREWALL: string[] = [
   ...ROW_RULES('service_cg', 'github'), ...ROW_RULES('service_cg', 'registry'),
   ...ROW_RULES('tools_cg', 'release'), ...ROW_RULES('tools_cg', 'nodejs'), ...ROW_RULES('tools_cg', 'chrome'),
   ...ROW_RULES('tools_cg', 'osmirror', '{ 80, 443 }'),
+  ...ROW_RULES('service_cg', 'twgfiles'),
+  ...ROW_RULES('twg_cg', 'twg'), ...ROW_RULES('twg_cg', 'twgapi'), ...ROW_RULES('twg_cg', 'twgsite'),
+  // the last rule of the chain: what the staging run sent anywhere else, on any port, counted and then dropped by the policy
+  'socket cgroupv2 level 2 @twg_cg counter',
   '}',
   'chain input {',
   'iifname "lo" tcp dport { 22, @@LISTEN_PORT@@ } drop',
@@ -336,23 +415,37 @@ function firewallFindings(text: string, pinned: string[] = FIREWALL): string[] {
   return out.length > 0 ? out : ['the pinned lines, out of order'];
 }
 
-describe('the firewall names every row of spec §2.0\'s table, from the unit the table names, and no other destination (D-7409, D-7568)', () => {
+describe('the firewall names every row of spec §2.0\'s table and the later spec\'s, from the unit the table names, and no other destination (D-7409, D-7568)', () => {
   const NFT = read(path.join(PKG, 'nft', 'ccrc-testbox.nft'));
   const code = NFT.split('\n').filter((l) => !/^\s*#/.test(l));
 
   it('one v4 and one v6 address set per row, and no other address set', () => {
     const table = egressTable();
-    expect(table.length).toBe(6);
-    const sets = table.map((r) => ROW_SET.find(([re]) => re.test(r.name))?.[1]);
-    expect(sets).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror']);
+    expect(table.length).toBe(11);
+    const sets = [...new Set(table.map(setOf))];
+    expect(sets).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twgfiles', 'twg', 'twgapi', 'twgsite']);
     const declared = code.map((l) => /^\s*set (\w+) \{ type (ipv4_addr|ipv6_addr)/.exec(l)).filter((m) => m !== null).map((m) => m![1]);
     expect(declared).toEqual(sets.flatMap((s) => [`${s}_v4`, `${s}_v6`]));
   });
 
-  it('each row is reachable from the unit the table names: the service for the mirror and the registry, the tools unit for the rest', () => {
-    for (const [i, r] of egressTable().entries()) {
-      const set = ROW_SET[i]![1];
-      const cg = /the service|the registry proxy only/.test(r.who) ? 'service_cg' : /the tools unit only/.test(r.who) ? 'tools_cg' : null;
+  it('CONTROL: a further host the later spec opens is a row here, for the service or the staging unit, and it has no set until one is named', () => {
+    const text = read(TWG_SPEC);
+    const at = text.indexOf('| `auth.atlassian.com` | The staging unit |');
+    expect(at).toBeGreaterThan(0);
+    const said = (t: string): string[] => twgEgressRows(t).map((r) => `${r.name} ${r.who}`);
+    const now = ['`teamwork-graph.atlassian.com` the service', '`teamwork-graph.atlassian.com` the staging unit', '`auth.atlassian.com` the staging unit',
+      '`api.atlassian.com` the staging unit', 'the site the staging unit'];
+    expect(said(text)).toEqual(now);
+    const wider = `${text.slice(0, at)}| \`b.invalid\` | The service; the staging unit | x |\n${text.slice(at)}`;
+    expect(said(wider).filter((r) => !now.includes(r))).toEqual(['`b.invalid` the service', '`b.invalid` the staging unit']);
+    expect(twgEgressRows(wider).filter((r) => setOf(r) === undefined)).toHaveLength(2);
+  });
+
+  it('each row is reachable from the unit the table names: the service for the mirror and the registry, the staging run for its own hosts, the tools unit for the rest', () => {
+    for (const r of egressTable()) {
+      const set = setOf(r)!;
+      const cg = /the service|the registry proxy only/.test(r.who) ? 'service_cg' : /the tools unit only/.test(r.who) ? 'tools_cg'
+        : r.who === 'the staging unit' ? 'twg_cg' : null;
       expect(cg, r.name).not.toBeNull();
       const rules = code.filter((l) => l.includes(`@${set}_v`));
       expect(rules.length, set).toBe(2);
@@ -362,7 +455,7 @@ describe('the firewall names every row of spec §2.0\'s table, from the unit the
 
   it('no destination address or other set is named: every daddr is a row\'s set or the listen address the installer writes', () => {
     const daddrs = code.flatMap((l) => [...l.matchAll(/\b(?:ip6?) daddr (\S+)/g)].map((m) => m[1]!));
-    expect(daddrs.filter((d) => !/^@(github|registry|release|nodejs|chrome|osmirror)_v[46]$/.test(d))).toEqual([]);
+    expect(daddrs.filter((d) => !/^@(github|registry|release|nodejs|chrome|osmirror|twgfiles|twg|twgapi|twgsite)_v[46]$/.test(d))).toEqual([]);
     expect(code.join('\n')).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
   });
 
@@ -390,7 +483,7 @@ describe('the firewall names every row of spec §2.0\'s table, from the unit the
 
   it('no rule names a literal cgroup path: each unit\'s cgroup comes through a set its unit fills (NFTSet=), so a boot order or a restart cannot make it stale (D-7568)', () => {
     expect(code.filter((l) => /socket cgroupv2 level \d+ "/.test(l))).toEqual([]);
-    for (const [unitFile, set] of [['ccrc-testbox.service', 'service_cg'], ['ccrc-testbox-tools.service', 'tools_cg']] as const) {
+    for (const [unitFile, set] of [['ccrc-testbox.service', 'service_cg'], ['ccrc-testbox-tools.service', 'tools_cg'], ['ccrc-testbox-twg-staging.service', 'twg_cg']] as const) {
       expect(unit(unitFile), unitFile).toContain(`[Service] NFTSet=cgroup:inet:ccrc_testbox:${set}`);
     }
   });
@@ -435,7 +528,7 @@ const indexOf = (l: string[], re: RegExp): number => l.findIndex((x) => re.test(
 const lastIndexOf = (l: string[], re: RegExp): number => { for (let i = l.length - 1; i >= 0; i--) if (re.test(l[i]!)) return i; return -1; };
 /** The TB_SYS lines phase 1 makes (a user query for each account the box file names, then its two filesystem queries) and
  *  nothing else (D-8166: a user that exists must be one the installer made). */
-const USER_QUERIES = ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd ccrc-tb-install', 'getent passwd ccrc-tb-1', 'getent passwd ccrc-tb-2'];
+const USER_QUERIES = ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd ccrc-tb-install', 'getent passwd ccrc-tb-twg', 'getent passwd ccrc-tb-1', 'getent passwd ccrc-tb-2'];
 const QUERIES = (b: Box, made = false): string[] => [
   ...USER_QUERIES, `findmnt -n -o FSTYPE,TARGET -T ${made ? b.tbRoot : path.join(b.root, 'srv')}`, 'xfs_info /srv',
 ];
@@ -468,6 +561,7 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       'systemctl show -P ControlGroup systemd-resolved.service', 'nft add element inet ccrc_testbox dns_cg { "system.slice/systemd-resolved.service" }',
       'systemctl show -P ControlGroup systemd-timesyncd.service', 'nft add element inet ccrc_testbox ntp_cg { "system.slice/systemd-timesyncd.service" }',
       'systemctl show -P ControlGroup ccrc-testbox.service', 'systemctl show -P ControlGroup ccrc-testbox-tools.service',
+      'systemctl show -P ControlGroup ccrc-testbox-twg-staging.service',
       'systemctl start --no-block ccrc-testbox-egress.service',
     ];
     expect(l.slice(reload).filter((x) => /^(nft|systemctl) |^\[nftables\.service\]/.test(x))).toEqual([
@@ -527,14 +621,15 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
 
   it('the users, the groups and the owners and modes the installer gives (phase 5), the box file\'s chown and chmod through TB_SYS (D-7451)', () => {
     const l = lines(b);
-    expect(l.filter((x) => /^(useradd|groupadd|usermod) /.test(x)).map((x) => x.replace(b.root, '<root>'))).toEqual([
+    expect(l.filter((x) => /^(useradd|groupadd|usermod|gpasswd|groupmod|adduser|addgroup) /.test(x)).map((x) => x.replace(b.root, '<root>'))).toEqual([
       'groupadd --system ccrc-tb-git',
       'useradd --system --user-group --comment ccrc test box --home-dir <root>/var/lib/ccrc-tb-svc --shell /usr/sbin/nologin --create-home ccrc-tb-svc',
       'useradd --system --user-group --comment ccrc test box --home-dir <root>/var/lib/ccrc-tb-push --shell /usr/bin/git-shell ccrc-tb-push',
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-1',
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-2',
       'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-install',
-      'usermod -a -G ccrc-tb-git ccrc-tb-svc', 'usermod -a -G ccrc-tb-git ccrc-tb-push',
+      'useradd --system --user-group --comment ccrc test box --home-dir /nonexistent --shell /usr/sbin/nologin ccrc-tb-twg',
+      'usermod -a -G ccrc-tb-git ccrc-tb-svc', 'usermod -a -G ccrc-tb-git ccrc-tb-push', 'usermod -a -G ccrc-tb-twg ccrc-tb-svc',
     ]);
     expect(l).toContain(`chown root:ccrc-tb-svc ${b.boxFile}`);
     expect(l).toContain(`chmod 0640 ${b.boxFile}`);
@@ -544,7 +639,8 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       '-m 0755 -o root -g root <root>', '-m 0755 -o root -g root <root>/runs', '-m 0755 -o root -g root <root>/install',
       '-m 0755 -o root -g root <root>/pristine', '-m 0755 -o root -g root <root>/runs/1', '-m 0755 -o root -g root <root>/runs/2',
       '-m 0755 -o ccrc-tb-svc -g ccrc-tb-svc <root>/specs',
-      ...['results', 'logs', 'out', 'registry', 'handover', 'captures', 'out/1', 'out/2', 'out/install'].map((d) => `-m 0750 -o ccrc-tb-svc -g ccrc-tb-svc <root>/${d}`),
+      ...['results', 'logs', 'out', 'registry', 'handover', 'captures', 'out/1', 'out/2', 'out/install', 'out/twg-staging'].map((d) => `-m 0750 -o ccrc-tb-svc -g ccrc-tb-svc <root>/${d}`),
+      '-m 0755 -o ccrc-tb-svc -g ccrc-tb-svc <root>/twg',
     ]);
   });
 
@@ -609,6 +705,8 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
     expect(drop('ccrc-testbox-run@.service')).toEqual(['[Service] User=ccrc-tb-%i', '[Service] RuntimeMaxSec=1h']);
     expect(drop('ccrc-testbox-clean@.service')).toEqual(['[Service] RuntimeMaxSec=1h']);
     expect(drop('ccrc-testbox-install.service')).toEqual(['[Service] User=ccrc-tb-install', '[Service] IPAddressAllow=127.0.0.2/32', '[Service] TimeoutStartSec=1h']);
+    expect(drop('ccrc-testbox-twg-capture.service')).toEqual(['[Service] User=ccrc-tb-twg']);
+    expect(drop('ccrc-testbox-twg-staging.service')).toEqual(['[Service] User=ccrc-tb-twg']);
     for (const s of ['ccrc-testbox-run-.slice', 'ccrc-testbox-install.slice']) {
       expect(drop(s)).toEqual(['[Slice] MemoryMax=4G', '[Slice] MemorySwapMax=1G', '[Slice] CPUQuota=200%']);
     }
@@ -632,7 +730,8 @@ describe('the installer: a first install into a fixture root (D-7409, D-7424)', 
       'github\tgithub.com', 'nodejs\tnodejs.org', 'chrome\tstorage.googleapis.com', 'registry\tregistry.npmjs.org', 'release\tgithub.com',
       // a download from the release host is a redirect to an asset host: the row names it, or the tool sync's fetch is dropped
       'release\trelease-assets.githubusercontent.com', 'release\tobjects.githubusercontent.com',
-      'osmirror\tmirror.testbox.invalid', '',
+      'osmirror\tmirror.testbox.invalid', 'twgfiles\tteamwork-graph.atlassian.com', 'twg\tteamwork-graph.atlassian.com',
+      'twgapi\tauth.atlassian.com', 'twgapi\tapi.atlassian.com', '',
     ].join('\n'));
   });
 
@@ -819,6 +918,7 @@ describe('the installer refuses a path or a user that would hand a system direct
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-svc'] }), 'the service user and the push user are the same account (ccrc-tb-svc)');
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_SERVICE_USER=ccrc-tb-1'] }), 'the service user and the push user are not run users: ccrc-tb-1 is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
     await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-install'] }), 'the service user and the push user are not run users: ccrc-tb-install is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
+    await refusedAt(makeBox(W, { boxLines: ['CCRC_TESTBOX_PUSH_USER=ccrc-tb-twg'] }), 'the service user and the push user are not run users: ccrc-tb-twg is one of the names CCRC_TESTBOX_RUN_USER_PREFIX makes');
   });
 
   it('a user that already exists and that this installer did not make (no account comment) is refused by name, whichever role names it', async () => {
@@ -828,7 +928,7 @@ describe('the installer refuses a path or a user that would hand a system direct
     const run = makeBox(W, { boxLines: ['CCRC_TESTBOX_RUN_USER_PREFIX=alice-'] });
     appendFileSync(path.join(run.fx, 'sys.db'), 'passwd alice-2\n');
     await refusedAt(run, 'the user alice-2 already exists and this installer did not make it; name an account of the test box\'s own in the box file',
-      ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd alice-install', 'getent passwd alice-1', 'getent passwd alice-2']);
+      ['getent passwd ccrc-tb-svc', 'getent passwd ccrc-tb-push', 'getent passwd alice-install', 'getent passwd alice-twg', 'getent passwd alice-1', 'getent passwd alice-2']);
   });
 });
 
@@ -954,6 +1054,7 @@ describe('firewall: the one load step the installer and nftables.service\'s star
       'systemctl show -P ControlGroup systemd-timesyncd.service', 'nft add element inet ccrc_testbox ntp_cg { "system.slice/systemd-timesyncd.service" }',
       'systemctl show -P ControlGroup ccrc-testbox.service',
       'systemctl show -P ControlGroup ccrc-testbox-tools.service', 'nft add element inet ccrc_testbox tools_cg { "system.slice/ccrc-testbox-tools.service" }',
+      'systemctl show -P ControlGroup ccrc-testbox-twg-staging.service',
       'systemctl start --no-block ccrc-testbox-egress.service',
     ]);
     expect(nftState(b)).toEqual([
@@ -972,6 +1073,8 @@ describe('firewall: the one load step the installer and nftables.service\'s star
 
 describe('egress: the allowlist\'s names into the firewall\'s sets, in one transaction (D-7409, D-7568)', () => {
   const EGRESS = path.join(PKG, 'bin', 'egress');
+  /** The firewall's file loaded, so the table declares this release's sets (Kit wave 23: the refresh lists them first). */
+  const loaded = (b: Box): void => { expect(sysCall(b, ['nft', '-f', path.join(PKG, 'nft', 'ccrc-testbox.nft')]).code).toBe(0); };
   it('replaces each row\'s two sets with its names\' addresses; a row with a name that did not resolve is kept as it was, and the unit fails', async () => {
     const b = makeBox(W);
     const names = path.join(b.fx, 'egress');
@@ -980,6 +1083,7 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     writeFileSync(path.join(hosts, 'ahostsv4-github.com'), '192.0.2.10      STREAM github.com\n192.0.2.10      DGRAM\n192.0.2.11      STREAM\n');
     writeFileSync(path.join(hosts, 'ahostsv6-github.com'), '2001:db8::10    STREAM github.com\n');
     writeFileSync(path.join(hosts, 'ahostsv4-nodejs.org'), '198.51.100.7    STREAM nodejs.org\n');
+    loaded(b);
     const r = await exec(EGRESS, [names], b.env);
     expect([r.code, r.stderr.trim()]).toEqual([1, 'ccrc-testbox-egress: storage.googleapis.com (chrome) did not resolve; its addresses are kept']);
     const tx = readFileSync(`${b.sysLog}.nft`, 'utf8');
@@ -988,9 +1092,11 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
       'add element inet ccrc_testbox github_v4 { 192.0.2.10, 192.0.2.11 }', 'add element inet ccrc_testbox github_v6 { 2001:db8::10 }',
       ...['registry', 'release'].flatMap((s) => [`flush set inet ccrc_testbox ${s}_v4`, `flush set inet ccrc_testbox ${s}_v6`]),
       'flush set inet ccrc_testbox nodejs_v4', 'flush set inet ccrc_testbox nodejs_v6', 'add element inet ccrc_testbox nodejs_v4 { 198.51.100.7 }',
-      'flush set inet ccrc_testbox osmirror_v4', 'flush set inet ccrc_testbox osmirror_v6', '',
+      'flush set inet ccrc_testbox osmirror_v4', 'flush set inet ccrc_testbox osmirror_v6',
+      // never the staging run's site: a refresh in the middle of a run would empty it
+      ...['twgfiles', 'twg', 'twgapi'].flatMap((s) => [`flush set inet ccrc_testbox ${s}_v4`, `flush set inet ccrc_testbox ${s}_v6`]), '',
     ].join('\n'));
-    expect(lines(b).filter((x) => x.startsWith('nft '))).toEqual(['nft -f -']);
+    expect(lines(b).filter((x) => x.startsWith('nft ')).slice(1)).toEqual(['nft list table inet ccrc_testbox', 'nft -f -']);
   });
 
   it('a name that resolves only to addresses its row already holds is resolved: a repeated host, and two hosts that share an address', async () => {
@@ -1002,6 +1108,7 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     writeFileSync(path.join(hosts, 'ahostsv4-a.testbox.invalid'), '192.0.2.30      STREAM a.testbox.invalid\n');
     writeFileSync(path.join(hosts, 'ahostsv6-a.testbox.invalid'), '2001:db8::30    STREAM a.testbox.invalid\n');
     writeFileSync(path.join(hosts, 'ahostsv6-b.testbox.invalid'), '2001:db8::30    STREAM b.testbox.invalid\n');
+    loaded(b);
     const r = await exec(EGRESS, [names], b.env);
     expect([r.code, r.stderr]).toEqual([0, '']);
     const tx = readFileSync(`${b.sysLog}.nft`, 'utf8').split('\n');
@@ -1032,18 +1139,190 @@ describe('egress: the allowlist\'s names into the firewall\'s sets, in one trans
     expect(lines(b)).toEqual([]);
   });
 
+  it('over an install from before the staging run, it goes on filling the row and the sets that install has, and fails nothing (a tool sync brings the script, Apply release the rest)', async () => {
+    const b = makeBox(W);
+    const old = path.join(b.fx, 'before.nft');
+    writeFileSync(old, read(path.join(PKG, 'nft', 'ccrc-testbox.nft')).split('\n').filter((l) => !/twgfiles|twgapi|twgsite|twg_cg/.test(l)).join('\n'));
+    expect(sysCall(b, ['nft', '-f', old]).code).toBe(0);
+    const names = path.join(b.fx, 'egress');
+    writeFileSync(names, 'twg\tteamwork-graph.atlassian.com\n');
+    writeFileSync(path.join(b.env.TBS_HOSTS!, 'ahostsv4-teamwork-graph.atlassian.com'), '192.0.2.40      STREAM teamwork-graph.atlassian.com\n');
+    const r = await exec(EGRESS, [names], b.env);
+    expect([r.code, r.stderr]).toEqual([0, '']);
+    for (const row of ['twgfiles', 'twgapi']) expect(r.stdout).toContain(`${row} waits for the installer (Apply release)`);
+    const tx = readFileSync(`${b.sysLog}.nft`, 'utf8');
+    expect(tx).toContain('add element inet ccrc_testbox twg_v4 { 192.0.2.40 }');
+    expect(tx).not.toMatch(/twgfiles|twgapi|twgsite/);
+  });
+
   it('its rows are the firewall\'s and the installer\'s', () => {
     const rows = /^ROWS=\(([^)]*)\)$/m.exec(read(EGRESS))?.[1]?.split(' ');
-    expect(rows).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror']);
+    expect(rows).toEqual(['github', 'registry', 'release', 'nodejs', 'chrome', 'osmirror', 'twgfiles', 'twg', 'twgapi']);
     // The installer's egress names are a step of deploy/testbox/box-steps (`tbs_egress_names`), which it and the updater call.
     for (const r of rows ?? []) expect(read(path.join(PKG, 'box-steps')), r).toContain(`"${r}"$'\\t'`);
   });
 });
 
+describe('twg-staging-net: root\'s two steps around the Atlassian CLI\'s staging run (Kit wave 23, slice 4)', () => {
+  const SITE = 'project-a.atlassian.net';
+  /** A run root as the installer leaves it, a firewall that logs its batches, says its count and lists the site's sets, and a resolver of one
+   *  site. `foreign` is the path under the run root that `ls` shows as another user's; `sets` is which of the site's sets hold an address when
+   *  they are listed, both unless the case says so; `keeps`: a file is not removed; `stuck`: the firewall takes no batch. */
+  const netBox = (o: { count?: string; foreign?: string; sets?: string; keeps?: boolean; stuck?: boolean } = {}) => {
+    const dir = realpathSync(mkTmp('ccrc-twg-net-'));
+    const root = path.join(dir, 'box');
+    for (const d of ['specs', 'out/twg-staging']) mkdirSync(path.join(root, d), { recursive: true, mode: 0o750 });
+    const bin = path.join(dir, 'bin');
+    mkdirSync(bin);
+    const script = (name: string, body: string): string => { const f = path.join(bin, name); writeFileSync(f, `#!/usr/bin/env bash\n${body}`, { mode: 0o755 }); chmodSync(f, 0o755); return f; };
+    const sys = script('sys', `printf '%s\\n' "$*" >> "${dir}/calls"
+case "$1 $2" in
+  'nft -f') if [ -n "$STUCK" ]; then cat > /dev/null; echo 'nft: refused' >&2; exit 1; fi; cat >> "${dir}/nft" ;;
+  'nft list') case $3 in
+    chain) [ -z "$COUNT" ] || printf '\\t\\tsocket cgroupv2 level 2 @twg_cg counter packets %s bytes 60\\n' "$COUNT" ;;
+    set) printf 'table inet ccrc_testbox {\\n\\tset other_v4 {\\n\\t\\telements = { 192.0.2.99 }\\n\\t}\\n\\tset %s {\\n\\t\\ttype ipv4_addr\\n' "$6"
+      case " $SETS " in *" $6 "*) printf '\\t\\telements = { 192.0.2.50 }\\n' ;; esac
+      printf '\\t}\\n}\\n' ;;
+  esac ;;
+  'rm -f') if [ -n "$KEEPS" ]; then echo 'rm: refused' >&2; exit 1; fi; exec "$@" ;;
+  'getent ahostsv4') [ "$3" = ${SITE} ] && printf '192.0.2.50 STREAM\\n192.0.2.50 DGRAM\\n192.0.2.51 STREAM\\n' ;;
+  'getent ahostsv6') [ "$3" = ${SITE} ] && printf '2001:db8::50 STREAM\\n' ;;
+  *) exec "$@" ;;
+esac
+`);
+    script('ls', `for a; do :; done
+case $a in .) at=$PWD ;; /*) at=$a ;; *) at=$PWD/$a ;; esac
+if [ "$at" = "$FOREIGN" ]; then /bin/ls "$@" | awk '{ $3 = $3 + 1; print }'; else exec /bin/ls "$@"; fi
+`);
+    const names = path.join(dir, 'names');
+    writeFileSync(names, '');
+    const at = (f: string): string => path.join(root, f);
+    const input = (text: string): void => writeFileSync(at('specs/twg-staging'), text, { mode: 0o640 });
+    input(`run\tfull\nsite\t${SITE}\nproject\tPROJA\n`);
+    const go = (what: 'open' | 'close') => exec(path.join(PKG, 'bin', 'twg-staging-net'), what === 'open' ? [what, root, names] : [what, root],
+      { PATH: `${bin}:${process.env['PATH'] ?? ''}`, TB_SYS: sys, COUNT: o.count ?? '', FOREIGN: o.foreign === undefined ? '' : at(o.foreign), SETS: o.sets ?? 'twgsite_v4 twgsite_v6', KEEPS: o.keeps === true ? 'yes' : '', STUCK: o.stuck === true ? 'yes' : '' });
+    return { dir, root, at, input, go, nft: () => read(path.join(dir, 'nft')), dropped: () => read(at('out/twg-staging/dropped')), calls: () => read(path.join(dir, 'calls')) };
+  };
+  const SHUT = 'flush set inet ccrc_testbox twgsite_v4\nflush set inet ccrc_testbox twgsite_v6\n';
+  const OPENED = `${SHUT}add element inet ccrc_testbox twgsite_v4 { 192.0.2.50, 192.0.2.51 }\nadd element inet ccrc_testbox twgsite_v6 { 2001:db8::50 }\n`;
+
+  it('opens the one site the start names once the count is written, and closes it with both counts', async () => {
+    const b = netBox({ count: '7' });
+    const opened = await b.go('open');
+    expect([opened.code, opened.stdout]).toEqual([0, '']);
+    expect(opened.stderr).not.toContain('twg-staging-net:');
+    expect([b.nft(), b.dropped()]).toEqual([OPENED, 'before\t7\n']);
+    expect((await b.go('close')).code).toBe(0);
+    expect([b.nft(), b.dropped()]).toEqual([`${OPENED}${SHUT}`, 'before\t7\nafter\t7\n']);
+  });
+
+  it('a count that cannot be read has no line, and stops nothing', async () => {
+    const b = netBox();
+    expect((await b.go('open')).code).toBe(0);
+    expect([b.nft(), b.dropped()]).toEqual([OPENED, '']);
+    expect((await b.go('close')).code).toBe(0);
+    expect(b.dropped()).toBe('');
+  });
+
+  it('writes no second count when the site\'s two sets are empty at the stop, since only a reload of the firewall in between empties them; one that holds an address is enough', async () => {
+    for (const [sets, says] of [['', 'before\t0\n'], ['twgsite_v4', 'before\t0\nafter\t0\n'], ['twgsite_v6', 'before\t0\nafter\t0\n']] as const) {
+      const b = netBox({ count: '0', sets });
+      expect((await b.go('open')).code).toBe(0);
+      expect((await b.go('close')).code).toBe(0);
+      expect(b.dropped(), sets).toBe(says);
+      expect(b.nft(), 'and the sets are looked at before they are emptied').toBe(`${OPENED}${SHUT}`);
+      const calls = b.calls().split('\n');
+      expect(calls.findIndex((l) => l.startsWith('nft list set '))).toBeLessThan(calls.lastIndexOf('nft -f -'));
+    }
+  });
+
+  it('takes the start\'s values away at every stop, so a unit started again by itself opens nothing', async () => {
+    const b = netBox({ count: '7' });
+    expect((await b.go('open')).code).toBe(0);
+    expect((await b.go('close')).code).toBe(0);
+    expect(readdirSync(b.at('specs'))).toEqual([]);
+    const again = await b.go('open');
+    expect(again.code).toBe(1);
+    expect(again.stderr).toContain('start\'s values');
+    expect(b.nft(), 'the site stays shut').toBe(`${OPENED}${SHUT}${SHUT}`);
+    expect((await b.go('close')).code, 'and a stop that finds none is no fault').toBe(0);
+  });
+
+  it.each<[string, { keeps?: boolean; foreign?: string }, string, (b: ReturnType<typeof netBox>) => void]>([
+    ['a removal that fails', { keeps: true }, 'were not removed', () => undefined],
+    ['values of another user', { foreign: 'specs/twg-staging' }, 'were left', () => undefined],
+    ['a link in their place', {}, 'were left', (b) => { const other = path.join(b.dir, 'other'); writeFileSync(other, 'x'); rmSync(b.at('specs/twg-staging')); symlinkSync(other, b.at('specs/twg-staging')); }],
+  ])('%s fails the stop with a line that says so, once the site is closed and both counts are written', async (_name, o, why, spoil) => {
+    const b = netBox({ count: '7', ...o });
+    writeFileSync(b.at('out/twg-staging/dropped'), 'before\t7\n');
+    spoil(b);
+    const r = await b.go('close');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(why);
+    expect(r.stderr).toContain('could serve another run');
+    expect(b.nft()).toBe(SHUT);
+    expect(b.dropped()).toBe('before\t7\nafter\t7\n');
+    expect(readdirSync(b.at('specs'))).toEqual(['twg-staging']);
+  });
+
+  it('a site that the firewall does not close fails the stop with a line that says so, once the values are gone, and leaves no second count', async () => {
+    const b = netBox({ count: '7', stuck: true });
+    writeFileSync(b.at('out/twg-staging/dropped'), 'before\t7\n');
+    const r = await b.go('close');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("the site's addresses are not closed");
+    expect(readdirSync(b.at('specs'))).toEqual([]);
+    expect(b.dropped()).toBe('before\t7\n');
+  });
+
+  it.each<[string, string, (b: ReturnType<typeof netBox>) => void, string?]>([
+    ['a start that names two sites', 'two sites', (b) => b.input(`site\t${SITE}\nsite\tproject-b.atlassian.net\n`)],
+    ['a start that names none', 'no site', (b) => b.input('run\tfull\n')],
+    ['a site elsewhere', 'no site', (b) => b.input('site\texample.invalid\n')],
+    ['a site that would end the batch', 'no site', (b) => b.input('site\ta.atlassian.net } flush\n')],
+    ['a site that does not resolve', 'did not resolve', (b) => b.input('site\tproject-b.atlassian.net\n')],
+    ['a link for the start\'s values', 'start\'s values', (b) => { const other = path.join(b.dir, 'other'); writeFileSync(other, `site\t${SITE}\n`); rmSync(b.at('specs/twg-staging')); symlinkSync(other, b.at('specs/twg-staging')); }],
+    ['start\'s values anybody may write', 'start\'s values', (b) => chmodSync(b.at('specs/twg-staging'), 0o666)],
+    ['start\'s values of another user', 'start\'s values', () => undefined, 'specs/twg-staging'],
+    ['a specs directory that is a link', 'specs', (b) => { const other = path.join(b.dir, 'other'); cpSync(b.at('specs'), other, { recursive: true }); rmSync(b.at('specs'), { recursive: true }); symlinkSync(other, b.at('specs')); }],
+    ['a specs directory anybody may write', 'specs', (b) => chmodSync(b.at('specs'), 0o757)],
+    ['an output directory that is a link', 'out/twg-staging', (b) => { const other = path.join(b.dir, 'other'); mkdirSync(other); rmSync(b.at('out/twg-staging'), { recursive: true }); symlinkSync(other, b.at('out/twg-staging')); }],
+    ['an output directory of another user', 'out/twg-staging is not', () => undefined, 'out/twg-staging'],
+    ['an output directory anybody may write', 'out/twg-staging is not', (b) => chmodSync(b.at('out/twg-staging'), 0o757)],
+    ['a report file that is a link', 'report file is a link', (b) => symlinkSync(path.join(b.dir, 'other'), b.at('out/twg-staging/stdout'))],
+  ])('%s fails the unit\'s start, with the site closed and nothing written', async (_name, why, spoil, foreign) => {
+    const b = netBox({ count: '7', ...(foreign === undefined ? {} : { foreign }) });
+    spoil(b);
+    const r = await b.go('open');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain(why);
+    expect(r.stdout, 'standard output is the report').toBe('');
+    expect(b.nft()).toBe(SHUT);
+    expect(b.dropped()).toBe('');
+    expect(readdirSync(b.root).filter((f) => f.startsWith('.twg'))).toEqual([]);
+  });
+
+  it('makes the counts\' file in the run root and moves it in, so a link the service left there is replaced and its target untouched; and it takes no `before` of another user\'s', async () => {
+    const b = netBox({ count: '7' });
+    const other = path.join(b.dir, 'other');
+    writeFileSync(other, 'before\t1\n');
+    symlinkSync(other, b.at('out/twg-staging/dropped'));
+    expect((await b.go('close')).code).toBe(0);
+    expect(read(other)).toBe('before\t1\n');
+    expect(b.dropped(), 'and no count is taken through the link').toBe('after\t7\n');
+    expect(b.calls()).toContain(`mktemp ${b.root}/.twg-dropped.`);
+    expect(readdirSync(b.root).sort()).toEqual(['out', 'specs']);
+    const f = netBox({ count: '7', foreign: 'out/twg-staging/dropped' });
+    writeFileSync(f.at('out/twg-staging/dropped'), 'before\t1\n');
+    expect((await f.go('close')).code).toBe(0);
+    expect(f.dropped()).toBe('after\t7\n');
+  });
+});
+
 describe('the counted exits (D-7409)', () => {
-  it('system units 8, slices 3, polkit rules 1, EnvironmentFile= lines 0, and the box config file a box reader reads is one', () => {
+  it('system units 10, slices 3, polkit rules 1, EnvironmentFile= lines 0, and the box config file a box reader reads is one', () => {
     const files = existsSync(SYSTEMD) ? readdirSync(SYSTEMD) : [];
-    expect(files.filter((f) => /\.(service|timer)$/.test(f)).length).toBe(8);
+    expect(files.filter((f) => /\.(service|timer)$/.test(f)).length).toBe(10);
     expect(files.filter((f) => f.endsWith('.slice')).length).toBe(3);
     expect(existsSync(path.join(PKG, 'polkit')) ? readdirSync(path.join(PKG, 'polkit')).filter((f) => f.endsWith('.rules')) : []).toEqual(['50-ccrc-testbox.rules']);
     const ins = read(path.join(PKG, 'install.sh'));

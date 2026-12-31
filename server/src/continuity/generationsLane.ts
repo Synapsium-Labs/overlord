@@ -34,13 +34,15 @@
 // (`probeRows`), and `probeSchedule` (L1) says which graded round to feed the machine and which round to open: the feed goes
 // through the same apply loop as the card read (`applyFedEvents`), so only a step the machine reports `changed` is written,
 // and the round is composed by `probeRound` (L1) over a snapshot (`roundSnapshotOf`: the carded one for a start round, the
-// newest the conversation read for a compaction round; read back by `snapshotFactsOf`), or, for a spot round,
-// over the notes it wrote and the mail it was sent since it entered its state (`spotFactsOf`), and opened through the store
+// newest the conversation read for every other one; read back by `snapshotFactsOf`), cut to what that read showed
+// (`shownFactsOf`, #5670), and for a spot round to the shown notes it wrote and mail it was sent since it entered its state
+// (`spotFactsOf`), and opened through the store
 // (`openRound`, one open round per generation, compared and set there). A spot round is RECORDED ONLY: no mail announces it
 // in this piece (the coordinator's ruling, slug spot-mail-waits-on-the-renewal-act), so the lane still sends nothing. The
 // graded compaction rounds give `renewalDue` its `probe-failed` input (`probeFailedUnfixedOf`). A composition with no question
-// opens nothing; a start round's over a measured snapshot is fed passed, the card read standing as the proof (`emptyRoundFeed`,
-// wave 350: before, `probing` had no exit but its deadline), and every other is remembered by its key (`emptyTryKey`, in `emptyTries`, one per round kind) so it is neither drawn
+// opens nothing; a `probing` start round's over a measured snapshot, and one over a read with no record of what it showed, is not
+// measured, so its session goes back to work not verified (`emptyRoundFeed`, #5670), and every other is remembered by its read
+// and its key (`emptyTryKey`, in `emptyTries`, one per round kind) so it is neither drawn
 // nor logged again until the key changes (review 2063 F4); a compaction round remembered so does not hold the spot branch
 // (`compactionStalled`, review 2068 F4). The compactions that open a round are those that BEGAN in its window
 // (`compactionsBegunSince`, review 2068 F7), and a usage reading counts after a compaction only when it is newer than the
@@ -54,8 +56,9 @@
 // reports `changed` is written, and its acts (`actsOfStep`) are PLANNED, never taken here: while `continuity` is live the
 // caller hands them to `runRenewalActs` (`renewalActs.ts`), and in shadow each step is recorded in the log instead, its
 // actions named, so shadow sends nothing and holds nothing (`state` stays `active`; the walk moves `shadowState`). A
-// `clearing` generation's `renew` is owed by `renewOwed` from the calls the acts claimed, so a retry waits for the next pass
-// and its receipt read. After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
+// `clearing` generation's `renew` is owed by `renewDue` from the calls the acts claimed, so a retry waits for the next pass
+// and its receipt read, and one after a refusal that waits (#5670) for a session this pass read as idle.
+// After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
 // while live plans its mail, and so does a start round still unanswered a lane period after it opened (`startNoticeOf`, wave
 // 350, the start probe race: the round opens on the pass that feeds the card read, after a session that obeys its first
 // prompt has already asked, so the probe door answers `probe-not-yet-open` until then and the notice catches the rest).
@@ -68,8 +71,8 @@
 // `renewalInputsOf` spreads them over its `W1` defaults, so a field no producer answers keeps `W1`.
 import { CONTINUITY_LANE, laneArmGate } from '../../../shared/lane-arm.js';
 import { failedChecksOf, unheldChecksOf } from '../../../shared/launch-check.js';
-import { RENEWAL_LANE_PERIOD_MS, RENEWAL_MODE_DEFAULT, SOFT_BUDGET, noteKeyText, type ProbeRoundKind } from '../../../shared/continuity.js';
-import { CARD_MAIL_MAX, type CardFacts, type CardMail, type CardNote } from '../../../shared/continuity-card.js';
+import { RENEWAL_LANE_PERIOD_MS, RENEWAL_MODE_DEFAULT, SOFT_BUDGET, type ProbeRoundKind } from '../../../shared/continuity.js';
+import type { CardFacts, CardShown } from '../../../shared/continuity-card.js';
 import { OVERLORD_OPERATOR_MARK } from '../../../shared/operatorMessages.js';
 import { familyClassOf } from '../../../shared/models.js';
 import { orgRelation } from '../../../shared/accountOrg.js';
@@ -87,16 +90,17 @@ import { observeTime, observedStepCapMs, type ObservedGap } from '../time/observ
 import type { MeasuredStat } from '../io.js';
 import type { UsageRead } from '../usage.js';
 import { compactionInFlight, compactionsBegunSince, compactionsSince, newestCompactionAt, type CompactionsRead } from './compactions.js';
-import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, type GenRow, type MintInput } from './continuityStore.js';
+import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, provenNow, type GenRow, type MintInput } from './continuityStore.js';
 import { renewNowStands, renewalModeOf } from './renewNow.js';
 import { precompactField, precompactFieldReadsCount, precompactRetractions } from './precompact.js';
 import { markAges, markProgrammesOf, operatorQuietOf } from './operatorMark.js';
-import { generationStep, type GenEvent } from './generationMachine.js';
-import { snapshotFactsOf } from './card.js';
+import { endsConversation, generationStep, type GenEvent } from './generationMachine.js';
+import type { NotVerifiedWord } from '../../../shared/sessionGeneration.js';
+import { shownFactsOf, snapshotFactsOf } from './card.js';
 import { probeRound } from './probes.js';
 import {
-  compactionWindowStart, emptyRoundFeed, emptyTryKey, probeSchedule, roundSnapshotOf, roundsOf, spotFactsOf, startNoticeOf, startPassedEvent,
-  type CtxReading, type ProbeScheduleInput,
+  compactionWindowStart, emptyRoundFeed, emptyTryKey, laterCheckWanted, probeSchedule, roundSnapshotOf, roundsOf, spotFactsOf, startNoticeOf, startPassedEvent,
+  unmeasuredWordOf, type CtxReading, type ProbeScheduleInput,
 } from './probeSchedule.js';
 import type { StartRow } from '../../../shared/continuity.js';
 import {
@@ -116,10 +120,10 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  actsOfStep, beforeDeadline, liveCheckDebt, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
-  renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
+  reminderWithheld, renewDue, standingActs, waitStopWords, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
 import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
@@ -142,10 +146,14 @@ export const RENEW_REQUEST_BATCH = 200;
 export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'liveGenerations' | 'mintGeneration' | 'advanceObserved'
   | 'setGenerationDue' | 'clearShadowWalk' | 'generationsCursor' | 'advanceCursor' | 'laneArmSetting' | 'openCoordinatorIds'
   | 'run' | 'bindingRunsOf' | 'cardReadOfStart' | 'stepGeneration' | 'probeRows' | 'openRound' | 'snapshotFacts' | 'liveNotes'
-  | 'designationRead' | 'mailForRecipient' | 'handoverOf' | 'softRenewalsOf' | 'recordSoftRenewal' | 'renewCallsOf' | 'itemsTitledFrom'
+  | 'designationRead' | 'handoverOf' | 'softRenewalsOf' | 'recordSoftRenewal' | 'renewCallsOf' | 'itemsTitledFrom'
   | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
+  // #5670: a refused renewal's deadline, kept as its stored calls say
+  | 'keepClearingDeadline'
+  // #5670: the live check the Overlord owes, and the record of a live pass
+  | 'liveCheck' | 'recordLivePass' | 'settleLiveCheck'
   // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
   | 'renewEpisodeBefore'
   // renewal readings PR H: the account hold's one write here, and the sandbox check's read of the newest start's report
@@ -331,9 +339,10 @@ export interface GenerationsResult {
   /** Graded probe rounds fed to the machine as a written step, and rounds opened (the probes piece). */
   readonly probesFed: number;
   readonly roundsOpened: number;
-  /** Start rounds that composed no question (wave 350, `emptyRoundFeed`): fed passed over a measured snapshot, and left waiting
-   *  because failed reads made them empty. Two counts, never one, so neither side is folded into the other. */
-  readonly emptyStarts: { readonly passed: number; readonly waiting: number };
+  /** Start checks that asked nothing (`emptyRoundFeed`): not measured, with nothing fair to ask or no record of what the read
+   *  showed (#5670), and left waiting because failed reads made them empty. Two counts, never one, so neither side is folded into
+   *  the other. */
+  readonly emptyStarts: { readonly unmeasured: number; readonly waiting: number };
   /** The acts this pass planned (live only; the caller takes them), the steps it recorded in shadow (log lines, each naming
    *  the would-be acts), and the due generations whose renewal waited, by why. */
   readonly planned: readonly PlannedAct[];
@@ -366,7 +375,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
   const gaps: (ObservedGap & { identity: string })[] = [];
   let read = 0; let minted = 0; let firstMinted = 0; let held = 0; let superseded = 0; let due = 0; let blind = 0; let cleared = 0;
   let cardRead = 0; let probesFed = 0; let roundsOpened = 0; let emptyRounds = 0;
-  const emptyStarts = { passed: 0, waiting: 0 };
+  const emptyStarts = { unmeasured: 0, waiting: 0 };
   let stopped = false;
   const planned: PlannedAct[] = [];
   const retract: string[] = [];
@@ -388,7 +397,14 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // The pre-step row holds both the walk's written column and the probe count that `degrade` resets (review 2183 F8).
     const { column } = effectiveGeneration(gen, live);
     if (probesFailedTwiceOf({ role: gen.role, from, event, view: gen, next: step.next.state, column })) latchProbes(gen);
-    if (live) { for (const act of actsOfStep(step.actions, from, event, about)) planned.push({ target: targetOf(gen), act }); return; }
+    if (live) {
+      for (const act of actsOfStep(step.actions, from, event, about)) {
+        // #5670: the step has spent the window's one reminder, so what withholds it is said once, by whichever process took the step.
+        const withheld = act.kind === 'renudge-card' ? reminderWithheld(from, gen.promptWrite) : null;
+        if (withheld === null) planned.push({ target: targetOf(gen), act }); else deps.log(`ccrc-server: renewal: ${gen.sessionId} n=${gen.n}: ${withheld}`);
+      }
+      return;
+    }
     const line = shadowLine(gen, from, step, event);
     recorded.push(line);
     deps.log(line);
@@ -417,8 +433,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       deps.log(`ccrc-server: generations: ${r.session ?? 'a session'}'s item for a programme left behind could not be raised: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null) => {
-    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt);
+  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null, _registry = undefined, debt = null) => {
+    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt, debt);
     if (!w.changed && w.why === 'stamp-refused') deps.log(`ccrc-server: generations: generation ${id}'s step was not written: the sequence refused its line`);
     const line = w.changed && w.rebound !== undefined ? reboundLine(id, w.rebound) : null;
     if (line !== null) deps.log(line);
@@ -657,26 +673,49 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
 
   // ---- THE PROBES: each generation's graded round fed, its next round opened, its `probe-failed` input kept for THREE.
   const probeFailed = new Map<number, Reading<boolean>>();
+  // #5670: the first start checks that could not be composed this pass because a read failed: at the time limit they end not
+  // measured (FOUR), since nothing was ever asked of the session.
+  const startUnread = new Set<number>();
   const forProbes = coord.liveGenerations();
   if (!forProbes.ok) fail('generations', forProbes.detail, 'no probe round is fed or opened');
   else {
     const events: FedEvent[] = [];
+    // #5670: the Overlord's passed start rounds, each offered to the owed live check once its own proof is written below.
+    const passes: { readonly genId: number; readonly roundId: string }[] = [];
+    // A lost record is stored as a debt before any pass is offered, so no check that passed before the loss pays for it.
+    if (coord.settleLiveCheck(now).changed) deps.log('ccrc-server: generations: the record of the Overlord\'s live check was lost, so a live check is owed from now');
     for (const g of forProbes.rows) {
       const rows = coord.probeRows(g.id);
       if (!rows.ok) { fail('probes', rows.detail, `generation ${g.id}'s probes wait for the next pass, and`); continue; }
-      const rounds = roundsOf(rows.rows);
+      const eff = effectiveGeneration(g, live);
+      // #5670: a live walk, or a session under live renewal, counts live checks only, for its rounds and for its stored proof.
+      const liveOnly = eff.column === 'state';
+      const proven = provenNow(g, live);
+      const rounds = roundsOf(rows.rows, liveOnly);
       const card = coord.cardReadOfStart(g.startId);
       const newestRead: Reading<string | null> = card.ok ? { kind: 'measured', value: card.read?.snapshotId ?? null } : later(card.detail);
       const tried = deps.emptyTries.get(g.id);
       const compSnap = roundSnapshotOf('compaction', g.snapshotId, newestRead);
-      const eff = effectiveGeneration(g, live);
+      // A try is remembered with the read it was composed over (#5670), so a re-read of the same card is asked about again.
+      const tryKey = (readId: number | undefined, k: string): string => `${k}@${readId ?? ''}`;
+      const newestId = card.ok ? card.read?.id : undefined;
+      const lastStart = rounds.filter((r) => r.kind === 'start').at(-1);
+      // A generation that was proven before its round passed pays the debt here, so no further check opens on this same pass.
+      if (live && g.identity === 'overlord' && lastStart?.verdict === 'passed') coord.recordLivePass(g.id, lastStart.roundId, now);
+      const check = g.identity === 'overlord' ? coord.liveCheck() : null;
+      if (check !== null && lastStart?.verdict === 'passed') passes.push({ genId: g.id, roundId: lastStart.roundId });
+      // A degraded generation takes the late proof's own path; what it is told here is only that a live check is owed.
+      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(proven, g.id, live, check);
       const s = probeSchedule({
         state: eff.state, probeRounds: g.probeRounds, rounds,
         cardReadAt: card.ok ? { kind: 'measured', value: card.read?.at ?? null } : later(card.detail),
-        ...probeReadings(input.readings.get(g.id), compactionWindowStart(g.enteredAt, rounds), now),
-        compactionStalled: compSnap.kind === 'measured' && tried?.get('compaction') === emptyTryKey('compaction', compSnap.value, null, null),
+        ...probeReadings(input.readings.get(g.id), compactionWindowStart(g.enteredAt, rounds, eff.state === 'active' ? g.enteredAt : Infinity), now),
+        compactionStalled: compSnap.kind === 'measured' && tried?.get('compaction') === tryKey(newestId, emptyTryKey('compaction', compSnap.value, null, null)),
         // Wave 356: a degraded generation's late proof is scheduled over its stay and a read of its current card.
         degradedSince: g.enteredAt, cardReadCurrent: card.ok && card.read?.current === true,
+        // #5670: a running generation that is not verified, or an Overlord that owes a live check, is asked again on its next read.
+        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven,
+          stalled: compSnap.kind === 'measured' && tried?.get('start') === tryKey(newestId, emptyTryKey('start', compSnap.value, null, null)) } }),
       });
       probeFailed.set(g.id, s.probeFailedUnfixed);
       // A start round the session has not picked up a lane period after it opened is announced while live (wave 350, the start
@@ -687,25 +726,66 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       // A graded round answered at or after the state's deadline is not fed: the deadline wins (m6).
       const fedAt = rounds.filter((r) => r.kind === 'start')[g.probeRounds]?.answeredAt ?? now;
       if (s.feed !== null && beforeDeadline(fedAt, eff.deadlineAt)) {
-        events.push({ gen: g, event: s.feed.passed ? startPassedEvent(eff.state, s.feed.lateProof) : { kind: 'probes', passed: false }, card: null });
+        const event: GenEvent = 'unmeasured' in s.feed
+          ? { kind: 'probes-unmeasured', why: unmeasuredWordOf(rows.rows.filter((r) => r.roundId === (s.feed as { unmeasured: string }).unmeasured), liveOnly) }
+          : s.feed.passed ? startPassedEvent(eff.state, s.feed.lateProof) : { kind: 'probes', passed: false };
+        events.push({ gen: g, event, card: null });
       }
       if (s.open === null) continue;
       const waits = `generation ${g.id}'s ${s.open.kind} round waits for the next pass, and`;
-      const snap = roundSnapshotOf(s.open.kind, g.snapshotId, newestRead, eff.state === 'degraded');
-      if (snap.kind !== 'measured') { fail('card-reads', snap.why, waits); continue; }
       const spot = s.open.kind === 'spot';
-      // A start or compaction try is keyed by its snapshot before its facts are read; a spot try by the rows it is drawn from.
-      if (!spot && tried?.get(s.open.kind) === emptyTryKey(s.open.kind, snap.value, null, null)) continue;
-      const facts = probeFactsOf(coord, g, s.open.kind, snap.value, now);
-      if (typeof facts === 'string') { fail('probes', facts, waits); continue; }
-      const key = emptyTryKey(s.open.kind, snap.value, s.open.depthTokens, spot ? facts : null);
+      // #5670: the read a check rests on. The first start round keeps the first read of the card its generation left `carded` with
+      // (`cardReadOfStart`'s `through`); every other check follows the newest, the second start round and a later one too, since each
+      // waited for it.
+      const starting = s.open.kind === 'start' && eff.state === 'probing';
+      const first = starting && g.probeRounds === 0;
+      const base = !first ? card : g.cardHash === null || g.snapshotId === null ? { ok: true as const, read: null }
+        : coord.cardReadOfStart(g.startId, { hash: g.cardHash, snapshotId: g.snapshotId });
+      const unread = (what: 'card-reads' | 'probes', why: string): void => { if (first) startUnread.add(g.id); fail(what, why, waits); };
+      if (!base.ok) { unread('card-reads', base.detail); continue; }
+      // A start check with no read behind it at all is a card never read: it waits, said once, and the time limit fails it as before.
+      if (starting && base.read === null) {
+        if (tried?.get('start') !== NO_READ_BEHIND) {
+          deps.emptyTries.set(g.id, new Map(tried).set('start', NO_READ_BEHIND));
+          deps.log(`ccrc-server: generations: generation ${g.id}'s start check found no card read behind it, so it waits, and its time limit fails it unless one is found`);
+        }
+        continue;
+      }
+      const snap = roundSnapshotOf(s.open.kind, g.snapshotId, newestRead, !first);
+      if (snap.kind !== 'measured') { unread('card-reads', snap.why); continue; }
+      const readId = base.read?.id;
+      // A start or compaction try is keyed by its read and snapshot before its facts are read; a spot try by the rows it is drawn from.
+      if (!spot && tried?.get(s.open.kind) === tryKey(readId, emptyTryKey(s.open.kind, snap.value, null, null))) { if (first) startUnread.add(g.id); continue; }
+      // A read with no record of what it showed is asked nothing: a start check over it is not measured, and any other is not asked.
+      const shown = base.read?.shown ?? null;
+      const notMeasured = (why: NotVerifiedWord): boolean => {
+        if (!starting || !beforeDeadline(now, eff.deadlineAt)) return false;
+        emptyStarts.unmeasured += 1;
+        events.push({ gen: g, event: { kind: 'probes-unmeasured', why }, card: null });
+        deps.log(`ccrc-server: generations: generation ${g.id}'s start check was not measured (${why}), so ${g.probeRounds >= 1 ? 'its renewal fails: its earlier answer was wrong' : 'its session is not verified'}`);
+        return true;
+      };
+      // The facts first: ones that do not read are tried again until the time limit, whatever else is missing. No recorded read is
+      // none that failed: it holds no record of what was shown.
+      const stored = base.read === null ? null : storedFactsOf(coord, g, base.read.snapshotId, now);
+      if (typeof stored === 'string') { unread('probes', stored); continue; }
+      if (stored === null || shown === null) {
+        const key = tryKey(readId, emptyTryKey(s.open.kind, snap.value, s.open.depthTokens, null));
+        if (tried?.get(s.open.kind) === key) continue;
+        emptyRounds += 1;
+        if (!notMeasured('no-record')) deps.emptyTries.set(g.id, new Map(tried).set(s.open.kind, key));
+        continue;
+      }
+      const facts = probeFactsOf(coord, g, s.open.kind, stored, shown, now);
+      if (typeof facts === 'string') { unread('probes', facts); continue; }
+      const key = tryKey(readId, emptyTryKey(s.open.kind, snap.value, s.open.depthTokens, spot ? facts : null));
       if (tried?.get(s.open.kind) === key) continue;
       const composed = probeRound(g.role, facts, deps.entropy, s.open.kind);
       const w = coord.openRound({
         roundId: `r-${deps.entropy.uuid()}`, sessionId: g.sessionId, generationId: g.id, kind: s.open.kind,
         questions: composed.questions.map((q) => ({ qid: q.id, cls: q.cls, question: q.text, choices: q.choices, expected: q.expected })),
         snapshotId: snap.value, depthTokens: s.open.depthTokens, modelClass: spot && g.model !== null ? familyClassOf(g.model) : null,
-        roundUnmeasured: composed.unmeasured, askedAt: now, supersedes: s.open.supersedes,
+        roundUnmeasured: composed.unmeasured, askedAt: now, supersedes: s.open.supersedes, askedLive: live,
       });
       // Only this kind's memo is forgotten: a remembered empty compaction try outlives a spot round (review 2103 F4).
       if (w.ok) {
@@ -715,27 +795,26 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       }
       else if (w.kind === 'empty') {
         emptyRounds += 1;
-        // An empty start round over a measured snapshot is fed passed (`emptyRoundFeed`, wave 350), never remembered, so a step
+        // A start check with nothing fair to ask is not measured (`emptyRoundFeed`, #5670), never remembered in `probing`, so a step
         // the store refuses is composed and fed again next pass; one that failed reads made empty waits, said once, and every
-        // other empty try is remembered as before.
+        // other empty try is remembered: a later check's too, so its read is asked about once.
         const empty = emptyRoundFeed(s.open.kind, composed.unmeasured);
-        if (empty.kind === 'pass' && beforeDeadline(now, eff.deadlineAt)) {
-          emptyStarts.passed += 1;
-          const readAt = card.ok ? card.read?.at : undefined;
-          events.push({ gen: g, event: startPassedEvent(eff.state, readAt === undefined ? undefined : { readAt, passedAt: now }), card: null });
-          deps.log(`ccrc-server: generations: generation ${g.id}'s start round had nothing to ask over a measured snapshot, so its card read stands as the proof (wave 350)`);
-        } else {
+        if (empty.kind !== 'not-measured' || !notMeasured('nothing-fair')) {
           deps.emptyTries.set(g.id, new Map(tried).set(s.open.kind, key));
           if (empty.kind === 'wait-unmeasured') {
             emptyStarts.waiting += 1;
-            const unread = composed.skipped.filter((k) => k.unmeasured).map((k) => `${k.cls}: ${k.why}`).join('; ');
-            deps.log(`ccrc-server: generations: generation ${g.id}'s start round had nothing to ask because its snapshot's reads failed (${unread}), so it waits as an unmeasured round does (wave 350)`);
+            if (first) startUnread.add(g.id);
+            const failed = composed.skipped.filter((k) => k.unmeasured).map((k) => `${k.cls}: ${k.why}`).join('; ');
+            deps.log(`ccrc-server: generations: generation ${g.id}'s start round had nothing to ask because its snapshot's reads failed (${failed}), so it waits as an unmeasured round does (wave 350)`);
           }
         }
       }
       else if (w.kind === 'write-failed') fail('probes', 'continuity_probes could not be written', `generation ${g.id}'s round waits for the next pass, and`);
     }
     probesFed += applyFedEvents(stepper, events, live, now, onStep, D.generationStep);
+    // #5670: a live pass ends the Overlord's debt only once its own proof stands, so it is offered after the steps above and on
+    // every pass until it is recorded; the store decides whether it counts (`recordLivePass`).
+    if (live) for (const p of passes) coord.recordLivePass(p.genId, p.roundId, now);
     for (const id of [...deps.emptyTries.keys()]) if (!forProbes.rows.some((g) => g.id === id)) deps.emptyTries.delete(id);
   }
 
@@ -805,6 +884,16 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
   let resumedLongFed = 0;
   for (const g0 of walk.rows) {
     let g = g0;
+    // #5670: a renewal ccd refused because the session is busy waits, so its deadline follows its calls before anything is judged by
+    // it. One that moves to within a lane period of now waits for the next pass, whose gather reads the marker again for it
+    // (`nearClearingDeadline`, wave 357, fix C).
+    if (live && g.state === 'clearing') {
+      const kept = coord.keepClearingDeadline(g);
+      if (!kept.ok) { fail('generations', kept.detail, `generation ${g.id}'s renewal step waits for the next pass, and`); continue; }
+      const judged = nearClearingDeadline(g, now);
+      g = { ...g, deadlineAt: kept.deadlineAt };
+      if (kept.moved && !judged && nearClearingDeadline(g, now)) continue;
+    }
     const eff = effectiveGeneration(g, live);
     const r = input.readings.get(g.id);
     let due: { cls: NonNullable<GenRow['dueClass']> } | null = null;
@@ -833,17 +922,26 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       unansweredClaimAt: unanswered?.at ?? null, disarmed: !live && g.walk === 'live',
       // Wave 405: the designation waits on this session, so its `carded` clock counts from the go-live. A designation this pass
       // could not read holds nothing. The one reader of "is this the pending attempt" is `designationFactOf`.
+      // FAIL-OPEN, by ruling (Overlord wave 406): such a pass at or after the `carded` deadline feeds `deadline` and the body
+      // degrades, which the go-live cannot undo (it restarts only a row still `carded`). Holding on an unreadable read would hold
+      // every `carded` generation of every session; before wave 405 every pass fed the deadline, so this is no regression.
       pending: designation !== 'unmeasured' && designationFactOf(g.sessionId, designation) === 'pending',
       // Wave 356: the clearing deadline re-measures the half against the process that runs now.
       processStartedAt: r?.processStartedAt, episodeFrom: g.enteredAt, hibernatedAt: r?.hibernatedAt,
+      startUnread: startUnread.has(g.id),
     });
     // The events were ordered for the state the pass read; once one moves the state, the rest (`deadline` above all) belong
     // to a state the generation has left, so the walk stops and the next pass reads the new state's facts.
+    let kept = false;
     for (const e of events) {
+      // The old process was found alive (`renewalFeed`'s `host-kept`), which the debt's rule asks of the step that follows it.
+      if (e.kind === 'host-kept') kept = true;
       const from = effectiveGeneration(g, live).state;
       const step = D.generationStep(genViewOf(g, live), e);
       if (!step.changed) continue;
-      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now).changed) break;
+      // #5670: these steps carry no answer (switched off, or out of time), so the debt is asked of the calls, read now.
+      const debt = liveCheckDebt(from, step.next.state, endsConversation(e, step.next), kept, from === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null);
+      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, debt).changed) break;
       if (e.kind === 'due' && g.dueWhy === 'resumed-long') resumedLongFed += 1;
       const again = coord.liveGenerations();
       const next = again.ok ? again.rows.find((x) => x.id === g.id) : undefined;
@@ -853,6 +951,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         fail('generations', 'continuity_soft_renewals could not be written', `generation ${g.id}'s soft renewal is not counted, and nothing else is lost`);
       }
       onStep(g, from, step, e, about);
+      const stopped = from === 'clearing' && e.kind === 'deadline' ? waitStopWords(tries) : null;
+      if (stopped !== null) deps.log(`ccrc-server: renewal: ${g.sessionId} n=${g.n}: ${stopped}`);
       if (next === undefined) break;
       g = next;
       if (step.next.state !== from) break;
@@ -884,8 +984,10 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // A renewal's calls are its episode's: the time this generation entered `clearing` (slug renew-calls-keyed-by-episode).
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
     if (calls !== null && !calls.ok) { fail('generations', calls.detail, `generation ${g.id}'s renew waits for the next pass, and`); continue; }
-    const owed = calls === null ? null : renewOwed('clearing', g.attempts, calls.calls.map((c) => c.try));
+    const owed = calls === null ? null : renewDue(g.attempts, calls.calls, r?.drain, r?.turn, now);
     if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
+    // #5670: a first prompt refused with none of it typed is owed until it is typed, at every look.
+    if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: targetOf(g), act: { kind: 'first-prompt' } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a
     // field it could not read. The role is asked first (review 6070 F1): a role whose answer reads the count (the Overlord) is
@@ -1297,7 +1399,7 @@ export function applyFedEvents(coord: Pick<GenerationsCoord, 'stepGeneration'>, 
   for (const { gen, event, card } of events) {
     const step = stepOf(genViewOf(gen, live), event);
     if (!step.changed) continue;
-    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card).changed) continue;
+    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card, undefined, endsConversation(event, step.next) ? 'begins' : null).changed) continue;
     wrote += 1;
     onStep?.(gen, effectiveGeneration(gen, live).state, step, event);
   }
@@ -1475,28 +1577,33 @@ function ctxReading(r: GenReadings | undefined): Reading<CtxReading> {
   return { kind: 'measured', value: { tokens: tokens.value, at: r.usage.usage.ts * 1000 } };
 }
 
-/** The facts a round of `kind` is drawn from (the snapshot `roundSnapshotOf` chose, or this generation's own rows for a spot
- *  round), or what kept them from being read. */
-function probeFactsOf(coord: Pick<GenerationsCoord, 'snapshotFacts' | 'liveNotes' | 'mailForRecipient'>, g: GenRow, kind: ProbeRoundKind,
-  snapshotId: string | null, now: number): CardFacts | string {
-  if (kind === 'spot') {
-    const notes = coord.liveNotes(g.sessionId); // keyed by session id, as the note door writes (review 2349 F2)
-    if (!notes.ok) return notes.detail;
-    let mail: CardMail[];
-    try {
-      mail = coord.mailForRecipient(g.sessionId, CARD_MAIL_MAX)
-        .map((m) => ({ deliveryId: m.deliveryId, fromId: m.fromId, at: m.at, subject: m.subject, parked: false }));
-    } catch (e) { return `the mail could not be read: ${e instanceof Error ? e.message : String(e)}`; }
-    const mine: CardNote[] = notes.notes.filter((n) => n.generationId === g.id).map((n) => ({
-      id: n.id, at: n.at, kind: n.kind, key: noteKeyText(n.key), keyFact: 'unmeasured', waitsOn: n.waitsOn, next: n.next,
-    }));
-    return spotFactsOf(g.sessionId, g.role, now, mine, mail, g.enteredAt);
-  }
+/** The remembered start try of a generation whose card read was not found: no `tryKey` is this, so it only keeps the log to one line. */
+const NO_READ_BEHIND = 'no read';
+
+/** The facts of the snapshot a check's card read carried, or what kept them from being read. */
+function storedFactsOf(coord: Pick<GenerationsCoord, 'snapshotFacts'>, g: GenRow, snapshotId: string | null, now: number): CardFacts | string {
   if (snapshotId === null) return `generation ${g.id} names no snapshot`;
   const s = coord.snapshotFacts(snapshotId);
   if (!s.ok) return s.detail;
   if (s.facts === null) return `snapshot ${snapshotId} is not stored`;
   return snapshotFactsOf(s.facts, now) ?? `snapshot ${snapshotId} does not read`;
+}
+
+/** The facts a round of `kind` is drawn from: those of the check's card read, cut to what that read showed (#5670,
+ *  `card.ts#shownFactsOf`), and for a spot round only its mail and live notes of this generation's stay, or what kept the notes
+ *  from being read. A row the card did not show is in none of them, so no question names it and no expected answer counts it. */
+function probeFactsOf(coord: Pick<GenerationsCoord, 'liveNotes'>, g: GenRow, kind: ProbeRoundKind, stored: CardFacts, shown: CardShown, now: number): CardFacts | string {
+  const facts = shownFactsOf(stored, shown);
+  if (kind !== 'spot') return facts;
+  const { notes, mailOutstanding: mail } = facts;
+  // The card's rows do not say which generation wrote a note, so the store does; keyed by session id, as the note door writes
+  // (review 2349 F2). A note closed or revised since the read is not live, and is not asked about.
+  const written = coord.liveNotes(g.sessionId);
+  if (!written.ok) return written.detail;
+  const mine = new Set(written.notes.filter((n) => n.generationId === g.id).map((n) => n.id));
+  const spot = spotFactsOf(g.sessionId, g.role, now, notes.kind === 'read' ? notes.value.filter((n) => mine.has(n.id)) : [], mail.kind === 'read' ? mail.value : [], g.enteredAt);
+  // A list the card could not read stays unmeasured, never read and empty.
+  return { ...spot, ...(notes.kind === 'read' ? {} : { notes }), ...(mail.kind === 'read' ? {} : { mailOutstanding: mail }) };
 }
 
 /** The soft renewal's observed times for a generation (`softRenewalMay`'s inputs; review 1902 F4): its age since its mint,
@@ -1546,8 +1653,9 @@ export type CompactionsMemo = Map<string, { stamp: string; read: CompactionsRead
 const gathered = (g: GenRow): boolean => judgedForDue(g) || g.state === 'draining' || g.shadowState === 'draining'
   || g.state === 'checkpointed' || g.shadowState === 'checkpointed' || g.state === 'clearing' || g.shadowState === 'clearing';
 /** A generation whose drain is read: one draining or checkpointed, or one at rest whose soft trigger waits on the hold table. */
-// `checkpointed` too (wave 357, fix H): the feed takes the handover note only once the session is drained again.
-const drainRead = (g: GenRow): boolean => g.state === 'draining' || g.shadowState === 'draining' || g.state === 'checkpointed'
+// `checkpointed` too (wave 357, fix H): the feed takes the handover note only once the session is drained again. And a live
+// `clearing` (#5670): once ccd refused its restart, the next call waits for the session to be idle.
+const drainRead = (g: GenRow): boolean => g.state === 'clearing' || g.state === 'draining' || g.shadowState === 'draining' || g.state === 'checkpointed'
   || g.shadowState === 'checkpointed' || (judgedForDue(g) && g.dueClass === 'soft') || wakeRead(g);
 /** Plan M2-3: a coordinator's generation at rest in `active`, which may owe a wake: its drain (idle) and its transcript tail. */
 const wakeRead = (g: GenRow): boolean => g.role === 'coordinator' && g.state === 'active';

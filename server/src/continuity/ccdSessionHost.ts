@@ -12,14 +12,15 @@ import type { SendResult } from '../inject/send.js';
 import type { UsageRead } from '../usage.js';
 import type { StartsRead } from './continuityStore.js';
 import type { Reading } from './renewalDue.js';
-import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from './sessionHost.js';
+import { refusalOf } from './renewalRefusal.js';
+import type { BeforeTyping, DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from './sessionHost.js';
 
 /** What the adapter reaches, each narrow so a test hands fakes. The server binds `send` to `sendPrompt`, `usage` to
  *  `readUsageMeasured` and `startsOf` to the store's member of that name. */
 export interface CcdSessionHostDeps {
   readonly runCcd: RunCcd;
   readonly fleetState: Pick<FleetState, 'ccdVerbs'> | undefined;
-  readonly send: (sessionId: string, prompt: RenewalPrompt) => Promise<SendResult>;
+  readonly send: (sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping) => Promise<SendResult>;
   readonly usage: (sessionId: string) => Promise<UsageRead>;
   readonly startsOf: (sessionId: string, limit: number) => StartsRead;
   readonly log?: (line: string) => void;
@@ -32,8 +33,6 @@ export interface CcdSessionHostDeps {
 
 /** How many of a session's newest starts `receipt` looks through. */
 const RECEIPT_STARTS_LIMIT = 200;
-/** ccd's refusal line for a session that cannot be rolled now (`ccd: session-busy: <why>`). */
-const SESSION_BUSY = /ccd: session-busy: ?(\S*)/;
 
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -56,7 +55,8 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
     if (res.ok) return { kind: 'started' };
     if (res.exitCode === undefined) return { kind: 'unreachable', detail: 'ccd exit code was not measured' };
     switch (res.exitCode) {
-      case 3: return { kind: 'refused', reason: SESSION_BUSY.exec(res.stderr)?.[1] || firstLine(res.stderr) || 'ccd refused the roll (exit 3) and gave no reason' };
+      // #5670: listed words only, so no path ccd printed reaches the log or an operator item.
+      case 3: return { kind: 'refused', ...refusalOf(res.stderr) };
       case 4: return { kind: 'wake-failed' };
       case 5: return { kind: 'wake-unrestored' };
       case 6: return { kind: 'kill-failed' };
@@ -70,11 +70,11 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
     }
   }
 
-  async function deliver(sessionId: string, prompt: RenewalPrompt): Promise<DeliverResult> {
+  async function deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping): Promise<DeliverResult> {
     let r: SendResult;
-    try { r = await deps.send(sessionId, prompt); }
+    try { r = await deps.send(sessionId, prompt, beforeTyping); }
     catch (e) { return { kind: 'unreachable', detail: messageOf(e) }; }
-    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error };
+    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }) };
   }
 
   async function contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>> {

@@ -1,4 +1,4 @@
-// L4 delivery, context C12 (Kit): the console doors of the server's own Atlassian CLI: its binary and its sign-in (Kit wave 23; plan
+// L4 delivery, context C12 (Kit): the console doors of the server's own Atlassian CLI: its binary, sign-in and staging run (Kit wave 23; plan
 // 2026-12-19-kit-w23-twg-arm, Point 4, ruling A2; PR B, spec 2026-12-23-kit-twg-test-box-design.md, section 3.4). Every door asks the
 // account gate first with `cap: null`, so each refuses `auth-off` while sign-in is dark and `unauthenticated` without a session;
 // none consults the box token. Placing the binary and the sign-in take the step-up (a sign-out is a narrowing, one tap).
@@ -10,6 +10,9 @@
 //   POST /api/kit/twg/check            `auth refresh`: signed in, signed out, or unmeasured (D-10046)
 //   POST /api/kit/twg/sign-out         every sign-in ended and every call finished or stopped, `logout`, then the slot's config/ and
 //                                      cache/ removed whatever it answered; `twg-busy` and nothing removed while a process stands
+//   POST /api/kit/twg/staging          STEP-UP: starts a staging run on the test box, and answers its device prompt once, to the caller alone
+//   GET  /api/kit/twg/staging          the run's step or end, and the last `full` and `limited` reports; never the address or code
+//   POST /api/kit/twg/staging/cancel   stops the run, which signs out
 //
 // DECIDE IN L1, ACT HERE. The sign-in's refusals are `twgSignInRefusalOf`'s and the staging fact is `twgStagingPassed`'s; Check's
 // states are `twgCheckOf`'s. This file reads the facts, calls them, acts and answers; it decides nothing. Check and sign-out are
@@ -18,6 +21,7 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { TWG_MANIFEST } from '../../../shared/twgManifest.js';
+import type { TwgStagingStarted } from '../../../shared/twgStaging.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import { twgSignInRefusalOf, twgStagingPassed, type TwgHost } from './twgArm.js';
@@ -25,10 +29,12 @@ import type { TwgPlaceResult } from './twgBinary.js';
 import { twgCheckOf } from './twgOutcome.js';
 import type { TwgHeldRunner } from './twgRunner.js';
 import type { TwgSignIn } from './twgSession.js';
+import type { TwgStaging } from './twgStagingJob.js';
 
 export const KIT_TWG_DOOR_KEYS = [
   'POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel',
   'POST /api/kit/twg/check', 'POST /api/kit/twg/sign-out',
+  'POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel',
 ] as const;
 
 export interface KitTwgRouteDeps {
@@ -48,6 +54,10 @@ export interface KitTwgRouteDeps {
   place?: () => Promise<TwgPlaceResult>;
   /** process.platform and process.arch in production. */
   platform: () => { platform: string; arch: string };
+  /** The staging run on the test box. Absent: not wired on this server. */
+  run?: TwgStaging;
+  /** Check's second look: whether this server reaches the hosts of the standing staging pass. It never rejects. */
+  checkNetwork?: () => Promise<void>;
 }
 
 export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps): void {
@@ -116,9 +126,12 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
     const gate = deps.gate(req, reply, { cap: null, stepUp: false });
     if (!gate.pass) return reply;
     try {
+      // The hosts are tried whatever the sign-in answers: with nobody signed in, Live still asks whether this server reaches them.
+      const network = deps.checkNetwork?.();
       const runner = deps.runner();
       if (runner === undefined) return refuseRoute(reply, 'twg-unreadable');
       const c = twgCheckOf(await runner.run({ kind: 'act', act: 'refresh' }));
+      await network;
       return c.kind === 'state' ? { ok: true, state: c.state } : refuseRoute(reply, c.word);
     } catch {
       return threw(reply, 'check');
@@ -160,6 +173,45 @@ export function registerKitTwgRoutes(app: FastifyInstance, deps: KitTwgRouteDeps
       return { ok: true, loggedOut: held.value.loggedOut };
     } catch {
       return threw(reply, 'sign-out');
+    }
+  });
+
+  app.post('/api/kit/twg/staging', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: true });
+    if (!gate.pass) return reply;
+    try {
+      if (deps.run === undefined) return refuseRoute(reply, 'twg-unreadable');
+      const r = await deps.run.start(req.body);
+      if (r.kind === 'refused') return refuseRoute(reply, r.word, r.detail === undefined ? {} : { detail: r.detail });
+      void reply.header('cache-control', 'no-store');
+      const answer: TwgStagingStarted = { ok: true, job: r.job, url: r.url, code: r.code, expiresAt: r.expiresAt };
+      return answer;
+    } catch {
+      return threw(reply, 'staging');
+    }
+  });
+
+  app.get('/api/kit/twg/staging', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      if (deps.run === undefined) return refuseRoute(reply, 'twg-unreadable');
+      void reply.header('cache-control', 'no-store');
+      return deps.run.answer();
+    } catch {
+      return threw(reply, 'staging state');
+    }
+  });
+
+  app.post('/api/kit/twg/staging/cancel', async (req, reply) => {
+    const gate = deps.gate(req, reply, { cap: null, stepUp: false });
+    if (!gate.pass) return reply;
+    try {
+      if (deps.run === undefined) return refuseRoute(reply, 'twg-unreadable');
+      const r = await deps.run.cancel();
+      return r.kind === 'refused' ? refuseRoute(reply, r.word) : { ok: true, cancelled: r.cancelled };
+    } catch {
+      return threw(reply, 'staging cancel');
     }
   });
 }

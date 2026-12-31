@@ -6,7 +6,7 @@
 
 import { KIT_STORE_NAME_RE, isKitStoreHoldable } from './kit.js';
 import {
-  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, isShowableName,
+  KIT_CHECK_LIMITS, KIT_PATH_RE, KIT_PLUGIN_NAME_RE, KIT_TEMPLATE_PATH_RE, KIT_TWG_PLUGIN, KIT_TWG_SOURCE_NAME, isShowableName,
   type KitCheckedPackage, type KitCheckedParts, type KitFetchRefusal, type KitInstallSource,
 } from './kitInstall.js';
 import { utf8Bytes, utf8CodePointBytes } from './utf8.js';
@@ -218,9 +218,10 @@ function monitorNames(tree: KitTree, s: Scope, declarers: readonly Record<string
  *  The raw text is counted (a byte-order mark is three bytes of the file), in UTF-8, except that a U+FFFD counts as one byte:
  *  the box decodes the 4 KiB head as UTF-8 and writes one U+FFFD per maximal subpart: one for each byte that starts no valid
  *  sequence, and one for the one to three bytes of a truncated prefix of a valid sequence (which the cut makes at its edge; a one-byte prefix is counted exactly), so its
- *  three-byte count could cover a file longer than the head. The odd case errs closed: only a whole file holding a real U+FFFD
- *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) whose frontmatter closes on its last line with no line
- *  break after it reads as cut, and is refused; any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
+ *  three-byte count could cover a file longer than the head. The odd case errs closed: a whole file holding a real U+FFFD
+ *  (three bytes) or a truncated prefix (two or three bytes as one U+FFFD) reads as cut, and is refused for it when its frontmatter
+ *  closes on its last line with no line break after it, or when it has no frontmatter and holds one line at most among blank text (a
+ *  U+FFFD that is its last character is not counted); any other invalid byte is counted exactly. A lone surrogate, which no decoder writes, counts as one byte too,
  *  so no text a tree holds is ever counted past the bytes it can stand for. Called by `frontmatterEvents` alone, so it covers both of
  *  that reader's callers (`buildPlugin`'s carriers and `buildWrapped`'s skill). */
 function carriedBytesAtLeast(raw: string): number {
@@ -234,9 +235,13 @@ function carriedBytesAtLeast(raw: string): number {
 
 /** The hook events the frontmatter of the package's carriers declares (`isCarrier` picks them: every `SKILL.md` under `skills/`,
  *  a root `SKILL.md`, every `.md` under `agents/` and `commands/`, at any depth): the keys one level under a top-level `hooks:`. The tree carries the
- *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose frontmatter opens and does not close within it (a close on the last line of a text cut short of its file
- *  does not count), whose YAML
- *  `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused. */
+ *  first 4 KiB of the file; a file whose text is absent or holds a NUL (not UTF-8 text), whose first line looks like the start of a
+ *  frontmatter in a form this check does not read (`OTHER_OPENER`, unless the file holds nothing but one line of four or more dashes, or a
+ *  `---` that a blank follows; blanks, blank lines and marks before that line are looked past), that has no frontmatter and may name hooks
+ *  anywhere in the text carried (`MAY_NAME_HOOKS`), whose text is cut short of its file and holds one line at most, whose frontmatter opens
+ *  and does not close within it (a close on the last line of a text cut short of its file does not count) or holds no text but comments
+ *  before its close, whose YAML `refuseUnreadYaml` does not read, or whose `hooks:` has no child name this reads is refused.
+ *  A known limit: in a longer file with no frontmatter, a name that stands past the text carried, or that its end splits, is not seen. */
 function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => boolean): string[] {
   const out: string[] = [];
   for (const [rel, e] of s.files) {
@@ -263,15 +268,21 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
       // A `---` line that only whitespace, a second byte-order mark or blank lines come before is a frontmatter to a looser reader,
       // and this reader would skip it: refuse rather than show a package with fewer hooks than it brings. Its first line is judged
       // as this reader judges line 1 (`trimEnd`), so no whitespace after the `---` makes it a line this rule passes over.
-      const lead = text.replace(/^[\s\uFEFF]+/, '');
-      if (lead.split('\n')[0]!.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
-      // The same filler run past the 4 KiB cut leaves nothing (or the head of a `---`, or the U+FFFD of a character the cut split)
-      // after it in the carried text, so the frontmatter it may come before is not in the text at all: refuse a cut text that holds
-      // nothing else (D-9954, fix round 7). Whitespace after that head is trimmed as line 1's is, so `--- ` then a split
-      // character hides nothing either.
-      if (cut && '---'.startsWith(lead.replace(/\uFFFD$/, '').trimEnd())) throw unreadable(`${path} holds only blank text within the text carried, and the file may run on past it`);
+      const lead = text.replace(BEFORE_OPENER, '');
+      const opener = lead.split('\n')[0]!;
+      if (opener.trimEnd() === '---') throw unreadable(`${path} holds a frontmatter that something comes before`);
+      // The same filler run past the 4 KiB cut leaves nothing (or one line, or the U+FFFD of a character the cut split) after it in the
+      // carried text, so what that line may open is not in the text at all: refuse a cut text that holds nothing else, whatever the
+      // line is (D-9954, fix round 7). Blanks after it are trimmed as line 1's are, so `--- ` then a split character hides nothing either.
+      if (cut && !lead.replace(/\uFFFD$/, '').trimEnd().includes('\n')) throw unreadable(`${path} holds only blank text, or one line among it, within the text carried, and the file may run on past it`);
+      // This check reads none of these. A line of dashes alone that is all the file holds opens nothing.
+      if (OTHER_OPENER.test(opener) && !/^-+\s*$/.test(lead)) throw unreadable(`${path} starts with a line that looks like the start of a frontmatter this check does not read`);
+      // A list of opening lines is never whole, so what the text says decides the rest: one that may name hooks is refused, wherever it does.
+      if (MAY_NAME_HOOKS.test(text)) throw unreadable(`${path} has no frontmatter this check reads, and its text may name hooks`);
       continue;
     }
+    // Readers differ on an opening line that anything but its line break follows, so only the exact one is read.
+    if (lines[0] !== '---') throw unreadable(`the first line of ${path} has a blank after its ---: remove what comes after the dashes`);
     const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === '---');
     // Never closed within the carried text: nothing can be said of its hooks (padding past the cut must not hide one). When the
     // file holds more bytes than the text carried, a close on the last carried line may be the head of a longer line (`---xyz`),
@@ -279,9 +290,13 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
     if (end < 0 || (cut && end === lines.length - 1)) throw unreadable(`the frontmatter of ${path} does not close within the text carried`);
     // The close is judged by `trimEnd`, but a loader whose close allows only spaces and tabs after the `---` reads on past one that
     // other whitespace follows (a no-break space, an em space, a mark), so the frontmatter it reads may hold a `hooks:` this check
-    // never sees: refuse such a close (D-9954, fix round 8). The opener's `trimEnd` judgement stands.
+    // never sees: refuse such a close (D-9954, fix round 8).
     if (!/^---[ \t]*$/.test(lines[end]!)) throw unreadable(`the frontmatter of ${path} closes on a --- line with whitespace after it this check does not read`);
     const fm = lines.slice(1, end);
+    // A loader may need a line of text before the close, take the close of a frontmatter that holds none for that line, and read on to a
+    // later `---`. Which cut the real loader makes is not measured, so such a frontmatter is refused; a comment
+    // is no text here.
+    if (fm.every((l) => /^\s*(?:#|$)/.test(l))) throw unreadable(`the frontmatter of ${path} holds no text before its close`);
     refuseUnreadYaml(fm, path);
     fm.forEach((line, at) => {
       if (!HOOKS_KEY.test(line)) return;
@@ -309,6 +324,17 @@ function frontmatterEvents(tree: KitTree, s: Scope, isCarrier: (rel: string) => 
   return out;
 }
 
+/** What a reader may trim before it looks for an opening line: whitespace (`\s` holds the byte-order mark) and the separator controls. */
+// eslint-disable-next-line no-control-regex
+const BEFORE_OPENER = /^[\s\u001c-\u001f]+/;
+/** A line that starts as a common frontmatter does, whatever follows. A brace counts only as JSON opens, before a quoted name or the end of
+ *  the line, so `{name}` and `{{ x }}` do not. It is no list of every form: `MAY_NAME_HOOKS` judges a text whose first line it passes. */
+const OTHER_OPENER = /^(?:---|\+\+\+|;;;|= (?:yaml|toml|json) =|\{\s*(?:"|$))/i;
+/** The word `hooks` in any case (`u` folds the letters a reader may lower to `k` or `s`), or a double-quoted name that may spell it with
+ *  an escape: after the quote and the letters of the word before it, a backslash with the code of one of its letters, or with a line break;
+ *  or a YAML tag written out, or the directive that renames one, which may have a reader decode the name from other text. */
+const MAY_NAME_HOOKS = /\bhooks\b|"(?:h(?:o(?:ok?)?)?)?\\(?:(?:x|u00|U000000)(?:[46][8bf]|[57]3)|(?:u|U0000)(?:212a|017f)|\r?\n)|!(?:!\S|<)|%TAG\s/iu;
+
 /** The top-level key `hooks`, plain or quoted, with optional spaces before the colon. */
 const HOOKS_KEY = /^(?:hooks|"hooks"|'hooks')[ \t]*:/;
 
@@ -324,22 +350,46 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  *  screen behind another spelling of its key. A positive whitelist: every column-0 line that is not blank or a comment must be a
  *  key `TOP_KEY` reads, or a `- ` block-sequence item of the top-level key just above it when that key has an empty value (never
  *  under `hooks:`); the first content line must not be indented (a uniformly indented mapping would hide `hooks:`); and no line,
- *  at any indent, starts with `?`, `<<`, an anchor `&`, an alias `*`, a tag `!` or a flow opener `{` or `[`. A line that merely
- *  mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
+ *  at any indent, starts with `?`, `<<` (after one quote or none), an anchor `&`, an alias `*`, a tag `!`, a flow opener `{` or `[`, or a
+ *  `:` that a space, a tab or the end of the line follows (a loader may read a key there, even deeper than a plain value; a line of block
+ *  text that starts so is refused too).
+ *  A line that merely mentions the word hooks in its value is clean. No line's leading whitespace may be anything but spaces: a tab, a no-break space,
  *  an ideographic or em space, a form feed or a mark is indentation to `trimStart`, but a loader may read the line as a top-level
- *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8). */
+ *  key, so a `hooks:` led by one would be neither refused nor read (D-9954, fix round 8).
+ *  A quoted or flow value is followed from line to line (kit-check-open-values-1): only spaces, or a space and a comment, may come
+ *  after its close (`MORE_GROUPS` is the one exception), or a loader could read a key there; every line it runs on to is indented deeper
+ *  than the line that opened it (or as deep, for a value on a line of its own), or the hooks walk would take that line for the end of its block; and it closes before
+ *  the frontmatter does. No value may start with `? ` or `: `, and no value or flow item with an anchor or a tag: a frontmatter with no
+ *  anchor has no alias that works, so a value that starts with `*` names nothing and a loader stops at it; this check reads it in the
+ *  forms `STAR_VALUE` names (a flow item that starts with one is refused).
+ *  All this is about loaders that stop at an error, as they do by default: one told to carry on past its errors may read more. */
 function refuseUnreadYaml(fm: readonly string[], path: string): void {
   const refuse = (line: string): Refuse => unreadable(`the frontmatter of ${path} holds "${line.trim().slice(0, 40)}", a form this check does not read`);
   let first = true;
   let listOwner = false; // the last top-level key has an empty value, so a column-0 `- ` item is its own
+  let open: OpenValue | null = null; // the quoted or flow value no line has closed yet
+  let opener = ''; // the line that opened it
+  let past = Infinity; // the last value runs on over lines indented deeper than this; in a plain one or a block scalar a quote opens nothing
   for (const l of fm) {
     if (/[^ ]/.test(/^\s*/.exec(l)![0])) throw unreadable(`the frontmatter of ${path} has a line indented with something other than spaces`);
     const t = l.trimStart();
-    if (t === '' || t.startsWith('#')) continue;
-    const col0 = t.length === l.length;
+    if (t === '' || (open === null && t.startsWith('#'))) continue;
+    const indent = l.length - t.length;
+    const col0 = indent === 0;
     if (first && !col0) throw refuse(l);
     first = false;
-    if (t.startsWith('?') || t.startsWith('<<') || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (t.startsWith('?') || /^:(?:[ \t]|$)/.test(t) || /^['"]?<</.test(t) || /^[&*!{[]/.test(t)) throw refuse(l);
+    if (open !== null) {
+      if (indent <= past) throw refuse(l);
+      const end = readOn(l, indent, open);
+      if (end === 'unread' || (end !== 'open' && !AFTER_VALUE.test(l.slice(end)))) throw refuse(l);
+      if (end !== 'open') { open = null; past = Infinity; }
+    } else if (indent <= past) {
+      const left = readLine(l, indent);
+      if (left === 'unread') throw refuse(l);
+      ({ open, past } = left);
+      opener = l;
+    }
     if (!col0) continue;
     if (/^-(?:[ \t]|$)/.test(l)) {
       if (!listOwner) throw refuse(l);
@@ -348,6 +398,93 @@ function refuseUnreadYaml(fm: readonly string[], path: string): void {
     const key = TOP_KEY.exec(l);
     if (key === null) throw refuse(l);
     listOwner = !HOOKS_KEY.test(l) && l.slice(key[0].length).replace(/#.*$/, '').trim() === '';
+  }
+  if (open !== null) throw refuse(opener);
+}
+
+/** A quoted or flow value not closed yet: the quote it is in, the brackets that close it (innermost last), and, inside a bracket,
+ *  whether the next character starts an item, runs on in a plain one, or follows a finished one. */
+interface OpenValue { quote: '"' | "'" | null; closers: string[]; at: 'start' | 'plain' | 'done' }
+/** What may come after a value's closing quote or bracket: spaces, or a space and a comment. */
+const AFTER_VALUE = /^[ \t]*(?:$|(?<=[ \t])#)/;
+/** The bracket groups that may stand between a bracketed value of one line and that (`argument-hint: [file] [options]`): each closes
+ *  on the line and holds plain words only, so no quote, bracket, comma, colon, `?`, `#`, anchor, alias or tag in one can hide a key. */
+const MORE_GROUPS = /^(?: +\[[\w <>|.-]*\])*/;
+/** A value that starts with `*` and is read, such as `*.md, *.ts`: the rest of its line holds no `:` and no `?`, so no key, or only a
+ *  comment follows a first word that holds neither. */
+const STAR_VALUE = /^(?:[^:?]*|[^\s:?]*[ \t]+#.*)$/;
+const isBlankAt = (l: string, i: number): boolean => i >= l.length || l[i] === ' ' || l[i] === '\t';
+
+/** Reads `v` on from `l[i]`: the place after its close, `open` when the line ends first, or `unread` for a flow value in a form this
+ *  check does not read. A quote opens only where an item starts, so one inside a plain item is a character of it. */
+function readOn(l: string, i: number, v: OpenValue): number | 'open' | 'unread' {
+  for (; i < l.length; i += 1) {
+    const c = l[i]!;
+    if (v.quote !== null) {
+      if (v.quote === '"' && c === '\\') i += 1;
+      else if (c === v.quote) {
+        if (c === "'" && l[i + 1] === "'") { i += 1; continue; }
+        v.quote = null;
+        v.at = 'done';
+        if (v.closers.length === 0) return i + 1;
+      }
+    } else if (c === ' ' || c === '\t') continue;
+    else if (c === '#' && isBlankAt(l, i - 1)) return 'open';
+    else if (c === ']' || c === '}') {
+      if (v.closers.pop() !== c) return 'unread';
+      v.at = 'done';
+      if (v.closers.length === 0) return i + 1;
+    } else if (c === ',') v.at = 'start';
+    else if (c === ':' && (v.at === 'done' || isBlankAt(l, i + 1))) v.at = 'start';
+    else if (v.at === 'done') return 'unread';
+    else if (c === '[' || c === '{') {
+      v.closers.push(c === '[' ? ']' : '}');
+      v.at = 'start';
+    } else if (v.at === 'start') {
+      if (c === '"' || c === "'") v.quote = c;
+      else if (/[&*!?:#]/.test(c)) return 'unread';
+      else v.at = 'plain';
+    }
+  }
+  return 'open';
+}
+
+/** Reads one line from its first character, past each `- ` and one key, to the value it holds. `open` is a quoted or flow value the
+ *  line does not close; `past` is the column its further lines, or those of a plain value or a block scalar, are indented past
+ *  (`Infinity` for a line with no value, a finished quoted or flow value and one that starts with `*`: the next line is read afresh);
+ *  `unread` is a line in a form this check does not read. */
+function readLine(l: string, i: number): { open: OpenValue | null; past: number } | 'unread' {
+  const indent = i;
+  const finished = { open: null, past: Infinity };
+  let column = i - 1; // of the key or the `- ` the value belongs to; a value on a line of its own belongs to one further left
+  let keyed = false;
+  for (;;) {
+    while (l[i] === ' ' || l[i] === '\t') i += 1;
+    const c = l[i];
+    if (c === undefined || c === '#') return finished;
+    if (c === '&' || c === '!' || ((c === '?' || c === ':') && isBlankAt(l, i + 1))) return 'unread';
+    if (c === '*') return STAR_VALUE.test(l.slice(i)) ? finished : 'unread';
+    if (c === '-' && isBlankAt(l, i + 1)) {
+      column = i;
+      keyed = false;
+      i += 1;
+    } else if (/["'[{]/.test(c)) {
+      const v: OpenValue = { quote: null, closers: [], at: 'start' };
+      const end = readOn(l, i, v);
+      if (end === 'unread') return end;
+      if (end === 'open') return { open: v, past: Math.min(column, indent) };
+      const colon = keyed ? null : /^[ \t]*:(?=[ \t]|$)/.exec(l.slice(end));
+      if (colon === null) return AFTER_VALUE.test(c === '[' ? l.slice(end).replace(MORE_GROUPS, '') : l.slice(end)) ? finished : 'unread';
+      column = i;
+      keyed = true;
+      i = end + colon[0].length;
+    } else {
+      const key = keyed ? null : /^(?:(?![ \t]#).)*?:(?=[ \t]|$)/.exec(l.slice(i));
+      if (key === null) return { open: null, past: column };
+      column = i;
+      keyed = true;
+      i += key[0].length;
+    }
   }
 }
 
@@ -785,6 +922,12 @@ function packageAt(tree: KitTree, root: string, plugin: string, sourceName: stri
     : buildPlugin(tree, s, plugin, sourceName, version, [manifest, entry.raw], 1);
 }
 
+/** The Atlassian CLI's source name is its own release's alone: a repository or a marketplace whose name comes to it is refused, so
+ *  nothing else is ever stored under the name the gateway's twg row reads. */
+function refuseReserved(sourceName: string): void {
+  if (sourceName === KIT_TWG_SOURCE_NAME) throw new Refuse('source-name-taken', `the source name "${sourceName}" is kept for the Atlassian CLI's own release`);
+}
+
 function decide(source: KitInstallSource, commit: string, tree: KitTree): { built: Built[]; sourceName: string } {
   // The size caps first: regular-file bytes, and regular files plus links.
   let bytes = 0; let files = 0;
@@ -797,8 +940,16 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
   const version = commit.slice(0, 12);
   const repoRoot = scopeOf(tree, '')!;
 
+  // The tree the box itself built from the checked release (`agent/src/testbox/twgPackage.ts`): one plugin, judged as any other is.
+  if (source.kind === 'twg-release') {
+    const manifest = readManifest(tree, repoRoot, '.claude-plugin/plugin.json');
+    if (!isObj(manifest) || manifest['name'] !== KIT_TWG_PLUGIN) throw new Refuse('no-manifest', `the captured package names no plugin ${KIT_TWG_PLUGIN}`);
+    return { built: [buildPlugin(tree, repoRoot, KIT_TWG_PLUGIN, KIT_TWG_SOURCE_NAME, version, [manifest])], sourceName: KIT_TWG_SOURCE_NAME };
+  }
+
   if (source.kind === 'repo') {
     const sourceName = source.repo.toLowerCase().replace('/', '-');
+    refuseReserved(sourceName);
     if (!KIT_STORE_NAME_RE.test(sourceName)) throw new Refuse('unholdable', `the source name "${sourceName}" is outside the store's name rules`);
     const s = source.path === null ? repoRoot : scopeOf(tree, source.path);
     if (s === null) throw new Refuse('not-found', `the repository has no directory ${source.path ?? ''}`);
@@ -823,6 +974,7 @@ function decide(source: KitInstallSource, commit: string, tree: KitTree): { buil
 
   const market = readMarketplace(tree, repoRoot);
   const sourceName = market.name;
+  refuseReserved(sourceName);
   // The store's name grammar allows `@` (a store name is `<plugin>@<source>`), so a source name holding one needs its own guard.
   if (sourceName.includes('@')) throw new Refuse('unholdable', `the marketplace name "${sourceName}" holds an @, which separates a plugin from its source`);
   if (!KIT_STORE_NAME_RE.test(sourceName)) throw new Refuse('unholdable', `the marketplace name "${sourceName}" is outside the store's name rules`);

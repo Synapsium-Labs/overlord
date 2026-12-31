@@ -22,7 +22,7 @@ const anchor = (over: Partial<GenerationLaneSample> = {}): GenerationLaneSample 
   ({ wallMs: NOW, monoMs: MONO, proc: PROC, live: true, ...over });
 const gen = (over: Partial<FleetGenerationRow> = {}): FleetGenerationRow => ({
   id: 7, identity: SESSION, term: 1, n: 4, state: 'active', dueWhy: null, dueClass: null,
-  observed: { ms: 50_000, mono: MONO, proc: PROC }, holdOffUntilObservedMs: null, ...over,
+  observed: { ms: 50_000, mono: MONO, proc: PROC }, holdOffUntilObservedMs: null, proven: true, provenBy: 'live', ...over,
 });
 const at = (ms: number, mono = MONO, proc = PROC): FleetGenerationRow['observed'] => ({ ms, mono, proc });
 const reads = (row: FleetGenerationRow): FleetGenerationReads => ({ ok: true, rows: [row], designation: { kind: 'none' } });

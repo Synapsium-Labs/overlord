@@ -58,6 +58,39 @@ describe('startNoticeOf and emptyRoundFeed (wave 350)', () => {
     expect(schedule.startNoticeOf('probing', [round({ askedAt: 1_000 })], 1_000 + P, 5_000)).toBe('r-1');
   });
 
+  it('#5670: a running generation\'s later start round is announced too, given when it began to run', () => {
+    expect(schedule.startNoticeOf('active', [round({ askedAt: 5_000 })], 5_000 + P, 5_000)).toBe('r-1');
+    expect(schedule.startNoticeOf('active', [round({ askedAt: 5_000 })], 5_000 + P - 1, 5_000)).toBeNull();
+    expect(schedule.startNoticeOf('active', [round({ askedAt: 4_999 })], 5_000 + P, 5_000)).toBeNull();
+  });
+
+  it('#5670: a running generation\'s passed later round is the late proof', () => {
+    expect(schedule.startPassedEvent('active', { readAt: 10, passedAt: 20 })).toEqual({ kind: 'late-proof', readAt: 10, passedAt: 20 });
+  });
+
+  it('#5670: when a running generation wants a later check: not verified always; the Overlord while it owes one, or its live pass was another\'s', () => {
+    const wants = schedule.laterCheckWanted;
+    expect([wants(true, 7, true, null), wants(false, 7, true, null), wants(false, 7, false, null)]).toEqual([false, true, true]);
+    expect(wants(true, 7, false, { state: 'owed', generationId: null })).toBe(true);
+    expect(wants(true, 7, true, { state: 'passed', generationId: 7 })).toBe(false);
+    expect(wants(true, 7, true, { state: 'passed', generationId: 6 })).toBe(true);
+    expect(wants(true, 7, true, { state: 'none', generationId: null })).toBe(true);
+    // With renewal off, an Overlord that owes nothing is asked again only while its own record is not verified.
+    expect(wants(true, 7, false, { state: 'none', generationId: null })).toBe(false);
+    expect(wants(false, 7, false, { state: 'none', generationId: null })).toBe(true);
+  });
+
+  it('#5670: the word for a start round that was not measured: the switch first, then an answer that was not judged, else unread facts', () => {
+    const row = { roundId: 'r', kind: 'start' as const, askedAt: 1, answeredAt: 2, grade: 'pass' as const, roundUnmeasured: true, depthTokens: null };
+    expect(schedule.unmeasuredWordOf([row])).toBe('facts-unread');
+    expect(schedule.unmeasuredWordOf([row, { ...row, grade: 'unmeasured' }])).toBe('not-judged');
+    expect(schedule.unmeasuredWordOf([{ ...row, grade: 'unmeasured' }, { ...row, switchChanged: true }])).toBe('switch-changed');
+    // For a live walk, a question that was not asked live is no live check; a rehearsal does not ask.
+    const said = (askedLive: boolean | undefined, live: boolean) => schedule.unmeasuredWordOf([{ ...row, grade: 'unmeasured', askedLive }], live);
+    expect([said(false, true), said(true, true), said(undefined, true), said(false, false)]).toEqual(['no-live-check', 'not-judged', 'not-judged', 'not-judged']);
+    expect(schedule.unmeasuredWordOf([{ ...row, askedLive: false, switchChanged: true }], true)).toBe('switch-changed');
+  });
+
   it('wave 356: a passed start round is `probes` passed, and in degraded with its proof, the late proof', () => {
     const proof = { readAt: 10, passedAt: 20 };
     expect(schedule.startPassedEvent('probing', proof)).toEqual({ kind: 'probes', passed: true });
@@ -66,8 +99,8 @@ describe('startNoticeOf and emptyRoundFeed (wave 350)', () => {
     expect(schedule.startPassedEvent('degraded', undefined)).toEqual({ kind: 'probes', passed: true });
   });
 
-  it('an empty start round over a measured snapshot feeds passed; unmeasured, or any other kind, feeds nothing', () => {
-    expect(schedule.emptyRoundFeed('start', false)).toEqual({ kind: 'pass' });
+  it('an empty start round over a measured snapshot is not measured, never passed (#5670); unmeasured, or any other kind, feeds nothing', () => {
+    expect(schedule.emptyRoundFeed('start', false)).toEqual({ kind: 'not-measured' });
     expect(schedule.emptyRoundFeed('start', true)).toEqual({ kind: 'wait-unmeasured' });
     for (const k of ['compaction', 'spot'] as const) for (const u of [false, true]) expect(schedule.emptyRoundFeed(k, u), `${k} ${u}`).toEqual({ kind: 'not-asked' });
   });

@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ApiError } from '../src/lib/apiError';
-import { HEADER_TEXT, ProgrammeHeader, type ProgrammeHandOverCall, type ProgrammeStateCall } from '../src/ledgers/ProgrammeHeader';
+import { HEADER_TEXT, ProgrammeHeader, type CoordinatorStartCall, type ProgrammeHandOverCall, type ProgrammeStateCall } from '../src/ledgers/ProgrammeHeader';
 import type { Counter, PickerRow } from '../src/ledgers/programmeHeadWords';
-import { END_TEXT, HAND_OVER_REFUSAL_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT } from '../src/screens/programmeLifecycleWords';
-import type { ProgrammeLifecycle } from '../../shared/programmeLifecycle';
+import { COORDINATOR_START_TEXT, END_TEXT, HAND_OVER_REFUSAL_TEXT, HAND_OVER_TEXT, PROGRAMME_STATE_REFUSAL_TEXT } from '../src/screens/programmeLifecycleWords';
+import type { CoordinatorLine, ProgrammeLifecycle } from '../../shared/programmeLifecycle';
 import { boundCoordinatorOf } from '../src/screens/programmeLifecycleWords';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); history.replaceState(null, '', '/'); });
@@ -41,7 +41,7 @@ const SESSIONS = [
 
 function draw(over: {
   lifecycle?: ProgrammeLifecycle | null; call?: ProgrammeStateCall; handOver?: ProgrammeHandOverCall; coordinator?: string | null; children?: ReactNode;
-  project?: string | null;
+  project?: string | null; line?: CoordinatorLine | null; start?: CoordinatorStartCall;
 } = {}) {
   const onOpenTab = vi.fn();
   const onRefresh = vi.fn();
@@ -53,7 +53,8 @@ function draw(over: {
       lifecycle={over.lifecycle === undefined ? 'active' : over.lifecycle} onOpenTab={onOpenTab} onRefresh={onRefresh} onChanged={onChanged}
       coordinator={over.coordinator === undefined ? 'lane-a-project-a' : over.coordinator} sessions={SESSIONS}
       project={over.project === undefined ? 'project-a' : over.project}
-      back={<span>back</span>} call={call} handOver={handOver} stepUpDeps={stepUpDeps}>{over.children}</ProgrammeHeader>,
+      back={<span>back</span>} coordinatorLine={over.line ?? null}
+      {...(over.start === undefined ? {} : { startCoordinator: over.start })} call={call} handOver={handOver} stepUpDeps={stepUpDeps}>{over.children}</ProgrammeHeader>,
   );
   return { view, onOpenTab, onRefresh, onChanged, call, handOver };
 }
@@ -112,7 +113,7 @@ describe('the counters', () => {
   });
 });
 
-describe('Pause and Resume, through the lifecycle\'s state door', () => {
+describe('Pause, through the lifecycle\'s state door', () => {
   it('no lifecycle on the row (an older server) draws no door, and no state word', () => {
     const { view } = draw({ lifecycle: null });
     expect(screen.queryByRole('button', { name: /^(Pause|Resume) programme/ })).toBeNull();
@@ -150,29 +151,67 @@ describe('Pause and Resume, through the lifecycle\'s state door', () => {
     expect(alert.textContent).toBe(sentence);
     expect(onChanged).not.toHaveBeenCalled();
   });
+});
 
-  it('Resume refused while sign-in is off says so in the state door\'s sentence, not as a code', async () => {
-    const call = vi.fn<ProgrammeStateCall>(async () => { throw new ApiError(409, { ok: false, error: 'auth-off' }); });
-    draw({ lifecycle: 'paused', call });
-    fireEvent.click(screen.getByRole('button', { name: 'Resume programme Programme A' }));
+describe('Resume and Start coordinator: one press starts the coordinator and opens it', () => {
+  const RESUME = 'Resume programme Programme A';
+  const START = 'Start coordinator programme Programme A';
+  const press = async (name: string, label: string, why = 'new tools') => {
+    fireEvent.click(screen.getByRole('button', { name }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'go' } });
-    await act(async () => { fireEvent.click(within(dialog).getAllByRole('button', { name: HEADER_TEXT.resume }).at(-1)!); });
-    expect((await within(dialog).findByRole('alert')).textContent).toBe(PROGRAMME_STATE_REFUSAL_TEXT['auth-off']);
+    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: why } });
+    await act(async () => { fireEvent.click(within(dialog).getAllByRole('button', { name: label }).at(-1)!); });
+    return dialog;
+  };
+  const refusing = (status: number, body: Record<string, unknown>) =>
+    vi.fn<CoordinatorStartCall>(async () => { throw new ApiError(status, { ok: false, ...body }); });
+
+  it('Resume sends the why, tells the screen and opens the coordinator', async () => {
+    const start = vi.fn<CoordinatorStartCall>(async () => ({ session: 'project-a-prog-a' }));
+    const { onChanged, call } = draw({ lifecycle: 'paused', start });
+    expect(screen.queryByRole('button', { name: 'Pause programme Programme A' })).toBeNull();
+    await press(RESUME, 'Resume', '  new tools ');
+    await waitFor(() => expect(start).toHaveBeenCalledWith('prog-a', 'new tools'));
+    await waitFor(() => expect(location.pathname).toBe('/s/project-a-prog-a'));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(call).not.toHaveBeenCalled();
   });
 
-  it('Resume on a paused programme goes through the step-up: a step-up-required refusal shows Confirm it\'s you, and nothing changes', async () => {
-    const call = vi.fn<ProgrammeStateCall>(async () => { throw new ApiError(403, { ok: false, error: 'step-up-required' }); });
-    const { onChanged } = draw({ lifecycle: 'paused', call });
-    expect(screen.queryByRole('button', { name: 'Pause programme Programme A' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Resume programme Programme A' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(HEADER_TEXT.why), { target: { value: 'review landed' } });
-    await act(async () => { fireEvent.click(within(dialog).getAllByRole('button', { name: HEADER_TEXT.resume }).at(-1)!); });
-    await waitFor(() => expect(call).toHaveBeenCalledWith('prog-a', { edge: 'resume', why: 'review landed' }));
-    expect(await within(dialog).findByText(`Changing ${HEADER_TEXT.stepUpSubject} needs a fresh check that it's you.`)).toBeTruthy();
-    expect(dialog.querySelector('[data-step-up]')).not.toBeNull();
+  it('a live programme with no coordinator offers Start coordinator beside Pause; a led one does not', async () => {
+    draw({ lifecycle: 'active', line: 'led' });
+    expect(screen.queryByRole('button', { name: START })).toBeNull();
+    cleanup();
+    const start = vi.fn<CoordinatorStartCall>(async () => ({ session: 'project-a-prog-a' }));
+    draw({ lifecycle: 'active', line: 'no-coordinator', start });
+    expect(screen.getByRole('button', { name: 'Pause programme Programme A' })).toBeTruthy();
+    await press(START, 'Start coordinator');
+    await waitFor(() => expect(location.pathname).toBe('/s/project-a-prog-a'));
+  });
+
+  it('says it is starting while it waits, and cannot be pressed twice', async () => {
+    let done = (_: { session: string }): void => undefined;
+    const start = vi.fn<CoordinatorStartCall>(() => new Promise((ok) => { done = ok; }));
+    draw({ lifecycle: 'paused', start });
+    const dialog = await press(RESUME, 'Resume');
+    expect(within(dialog).getByRole('status').textContent).toBe(COORDINATOR_START_TEXT.busy);
+    expect((within(dialog).getAllByRole('button', { name: 'Resume' }).at(-1)! as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { done({ session: 'project-a-prog-a' }); });
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failure is said in the sheet with the box\'s words, and nothing is opened', async () => {
+    const { onChanged } = draw({ lifecycle: 'paused', start: refusing(502, { error: 'workspace-not-started', detail: 'no account available' }) });
+    const dialog = await press(RESUME, 'Resume');
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('The fleet box said: no account available');
+    expect(location.pathname).toBe('/');
     expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('takes the step-up: a step-up-required refusal shows Confirm it\'s you', async () => {
+    draw({ lifecycle: 'paused', start: refusing(403, { error: 'step-up-required' }) });
+    const dialog = await press(RESUME, 'Resume');
+    expect(await within(dialog).findByText(`Changing ${COORDINATOR_START_TEXT.resume.stepUpSubject} needs a fresh check that it's you.`)).toBeTruthy();
+    expect(dialog.querySelector('[data-step-up]')).not.toBeNull();
   });
 });
 

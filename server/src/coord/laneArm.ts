@@ -14,7 +14,7 @@ import {
 } from '../../../shared/lane-arm.js';
 import { isW1aArmRow } from '../continuity/quiz.js';
 import { kitArmWordsOf, type KitArmGap, type KitArmVerdict } from '../kit/kitArm.js';
-import { TWG_ARM_CAUSE_TEXT, type TwgArmVerdict } from '../kit/twgArm.js';
+import { twgArmCauseTexts, type TwgArmVerdict } from '../kit/twgArm.js';
 
 /** One row as the store read it (`CoordStore.laneArmSetting`), declared here by its consumer: the raw stored token, its
  *  write time and the import's columns, a lost row, or a read that failed. */
@@ -172,7 +172,7 @@ export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: 
   if (lane === KIT_GATEWAY_CLI_LANE) {
     if (kit.kind !== 'twg') return { kind: 'unreadable', detail: LANE_ARM_TEXT.twgNotMeasured };
     if (kit.verdict.kind === 'ok') return null;
-    return { kind: 'gated', reason: LANE_ARM_TEXT.twgRefused(kit.verdict.causes.map((c) => TWG_ARM_CAUSE_TEXT[c])) };
+    return { kind: 'gated', reason: LANE_ARM_TEXT.twgRefused(twgArmCauseTexts(kit.verdict)) };
   }
   if (kitLaunchRoleOfLane(lane) === null) return null;
   if (kit.kind !== 'read') return { kind: 'unreadable', detail: LANE_ARM_TEXT.kitStoreNotMeasured };

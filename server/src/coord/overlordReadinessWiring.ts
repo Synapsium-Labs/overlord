@@ -24,6 +24,7 @@ import { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { LADDER_CAUSE_MAP } from '../../../shared/overlord-ladder.js';
 import type { EarliestReset } from '../../../shared/loadLines.js';
 import { effectiveGeneration } from '../continuity/continuityStore.js';
+import { notVerifiedOf } from '../continuity/generationMachine.js';
 import { overlordCandidatesOf } from '../continuity/renewalReadings.js';
 import { readHookStateMeasured } from '../hookstate.js';
 import { notify, type NoticeDeps } from '../notice.js';
@@ -93,7 +94,7 @@ export function readinessLaneOver(i: ReadinessWiringInputs): ReadinessLane {
       return identityOf(sessionId, fact);
     },
     liveGeneration: (identity) => coord.liveGenerationOfIdentity(identity),
-    effective: (row) => effectiveGeneration(row, continuityLive()),
+    effective: (row) => { const live = continuityLive(); return { ...effectiveGeneration(row, live), notVerified: notVerifiedOf(row, live) !== null }; },
     restartsSince: (identity, sinceMs) => coord.restartsSince(identity, sinceMs),
     candidates: (d, held): Candidates => {
       const nowS = Math.floor(clock.wall() / 1000);

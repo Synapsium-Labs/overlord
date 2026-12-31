@@ -35,6 +35,8 @@ export interface KitDeskDeps {
   readonly run: (installId: string, source: KitInstallSource) => Promise<KitStateFrame>;
   /** `CCRC_TESTBOX_ROOT`. */
   readonly root: string;
+  /** The box is another act's alone (the Atlassian CLI's staging run); absent, never. */
+  readonly held?: () => boolean;
 }
 
 const state = (installId: string, s: KitStateFrame['state'], refusal: KitStateFrame['refusal'] = null): KitStateFrame =>
@@ -82,7 +84,7 @@ export class KitDesk {
 
   submit(f: KitSubmit, send: (s: KitState) => void): void {
     if (this.d.role !== 'test-box') { send(state(f.installId, 'refused', 'not-test-box')); return; }
-    if (this.running !== null) { send(state(f.installId, 'refused', 'box-busy')); return; }
+    if (this.running !== null || this.d.held?.() === true) { send(state(f.installId, 'refused', 'box-busy')); return; }
     this.running = f.installId;
     send(state(f.installId, 'running'));
     this.d.run(f.installId, f.source)

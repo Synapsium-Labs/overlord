@@ -1,4 +1,5 @@
 import type { Tmux } from '../exec.js';
+import { UNMEASURED, type LineFailure, type TypeStop } from '../unmeasured.js';
 import { autoContinueArmed, editHintShown, freeTextRow, hasMenu, parseDialog, startsWithPromptGlyph, stripSgr, turnRunning } from '../pane/dialog.js';
 import { PROMPT_GLYPH } from '../../../shared/pane-glyph.js';
 import type { KeyedQueue } from './queue.js';
@@ -90,8 +91,11 @@ export type SendResult =
         // (the earlier send may have landed). `submitEnter`'s word for the same fact.
         | 'nothing-to-submit'
         // `recheck` answered `stop` inside the session's queue slot, before a key was pressed: the caller's decision about WHERE
-        // this text goes changed while the call waited. Nothing was typed; the caller acts on its new decision.
+        // this text goes changed while the call waited. Nothing was typed; the caller acts on its new decision. `beforeTyping`'s
+        // `stop` answers it too, just before the first character; a draft this call stashed is given back.
         | 'target-moved';
+      /** #5670: on `type-failed`, and only for a caller that gave `beforeTyping`: where the typing stopped, and why. */
+      typeStop?: TypeStop;
       draft?: string;
       pane?: string;
       /**
@@ -1378,13 +1382,24 @@ export type OnDraft = 'refuse' | 'replace' | 'stash';
  *  newline inside Claude Code's input box), stopping at the first line tmux refused, with what was typed so far left in
  *  the box. `false`: a line was refused. `sendPrompt` types every message through it, and the box frames recipe's driver
  *  (`deliveryDrive.ts`) types its drafts through it, so the recipe draws the box from the send's own keys and no second
- *  copy of them exists. It presses no Enter. */
-export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly string[]): Promise<boolean> {
+ *  copy of them exists. It presses no Enter. #5670: `stopped`, when given, is told which line failed and why. */
+export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly string[],
+  stopped?: (at: Pick<TypeStop, 'line' | 'why'>) => void): Promise<boolean> {
   for (let i = 0; i < parts.length; i++) {
     if (i > 0) await tmux.sendKey(id, 'M-Enter');
-    if (!(await tmux.sendLiteral(id, parts[i]!))) return false;
+    let why: LineFailure = UNMEASURED;
+    if (!(await tmux.sendLiteral(id, parts[i]!, (w) => { why = w; }))) { stopped?.({ line: i === 0 ? 'first' : 'later', why }); return false; }
   }
   return true;
+}
+
+/** #5670: `at`, with a fresh look at the box where one can settle whether anything went in: after a first line tmux refused. The box
+ *  was empty before it, so a box that reads empty now is unchanged. Taken before a stashed draft is given back into it. */
+async function typeStopOf(d: SendDeps, id: string, at: Pick<TypeStop, 'line' | 'why'>): Promise<TypeStop> {
+  if (at.line !== 'first' || at.why !== 'refused') return { ...at, look: 'not-taken' };
+  const now = await d.tmux.captureAnsi(id);
+  if (now === null || hasMenu(stripSgr(now)) || draftOfMeasured(now).box === 'absent') return { ...at, look: 'unread' };
+  return { ...at, look: boxEmptyAndFree(now) ? 'empty' : 'holds-text' };
 }
 
 /**
@@ -1469,7 +1484,11 @@ export function sendPrompt(
           ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
           refuseIfTurnRunning?: boolean;
           /** Asked inside the session's queue slot, before the first key: `stop` returns `target-moved` and types nothing. */
-          recheck?: () => 'go' | 'stop' } = {},
+          recheck?: () => 'go' | 'stop';
+          /** #5670: asked once every check that types nothing has passed, just before the first character: the caller stores that
+           *  its text is about to be typed. `stop` returns `target-moved` and types nothing. Never asked, nothing was typed. A caller
+           *  that gives it is also told, on `type-failed`, where the typing stopped (`typeStop`), so it can take that back. */
+          beforeTyping?: () => 'go' | 'stop' } = {},
 ): Promise<SendResult> {
   const sleep = d.sleep ?? defaultSleep;
   const onDraft: OnDraft = opts.onDraft ?? 'refuse';
@@ -1684,8 +1703,12 @@ export function sendPrompt(
     // clear below is NOT run on this arm: with `--` in place, what is left to
     // make tmux refuse a literal is the session or the link failing (inferred,
     // not measured), and a clear would meet the same failure.
+    if (opts.beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
     if (carry.held !== null) carry.typed = parts;   // D-6010: from here on the box holds our text over the stash
-    if (!(await typeComposedLines(d.tmux, id, parts))) return { ok: false, error: 'type-failed' };
+    let at: Pick<TypeStop, 'line' | 'why'> | null = null;
+    if (!(await typeComposedLines(d.tmux, id, parts, (s) => { at = s; }))) {
+      return { ok: false, error: 'type-failed', ...(opts.beforeTyping === undefined || at === null ? {} : { typeStop: await typeStopOf(d, id, at) }) };
+    }
 
     // Wait for the box to echo what we typed. This POLLS rather than taking one
     // capture 200ms in: the single shot raced the TUI's re-render, and losing

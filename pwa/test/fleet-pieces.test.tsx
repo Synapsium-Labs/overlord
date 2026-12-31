@@ -181,11 +181,12 @@ describe('each banner draws exactly when its check says it shows', () => {
   });
 
   it('PasskeyNotice', () => {
+    const ready = { mode: 'passphrase', authed: true, passkeysEnrolled: 0, passkeySetupReady: true } as const;
     const statuses: (Partial<AuthStatus> | null)[] = [
       null,
       { mode: 'off', authed: true, passkeysEnrolled: 0 },
-      { mode: 'passphrase', authed: true, passkeysEnrolled: 1 },
-      { mode: 'passphrase', authed: true, passkeysEnrolled: 0 },
+      { ...ready, passkeysEnrolled: 1 },
+      ready,
     ];
     for (const st of statuses) {
       const { container } = render(<PasskeyNotice status={st} />);
@@ -193,6 +194,8 @@ describe('each banner draws exactly when its check says it shows', () => {
       cleanup();
     }
     expect(statuses.map(passkeyNoticeShows)).toEqual([false, false, false, true]);
+    expect(passkeyNoticeShows({ ...ready, mode: 'off' })).toBe(false);
+    expect(passkeyNoticeShows({ ...ready, authed: false })).toBe(false);
   });
 });
 

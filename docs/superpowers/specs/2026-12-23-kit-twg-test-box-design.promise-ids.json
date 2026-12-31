@@ -1,5 +1,5 @@
 {
-  "base": "363bcc356feefbc5789e231a7f5783c7e1801910",
+  "base": "9a22b40d703ef1a35ec4210ddb28437e4ead83cb",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -71,6 +71,26 @@
       "capability": "kit-twg",
       "id": "KTWG-14",
       "tbd": "TBD-twg-terminal"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-15",
+      "tbd": "TBD-twg-staging-orders"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-16",
+      "tbd": "TBD-twg-staging-start"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-17",
+      "tbd": "TBD-twg-staging-run"
+    },
+    {
+      "capability": "kit-twg",
+      "id": "KTWG-18",
+      "tbd": "TBD-twg-staging-verdict"
     }
   ],
   "item": null,
@@ -198,6 +218,90 @@
     {
       "id": "OVD-S213",
       "tbd": "TBD-pty-links"
+    },
+    {
+      "id": "OVD-S239",
+      "tbd": "TBD-staging-frames"
+    },
+    {
+      "id": "OVD-S240",
+      "tbd": "TBD-staging-rotation"
+    },
+    {
+      "id": "OVD-S241",
+      "tbd": "TBD-staging-switch"
+    },
+    {
+      "id": "OVD-S242",
+      "tbd": "TBD-staging-start"
+    },
+    {
+      "id": "OVD-S243",
+      "tbd": "TBD-staging-code"
+    },
+    {
+      "id": "OVD-S244",
+      "tbd": "TBD-staging-pty"
+    },
+    {
+      "id": "OVD-S245",
+      "tbd": "TBD-staging-older"
+    },
+    {
+      "id": "OVD-S246",
+      "tbd": "TBD-staging-held"
+    },
+    {
+      "id": "OVD-S247",
+      "tbd": "TBD-staging-restart"
+    },
+    {
+      "id": "OVD-S248",
+      "tbd": "TBD-staging-removed"
+    },
+    {
+      "id": "OVD-S249",
+      "tbd": "TBD-staging-signout"
+    },
+    {
+      "id": "OVD-S250",
+      "tbd": "TBD-staging-due"
+    },
+    {
+      "id": "OVD-S251",
+      "tbd": "TBD-staging-limited"
+    },
+    {
+      "id": "OVD-S252",
+      "tbd": "TBD-staging-report"
+    },
+    {
+      "id": "OVD-S253",
+      "tbd": "TBD-staging-bound"
+    },
+    {
+      "id": "OVD-S254",
+      "tbd": "TBD-staging-verdict"
+    },
+    {
+      "id": "OVD-S255",
+      "tbd": "TBD-staging-egress"
+    },
+    {
+      "id": "OVD-S256",
+      "tbd": "TBD-staging-trace"
+    },
+    {
+      "id": "OVD-S257",
+      "tbd": "TBD-staging-refresh"
+    },
+    {
+      "id": "OVD-S258",
+      "tbd": "TBD-staging-cursor"
+    },
+    {
+      "id": "OVD-S259",
+      "tbd": "TBD-staging-server"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md"

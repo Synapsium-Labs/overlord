@@ -57,9 +57,9 @@ const BOX_FILES_FIXTURE = path.join(HERE, 'fixtures', 'testbox-box-files.json');
 // ---------------------------------------------------------------------------------------------------------------
 
 const RELEASED_FRAME_TYPES = ['capture.state', 'capture.submit', 'probe.state', 'probe.submit', 'run.cancel', 'run.log', 'run.submit', 'run.summary', 'status', 'tools.sync'];
-/** The frame types added after that release, each a whole new type of its own (Kit W25: the package install frames); a type
- *  is additive and a field of a released frame is not (the status test below). */
-const ADDED_FRAME_TYPES = ['kit.act', 'kit.acted', 'kit.state', 'kit.submit'];
+/** The frame types added after that release, each a whole new type of its own (Kit W25: the package install frames; Kit wave 23: the
+ *  staging run's); a type is additive and a field of a released frame is not (the status test below). */
+const ADDED_FRAME_TYPES = ['kit.act', 'kit.acted', 'kit.state', 'kit.submit', 'twg.staging', 'twg.state', 'twg.value', 'twg.value-ask'];
 const RELEASED_STATUS_KEYS = ['failedKeys', 'heldRunUsers', 'pristine', 'proto', 'queueDepth', 'reason', 'release', 'repositories', 'runs', 'serviceVersion', 'state', 'sync', 't', 'tools'];
 const RELEASED_TOOLS_KEYS = ['chrome', 'git', 'node', 'npm', 'python3', 'tmux'];
 const RELEASED_TOOLS_SYNC_KEYS = ['measuredAt', 'release', 't', 'versions'];
@@ -182,6 +182,7 @@ function units(fx: Fx, o: { toolsExit?: number } = {}) {
     },
     async stop() { /* nothing to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
   return { sys, ran, toolsStarts, started, release: () => release() };
 }
@@ -201,6 +202,7 @@ function heldTools(fx: Fx, report: string = 'result\tnoop\n') {
     },
     async stop() { /* nothing to stop */ },
     async active() { return false; },
+    async loaded() { return true; },
   };
   return { sys, starts, release: (): void => { gates.shift()?.(); } };
 }

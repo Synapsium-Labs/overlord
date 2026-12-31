@@ -88,7 +88,8 @@ const LIST_REFERENCES: ReadonlyArray<{ re: RegExp; row: (m: RegExpExecArray) => 
   // The mail lane's line for one due delivery: the id-agnostic nudge, or an operator message's fixed line (both open with the
   // `mail-nudge` head, so the echo needle is the same).
   // The sweep passes its one designation read and its pass's clock, which the fixed-line table's wake line reads (W1 inbox, Task 4).
-  { re: /^mailNudgeOf\([\w.]+, \w+(?:, (?:\w+|\w+\(\w+\)), \w+)?\)\.line$/, row: () => 'mail-nudge', from: ['server/src/coord/envelope.ts'] },
+  // It also passes whether the session is the live Overlord, whose notice opens with the same head (#5345).
+  { re: /^mailNudgeOf\([\w.]+, \w+(?:, (?:\w+|\w+\(\w+\)), \w+, \w+)?\)\.line$/, row: () => 'mail-nudge', from: ['server/src/coord/envelope.ts'] },
 ];
 
 /** Whether `file` binds `name` to one of `from`: a value import of it from one of them, or `file` is one of them. */

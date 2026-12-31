@@ -9,7 +9,7 @@
 import type { FleetSession } from '../../../shared/api';
 import { isRenewalTrigger, renewalTriggerWords } from '../../../shared/continuity';
 import {
-  sessionGenerationOf, type GenerationPhase, type GenerationStopStep, type SessionGenerationView,
+  isNotVerifiedWord, sessionGenerationOf, sessionNotVerifiedOf, type GenerationPhase, type GenerationStopStep, type NotVerifiedWord, type SessionGenerationView,
 } from '../../../shared/sessionGeneration';
 import type { LadderWire } from '../../../shared/overlord-ladder';
 import { causeWords, rungLabel } from '../overlord/ladderWords';
@@ -24,6 +24,7 @@ export interface GenerationLine {
   readonly text: string;
   readonly title: string | null;
   readonly spoken: string;
+  readonly unverifiedReason?: string;
 }
 
 const lineOf = (text: string, title: string | null, spoken?: string): GenerationLine =>
@@ -98,8 +99,16 @@ export function generationLine(view: SessionGenerationView): GenerationLine | nu
 }
 
 /** The session's generation words, or null when its row says nothing (or there is no row yet). */
-export function generationLineOf(session: FleetSession | null): GenerationLine | null {
-  return session === null ? null : generationLine(sessionGenerationOf(session));
+export function generationLineOf(session: FleetSession | null, request?: RenewRow): GenerationLine | null {
+  if (session === null) return null;
+  const view = sessionGenerationOf(session);
+  const line = generationLine(view);
+  // A fresh device has no local request. Use the live mark unless the manual outcome already explains it.
+  if (line === null || view.kind !== 'live' || view.phase !== null || request?.kind === 'not-verified') return line;
+  const mark = sessionNotVerifiedOf(session);
+  if (!mark) return line;
+  const reason = notVerifiedReason(mark.why);
+  return { ...line, unverifiedReason: reason, spoken: `${line.spoken} Not verified. ${reason}.` };
 }
 
 /** The step a degraded renewal stopped at, in fixed plain words (wave 410): one per edge into `degraded`
@@ -118,6 +127,22 @@ export const STOP_STEP_WORDS: Readonly<Record<GenerationStopStep, string>> = {
 };
 /** A degraded renewal whose step the server did not name, or named in a word this build does not know. */
 export const STEP_NOT_RECORDED = 'step not recorded';
+
+/** Why a renewed session is not verified (#5670), in fixed plain words: one per word the server sends. */
+export const NOT_VERIFIED_REASONS: Readonly<Record<NotVerifiedWord, string>> = {
+  'nothing-fair': 'its card held nothing fair to ask about',
+  'no-record': 'no record says what its card showed',
+  'not-judged': 'its answer could not be judged',
+  'facts-unread': 'what its card showed could not be read',
+  'switch-changed': 'the renewal switch was changed during the check',
+  'no-live-check': 'it has not passed a live check',
+};
+/** A reason from a newer server, in a word this build does not know. */
+export const NOT_VERIFIED_UNKNOWN = 'the check was not measured, and this page does not know the reason';
+
+function notVerifiedReason(why: string): string {
+  return isNotVerifiedWord(why) ? NOT_VERIFIED_REASONS[why] : NOT_VERIFIED_UNKNOWN;
+}
 
 /** Why the Overlord's renewed generation did not restore its rung: held below the chosen rung, or a cause binds it. */
 function rungHeldWords(l: LadderWire): string {
@@ -138,6 +163,10 @@ function renewWords(row: RenewRow): { readonly text: string; readonly title: str
       return { text: 'Renewed', title: row.overlord
         ? 'Renewed: the new generation is live and the Overlord\'s rung is back where you set it.'
         : 'Renewed: the new generation is live.' };
+    case 'not-verified': {
+      const why = notVerifiedReason(row.why);
+      return { text: `Renewed, not verified · ${why}`, title: `The new conversation is at work, and no check has verified it: ${why}. A later check can still verify it.` };
+    }
     case 'not-restored': {
       // A rung read after the renewal says what is true now, whatever binds it, and never blames the renewal for a cause that
       // came later (review 6536 F6, D-10036); a degraded renewal is the renewal's own failure.
@@ -157,7 +186,9 @@ export function renewLine(generation: GenerationLine | null, row: RenewRow): Gen
   const words = renewWords(row);
   if (words === null) return generation;
   if (generation === null) return lineOf(words.text, words.title);
-  return lineOf(`${words.text} · ${generation.text}`, titles(words.title, generation.title));
+  const combined = lineOf(`${words.text} · ${generation.text}`, titles(words.title, generation.title));
+  if (!generation.unverifiedReason) return combined;
+  return { ...combined, unverifiedReason: generation.unverifiedReason, spoken: `${words.text}. ${words.title} ${generation.spoken}` };
 }
 
 /** Where the Overview section draws the words: on the Renew now row when it draws one, else a read-only line in its place. */

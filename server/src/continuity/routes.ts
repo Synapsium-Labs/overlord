@@ -34,7 +34,7 @@ import { CARD_REFUSALS, NOTE_REFUSALS, PROBE_REFUSALS, START_LOADS_REFUSALS } fr
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import { shadowSizeLogger, sizeWords } from './shadowSizeLog.js';
 import { anchorAnswer, anchorGeneration, renderAnchor, type AnchorGenRow, type AnchorStart } from './anchor.js';
-import { CARD_REGISTRY_UNREAD, cardPages, renderCard, snapshotFactsJson, trimCard } from './card.js';
+import { CARD_REGISTRY_UNREAD, cardPages, keptSections, renderCard, snapshotFactsJson, trimCard } from './card.js';
 import { gatherCardFacts, sessionRoleRead, type CardFactsDeps, type CardMessagesPort } from './cardFacts.js';
 import {
   RENEW_REQUESTS_CURSOR, effectiveGeneration, newestMintedStartOf, sessionLiveGeneration, startByNonce, type TimerRow,
@@ -721,7 +721,9 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
       // The Overlord's read is recorded only behind a fence that passed (above); otherwise the memo stands, so a retry of the
       // last page asks the fence and records it.
       if (memo.pages.size === slices.length && (g.kind !== 'pass' || fenced)) {
-        const r = coord.insertCardRead({ sessionId: id, uuid, snapshotId, hash, pages: slices.length, at });
+        // What this read showed is recorded with it, so a check asks about nothing else (#5670).
+        const r = coord.insertCardRead({ sessionId: id, uuid, snapshotId, hash, pages: slices.length, at,
+          shown: { card: renderer, kept: keptSections(renderCard(renderer, facts), CARD_BUDGET_TOKENS) } });
         if (!r.ok) {
           remember(key, memo);
           return refuseRoute(reply, 'write-failed', { detail: 'continuity_card_reads could not be written' });

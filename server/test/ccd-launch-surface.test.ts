@@ -574,7 +574,7 @@ describe('the route field (Task 3)', () => {
 // start source. The test names no variable of the launch, so what decides the line is what ccd set. Every text is a literal.
 // `must` holds what is already true today: a control that breaks fails the run by itself.
 // @promise OVD-S225
-it.fails('a start ccd makes with the Overlord\'s profile reads the Overlord\'s line; every other start reads today\'s', () => {
+it('a start ccd makes with the Overlord\'s profile reads the Overlord\'s line; every other start reads today\'s', () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN_FRESH = 'ccrc-role: You are the Overlord. Load the `ccrc-overlord` skill now, before anything else, and act as it says: '
@@ -637,3 +637,50 @@ it.fails('a start ccd makes with the Overlord\'s profile reads the Overlord\'s l
   expect(overlord.join('\n'), 'and never the coordinator\'s').not.toContain('ccrc-coordinator');
   expect(broken, 'every other start reads what it reads today').toEqual([]);
 }, 180_000);
+
+// Section 2.2 of the same spec: the Overlord's start line gives way where every start line does. ccd composes each launch over the
+// standing marker, and the pane command it composed runs the real hook on a fresh start and on a resume.
+describe('the Overlord\'s start line still gives way (#5345)', () => {
+  const HOOK = path.resolve(__dirname, '../../ccd/session-hook.sh');
+  const roleLines = (mark: string | null): { fresh: string; again: string } => {
+    const pane = path.join(h.home, 'pane');
+    fs.mkdirSync(path.join(pane, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pane, 'bin', 'tmux'), `#!/bin/sh\necho 'cc-${ID}'\n`, { mode: 0o755 });
+    for (const source of ['startup', 'resume']) {
+      fs.writeFileSync(path.join(pane, `${source}.json`), JSON.stringify({ session_id: UUID, transcript_path: path.join(pane, `${UUID}.jsonl`),
+        cwd: wsDir(), hook_event_name: 'SessionStart', source, model: 'claude-model-a' }));
+    }
+    fs.writeFileSync(path.join(h.home, '.local', 'bin', 'claude'),
+      `#!/bin/sh\nfor s in startup resume; do bash '${HOOK}' < '${pane}'/"$s".json > '${pane}'/"$s".out; echo "exit $?" >> '${pane}'/"$s".out; done\n`, { mode: 0o755 });
+    seed(OVERLORD);
+    if (mark !== null) {
+      const f = path.join(h.home, mark);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '1');
+    }
+    const { lines, status, err } = spawn('new');
+    expect(status, err).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(` CCRC_LAUNCH_PROFILE=overlord:${DIGEST} CCRC_LAUNCH_OWN_LINE=on `);
+    const contained = ghContainedEnv(h.home, h.env(), { systemd: true, tmux: true, net: true });
+    const r = spawnSync('sh', ['-c', lines[0]!.slice(lines[0]!.indexOf('cd \''))], { cwd: h.home, encoding: 'utf8',
+      env: { ...contained, PATH: `${path.join(pane, 'bin')}:${contained.PATH}`, TMUX_PANE: '%1', CLAUDE_CODE_SESSION_ID: UUID, CLAUDE_PID: '4242' } });
+    expect(r.status, r.stderr).toBe(0);
+    const [fresh, again] = ['startup', 'resume'].map((s) => fs.readFileSync(path.join(pane, `${s}.out`), 'utf8'));
+    for (const out of [fresh!, again!]) expect(out, 'the hook ran to its end').toMatch(/exit 0\n$/);
+    return { fresh: fresh!, again: again! };
+  };
+  it('control: with no marker the same launch is told its role on both starts', () => {
+    const { fresh, again } = roleLines(null);
+    expect(fresh).toContain('ccrc-role: You are the Overlord.');
+    expect(again).toContain('ccrc-role: You are still the Overlord.');
+  }, 60_000);
+  for (const [name, mark] of [['that is held', `.cc-sessions/${ID}.hold`], ['that is a child', `.cc-sessions/${ID}.child`],
+    ['whose start line is switched off', '.ccrc/ccrc-card-off']] as const) {
+    it(`an Overlord ${name} is told no role on either start`, () => {
+      const { fresh, again } = roleLines(mark);
+      expect(fresh).not.toContain('ccrc-role:');
+      expect(again).not.toContain('ccrc-role:');
+    }, 60_000);
+  }
+});

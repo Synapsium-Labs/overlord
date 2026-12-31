@@ -44,9 +44,10 @@ export type Buildable<T> = Fact<T> | { readonly kind: 'not-built' };
 const measured = <T>(value: T): Fact<T> => ({ kind: 'measured', value });
 const unmeasured = (why: string): { readonly kind: 'unmeasured'; readonly why: string } => ({ kind: 'unmeasured', why });
 
-/** The generation as the decider reads it: renewing (with its deadline), degraded, or proven. */
+/** The generation as the decider reads it: renewing (with its deadline), degraded, proven, or running and not verified (#5670).
+ *  The last is a session at work like a proven one: its renewal is over, and its authority is the ladder's to hold. */
 export type GenerationFact = { readonly kind: 'renewing'; readonly until: number | null } | { readonly kind: 'degraded' }
-  | { readonly kind: 'proven' };
+  | { readonly kind: 'proven' } | { readonly kind: 'unverified' };
 
 /** Everything `overlordReadiness` reads. The body is designation B's `OverlordBodyState`, with `down.since` the lane's own first
  *  sighting. */
@@ -144,6 +145,8 @@ export function overlordReadiness(f: ReadinessFacts, now: number): ReadinessAnsw
 export interface GenerationReading {
   readonly state: GenerationState; readonly deadlineAt: number | null; readonly proven: boolean;
   readonly startReportedAt: number; readonly n: number;
+  /** It runs and carries the not verified mark (#5670): its start check ended, not measured. Absent: no such mark. */
+  readonly notVerified?: boolean;
 }
 type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly detail: string };
 type StoreRead<T> = { readonly kind: 'measured'; readonly value: T } | { readonly kind: 'unmeasured'; readonly why: string };
@@ -221,7 +224,7 @@ export function readinessSubjectOf(d: DesignationRead): string | null {
   return s.kind === 'measured' && s.value !== null ? s.value.sessionId : null;
 }
 
-/** The generation fact: renewing while a walk is in flight or not yet proven; a pending subject with no generation yet reads
+/** The generation fact: renewing while a walk is in flight or not yet proven, unless its start check ended not measured; a pending subject with no generation yet reads
  *  renewing; a bound one with none reads unmeasured (nothing minted it, so nothing says it is not renewing). */
 function generationOf(r: SubjectReadings['generation'], bound: boolean, pendingUntil: number | null): Fact<GenerationFact> {
   if (!r.ok) return unmeasured(`generation: ${r.detail}`);
@@ -229,6 +232,7 @@ function generationOf(r: SubjectReadings['generation'], bound: boolean, pendingU
   if (g === null) return bound ? unmeasured('generation: none live') : measured({ kind: 'renewing', until: pendingUntil });
   if (RENEWING_STATES.has(g.state)) return measured({ kind: 'renewing', until: g.deadlineAt });
   if (g.state === 'degraded') return measured({ kind: 'degraded' });
+  if (g.notVerified === true) return measured({ kind: 'unverified' });
   return g.proven ? measured({ kind: 'proven' }) : measured({ kind: 'renewing', until: g.deadlineAt });
 }
 

@@ -1,6 +1,6 @@
 // A renewal that ended with its session not verified (spec `docs/superpowers/specs/2026-12-26-renewal-checks-design.md`
-// section 2, plan `docs/superpowers/plans/2026-12-26-renewal-checks.md`, slice `shown-questions`): a strict expected failure
-// under its issued id. The implementation PR removes only the `.fails` marker.
+// section 2, plan `docs/superpowers/plans/2026-12-26-renewal-checks.md`, slice `shown-questions`), under its issued id.
+// It was a strict expected failure until the rule was built.
 //
 // One additive, optional field rides the live generation, read by the field's one reader (`sessionGenerationOf`), with no
 // change to the protocol number: `notVerified`, `{ why }`, a word for why the check was not measured. The server decides that a
@@ -10,11 +10,8 @@
 // not know still reads as a sentence.
 //
 // The case is whole in itself, as the review gate reads a new test file. `must` holds its controls: a control that reads false
-// is an unhandled rejection, which fails the run with the marker or without it. A fixture that throws is not told apart from the
-// expected failure while the marker stands, so the case was also run with the marker off, where it stops on the first of its two
-// closing assertions, what each row reads; the second, that two words read differently, is first reached by an implementation. The
-// renew door and the Overlord's reads are replaced by a `vi.fn` for the case and put back after it; nothing is renewed. Fixture
-// ids only.
+// is an unhandled rejection, which fails the run. The renew door and the Overlord's reads are replaced by a `vi.fn` for the case
+// and put back after it; nothing is renewed. Fixture ids only.
 import { createElement, Fragment } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
@@ -29,9 +26,9 @@ import { SessionHeader, useSessionHeaderView, type SessionHeaderProps } from '..
 import { OverviewSections } from '../src/inspector/OverviewSections';
 import { useOverlordStore } from '../src/stores/overlord';
 
-describe('a renewal whose session is not verified (strict expected failure until the implementation PR)', () => {
+describe('a renewal whose session is not verified', () => {
   // @promise OVD-S223
-  it.fails('reads Renewed, not verified, with the reason, and neither Renewed nor Not restored', async () => {
+  it('reads Renewed, not verified, with the reason, and neither Renewed nor Not restored', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const real = { renewNow: api.renewNow, serverCaps: api.serverCaps, overlordLadder: api.overlordLadder,
       overlordDesignation: api.overlordDesignation, overlordReadiness: api.overlordReadiness };

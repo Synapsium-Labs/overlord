@@ -131,15 +131,16 @@ export function boundedSpawn(host, file, args, opts) {
  * deadline: the KILL is never cancelled once the TERM went (a member that ignores TERM and closed its stdio is still
  * running, D-5621). A group kill that throws ESRCH is a group already gone; anything else falls back to the child
  * alone. A child a signal not ours ended answers `128 + signo`; a launcher that cannot start answers `not-started`.
- * Answers once.
+ * Answers once. The optional `stdinUntil` (Kit wave 23, the staging run) keeps stdin open until that promise resolves, and only then
+ * writes and ends it: a child that takes the end of its stdin as its stop. Absent, stdin is written and ended at once, as before.
  *
- * `host` is `{ spawn, signals }`, as `boundedSpawn`'s. Every option is required: the wrappers pass
+ * `host` is `{ spawn, signals }`, as `boundedSpawn`'s. Every other option is required: the wrappers pass
  * `ACCOUNT_OP_DRAIN_MS` (`shared/agent-protocol.ts`), `ACCOUNT_OP_KILL_GRACE_MS` and `ACCOUNT_OP_OUTPUT_MAX_BYTES`
  * (`shared/api.ts`) and the sub's `ACCOUNT_SUB_TIMEOUT_MS` bound from their one definitions; this file defines none.
  */
 export function boundedStdinSpawn(host, file, argv, stdin, opts) {
   const { spawn, signals } = host;
-  const { env, timeoutMs, killGraceMs, maxOutputBytes, drainMs, maxStderrBytes } = opts;
+  const { env, timeoutMs, killGraceMs, maxOutputBytes, drainMs, maxStderrBytes, stdinUntil } = opts;
   return new Promise((resolve) => {
     let settled = false;
     let stopped = null;
@@ -204,6 +205,7 @@ export function boundedStdinSpawn(host, file, argv, stdin, opts) {
       settle(maxStderrBytes === undefined ? { kind: 'exited', code: exit, stdout }
         : { kind: 'exited', code: exit, stdout, stderr: Buffer.concat(errChunks).toString('utf8'), stderrCut: errCut });
     });
-    child.stdin.end(stdin ?? Buffer.alloc(0));
+    const feed = () => { child.stdin.end(stdin ?? Buffer.alloc(0)); };
+    if (stdinUntil === undefined) feed(); else void stdinUntil.then(feed);
   });
 }

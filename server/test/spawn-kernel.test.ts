@@ -200,6 +200,19 @@ describe('shared/spawn.mjs#boundedStdinSpawn against a stub host (D-7057)', () =
     expect(await p).toEqual({ kind: 'exited', code: 0, stdout: '{"ok":true}' });
   });
 
+  it('with stdinUntil, stdin stays open until that promise resolves, then takes the bytes and its end; the answer is as ever', async () => {
+    let ended = false;
+    const got = stdinBytes().then((b) => { ended = true; return b; });
+    let release = (): void => undefined;
+    const p = run(Buffer.from('last'), { ...OPTS, stdinUntil: new Promise<void>((r) => { release = r; }) } as typeof OPTS);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(ended, 'still open').toBe(false);
+    release();
+    expect(await got).toEqual(Buffer.from('last'));
+    child.emit('close', 0, null);
+    expect(await p).toEqual({ kind: 'exited', code: 0, stdout: '' });
+  });
+
   // Kit wave 23 (plan 2026-12-19-kit-w23-twg-arm.md Decision 6), characterization first: without `maxStderrBytes` the kernel
   // drains stderr and drops it, so no wrapper's answer changes when the option is added.
   it('stderr is drained and dropped: the answer carries no stderr field', async () => {

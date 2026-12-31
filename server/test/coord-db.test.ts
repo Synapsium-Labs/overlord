@@ -857,9 +857,14 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[191] (overlord_account_holds.checks, the failed launch checks of an account hold, and
     // overlord_designation.attemptFindings, what the settle found of a start it stopped, #5570),
     // and MIGRATIONS[192] (kit_gateway_calls, the gateway's record of a cli service's calls, Kit wave 23),
-    // and MIGRATIONS[193] (kit_twg_records, the twg arm's contract, policy and staging records, Kit wave 23 PR B).
-    expect(COORD_SCHEMA_VERSION).toBe(194);
-    expect(MIGRATIONS.length).toBe(194);
+    // and MIGRATIONS[193] (kit_twg_records, the twg arm's contract, policy and staging records, Kit wave 23 PR B),
+    // and MIGRATIONS[194] (what a card read showed, a generation's not verified word, a check's switch marks and
+    // overlord_live_check, the live check the Overlord owes, #5670),
+    // and MIGRATIONS[195] (who made a generation's proof and its mark, the failed stay its walk left, and the renewal that began
+    // the Overlord's debt, #5670),
+    // and MIGRATIONS[196] (a refused renewal's stored wait, and the first prompt that waits for a reply, #5670).
+    expect(COORD_SCHEMA_VERSION).toBe(197);
+    expect(MIGRATIONS.length).toBe(197);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1105,9 +1110,10 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // provenance), and MIGRATIONS[188] (the resumption record, coordinator unattended work A1), and MIGRATIONS[189] (the
     // own-lists unread bound, Overlord wave 400), and MIGRATIONS[190] (the package install record, Kit wave 25), and
     // MIGRATIONS[191] (the failed launch checks of an account hold, #5570), and MIGRATIONS[192] (the gateway's cli
-    // call record, Kit wave 23), and MIGRATIONS[193] (the twg arm's records, Kit wave 23 PR B); the migration above is
-    // still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(194);
+    // call record, Kit wave 23), and MIGRATIONS[193] (the twg arm's records, Kit wave 23 PR B), and
+    // MIGRATIONS[194] (fair renewal checks, #5670), and MIGRATIONS[195] (who proved a generation, #5670), and
+    // MIGRATIONS[196] (a refused renewal's stored wait, #5670); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(197);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();
@@ -3306,7 +3312,7 @@ describe('coord.db: the checkpoint and renew-call tables (Overlord W1a, the rene
     const db = openCoordDb(p);
     expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
     expect(columns(db, 'continuity_checkpoints')).toEqual(['generationId#1', 'notes!', 'rulings!', 'handover', 'at!']);
-    expect(columns(db, 'continuity_renew_calls')).toEqual(['generationId!#1', 'episode!#2', 'try!#3', 'at!', 'answer']);
+    expect(columns(db, 'continuity_renew_calls')).toEqual(['generationId!#1', 'episode!#2', 'try!#3', 'at!', 'answer', 'waitCause', 'waitAt']); // the last two: 197 (#5670)
     expect(columns(db, 'continuity_soft_renewals')).toEqual(['id#1', 'identity!', 'term!', 'generationId!', 'observedMs!']);
     expect(db.prepare('SELECT count(*) AS n FROM continuity_checkpoints').get()).toEqual({ n: 0 });
     expect(db.prepare('SELECT count(*) AS n FROM continuity_renew_calls').get()).toEqual({ n: 0 });

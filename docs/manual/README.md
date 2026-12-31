@@ -810,8 +810,7 @@ After exposing: restart the server so it reads the new origin, and **re-enrol
 every passkey** — passkeys are origin-bound, and a key enrolled at the old
 name fails loudly, with the login screen naming the old rp id. (On the `ip`
 arm there is nothing to re-enrol: passkeys need a domain — on a bare IP the
-gate runs on passphrase login only; **Add a passkey on this device** is still drawn wherever the
-browser supports WebAuthn, and its ceremony answers `501` ("The session gate", below).) Then
+gate runs on passphrase login only. Settings explains why passkey setup is unavailable.) Then
 add the exposed origin to a phone's home screen — Android Chrome / iOS
 Safari — for the standalone, installable app. The full
 choreography — prerequisites, the sudo ceremony, the expected doctor
@@ -1824,14 +1823,18 @@ as handled by the coordinator, and shows on the run page as "cap lifted by its c
 no setting (D-8165); the operator's lift is unaffected. The grant is stored as a granted-rounds
 count (schema migration 48).
 
-**Adding a passkey** is Settings › Security → **Your sign-in** → **Add a passkey on this device**, shown
-only where the browser can create one (WebAuthn Level 2, which needs a secure context). On an
-armed box with no passkey yet, the fleet screen shows such a browser a line reading *Passphrase
-only — add a passkey* that links there; it cannot be dismissed, and it retires the moment a
-passkey exists. Both are drawn from the browser's capability alone, not from the box's
-relying-party config: on a box whose `CCRC_RP_ID`/`CCRC_ORIGIN` pair the server will not run a
-ceremony under — an `ip`-arm box, whose origin is an address, is the usual one — the button and
-the line still appear and the ceremony answers 501; the first boot warning below names that pair.
+**Adding a passkey** starts in Settings › Security → **Your sign-in**. Select **Add a passkey on this device**
+and follow the device prompt for a PIN, fingerprint, face scan or security key. You can cancel and try again.
+Fleet offers a shortcut until you add the first passkey. You can add another in Security.
+
+If setup is unavailable, you can still manage existing keys. Check the following before trying again.
+
+- Open the console in a browser that supports creating passkeys over HTTPS or on localhost.
+- If the console cannot confirm setup, choose **Check again**. An older server may need an update.
+- If the address prevents setup, ask the operator to check that `CCRC_RP_ID` is the intended domain
+  and `CCRC_ORIGIN` matches the console's full origin, including the scheme and any nondefault port.
+  A bare IP address cannot serve as the passkey domain. Changing domains can make existing passkeys
+  unusable. Confirm another way to sign in before changing the address.
 
 **Ending a session** is Settings › Security → **This session** → **Sign out**: it revokes
 this browser's session server-side and leaves other devices signed in. Enrolled
@@ -4246,7 +4249,25 @@ one; it shows until the pinned file stands on the server. While it stands, the s
 once a day. When Atlassian asks for a newer version, you get one notice, and the row names the minimum version and says
 whether Atlassian warns about the pinned one or refuses it: a warning stops nothing, and a refusal stops every live call. A
 policy that could not be read is shown and stops no call. Signing in stays off until the staging test has passed for this
-version; that test, and sessions calling Atlassian through the CLI, are in progress.
+version; sessions calling Atlassian through the CLI are in progress.
+
+**Staging test**, in the same row, runs the pinned version for real on the test box, against an Atlassian site with no real
+data in it and a test-only account you made for it. The site needs a Jira project with at least two work items, and a
+Confluence space with a page that has a child page and a comment. You give the site, a project key, a space id and the key of
+an item the account may not see; starting it takes the step-up. The page shows an Atlassian address and a code: approve it as
+the test account. A **full** run reads and writes on that site, checks how the sign-in is renewed, signs out, and says whether
+this version passed, or every reason it did not. A **limited** run, made after the organisation is limited to reading, makes
+one read and one write; its report is kept and never judged. A run lasts half an hour at most and holds the test box; **Stop
+the run** signs out first, and the page says when Atlassian may still hold the sign-in. After an update that brings this, the
+test box needs **Apply release** once more; until then a start is refused and says so. Never press Apply release or Repair
+during a run: it ends the run.
+
+**Capture the Atlassian CLI package**, under Install a package, makes a package from the skills that ship with that same
+version. The test box fetches the release, compares it with every value Overlord pins, runs it once with no network and as a
+user of its own, and packs its skills with a note of the commands Overlord allows. You then confirm it as you confirm any other
+install; nothing goes into a layer by itself. After an update that brings this, the test box needs **Apply release** once,
+which installs the new unit, its user and its firewall row; until then a capture is refused and says so. Once the box holds a
+checked copy, it also builds the terminal module the staging test needs, and its card shows a build that failed.
 
 ### Shadow lanes: new behaviour records first
 

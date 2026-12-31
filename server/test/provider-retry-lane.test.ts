@@ -510,7 +510,7 @@ describe('the failure snapshot the adaptive cap reads', () => {
 // with plain mail due, in two rounds. In the first one Overlord is live and the next one pending; in the second only the pending
 // one is left. Every text is a literal. `must` holds what is already true today: a control that breaks fails the run by itself.
 // @promise OVD-S226
-it.fails('the live Overlord is typed its own mail notice; a pending one, a coordinator and a worker the general one', async () => {
+it('the live Overlord is typed its own mail notice; a pending one, a coordinator and a worker the general one', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
@@ -582,7 +582,7 @@ it.fails('the live Overlord is typed its own mail notice; a pending one, a coord
 // The parked notice: the Overlord's own notice stands unsent in its box, the mail is parked on it, and the lane comes to the same
 // mail again. It must know the text as its own and send it once. The control is a worker in the same state with the general notice.
 // @promise OVD-S227
-it.fails('the Overlord\'s own notice standing unsent in its box is known as the lane\'s own and sent once', async () => {
+it('the Overlord\'s own notice standing unsent in its box is known as the lane\'s own and sent once', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
@@ -646,7 +646,7 @@ it.fails('the Overlord\'s own notice standing unsent in its box is known as the 
 // parked it before the session was designated; `update`, it was parked before the server that knows the new text started. The box
 // would take an Enter, so a pass that pressed one is seen. Then someone clears the old line.
 // @promise OVD-S228
-it.fails('an older general notice in the Overlord\'s box is left alone, and the current one is typed once the box changes', async () => {
+it('an older general notice in the Overlord\'s box is left alone, and the current one is typed once the box changes', async () => {
   const broken: string[] = [];
   const must = (held: boolean, what: string): void => { if (!held) { broken.push(what); void Promise.reject(new Error(`control: ${what}`)); } };
   const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
@@ -714,3 +714,69 @@ it.fails('an older general notice in the Overlord\'s box is left alone, and the 
   }
   expect(broken, 'each arm began with the mail parked on the old notice').toEqual([]);
 }, 120_000);
+
+// The rest of the same spec's sections 2.3 and 2.5: the change of role the other way round, and another mail over an older notice.
+// The pane draws Claude Code's prompt stash: `C-s` sets the box aside, and a submit puts it back.
+describe('a notice left in the box after the session\'s role changed (#5345)', () => {
+  const ID = 'lane-a-overlord';
+  const OWN = 'ccrc-mail: you have new mail. You have no mail verb: take your work from your inbox door, in its order.';
+  const GENERAL = 'ccrc-mail: you have new mail. Use the client, never curl or raw HTTP: '
+    + `~/.local/bin/ccrc-api mail list --to ${ID} ; then per row use its deliveryId, NOT id: `
+    + '~/.local/bin/ccrc-api mail fetch <deliveryId> and ~/.local/bin/ccrc-api mail ack <deliveryId> --json - '
+    + `with body {"fromId":"${ID}","fromUuid":"<your uuid>"}. Invoke by that exact path — ~/.local/bin is not on this unit's PATH. `
+    + 'The client resolves the server address and reads the box token itself, so you handle neither, and it works in a repo whose settings deny curl. '
+    + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
+  const RULE = '─'.repeat(60);
+  const paneRig = async (box: string) => {
+    at(FAIL_AT);
+    const p = { box, stash: '', sent: [] as string[], submitted: [] as string[] };
+    const home = mkTmp('ccrc-overlord-left-notice-');
+    mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+    mkdirSync(path.join(home, '.claude', 'sessions'), { recursive: true });
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'send-keys' && args[3] === '-l') { p.sent.push(args[5]!); p.box += args[5]!; }
+      else if (args[0] === 'send-keys') {
+        p.sent.push(args[3]!);
+        if (args[3] === 'C-s') { [p.box, p.stash] = [p.stash, p.box]; }
+        else if (args[3] === 'Enter' && p.box !== '') { p.submitted.push(p.box); p.box = p.stash; p.stash = ''; }
+      }
+      const stdout = args[0] === 'list-panes' ? '5001\n'
+        : args[0] === 'capture-pane' ? `${p.stash === '' ? '' : ' › stashed · ctrl+s to restore'}\n${RULE}\n❯ ${p.box}\n${RULE}\n` : '';
+      return { ran: true as const, code: 0, stdout, stderr: '' };
+    };
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const w = quietAtTestEnd(new FleetWatcher(withFakeClock({ ...testDeps(home, run), coord } as Deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
+    await w.tick();
+    seed(home, ID);
+    writeFileSync(path.join(home, '.claude', 'sessions', '5001.json'), JSON.stringify({ pid: 5001, sessionId: UUID, cwd: '/w/demo', name: null,
+      nameSource: null, status: 'idle', statusUpdatedAt: FAIL_AT - H, version: '2.1.332', startedAt: FAIL_AT - 24 * H }));
+    const id = coord.queueDelivery(coord.insertMail({ fromId: 'lane-z-project-a', fromUuid: 'u-z', toId: ID, runId: null,
+      kind: 'status', subject: 'plain mail', body: 'b', artifacts: [] }).id, ID, 'payload').id;
+    const row = (): { state: string; lastGate: string | null } => coord.db.prepare('SELECT state, lastGate FROM mail_deliveries WHERE id = ?').get(id) as never;
+    return { p, coord, w, id, row };
+  };
+
+  it('the Overlord\'s notice under a mail parked on it, once the session is no longer the Overlord, is left alone; the general one is typed once the box changes', async () => {
+    const { p, coord, w, id, row } = await paneRig(OWN);          // nobody is designated
+    expect(coord.parkDelivery(id, 'enter-ignored', OWN, FAIL_AT, FAIL_AT + 10 * MIN).changed).toBe(true);
+    for (const n of [1, 2, 3]) { at(FAIL_AT + n * (10 * MIN + 1_000)); await w.sweepMail(); }
+    expect(p.sent, 'no Enter, no clearing and no typing').toEqual([]);
+    expect(p.box).toBe(OWN);
+    expect(row()).toEqual({ state: 'queued', lastGate: 'parked' });
+    p.box = '';
+    for (const n of [1, 2, 3]) { at(FAIL_AT + (31 + n) * MIN); await w.sweepMail(); }
+    expect(p.sent).toEqual([GENERAL, 'Enter']);
+    expect(row().state).toBe('delivered');
+  }, 60_000);
+
+  it('an older general notice in the live Overlord\'s box is a draft to a different mail: set aside, the current notice sent, the old line put back and never sent', async () => {
+    const { p, coord, w, row } = await paneRig(GENERAL);
+    coord.designationRead = () => ({ kind: 'designated', sessionId: ID, term: 1,
+      row: { bound: { sessionId: ID, generation: 'g-1' }, pending: null, term: 1, designatedTerm: 1, stopsOwed: [] } }) as never;
+    await w.sweepMail();
+    expect(p.sent).toEqual(['C-s', OWN, 'Enter']);
+    expect(p.submitted, 'the old line is never sent').toEqual([OWN]);
+    expect({ box: p.box, stash: p.stash }, 'put back').toEqual({ box: GENERAL, stash: '' });
+    expect(row().state).toBe('delivered');
+  }, 60_000);
+});

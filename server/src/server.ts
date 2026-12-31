@@ -29,7 +29,7 @@ import { poolRostered, poolVerdict, resolvedAccountPool, sessionPoolSideOf } fro
 import type { SessionPoolSide } from '../../shared/poolrule.js';
 import { ACCOUNT_ID_RE, POOL_NAME_RE, rosterKindOf } from '../../shared/roster.js';
 import { rosterFactsWireOf } from '../../shared/rosterFacts.js';
-import { workspaceId } from '../../shared/slug.js';
+import { sanitizeTitle, workspaceId } from '../../shared/slug.js';
 import { accountPoolWarning, decideAccountPoolBody, decideProjectPoolBody, projectPoolWarning } from './poolSettingDecide.js';
 import { applyAccountPools, applyProjectPool, poolSettingWriters } from './poolSettingWriters.js';
 import { withoutCcdRefusal } from '../../shared/ccd-refusal.js';
@@ -234,12 +234,13 @@ import { loadOrCreateApprovalSigner } from './coord/approvalsign.js';
 import { AuthAttempts } from './accounts/attempts.js';
 import { sessionIdHash } from './auth/sessions.js';
 import { resolveTitle } from './linear/resolve.js';
-import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds } from './workspaceCreate.js';
+import { classifyAddFailure, planCreate, planCreateProduct, productArgvOf, publicTicketSlug, slugWithoutTeamIds, type CreatePlan } from './workspaceCreate.js';
 import type { LinkingMode } from '../../shared/linking.js';
 import { classifyProjectAddFailure, planProjectAdd } from './projectAdd.js';
 import type { ProjectAddAnswer } from '../../shared/projectAdd.js';
 import { classifyTitleFailure, planRetitle } from './workspaceTitle.js';
 import { queueProgramKickoff } from './coord/kickoff.js';
+import type { MintCoordinatorWorkspace } from './coord/coordinatorStart.js';
 import { buildDigest, correctDigestRow, digestDayFor, digestWindow, parseDigestCorrectBody, parseDigestDay, readDigestHour } from './coord/digest.js';
 import { actHeadRecordedOf, newestActHeadAtOrBefore } from './coord/overlordActHeadStore.js';
 import type { DigestActHead } from '../../shared/actJournalHead.js';
@@ -461,6 +462,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/kit/services', '/api/kit/oauth/callback',
   // The twg sign-in's state (Kit wave 23): a state word and a time, never the device address or code; masked as every kit read is.
   '/api/kit/twg/sign-in',
+  // The staging run's step and its reports (PR B): words, counts and names in a fixed grammar, never a value of the run's.
+  '/api/kit/twg/staging',
   // Comments on a document section's destination read (spec 2026-11-30 §10, SC1): a programme slug and a session id.
   '/api/doc-comments/destination',
   // The console's list of its comments (SC2): the reader's words, a coordinator's answer and a label read from a document.
@@ -497,8 +500,7 @@ export const ITEM_MASKED_GET_ROUTES: ReadonlySet<string> = new Set(PAGE_MEMORY_R
  * is the failure this exists to prevent — the same shape `PR_REASON_MAP` and
  * `AUTH_VERDICT_MAP` use in `shared/api.ts`.
  *
- * Every field is visible today, so the anonymous body and the full one happen to
- * coincide. That is a fact about this build, not the contract.
+ * Setup readiness is private even when a caller explicitly requests it.
  */
 const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   authed: true, passkeysEnrolled: true, mode: true,
@@ -509,6 +511,7 @@ const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   // button being drawn already discloses. Names only; ids and counts stay where
   // they were.
   enrolledRpIds: true,
+  passkeySetupReady: false,
 };
 
 /** `full`, reduced to {@link ANON_VISIBLE}'s fields. */
@@ -1421,6 +1424,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       authed, passkeysEnrolled: passkeys.count(), mode,
       ...(rpIds.length > 0 ? { enrolledRpIds: rpIds } : {}),
     };
+    const query = req.query as { passkeySetup?: unknown };
+    if (deps.cfg.authEnabled && decision.reason === 'session' && query.passkeySetup === '1') {
+      full.passkeySetupReady = rpProblem() === null;
+    }
     return authed ? full : anonymousStatus(full);
   });
 
@@ -2375,8 +2382,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     ccrcDir: deps.cfg.ccrcDir, mode: deps.cfg.fleetMode, isolation: () => deps.isolation, fleetState: () => deps.fleetState,
     now: () => deps.time.clock.wall(), notice: twgNoticeOf(deps.coord, notice),
     ...(deps.coord === undefined ? {} : { records: twgRecordsOf(deps.coord.db) }),
+    box: (req) => deps.io.testboxTwg(req), connect: deps.twgConnect, pollMs: deps.twgPollMs,
   });
   watcher?.useTwgPolicy?.(twg.policyTick);
+  // A staging run a former process left is asked for again, until it ends or this server closes.
+  twg.run.resume();
+  app.addHook('onClose', () => twg.run.stop());
   const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf, twg.arm);
   // The dead-coordinator lane (workspace lifecycle §5.4) ends a programme only on this same serialiser: the watcher is
   // handed the sweep's abandon here, and has no other way to close a run. Called optionally: a test's stand-in watcher
@@ -2542,10 +2553,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       ...(gatewayJournal === undefined ? {} : { journal: (row) => { gatewayJournal.append(row); } }),
     },
   });
-  // The Atlassian CLI's six console doors (Kit wave 23): behind the account gate, its placement and sign-in with a step-up, none the
-  // box token's.
+  // The Atlassian CLI's nine console doors (Kit wave 23): behind the account gate, its placement, sign-in and staging start with a step-up,
+  // none the box token's.
   registerKitTwgRoutes(app, { gate: accountGate, signIn: () => twg.signIn, runner: () => twg.runner, slot: twg.slot, host: twg.host,
-    staging: twg.staging, platform: twg.platform, runDigest: twg.runDigest, place: twg.place });
+    staging: twg.staging, platform: twg.platform, runDigest: twg.runDigest, place: twg.place, run: twg.run, checkNetwork: twg.checkNetwork });
   // The caller identity port (Overlord W1 gates A, §3.6 H2): its one adapter, over the readers the continuity routes take.
   const identity = attributionIdentity({
     attribute: (id, uuid, field) => attributionVerdict(deps.io, deps.cfg, id, uuid, field),
@@ -3541,7 +3552,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       serial: coordRoutes.serial, readingOf: (s: string) => coordinatorReadingOf(deps.io, deps.cfg, s),
       attribute: (id: string, uuid: string) => attributionVerdict(deps.io, deps.cfg, id, uuid, 'byUuid'),
       registryUuidOf: (s: string) => registryUuidOf(deps.io, deps.cfg, s),
-      registryRowOf: (s: string) => registryRowOf(deps.io, deps.cfg, s) } }),
+      registryRowOf: (s: string) => registryRowOf(deps.io, deps.cfg, s),
+      // Resume starts a coordinator with the console's own create; a hoisted reader, since that create is declared further down.
+      mint: (ask) => mintCoordinatorWorkspace(ask) } }),
   });
   // The operator's request doors (Overlord W2): five taps behind the account gate and the requests read.
   registerOperatorRequestRoutes(app, { coord: deps.coord, gate: accountGate, identity, journal: deps.actJournal,
@@ -4099,6 +4112,64 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     return runCcdOr502(reply, CCD_ARGV.ensure(id));
   });
 
+  /** The console's named workspace create, past its plan: the title, the public slug rule (D-8147), then ccd. Two callers, the
+   *  create route below and a programme's coordinator start, which gives its own `title` (a programme's, never a ticket's). */
+  async function createNamedWorkspace(ask: { project: string; name: string; ask: Extract<CreatePlan, { kind: 'named' }>['ask']; title?: string; wrapper: string | null;
+    route: RouteFields | null; dec: ActorFlags | null; product: number | null }): Promise<
+      | { kind: 'made'; id: string; slug: string; title: string }
+      | { kind: 'refused'; error: 'unavailable' | 'ticket-slug-public' | 'id-too-long' }
+      | { kind: 'unanswered' | 'failed'; res: Awaited<ReturnType<typeof deps.runCcd>> }> {
+    // The title is resolved HERE, at the create, with the preview's own `resolveTitle`, so the one the board shows is
+    // the one the sheet showed whenever Linear answers; every failure arm degrades to the offline title and the create
+    // goes on (M5). It is sanitised inside `resolveTitle`, so ccd's control-character and byte-cap refusals cannot turn a
+    // lookup into a 502. The id is ccd's `$project-$slug` (`cmd_ws_add`).
+    const title = ask.title ?? (await resolveTitle(ask.name, ask.ask.ticket, {
+      ccrcDir: deps.cfg.ccrcDir, rate: deps.linearRate ?? null, fetch: deps.linear?.fetch, timeoutMs: deps.linear?.timeoutMs,
+    })).title;
+    // D-8147: in a PUBLIC project the slug (the branch) is the title's words, never the ticket id.
+    let slug = ask.ask.slug;
+    if (deps.coord !== undefined) {
+      // A row that cannot be read is not "no key": the slug is the public branch, so the create is refused instead.
+      let row: ReturnType<CoordStore['linkingOf']>;
+      try { row = deps.coord.linkingOf(ask.project); } catch { return { kind: 'refused', error: 'unavailable' }; }
+      // Anything but a measured or chosen PRIVATE reading (unmeasured and failed ones included) counts as public.
+      if (row.teamKey !== null && row.mode !== 'private') {
+        // Only the project's own team's ticket is rewritten: a name like `phase-2` parses as a ticket but is no tracker id.
+        if (ask.ask.ticket !== null && ask.ask.ticket.key.toUpperCase() === row.teamKey.toUpperCase()) {
+          const words = publicTicketSlug(title, ask.ask.ticket, ask.project);
+          if (!words.ok) return { kind: 'refused', error: words.error };
+          slug = words.slug;
+        }
+        // The team's id anywhere else in the slug (`fix key-123 crash`) reaches the public branch just the same.
+        const bare = slugWithoutTeamIds(slug, row.teamKey, ask.project);
+        if (!bare.ok) return { kind: 'refused', error: bare.error };
+        slug = bare.slug;
+      }
+    }
+    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(ask.project, slug, { title, wrapper: ask.wrapper }, ask.route, ask.dec, ask.product));
+    // A call that never ran, or whose answer was lost, is not a refusal of ccd's: the coordinator start says it apart (D-6840).
+    if (res.ran === false) return { kind: 'unanswered', res };
+    return res.ok ? { kind: 'made', id: workspaceId(ask.project, slug), slug, title } : { kind: 'failed', res };
+  }
+
+  /** The coordinator start's workspace (`coord/coordinatorStart.ts`): the create above, with the programme's title and project. */
+  const mintCoordinatorWorkspace: MintCoordinatorWorkspace = async (m) => {
+    const failed = (detail: string) => ({ kind: 'failed' as const, detail });
+    const plan = planCreate(m.project, { name: m.name }, { title: capSupported(deps.fleetState, WS_TITLE_CAP), wrapper: false });
+    if (plan.kind !== 'named') return failed(plan.kind === 'refuse' ? `the workspace name ${m.name} was refused (${plan.refusal.error})` : 'the workspace has no name');
+    const product = productArgvOf(m.product === null || deps.coord === undefined ? null
+      : { product: m.product, repositories: deps.coord.productRepositoriesOf(m.product) }, m.project, capSupported(deps.fleetState, PRODUCT_ARGV_CAP)).product;
+    const title = sanitizeTitle(m.title);
+    const made = await createNamedWorkspace({ project: m.project, name: plan.name, ask: { ...plan.ask, ticket: null }, title: title === '' ? m.name : title,
+      wrapper: null, route: routeWithKit(deps.coord, deps.fleetState, 'plain', m.project, null),
+      dec: capSupported(deps.fleetState, ACTOR_FLAGS_CAP) ? { surface: 'pwa', actor: m.actor, reason: null } : null, product });
+    if (made.kind === 'made') return { kind: 'started', id: made.id };
+    if (made.kind === 'refused') return failed(`the workspace name ${m.name} was refused (${made.error})`);
+    if (made.kind === 'unanswered') return failed('no answer came back, so a session may have started: look for it in the fleet list before you try again');
+    if (classifyAddFailure(made.res).kind === 'slug-taken') return { kind: 'taken' };
+    return failed(made.res.stderr.trim() === '' ? 'the fleet box did not say why' : made.res.stderr.trim().slice(-600));
+  };
+
   app.post('/api/projects/:project/workspaces', async (req, reply) => {
     const { project } = req.params as { project: string };
     const body = (req.body ?? {}) as { route?: unknown; name?: unknown; wrapper?: unknown; product?: unknown };
@@ -4130,42 +4201,19 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const route = routeWithKit(deps.coord, deps.fleetState, 'plain', project, routed.route);
     if (plan.kind === 'plain') return runCcdOr502(reply, CCD_ARGV.wsAdd(project, route, pwaDec(req), product));
 
-    // The title is resolved HERE, at the create, with the preview's own `resolveTitle`, so the one the board shows is
-    // the one the sheet showed whenever Linear answers; every failure arm degrades to the offline title and the create
-    // goes on (M5). It is sanitised inside `resolveTitle`, so ccd's control-character and byte-cap refusals cannot turn a
-    // lookup into a 502. The id is ccd's `$project-$slug` (`cmd_ws_add`).
-    const { title } = await resolveTitle(plan.name, plan.ask.ticket, {
-      ccrcDir: deps.cfg.ccrcDir, rate: deps.linearRate ?? null, fetch: deps.linear?.fetch, timeoutMs: deps.linear?.timeoutMs,
-    });
-    // D-8147: in a PUBLIC project the slug (the branch) is the title's words, never the ticket id.
-    let slug = plan.ask.slug;
-    if (deps.coord !== undefined) {
-      // A row that cannot be read is not "no key": the slug is the public branch, so the create is refused instead.
-      let row: ReturnType<CoordStore['linkingOf']>;
-      try { row = deps.coord.linkingOf(project); } catch { return refuseRoute(reply, 'unavailable'); }
-      // Anything but a measured or chosen PRIVATE reading (unmeasured and failed ones included) counts as public.
-      if (row.teamKey !== null && row.mode !== 'private') {
-        // Only the project's own team's ticket is rewritten: a name like `phase-2` parses as a ticket but is no tracker id.
-        if (plan.ask.ticket !== null && plan.ask.ticket.key.toUpperCase() === row.teamKey.toUpperCase()) {
-          const words = publicTicketSlug(title, plan.ask.ticket, project);
-          if (!words.ok) return refuseRoute(reply, words.error);
-          slug = words.slug;
-        }
-        // The team's id anywhere else in the slug (`fix key-123 crash`) reaches the public branch just the same.
-        const bare = slugWithoutTeamIds(slug, row.teamKey, project);
-        if (!bare.ok) return refuseRoute(reply, bare.error);
-        slug = bare.slug;
-      }
+    const made = await createNamedWorkspace({ project, name: plan.name, ask: plan.ask, wrapper: plan.wrapper, route, dec: pwaDec(req), product });
+    switch (made.kind) {
+      case 'made': return { ok: true, id: made.id, slug: made.slug, title: made.title };
+      case 'refused': return refuseRoute(reply, made.error);
+      case 'unanswered': case 'failed': break;
     }
-    const res = await deps.runCcd(CCD_ARGV.wsAddNamed(project, slug, { title, wrapper: plan.wrapper }, route, pwaDec(req), product));
-    if (res.ok) return { ok: true, id: workspaceId(project, slug), slug, title };
-    const failure = classifyAddFailure(res);
+    const failure = classifyAddFailure(made.res);
     switch (failure.kind) {
       case 'slug-taken': return refuseRoute(reply, 'slug-taken');
       case 'bad-slug': return refuseRoute(reply, 'bad-slug');
       // `leftBehind` only when true: a pre-flight refusal keeps its body, and the post-worktree one is told apart by it.
       case 'account-refused': return refuseRoute(reply, 'account-refused', failure.leftBehind ? { reason: failure.reason, leftBehind: true } : { reason: failure.reason });
-      case 'other': return ccd502(reply, res);
+      case 'other': return ccd502(reply, made.res);
     }
   });
 

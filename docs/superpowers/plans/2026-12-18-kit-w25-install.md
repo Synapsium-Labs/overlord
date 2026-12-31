@@ -658,7 +658,9 @@ arm's reach); it is an accident guard, as the account arm is, and the note says 
     measured read-only with the check before and after the round: of the 7 carriers this repository ships, the 100 installed
     skill files in this box's homes (7 distinct) and the 3,749 carriers of the plugins installed there (301 distinct, 3,725
     of them accepted before, 14 with hooks), none is newly refused. Its shape: rule 1 refuses some legal YAML that carries no key, a spaces-then-tab
-    line inside a block scalar, a blank line holding a tab and a tab-led comment; none was found among them. A planted tab-led `hooks:` was refused by the same run.
+    line inside a block scalar, a blank line holding a tab and a tab-led comment; none was found among them.
+    It also refuses legal YAML that does carry meaning (review 6494, F3): a continuation line led by spaces and then a tab,
+    a no-break space inside a block scalar, and a line led by a no-break space or an ideographic space. A planted tab-led `hooks:` was refused by the same run.
 - **D-9955** — Delivery is a new admin lane sub, `kit-pull`, the reverse of `build-copy`, and the store library gains
   `_kit_store_place`. A growth waiver for the library is added under this number only if the measured delta needs one.
   The new cap is `kit-install-v1`.

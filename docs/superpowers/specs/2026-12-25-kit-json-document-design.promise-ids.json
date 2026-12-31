@@ -1,0 +1,32 @@
+{
+  "base": "45e32cbd09d7256d58c775c91ea84dff84165d14",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "kit-document",
+      "id": "KDOC-1",
+      "tbd": "TBD-kit-read"
+    },
+    {
+      "capability": "kit-document",
+      "id": "KDOC-2",
+      "tbd": "TBD-kit-show"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S229",
+      "tbd": "TBD-read"
+    },
+    {
+      "id": "OVD-S230",
+      "tbd": "TBD-unreadable"
+    },
+    {
+      "id": "OVD-S231",
+      "tbd": "TBD-show"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-25-kit-json-document-design.md"
+}

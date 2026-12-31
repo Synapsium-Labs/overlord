@@ -6062,6 +6062,81 @@ export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE kit_twg_records (kind TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+
+  // ── 195: user_version 194 -> 195 ──────────────────────────────────────────
+  // Fair renewal checks (#5670, spec 2026-12-26-renewal-checks-design.md section 2, slice shown-questions).
+  // `continuity_card_reads.shown`: what that read showed, the JSON `{ card, kept }`, the card's renderer and the keys of the
+  // sections trimming kept (`continuityStore.ts#insertCardRead`, its one writer). NO BACKFILL: null reads "no record", so nothing
+  // is asked about a read made before this entry, and no list is reconstructed for it.
+  // `continuity_generations.notVerified`: why a generation that is `active` without a passed check is not verified, a word of
+  // `shared/sessionGeneration.ts#NOT_VERIFIED_WORDS`, null for every other generation. Written with the step (`stepGeneration`).
+  // `continuity_probes.askedLive`: 1 when renewal was live as the round was asked (`openRound`); `switchChanged`: 1 when the
+  // renewal switch was changed after it, written in the switch's own transaction (`noteSwitchChanged`); `beforeDebt`: 1 when a
+  // live check became owed after it, written in the debt's own transaction (`owedCheckStore.ts#oweLiveCheckInTx`). An earlier row reads 0
+  // in all three: asked in a rehearsal, as far as this record knows, so it verifies nobody.
+  // `overlord_live_check`: ONE ROW, the live check the Overlord owes (`continuity/owedCheckStore.ts`, its one writer): `state`,
+  // `owed`, `none` (nothing owed) or `passed`, `generationId`, the generation whose check passed, and `at`, when it last changed.
+  // The row is seeded `none` only where the renewal switch was never changed on this installation (`lane_arm_settings.updatedAt`
+  // 0); every other database starts `owed`, because its record says nothing of the starts before it. No CHECK: a word this build
+  // does not know, like a lost row, reads owed.
+  // COLUMNS THAT ADD AND ONE NEW TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3, never names
+  // them, and its inserts leave `shown` null, which asks nothing here later. The slot is POSITIONAL (main may be ahead); whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 194 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_card_reads ADD COLUMN shown TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN notVerified TEXT;
+  ALTER TABLE continuity_probes ADD COLUMN askedLive INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE continuity_probes ADD COLUMN switchChanged INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE continuity_probes ADD COLUMN beforeDebt INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE overlord_live_check (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL, generationId INTEGER, at INTEGER NOT NULL);
+  INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1,
+    CASE WHEN EXISTS (SELECT 1 FROM lane_arm_settings WHERE lane = 'continuity' AND updatedAt = 0) THEN 'none' ELSE 'owed' END, NULL, 0);
+  `,
+
+  // ── 196: user_version 195 -> 196 ──────────────────────────────────────────
+  // A check passed in a rehearsal never counts as a live one (#5670, spec 2026-12-26-renewal-checks-design.md section 3, slice
+  // rehearsal-results). Every column is written with the step (`continuityStore.ts#stepGeneration`) but `begunBy`.
+  // `continuity_generations.provenBy`: who made the stored proof, `live` or `rehearsal`; `notVerifiedBy`: who made the mark
+  // `notVerified`, in the same words. NO BACKFILL: an earlier row's origin is unknown, so both stay null, which reads "no record":
+  // while renewal is live its proof verifies nobody, and no rehearsed pass clears its mark. With renewal off it reads as before.
+  // `continuity_generations.failedAt`: the time a generation entered the failed stay the walk in flight left, so a renewal that
+  // stops early goes back to that stay; null outside such a walk.
+  // `overlord_live_check.begunBy`: the renewal whose answer began the debt and the record that stood before it, the JSON
+  // `{ generationId, episode, prior }` (`continuity/owedCheckStore.ts`, its one writer), null for every other debt, which nothing
+  // takes back.
+  // COLUMNS THAT ADD: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is
+  // POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 195 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_generations ADD COLUMN provenBy TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN notVerifiedBy TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN failedAt INTEGER;
+  ALTER TABLE overlord_live_check ADD COLUMN begunBy TEXT;
+  `,
+
+  // ── 197: user_version 196 -> 197 ──────────────────────────────────────────
+  // A renewal that meets a busy session waits (#5670, spec 2026-12-26-renewal-checks-design.md section 3, slice
+  // restart-when-idle), and what it waits on is stored, so a new server process waits on the same thing.
+  // `continuity_renew_calls.waitCause` and `waitAt`: on a call ccd refused because the session is busy, the refusal's listed words
+  // and when it was answered (`continuityStore.ts#answerRenewCall`, the one writer); both null on every other call. The first one
+  // of a renewal begins its 10 minutes. `continuity_generations.promptWaitsSince`: when a live `carded` generation's first prompt
+  // was first refused with none of it typed; null when none waits (`continuityStore.ts#holdFirstPrompt`
+  // and `beginCardWindow`, cleared by every step out of `carded`). NO BACKFILL: an earlier row waits on nothing.
+  // `continuity_generations.promptWrite`: how far this generation's first prompt got, `begun` just before its first key and `sent`
+  // once the sender said so, null when none was begun or it is owed again (the same writers, and `firstPromptSent`). NO BACKFILL:
+  // a row with no word, or one this build does not know, says nothing of its prompt, so no reminder follows it.
+  // COLUMNS THAT ADD: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is
+  // POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 196 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitCause TEXT;
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitAt INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWaitsSince INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWrite TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

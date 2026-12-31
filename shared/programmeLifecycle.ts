@@ -137,9 +137,9 @@ export const isProgrammeStateEdge = (v: unknown): v is ProgrammeStateEdge =>
   typeof v === 'string' && (PROGRAMME_STATE_EDGES as readonly string[]).includes(v);
 
 /** Every operator or Overlord programme act the credential rule (spec §14) rules on: the state door's edges, the start, the
- *  hand-over, the confirm and decline of an end proposal, and the apply of a decisions file (W3; its preview writes nothing,
+ *  hand-over, the start of a coordinator (Resume), the confirm and decline of an end proposal, and the apply of a decisions file (W3; its preview writes nothing,
  *  so it is no act). */
-export const PROGRAMME_DOOR_ACTS = [...PROGRAMME_STATE_EDGES, 'start', 'hand-over', 'confirm-end', 'decline-end', 'apply-decisions'] as const;
+export const PROGRAMME_DOOR_ACTS = [...PROGRAMME_STATE_EDGES, 'start', 'hand-over', 'start-coordinator', 'confirm-end', 'decline-end', 'apply-decisions'] as const;
 export type ProgrammeDoorAct = (typeof PROGRAMME_DOOR_ACTS)[number];
 
 /** What a door asks of its caller (spec §14): `dark-ok` works while sign-in is dark and records `flag-off` then; `gate` takes
@@ -153,15 +153,27 @@ export type ProgrammeDecider = (typeof PROGRAMME_DECIDERS)[number];
 
 /** The doors' own refusal words, each with its ONE status, spread into `shared/refusal.ts`'s `REFUSAL_STATUS`
  *  (`DELEGATION_ADOPT_REFUSALS`' idiom). CHOSEN, not measured: 400 for what the caller can fix, 404 for a programme that
- *  is not there, 409 for a state that refuses the act. The pick's and the filing's words (`programme-has-coordinator`,
- *  `coordinator-unmeasured`) arrive with their doors in W4. The words the doors share with older tables
+ *  is not there, 409 for a state that refuses the act. `coordinator-unmeasured`
+ *  is the doc comments' word (`shared/refusal.ts`), shared by the coordinator start. The words the doors share with older tables
  *  (`programme-ended`, `already-asked`, `not-your-programme`) keep those tables' statuses. */
 export const PROGRAMME_DOOR_REFUSALS = {
   'slug-taken': 409, 'why-required': 400, 'coordinator-required': 409, 'owns-another-programme': 409,
   'unknown-programme': 404, 'not-paused': 409, 'not-ended': 409, 'not-unknown': 409, 'programme-runs-open': 409, 'evidence-required': 400, 'programme-provisional': 409,
   'programme-unknown': 409, 'no-coordinator': 409,
+  // The coordinator start (Resume): a coordinator holds it; a start of it is in flight; it names no project; the box refused.
+  'programme-has-coordinator': 409, 'coordinator-starting': 409, 'no-home-project': 409, 'workspace-not-started': 502,
 } as const;
 export type ProgrammeDoorRefusal = keyof typeof PROGRAMME_DOOR_REFUSALS;
+
+/** `POST /api/programmes/:slug/coordinator/start`'s answer: the session that coordinates the programme now, whether this act
+ *  started it, and whether it resumed a paused programme. */
+export interface CoordinatorStartAnswer {
+  readonly ok: true;
+  readonly slug: string;
+  readonly session: string;
+  readonly started: boolean;
+  readonly resumed: boolean;
+}
 
 /** An end proposal's outcome, and the two answers its item offers (spec §8). */
 export type ProgrammeEndOutcome = ProgrammeEndedState;

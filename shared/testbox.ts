@@ -21,6 +21,9 @@ import {
   type KitActedFrame, type KitActFrame, type KitStateFrame, type KitSubmit,
 } from './kitInstall.js';
 import { isOwnListsRole, readOwnListsCaptureResult } from './ownListsResult.js';
+import {
+  readTwgStagingFrame, readTwgStagingState, readTwgValueFrame, type TwgStagingFrame, type TwgStagingStateFrame, type TwgValueAskFrame, type TwgValueFrame,
+} from './twgStaging.js';
 import { utf8Bytes } from './utf8.js';
 
 /** The test service's protocol version (spec §2.4's protocol row compares it with the wrapper's). */
@@ -69,11 +72,13 @@ export const TESTBOX_SYNC_STATE_MAP: Record<TestboxSyncState, true> = { idle: tr
  *  the two capture frames, `shared/claudeBuildCapture.ts`). */
 export type TestboxFrameType =
   | 'run.submit' | 'run.log' | 'run.summary' | 'run.cancel' | 'tools.sync' | 'status' | 'probe.submit' | 'probe.state'
-  | 'capture.submit' | 'capture.state' | 'kit.submit' | 'kit.state' | 'kit.act' | 'kit.acted';
+  | 'capture.submit' | 'capture.state' | 'kit.submit' | 'kit.state' | 'kit.act' | 'kit.acted'
+  | 'twg.value-ask' | 'twg.value' | 'twg.staging' | 'twg.state';
 export const TESTBOX_FRAME_TYPE_MAP: Record<TestboxFrameType, true> = {
   'run.submit': true, 'run.log': true, 'run.summary': true, 'run.cancel': true, 'tools.sync': true, status: true,
   'probe.submit': true, 'probe.state': true, 'capture.submit': true, 'capture.state': true,
   'kit.submit': true, 'kit.state': true, 'kit.act': true, 'kit.acted': true,
+  'twg.value-ask': true, 'twg.value': true, 'twg.staging': true, 'twg.state': true,
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -381,7 +386,8 @@ export interface ProbeAnswer {
 
 export type TestboxFrame =
   | RunSubmit | RunLog | RunSummary | RunCancel | ToolsSync | StatusAnswer | ProbeSubmit | ProbeAnswer | CaptureSubmit | CaptureAnswer
-  | KitSubmit | KitStateFrame | KitActFrame | KitActedFrame;
+  | KitSubmit | KitStateFrame | KitActFrame | KitActedFrame
+  | TwgValueAskFrame | TwgValueFrame | TwgStagingFrame | TwgStagingStateFrame;
 
 export type Read<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
 
@@ -762,6 +768,11 @@ const FRAME_READERS: { readonly [K in TestboxFrameType]: (o: Obj) => TestboxFram
   'tools.sync': readToolsSync, status: readStatusAnswer, 'probe.submit': readProbeSubmit, 'probe.state': readProbeAnswer,
   'capture.submit': readCaptureSubmit, 'capture.state': readCaptureAnswer,
   'kit.submit': readKitSubmit, 'kit.state': readKitState, 'kit.act': readKitAct, 'kit.acted': readKitActed,
+  // The staging run's (Kit wave 23, `shared/twgStaging.ts`). Additive as the package install's are: a box that predates them closes on one.
+  'twg.value-ask': (o) => { exact(o, 'twg.value-ask', ['t']); return { t: 'twg.value-ask' }; },
+  'twg.value': (o) => readTwgValueFrame(o) ?? refuse('twg.value', 'not a value and its end'),
+  'twg.staging': (o) => readTwgStagingFrame(o) ?? refuse('twg.staging', 'not a signed text and its signature'),
+  'twg.state': (o) => readTwgStagingState(o) ?? refuse('twg.state', 'not a staging run\'s state'),
 };
 
 /** The frames' ONE reader: a frame's JSON text to its typed frame, or the reason it is refused. Every field is checked

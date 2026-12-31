@@ -1,5 +1,5 @@
 {
-  "base": "0fcfae2046e84655e98a0aab21f993dba595b02b",
+  "base": "648306fbeba561b130e95e1953ca0b668d960985",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -16,6 +16,26 @@
       "capability": "renewal-checks",
       "id": "RNCK-3",
       "tbd": "TBD-unverified-overlord"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-4",
+      "tbd": "TBD-live-proof-only"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-5",
+      "tbd": "TBD-stopped-changes-nothing"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-6",
+      "tbd": "TBD-restart-between-replies"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "RNCK-7",
+      "tbd": "TBD-renewal-loses-nothing"
     }
   ],
   "item": null,
@@ -63,6 +83,34 @@
     {
       "id": "OVD-S224",
       "tbd": "TBD-overlord-chat-only"
+    },
+    {
+      "id": "OVD-S232",
+      "tbd": "TBD-rehearsal-not-live"
+    },
+    {
+      "id": "OVD-S233",
+      "tbd": "TBD-unknown-proof"
+    },
+    {
+      "id": "OVD-S234",
+      "tbd": "TBD-stopped-before-restart"
+    },
+    {
+      "id": "OVD-S263",
+      "tbd": "TBD-busy-restart-waits"
+    },
+    {
+      "id": "OVD-S264",
+      "tbd": "TBD-busy-limit"
+    },
+    {
+      "id": "OVD-S265",
+      "tbd": "TBD-first-prompt-idle"
+    },
+    {
+      "id": "OVD-S266",
+      "tbd": "TBD-nothing-lost"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-26-renewal-checks-design.md"

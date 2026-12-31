@@ -64,7 +64,7 @@ import { programmeTitle, programWave, waveOfWords } from '../fleet/runWords';
 import { api } from '../lib/api';
 import { FLEET_PATH, PROGRAMME_TABS, decisionsCallPath, epicPath, programmeTabPath, runPath, type ProgrammeTab } from '../lib/routes';
 import { navigate } from '../lib/router';
-import { boundCoordinatorOf, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
+import { boundCoordinatorOf, coordinatorLineOfRow, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
 import { isStuckRun } from '../screens/StuckBand';
 import { DocsDrawerOpenerContext } from '../session/docsDrawerOpener';
 import { useSessionDocsDrawer } from '../session/useSessionDocsDrawer';
@@ -435,7 +435,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
       <div className="wl pv ph-workspace" data-program={slug} data-hue={hue}>
         <PortfolioBar store={store} />
         <ProgrammeHeader parent={parent} slug={slug} title={title} hue={hue} counters={counters} picker={picker}
-          lifecycle={lifecycle} coordinator={boundCoordinatorOf(row)} sessions={fleetSessions} project={home} onOpenTab={openTab} onRefresh={refresh} onChanged={refresh}
+          lifecycle={lifecycle} coordinator={boundCoordinatorOf(row)} coordinatorLine={coordinatorLineOfRow(row)} sessions={fleetSessions} project={home} onOpenTab={openTab} onRefresh={refresh} onChanged={refresh}
           back={<Back to={FLEET_PATH} label="Back to Fleet" />}
           {...(state === undefined ? {} : { call: state })}
           {...(secrets?.stepUpDeps === undefined ? {} : { stepUpDeps: secrets.stepUpDeps })}>

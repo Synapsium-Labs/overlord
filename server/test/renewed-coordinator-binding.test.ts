@@ -19,6 +19,7 @@ import { STRANDED_ITEM_SOON_LABEL, UNCHECKED_ITEM_SOON_LABEL, uncheckedItemTitle
 import { snapshotFactsJson } from '../src/continuity/card.js';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import { fakeTime, FAKE_T0, type FakeTime } from './fakeTime.js';
+import { cardShown } from './sim/cardShown.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -104,7 +105,7 @@ function fixture(): Fixture {
       const id = `snap-${snaps}`;
       const hash = `${'b'.repeat(60)}${String(1000 + snaps)}`;
       if (!f.s.insertSnapshot({ id, sessionId: COORD, at: t.ports.clock.wall(), facts: SNAPSHOT, hash }).ok) throw new Error('snapshot');
-      if (!f.s.insertCardRead({ sessionId: COORD, uuid, snapshotId: id, hash, pages: 1, at: t.ports.clock.wall() }).ok) throw new Error('read');
+      if (!f.s.insertCardRead({ sessionId: COORD, uuid, snapshotId: id, hash, pages: 1, at: t.ports.clock.wall(), shown: cardShown(SNAPSHOT) }).ok) throw new Error('read');
     },
     restart: () => {
       f.s.db.close();

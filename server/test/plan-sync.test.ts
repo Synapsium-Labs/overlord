@@ -1312,6 +1312,7 @@ describe('end to end through runCcrcOp, Linear faked at FetchLike (recorded answ
 
 describe('final-review fixes (D-8182)', () => {
   const LAST = PLAN_SYNC_BACKOFF_MS[PLAN_SYNC_BACKOFF_MS.length - 1];
+  const mineProject = { name: 'Epic one', createdAt: '2026-01-01T00:00:00.000Z', creatorId: VIEWER, teamKeys: ['AAA'] };
   const conflict: CcrcOpOutcome = { ok: false, word: 'linear-invalid', maybeSent: false, detail: 'conflict' };
 
   it("C-2 (C2'): after prog-a's rate-limited project create, prog-a never adopts prog-b's same-titled project", async () => {
@@ -1360,7 +1361,12 @@ describe('final-review fixes (D-8182)', () => {
     expect(opsOf(r).slice(0, 4)).toEqual(['initiativesByName', 'initiativeCreate', 'initiativeById', 'initiativesByName']);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
     r.asks.length = 0;
-    r.t.now += LAST + 1_000;                                              // C10: the 30 min requeue
+    r.t.now += LAST + 1_000;
+    await r.sync.tick(r.t.now);
+    expect(opsOf(r)).not.toContain('initiativeCreate');                   // refused as invalid: not again within the day
+    r.asks.length = 0;
+    r.db.prepare("UPDATE programs SET title = 'Programme A2' WHERE slug = ?").run(SLUG);   // the inputs requeue
+    r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1;
     await r.sync.tick(r.t.now);
     expect(opsOf(r).slice(0, 4)).toEqual(['initiativesByName', 'initiativeCreate', 'initiativeById', 'initiativesByName']);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
@@ -1368,7 +1374,7 @@ describe('final-review fixes (D-8182)', () => {
     expect(mails(r).filter((m) => m.subject.includes('programme'))).toHaveLength(1);
   });
 
-  it('F4 measured (D-8699 stays a follow-up): an own object off the by-name first page fails the binding and mails once per binding and word, not once per requeue', async () => {
+  it('F4 measured (D-8699 stays a follow-up): an own object off the by-name first page fails the binding and mails once per binding and word, and only changed inputs send it again', async () => {
     const r = await rig();
     const rowid = r.plan.programmeRowId(SLUG)!;
     const rid = requestIdOf('programme', rowid, WS.a.id);
@@ -1384,14 +1390,145 @@ describe('final-review fixes (D-8182)', () => {
     await r.sync.tick(afterDebounce(r));
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
     expect(programmeMails()).toHaveLength(1);
-    r.t.now += LAST + 1_000; await r.sync.tick(r.t.now);              // the time requeue
+    const creates = () => r.asks.filter((a) => a.op === 'initiativeCreate').length;
+    r.t.now += LAST + 1_000; await r.sync.tick(r.t.now);              // the last backoff step
     r.dir.filledAt = r.t.now + 1; r.t.now += 2_000; await r.sync.tick(r.t.now);   // a directory refill
     await r.sync.tick(r.t.now + PLAN_SYNC_DEBOUNCE_MS + 1);
+    expect(creates()).toBe(1);                                        // neither sends the same input again
     r.db.prepare('UPDATE programs SET title = ? WHERE slug = ?').run('Programme A renamed', SLUG);   // the inputs trigger
     r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1; await r.sync.tick(r.t.now);
-    expect(r.asks.filter((a) => a.op === 'initiativeCreate').length).toBeGreaterThanOrEqual(3);    // it was retried each time
+    expect(creates()).toBe(2);
     expect(bindingOfKind(r, 'programme')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
     expect(programmeMails()).toHaveLength(1);
+  });
+
+  it('an issue create refused as invalid is not sent again by an identical refill, and is by one that changes the id it sends', async () => {
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? fail('linear-invalid') : defaultRespond(ask, 0));
+    await r.sync.tick(afterDebounce(r));
+    const creates = () => r.asks.filter((a) => a.op === 'issueCreate');
+    expect(bindingOfKind(r, 'ticket')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
+    const refill = async (entries: LinearDirectoryEntries) => {
+      r.t.now += LAST + 1_000; r.dir.entries = entries; r.dir.filledAt = r.t.now;
+      r.t.now += 1_000; await r.sync.tick(r.t.now);
+    };
+    await refill(structuredClone(DIRECTORY));
+    expect(creates()).toHaveLength(1);
+    expect(dueAt(r)).toBeNull();                                          // looked at once, then settled
+    await r.sync.tick(r.t.now + 1_000);
+    expect(dueAt(r)).toBeNull();
+    await refill({ ...DIRECTORY, states: DIRECTORY.states.map((s) => ({ ...s, id: U(7_000) })) });
+    expect(creates()).toHaveLength(2);
+    expect(creates()[1]!.input['stateId']).toBe(U(7_000));
+  });
+
+  it.each(['ticket', 'epic'] as const)('a refused %s create is not sent again by a restart, a pass with no directory and an identical refill', async (kind) => {
+    const op = kind === 'ticket' ? 'issueCreate' : 'projectCreate';
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === op ? fail('linear-invalid') : defaultRespond(ask, 0));
+    await r.sync.tick(afterDebounce(r));
+    expect(bindingOfKind(r, kind)).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
+    const pass = async () => { r.plan.markSyncDue(SLUG, r.t.now); r.t.now += LAST + 1_000; await r.sync.tick(r.t.now); };
+    r.sync = r.build();                                                   // a new process holds no directory
+    r.dir.entries = null; r.dir.filledAt = null as never;
+    await pass();
+    r.dir.entries = { ...DIRECTORY, projectStatuses: [] }; r.dir.statuses = 'unread'; r.dir.filledAt = r.t.now;   // a fill whose statuses page failed
+    await pass();
+    r.dir.entries = structuredClone(DIRECTORY); r.dir.statuses = 'read'; r.dir.filledAt = r.t.now;
+    await pass(); await pass();
+    expect(opsOf(r).filter((o) => o === op)).toHaveLength(1);
+  });
+
+  it("a refused ticket create is not sent again when its checkpoint fails and recovers", async () => {
+    const r = await rig();
+    r.db.prepare('UPDATE plan_tickets SET checkpointId = (SELECT id FROM plan_checkpoints LIMIT 1)').run();
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? fail('linear-invalid') : ask.op === 'projectMilestoneUpdate' ? fail('linear-forbidden') : defaultRespond(ask, 0));
+    await r.sync.tick(afterDebounce(r));
+    expect(r.asks.find((a) => a.op === 'issueCreate')!.input).toHaveProperty('projectMilestoneId');
+    const pass = async () => { r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1; await r.sync.tick(r.t.now); };
+    r.db.prepare("UPDATE plan_checkpoints SET title = 'Checkpoint renamed'").run();
+    await pass();
+    expect(bindingOfKind(r, 'checkpoint')).toMatchObject({ state: 'failed', failedWord: 'linear-forbidden' });
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? fail('linear-invalid') : defaultRespond(ask, 0));
+    r.t.now += LAST; await pass(); await pass();
+    expect(bindingOfKind(r, 'checkpoint')).toMatchObject({ state: 'bound' });
+    expect(opsOf(r).filter((o) => o === 'issueCreate')).toHaveLength(1);
+  });
+
+  it('a refused create is sent once a day, mailed once, and an object that shows by then is adopted', async () => {
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? conflict : defaultRespond(ask, 0));   // the read after it answers not-found
+    await r.sync.tick(afterDebounce(r));
+    const creates = () => opsOf(r).filter((o) => o === 'issueCreate').length;
+    const DAY = 24 * 3_600_000;
+    r.t.now += DAY - 1_000; await r.sync.tick(r.t.now);
+    expect(creates()).toBe(1);
+    r.t.now += 2_000; await r.sync.tick(r.t.now);
+    expect(creates()).toBe(2);
+    expect(mails(r).filter((m) => m.subject.includes('ticket'))).toHaveLength(1);
+    expect(mails(r)[0]!.body).toContain('once a day');
+    r.respond.current = (ask) => (ask.op === 'issueCreate' ? conflict
+      : ask.op === 'issueOwned' ? ok({ issue: { id: ask.input['id'], identifier: 'AAA-7', teamKey: 'AAA', stateType: 'unstarted' } }) : defaultRespond(ask, 0));
+    r.t.now += DAY + 1_000; await r.sync.tick(r.t.now);
+    expect(bindingOfKind(r, 'ticket')).toMatchObject({ state: 'bound', identifier: 'AAA-7' });
+  });
+
+  it('a refused update of an object that exists keeps its retry after the last backoff step, and the mail says so', async () => {
+    const r = await rig();
+    await r.sync.tick(afterDebounce(r));
+    r.db.prepare("UPDATE plan_tickets SET title = 'Renamed ticket'").run();
+    r.respond.current = (ask) => (ask.op === 'issueUpdate' ? { ...fail('linear-invalid'), said: 'say "no"' } as CcrcOpOutcome : defaultRespond(ask, 0));
+    r.plan.markSyncDue(SLUG, r.t.now); r.t.now += PLAN_SYNC_DEBOUNCE_MS + 1; await r.sync.tick(r.t.now);
+    expect(bindingOfKind(r, 'ticket')).toMatchObject({ state: 'failed', failedWord: 'linear-invalid' });
+    expect(mails(r)[0]!.body).toContain('retries by itself');
+    expect(mails(r)[0]!.body).toContain('"say \\"no\\""');                 // Linear's quote cannot end the quotation
+    r.t.now += LAST + 1_000; await r.sync.tick(r.t.now);
+    expect(opsOf(r).filter((o) => o === 'issueUpdate')).toHaveLength(2);
+  });
+
+  it.each([
+    ['a ticket whose id Linear says is taken and does not show', 'issueCreate', 'issueOwned', { ok: false, word: 'not-found', maybeSent: false }, 'ticket'],
+    ['an epic whose by-id read is refused outside the table', 'projectCreate', 'projectById', { ok: false, word: 'unreachable', maybeSent: false, outsideTable: true }, 'epic'],
+    ['an initiative whose by-id read is refused outside the table', 'initiativeCreate', 'initiativeById', { ok: false, word: 'unreachable', maybeSent: false, outsideTable: true }, 'programme'],
+  ] as const)('%s fails linear-invalid at once with what Linear said of the create, and is sent once a day', async (_n, create, read, answer, kind) => {
+    const r = await rig();
+    r.respond.current = (ask) => (ask.op === create ? { ...conflict, said: 'conflict on insert: already exists' } as CcrcOpOutcome : ask.op === read ? answer : defaultRespond(ask, 0));
+    const sent = () => opsOf(r).filter((o) => o === create).length;
+    const tickFor = async (ms: number) => { for (const end = r.t.now + ms; r.t.now + LAST + 1_000 < end;) { r.t.now += LAST + 1_000; await r.sync.tick(r.t.now); } };
+    const DAY = 24 * 3_600_000;
+    await r.sync.tick(afterDebounce(r));
+    expect(bindingOfKind(r, kind)).toMatchObject({ state: 'failed', failedWord: 'linear-invalid', linearId: null });
+    await tickFor(DAY);
+    expect(sent()).toBe(1);
+    await tickFor(DAY);
+    expect(sent()).toBe(2);
+    const told = mails(r).filter((m) => m.subject.includes(`: ${kind} `));
+    expect(told).toHaveLength(1);
+    expect(told[0]!.body).toContain('"conflict on insert: already exists"');
+    expect(told[0]!.body).toContain('once a day');
+  });
+
+  it.each([
+    ['a dropped connection', fail('unreachable')],
+    ['a rate limit', { ok: false, word: 'rate-limited', retryAfterS: 60, from: 'linear' }],
+  ] as [string, CcrcOpOutcome][])('%s on the read after a conflict keeps its backoff: the epic stays pending, unmailed, and is adopted once the read answers', async (_n, answer) => {
+    const r = await rig();
+    let id: unknown = null;
+    r.respond.current = (ask) => {
+      if (ask.op === 'projectCreate') { id = ask.input['requestId']; return conflict; }
+      return ask.op === 'projectById' ? answer : defaultRespond(ask, 0);
+    };
+    await r.sync.tick(afterDebounce(r));
+    expect(bindingOfKind(r, 'epic')).toMatchObject({ state: 'pending', failedWord: null });
+    expect(mails(r)).toEqual([]);
+    r.respond.current = (ask) => {
+      if (ask.op === 'projectCreate') return conflict;
+      if (ask.op === 'projectById') return ok({ project: { id, name: 'Epic one' } });
+      if (ask.op === 'projectsByName') return ok({ nodes: [{ ...mineProject, id }] });
+      return defaultRespond(ask, 0);
+    };
+    r.t.now += LAST; await r.sync.tick(r.t.now);
+    expect(bindingOfKind(r, 'epic')).toMatchObject({ state: 'bound', linearId: id });
   });
 
   it("I-2 (C17): a bound project's refused update, requeued, sends one projectUpdate and no create", async () => {

@@ -171,8 +171,8 @@ const makeStore = (): FleetStore =>
       ({ onopen: null, onmessage: null, onclose: null, onerror: null, close(): void {} }) as unknown as WebSocket,
   });
 
-/** Armed gate, signed in, no passkey — the one posture the notice is for. */
-const PASSPHRASE_ONLY = { authed: true, passkeysEnrolled: 0, mode: 'passphrase' };
+/** Signed in on a console that supports registration. Vary each other condition independently. */
+const PASSPHRASE_ONLY = { authed: true, passkeysEnrolled: 0, mode: 'passphrase', passkeySetupReady: true };
 
 /** Settings › Security, where the sign-in cards live since settings Task R2d (D-5508). */
 const renderSecurity = (): void => { renderSettings('security'); };
@@ -213,15 +213,23 @@ describe('the passphrase-only notice (D-161)', () => {
   };
 
   it('says NOTHING on a box with no gate — CCRC_AUTH is off by default', async () => {
-    // THE GUARD THAT MATTERS MOST. This fixture is otherwise identical to the
-    // one below — signed in, zero passkeys — so `mode: 'off'` is the only
-    // thing keeping the line off the screen. Every default OSS install is
-    // this box, and "add a passkey" on a box with no gate at all is advice
-    // about a lock that does not exist.
+    // The default install reports no gate and omits setup readiness.
     supportBrowser();
     stubFetch({ authed: true, passkeysEnrolled: 0, mode: 'off' });
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
+    await settle();
+    expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
+  });
+
+  // Contradictory responses isolate each guard even when setup looks possible.
+  it.each([
+    ['gate off', { ...PASSPHRASE_ONLY, mode: 'off' }],
+    ['signed out', { ...PASSPHRASE_ONLY, authed: false }],
+  ])('ignores positive setup readiness when %s', async (_reason, status) => {
+    supportBrowser();
+    stubFetch(status);
+    renderFleet(<FleetScreen store={makeStore()} />);
     await settle();
     expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
   });
@@ -242,7 +250,7 @@ describe('the passphrase-only notice (D-161)', () => {
 
   it('retires itself the instant a passkey exists — there is no dismiss to persist', async () => {
     supportBrowser();
-    stubFetch({ authed: true, passkeysEnrolled: 1, mode: 'passphrase' });
+    stubFetch({ ...PASSPHRASE_ONLY, passkeysEnrolled: 1 });
     const store = makeStore();
     renderFleet(<FleetScreen store={store} />);
     await settle();
@@ -287,7 +295,7 @@ describe('an OLDER SERVER omitting a field never buys the nag (D-161 fix round)'
     ['authed', { passkeysEnrolled: 0, mode: 'passphrase' }],
   ])('says nothing when the body omits %s', async (_field, body) => {
     supportBrowser();
-    stubFetch(body);
+    stubFetch({ ...body, passkeySetupReady: true });
     renderFleet(<FleetScreen store={makeStore()} />);
     await settle();
     expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
@@ -323,7 +331,7 @@ describe('an UNREADABLE mode never buys the nag (D-161 honesty pass)', () => {
     ['not even a string', 3],
   ])('says nothing when mode is %s', async (_what, mode) => {
     supportBrowser();
-    stubFetch({ authed: true, passkeysEnrolled: 0, mode });
+    stubFetch({ ...PASSPHRASE_ONLY, mode });
     renderFleet(<FleetScreen store={makeStore()} />);
     await settle();
     expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
@@ -338,7 +346,7 @@ describe('an UNREADABLE mode never buys the nag (D-161 honesty pass)', () => {
     // to the advice is actionable — and this is the box that most wants a second
     // way in. A guard that only knew `'passphrase'` would go quiet exactly then.
     supportBrowser();
-    stubFetch({ authed: true, passkeysEnrolled: 0, mode: 'locked-out' });
+    stubFetch({ ...PASSPHRASE_ONLY, mode: 'locked-out' });
     renderFleet(<FleetScreen store={makeStore()} />);
     expect(await screen.findByRole('button', { name: NOTICE })).toBeInTheDocument();
   });
@@ -374,10 +382,62 @@ describe('the notice does not nag when enrolling is IMPOSSIBLE (D-161 fix round)
 // ── 2d. it really does retire itself ────────────────────────────────────────
 
 describe('the notice retires and returns with the box\'s posture (D-161 fix round)', () => {
+  // @promise OVD-S260
+  it('asks once per read and invites only on current positive readiness with no keys', async () => {
+    supportBrowser();
+    let reading: unknown = PASSPHRASE_ONLY;
+    stubFetch(() => reading);
+    renderFleet(<FleetScreen store={makeStore()} />);
+    await screen.findByRole('button', { name: NOTICE });
+    const visible = [];
+    for (const next of [
+      { ...PASSPHRASE_ONLY, passkeySetupReady: false },
+      { ...PASSPHRASE_ONLY, passkeySetupReady: undefined },
+      { ...PASSPHRASE_ONLY, passkeySetupReady: 'true' },
+      { ...PASSPHRASE_ONLY, passkeysEnrolled: 1 },
+      PASSPHRASE_ONLY,
+    ]) {
+      reading = next;
+      await act(async () => { authPostureChanged(); });
+      visible.push(screen.queryByRole('button', { name: NOTICE }) !== null);
+    }
+    const paths = vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url));
+    expect({ visible, auth: paths.filter(path => path.startsWith('/api/auth/')) }).toEqual({
+      visible: [false, false, false, false, true],
+      auth: Array(6).fill('/api/auth/status?passkeySetup=1'),
+    });
+  });
+
+  // @promise OVD-S262
+  it('retires the invitation when a refresh fails and an older success arrives late', async () => {
+    supportBrowser();
+    const pending: ((reply: Response) => void)[] = [];
+    const f = vi.fn(async (url: unknown) => {
+      const path = String(url);
+      if (path.startsWith('/api/auth/status')) return new Promise<Response>(resolve => pending.push(resolve));
+      if (path.startsWith('/api/accounts')) return json(200, { accounts: [], projected: null, roster: TEST_ROSTER });
+      return json(200, {});
+    });
+    vi.stubGlobal('fetch', f);
+    renderFleet(<FleetScreen store={makeStore()} />);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0]!(json(200, PASSPHRASE_ONLY)));
+    await screen.findByRole('button', { name: NOTICE });
+    act(() => { authPostureChanged(); });
+    act(() => { authPostureChanged(); });
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const visible = () => screen.queryByRole('button', { name: NOTICE }) !== null;
+    await act(async () => pending[2]!(json(503, {})));
+    const afterFailure = visible();
+    await act(async () => pending[1]!(json(200, PASSPHRASE_ONLY)));
+    expect(f.mock.calls.filter(([url]) => String(url).startsWith('/api/auth/passkey'))).toHaveLength(0);
+    expect([afterFailure, visible()]).toEqual([false, false]);
+  });
+
   it('goes the moment a passkey exists and the posture is announced', async () => {
     supportBrowser();
     let keys = 0;
-    stubFetch(() => ({ authed: true, passkeysEnrolled: keys, mode: 'passphrase' }));
+    stubFetch(() => ({ ...PASSPHRASE_ONLY, passkeysEnrolled: keys }));
     renderFleet(<FleetScreen store={makeStore()} />);
     await screen.findByRole('button', { name: NOTICE });
     keys = 1;
@@ -388,7 +448,7 @@ describe('the notice retires and returns with the box\'s posture (D-161 fix roun
   it('COMES BACK when the last key is revoked — the nudge is needed both ways', async () => {
     supportBrowser();
     let keys = 1;
-    stubFetch(() => ({ authed: true, passkeysEnrolled: keys, mode: 'passphrase' }));
+    stubFetch(() => ({ ...PASSPHRASE_ONLY, passkeysEnrolled: keys }));
     renderFleet(<FleetScreen store={makeStore()} />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await act(async () => {});
@@ -423,7 +483,7 @@ describe('the notice retires and returns with the box\'s posture (D-161 fix roun
     await waitFor(() => expect(pending).toHaveLength(2));
     // Out of order: read #2 answers first with the CURRENT posture (a key now
     // exists), then read #1's stale "none enrolled" lands.
-    await act(async () => { pending[1]!({ authed: true, passkeysEnrolled: 1, mode: 'passphrase' }); });
+    await act(async () => { pending[1]!({ ...PASSPHRASE_ONLY, passkeysEnrolled: 1 }); });
     await act(async () => { pending[0]!(PASSPHRASE_ONLY); });
     expect(screen.queryByRole('button', { name: NOTICE })).not.toBeInTheDocument();
   });
@@ -443,7 +503,7 @@ describe('enrolling on Settings › Security retires the notice in the same docu
   ): { keys: () => number } => {
     let keys = keysAtStart;
     stubFetch(
-      () => ({ authed: true, passkeysEnrolled: keys, mode: 'passphrase' }),
+      () => ({ ...PASSPHRASE_ONLY, passkeysEnrolled: keys }),
       () => ({ credentials: keys > 0 ? [CRED] : [], storeUnreadable: false }),
       { onEnrolled: () => { keys = 1; }, onRevoked: () => { keys = 0; } },
     );

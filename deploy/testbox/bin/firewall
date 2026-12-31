@@ -8,15 +8,16 @@
 #      emptied them);
 #   2. each unit the firewall lets out that runs now has its cgroup added to its set, since NFTSet= adds a unit's cgroup
 #      only when the unit starts, and the network units below do not restart with nftables.service: the tailnet client
-#      (tailnet_cg), the resolver (dns_cg), the time client (ntp_cg), the service (service_cg) and the tools unit
-#      (tools_cg). A unit that is not running is left out: its cgroup joins its set when it starts;
+#      (tailnet_cg), the resolver (dns_cg), the time client (ntp_cg), the service (service_cg), the tools unit
+#      (tools_cg) and the Atlassian CLI's staging run (twg_cg). A unit that is not running is left out: its cgroup joins its
+#      set when it starts;
 #   3. the egress unit is asked, without waiting, to fill the address sets again.
 # It exits 1 only when the load fails. Every system call goes through one seam, TB_SYS (empty on a box), so the tests
 # run it against a fixture firewall and system manager.
 set -uo pipefail
 
 UNITS=("tailscaled.service tailnet_cg" "systemd-resolved.service dns_cg" "systemd-timesyncd.service ntp_cg"
-  "ccrc-testbox.service service_cg" "ccrc-testbox-tools.service tools_cg")
+  "ccrc-testbox.service service_cg" "ccrc-testbox-tools.service tools_cg" "ccrc-testbox-twg-staging.service twg_cg")
 _sys() { if [ -n "${TB_SYS:-}" ]; then "$TB_SYS" "$@"; else "$@"; fi; }
 say() { printf 'ccrc-testbox-firewall: %s\n' "$*" >&2; }
 

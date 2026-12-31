@@ -4,8 +4,9 @@
 # and loads it through deploy/testbox/bin/firewall, the one load step, which the installer's last phase and a drop-in
 # for nftables.service (after its start and after its reload, either of which may flush the ruleset) run; the step
 # then adds the running units' cgroups to their sets. Egress is one named address set
-# per row of spec §2.0's table, each reachable only from the unit the table names: the service (the mirror fetch, the
-# registry proxy's upstream) and the tools unit (the release, node, Chrome for Testing, the OS mirror). Every unit is
+# per row of spec §2.0's table and one for the Atlassian CLI's release origin, each reachable only from the unit the table names: the service (the mirror fetch, the
+# registry proxy's upstream, the Atlassian CLI's release files), the tools unit (the release, node, Chrome for Testing, the OS mirror) and
+# the Atlassian CLI's staging run (twg_cg: its release, sign-in and API hosts, and the one site of its start). Every unit is
 # matched by a cgroup set it adds itself to when it starts (NFTSet=), never by a cgroup path, which nft would resolve
 # once, at the load, to an id a later start of that unit no longer has: the service (service_cg), the tools unit
 # (tools_cg), the tailnet client (tailnet_cg, its coordination traffic), the system resolver (dns_cg, the only sender
@@ -25,6 +26,7 @@ table inet ccrc_testbox {
   set tailnet_cg { type cgroupsv2; }
   set dns_cg { type cgroupsv2; }
   set ntp_cg { type cgroupsv2; }
+  set twg_cg { type cgroupsv2; }
 
   # spec §2.0's table: one v4 and one v6 set per row.
   set github_v4 { type ipv4_addr; flags interval; }
@@ -39,6 +41,16 @@ table inet ccrc_testbox {
   set chrome_v6 { type ipv6_addr; flags interval; }
   set osmirror_v4 { type ipv4_addr; flags interval; }
   set osmirror_v6 { type ipv6_addr; flags interval; }
+  # The Atlassian CLI's (Kit wave 23): the release origin for the service, the same host and its sign-in and API hosts for the staging run,
+  # and the staging run's one site, which has no name here: the unit's root steps fill and empty it.
+  set twgfiles_v4 { type ipv4_addr; flags interval; }
+  set twgfiles_v6 { type ipv6_addr; flags interval; }
+  set twg_v4 { type ipv4_addr; flags interval; }
+  set twg_v6 { type ipv6_addr; flags interval; }
+  set twgapi_v4 { type ipv4_addr; flags interval; }
+  set twgapi_v6 { type ipv6_addr; flags interval; }
+  set twgsite_v4 { type ipv4_addr; flags interval; }
+  set twgsite_v6 { type ipv6_addr; flags interval; }
 
   chain output {
     type filter hook output priority filter; policy drop;
@@ -71,6 +83,16 @@ table inet ccrc_testbox {
     socket cgroupv2 level 2 @tools_cg ip6 daddr @chrome_v6 tcp dport 443 accept
     socket cgroupv2 level 2 @tools_cg ip daddr @osmirror_v4 tcp dport { 80, 443 } accept
     socket cgroupv2 level 2 @tools_cg ip6 daddr @osmirror_v6 tcp dport { 80, 443 } accept
+    socket cgroupv2 level 2 @service_cg ip daddr @twgfiles_v4 tcp dport 443 accept
+    socket cgroupv2 level 2 @service_cg ip6 daddr @twgfiles_v6 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip daddr @twg_v4 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip6 daddr @twg_v6 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip daddr @twgapi_v4 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip6 daddr @twgapi_v6 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip daddr @twgsite_v4 tcp dport 443 accept
+    socket cgroupv2 level 2 @twg_cg ip6 daddr @twgsite_v6 tcp dport 443 accept
+    # What the staging run sent anywhere else, on any port: counted, then dropped by the chain's policy. Keep it last.
+    socket cgroupv2 level 2 @twg_cg counter
   }
   chain input {
     iifname "lo" tcp dport { 22, @@LISTEN_PORT@@ } drop

@@ -528,7 +528,8 @@ describe('the scanner is looking at something', () => {
     // 35 since programme console C2: `POST /api/items/:id/decide-yourself`, the operator's "Decide this yourself", the same
     // registration, session-gated and NOT EXEMPT, no box token; it takes no body and no account gate, so it answers a bodiless
     // request the same dark or signed in and is not in FLAG_AWARE.
-    expect(scanRoutes('coord/ledgersRoutes.ts').length).toBe(35);
+    // 36 since the coordinator start: `POST /api/programmes/:slug/coordinator/start`, the operator's, not exempt.
+    expect(scanRoutes('coord/ledgersRoutes.ts').length).toBe(36);
     // 1 in `coord/coordCallsRoute.ts` (D-8126, wave A3): `POST /api/coord/programmes/:slug/calls`, a box-token machine lane IN EXEMPT.
     expect(scanRoutes('coord/coordCallsRoute.ts').length).toBe(1);
     // 1 in `coord/programmeRemainingRoute.ts` (Overlord W2 remaining work A): `POST /api/coord/programmes/:slug/remaining`, a
@@ -1095,8 +1096,12 @@ describe('the scanner is looking at something', () => {
     // the exempt-HTTP count stays 148.
     // 449 with `POST /api/kit/twg/binary` (Kit wave 23 PR B), the sixth twg door, held as the five are: the HTTP half 445 -> 446, the
     // gated count 297 -> 298 (446 - 148), the exempt-HTTP count stays 148.
-    expect(ROUTES.length).toBe(449);
-    expect(scanRoutes('kit/twgRoutes.ts').length).toBe(6);
+    // 450 with `POST /api/programmes/:slug/coordinator/start` (Resume), not exempt: the HTTP half 446 -> 447, the gated count
+    // 298 -> 299 (447 - 148), the exempt-HTTP count stays 148.
+    // 453 with the staging run's three doors (Kit wave 23 PR B, slice 4), held as the other twg doors are: the HTTP half 447 -> 450, the
+    // gated count 299 -> 302 (450 - 148), the exempt-HTTP count stays 148.
+    expect(ROUTES.length).toBe(453);
+    expect(scanRoutes('kit/twgRoutes.ts').length).toBe(9);
     expect(scanRoutes('kit/installRoutes.ts').length).toBe(4);
     expect(scanRoutes('coord/productsRoutes.ts').length).toBe(9);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
@@ -1301,7 +1306,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 449 scanned + the static wildcard when the bundle is built.
+    // 453 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2051,6 +2056,8 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // `auth-off` (501) and armed with a session that has not stepped up `step-up-required` (403), which differ BY DESIGN. The
     // start and the state door read their body first (or answer `not-configured` past the gate), so they stay in the comparison.
     'POST /api/programmes/:slug/coordinator',
+    // The coordinator start (Resume) takes the step-up before it reads its body, as the hand-over does.
+    'POST /api/programmes/:slug/coordinator/start',
     // The revoke checklist's tick (N6, D-7738; accounts plan Task A17): it takes the account gate with `cap: null`, as it
     // runs no ccd verb, so dark it answers `auth-off` (501) and armed with a session it reads its body (400 for none),
     // which differ BY DESIGN. The other write routes ask the `account-v2` cap, which the sweep's fixture fleet does not
@@ -2150,6 +2157,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // before it reads a fact or starts anything: BY DESIGN.
     'POST /api/kit/twg/binary', 'POST /api/kit/twg/sign-in', 'GET /api/kit/twg/sign-in', 'POST /api/kit/twg/sign-in/cancel', 'POST /api/kit/twg/check',
     'POST /api/kit/twg/sign-out',
+    'POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel',
   ]);
 
   it('FLAG_AWARE is exactly the listed routes — joining it is how a route leaves the sweep', () => {
@@ -2180,6 +2188,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'GET /api/kit/installs',
       'GET /api/kit/services',
       'GET /api/kit/twg/sign-in',
+      'GET /api/kit/twg/staging',
       'GET /api/labels',
       'GET /api/overlord/chat',
       'GET /api/overlord/chat/earlier',
@@ -2217,6 +2226,8 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/kit/twg/sign-in',
       'POST /api/kit/twg/sign-in/cancel',
       'POST /api/kit/twg/sign-out',
+      'POST /api/kit/twg/staging',
+      'POST /api/kit/twg/staging/cancel',
       'POST /api/labels/:id',
       'POST /api/linear/workspaces',
       'POST /api/linear/workspaces/:id/check',
@@ -2230,6 +2241,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/overlord/restore/confirm',
       'POST /api/overlord/witness',
       'POST /api/programmes/:slug/coordinator',
+      'POST /api/programmes/:slug/coordinator/start',
       'POST /api/requests/:id/hand-back',
       'POST /api/settings/apply',
       'PUT /api/decision-model/key',
@@ -2249,7 +2261,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 446 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 450 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2313,7 +2325,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 446 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 450 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)
