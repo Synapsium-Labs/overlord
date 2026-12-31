@@ -465,6 +465,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/kit/services', '/api/kit/oauth/callback',
   // The twg sign-in's state (Kit wave 23): a state word and a time, never the device address or code; masked as every kit read is.
   '/api/kit/twg/sign-in',
+  // The staging run's step and its reports (PR B): words, counts and names in a fixed grammar, never a value of the run's.
+  '/api/kit/twg/staging',
   // Comments on a document section's destination read (spec 2026-11-30 §10, SC1): a programme slug and a session id.
   '/api/doc-comments/destination',
   // The console's list of its comments (SC2): the reader's words, a coordinator's answer and a label read from a document.
@@ -501,8 +503,7 @@ export const ITEM_MASKED_GET_ROUTES: ReadonlySet<string> = new Set(PAGE_MEMORY_R
  * is the failure this exists to prevent — the same shape `PR_REASON_MAP` and
  * `AUTH_VERDICT_MAP` use in `shared/api.ts`.
  *
- * Every field is visible today, so the anonymous body and the full one happen to
- * coincide. That is a fact about this build, not the contract.
+ * Setup readiness is private even when a caller explicitly requests it.
  */
 const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   authed: true, passkeysEnrolled: true, mode: true,
@@ -513,6 +514,7 @@ const ANON_VISIBLE: Record<keyof AuthStatus, boolean> = {
   // button being drawn already discloses. Names only; ids and counts stay where
   // they were.
   enrolledRpIds: true,
+  passkeySetupReady: false,
 };
 
 /** `full`, reduced to {@link ANON_VISIBLE}'s fields. */
@@ -1425,6 +1427,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       authed, passkeysEnrolled: passkeys.count(), mode,
       ...(rpIds.length > 0 ? { enrolledRpIds: rpIds } : {}),
     };
+    const query = req.query as { passkeySetup?: unknown };
+    if (deps.cfg.authEnabled && decision.reason === 'session' && query.passkeySetup === '1') {
+      full.passkeySetupReady = rpProblem() === null;
+    }
     return authed ? full : anonymousStatus(full);
   });
 
@@ -2377,8 +2383,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     ccrcDir: deps.cfg.ccrcDir, mode: deps.cfg.fleetMode, isolation: () => deps.isolation, fleetState: () => deps.fleetState,
     now: () => deps.time.clock.wall(), notice: twgNoticeOf(deps.coord, notice),
     ...(deps.coord === undefined ? {} : { records: twgRecordsOf(deps.coord.db) }),
+    box: (req) => deps.io.testboxTwg(req), connect: deps.twgConnect, pollMs: deps.twgPollMs,
   });
   watcher?.useTwgPolicy?.(twg.policyTick);
+  // A staging run a former process left is asked for again, until it ends or this server closes.
+  twg.run.resume();
+  app.addHook('onClose', () => twg.run.stop());
   const coordRoutes = registerCoordRoutes(app, deps, bus, sessionAuth, askDeps, watcher, notice, questions, operatorDoors, presenceOf, twg.arm);
   // The dead-coordinator lane (workspace lifecycle §5.4) ends a programme only on this same serialiser: the watcher is
   // handed the sweep's abandon here, and has no other way to close a run. Called optionally: a test's stand-in watcher
@@ -2544,10 +2554,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       ...(gatewayJournal === undefined ? {} : { journal: (row) => { gatewayJournal.append(row); } }),
     },
   });
-  // The Atlassian CLI's six console doors (Kit wave 23): behind the account gate, its placement and sign-in with a step-up, none the
-  // box token's.
+  // The Atlassian CLI's nine console doors (Kit wave 23): behind the account gate, its placement, sign-in and staging start with a step-up,
+  // none the box token's.
   registerKitTwgRoutes(app, { gate: accountGate, signIn: () => twg.signIn, runner: () => twg.runner, slot: twg.slot, host: twg.host,
-    staging: twg.staging, platform: twg.platform, runDigest: twg.runDigest, place: twg.place });
+    staging: twg.staging, platform: twg.platform, runDigest: twg.runDigest, place: twg.place, run: twg.run, checkNetwork: twg.checkNetwork });
   // The caller identity port (Overlord W1 gates A, §3.6 H2): its one adapter, over the readers the continuity routes take.
   const identity = attributionIdentity({
     attribute: (id, uuid, field) => attributionVerdict(deps.io, deps.cfg, id, uuid, field),

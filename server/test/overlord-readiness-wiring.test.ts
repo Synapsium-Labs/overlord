@@ -4,11 +4,18 @@
 // tick it is given; (b) pins, read through the parser (ARCH-06: no literal source pin), on the three call sites no behaviour test
 // reaches without a whole tick: `index.ts` assigns `deps.overlordReadiness`, and `watch.ts` calls the sweep once on a failed
 // listing and once on a listed tick, and the sweep runs the lane through `runLane('overlordReadiness', …)`.
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Bus } from '../src/bus.js';
 import { FleetWatcher } from '../src/watch.js';
-import type { ReadinessLane, ReadinessTick } from '../src/coord/overlordReadinessLane.js';
+import { openCoordDb } from '../src/coord/db.js';
+import { CoordStore } from '../src/coord/store.js';
+import type { GenRow } from '../src/continuity/continuityStore.js';
+import type { ReadinessLane, ReadinessLanePort, ReadinessTick } from '../src/coord/overlordReadinessLane.js';
+import { readinessLaneOver } from '../src/coord/overlordReadinessWiring.js';
+import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
 import { OVERLORD_READINESS_SWEEP_MS } from '../../shared/overlord-readiness.js';
+import { fakeTime } from './fakeTime.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
@@ -50,6 +57,24 @@ describe('the watcher runs the readiness lane (F7)', () => {
     const f = build(false);
     expect(f.watcher.sweepOverlordReadiness(LISTED)).toBeNull();
     expect(f.passes).toEqual([]);
+  });
+});
+
+describe('the composed port reads a generation by the switch (#5670)', () => {
+  it('a running Overlord whose proof is not a live check\'s is not verified while renewal is live, and reads as before with it off', () => {
+    const home = mkTmp('ccrc-readiness-proof-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const deps = { ...testDeps(home), time: fakeTime().ports, coord };
+    const lane = readinessLaneOver({ db: coord.db, coord, deps, operatorModel: undefined, limits: () => null }) as unknown as { readonly port: ReadinessLanePort };
+    const row = (over: Partial<GenRow>): GenRow => ({ state: 'active', shadowState: null, walk: null, deadlineAt: null, shadowDeadlineAt: null, proven: true, provenBy: 'live', notVerified: null, ...over }) as GenRow;
+    const read = () => ['live', 'rehearsal', null, 'a-later-word'].map((provenBy) => lane.port.effective(row({ provenBy })).notVerified);
+    expect(read()).toEqual([false, false, false, false]);
+    coord.setLaneArm(CONTINUITY_LANE, 'live', 2);
+    expect(read()).toEqual([false, true, true, true]);
+    expect(lane.port.effective(row({ state: 'degraded', provenBy: null })).notVerified).toBe(false);
+    coord.setLaneArm(CONTINUITY_LANE, 'shadow', 3);
+    expect(lane.port.effective(row({ proven: false, provenBy: null, notVerified: 'nothing-fair' })).notVerified).toBe(true);
+    coord.db.close();
   });
 });
 

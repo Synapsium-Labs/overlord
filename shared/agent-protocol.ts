@@ -475,7 +475,7 @@ export interface DiskReq { t: 'req'; id: number; op: 'disk' }
  *  Every argument failure is answered `ok: true` with `kind: 'refused'` and the node's `fleetIdentity`, never
  *  `bad-request`, which from this op means "the agent predates it". */
 export interface TestboxAdminReq { t: 'req'; id: number; op: 'testbox-admin'; sub: TestboxAdminSub; fields: TestboxAdminFields }
-export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq|TestboxKitOpReq|SettingsWriteReq;
+export type AgentReq = ExecReq|ReadReq|ReadFromReq|ReadB64Req|ReaddirReq|StatReq|LstatReq|WriteB64Req|TailOpenReq|TailCloseReq|PtyOpenReq|CapsReq|UpdateReq|TokenSyncReq|AccountOpReq|DiskReq|PressureReq|TestboxReq|TestboxToolsSyncReq|TestboxAdminReq|BackupReq|OverlordHistoryReq|ModelsReq|TestboxCaptureReq|WitnessReq|TestboxKitOpReq|SettingsWriteReq|TestboxTwgOpReq;
 export interface ResOk  { t: 'res'; id: number; ok: true;  [k: string]: unknown } // op-specific payload fields below
 /** `detail` is ADDITIVE (design 2026-09-20 §10, D-3373): what an
  *  agent can say beyond the word — the `--detach` parent's first stderr line,
@@ -1663,3 +1663,65 @@ export type TestboxKitOpReq = { t: 'req'; id: number; op: typeof TESTBOX_KIT_OP 
 export const TESTBOX_KIT_ACT_DEADLINE_MS = 60_000;
 /** The server's request deadline for the op: the longer wait plus the settings read and the box's hello. */
 export const TESTBOX_KIT_REQUEST_MS = TESTBOX_KIT_DEADLINE_MS + 2 * 60_000;
+
+// ── the `testbox-twg` op (Kit wave 23 PR B, slice 4; vocabulary `shared/twgStaging.ts`) ──
+// The server's three staging frames to the test box. Each takes two requests, because the box gives a one-time value on the connection the
+// signed frame must arrive on: `value` opens the connection and answers the box's `twg.value` with a handle, and `send` puts the signed text
+// on the connection that handle names and answers the box's `twg.state`. The agent relays both and reads neither the text nor the signature.
+// ADDITIVE, as `testbox-kit` is: no `FLEET_PROTO` bump, and an agent that predates it never lists the op in `ready.ops`.
+
+/** The op's name, and the word an agent that answers it lists in `ready.ops`. */
+export const TESTBOX_TWG_OP = 'testbox-twg';
+
+/** How long the agent waits for the box's `twg.state`. A start is answered once the unit shows its device prompt, for which the box waits
+ *  at most `TWG_START_WAIT_MS`. */
+export const TESTBOX_TWG_DEADLINE_MS = 90_000;
+/** The server's request deadline for either request: the wait plus the settings read and the box's hello. */
+export const TESTBOX_TWG_REQUEST_MS = TESTBOX_TWG_DEADLINE_MS + 60_000;
+
+export type TestboxTwgReq = { act: 'value' } | { act: 'send'; handle: string; signed: string; signature: string };
+
+/** The handle of one open box connection: the agent's own word, which it only ever looks up among those it gave, so its length alone is held. */
+const isTwgHandle = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
+
+/** THE ONE READER of the op's request body: the value read, or `null` for any shape it does not accept. */
+export function readTestboxTwgReq(raw: unknown): TestboxTwgReq | null {
+  if (!isObj(raw)) return null;
+  const keys = Object.keys(raw);
+  if (raw['act'] === 'value') return keys.length === 1 ? { act: 'value' } : null;
+  const { act, handle, signed, signature } = raw;
+  if (act !== 'send' || keys.length !== 4 || !isTwgHandle(handle) || !isTwgSignedPair(signed, signature)) return null;
+  return { act, handle, signed: signed as string, signature: signature as string };
+}
+
+/** Why the op has no frame to give, as `TestboxKitFailure`: `no-op` is the server's own word for an agent that never listed the op.
+ *  `transport` is also a handle whose connection is spent, expired or gone. */
+export type TestboxTwgFailure = TestboxKitFailure;
+export type TestboxTwgReply<R extends TestboxTwgReq = TestboxTwgReq> =
+  | { ok: false; reason: TestboxTwgFailure }
+  | (R extends { act: 'value' } ? { ok: true; reply: TwgValueFrame; handle: string } : { ok: true; reply: TwgStagingStateFrame });
+
+/** THE ONE READER of the op's answer (the `res` frame's `t`, `id` and `ok` are not read), for the request that was sent. `null` is "no
+ *  answer to trust". Whether a state answers the job that was asked about is its caller's: a refused frame may name none. */
+export function readTestboxTwgReply<R extends TestboxTwgReq>(raw: unknown, req: R): TestboxTwgReply<R> | null {
+  if (!isObj(raw)) return null;
+  const { t: _t, id: _id, ok: _ok, ...rest } = raw;
+  const keys = Object.keys(rest);
+  if (keys.length === 1 && keys[0] === 'reason') {
+    const r = rest['reason'];
+    return r === 'timeout' || r === 'transport' || r === 'box-unsupported' ? { ok: false, reason: r } : null;
+  }
+  if (!isObj(rest['reply']) || keys.length !== (req.act === 'value' ? 2 : 1)) return null;
+  const read = readTestboxFrame(JSON.stringify(rest['reply']));
+  if (!read.ok) return null;
+  if (req.act === 'value') {
+    const handle = rest['handle'];
+    if (read.value.t !== 'twg.value' || !isTwgHandle(handle)) return null;
+    return { ok: true, reply: read.value, handle } as unknown as TestboxTwgReply<R>;
+  }
+  return read.value.t === 'twg.state' ? { ok: true, reply: read.value } as unknown as TestboxTwgReply<R> : null;
+}
+import { isTwgSignedPair, type TwgStagingStateFrame, type TwgValueFrame } from './twgStaging.js';
+
+/** The `testbox-twg` op's member of the `req` envelope, its body read by `readTestboxTwgReq`. */
+export type TestboxTwgOpReq = { t: 'req'; id: number; op: typeof TESTBOX_TWG_OP } & TestboxTwgReq;

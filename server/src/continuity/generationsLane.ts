@@ -56,8 +56,9 @@
 // reports `changed` is written, and its acts (`actsOfStep`) are PLANNED, never taken here: while `continuity` is live the
 // caller hands them to `runRenewalActs` (`renewalActs.ts`), and in shadow each step is recorded in the log instead, its
 // actions named, so shadow sends nothing and holds nothing (`state` stays `active`; the walk moves `shadowState`). A
-// `clearing` generation's `renew` is owed by `renewOwed` from the calls the acts claimed, so a retry waits for the next pass
-// and its receipt read. After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
+// `clearing` generation's `renew` is owed by `renewDue` from the calls the acts claimed, so a retry waits for the next pass
+// and its receipt read, and one after a refusal that waits (#5670) for a session this pass read as idle.
+// After a renewal's start mints the next generation, its first prompt is planned; a spot round opened
 // while live plans its mail, and so does a start round still unanswered a lane period after it opened (`startNoticeOf`, wave
 // 350, the start probe race: the round opens on the pass that feeds the card read, after a session that obeys its first
 // prompt has already asked, so the probe door answers `probe-not-yet-open` until then and the notice catches the rest).
@@ -89,7 +90,7 @@ import { observeTime, observedStepCapMs, type ObservedGap } from '../time/observ
 import type { MeasuredStat } from '../io.js';
 import type { UsageRead } from '../usage.js';
 import { compactionInFlight, compactionsBegunSince, compactionsSince, newestCompactionAt, type CompactionsRead } from './compactions.js';
-import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, type GenRow, type MintInput } from './continuityStore.js';
+import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, provenNow, type GenRow, type MintInput } from './continuityStore.js';
 import { renewNowStands, renewalModeOf } from './renewNow.js';
 import { precompactField, precompactFieldReadsCount, precompactRetractions } from './precompact.js';
 import { markAges, markProgrammesOf, operatorQuietOf } from './operatorMark.js';
@@ -119,10 +120,10 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, callsMayHaveEnded, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
+  actsOfStep, beforeDeadline, liveCheckDebt, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
-  renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
+  reminderWithheld, renewDue, standingActs, waitStopWords, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
 import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
@@ -149,6 +150,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
+  // #5670: a refused renewal's deadline, kept as its stored calls say
+  | 'keepClearingDeadline'
   // #5670: the live check the Overlord owes, and the record of a live pass
   | 'liveCheck' | 'recordLivePass' | 'settleLiveCheck'
   // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
@@ -394,7 +397,14 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // The pre-step row holds both the walk's written column and the probe count that `degrade` resets (review 2183 F8).
     const { column } = effectiveGeneration(gen, live);
     if (probesFailedTwiceOf({ role: gen.role, from, event, view: gen, next: step.next.state, column })) latchProbes(gen);
-    if (live) { for (const act of actsOfStep(step.actions, from, event, about)) planned.push({ target: targetOf(gen), act }); return; }
+    if (live) {
+      for (const act of actsOfStep(step.actions, from, event, about)) {
+        // #5670: the step has spent the window's one reminder, so what withholds it is said once, by whichever process took the step.
+        const withheld = act.kind === 'renudge-card' ? reminderWithheld(from, gen.promptWrite) : null;
+        if (withheld === null) planned.push({ target: targetOf(gen), act }); else deps.log(`ccrc-server: renewal: ${gen.sessionId} n=${gen.n}: ${withheld}`);
+      }
+      return;
+    }
     const line = shadowLine(gen, from, step, event);
     recorded.push(line);
     deps.log(line);
@@ -423,8 +433,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       deps.log(`ccrc-server: generations: ${r.session ?? 'a session'}'s item for a programme left behind could not be raised: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null, _registry = undefined, ended = false) => {
-    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt, ended);
+  const stepper: Pick<GenerationsCoord, 'stepGeneration'> = { stepGeneration: (id, e, next, l, at, card = null, _registry = undefined, debt = null) => {
+    const w = coord.stepGeneration(id, e, next, l, at, card, registryAt, debt);
     if (!w.changed && w.why === 'stamp-refused') deps.log(`ccrc-server: generations: generation ${id}'s step was not written: the sequence refused its line`);
     const line = w.changed && w.rebound !== undefined ? reboundLine(id, w.rebound) : null;
     if (line !== null) deps.log(line);
@@ -677,12 +687,15 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     for (const g of forProbes.rows) {
       const rows = coord.probeRows(g.id);
       if (!rows.ok) { fail('probes', rows.detail, `generation ${g.id}'s probes wait for the next pass, and`); continue; }
-      const rounds = roundsOf(rows.rows);
+      const eff = effectiveGeneration(g, live);
+      // #5670: a live walk, or a session under live renewal, counts live checks only, for its rounds and for its stored proof.
+      const liveOnly = eff.column === 'state';
+      const proven = provenNow(g, live);
+      const rounds = roundsOf(rows.rows, liveOnly);
       const card = coord.cardReadOfStart(g.startId);
       const newestRead: Reading<string | null> = card.ok ? { kind: 'measured', value: card.read?.snapshotId ?? null } : later(card.detail);
       const tried = deps.emptyTries.get(g.id);
       const compSnap = roundSnapshotOf('compaction', g.snapshotId, newestRead);
-      const eff = effectiveGeneration(g, live);
       // A try is remembered with the read it was composed over (#5670), so a re-read of the same card is asked about again.
       const tryKey = (readId: number | undefined, k: string): string => `${k}@${readId ?? ''}`;
       const newestId = card.ok ? card.read?.id : undefined;
@@ -692,7 +705,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const check = g.identity === 'overlord' ? coord.liveCheck() : null;
       if (check !== null && lastStart?.verdict === 'passed') passes.push({ genId: g.id, roundId: lastStart.roundId });
       // A degraded generation takes the late proof's own path; what it is told here is only that a live check is owed.
-      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(g.proven, g.id, live, check);
+      const wantsLater = (eff.state === 'active' || (eff.state === 'degraded' && check?.state === 'owed')) && laterCheckWanted(proven, g.id, live, check);
       const s = probeSchedule({
         state: eff.state, probeRounds: g.probeRounds, rounds,
         cardReadAt: card.ok ? { kind: 'measured', value: card.read?.at ?? null } : later(card.detail),
@@ -701,7 +714,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         // Wave 356: a degraded generation's late proof is scheduled over its stay and a read of its current card.
         degradedSince: g.enteredAt, cardReadCurrent: card.ok && card.read?.current === true,
         // #5670: a running generation that is not verified, or an Overlord that owes a live check, is asked again on its next read.
-        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven: g.proven,
+        ...(!wantsLater ? {} : { later: { owed: check?.state === 'owed', proven,
           stalled: compSnap.kind === 'measured' && tried?.get('start') === tryKey(newestId, emptyTryKey('start', compSnap.value, null, null)) } }),
       });
       probeFailed.set(g.id, s.probeFailedUnfixed);
@@ -714,7 +727,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       const fedAt = rounds.filter((r) => r.kind === 'start')[g.probeRounds]?.answeredAt ?? now;
       if (s.feed !== null && beforeDeadline(fedAt, eff.deadlineAt)) {
         const event: GenEvent = 'unmeasured' in s.feed
-          ? { kind: 'probes-unmeasured', why: unmeasuredWordOf(rows.rows.filter((r) => r.roundId === (s.feed as { unmeasured: string }).unmeasured)) }
+          ? { kind: 'probes-unmeasured', why: unmeasuredWordOf(rows.rows.filter((r) => r.roundId === (s.feed as { unmeasured: string }).unmeasured), liveOnly) }
           : s.feed.passed ? startPassedEvent(eff.state, s.feed.lateProof) : { kind: 'probes', passed: false };
         events.push({ gen: g, event, card: null });
       }
@@ -871,6 +884,16 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
   let resumedLongFed = 0;
   for (const g0 of walk.rows) {
     let g = g0;
+    // #5670: a renewal ccd refused because the session is busy waits, so its deadline follows its calls before anything is judged by
+    // it. One that moves to within a lane period of now waits for the next pass, whose gather reads the marker again for it
+    // (`nearClearingDeadline`, wave 357, fix C).
+    if (live && g.state === 'clearing') {
+      const kept = coord.keepClearingDeadline(g);
+      if (!kept.ok) { fail('generations', kept.detail, `generation ${g.id}'s renewal step waits for the next pass, and`); continue; }
+      const judged = nearClearingDeadline(g, now);
+      g = { ...g, deadlineAt: kept.deadlineAt };
+      if (kept.moved && !judged && nearClearingDeadline(g, now)) continue;
+    }
     const eff = effectiveGeneration(g, live);
     const r = input.readings.get(g.id);
     let due: { cls: NonNullable<GenRow['dueClass']> } | null = null;
@@ -909,14 +932,16 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     });
     // The events were ordered for the state the pass read; once one moves the state, the rest (`deadline` above all) belong
     // to a state the generation has left, so the walk stops and the next pass reads the new state's facts.
+    let kept = false;
     for (const e of events) {
+      // The old process was found alive (`renewalFeed`'s `host-kept`), which the debt's rule asks of the step that follows it.
+      if (e.kind === 'host-kept') kept = true;
       const from = effectiveGeneration(g, live).state;
       const step = D.generationStep(genViewOf(g, live), e);
       if (!step.changed) continue;
-      // #5670: these steps carry no answer (switched off, or out of time), so one in `clearing` owes the live check unless its
-      // calls, read now, say that none of them ended the old conversation. Calls that do not read say no such thing.
-      const ended = endsConversation(e, step.next) || (from === 'clearing' && callsMayHaveEnded(coord.renewCallsOf(g.id, g.enteredAt)));
-      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, ended).changed) break;
+      // #5670: these steps carry no answer (switched off, or out of time), so the debt is asked of the calls, read now.
+      const debt = liveCheckDebt(from, step.next.state, endsConversation(e, step.next), kept, from === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null);
+      if (!stepper.stepGeneration(g.id, genExpectOf(g), step.next, live, now, null, undefined, debt).changed) break;
       if (e.kind === 'due' && g.dueWhy === 'resumed-long') resumedLongFed += 1;
       const again = coord.liveGenerations();
       const next = again.ok ? again.rows.find((x) => x.id === g.id) : undefined;
@@ -926,6 +951,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         fail('generations', 'continuity_soft_renewals could not be written', `generation ${g.id}'s soft renewal is not counted, and nothing else is lost`);
       }
       onStep(g, from, step, e, about);
+      const stopped = from === 'clearing' && e.kind === 'deadline' ? waitStopWords(tries) : null;
+      if (stopped !== null) deps.log(`ccrc-server: renewal: ${g.sessionId} n=${g.n}: ${stopped}`);
       if (next === undefined) break;
       g = next;
       if (step.next.state !== from) break;
@@ -957,8 +984,10 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // A renewal's calls are its episode's: the time this generation entered `clearing` (slug renew-calls-keyed-by-episode).
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
     if (calls !== null && !calls.ok) { fail('generations', calls.detail, `generation ${g.id}'s renew waits for the next pass, and`); continue; }
-    const owed = calls === null ? null : renewOwed('clearing', g.attempts, calls.calls.map((c) => c.try));
+    const owed = calls === null ? null : renewDue(g.attempts, calls.calls, r?.drain, r?.turn, now);
     if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
+    // #5670: a first prompt refused with none of it typed is owed until it is typed, at every look.
+    if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: targetOf(g), act: { kind: 'first-prompt' } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a
     // field it could not read. The role is asked first (review 6070 F1): a role whose answer reads the count (the Overlord) is
@@ -1370,7 +1399,7 @@ export function applyFedEvents(coord: Pick<GenerationsCoord, 'stepGeneration'>, 
   for (const { gen, event, card } of events) {
     const step = stepOf(genViewOf(gen, live), event);
     if (!step.changed) continue;
-    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card, undefined, endsConversation(event, step.next)).changed) continue;
+    if (!coord.stepGeneration(gen.id, genExpectOf(gen), step.next, live, now, card, undefined, endsConversation(event, step.next) ? 'begins' : null).changed) continue;
     wrote += 1;
     onStep?.(gen, effectiveGeneration(gen, live).state, step, event);
   }
@@ -1624,8 +1653,9 @@ export type CompactionsMemo = Map<string, { stamp: string; read: CompactionsRead
 const gathered = (g: GenRow): boolean => judgedForDue(g) || g.state === 'draining' || g.shadowState === 'draining'
   || g.state === 'checkpointed' || g.shadowState === 'checkpointed' || g.state === 'clearing' || g.shadowState === 'clearing';
 /** A generation whose drain is read: one draining or checkpointed, or one at rest whose soft trigger waits on the hold table. */
-// `checkpointed` too (wave 357, fix H): the feed takes the handover note only once the session is drained again.
-const drainRead = (g: GenRow): boolean => g.state === 'draining' || g.shadowState === 'draining' || g.state === 'checkpointed'
+// `checkpointed` too (wave 357, fix H): the feed takes the handover note only once the session is drained again. And a live
+// `clearing` (#5670): once ccd refused its restart, the next call waits for the session to be idle.
+const drainRead = (g: GenRow): boolean => g.state === 'clearing' || g.state === 'draining' || g.shadowState === 'draining' || g.state === 'checkpointed'
   || g.shadowState === 'checkpointed' || (judgedForDue(g) && g.dueClass === 'soft') || wakeRead(g);
 /** Plan M2-3: a coordinator's generation at rest in `active`, which may owe a wake: its drain (idle) and its transcript tail. */
 const wakeRead = (g: GenRow): boolean => g.role === 'coordinator' && g.state === 'active';

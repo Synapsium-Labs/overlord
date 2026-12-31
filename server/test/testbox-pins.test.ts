@@ -370,8 +370,9 @@ describe('testboxReaders(): nothing outside docs/ reads a test box setting or th
   // `integrations.testBox`, and the document check's test pastes one as a retiring box key; neither reads a setting.
   const SETTINGS_DOC_HOLDERS = ['server/test/settings-catalogue-census.test.ts', 'server/test/settings-doc-check.test.ts'];
   // The Atlassian CLI's capture on the test box (Kit wave 23): its test runs the installer's steps with four box keys set,
-  // and the registry test starts the service's own wiring with the registry proxy's two.
-  const TWG_CAPTURE_HOLDERS = ['agent/test/twg-capture.test.ts', 'agent/test/twg-desk-registry.test.ts'];
+  // the registry test starts the service's own wiring with the registry proxy's two, and the staging test starts the whole service with
+  // the settings it reads and plants the fleet host's, as the op's own test does. The staging run's desk reads the box root.
+  const TWG_CAPTURE_HOLDERS = ['agent/src/testbox/twgStagingDesk.ts','agent/test/twg-capture.test.ts', 'agent/test/twg-desk-registry.test.ts', 'agent/test/twg-staging.test.ts', 'agent/test/testbox-twg-op.test.ts'];
   // The server's public key on the test box (Kit wave 23): its test sends the connect and box-settings acts with one box key set.
   const BOX_KEY_HOLDERS = ['server/test/testbox-box-key.test.ts'];
   const HOLDERS = [

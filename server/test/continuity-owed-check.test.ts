@@ -27,6 +27,7 @@ import { ladderConditionInputs, ladderRead, NO_WITNESS_YET } from '../src/coord/
 import { shownFactsOf } from '../src/continuity/card.js';
 import { fleetGenerationOf } from '../src/continuity/fleetGeneration.js';
 import { generationsPass, type GenReadings } from '../src/continuity/generationsLane.js';
+import { oweLiveCheckInTx } from '../src/continuity/owedCheckStore.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
 import { endOverlordGeneration, genExpectOf, genViewOf, restampOverlordGeneration } from '../src/continuity/continuityStore.js';
 import { OVERLORD_SPOT_PROBE_BODY, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT } from '../src/continuity/renewalFeed.js';
@@ -34,6 +35,7 @@ import { registerContinuityRoutes } from '../src/continuity/routes.js';
 import type { RenewResult } from '../src/continuity/sessionHost.js';
 import { gateActorOf } from '../src/accounts/audit.js';
 import { attributionIdentity } from '../src/auth/attributionIdentity.js';
+import { ccdSource } from './ccdWsHelpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const OVERLORD = 'overlord-quiet-otter';
@@ -78,12 +80,13 @@ function installation(file: string, id = OVERLORD) {
     }
   };
   let calls = 0;
-  /** `between` runs after the call is claimed and before its own turn, as whatever else is on the session's queue does. */
-  const act = async (lasting = false, between = (): void => undefined): Promise<void> => {
+  /** `between` runs after the call is claimed and before its own turn, as whatever else is on the session's queue does. `lasting`: the
+   *  call is refused before it is made, for good (true) or for a cause that passes (`passing`). */
+  const act = async (lasting: boolean | 'passing' = false, between = (): void => undefined): Promise<void> => {
     await runRenewalActs({ coord: s, now: () => wall, log: () => undefined, memo,
       turns: { locked: (_id: string, fn: () => Promise<unknown>) => fn(), call: (_id: string, _hold: boolean, fn: () => Promise<unknown>) => { between(); return fn(); } },
       mail: (to: string, subject: string, body: string) => { mails.push({ to, subject, body }); return true; },
-      ...(lasting ? { beforeRenew: async () => ({ ok: false as const, step: 'designation' as const, detail: 'd', lasting }) } : {}),
+      ...(lasting === false ? {} : { beforeRenew: async () => ({ ok: false as const, step: 'designation' as const, detail: 'd', lasting: lasting === true }) }),
       host: { renew: async () => { calls += 1; if (held === null) return answers.shift() ?? { kind: 'started' }; held.called = true; return held.answer; }, deliver: async () => ({ kind: 'sent' }),
         contextUsage: async () => ({ kind: 'unmeasured', why: 'unread' }), receipt: async () => ({ kind: 'none' }) } } as never, planned);
   };
@@ -121,6 +124,13 @@ function installation(file: string, id = OVERLORD) {
     const verdict = (res.json() as { verdict?: string }).verdict ?? 'none';
     meanwhile(); pass(2);
     return verdict;
+  };
+  /** This session's generation as the fleet frame carries it. */
+  const frame = () => {
+    const rows = s.liveGenerations();
+    const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
+    return fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id, undefined,
+      { wallMs: wall, monoMs: wall, proc: 'p1', live: s.renewalSwitch() === 'live' });
   };
   const words = ['overlord-route-v1', 'overlord-answer-v1']; const lifted = () => 'lifted' as const;
   return {
@@ -171,12 +181,8 @@ function installation(file: string, id = OVERLORD) {
     renewalOver: (): void => { due = false; },
     renewalStands: (): void => { due = true; },
     /** The word the fleet frame carries for this session, or null. */
-    why: (): string | null => {
-      const rows = s.liveGenerations();
-      const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
-      const g = fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id);
-      return g.kind === 'live' ? g.notVerified?.why ?? null : null;
-    },
+    why: (): string | null => { const g = frame(); return g.kind === 'live' ? g.notVerified?.why ?? null : null; },
+    frame,
     close: async (): Promise<void> => { await app.close(); s.db.close(); },
   };
 }
@@ -186,7 +192,8 @@ function beforeTheRule(file: string, edit: (db: DatabaseSync) => void = () => un
   const db = new DatabaseSync(file);
   db.exec('DROP TABLE overlord_live_check');
   db.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown');
-  db.exec('ALTER TABLE continuity_generations DROP COLUMN notVerified');
+  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+  for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
   db.exec('ALTER TABLE continuity_probes DROP COLUMN askedLive');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN switchChanged');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN beforeDebt');
@@ -611,6 +618,19 @@ describe('what begins the debt, and what does not', () => {
     }
   });
 
+  it('a start check answered right with no record that it was asked live leaves a session under live renewal not verified for that reason', async () => {
+    const read: Record<string, unknown> = {};
+    for (const id of [OVERLORD, COORDINATOR]) for (const recorded of [true, false]) {
+      const f = installation(':memory:', id); f.designate();
+      if (id === COORDINATOR) for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+      f.turn('live'); f.begin(); await f.readCard(true); expect(f.asked().length).toBeGreaterThan(0);
+      if (!recorded) f.s.db.exec('UPDATE continuity_probes SET askedLive = 0');
+      expect(await f.answer()).toBe('passed'); read[`${id}, ${recorded}`] = [f.gen()!.state, f.gen()!.proven, f.why()];
+      await f.close();
+    }
+    expect(read).toEqual(Object.fromEntries([OVERLORD, COORDINATOR].flatMap((id) => [[`${id}, true`, ['active', true, null]], [`${id}, false`, ['active', false, 'no-live-check']]])));
+  });
+
   it('turning renewal on verifies no session whose rehearsal was not measured', async () => {
     const f = installation(':memory:', COORDINATOR); f.designate();
     for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
@@ -655,7 +675,7 @@ describe('what begins the debt, and what does not', () => {
 
   it('a live renewal that fails still drops the reason: the failure is what stands', async () => {
     const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(false); expect(f.gen()!.notVerified).toBe('nothing-fair');
-    f.renewalDue({ kind: 'refused', why: 'busy' } as never); f.renewalOver(); for (let i = 0; i < 10 && f.gen()!.state !== 'degraded'; i += 1) { f.wait(3_600_000); f.pass(); await f.act(); }
+    f.renewalDue({ kind: 'wake-failed' }); f.pass(); f.renewalOver(); await f.act(); expect(f.calls()).toBe(1);
     expect(f.gen()).toMatchObject({ state: 'degraded', proven: false, notVerified: null });
     await f.close();
   });
@@ -806,7 +826,7 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     const f = installation(':memory:'); f.designate(); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
     f.renewalStands(); f.pass(); f.renewalOver();
     const g = f.gen()!; expect(g.walk).toBe('shadow'); const before = f.s.liveCheck().state;
-    expect(f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, false), state: 'clearing', tries: 1, hostEnded: true }, false, f.now(), null, undefined, true)).toEqual({ changed: true });
+    expect(f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, false), state: 'clearing', tries: 1, hostEnded: true }, false, f.now(), null, undefined, 'begins')).toEqual({ changed: true });
     expect([before, f.s.liveCheck().state, f.level()]).toEqual(['none', 'none', 'full']);
     await f.close();
   });
@@ -1013,6 +1033,8 @@ describe('what ends the debt: the store decides, whatever it is offered', () => 
       ['a check after a compaction', `${probes} kind = 'compaction'`],
       ['another session', `${generation} identity = sessionId || '-b'`],
       ['not verified', `${generation} proven = 0`],
+      ['verified in a rehearsal', `${generation} provenBy = 'rehearsal'`],
+      ['verified, and no record says by which check', `${generation} provenBy = NULL`],
       ['not running', `${generation} state = 'degraded'`],
     ] as const) {
       const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true);
@@ -1057,10 +1079,13 @@ describe('whose check the record names', () => {
     await f.close();
   });
 
-  it('a generation that is not proven stays at Chat, though the record names it as passed', async () => {
-    const f = await verified(); f.s.db.exec('UPDATE continuity_generations SET proven = 0'); // no writer leaves the two so
-    expect(f.s.liveCheck()).toMatchObject({ state: 'passed', generationId: f.gen()!.id }); expect(f.level()).toBe('chat');
-    await f.close();
+  it('a generation that is not proven by a live check stays at Chat, though the record names it as passed', async () => {
+    // No writer of this build leaves the two so. A database from before the origin was kept does (its live pass has no origin).
+    for (const row of ['proven = 0', "provenBy = 'rehearsal'", 'provenBy = NULL', "provenBy = 'a-later-word'"]) {
+      const f = await verified(); f.s.db.exec(`UPDATE continuity_generations SET ${row}`);
+      expect(f.s.liveCheck(), row).toMatchObject({ state: 'passed', generationId: f.gen()!.id }); expect(f.level(), row).toBe('chat');
+      await f.close();
+    }
   });
 
   it('an open start question asked before its session began to run is not closed for another, and one asked since is', async () => {
@@ -1226,8 +1251,492 @@ describe('a session that is not verified', () => {
     const unread = await start("UPDATE continuity_snapshots SET facts = '{'", true); expect(unread.why()).toBe(null); unread.wait(3_600_000); unread.pass(2);
     read['facts-unread'] = unread.why(); await unread.close();
     const over = await start('', true); over.turn('shadow'); over.turn('live'); over.pass(2); read['switch-changed'] = over.why(); await over.close();
+    // Checked in a rehearsal, and no word is stored: while renewal is live the frame still says it is not verified, and why.
+    const rehearsed = installation(':memory:'); rehearsed.designate(); rehearsed.begin(); await rehearsed.readCard(true); expect(await rehearsed.answer()).toBe('passed');
+    expect(rehearsed.why()).toBe(null); rehearsed.turn('live'); rehearsed.pass(2); expect(rehearsed.gen()?.notVerified).toBe(null); read['no-live-check'] = rehearsed.why();
+    rehearsed.turn('shadow'); rehearsed.pass(2); expect(rehearsed.why()).toBe(null); await rehearsed.close();
     expect(read).toEqual(Object.fromEntries(NOT_VERIFIED_WORDS.map((w) => [w, w])));
     // The word the console was built to read first: a renamed one would show as an unknown reason.
     expect(NOT_VERIFIED_WORDS).toContain('nothing-fair');
   });
 });
+
+describe('who proved a generation, over a database from before it was kept (migration 196)', () => {
+  const OWN = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN provenBy')) + 1;
+  /** The database at `file` put back to the schema just before this record, its rows as they were. */
+  const beforeTheRecord = (file: string): void => {
+    const db = new DatabaseSync(file);
+    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+    for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
+    db.exec('ALTER TABLE overlord_live_check DROP COLUMN begunBy');
+    db.exec(`PRAGMA user_version = ${OWN - 1}`); db.close();
+  };
+  /** What the operator and the fleet frame read, and the generation's own row. */
+  const reads = (f: ReturnType<typeof installation>) => ({ level: f.level(), why: f.why(), check: f.s.liveCheck(),
+    row: [f.gen()!.state, f.gen()!.proven, f.gen()!.notVerified, f.gen()!.enteredAt] });
+  const NONE = { provenBy: null, notVerifiedBy: null, failedAt: null };
+
+  for (const [name, switched, fair] of [
+    ['renewal never turned on, its check passed', false, true], ['renewal never turned on, its check not measured', false, false],
+    ['turned on and off again, its check passed', true, true], ['turned on and off again, its check not measured', true, false],
+  ] as const) it(`every level, frame and mark reads as before with renewal off, and no origin is invented: ${name}`, async () => {
+    expect(OWN).toBe(SLOT + 1);
+    const file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+    const old = installation(file); old.designate(); if (switched) old.turn('live');
+    old.begin(); await old.readCard(fair); if (fair) expect(await old.answer()).toBe('passed');
+    if (switched) old.turn('shadow');
+    old.pass(3); const before = reads(old); await old.close();
+    beforeTheRecord(file);
+    const f = installation(file); const first = reads(f); expect(f.gen()).toMatchObject(NONE); f.pass(3);
+    expect([first, reads(f)]).toEqual([before, before]);
+    expect([before.level, before.why]).toEqual([switched && !fair ? 'chat' : 'full', fair ? null : 'nothing-fair']);
+    // Turned on now, a proof with no origin verifies nobody, and nothing but a check writes one. (A live round that the older
+    // schema already recorded as asked and passed live is such a check.)
+    if (!switched) { f.turn('live'); f.pass(3); expect([f.level(), f.why(), f.gen()!.provenBy]).toEqual(['chat', fair ? 'no-live-check' : 'nothing-fair', null]); }
+    await f.close();
+  });
+
+  it('a check asked and passed live before the migration is counted again on the next pass, and one asked in a rehearsal is not', async () => {
+    const read: Record<string, unknown> = {};
+    for (const [name, live] of [['asked and passed live', true], ['asked in a rehearsal', false]] as const) {
+      const file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+      const old = installation(file); old.designate(); if (live) old.turn('live');
+      old.begin(); await old.readCard(true); expect(await old.answer(), name).toBe('passed'); if (!live) old.turn('live');
+      await old.close(); beforeTheRecord(file);
+      const f = installation(file); const now = (): unknown[] => [f.level(), f.why(), f.gen()!.provenBy];
+      const first = now(); f.pass(3); read[name] = [first, now(), f.asked().length]; await f.close();
+    }
+    const none = ['chat', 'no-live-check', null];
+    expect(read).toEqual({ 'asked and passed live': [none, ['full', null, 'live'], 0], 'asked in a rehearsal': [none, none, 0] });
+  });
+
+  it('from before the rule itself, an Overlord whose renewal was never turned on keeps the operator\'s level, and no origin is invented', async () => {
+    const file = await used(false); beforeTheRule(file);
+    const f = installation(file); expect([f.level(), f.why(), f.s.liveCheck().state]).toEqual(['full', null, 'none']);
+    expect(f.gen()).toMatchObject({ proven: true, ...NONE }); f.pass(3); expect([f.level(), f.why()]).toEqual(['full', null]);
+    await f.close();
+  });
+});
+
+describe('a renewal that stops before the restart (#5670, the checks design section 3)', () => {
+  const BUSY: RenewResult = { kind: 'refused', reason: 'busy' };
+  /** The renewal goes on until its one call is answered. */
+  const refused = async (f: ReturnType<typeof installation>, say: RenewResult): Promise<void> => { f.renewalDue(say); f.pass(); f.renewalOver(); expect(f.gen()!.state).toBe('clearing'); await f.act(); expect(f.calls()).toBe(1); };
+  /** A renewal ccd refused because the session is busy waits (slice restart-when-idle): it goes on, with no second call, and ends 10
+   *  minutes after that refusal. */
+  const waitedOut = async (f: ReturnType<typeof installation>): Promise<void> => {
+    f.pass(); await f.act(); expect(f.gen()!.state).toBe('clearing');
+    f.wait(600_000); f.pass(); await f.act(); expect(f.gen()!.state).not.toBe('clearing'); expect(f.calls()).toBe(1); };
+  /** Every raise the lane plans or takes over the next passes, a standing item's included. */
+  const raised = async (f: ReturnType<typeof installation>): Promise<string[]> => {
+    const all: string[] = []; const items = (): void => { for (const p of f.planned()) if (p.act.kind === 'raise-item') all.push(p.act.why); };
+    items(); for (let i = 0; i < 3; i += 1) { f.pass(); items(); await f.act(); }
+    return all;
+  };
+  const stops = [
+    ['switched off while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.turn('shadow'); }],
+    ['out of time while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.wait(3_600_000); }],
+    ['refused as busy, and still busy 10 minutes later', async (f: ReturnType<typeof installation>) => { await refused(f, BUSY); await waitedOut(f); }],
+  ] as const;
+
+  /** What a failed renewal leaves behind: the stays noted for the session, the operator's items, and the mail it was sent. The renewal
+   *  act raises a refusal's item itself, so the lane's plan alone would not show one. */
+  const left = (f: ReturnType<typeof installation>): number[] => { const stays = f.s.degradeStaysOf(OVERLORD);
+    return [stays.ok ? stays.rows.length : -1, (f.s.db.prepare('SELECT count(*) AS n FROM operator_items').get() as { n: number }).n, f.mails.filter((m) => m.subject !== SPOT_PROBE_SUBJECT).length]; };
+
+  it('raises nothing, notes nothing and mails nothing, planned or taken, whatever the session was; a host that cannot renew at all still fails it', async () => {
+    const read: Record<string, unknown> = {}; const want: Record<string, unknown> = {};
+    for (const was of ['not verified', 'verified', 'failed'] as const) for (const [how, stop] of [...stops, ['the host cannot renew', async (f: ReturnType<typeof installation>) => { await refused(f, { kind: 'capability-missing' }); }]] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin();
+      if (was === 'not verified') await f.readCard(false);
+      else if (was === 'verified') { await f.readCard(true); expect(await f.answer()).toBe('passed'); }
+      else for (let i = 0; i < 2; i += 1) { await f.readCard(true); expect(await f.answer('no such answer')).toBe('failed'); }
+      await raised(f); f.wait(24 * 3_600_000); f.pass(2);
+      const state = f.gen()!.state; const said = f.degraded.length; const entered = f.gen()!.enteredAt; const before = left(f);
+      await stop(f); const now = await raised(f);
+      const name = `${was}, ${how}`; const fails = how === 'the host cannot renew' && was !== 'verified';
+      const more = left(f).map((n, i) => n - before[i]!);
+      read[name] = [f.gen()!.state, f.degraded.length - said, now.length, more, was === 'failed' && f.gen()!.enteredAt === entered];
+      // The control: where the host cannot renew at all the renewal fails, as before: the new stay is noted, and the operator's item and
+      // the session's notice come with the first one (its item stands, and it is told once a generation).
+      want[name] = [fails ? 'degraded' : state, 0, 0, !fails ? [0, 0, 0] : was === 'failed' ? [1, 0, 0] : [1, 1, 1], was === 'failed' && !fails];
+      await f.close();
+    }
+    expect(read).toEqual(want);
+  });
+
+  // Every word ccd refuses a renewal with, read from ccd itself: the port carries the word as text (`RenewResult`), so no type lists
+  // them, and a word ccd gains is run here without an edit. The ten of today are named, so a scan that finds none is no pass.
+  const WORDS = [...new Set([...ccdSource().matchAll(/\b_hib_refuse ([a-z][a-z-]*) "/g)].map((m) => m[1]!))].sort();
+  /** What answers a renewal's one call. A record over the kinds, so a kind the port gains is a compile error until it is placed:
+   *  `stop` leaves the session as it was. */
+  const PLACED: Record<RenewResult['kind'], 'stop' | 'other'> = { refused: 'stop', 'kill-failed': 'stop',
+    started: 'other', 'capability-missing': 'other', 'wake-failed': 'other', 'wake-unrestored': 'other', unproven: 'other', unreachable: 'other' };
+  type Made = ReturnType<typeof installation>;
+  const reached = async (f: Made, say: RenewResult, before: boolean | 'passing' = false): Promise<void> => {
+    f.renewalDue(say); f.pass(); f.renewalOver(); expect(f.gen()!.state).toBe('clearing'); await f.act(before); expect(f.calls()).toBe(before === false ? 1 : 0); };
+  const PASSING: readonly (readonly [string, (f: Made) => Promise<void>, readonly ('overlord' | 'coordinator')[]])[] = [
+    // `busy` is the one that waits first; the port's `marker` here carries no `working`, so it is over at once like the rest.
+    ...WORDS.map((reason) => [`ccd refused: ${reason}`, async (f: Made) => { await reached(f, { kind: 'refused', reason }); if (reason === 'busy') await waitedOut(f); },
+      ['overlord', 'coordinator']] as const),
+    // Only the Overlord's call has a step before it (`beforeRenew`).
+    ['refused before the call, for a cause that passes', (f) => reached(f, { kind: 'started' }, 'passing'), ['overlord']],
+    ['its kill failed', (f) => reached(f, { kind: 'kill-failed' }), ['overlord', 'coordinator']],
+  ];
+  const LEFT_AS: Record<string, (f: Made) => Promise<void>> = {
+    verified: async (f) => { f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed'); },
+    'not verified': async (f) => { f.turn('live'); f.begin(); await f.readCard(false); expect(f.why()).toBe('nothing-fair'); },
+    'only rehearsed': async (f) => { f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed'); f.turn('live'); expect(f.gen()!.provenBy).toBe('rehearsal'); },
+    failed: async (f) => { f.turn('live'); f.begin(); for (let i = 0; i < 2; i += 1) { await f.readCard(true); expect(await f.answer('no such answer')).toBe('failed'); } expect(f.gen()!.state).toBe('degraded'); },
+  };
+  /** Everything the session was: its row, its record of the owed check, the word the fleet frame carries and, for the Overlord, its
+   *  authority. The time of its stay only where it is failed: a session back at work has a new one. */
+  const whole = (f: Made, id: string): Record<string, unknown> => {
+    const row = f.s.db.prepare('SELECT state, enteredAt, proven, provenBy, notVerified, notVerifiedBy, failedAt FROM continuity_generations WHERE sessionId = ?').get(id) as Record<string, unknown>;
+    return { ...row, enteredAt: row.state === 'degraded' ? row.enteredAt : 'a new stay', why: f.why(), level: id === OVERLORD ? f.level() : 'none',
+      debt: { ...f.s.db.prepare('SELECT * FROM overlord_live_check').get() as object } };
+  };
+  /** The stays noted for the session, the operator's items and the mail it was sent. */
+  const record = (f: Made, id: string): number[] => { const stays = f.s.degradeStaysOf(id);
+    return [stays.ok ? stays.rows.length : -1, (f.s.db.prepare('SELECT count(*) AS n FROM operator_items').get() as { n: number }).n, f.mails.filter((m) => m.subject !== SPOT_PROBE_SUBJECT).length]; };
+
+  it('the words are ccd\'s own, and the two answers that stop before the restart are the ones placed so', () => {
+    expect(WORDS).toEqual(['attached', 'background', 'busy', 'draft', 'held', 'marker', 'opted-out', 'recent-swap', 'scheduled', 'unplaced']);
+    expect(Object.entries(PLACED).filter(([, p]) => p === 'stop').map(([k]) => k)).toEqual(['refused', 'kill-failed']);
+  });
+
+  for (const [role, id] of [['overlord', OVERLORD], ['coordinator', COORDINATOR]] as const) for (const [was, make] of Object.entries(LEFT_AS))
+    it(`every passing refusal, and a kill that failed, leaves ${role === 'overlord' ? 'the Overlord' : 'an ordinary session'} as it was: ${was}`, async () => {
+      const read: Record<string, unknown> = {}; const want: Record<string, unknown> = {}; let ran = 0;
+      // The Overlord with a check it owed before the renewal, and with none; no other session owes one.
+      for (const owed of role === 'overlord' ? [true, false] : [false]) for (const [how, stop, roles] of PASSING) {
+        if (!roles.includes(role)) continue;
+        const f = installation(':memory:', id); f.designate();
+        if (id === COORDINATOR) for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+        await make(f); await raised(f); f.wait(24 * 3_600_000); f.pass(2);
+        if (owed) oweLiveCheckInTx(f.s.db, f.now()); else f.s.db.exec("UPDATE overlord_live_check SET state = CASE state WHEN 'owed' THEN 'none' ELSE state END, begunBy = NULL");
+        const before = whole(f, id); const noted = record(f, id); const said = f.degraded.length;
+        expect([before.state, (before.debt as { state: string }).state === 'owed'], how).toEqual([was === 'failed' ? 'degraded' : 'active', owed]);
+        await stop(f); const now = await raised(f);
+        const name = `${how}, ${owed ? 'a check owed before it' : 'none owed'}`; ran += 1;
+        const items = f.s.db.prepare('SELECT title, why, how FROM operator_items ORDER BY id').all().slice(noted[1]) as { title: string; why: string; how: string }[];
+        read[name] = [whole(f, id), record(f, id).map((n, i) => n - noted[i]!), f.degraded.length - said, now, items.map((i) => [i.title.includes('stopped its unit'), /exit 6/.test(i.why), /verif/i.test(Object.values(i).join(' '))])];
+        // Only a kill that failed tells the operator anything: its own item, once.
+        const kill = how === 'its kill failed';
+        want[name] = [before, [0, kill ? 1 : 0, 0], 0, [], kill ? [[true, true, false]] : []];
+        await f.close();
+      }
+      expect(ran).toBe(role === 'overlord' ? 24 : 11);
+      expect(read).toEqual(want);
+    });
+
+  it('a Renew now that ends on a refusal is over on the same number: it never reads as a new conversation', async () => {
+    const read: Record<string, unknown> = {}; const want: Record<string, unknown> = {};
+    for (const [how, stop] of PASSING.filter(([h]) => ['ccd refused: held', 'ccd refused: busy', 'its kill failed'].includes(h))) for (const [was, make] of Object.entries(LEFT_AS)) {
+      const f = installation(':memory:', COORDINATOR); f.designate();
+      for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+      await make(f); f.wait(24 * 3_600_000); f.pass(2); const n = f.gen()!.n;
+      expect(f.s.insertRenewRequest({ sessionId: COORDINATOR, actor: 'operator', at: f.now(), live: true }).ok).toBe(true);
+      await stop(f); f.pass(2);
+      const frame = f.frame(); const name = `${was}, ${how}`;
+      read[name] = frame.kind === 'live' ? [frame.n, frame.phase ?? 'at work', frame.notVerified !== undefined] : frame.kind;
+      want[name] = [n, was === 'failed' ? 'degraded' : 'at work', was === 'not verified' || was === 'only rehearsed'];
+      await f.close();
+    }
+    expect(Object.keys(read)).toHaveLength(12);
+    expect(read).toEqual(want);
+  });
+
+  it('leaves a session that was only ever checked in a rehearsal not verified while renewal is live, with its rehearsed proof as it was', async () => {
+    for (const [how, stop] of stops) {
+      const f = installation(':memory:'); f.designate(); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      expect([f.level(), f.gen()!.provenBy], how).toEqual(['full', 'rehearsal']);
+      f.turn('live'); f.pass(2); const before = [f.gen()!.state, f.level(), f.why()]; expect(before, how).toEqual(['active', 'chat', 'no-live-check']);
+      await stop(f); const said = await raised(f); f.turn('live'); f.pass();
+      expect([[f.gen()!.state, f.level(), f.why()], said, f.gen()!.proven, f.gen()!.provenBy], how).toEqual([before, [], true, 'rehearsal']);
+      // Only a live pass verifies it, and then renewal off or on again changes nothing.
+      f.wait(60_000); await f.readCard(true); expect(await f.answer(), how).toBe('passed');
+      expect([f.level(), f.why(), f.gen()!.provenBy], how).toEqual(['full', null, 'live']);
+      await f.close();
+    }
+  });
+
+  it('takes back only a debt it can read as its own: one whose record does not say so stays owed', async () => {
+    const mine = 'begunBy'; const read: Record<string, unknown> = {}; const names: string[] = [];
+    for (const [name, edit, want] of [
+      ['as written, the control', '', ['full', 'passed']],
+      ['no renewal named', `${mine} = NULL`, ['chat', 'owed']],
+      ['not JSON', `${mine} = '{'`, ['chat', 'owed']],
+      ['null', `${mine} = 'null'`, ['chat', 'owed']],
+      ['another generation', `${mine} = json_set(${mine}, '$.generationId', 99)`, ['chat', 'owed']],
+      ['another renewal of it', `${mine} = json_set(${mine}, '$.episode', 1)`, ['chat', 'owed']],
+      ['an earlier record that was owed', `${mine} = json_set(${mine}, '$.prior.state', 'owed')`, ['chat', 'owed']],
+      ['an earlier pass by no generation', `${mine} = json_set(${mine}, '$.prior.generationId', NULL)`, ['chat', 'owed']],
+      ['an earlier record with no time', `${mine} = json_remove(${mine}, '$.prior.at')`, ['chat', 'owed']],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      const stood = f.s.liveCheck(); f.foundAlive(); await refused(f, { kind: 'unreachable', detail: 'd' }); expect([f.level(), f.s.liveCheck().state], name).toEqual(['chat', 'owed']);
+      if (edit !== '') f.s.db.exec(`UPDATE overlord_live_check SET ${edit}`);
+      f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver(); expect(f.gen()!.state, name).toBe('active');
+      names.push(name); read[name] = [f.level(), f.s.liveCheck().state]; expect(read[name], name).toEqual(want);
+      if (edit === '') expect(f.s.liveCheck()).toEqual(stood);
+      await f.close();
+    }
+    expect(names).toHaveLength(9);
+  });
+
+  it('does not take back a debt that anything else began after the unclear answer', async () => {
+    for (const [name, other] of [
+      ['renewal switched off, and on again', (f: ReturnType<typeof installation>) => { f.turn('shadow'); f.turn('live'); }],
+      ['a start reported', (f: ReturnType<typeof installation>) => { f.report('startup'); }],
+    ] as const) {
+      const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+      f.foundAlive(); await refused(f, { kind: 'unreachable', detail: 'd' }); other(f);
+      f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver();
+      expect([f.level(), f.s.liveCheck().state], name).toEqual(['chat', 'owed']);
+      await f.close();
+    }
+  });
+});
+
+// What a rehearsal says of a session, and what a renewal that stops before the restart changes (#5670, spec
+// `docs/superpowers/specs/2026-12-26-renewal-checks-design.md` section 3, slice `rehearsal-results`): one case per scenario, each
+// whole in itself, as the review gate reads an appended case. They read what the
+// server reports, over synthetic sessions: the session's state in the fleet frame, the failures on record, and the Overlord's authority.
+// `must` holds what is already true today: a control that breaks is an unhandled rejection, which fails the run by itself, and each case
+// ends with one that says every arm ran.
+// @promise OVD-S232
+it('a session checked in a rehearsal is not verified once renewal is on, until a live check passes', async () => {
+  type Made = ReturnType<typeof installation>;
+  const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+  const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;
+  const fresh = (id: string, file = ':memory:'): Made => {
+    const f = installation(file, id); f.designate();
+    if (id === COORDINATOR) for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+    return f;
+  };
+  /** The session as the fleet frame carries it, with the lane's own word on whether it renews. */
+  const frame = (f: Made, id: string) => {
+    const rows = f.s.liveGenerations(); const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
+    return fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id, undefined,
+      { wallMs: f.now(), monoMs: f.now(), proc: 'p1', live: f.s.renewalSwitch() === 'live' });
+  };
+  /** `verified`, `not verified`, or the phase it is in; for the Overlord its authority too. */
+  const reads = (f: Made, id: string): string => {
+    const g = frame(f, id);
+    const word = g.kind !== 'live' ? g.kind : g.phase ?? (g.notVerified === undefined ? 'verified' : 'not verified');
+    return id === OVERLORD ? `${word}, ${f.level()}` : word;
+  };
+  const verified = (id: string): string => (id === OVERLORD ? 'verified, full' : 'verified');
+  const unverified = (id: string): string => (id === OVERLORD ? 'not verified, chat' : 'not verified');
+  /** The next fair check, on a new read of the card: its grade, and what the session reads after it. */
+  const checked = async (f: Made, id: string): Promise<string> => { f.wait(60_000); await f.readCard(true); const grade = await f.answer(); return `${grade}: ${reads(f, id)}`; };
+  const passes = async (f: Made, what: string): Promise<void> => { await f.readCard(true); must(await f.answer() === 'passed', `${what} passes its check`); };
+  const read: string[][] = []; const want: string[][] = []; let done = false;
+  try {
+    for (const [who, id] of BOTH) {
+      for (const [name, before] of [
+        ['its rehearsed check passed', async (f: Made) => { f.begin(); await passes(f, 'the rehearsal'); }],
+        ['its card was never read', async (f: Made) => { f.begin(); }],
+        ['its rehearsed question stood open', async (f: Made) => { f.begin(); await f.readCard(true); must(f.asked().length > 0, 'a question is open'); }],
+        ['its rehearsal ran out of time', async (f: Made) => { f.begin(); f.wait(3_600_000); f.pass(2); }],
+        ['its live check was not measured, and a rehearsed one passed', async (f: Made) => {
+          f.turn('live'); f.begin(); await f.readCard(false); must(f.why() === 'nothing-fair', 'the live start is not verified');
+          f.turn('shadow'); f.pass(); f.wait(60_000); await passes(f, 'the later rehearsal');
+          read.push([who, 'a mark after a rehearsed pass, renewal still off', reads(f, id)]);
+        }],
+        ['it never passed a check, and no reason is stored', async (f: Made) => {
+          f.turn('live'); f.begin(); await f.readCard(false); must(f.why() === 'nothing-fair', 'the live start is not verified');
+          f.s.db.exec('UPDATE continuity_generations SET notVerified = NULL');
+        }],
+      ] as const) {
+        const f = fresh(id); await before(f);
+        if (name === 'its rehearsed check passed') must(reads(f, id) === verified(id), 'a rehearsed session keeps its level while renewal is off');
+        f.turn('live'); f.pass(2);
+        read.push([who, name, reads(f, id), await checked(f, id)]);
+        if (name.startsWith('its live check')) want.push([who, 'a mark after a rehearsed pass, renewal still off', unverified(id)]);
+        want.push([who, name, unverified(id), `passed: ${verified(id)}`]);
+        await f.close();
+      }
+      // The control: a live pass stays one, whatever the switch does after it.
+      const f = fresh(id); f.turn('live'); f.begin(); await passes(f, 'the live start'); const seen = [reads(f, id)];
+      f.turn('shadow'); f.pass(2); seen.push(reads(f, id)); f.turn('live'); f.pass(2); seen.push(reads(f, id));
+      must(seen.every((s) => s === verified(id)), `${who} checked live stays verified, off and on again: ${seen.join('; ')}`);
+      await f.close();
+    }
+    done = true;
+  } finally { must(done, 'every arm ran'); }
+  expect(read).toEqual(want);
+}, 60_000);
+
+// @promise OVD-S233
+it('a stored proof that does not say how it was made verifies no session while renewal is live', async () => {
+  type Made = ReturnType<typeof installation>;
+  const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+  const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;
+  const fresh = (id: string, file = ':memory:'): Made => {
+    const f = installation(file, id); f.designate();
+    if (id === COORDINATOR) for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+    return f;
+  };
+  /** The session as the fleet frame carries it, with the lane's own word on whether it renews. */
+  const frame = (f: Made, id: string) => {
+    const rows = f.s.liveGenerations(); const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
+    return fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id, undefined,
+      { wallMs: f.now(), monoMs: f.now(), proc: 'p1', live: f.s.renewalSwitch() === 'live' });
+  };
+  /** `verified`, `not verified`, or the phase it is in; for the Overlord its authority too. */
+  const reads = (f: Made, id: string): string => {
+    const g = frame(f, id);
+    const word = g.kind !== 'live' ? g.kind : g.phase ?? (g.notVerified === undefined ? 'verified' : 'not verified');
+    return id === OVERLORD ? `${word}, ${f.level()}` : word;
+  };
+  const verified = (id: string): string => (id === OVERLORD ? 'verified, full' : 'verified');
+  const unverified = (id: string): string => (id === OVERLORD ? 'not verified, chat' : 'not verified');
+  /** The next fair check, on a new read of the card: its grade, and what the session reads after it. */
+  const checked = async (f: Made, id: string): Promise<string> => { f.wait(60_000); await f.readCard(true); const grade = await f.answer(); return `${grade}: ${reads(f, id)}`; };
+  const passes = async (f: Made, what: string): Promise<void> => { await f.readCard(true); must(await f.answer() === 'passed', `${what} passes its check`); };
+  /** The database at `file` as a build at schema `version` holds it: that build's own tables, with every row they have a place for. */
+  const heldAt = (file: string, version: number, edit = ''): string => {
+    const old = path.join(mkTmp('ccrc-owed-'), 'coord.db'); const db = new DatabaseSync(old, { enableForeignKeyConstraints: false });
+    db.exec(`ATTACH '${file}' AS used`); db.exec('BEGIN');
+    for (const m of MIGRATIONS.slice(0, version)) db.exec(m);
+    const names = (sql: string): string[] => (db.prepare(sql).all() as { name: string }[]).map((r) => r.name);
+    for (const table of names("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%'")) {
+      const there = names(`SELECT name FROM pragma_table_info('${table}', 'used')`);
+      const columns = names(`SELECT name FROM pragma_table_info('${table}', 'main')`).filter((c) => there.includes(c)).map((c) => `"${c}"`).join(', ');
+      db.exec(`DELETE FROM main."${table}"`);
+      if (columns !== '') db.exec(`INSERT INTO main."${table}" (${columns}) SELECT ${columns} FROM used."${table}"`);
+    }
+    if (edit !== '') db.exec(edit);
+    db.exec('COMMIT'); db.exec(`PRAGMA user_version = ${version}`); db.close();
+    return old;
+  };
+  const read: string[][] = []; const want: string[][] = []; let done = false;
+  try {
+    // The schema this rule finds, over a check passed in a rehearsal, and the one before it, which kept nothing of how a check was asked, over
+    // one passed live. Neither holds anything else that says the proof was a live one.
+    for (const [who, id] of BOTH) {
+      for (const [name, version, when] of [['the schema before this rule', SLOT, 'shadow'], ['an older one', SLOT - 1, 'live']] as const) {
+        const file = path.join(mkTmp('ccrc-owed-'), 'coord.db');
+        const f = fresh(id, file); f.turn(when); f.begin(); await passes(f, 'the start'); f.pass(2); must(reads(f, id) === verified(id), 'it is verified'); await f.close();
+        if (when === 'live') { const same = installation(file, id); same.pass(2); must(reads(same, id) === verified(id), 'this build\'s own live record still verifies it after a restart'); await same.close(); }
+        const g = installation(heldAt(file, version, 'UPDATE continuity_generations SET proven = 1'), id); if (when === 'shadow') g.turn('live');
+        must(g.s.renewalSwitch() === 'live' && g.gen()?.state === 'active', 'renewal is live and the session runs');
+        g.pass(2); read.push([who, name, reads(g, id), await checked(g, id)]);
+        want.push([who, name, unverified(id), `passed: ${verified(id)}`]);
+        await g.close();
+      }
+    }
+    done = true;
+  } finally { must(done, 'every arm ran'); }
+  expect(read).toEqual(want);
+}, 60_000);
+
+// @promise OVD-S234
+it('a renewal that stops before the restart leaves the session as it was, with no failure on record and no check owed for it', async () => {
+  type Made = ReturnType<typeof installation>;
+  const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
+  const BOTH = [['a coordinator', COORDINATOR], ['the Overlord', OVERLORD]] as const;
+  const fresh = (id: string, file = ':memory:'): Made => {
+    const f = installation(file, id); f.designate();
+    if (id === COORDINATOR) for (const wave of [1, 2]) f.s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', ?, 2, 'project-a', 'working', ?, 1, 'work')").run(wave, COORDINATOR);
+    return f;
+  };
+  /** The session as the fleet frame carries it, with the lane's own word on whether it renews. */
+  const frame = (f: Made, id: string) => {
+    const rows = f.s.liveGenerations(); const designation = { kind: 'row', live: OVERLORD, pending: null, pendingKind: null, term: 1, stopsOwed: [] } as const;
+    return fleetGenerationOf(rows.ok ? { ok: true, rows: rows.rows, designation } : { ok: false, what: 'the generations' }, id, undefined,
+      { wallMs: f.now(), monoMs: f.now(), proc: 'p1', live: f.s.renewalSwitch() === 'live' });
+  };
+  /** `verified`, `not verified`, or the phase it is in; for the Overlord its authority too. */
+  const reads = (f: Made, id: string): string => {
+    const g = frame(f, id);
+    const word = g.kind !== 'live' ? g.kind : g.phase ?? (g.notVerified === undefined ? 'verified' : 'not verified');
+    return id === OVERLORD ? `${word}, ${f.level()}` : word;
+  };
+  const passes = async (f: Made, what: string): Promise<void> => { await f.readCard(true); must(await f.answer() === 'passed', `${what} passes its check`); };
+  const failures = (f: Made, id: string): number => { const r = f.s.degradeStaysOf(id); return r.ok ? r.rows.length : -1; };
+  /** The lane's next passes with their acts taken: how many failure items they planned. */
+  const settle = async (f: Made): Promise<number> => {
+    let raised = 0;
+    for (let i = 0; i < 3; i += 1) { f.pass(); raised += f.planned().filter((p) => p.act.kind === 'raise-item').length; await f.act(); }
+    return raised;
+  };
+  const refused: RenewResult = { kind: 'refused', reason: 'busy' }; const unsaid: RenewResult = { kind: 'unreachable', detail: 'd' };
+  /** A renewal begins, and goes on until its call is planned. */
+  const planned = (f: Made, say: RenewResult): void => { f.renewalDue(say); f.pass(); f.renewalOver(); must(f.gen()?.state === 'clearing' && f.calls() === 0, 'the call is planned and not made'); };
+  // A restart refused as busy waits and may be asked again, for ten minutes at most (section 3), so nothing is read before the limit is
+  // past and the renewal is over, and nothing is said of how often it was asked.
+  const LIMIT = 3_600_000;
+  const OFF_BEFORE = 'switched off between the claim and the call'; const OFF_DURING = 'switched off while the call was out, then refused as busy';
+  const read: string[][] = []; const want: string[][] = []; let done = false;
+  try {
+    for (const [who, id] of BOTH) {
+      for (const was of ['never verified', 'verified', 'failed'] as const) {
+        for (const [how, stop] of [
+          ['switched off while it waited to begin', async (f: Made) => { f.renewalDue(refused); f.renewalOver(); f.turn('shadow'); }],
+          ['out of time while it waited to begin', async (f: Made) => { f.renewalDue(refused); f.renewalOver(); f.wait(3_600_000); }],
+          ['its restart was refused as busy, until the limit ran out', async (f: Made) => { planned(f, refused); await f.act(); must(f.calls() === 1, 'the call was made'); f.wait(LIMIT); }],
+          [OFF_BEFORE, async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
+          [OFF_DURING, async (f: Made) => { planned(f, refused); const say = await f.send(); f.turn('shadow'); f.pass(); await say(refused); f.wait(LIMIT); }],
+          ['the answer did not say, and the old process was found alive', async (f: Made) => {
+            f.foundAlive(); planned(f, unsaid); await f.act(); must(f.calls() === 1, 'the call was made'); must(id !== OVERLORD || f.level() === 'chat', 'the Overlord has Chat only after that answer');
+            f.renewalStands(); f.wait(600_000); f.pass(); f.renewalOver();
+          }],
+        ] as const) {
+          const f = fresh(id); f.turn('live'); f.begin();
+          if (was === 'verified') await passes(f, 'the live start');
+          else if (was === 'never verified') await f.readCard(false);
+          else for (let i = 0; i < 2; i += 1) { await f.readCard(true); must(await f.answer('no such answer') === 'failed', 'the wrong answer fails'); }
+          await settle(f);
+          // The pause after a failure passes first, so that the renewal can begin.
+          for (let i = 0; i < 500; i += 1) { const g = frame(f, id); if (g.kind !== 'live' || g.holdOff === undefined) break; f.wait(60_000); f.pass(); }
+          const before = [reads(f, id), String(failures(f, id))];
+          must(await settle(f) === 0, 'nothing more is raised for what it was');
+          await stop(f); const raised = await settle(f); const after = reads(f, id);
+          f.turn('live'); const later = await settle(f);
+          read.push([who, was, how, after, reads(f, id), String(failures(f, id)), String(raised + later)]);
+          // Renewal turned off while the call was claimed and not yet answered keeps the Overlord's check owed: Chat, and all else as before.
+          const as = id === OVERLORD && (how === OFF_BEFORE || how === OFF_DURING) ? before[0]!.replace(', full', ', chat') : before[0]!;
+          want.push([who, was, how, as, as, before[1]!, '0']);
+          must(before[0]!.startsWith(was === 'never verified' ? 'not verified' : was === 'failed' ? 'degraded' : 'verified'), `${who} was ${was}: ${before[0]}`);
+          // The check its start owed is owed still: with renewal off, only that debt holds an Overlord that is not verified at Chat.
+          f.turn('shadow'); await settle(f); must(id !== OVERLORD || was !== 'never verified' || f.level() === 'chat', `${how}: the check owed before the renewal stays owed`);
+          await f.close();
+        }
+      }
+    }
+    // What may have ended the old conversation still owes the check, from the first read on, renewal on or off. So does a renewal turned
+    // off while its call was claimed and not yet answered, and a call that was never answered: it may still land, whatever runs then.
+    for (const [what, may] of [
+      [OFF_BEFORE, async (f: Made) => { planned(f, refused); await f.act(false, () => { f.turn('shadow'); }); must(f.calls() === 0, 'the call was never made'); }],
+      [OFF_DURING, async (f: Made) => {
+        planned(f, refused); const say = await f.send(); const out = [f.level()]; f.turn('shadow'); out.push(f.level()); f.pass(); out.push(f.level());
+        must(out.every((l) => l === 'chat'), `Chat only until the call answers, not ${out.join(' ')}`); await say(refused); f.wait(LIMIT);
+      }],
+      ['no answer, and the old process found alive', async (f: Made) => { f.foundAlive(); planned(f, refused); await f.send(); f.renewalStands(); }],
+      ['no answer', async (f: Made) => { planned(f, refused); await f.send(); }],
+      ['an answer that does not read', async (f: Made) => {
+        planned(f, refused); f.s.db.exec("INSERT INTO continuity_renew_calls (generationId, episode, try, at, answer) SELECT id, enteredAt, 1, 1, x'00' FROM continuity_generations WHERE state = 'clearing'");
+      }],
+      ['an answer that does not say, and nothing found', async (f: Made) => { planned(f, unsaid); await f.act(); }],
+      ['the old conversation ended', async (f: Made) => { planned(f, { kind: 'started' }); await f.act(); }],
+      ['switched off while the call was out, then the old conversation ended', async (f: Made) => { planned(f, unsaid); const say = await f.send(); f.turn('shadow'); f.pass(); await say({ kind: 'started' }); }],
+      ['switched off while the call was out, then an answer that does not say', async (f: Made) => { planned(f, unsaid); const say = await f.send(); f.turn('shadow'); f.pass(); await say(unsaid); }],
+    ] as const) {
+      for (const was of ['verified', 'never verified'] as const) {
+        for (const end of ['switched off', 'out of time'] as const) {
+          const f = fresh(OVERLORD); f.turn('live'); f.begin(); if (was === 'verified') await passes(f, 'the live start'); else await f.readCard(false);
+          await may(f); const seen = [f.level()]; if (end === 'switched off') f.turn('shadow'); else f.wait(3_600_000);
+          seen.push(f.level()); for (let i = 0; i < 3; i += 1) { f.pass(); seen.push(f.level()); }
+          f.renewalOver(); f.turn('shadow'); seen.push(f.level()); f.begin(); seen.push(f.level());
+          must(seen.every((l) => l === 'chat'), `${what}, ${was}, ${end}: Chat only throughout, not ${seen.join(' ')}`);
+          await f.close();
+        }
+      }
+    }
+    done = true;
+  } finally { must(done, 'every arm ran'); }
+  expect(read).toEqual(want);
+}, 120_000);

@@ -32,7 +32,7 @@ const json = (status: number, body: unknown): Response =>
 /** GET /api/auth/status answers `answer`; every other fetch is a 404. */
 const authStatus = (answer: { status: number; body: unknown } | 'network') => {
   const f = vi.fn(async (url: unknown): Promise<Response> => {
-    if (String(url) !== '/api/auth/status') return json(404, { error: 'not-found' });
+    if (String(url) !== '/api/auth/status?passkeySetup=1') return json(404, { error: 'not-found' });
     if (answer === 'network') throw new TypeError('Failed to fetch');
     return json(answer.status, answer.body);
   });
@@ -64,7 +64,7 @@ const security = async (answer: Parameters<typeof authStatus>[0], hostname = 'cc
   host(hostname);
   quietReads();
   renderSettings('security');
-  await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+  await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
   await settle();
   return gateCard();
 };
@@ -178,7 +178,7 @@ describe('the gate banner (spec §5.5, §11.1)', () => {
     });
     seen.observe(document.body, { childList: true, subtree: true });
     renderSettings(null);
-    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+    await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
     const first = await waitFor(() => { const b = banner(); expect(b).not.toBeNull(); return b!; });
     expect(first).toHaveAttribute('role', 'alert');
     expect(first).toHaveClass('settings-unarmed');
@@ -251,11 +251,12 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
   const box = (startMode: string, start: (typeof KEY_A)[]) => {
     let keys = [...start];
     let mode = startMode;
+    let ready = true;
     const f = vi.fn(async (url: unknown, init?: RequestInit): Promise<Response> => {
       const u = String(url);
-      if (u === '/api/auth/status') return json(200, {
+      if (u === '/api/auth/status?passkeySetup=1') return json(200, {
         authed: true, passkeysEnrolled: keys.length, mode,
-        ...(mode === 'off' ? {} : { passkeySetupReady: true }),
+        ...(mode === 'off' ? {} : { passkeySetupReady: ready }),
       });
       if (u === '/api/auth/passkeys') return json(200, { credentials: keys, storeUnreadable: false });
       if (u.startsWith('/api/auth/passkey/') && init?.method === 'DELETE') {
@@ -273,7 +274,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     vi.stubGlobal('fetch', f);
     const calls = (path: string, method = 'GET'): number =>
       f.mock.calls.filter(([u, i]) => String(u).startsWith(path) && ((i as RequestInit | undefined)?.method ?? 'GET') === method).length;
-    return { f, calls, keys: () => keys, setMode: (m: string) => { mode = m; } };
+    return { f, calls, keys: () => keys, setMode: (m: string) => { mode = m; }, setReady: (value: boolean) => { ready = value; } };
   };
   /** WebAuthn Level 2, with a ceremony that answers (auth-passkey.test.tsx owns the L1/L2 story). */
   const canEnrol = (): void => {
@@ -306,6 +307,52 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     return b;
   };
   const signInCard = (): HTMLElement => screen.getByRole('region', { name: 'Your sign-in' });
+
+  const unavailableSetup = async (reason: 'address' | 'browser' | 'older-server') => {
+    canEnrol();
+    if (reason === 'browser') vi.stubGlobal('AuthenticatorAttestationResponse', undefined);
+    const ready = reason === 'older-server' ? undefined : reason !== 'address';
+    const b = box('passphrase', [KEY_A]);
+    const original = b.f.getMockImplementation()!;
+    b.f.mockImplementation(async (url, init) => {
+      if (String(url).startsWith('/api/auth/status')) {
+        return json(200, { authed: true, mode: 'passphrase', passkeysEnrolled: 1, passkeySetupReady: ready });
+      }
+      return original(url, init);
+    });
+    host('ccrc.example');
+    quietReads();
+    renderSettings('security');
+    await screen.findByRole('region', { name: 'Your sign-in' });
+    await settle();
+    const card = within(signInCard());
+    expect(card.getByRole('button', { name: 'Revoke passkey ' + KEY_A.label })).toBeEnabled();
+    expect(b.calls('/api/auth/passkeys')).toBe(1);
+    expect(b.calls('/api/auth/passkey/register/start', 'POST')).toBe(0);
+    return card;
+  };
+
+  // @promise OVD-S261
+  it('keeps revocation but replaces registration with address guidance on an unavailable console', async () => {
+    const card = await unavailableSetup('address');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/unavailable at this console address/i);
+  });
+
+  // @promise OVD-S261
+  it('explains the browser requirement without hiding existing keys', async () => {
+    const card = await unavailableSetup('browser');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/browser that supports passkeys on a secure connection/i);
+  });
+
+  // @promise OVD-S261
+  it('offers a fresh check instead of registration when an older server omits readiness', async () => {
+    const card = await unavailableSetup('older-server');
+    expect(card.queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(card.getByRole('button', { name: /check again|retry/i })).toBeEnabled();
+  });
+
   const revokeAndConfirm = async (label: string): Promise<void> => {
     fireEvent.click(within(signInCard()).getByRole('button', { name: `Revoke passkey ${label}` }));
     const sheet = await screen.findByRole('dialog');
@@ -323,15 +370,21 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     expect(within(signInCard()).getByRole('heading', { level: 4, name: 'Passkeys' })).toBeInTheDocument();
   });
 
-  it('keeps shared status across visits and never writes when navigating away and back', async () => {
+  it('checks readiness once per Security visit and never writes when navigating away and back', async () => {
     const b = await armed();
+    expect(within(signInCard()).getByRole('button', { name: 'Add a passkey on this device' })).toBeEnabled();
     act(() => navigate('/settings/updates'));
     await settle();
     expect(b.calls('/api/auth/passkeys')).toBe(1);
+    expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(1);
+    b.setReady(false);
     act(() => navigate('/settings/security'));
     await settle();
     expect(within(signInCard()).getByText(KEY_A.label)).toBeInTheDocument();
-    expect(b.calls('/api/auth/status')).toBe(1);
+    expect(within(signInCard()).queryByRole('button', { name: 'Add a passkey on this device' })).toBeNull();
+    expect(signInCard()).toHaveTextContent(/unavailable at this console address/i);
+    expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(2);
+    expect(b.calls('/api/auth/passkeys')).toBe(2);
     expect(b.f.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
   });
 
@@ -345,7 +398,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     // The re-read after a revoke keeps the guard: a box whose gate went off meanwhile is not asked for its list.
     b.setMode('off');
     await revokeAndConfirm(KEY_A.label);
-    await waitFor(() => expect(b.calls('/api/auth/status')).toBe(2));
+    await waitFor(() => expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(2));
     await settle();
     expect(b.calls('/api/auth/passkeys')).toBe(1);
     cleanup();
@@ -355,7 +408,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
       host(hostname);
       quietReads();
       renderSettings('security');
-      await waitFor(() => expect(off.calls('/api/auth/status')).toBe(1));
+      await waitFor(() => expect(off.calls('/api/auth/status?passkeySetup=1')).toBe(1));
       await settle();
       expect(off.calls('/api/auth/passkeys'), hostname).toBe(0);
       expect(screen.queryByRole('region', { name: 'Your sign-in' }), hostname).toBeNull();
@@ -431,11 +484,11 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
       if (String(url).endsWith('/passkey/register/finish')) throw new TypeError('network connection was lost');
       return real(url as string, init);
     });
-    const before = b.calls('/api/auth/status');
+    const before = b.calls('/api/auth/status?passkeySetup=1');
     await act(async () => {
       fireEvent.click(within(signInCard()).getByRole('button', { name: 'Add a passkey on this device' }));
     });
-    await waitFor(() => expect(b.calls('/api/auth/status')).toBe(before + 1));
+    await waitFor(() => expect(b.calls('/api/auth/status?passkeySetup=1')).toBe(before + 1));
   });
 
   it('Add and Revoke each announce authPostureChanged', async () => {
@@ -526,7 +579,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
       host('ccrc.example');
       quietReads();
       renderSettings('security');
-      await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status', expect.anything()));
+      await waitFor(() => expect(f).toHaveBeenCalledWith('/api/auth/status?passkeySetup=1', expect.anything()));
       await settle();
       expect(within(gateCard()).getByText(SIGN_IN_GATE_TEXT.unread)).toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'Your sign-in' })).toBeNull();
@@ -543,7 +596,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     canEnrol();
     vi.stubGlobal('fetch', vi.fn(async (url: unknown): Promise<Response> => {
       const u = String(url);
-      if (u === '/api/auth/status') return json(200, { authed: true, passkeysEnrolled: 2, mode: 'passphrase' });
+      if (u === '/api/auth/status?passkeySetup=1') return json(200, { authed: true, passkeysEnrolled: 2, mode: 'passphrase' });
       if (u === '/api/auth/passkeys') return json(500, { error: 'internal' });
       return json(404, { error: 'not-found' });
     }));
@@ -560,7 +613,7 @@ describe('Your sign-in and This session on Security (R2d; D-5508)', () => {
     const lists: ((r: Response) => void)[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: unknown): Promise<Response> => {
       const u = String(url);
-      if (u === '/api/auth/status') return json(200, { authed: true, passkeysEnrolled: 1, mode: 'passphrase' });
+      if (u === '/api/auth/status?passkeySetup=1') return json(200, { authed: true, passkeysEnrolled: 1, mode: 'passphrase' });
       if (u === '/api/auth/passkeys') return new Promise<Response>((r) => { lists.push(r); });
       return json(404, { error: 'not-found' });
     }));

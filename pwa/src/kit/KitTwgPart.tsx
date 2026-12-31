@@ -19,6 +19,7 @@ import {
   TWG_WORDS as TW, twgButtonsOf, twgCancelSaid, twgCheckSaid, twgEndOf, twgLinkLine, twgPlaceSaid, twgPolicyLineOf, twgPollMsOf, twgPromptOf,
   twgRefusalOf, twgReleaseLine, twgSeenOf, twgSignedOut, twgSignOutSaid, twgStateLine, type TwgFlowState, type TwgPrompt, type TwgSeen,
 } from './kitTwgWords';
+import { KitTwgStagingPart } from './KitTwgStagingPart';
 import type { KitRead } from './kitWords';
 
 const CARD = 'service:twg';
@@ -116,7 +117,7 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
 
   const prompt = waiting?.prompt ?? null;
   return (
-    <li className="kit-item" data-kit-twg>
+    <><li className="kit-item" data-kit-twg>
       <p className="kit-name">{TW.title} <span className="kit-note">{TW.short}</span></p>
       <p className="kit-summary" data-kit-twg-state>{twgStateLine(seen, waiting !== null)}</p>
       <p className="kit-note" data-kit-twg-release>{twgReleaseLine(view)}</p>
@@ -151,5 +152,6 @@ export function KitTwgPart({ ctx, view, reading, reread }: {
       {ctx.confirmFor(CARD)}
       <DoorLines said={door.said} refusal={door.refusal} card={CARD} />
     </li>
+    <KitTwgStagingPart ctx={ctx} /></>
   );
 }

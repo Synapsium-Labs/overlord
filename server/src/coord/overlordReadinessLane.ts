@@ -76,8 +76,9 @@ export interface ReadinessLanePort {
   /** The generation identity of a session (`roleOf.ts#identityOf` over this designation). */
   identityOf(sessionId: string, d: DesignationRead): string;
   liveGeneration(identity: string): { ok: true; row: GenRow | null } | { ok: false; detail: string };
-  /** `effectiveGeneration(row, continuity live)`: the one accessor of the state and deadline. */
-  effective(row: GenRow): { readonly state: GenRow['state']; readonly deadlineAt: number | null };
+  /** `effectiveGeneration(row, continuity live)`: the one accessor of the state and deadline; and whether the running generation is
+   *  not verified by the same reading of the switch (`generationMachine.ts#notVerifiedOf`, #5670). */
+  effective(row: GenRow): { readonly state: GenRow['state']; readonly deadlineAt: number | null; readonly notVerified: boolean };
   restartsSince(identity: string, sinceMs: number): { ok: true; count: number } | { ok: false; detail: string };
   /** Serviceability B's candidates over designation A's list (`renewalReadings.ts#overlordCandidatesOf`), the list leaving out the
    *  accounts `held` holds (renewal readings PR H), read by the lane once a pass through `holds`. */
@@ -193,7 +194,7 @@ export class ReadinessLane {
       if (gen.row === null) return { ok: true, value: null };
       const e = p.effective(gen.row);
       return { ok: true, value: { state: e.state, deadlineAt: e.deadlineAt, proven: gen.row.proven, startReportedAt: gen.row.startReportedAt, n: gen.row.n,
-        ...(gen.row.notVerified ? { notVerified: true } : {}) } };
+        ...(e.notVerified ? { notVerified: true } : {}) } };
     }, (detail) => ({ ok: false as const, detail }));
     const restarts = !identity.ok ? identity
       : safe(() => p.restartsSince(identity.value, now - READINESS_RESTART_WINDOW_MS), (detail) => ({ ok: false as const, detail }));

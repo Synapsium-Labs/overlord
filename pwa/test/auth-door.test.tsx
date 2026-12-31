@@ -382,6 +382,58 @@ describe('the notice does not nag when enrolling is IMPOSSIBLE (D-161 fix round)
 // ── 2d. it really does retire itself ────────────────────────────────────────
 
 describe('the notice retires and returns with the box\'s posture (D-161 fix round)', () => {
+  // @promise OVD-S260
+  it('asks once per read and invites only on current positive readiness with no keys', async () => {
+    supportBrowser();
+    let reading: unknown = PASSPHRASE_ONLY;
+    stubFetch(() => reading);
+    renderFleet(<FleetScreen store={makeStore()} />);
+    await screen.findByRole('button', { name: NOTICE });
+    const visible = [];
+    for (const next of [
+      { ...PASSPHRASE_ONLY, passkeySetupReady: false },
+      { ...PASSPHRASE_ONLY, passkeySetupReady: undefined },
+      { ...PASSPHRASE_ONLY, passkeySetupReady: 'true' },
+      { ...PASSPHRASE_ONLY, passkeysEnrolled: 1 },
+      PASSPHRASE_ONLY,
+    ]) {
+      reading = next;
+      await act(async () => { authPostureChanged(); });
+      visible.push(screen.queryByRole('button', { name: NOTICE }) !== null);
+    }
+    const paths = vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url));
+    expect({ visible, auth: paths.filter(path => path.startsWith('/api/auth/')) }).toEqual({
+      visible: [false, false, false, false, true],
+      auth: Array(6).fill('/api/auth/status?passkeySetup=1'),
+    });
+  });
+
+  // @promise OVD-S262
+  it('retires the invitation when a refresh fails and an older success arrives late', async () => {
+    supportBrowser();
+    const pending: ((reply: Response) => void)[] = [];
+    const f = vi.fn(async (url: unknown) => {
+      const path = String(url);
+      if (path.startsWith('/api/auth/status')) return new Promise<Response>(resolve => pending.push(resolve));
+      if (path.startsWith('/api/accounts')) return json(200, { accounts: [], projected: null, roster: TEST_ROSTER });
+      return json(200, {});
+    });
+    vi.stubGlobal('fetch', f);
+    renderFleet(<FleetScreen store={makeStore()} />);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0]!(json(200, PASSPHRASE_ONLY)));
+    await screen.findByRole('button', { name: NOTICE });
+    act(() => { authPostureChanged(); });
+    act(() => { authPostureChanged(); });
+    await waitFor(() => expect(pending).toHaveLength(3));
+    const visible = () => screen.queryByRole('button', { name: NOTICE }) !== null;
+    await act(async () => pending[2]!(json(503, {})));
+    const afterFailure = visible();
+    await act(async () => pending[1]!(json(200, PASSPHRASE_ONLY)));
+    expect(f.mock.calls.filter(([url]) => String(url).startsWith('/api/auth/passkey'))).toHaveLength(0);
+    expect([afterFailure, visible()]).toEqual([false, false]);
+  });
+
   it('goes the moment a passkey exists and the posture is announced', async () => {
     supportBrowser();
     let keys = 0;

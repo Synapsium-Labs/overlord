@@ -78,13 +78,13 @@ import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linki
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
 import {
-  advanceCursor, advanceObserved, answerRenewCall, appendNote, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
+  advanceCursor, advanceObserved, answerRenewCall, appendNote, beginCardWindow, firstPromptSent, holdFirstPrompt, keepClearingDeadline, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
   degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
   putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
   type GenExpect, type GenerationsRead, type MintInput, type MintResult, type StartInsert, type StartInsertResult, type StartRead, type StartsRead,
   type HandoverRead, type NoteByIdRead, type NoteInsert, type NotesRead, type StartLoadsInsertResult, type NewestStartLoadsRead, type StartLoadsReport,
-  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type DegradeStayRow, type DegradeStaysRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
+  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type DegradeStayRow, type DegradeStaysRead, type GenRow, type RenewCallKey, type RenewCallRow, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
 } from '../continuity/continuityStore.js';
 import * as timers from '../continuity/continuityStore.js';
 import * as probes from '../continuity/continuityStore.js';
@@ -111,6 +111,7 @@ import type { PushSilentWhy } from '../../../shared/push-outbox.js';
 import type { TimerActor, TimerCancelReason } from '../../../shared/continuity-timers.js';
 import type { AttemptOutcome, DesignationRead } from '../../../shared/overlord-designation.js';
 import type { GenView } from '../continuity/generationMachine.js';
+import type { DebtStep } from '../continuity/renewalFeed.js';
 import type { Observed } from '../time/observed.js';
 import type { BookState, ContinuityReadDoor, HandoverNote, RenewalMode, RenewalTrigger, StartSource } from '../../../shared/continuity.js';
 import type { Invitation } from './peerBound.js';
@@ -6246,14 +6247,14 @@ export class CoordStore {
   /** One step of a generation's walk (`continuityStore.ts#stepGeneration`). `registryOf`, given by the generations lane, is the
    *  registry's reading of a session at this pass: with it, a live step that proves the generation's conversation (`probing` to
    *  `active`, or the late proof out of `degraded`) carries the session's programme binding to that conversation in the step's own transaction
-   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. `ended` is `endsConversation`'s word (#5670). */
+   *  (D-9495, proof `proven-generation`), and `rebound` says what it decided and wrote. `debt` is `liveCheckDebt`'s word (#5670). */
   stepGeneration(id: number, e: GenExpect, next: GenView, live: boolean, now: number, card: { hash: string; snapshotId: string } | null = null,
-    registryOf?: (sessionId: string) => RegistryReading, ended = false): StepResult & { readonly rebound?: SessionRebind } {
+    registryOf?: (sessionId: string) => RegistryReading, debt: DebtStep = null): StepResult & { readonly rebound?: SessionRebind } {
     let rebound: SessionRebind | undefined;
     const onProven = registryOf === undefined ? null : (): void => {
       rebound = rebind.goLiveRebindInTx(this.db, id, registryOf, now, (n) => `went live (generation ${n} read its card and passed its probes)`);
     };
-    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven, ended);
+    const r = stepGeneration(this.db, id, e, next, live, now, card, onProven, debt);
     return r.changed && rebound !== undefined ? { ...r, rebound } : r;
   }
 
@@ -6323,7 +6324,12 @@ export class CoordStore {
   checkpointBefore(identity: string, liveGenerationId: number): CheckpointRead { return checkpointBefore(this.db, identity, liveGenerationId); }
   outcomeBefore(identity: string, liveGenerationId: number): ReturnType<typeof outcomeBefore> { return outcomeBefore(this.db, identity, liveGenerationId); }
   claimRenewCall(k: RenewCallKey, at: number): ReturnType<typeof claimRenewCall> { return claimRenewCall(this.db, k, at); }
-  answerRenewCall(k: RenewCallKey, answer: string): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer); }
+  answerRenewCall(k: RenewCallKey, answer: string, wait?: RenewCallRow['wait']): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer, wait); }
+  /** #5670: a refused renewal's deadline as its stored calls say, and the owed first prompt with the card's window. */
+  keepClearingDeadline(g: GenRow): ReturnType<typeof keepClearingDeadline> { return keepClearingDeadline(this.db, g); }
+  holdFirstPrompt(id: number, e: GenExpect, since: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since); }
+  beginCardWindow(id: number, e: GenExpect, at: number, typing: boolean): { changed: boolean } { return beginCardWindow(this.db, id, e, at, typing); }
+  firstPromptSent(id: number, e: GenExpect, at: number): { changed: boolean } { return firstPromptSent(this.db, id, e, at); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
   /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the

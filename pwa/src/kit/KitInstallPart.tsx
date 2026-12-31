@@ -25,6 +25,22 @@ const CARD = 'install';
 /** A label that wraps a radio or a checkbox: the whole line is the tap target (`.kit-install-choice` carries the floor). */
 const CHOICE_LABEL = 'kit-note kit-install-choice';
 
+/** One choice of a few, a radio each: this form's source, and the staging test's run. */
+export function KitChoices<K extends string>({ label, name, choices, picked, onPick }: {
+  readonly label: string; readonly name: string; readonly choices: readonly { readonly kind: K; readonly label: string }[]; readonly picked: K; readonly onPick: (k: K) => void;
+}): ReactNode {
+  return (
+    <div className="kit-actions" role="radiogroup" aria-label={label}>
+      {choices.map((c) => (
+        <label key={c.kind} className={CHOICE_LABEL}>
+          <input type="radio" name={name} checked={picked === c.kind} onChange={() => onPick(c.kind)} />
+          {` ${c.label}`}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function PackageItem({ pkg, commit }: { readonly pkg: KitCheckedPackage; readonly commit: string }): ReactNode {
   const hook = hookLineOf(pkg);
   const starts = startsLineOf(pkg);
@@ -105,14 +121,7 @@ export function KitInstallPart({ ctx, seeded }: { readonly ctx: SectionCtx; read
     <div className="kit-part" data-kit-install>
       <fieldset className="kit-install-form" disabled={off}>
         <legend className="kit-note">{IW.choiceLabel}</legend>
-        <div className="kit-actions" role="radiogroup" aria-label={IW.choiceLabel}>
-          {SOURCE_CHOICES.map((c) => (
-            <label key={c.kind} className={CHOICE_LABEL}>
-              <input type="radio" name="kit-install-kind" checked={form.kind === c.kind} onChange={() => choice(c.kind)} />
-              {` ${c.label}`}
-            </label>
-          ))}
-        </div>
+        <KitChoices label={IW.choiceLabel} name="kit-install-kind" choices={SOURCE_CHOICES} picked={form.kind} onPick={choice} />
         <label className="kit-note" htmlFor="kit-install-repo">{IW.repoField}</label>
         <input id="kit-install-repo" className="kit-paste-field" type="text" value={form.repo} onChange={(e) => set({ repo: e.target.value })} />
         {form.kind === 'repo' && (

@@ -45,6 +45,8 @@ export interface ProbeRowFacts {
   readonly switchChanged?: boolean;
   /** The Overlord began to owe a live check after the round was asked (#5670). Absent: it did not. */
   readonly beforeDebt?: boolean;
+  /** Renewal was live as the round was asked (#5670). Absent: this caller does not say. */
+  readonly askedLive?: boolean;
 }
 
 /** One round of a generation: when it was asked and answered, and its verdict once every question is graded. */
@@ -54,7 +56,8 @@ export interface RoundSummary {
   readonly answeredAt: number | null;
   readonly verdict: RoundVerdict | null;
   readonly depthTokens: number | null;
-  /** The renewal switch was changed after it was asked (#5670). Absent: it was not. */
+  /** It was asked in another mode than the one it is read in (#5670): the renewal switch was changed after it, or, for a live
+   *  walk, it was not asked live. Absent: it was not. */
   readonly switchChanged?: true;
   /** The Overlord began to owe a live check after it was asked (#5670). Absent: it did not. */
   readonly beforeDebt?: true;
@@ -65,20 +68,23 @@ export interface RoundSummary {
 const verdictOver = (kind: ProbeRoundKind, v: RoundVerdict, switchChanged: boolean): RoundVerdict =>
   kind === 'start' && v === 'passed' && switchChanged ? 'unmeasured' : v;
 
-/** Why a start round was not measured (#5670), from its own rows: the word its generation carries while it is not verified. */
-export function unmeasuredWordOf(rows: readonly ProbeRowFacts[]): NotVerifiedWord {
+/** Why a start round was not measured (#5670), from its own rows: the word its generation carries while it is not verified. `live`:
+ *  the generation's walk is a live one, for which a question not asked live is no live check. */
+export function unmeasuredWordOf(rows: readonly ProbeRowFacts[], live = false): NotVerifiedWord {
   if (rows.some((r) => r.switchChanged === true)) return 'switch-changed';
+  if (live && rows.some((r) => r.askedLive === false)) return 'no-live-check';
   return rows.some((r) => r.grade === 'unmeasured') ? 'not-judged' : 'facts-unread';
 }
 
-/** The rows grouped into rounds, in the order each round's first row comes. */
-export function roundsOf(rows: readonly ProbeRowFacts[]): readonly RoundSummary[] {
+/** The rows grouped into rounds, in the order each round's first row comes. `live`: they are read for a live walk or a session under
+ *  live renewal, which no rehearsed question verifies (#5670), nor one with no record that it was asked live. */
+export function roundsOf(rows: readonly ProbeRowFacts[], live = false): readonly RoundSummary[] {
   const byId = new Map<string, ProbeRowFacts[]>();
   for (const r of rows) byId.set(r.roundId, [...(byId.get(r.roundId) ?? []), r]);
   return [...byId.values()].map((rs) => {
     const first = rs[0]!;
     const graded = rs.every((r) => r.answeredAt !== null && r.grade !== null);
-    const switchChanged = rs.some((r) => r.switchChanged === true);
+    const switchChanged = rs.some((r) => r.switchChanged === true || (live && r.kind === 'start' && r.askedLive === false));
     return {
       roundId: first.roundId, kind: first.kind, askedAt: first.askedAt,
       answeredAt: graded ? Math.max(...rs.map((r) => r.answeredAt!)) : null,

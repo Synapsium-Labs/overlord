@@ -30,7 +30,9 @@ import {
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import { readKitInstalls } from '../kit/kitInstallWords';
 import { readKitDocumentAnswer } from '../kit/kitDocumentWords';
+import { readKitTwgStaging } from '../kit/kitTwgStagingWords';
 import { readKitTwgFlow } from '../kit/kitTwgWords';
+import type { TwgStagingStart } from '../../../shared/twgStaging';
 import type { KitInstallSource } from '../../../shared/kitInstall';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
@@ -534,6 +536,11 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     kitTwgCancel: () => postJsonOr<unknown>('/api/kit/twg/sign-in/cancel', 'unreadable'),
     kitTwgCheck: () => postJsonOr<unknown>('/api/kit/twg/check', 'unreadable'),
     kitTwgSignOut: () => postJsonOr<unknown>('/api/kit/twg/sign-out', 'unreadable'),
+    /** The CLI's staging run on the test box: the start takes the step-up, and its answer carries that run's one-time code, under the same
+     *  rule. The state read is a `KitRead`. */
+    kitTwgStagingStart: (values: TwgStagingStart) => postJsonOr<unknown>('/api/kit/twg/staging', 'unreadable', values),
+    kitTwgStaging: (signal?: AbortSignal) => readAnswer('/api/kit/twg/staging', signal === undefined ? undefined : { signal }, readKitTwgStaging, KIT_NO_ANSWER),
+    kitTwgStagingCancel: () => postJsonOr<unknown>('/api/kit/twg/staging/cancel', 'unreadable'),
     /** The package install doors (Kit W25; `server/src/kit/installRoutes.ts`): the newest installs read as a `KitRead`, and three writes.
      *  A write's refusal rejects with its `ApiError`, which `kitInstallWords.ts#installRefusalText` reads. Confirm and Decline run off
      *  the request, so the screen reads their result by polling the list. */

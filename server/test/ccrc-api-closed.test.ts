@@ -38,11 +38,28 @@ const client = (): string => fs.readFileSync(CCRC_API, 'utf8');
 
 const routeKeys = (): Set<string> => new Set(clientRoutes().map((r) => r.key));
 
+// Whether a landing signal's file stands. Only a missing file answers `false`; any other failure to read it throws, so a file
+// that cannot be read fails the test instead of counting as absent (a stat would call an unreadable file present).
+const signalStands = (file: string): boolean => {
+  try {
+    fs.readFileSync(file);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+};
+
 // The settings document's first requirement, the file Promise sync writes when the slice that adds the client's
 // `settings.show` row lands (settings-3b). The census reads its presence as that slice's signal, so the row count moves with
-// the implementation and this file needs no edit in its PR. Absent answers `false`; any other failure to read it throws.
+// the implementation and this file needs no edit in its PR.
 const SETTINGS_SHOW_SIGNAL = path.resolve(path.dirname(CCRC_API), '../docs/promise/requirements/settings-document/SDOC-1.md');
-const settingsShowLanded = (): boolean => fs.statSync(SETTINGS_SHOW_SIGNAL, { throwIfNoEntry: false }) !== undefined;
+const settingsShowLanded = (): boolean => signalStands(SETTINGS_SHOW_SIGNAL);
+
+// The kit document's signal, for the client's `kit.show` row: its requirement "Print the kit document in a terminal", which
+// Promise sync writes in the PR that adds the row. The row count moves with it in the same way.
+const KIT_SHOW_SIGNAL = path.resolve(path.dirname(CCRC_API), '../docs/promise/requirements/kit-document/KDOC-2.md');
+const kitShowLanded = (): boolean => signalStands(KIT_SHOW_SIGNAL);
 
 // D-8076 (spec 2026-11-04 §10): the operator's act and decline of an end-request item are absent from the client, like the
 // abandon door: a session asks with `end-request` and has no verb that ends a run or keeps one.
@@ -515,12 +532,21 @@ describe('the client stays closed', () => {
     // pane's pair appended last).
     // The settings document's read (settings-3b) to one hundred and thirty-two: `settings.show`, the read `ccrc settings export`
     // prints, a GET with no id, no query, no body and no family. It counts only once that slice's requirement file stands
-    // (`SETTINGS_SHOW_SIGNAL`): before, the client holds exactly one hundred and thirty-one rows and no `settings.show`.
+    // (`SETTINGS_SHOW_SIGNAL`): before, the client holds no `settings.show` and the count is one lower.
+    // The kit document's read (Kit W26) adds one more: `kit.show`, the read `overlord kit show` prints, a GET with no id, no
+    // query, no body and no family. It counts only once its requirement file stands (`KIT_SHOW_SIGNAL`): before, the client
+    // holds no `kit.show` and the count is one lower.
     const landed = settingsShowLanded();
-    expect(routeKeys().size, landed ? 'the settings document slice has landed' : 'the settings document slice has not landed').toBe(landed ? 132 : 131);
+    const kitLanded = kitShowLanded();
+    expect(routeKeys().size, `the settings document slice has ${landed ? '' : 'not '}landed, the kit document slice has ${kitLanded ? '' : 'not '}landed`)
+      .toBe(131 + (landed ? 1 : 0) + (kitLanded ? 1 : 0));
     expect(clientRoutes().find((r) => r.key === 'settings.show'), 'the settings show row, read-only, exactly when its slice has landed')
       .toEqual(landed
         ? expect.objectContaining({ method: 'GET', path: '/api/settings', needsId: false, query: [], family: null })
+        : undefined);
+    expect(clientRoutes().find((r) => r.key === 'kit.show'), 'the kit show row, read-only, exactly when its slice has landed')
+      .toEqual(kitLanded
+        ? expect.objectContaining({ method: 'GET', path: '/api/kit/document', needsId: false, query: [], family: null })
         : undefined);
     // The call record's fill is the one that REFUSES a caller's identity (D-8126): it tests the stripped copy for both keys and
     // refuses, then derives the pair from the pane and appends it LAST, byId then byUuid (review 2039 F7, review 3245 A2). Each

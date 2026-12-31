@@ -686,6 +686,47 @@ describe('the words of a due in shadow, of a later cause, and of a due under a h
   });
 });
 
+// @promise OVD-S235
+it('shows the current verification reason on reopen and drops stale reasons on a session or mark change', async () => {
+  const visible = () => renewRow()?.querySelector('[data-generation]')?.textContent ?? '';
+  const current = (why: string) => row('lane-a-current', 'coordinator', { notVerified: { why } });
+  api.renewNow = recorded();
+  const frame = (extra: Record<string, unknown>) => row('lane-a-manual', 'coordinator', extra);
+  const manual = render(page(frame({})));
+  await press();
+  const advanced = { n: 6, notVerified: { why: 'nothing-fair' } };
+  manual.rerender(page(frame(advanced)));
+  await settle();
+  expect(visible().match(/nothing fair/g)).toHaveLength(1);
+  manual.rerender(page(frame({ ...advanced, phase: 'degraded', stoppedAt: 'probes' })));
+  await settle();
+  expect(rowWords()).toMatch(/stopped|not restored/i);
+  expect(visible()).not.toMatch(/nothing fair/);
+  manual.unmount();
+  api.renewNow = recorded();
+  const view = render(page(current('nothing-fair')));
+  const first = visible();
+  const spoken = document.querySelector('[data-section="overview"] [data-generation-spoken]')?.textContent;
+  view.rerender(page(current('future-private-value')));
+  const unknown = visible();
+  view.rerender(page(row('lane-a-current', 'coordinator', {})));
+  const cleared = visible();
+  view.rerender(page(current('no-record')));
+  const changed = visible();
+  view.rerender(page(row('lane-a-other', 'coordinator', { n: 7 })));
+  expect(visible()).toMatch(/generation 7/i);
+  expect(visible()).not.toMatch(/verified|no record/i);
+  expect(cleared).not.toMatch(/verified|not measured|renewed/i);
+  expect(unknown).not.toMatch(/future-private-value|nothing fair/);
+  expect(api.renewNow).not.toHaveBeenCalled();
+  expect(first).toMatch(/not verified/i);
+  expect(first.match(/not verified/gi)).toHaveLength(1);
+  expect(first).toMatch(/nothing fair/);
+  expect(spoken).toMatch(/nothing fair/);
+  expect(unknown).toMatch(/check was not measured/);
+  expect(changed).toMatch(/no record says/);
+});
+
 describe('a renewed session that is not verified (#5670)', () => {
   const frame = (o: Record<string, unknown> = {}) => ({ generation: { kind: 'live', term: 1, n: 6, ...o } });
   const [plain, marked] = [frame(), frame({ notVerified: { why: 'nothing-fair' } })];
@@ -722,6 +763,7 @@ describe('a renewed session that is not verified (#5670)', () => {
     const known = NOT_VERIFIED_WORDS.map((why) => said({ why }));
     expect(new Set(known).size).toBe(NOT_VERIFIED_WORDS.length);
     for (const [i, text] of known.entries()) { expect(text).toMatch(/^Renewed, not verified · \S+ /); expect(text).not.toContain(NOT_VERIFIED_WORDS[i]); }
+    expect(said({ why: 'no-live-check' })).toBe('Renewed, not verified · it has not passed a live check');
     const unknown = said({ why: 'later-word' });
     expect(unknown).toMatch(/^Renewed, not verified · /); expect(unknown).not.toContain('later-word'); expect(known).not.toContain(unknown);
     // A mark this build cannot read is still a mark: a generation without one reads as verified.

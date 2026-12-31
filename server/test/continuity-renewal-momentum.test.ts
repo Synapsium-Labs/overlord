@@ -461,7 +461,7 @@ describe('a ready step whose coordinator reads a coordinator-side word still cou
   });
 });
 
-describe('a failed walk goes back, and a late proof leaves degraded: both wake only a PROVEN generation (§10.4)', () => {
+describe('a failed walk goes back, and a late proof leaves degraded: both wake a generation that is at work again (§10.4)', () => {
   it('F1: a renew ccd refused before the first half, of a PROVEN generation, goes back to active: one nudge', async () => {
     const r = await rig();
     await softWalkToRenew(r, [{ kind: 'refused', reason: 'x' }]);
@@ -470,9 +470,17 @@ describe('a failed walk goes back, and a late proof leaves degraded: both wake o
     expect(typed(r)).toEqual([WAKE_SAYS]);
   });
 
-  it('F2: the same refusal of an UNPROVEN generation degrades it, and types none', async () => {
+  it('F2: the same refusal of an UNPROVEN generation leaves it at work and unproven, as it was: one nudge too (#5670)', async () => {
     const r = await rig({ unproven: true });
     await softWalkToRenew(r, [{ kind: 'refused', reason: 'x' }]);
+    expect(r.gen()).toMatchObject({ n: 1, state: 'active', proven: false });
+    await settle(r);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+
+  it('F3: an UNPROVEN generation whose host cannot renew at all is degraded, and types none', async () => {
+    const r = await rig({ unproven: true });
+    await softWalkToRenew(r, [{ kind: 'capability-missing' }]);
     expect(r.gen()).toMatchObject({ n: 1, state: 'degraded', proven: false });
     await settle(r);
     expect(typed(r)).toEqual([]);

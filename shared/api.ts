@@ -8610,6 +8610,8 @@ export interface LoginRequest {
  * route, where it would advertise exactly which boxes are unenterable-but-open.
  */
 export interface AuthStatus {
+  /** Only for verified sessions requesting passkeySetup=1. Checks server configuration alone. */
+  passkeySetupReady?: boolean;
   authed: boolean;
   passkeysEnrolled: number;
   mode: 'off' | 'passphrase' | 'locked-out';

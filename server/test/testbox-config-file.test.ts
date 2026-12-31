@@ -259,7 +259,7 @@ describe('a change to the box file is applied by a re-run: one reload and one re
     // a box that was unpaired and paired anew keeps its marker, so a re-run must leave both enabled).
     expect(calls).toEqual([
       'systemctl daemon-reload', 'systemctl enable --now nftables.service',
-      ...['tailscaled', 'systemd-resolved', 'systemd-timesyncd', 'ccrc-testbox', 'ccrc-testbox-tools'].map((u) => `systemctl show -P ControlGroup ${u}.service`),
+      ...['tailscaled', 'systemd-resolved', 'systemd-timesyncd', 'ccrc-testbox', 'ccrc-testbox-tools', 'ccrc-testbox-twg-staging'].map((u) => `systemctl show -P ControlGroup ${u}.service`),
       'systemctl start --no-block ccrc-testbox-egress.service',
       'systemctl enable ccrc-testbox.service ccrc-testbox-egress.timer', 'systemctl restart ccrc-testbox.service',
       'systemctl start ccrc-testbox-egress.timer', 'systemctl start ccrc-testbox-egress.service',

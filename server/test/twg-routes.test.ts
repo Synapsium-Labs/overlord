@@ -144,7 +144,7 @@ describe('the gate, on every door', () => {
       expect(r.runs).toEqual([]);
     });
   }
-  it('names exactly the six doors', () => { expect(DOORS).toHaveLength(6); });
+  it('names exactly the nine doors', () => { expect(DOORS).toHaveLength(9); });
 });
 
 describe('POST binary (PR B, slice 1)', () => {
@@ -186,9 +186,11 @@ describe('POST sign-in', () => {
     expect(r.asked.length).toBeGreaterThan(0);
     expect(r.started).toEqual([]);
   });
-  it('no door but this one and the binary\'s asks the step-up', async () => {
+  it('no door but this one, the binary\'s and the staging run\'s start asks the step-up', async () => {
     const r = rig();
-    const stepped = ['POST /api/kit/twg/sign-in', 'POST /api/kit/twg/binary'];
+    const stepped = ['POST /api/kit/twg/sign-in', 'POST /api/kit/twg/binary', 'POST /api/kit/twg/staging'];
+    for (const d of DOORS.filter((x) => stepped.includes(x.key))) refusedAs(await r.call(d.method, d.url), 'step-up-required');
+    r.asked.length = 0;
     for (const d of DOORS.filter((x) => !stepped.includes(x.key))) await r.call(d.method, d.url);
     expect(r.asked).toEqual([]);
   });

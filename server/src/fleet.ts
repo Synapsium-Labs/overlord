@@ -360,7 +360,7 @@ function readReleased(coord: WatcherCoordPort | undefined, sessionIds: readonly 
  * synchronous `node:sqlite` throw is caught and warned, never thrown out of `assembleFleet`, and answers what could not be
  * read, so every row says `unmeasured` this tick and no other field moves.
  */
-function readGenerations(coord: WatcherCoordPort | undefined, designation: DesignationReadOnce): FleetGenerationReads | null {
+function readGenerations(coord: WatcherCoordPort | undefined, designation: DesignationReadOnce, sampled: boolean): FleetGenerationReads | null {
   if (!coord) return null;
   const failed = (what: string, why: string): FleetGenerationReads => {
     console.warn(`ccrc-server: ${what} could not be read while assembling the fleet — ${why} — generation reads unmeasured this tick`);
@@ -370,7 +370,15 @@ function readGenerations(coord: WatcherCoordPort | undefined, designation: Desig
   try { gens = coord.liveGenerations(); } catch (err) { return failed('the generations', thrown(err)); }
   if (!gens.ok) return failed('the generations', gens.detail);
   if (!designation.ok) return failed('the designation', designation.why);
-  return { ok: true, rows: gens.rows, designation: designation.fact };
+  return { ok: true, rows: gens.rows, designation: designation.fact, ...(sampled ? {} : { renewal: readRenewalSwitch(coord) }) };
+}
+
+/** The renewal switch as the store holds it (#5670), asked only until the generations lane has sampled it. A throw is `unread`. */
+function readRenewalSwitch(coord: WatcherCoordPort): 'live' | 'off' | 'unread' {
+  try { return coord.renewalSwitch(); } catch (err) {
+    console.warn(`ccrc-server: the renewal switch could not be read while assembling the fleet — ${thrown(err)} — no session is called verified on a proof that is not known to be live`);
+    return 'unread';
+  }
 }
 
 /** The designation as one assembly read it, once (Overlord wave 392: the generation and the role read the same answer). */
@@ -649,7 +657,7 @@ export interface AssembleFleetOptions {
   /** Wave 410: the generations lane's sample from its last pass (`FleetWatcher.currentGenerationLane()`), which puts a standing
    *  hold-off's end on the wall clock (`generationHoldOffOf`) and says whether the lane renews. Absent or null on every caller the
    *  lane feeds nothing, before this process's first pass, and in older tests: no row's generation then carries `holdOff` or
-   *  `lane`. */
+   *  `lane`, and the store's renewal switch says which proofs count (#5670). */
   generationLane?: GenerationLaneSample | null;
   /** Console speed S1: the tick's one tmux listing. An ok one replaces the per-row `sessionVerdict` and `panePid`. */
   paneListing?: PaneListing;
@@ -716,7 +724,7 @@ export async function assembleFleetWithPanePids(
   // Overlord wave 392: the role reads the same designation, read once here. Not read, every row's role stays on the `.child`
   // axis (`none`), today's answer: the wire's role has no word for "not read", and a hidden doubt there would be a second null.
   const designationRead = readDesignationOnce(coord);
-  const generations = readGenerations(coord, designationRead);
+  const generations = readGenerations(coord, designationRead, generationLane !== undefined && generationLane !== null);
   const designationOf = (id: string): RoleFacts['designation'] => (designationRead.ok ? designationFactOf(id, designationRead.fact) : 'none');
   const nowMs = now * 1000;
   // The coordinator advisor's readout (plan 2026-11-23-coordinator-advisor PR D): ONE batched read, like the two above.

@@ -6093,6 +6093,50 @@ export const MIGRATIONS: readonly string[] = [
   INSERT INTO overlord_live_check (id, state, generationId, at) VALUES (1,
     CASE WHEN EXISTS (SELECT 1 FROM lane_arm_settings WHERE lane = 'continuity' AND updatedAt = 0) THEN 'none' ELSE 'owed' END, NULL, 0);
   `,
+
+  // ── 196: user_version 195 -> 196 ──────────────────────────────────────────
+  // A check passed in a rehearsal never counts as a live one (#5670, spec 2026-12-26-renewal-checks-design.md section 3, slice
+  // rehearsal-results). Every column is written with the step (`continuityStore.ts#stepGeneration`) but `begunBy`.
+  // `continuity_generations.provenBy`: who made the stored proof, `live` or `rehearsal`; `notVerifiedBy`: who made the mark
+  // `notVerified`, in the same words. NO BACKFILL: an earlier row's origin is unknown, so both stay null, which reads "no record":
+  // while renewal is live its proof verifies nobody, and no rehearsed pass clears its mark. With renewal off it reads as before.
+  // `continuity_generations.failedAt`: the time a generation entered the failed stay the walk in flight left, so a renewal that
+  // stops early goes back to that stay; null outside such a walk.
+  // `overlord_live_check.begunBy`: the renewal whose answer began the debt and the record that stood before it, the JSON
+  // `{ generationId, episode, prior }` (`continuity/owedCheckStore.ts`, its one writer), null for every other debt, which nothing
+  // takes back.
+  // COLUMNS THAT ADD: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is
+  // POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 195 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_generations ADD COLUMN provenBy TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN notVerifiedBy TEXT;
+  ALTER TABLE continuity_generations ADD COLUMN failedAt INTEGER;
+  ALTER TABLE overlord_live_check ADD COLUMN begunBy TEXT;
+  `,
+
+  // ── 197: user_version 196 -> 197 ──────────────────────────────────────────
+  // A renewal that meets a busy session waits (#5670, spec 2026-12-26-renewal-checks-design.md section 3, slice
+  // restart-when-idle), and what it waits on is stored, so a new server process waits on the same thing.
+  // `continuity_renew_calls.waitCause` and `waitAt`: on a call ccd refused because the session is busy, the refusal's listed words
+  // and when it was answered (`continuityStore.ts#answerRenewCall`, the one writer); both null on every other call. The first one
+  // of a renewal begins its 10 minutes. `continuity_generations.promptWaitsSince`: when a live `carded` generation's first prompt
+  // was first refused with none of it typed; null when none waits (`continuityStore.ts#holdFirstPrompt`
+  // and `beginCardWindow`, cleared by every step out of `carded`). NO BACKFILL: an earlier row waits on nothing.
+  // `continuity_generations.promptWrite`: how far this generation's first prompt got, `begun` just before its first key and `sent`
+  // once the sender said so, null when none was begun or it is owed again (the same writers, and `firstPromptSent`). NO BACKFILL:
+  // a row with no word, or one this build does not know, says nothing of its prompt, so no reminder follows it.
+  // COLUMNS THAT ADD: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is
+  // POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 196 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitCause TEXT;
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitAt INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWaitsSince INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWrite TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

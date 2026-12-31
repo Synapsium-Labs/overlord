@@ -12,7 +12,7 @@
  *
  * L3: it owns two files on this box's disk and the one signing call; it decides nothing about a ruling's content.
  */
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -21,6 +21,7 @@ import {
 import { actHeadPreimage, type ActHead } from '../../../shared/actJournalHead.js';
 import type { NodeRole } from '../../../shared/node-role.js';
 import type { ApprovalsTopologyWire } from '../../../shared/overrides.js';
+import { readTwgStagingSigned, readTwgStagingStart, TWG_STAGING_DOMAIN, type TwgStagingSigned } from '../../../shared/twgStaging.js';
 import type { FleetMode } from '../config.js';
 
 /** The operator's opt-in file on a single box (spec §6.1): without it a `both` server mints no rulings. */
@@ -38,6 +39,10 @@ export interface ApprovalSigner {
    *  Overlord W2, act journal plan question 7), or `null` for a head out of shape. The method builds the preimage itself, so no
    *  caller can ask the key to sign arbitrary bytes, and the tag keeps it from ever being an approval ruling's. */
   signActHead(head: ActHead): string | null;
+  /** One staging frame for the test box (Kit wave 23 PR B, spec 2026-12-23-kit-twg-test-box-design.md, section 5.4): its text, with this
+   *  key's name in it, and the base64 signature over that text under a tag of its own; `null` for a frame out of shape. As with an act
+   *  head, the method writes the text itself, and the tag keeps the signature from ever being an approval ruling's. */
+  signStagingFrame(frame: Omit<TwgStagingSigned, 'key'>): { signed: string; signature: string } | null;
   /** The public key, PEM SPKI, as `GET /api/approvals/key` serves it. */
   publicKeyPem(): string;
 }
@@ -74,7 +79,8 @@ export function loadOrCreateApprovalSigner(ccrcDir: string): ApprovalSigner {
     }
     chmodSync(file, 0o600);
   }
-  const pubPem = createPublicKey(priv as unknown as Parameters<typeof createPublicKey>[0]).export({ type: 'spki', format: 'pem' }) as string;
+  const pub = createPublicKey(priv as unknown as Parameters<typeof createPublicKey>[0]);
+  const pubPem = pub.export({ type: 'spki', format: 'pem' }) as string;
   return {
     signRuling(record) {
       const bytes = approvalRulingBytes(record);
@@ -83,6 +89,12 @@ export function loadOrCreateApprovalSigner(ccrcDir: string): ApprovalSigner {
     signActHead(head) {
       const bytes = actHeadPreimage(head);
       return bytes === null ? null : sign(null, Buffer.from(bytes, 'utf8'), priv).toString('base64');
+    },
+    signStagingFrame({ act, jobId, value, expiresAt, manifest, start }) {
+      const key = createHash('sha256').update(pub.export({ type: 'spki', format: 'der' })).digest('hex');
+      const signed = JSON.stringify({ act, key, jobId, value, expiresAt, manifest, start } satisfies TwgStagingSigned);
+      if (readTwgStagingSigned(signed) === null || (start !== null && readTwgStagingStart(start) === null)) return null;
+      return { signed, signature: sign(null, Buffer.from(`${TWG_STAGING_DOMAIN}\n${signed}`, 'utf8'), priv).toString('base64') };
     },
     publicKeyPem: () => pubPem,
   };

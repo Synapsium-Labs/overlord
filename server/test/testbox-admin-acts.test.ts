@@ -454,6 +454,8 @@ describe.skipIf(!HAS_KEYGEN || !HAS_FLOCK || !HAS_NODE)('ccrc testbox-admin sett
     expect(asked[0]).toContain('ccrc-testbox-run@*.service');
     expect(asked[0]).toContain('ccrc-testbox-prepare@*.service');
     expect(asked[0]).toContain('ccrc-testbox-install.service');
+    // a box change in the middle of a staging run would stop its unit with the service
+    expect(asked[0]).toContain('ccrc-testbox-twg-staging.service');
     // no unit active: idle, and the change is applied
     const idle = fixture({ TBA_API: '' }, WITH(units('0')));
     connectedTo(idle);

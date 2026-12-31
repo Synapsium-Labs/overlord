@@ -26,10 +26,11 @@
 // is when `heldCallFeeds` says so, keyed to the held try, so a generation that ended or moved to another try is left alone.
 // So a door on the serialiser no longer waits for a coordinator's call, up to the runner's 300 s.
 //
-// Every other act is single-shot: the first prompt and the card re-nudge are one `deliver` each (a refusal is logged, and
-// `carded`'s nudge point gives a second chance; the first prompt re-reads its generation first and is typed only while that
-// generation is still the live `carded` one, and not after the designation's own start typed it, wave 357), the handover ask and the spot-probe notice are system mail that the mail
-// store keeps from being queued twice while one is outstanding (the start round's notice too, which is also sent once a round
+// The first prompt is sent at most once, though it may take many looks: while it waits (#5670, `firstPrompt`) the lane plans it
+// again at every pass, one `deliver` each. It re-reads its generation first and is typed only while that generation is still the
+// live `carded` one, and not after the designation's own start typed it (wave 357). Every other act is single-shot: the card
+// re-nudge is one `deliver` (a refusal is logged; `carded`'s own only follows a first prompt that was sent, `reminderWithheld`),
+// the handover ask and the spot-probe notice are system mail that the mail store keeps from being queued twice while one is outstanding (the start round's notice too, which is also sent once a round
 // in this process, its memo), and the degraded item is raised once per stay. D-9771: every degrade is noted and told to the
 // session once a generation (`noticeDegrade`), and a plain degrade's operator item waits for the session's streak
 // (`raiseStreakItem`), one a run; what follows is the per-stay rule a degrade after exit 6 and exit 6's own item keep: the
@@ -47,16 +48,18 @@ import { endsConversation, generationStep, type GenEvent } from './generationMac
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
-  handoverInRenewal,
+  firstPromptAsksGone, firstPromptWaits, firstPromptWaitWords, handoverInRenewal,
   itemAboutOf, itemWordsOf, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemStanding,
   degradeItemOwed, degradeItemStands, degradeNoticeBody, degradeNoticeSubject, degradeStreakOf, degradeTakesStreak, degradedItemsToSettle,
   renewalItemKindOf, renewalSessionPrefix,
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, type BeforeRenewAnswer, type HeldCall,
+  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
+import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
+import type { SessionVerdict } from '../exec.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
 
@@ -67,7 +70,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 /** The store members the acts reach, declared by this consumer. */
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
-  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch'>;
+  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow' | 'firstPromptSent'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -95,13 +98,16 @@ export interface RenewalActsDeps {
   /** The write-set step before each `renew` of the Overlord (designation B, plan Task 10): the route record's class, set and
    *  ordered list written again from the designation. Asked before the call is claimed; `ok: false` claims nothing and makes no
    *  call, and (wave 361) the try is fed to the machine keyed to that try (`refusedBeforeCallEvent`): a lasting refusal degrades
-   *  the generation once, a passing one goes back as a ccd refusal does. Never asked for another role. Absent: no step (a test,
+   *  the generation once, a passing one leaves it as it was, as a ccd refusal does (#5670). Never asked for another role. Absent: no step (a test,
    *  a box with no designation). */
   readonly beforeRenew?: (t: ActTarget) => Promise<BeforeRenewAnswer>;
   /** Did the designation's own Restart type the Overlord's first prompt into this generation within its pending window (wave
    *  357, fix B and fix round 1, F3; `overlordStartSteps.ts#recordFirstPrompts`)? Then the mint's first prompt is not typed
    *  again. A Create types none (Overlord wave 392). Absent: never (a test, a box with no designation). */
   readonly designationPrompted?: (sessionId: string, genId: number) => boolean;
+  /** Is the session itself there (#5670)? Asked when a look at the pane of a first prompt that waits answered `not-alive`. Only
+   *  `gone` is gone: `unknown`, a throw, and no reader at all (a test) are not, so the prompt stays owed. */
+  readonly sessionVerdict?: (sessionId: string) => Promise<SessionVerdict>;
   /** The renew act's turns (the header). Absent: each step runs as it is, in the same order (a test with no serialiser). */
   readonly turns?: RenewTurns;
   /** Plan M2-3: the wake's durable once-only record, a record-only feed notice keyed by `wakeKeyOf` (the idle nudge's record),
@@ -208,18 +214,10 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
   const say = (line: string): void => deps.log(`ccrc-server: renewal: ${t.sessionId} n=${t.n}: ${line}`);
   switch (a.kind) {
     case 'renew': return renew(deps, t, a.try, r, say);
-    case 'first-prompt': case 'renudge-card': {
-      // Wave 357, fix B: the first prompt is typed only into the generation that is still the identity's live carded one
-      // (a later start may have ended it since the pass planned it), and never after the designation's own Restart typed it into
-      // the same session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
-      if (a.kind === 'first-prompt') {
-        const now = reread(deps, t.genId);
-        if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
-        if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
-        if (deps.designationPrompted?.(t.sessionId, t.genId) === true) { r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return; }
-      }
+    case 'first-prompt': return firstPrompt(deps, t, r, say);
+    case 'renudge-card': {
       // Spec §10.3 (M2-2): only the first prompt carries a coordinator's next steps; the re-nudge asks for the card again.
-      const d = await deps.host.deliver(t.sessionId, a.kind === 'first-prompt' ? FIRST_PROMPT_OF_ROLE[t.role] : RENUDGE_PROMPT_OF_ROLE(t.role));
+      const d = await deps.host.deliver(t.sessionId, RENUDGE_PROMPT_OF_ROLE(t.role));
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the ${a.kind} was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -297,6 +295,75 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
   return g === undefined ? { kind: 'gone' } : { kind: 'live', g };
 }
 
+/** The first prompt. Wave 357, fix B: it is typed only into the generation that is still the identity's live carded one (a later
+ *  start may have ended it since the pass planned it), and never after the designation's own Restart typed it into the same
+ *  session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
+ *  #5670: while no character of it was typed it waits (`firstPromptWaits`): behind a running turn, and behind whatever else refused
+ *  it before its first key, a failed look included. The first such refusal stores the wait on the generation, later ones write
+ *  nothing, and the lane plans it again at every look, a new server's too. (A pane that never shows a turn, as with remote control
+ *  on, refuses nothing for one: a gate before live renewal.) A prompt that waited begins the card's window just before its first key.
+ *  Five cases leave the window running with no key pressed here. In two nothing is owed: the session is measured gone, or the
+ *  designation's own start typed the prompt. In two no key is tried and the prompt is lost, and the log says so, because nothing
+ *  was stored of it yet: the generation cannot be read again for the first look, or the first wait cannot be written. The fifth takes
+ *  two faults: the first key never starts or puts nothing in, whether the prompt had waited or not, and its wait then cannot be
+ *  written, so the prompt is lost with its write still stored as begun. A server that dies between the mint and the first look's write
+ *  leaves the prompt lost too, with no line.
+ *  A first key that provably put nothing in (`typedNothing`) owes the prompt again from the time it was first owed, with no window,
+ *  whether it waited before or not. Where that is not proven it is never typed again, and a server that dies between the key and
+ *  this write leaves it so too.
+ *  Every first prompt's write is stored as begun before its first key, and as sent only once the sender says so: the reminder follows
+ *  a sent one alone (`reminderWithheld`). */
+async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
+  const now = reread(deps, t.genId);
+  if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
+  if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
+  const { g } = now;
+  const waited = typeof g.promptWaitsSince === 'number';
+  const window = (typing: boolean): boolean => deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now(), typing).changed;
+  if (deps.designationPrompted?.(t.sessionId, t.genId) === true) {
+    storeSent(deps, t, say);
+    r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return;
+  }
+  let typed = false;
+  const beforeTyping = (): 'go' | 'stop' => {
+    typed = window(true);
+    if (!typed) say('the first prompt was not typed: the card\'s window could not be written');
+    return typed ? 'go' : 'stop';
+  };
+  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], beforeTyping);
+  if (d.kind === 'sent') { r.delivered += 1; storeSent(deps, t, say); return; }
+  const gone = firstPromptAsksGone(d, typed) && await measuredGone(deps, t.sessionId);
+  const stop = d.kind === 'refused' ? d.typeStop : undefined;
+  if (firstPromptWaits(d, typed, gone)) {
+    // One line as the wait begins, none at each look after it, and one a generation for first keys that put nothing in.
+    if (waited && !typed) { r.skipped += 1; return; }
+    if (deps.coord.holdFirstPrompt(g.id, genExpectOf(g), g.promptWaitsSince ?? deps.now()).changed) {
+      r.skipped += 1;
+      const said = `first-key:${g.id}`;
+      if (stop === undefined || deps.memo?.has(said) !== true) say(`the first prompt waits: ${firstPromptWaitWords(d)}`);
+      if (stop !== undefined) deps.memo?.add(said);
+      return;
+    }
+    say('the first prompt\'s wait could not be written');
+  } else if (waited && !typed) window(false);
+  r.failed += 1;
+  say(`the first-prompt was not delivered (${d.kind === 'refused' ? d.reason : d.detail}${stop === undefined ? '' : `, ${stop.line} line: ${stop.why}, look at the box: ${stop.look}`})`);
+}
+
+/** Store that the first prompt was sent (#5670), on its generation as it stands now: the go-live may have re-stamped the row while the
+ *  prompt was typed. One that left its live `carded` walk meanwhile needs no reminder. Where it cannot be stored the prompt stays
+ *  uncertain and no reminder follows it. */
+function storeSent(deps: RenewalActsDeps, t: ActTarget, say: (l: string) => void): void {
+  const now = reread(deps, t.genId);
+  if (now.kind === 'gone' || (now.kind === 'live' && (now.g.state !== 'carded' || now.g.walk !== 'live'))) return;
+  if (now.kind === 'unread' || !deps.coord.firstPromptSent(now.g.id, genExpectOf(now.g), deps.now()).changed) say('that the first prompt was sent could not be stored, so no reminder follows it');
+}
+
+/** Is the session measured gone (`RenewalActsDeps.sessionVerdict`)? A reading that failed is not. */
+async function measuredGone(deps: RenewalActsDeps, sessionId: string): Promise<boolean> {
+  try { return (await deps.sessionVerdict?.(sessionId))?.verdict === 'gone'; } catch { return false; }
+}
+
 async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Counts, say: (l: string) => void): Promise<void> {
   if (tryN > 1) {
     const receipt = await deps.host.receipt(t.sessionId, t.startId);
@@ -306,12 +373,15 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // Designation B (Task 10): the Overlord's route record is written again before the call is claimed; a refusal claims nothing.
   // Wave 361: the refused try is fed to the machine, keyed to that try as a held call is, so it never waits out the clearing
   // deadline and asks for another handover: a lasting refusal degrades once (its item carries the refusal's words), a passing
-  // one goes back as a ccd refusal does.
+  // one leaves the generation as it was, as a ccd refusal does (#5670).
   if (t.role === 'overlord' && deps.beforeRenew !== undefined) {
     const w = await deps.beforeRenew(t);
     if (!w.ok) {
       r.failed += 1;
       say(`try ${tryN} not made: ${w.step} refused before it${w.lasting ? ', lasting' : ''} (${w.detail})`);
+      // #5670: a refusal that passes does not end a renewal that waits. Nothing was claimed, so the next pass asks again.
+      const calls = w.lasting ? null : deps.coord.renewCallsOf(t.genId, t.episode);
+      if (calls !== null && calls.ok && busyWaitOf(calls.calls) !== null) return;
       await feedEvent(deps, t, tryN, refusedBeforeCallEvent(w), undefined, r, say);
       return;
     }
@@ -325,8 +395,10 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
-    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), deps.coord.renewCallsOf(t.genId, t.episode));
-    const v = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
+    const calls = deps.coord.renewCallsOf(t.genId, t.episode);
+    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls);
+    const on = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
+    const v = on.go && calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : on;
     if (!v.go) return { called: false, held: v };
     return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
   };
@@ -343,9 +415,11 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     return;
   }
   const answer = turn.answer;
-  const written = deps.coord.answerRenewCall(key, answer.kind);
+  // #5670: a refusal that waits is stored with its words and when it came: the renewal's first one begins its 10 minutes.
+  const written = deps.coord.answerRenewCall(key, answer.kind,
+    answer.kind === 'refused' && refusalWaits(answer) ? { cause: refusalText(answer), at: deps.now() } : undefined);
   if (!written.ok) say(`try ${tryN}'s answer (${answer.kind}) could not be recorded on its claim`);
-  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${answer.reason})` : 'detail' in answer ? ` (${answer.detail})` : ''}`);
+  if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${refusalText(answer)})` : 'detail' in answer ? ` (${answer.detail})` : ''}`);
   // Review 5813 R3-3: the answer is fed first, and exit 6's own item is raised from what the feed wrote, never from a predicted
   // step, so a step the store refused or a generation that moved on is never described as a step taken.
   const fed = await feedAnswer(deps, t, tryN, answer, r, say);
@@ -389,7 +463,7 @@ async function feedEvent(deps: RenewalActsDeps, t: ActTarget, tryN: number, even
   const g = now.g;
   const step = generationStep(genViewOf(g, true), event);
   if (!step.changed) return { kind: 'unchanged' };
-  if (!deps.coord.stepGeneration(g.id, genExpectOf(g), step.next, true, deps.now(), null, undefined, endsConversation(event, step.next)).changed) { say(`try ${tryN}'s answer was not written`); return { kind: 'unwritten' }; }
+  if (!deps.coord.stepGeneration(g.id, genExpectOf(g), step.next, true, deps.now(), null, undefined, endsConversation(event, step.next) ? 'begins' : null).changed) { say(`try ${tryN}'s answer was not written`); return { kind: 'unwritten' }; }
   // The step's own acts (the release, the hold-off, the item); a retry's `renew` is owed on the next pass.
   for (const next of actsOfStep(step.actions, g.state, event, about)) await actOnce(deps, t, next, r);
   return { kind: 'fed', next: step.next.state };
@@ -526,8 +600,10 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   // The stay is the generation's entry into the state it holds now (a degrade written by this run's `renew` included). A
   // generation gone or unread falls back to the target's episode alike: the stay only keys the memo and the note, and the store
   // check below asks the item rows themselves (F4: this caller takes both the same on purpose).
+  // #5670: exit 6 in a renewal that left a failed generation in the failed stay it began from is that renewal's own news, so it is
+  // keyed by the renewal: an item answered earlier in the same long stay never hides a later stopped unit.
   const held = reread(deps, t.genId);
-  const stay = held.kind === 'live' ? held.g.enteredAt : t.episode;
+  const stay = held.kind === 'live' && a.after !== 'still-failed' ? held.g.enteredAt : t.episode;
   // D-9771: every degrade is noted and told to the session once a generation; a plain one reaches the operator only on a streak.
   if (renewalItemKindOf(a) === 'degrade') noticeDegrade(deps, t, a, stay, r, say);
   if (degradeTakesStreak(a)) { raiseStreakItem(deps, t, a, stay, r, say); return; }

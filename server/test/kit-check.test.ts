@@ -458,7 +458,6 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       const t = plugin({
         'skills/skill-a/SKILL.md': skillWith('metadata:\n  hooks:\n    Stop: []'),
         'agents/helper.md': '---\nname: helper\n---\nhooks:\n  Stop:\n',
-        'skills/skill-b/SKILL.md': '# no frontmatter\nhooks:\n  Stop:\n',
       });
       expect(parts(t).hookEvents).toEqual([]);
     });
@@ -500,6 +499,10 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an indented explicit key', 'hooks:\n  Stop: []\n  ? Notification\n  : []'],
       ['a merge key', '<<: *base\nhooks:\n  Stop: []'],
       ['an indented merge key', 'meta:\n  <<: *base'],
+      ['a double-quoted merge key', '"<<":\n  hooks:\n    Stop: []'],
+      ['a single-quoted merge key', "'<<':\n  hooks:\n    Stop: []"],
+      ['an indented double-quoted merge key', 'meta:\n  "<<": *base'],
+      ['an indented single-quoted merge key', "meta:\n  '<<': *base"],
       ['an anchor as the key', '&k hooks:\n  Stop: []'],
       ['an alias as the key', '*k :\n  Stop: []'],
       ['a tag before the key', '!!map hooks:\n  Stop: []'],
@@ -616,13 +619,22 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     ]) as [string, string, (f: F) => KitTree, KitInstallSource][])('manifest-unreadable: %s, run past the cut', (_n, fill, at, source) => {
       const f = carried(`${fill}${HOOKED}`);
       expect(typeof f !== 'string' && (f.bytes ?? 0) > 4096).toBe(true);
-      expect(unreadable(at(f), source)).toMatch(/holds only blank text within the text carried, and the file may run on past it/);
+      expect(unreadable(at(f), source)).toMatch(ONE_LINE_AT_MOST);
     });
-    it('still skips a cut text that holds words after its filler, and a whole file of blank text (controls)', () => {
+    const ONE_LINE_AT_MOST = /holds only blank text, or one line among it, within the text carried, and the file may run on past it/;
+    it('still skips a cut text that holds two lines after its filler, and a whole file of blank text or of one line (controls)', () => {
       for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
-        expect(parts(plugin({ [path]: carried(`${'\n'.repeat(10)}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
-        expect(parts(plugin({ [path]: '\n'.repeat(100) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`${'\n'.repeat(10)}a\n${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+        for (const whole of ['\n'.repeat(100), `\n\n${'a'.repeat(3000)}`, 'a\n\n']) expect(parts(plugin({ [path]: whole })).hookEvents).toEqual([]);
       }
+    });
+    it.each([
+      ['a line that runs past the cut', `${'\n'.repeat(10)}${'a'.repeat(5000)}`],
+      ['the head of a line', `${'\n'.repeat(4095)}}\nx\n`],
+      ['a line, then blanks past the cut', `a${'\n'.repeat(5000)}x\n`],
+      ['a line, then blanks past the cut, which splits one', `a\n${' '.repeat(4093)}\u3000x\n`],
+    ])('manifest-unreadable: a cut text that holds %s and nothing else', (_n, file) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: carried(file) }))).toMatch(ONE_LINE_AT_MOST);
     });
     // C: the whitelist
     it.each([
@@ -652,6 +664,8 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['a space-then-tab-led hooks: after another key', LED_HOOKS(' \t')],
       ['a no-break-space-led hooks: after another key (M10)', LED_HOOKS('\u00A0')],
       ['an ideographic-space-led hooks: after another key (M10)', LED_HOOKS('\u3000')],
+      ['an em-space-led hooks: after another key', LED_HOOKS('\u2003')],
+      ['a form-feed-led hooks: after another key', LED_HOOKS('\f')],
       ['a mark-led hooks: after another key (M10)', LED_HOOKS('\uFEFF')],
       ['a space-then-tab event under hooks: (I1b)', 'hooks:\n  PreToolUse:\n    - x: 1\n  \tStop:\n    - x: 1'],
     ])('manifest-unreadable: a frontmatter with %s', (_n, fm) => {
@@ -747,9 +761,171 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null });
     });
     it('does not refuse a text that has no frontmatter, a thematic break later on, or a --- that is not a line', () => {
-      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '----\nrule\n', '--- not a fence\n', '\u00A0-- x\n', '']) {
+      for (const text of ['# title\n\n---\n\nbody', '\n\nsome prose\n---\n', '----\n', '\u00A0-- x\n', '']) {
         expect(parts(plugin({ 'skills/skill-a/SKILL.md': text })).hookEvents).toEqual([]);
       }
+    });
+
+    // A first line that looks like the start of a frontmatter this check does not read (kit-check-opening-line-1). Each opener stands on
+    // line 1, after what the rule above looks past, and where the 4 KiB cut falls in it or right after it.
+    const HOOKS_BLOCK = 'hooks:\n  Stop:\n    - x: 1\n';
+    const JSON_HOOKS = '"hooks": {"Stop": []}\n';
+    const OPENERS: [string, string, string][] = [
+      ...['yaml', ' yaml', 'YAML', '\tyml', 'json', ' yaml2', ' x-y', ' x.y', ' 2', '# c', ' # c', ' yaml # c', 'name: x', ' name: x', ' {', ' !t', ' ---', '\u001c', '\u200b']
+        .map((w): [string, string, string] => [`three dashes and ${JSON.stringify(w)}`, `---${w}`, `${HOOKS_BLOCK}---\n`]),
+      ['three dashes and a language a reader may run', '---js', '{ a: 1 }\n---\n'],
+      ['three dashes and the long name of that language', '---javascript', '{ a: 1 }\n---\n'],
+      ['three dashes and prose', '--- not a fence', `${HOOKS_BLOCK}---\n`],
+      ['four dashes', '----', `${HOOKS_BLOCK}---\n`],
+      ['six dashes and a blank', '------ ', `${HOOKS_BLOCK}------\n`],
+      ['plus signs', '+++', '[hooks]\nStop = []\n+++\n'],
+      ['four plus signs and a blank', '++++ ', '[hooks]\nStop = []\n++++\n'],
+      ['plus signs and a comment', '+++ # c', '[hooks]\nStop = []\n+++\n'],
+      ['semicolons', ';;;', `${JSON_HOOKS};;;\n`],
+      ['a yaml word between equals signs', '= yaml =', `${HOOKS_BLOCK}= yaml =\n`],
+      ['a toml word between equals signs', '= TOML =', '[hooks]\nStop = []\n= toml =\n'],
+      ['a json word between equals signs', '= json = ', `{${JSON_HOOKS}}\n= json =\n`],
+      ['a lone brace', '{', `${JSON_HOOKS}}\n`],
+      ['a brace and a blank', '{ ', `${JSON_HOOKS}}\n`],
+      ['a brace and a quoted name', '{"a": 1,', `${JSON_HOOKS}}\n`],
+      ['a brace, a blank and a quoted name', '{\t"hooks": {"Stop": []}}', 'body\n'],
+    ];
+    const LOOKS_LIKE = /starts with a line that looks like the start of a frontmatter this check does not read/;
+    const FILLER: [string, string][] = [['alone', ''], ['after a mark', '\uFEFF'], ['after blank lines', '\n \n\n'], ['after two marks and a blank', '\uFEFF\uFEFF '], ['after a separator control', '\u001f\n']];
+    it.each(OPENERS.flatMap(([n, opener, rest]) => FILLER.map(([at, f]): [string, string] => [`${n}, ${at}`, `${f}${opener}\n${rest}body\n`])))(
+      'manifest-unreadable: a file that opens with %s', (_n, text) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: text }))).toMatch(LOOKS_LIKE);
+        expect(unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null })).toMatch(LOOKS_LIKE);
+        expect(unreadable(plugin({ 'agents/helper.md': text.replaceAll('\n', '\r\n') }))).toMatch(LOOKS_LIKE);
+      });
+    it('manifest-unreadable: a plain --- that a separator control comes before', () => {
+      for (const f of ['\u001c', '\u001d\n', ' \u001e', '\u001f']) expect(unreadable(plugin({ 'agents/helper.md': `${f}---\n${HOOKS_BLOCK}---\n` }))).toMatch(/holds a frontmatter that something comes before/);
+    });
+    it.each(OPENERS)('manifest-unreadable: a file that opens with %s, wherever the 4 KiB cut falls in that line or after it', (_n, opener, rest) => {
+      const bytes = Buffer.byteLength(opener, 'utf8');
+      for (let kept = 1; kept <= bytes; kept += 1) unreadable(plugin({ 'agents/helper.md': carried(`${'\n'.repeat(4096 - kept)}${opener}\n${rest}`) }));
+      // blanks after the opener up to the cut, which splits the last of them
+      unreadable(plugin({ 'agents/helper.md': carried(`${opener}${' '.repeat(4095 - bytes)}\u3000\n${rest}`) }));
+    });
+    it('refuses a rule of dashes with a line after it or cut short of its file, and takes one that is all the file holds', () => {
+      const at = (text: string, extra = 0) => plugin({ 'agents/helper.md': { text, bytes: Buffer.byteLength(text, 'utf8') + extra } });
+      for (const line of ['----', '------- ', '\n----']) {
+        expect(unreadable(at(`${line}\nrule\n`))).toMatch(LOOKS_LIKE);
+        for (const rest of ['', '\n', '\r\n', '\n \n\t\n']) {
+          expect(parts(at(`${line}${rest}`)).hookEvents).toEqual([]);
+          expect(unreadable(at(`${line}${rest}`, 1))).toMatch(ONE_LINE_AT_MOST);
+        }
+      }
+    });
+    it('manifest-unreadable: a file that holds two lines of dashes and nothing else', () => {
+      for (const text of ['----\n----', '----\n----\n', '\n---- \r\n\n----\r\n']) expect(unreadable(plugin({ 'agents/helper.md': text }))).toMatch(LOOKS_LIKE);
+    });
+    it('manifest-unreadable: a whole file of one line with a U+FFFD in it, which reads as cut', () => {
+      for (const text of ['some \uFFFD prose\n', '\n\nsome prose\uFFFD', 'some prose\n\uFFFD']) expect(unreadable(plugin({ 'agents/helper.md': carried(text) }))).toMatch(ONE_LINE_AT_MOST);
+    });
+    it.each(['--- not a fence', '---x---', '---hooks: Stop---', '---hooks: {Stop: []}---', '---{"hooks": {"Stop": []}}---', '+++', ';;;', '= yaml =', '= toml =', '= json =', '{', '{"a": 1}'])(
+      'manifest-unreadable: a file whose only line is %s', (line) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+          for (const text of [line, `${line}\n`, `\n${line}\r\n\n`]) expect(unreadable(plugin({ [path]: text }))).toMatch(LOOKS_LIKE);
+        }
+      });
+
+    // What the text of a file with no frontmatter says decides, not only how it starts: one that may name hooks is refused.
+    const NAMES_HOOKS = /has no frontmatter this check reads, and its text may name hooks/;
+    const refusesNamed = (text: string): void => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) expect(unreadable(plugin({ [path]: text }))).toMatch(NAMES_HOOKS);
+      expect(unreadable(tree({ 'SKILL.md': text }), { ...REPO, path: null })).toMatch(NAMES_HOOKS);
+      expect(unreadable(plugin({ 'agents/helper.md': text.replaceAll('\n', '\r\n') }))).toMatch(NAMES_HOOKS);
+      expect(unreadable(plugin({ 'agents/helper.md': carried(`${text}\n${'a'.repeat(5000)}`) }))).toMatch(NAMES_HOOKS);
+    };
+    it.each([
+      ['starts with a closing brace', `}\n${JSON_HOOKS}}\nbody\n`],
+      ['starts with a comment mark and dashes', `<!---\n${HOOKS_BLOCK}--->\n`],
+      ['starts with a hash and dashes', '#---\n# hooks:\n#   Stop: 1\n#---\n'],
+      ['starts with a title, a hash and dashes', '# title\n#---\n# hooks:\n#   Stop: 1\n#---\n'],
+      ['starts with slashes and dashes', '//---\n// hooks:\n//   Stop: 1\n//---\n'],
+      ['starts with a slash, a star and dashes', `/*---\n${HOOKS_BLOCK}---*/\n`],
+      ['starts with a comment of several lines', `<!--\nname: x\n${HOOKS_BLOCK}-->\nbody\n`],
+      ['starts with a comment of one line', '<!-- hooks: {Stop: []} -->\nbody\n'],
+      ['starts with three braces', `{{{\n${JSON_HOOKS}}}}\nbody\n`],
+      ['starts with a key', `${HOOKS_BLOCK}---\nbody\n`],
+      ['starts with a quoted key', `${JSON_HOOKS};;;\nbody\n`],
+      ['starts with a plain key and value', 'hooks: Stop\n\nbody\n'],
+      ['starts with a hash, a plus sign and a key', '#+hooks: Stop\nbody\n'],
+      ['has a key in its body', '# no frontmatter\nhooks:\n  Stop:\n'],
+      ['has a table header', '# t\n[hooks]\n'],
+      ['has a dotted name', '# t\na.hooks.b = 1\n'],
+      ['has the name of an alias', '# t\n*hooks : x\n'],
+      ['has the word in prose', '# t\n\nThis one writes git hooks.\n'],
+      ['has the word in capitals', '# t\nHOOKS\n'],
+      ['has the word with a letter that lowers to k', '# t\nhoo\u212As\n'],
+      ['has the word with a letter that uppers to S', '# t\nhook\u017F\n'],
+    ])('manifest-unreadable: a file with no frontmatter that %s and names hooks', (_n, text) => { refusesNamed(text); });
+    it.each([
+      ['the first letter', '"\\x68ooks"'], ['the second letter', '"h\\u006foks"'], ['the third letter', '"ho\\U0000006Fks"'], ['the fourth letter', '"hoo\\x6bs"'], ['the last letter', '"hook\\u0073"'],
+      ['a capital H', '"\\x48ooks"'], ['a capital O', '"h\\x4Foks"'], ['a capital K', '"hoo\\x4Bs"'], ['a capital S', '"hook\\x53"'], ['a letter after a capital', '"HO\\x6fks"'],
+      ['a letter that lowers to k', '"hoo\\u212As"'], ['a letter that uppers to S', '"hook\\U0000017f"'],
+      ['a line break', '"ho\\\n  oks"'], ['a line break first', '"\\\n  h\\x6foks"'],
+    ])('manifest-unreadable: a file with no frontmatter that has a quoted name with %s escaped', (_n, name) => { refusesNamed(`# t\n${name}: 1\n`); });
+    it.each([['a tag', '!!str a: 1'], ['a tag that starts with an escape', '!!%73tr a: 1'], ['a tag in its long form', '!<tag:yaml.org,2002:str> a: 1'], ['a tag directive', '%TAG !e! tag:a.example,2000:']])(
+      'manifest-unreadable: a file with no frontmatter that has %s', (_n, line) => { refusesNamed(`# t\n${line}\n`); });
+    it.each([
+      ['a heading and prose', '# A title\n\nYou read one file, then say what it does.\n'],
+      ['a comment and a heading', '<!-- a:b begin 0.1.0 -->\n# A title\n'],
+      ['longer words that hold it', '# t\nhook, hooked, webhooks, hooks_dir, unhooks\n'],
+      ['quoted escapes of other letters', '# t\n"\\x1b[0m" "\\u2014" "\\x61" "\\x6e" "\\u0168" "\\U0001F600"\n'],
+      ['an escape after other letters, or with no quote', '# t\n"a\\x68" "shoo\\x6bs" h\\x6foks\n'],
+      ['a line that ends in a backslash', '# t\nrun "a" \\\n  b\n'],
+      ['exclamation marks', '# t\n![an image](a.png) Stop! Now!! [ "$a" != b ] !important\n'],
+      ['percent signs', '# t\n100% of it, %TAGS, %d\n'],
+    ])('still takes a file with no frontmatter that has %s, cut or not', (_n, text) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: text })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`${text}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+      }
+    });
+    it('still reads a file whose frontmatter it reads and whose body names hooks', () => {
+      for (const body of [HOOKS_BLOCK, '"h\\x6foks": 1\n', '# git hooks\n']) expect(parts(plugin({ 'agents/helper.md': `---\nname: x\n---\n${body}` })).hookEvents).toEqual([]);
+    });
+    it.each([['a space', ' '], ['a tab', '\t'], ['two spaces and a Windows line ending', '  \r'], ['a no-break space', '\u00A0'], ['a mark', '\uFEFF']])(
+      'manifest-unreadable: an opening --- followed by %s, and the refusal says what to do', (_n, blank) => {
+        for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+          for (const f of ['', '\uFEFF']) expect(unreadable(plugin({ [path]: `${f}---${blank}\nname: x\n---\nbody\n` }))).toMatch(/has a blank after its ---: remove what comes after the dashes/);
+        }
+      });
+    it('still reads an opening --- with a Windows line ending after it', () => {
+      for (const f of ['', '\uFEFF']) expect(parts(plugin({ 'agents/helper.md': `${f}---\r\nname: x\n${HOOKS_BLOCK}---\n` })).hookEvents).toEqual(['Stop']);
+    });
+    it.each([
+      ['two dashes', '--\nx\n'], ['two plus signs', '++\nx\n'], ['two semicolons', ';;\nx\n'], ['spaced dashes', '- - -\nx\n'], ['a list item', '- x\n- y\n'],
+      ['a braced word', '{name}, do x\n'], ['two braces', '{{ x }}\ny\n'], ['an equals sign', '= a title =\nx\n'], ['an equals underline', '===\nx\n'],
+      ['stars', '***\nx\n'], ['a code fence', '```yaml\nx: 1\n```\n'], ['a comment', '<!-- c -->\nx\n'], ['a word before a fence', 'x ---yaml\ny\n'], ['a fence on line 2', '# x\n+++\ny\n'],
+    ])('still takes a file that opens with %s for one with no frontmatter, cut or not', (_n, text) => {
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: text })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: carried(`\n${text}${'a'.repeat(5000)}`) })).hookEvents).toEqual([]);
+      }
+    });
+
+    // A loader may take the close of a frontmatter that holds nothing for part of its text, and read on past it
+    it.each([
+      ['no line', '---\n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+      ['only blank lines', '---\n\n  \n---\nhooks:\n  Stop:\n    - x: 1\n---\nbody'],
+      ['only a comment', '---\n# c\n---\nbody'],
+      ['only comments and blank lines', '---\n\n  # c: d\n#\n---\nbody'],
+    ])('manifest-unreadable: a frontmatter that holds %s', (_n, text) => {
+      expect(unreadable(plugin({ 'skills/skill-a/SKILL.md': text }))).toMatch(/holds no text before its close/);
+      expect(unreadable(plugin({ 'agents/helper.md': text }))).toMatch(/holds no text before its close/);
+    });
+    it('still reads a frontmatter that holds comments and one key', () => {
+      for (const fm of ['# c\nname: x', 'name: x\n# c', '# c\nname: x # d\n\n  # e']) {
+        expect(parts(plugin({ 'agents/helper.md': `---\n${fm}\n---\n` })).hookEvents).toEqual([]);
+        expect(parts(plugin({ 'agents/helper.md': `---\n${fm}\n${HOOKS_BLOCK}---\n` })).hookEvents).toEqual(['Stop']);
+      }
+    });
+
+    it('still reads a frontmatter whose first and last lines are blank', () => {
+      for (const blank of ['', '  ']) expect(parts(plugin({ 'agents/helper.md': `---\n${blank}\nname: x\nhooks:\n  Stop:\n    - x: 1\n${blank}\n---\n` })).hookEvents).toEqual(['Stop']);
     });
 
     // Round 4, 6: a 4 KiB cut can split a CRLF pair, so one `\r` at the very end of the text is not a lone CR
@@ -785,6 +961,135 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
       ['an inline flow value on the hooks line', 'hooks: {}'],
       ['an inline block scalar on the hooks line', 'hooks: |\n  Stop: []'],
       ['an inline scalar on the hooks line', 'hooks: none\n  Stop: []'],
+      // Text after a closed value, and an open value that continues without indentation or never closes (kit-check-open-values-1)
+      ...([
+        ['a double-quoted value', '"x"', '"x', 'y"'], ['a single-quoted value', "'x'", "'x", "y'"],
+        ['a flow sequence', '[x]', '[x,', 'y]'], ['a flow mapping', '{x: 1}', '{x: 1,', 'y: 1}'],
+      ] as const).flatMap(([n, one, from, to]): [string, string][] => [
+        [`a key after ${n}`, `a: ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} of two lines`, `a: ${from}\n  ${to} hooks:\n  Stop: []`],
+        [`a merge key after ${n}`, `a: ${one} <<: *b`],
+        [`a merge key after ${n} of two lines`, `a: ${from}\n  ${to} <<: *b`],
+        [`a key after ${n} in a list item`, `a:\n  - ${one} b: 1`],
+        [`a key after ${n} in a column-0 list item`, `a:\n- ${one} b: 1`],
+        [`a key after ${n} with an anchor`, `a: &c ${one} hooks:\n  Stop: []`],
+        [`a key after ${n} with a tag`, `a: !t ${one} hooks:\n  Stop: []`],
+        [`an event after ${n}`, `hooks:\n  Stop: ${one} Notification: []`],
+        [`an event after ${n} of two lines`, `hooks:\n  Stop: ${from}\n    ${to} Notification: []`],
+        [`${n} continued at column 0`, `a: ${from}\nb: ${to}`],
+        [`${n} continued at column 0 before a later event`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  Notification: []`],
+        [`${n} continued at column 0 before a later event with an escaped name`, `hooks:\n  Stop:\n    - m: ${from}\nk: ${to}\n  "Notif\\u0069cation": []`],
+        [`${n} continued at the indent of its own line`, `hooks:\n  Stop: ${from}\n  k: ${to}`],
+        [`${n} still open at the end`, `a: ${from}\n  b`],
+      ]),
+      ['a key after a quoted value at the start of a line', 'a:\n  "x" hooks:\n    Stop: []'],
+      ['a comment with no space before it after a quoted value', 'a: "x"# c'],
+      ['a key after a quoted value that a # line closes', 'a: "x\n  # y" b:\n  c: "'],
+      ['a key after a quoted value with a blank line in it', 'a: "x\n\n  y" hooks:\n  Stop: []'],
+      ['a # line at column 0 inside a quoted value', 'a: "x\n# y"\nb: 1'],
+      ['a key after a flow sequence with a comment line in it', 'a: [x\n  # ]\n  ] hooks:\n  Stop: []'],
+      ['a key after a double-quoted value with an escaped quote', 'a: "x\\" y" hooks:\n  Stop: []'],
+      ['a key after a double-quoted value that ends in a backslash', 'a: "x\\\\" hooks: "y"\nb: 1'],
+      ['a key after a single-quoted value with a doubled quote', "a: 'x'' y' hooks:\n  Stop: []"],
+      ['a key after a nested flow value', 'a: [x, {y: [z]}] hooks:\n  Stop: []'],
+      ['a key after a flow value whose quotes hold its brackets', 'a: ["]", \'}\'] hooks:\n  Stop: []'],
+      ['a flow value closed by the other bracket', 'a: [x}\nb: [y]'],
+      ['a quoted value after an anchor and a tag, continued at column 0', 'a: &c !t "x\nb: y"'],
+      ['a quoted value after a quoted key, continued at column 0', '"a": "x\nb: y"'],
+      ['a key after a quoted value that follows a block scalar', 'a: |\n  x\nb: "x" hooks:\n  Stop: []'],
+      ['a key after a quoted value beside a block scalar in a list item', 'a:\n  - k: |\n      x\n    j: "x" b: 1'],
+      ['a second colon after a quoted value', 'a: "x": 1'],
+      ['a key after a tag with a comma in it', 'a: !<x,y> "x" hooks:\n  Stop: []'],
+      ['a colon and a quote where a flow item starts', 'a: [:"x] hooks: [y"]\nb: 1'],
+      ['two quoted items with no comma', 'a: ["x" "y"]'],
+      ...[['a colon', ':"x]', 'y"]'], ['a question mark', '?"x]', 'y"]'], ['an anchor', '&c "x]', 'y"]'], ['a tag', '!!str "x]', 'y"]'], ['a # after a comma', 'x,#]', 'y]']]
+        .map(([n, from, to]): [string, string] => [`a flow item that starts with ${n}, before a later event`, `hooks:\n  Stop: [${from}\nk: ${to}\n  Notification: []`]),
+      ['a key after an alias', 'a: *b hooks:\n  Stop: []'],
+      ['a merge key after an alias', 'a: *b <<: *b'],
+      ['an event after an alias', 'hooks:\n  Stop: *b Notification: []'],
+      ['a key after an alias in a list item', 'a:\n  - *b c: 1'],
+      ['an explicit key after a key', 'a: ? hooks'],
+      ['an explicit key after an event', 'hooks:\n  Stop: ? Notification'],
+      ['an explicit key after an alias', 'a: *b ? hooks'],
+      ['an explicit key in a list item', 'a:\n  - ? b'],
+      ['a second colon after a key', 'a: : x'],
+      // No value and no flow item has an anchor or a tag
+      ...[['an anchor', '&c'], ['a tag', '!t'], ['a tag of the core schema', '!!str']].flatMap(([n, m]): [string, string][] => [
+        [`${n} before a plain value`, `a: ${m} x`], [`${n} before a quoted value`, `a: ${m} "x"`], [`${n} with its value on the next line`, `a: ${m}\n  k: 1`],
+        [`${n} in a list item`, `a:\n  - ${m} x`], [`${n} after a key in a list item`, `a:\n  - k: ${m} x`],
+        [`${n} in a flow sequence`, `a: [x, ${m} y]`], [`${n} in a flow mapping`, `a: {x: ${m} y}`],
+      ]),
+      ['an alias beside its anchor', 'a: &c x\nb: *c'],
+      // A value that starts with a star is read only when the rest of its line, a comment included, holds no colon and no question mark,
+      // or when only a comment follows a first word that holds neither
+      ['a star value whose first word ends in a colon', 'a: *b: x'],
+      ['a star value with a colon later in it', 'a: **Note**: x'],
+      ['a star value whose first word holds a question mark', 'a: *b? x'],
+      ['a star value with a question mark later in it', 'a: *b x ? y'],
+      ['a comment that holds a colon after two words of a star value', 'a: *b c # d: e'],
+      ['a comment with no space before it after a star value', 'a: *b# c: d'],
+      ['a comment after a star value whose first word ends in a colon', 'a: *b: # c'],
+      ['a comment after a star value whose first word ends in a question mark', 'a: *b? # c'],
+      ['a quoted value still open on a deeper line after a star value', 'a: *b\n  c: "x'],
+      ['a flow item that starts with a star', 'a: [*.md, *.ts]'],
+      ['a later flow item that starts with a star', 'a: [x, *b]'],
+      ['a flow mapping value that starts with a star', 'a: {x: *b}'],
+      ['a quoted value still open on a deeper line after a star value with a comment', 'a: *b # c\n  d: "x'],
+      // No line starts with a colon that a blank or the end of the line follows, one deeper than a plain value or in block text among them
+      ['a deeper line that starts with a colon after a plain value', 'a: x\n  : &b y'],
+      ['a deeper line that starts with a colon and a tab', 'a: x\n  :\ty'],
+      ['a deeper line that is a colon', 'a: x\n  :\n    y'],
+      ['a deeper line that starts with a colon after an event', 'hooks:\n  Stop: x\n    : &b y'],
+      ['a line of block text that starts with a colon', 'a: |\n  : x'],
+      ['a line of an open quoted value that starts with a colon', 'a: "x\n  : y"'],
+      ['a line of an open flow value that starts with a colon', 'a: {x\n  : y}'],
+      // Marked values before a later event or key; the starred items and list items below each with and without an anchor line
+      ['an anchored value that runs on, then a key', "a: &c x: 'y\nk: ' hooks: {Stop: []} #'"],
+      ['an anchored value that runs on, then a key with a block', "a: &c x: 'y\nk: ' hooks: #'\n  Stop: []"],
+      ['an anchored value that runs on, then a merge key', "meta: &b\n  hooks:\n    Stop: []\na: &c x: 'y\nk: ' <<: *b #'"],
+      ['an anchored value that runs on, before a later event', 'hooks:\n  Stop: &c x: "y\nk: z"\n  Notification: []'],
+      ...['&c: 1', '&c?x: 1', '&c:: 1', '&c: *b'].map((v): [string, string] =>
+        [`the anchored list item ${v} before a later event`, `hooks:\n  Stop:\n    - ${v}\n      m: "x\nk: y"\n  Notification:\n    - x: 1`]),
+      ...[['', ''], [', with its anchor', 'meta: &b x\n']].flatMap(([w, def]): [string, string][] => [
+        [`a starred flow item that runs on, then a key${w}`, `${def}a: [*b :"x]\nk: y"] hooks:\n  Stop: []`],
+        ...[['[*b :"x]', 'y"]', def], ['[*b:"x]', 'y"]', def], ["[*b :'x]", "y']", def], ['{*b :"x}', 'y"}', def], ['[*.x :"x]', 'y"]', def && 'meta: &.x x\n']]
+          .map(([from, to, d]): [string, string] => [`the starred flow item ${from} before a later event${w}`, `${d}hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
+        ...[['*b: "x', 'y"'], ["*b: 'x", "y'"], ['*b: [x,', 'y]'], ['- *b: "x', 'y"'], ['*b: 1\n      m: "x', 'y"']]
+          .map(([from, to]): [string, string] => [`the starred list item ${JSON.stringify(from)} before a later event${w}`, `${def}hooks:\n  Stop:\n    - ${from}\nk: ${to}\n  Notification: []`]),
+      ]),
+      // A tab stands where a space may
+      ['a key after a quoted value that a tab comes before', 'a:\t"x" hooks:\n  Stop: []'],
+      ['a key after a quoted value that a space and a tab come before', 'a: \t"x" hooks:\n  Stop: []'],
+      ['a key after a quoted value that a quoted key and a tab come before', '"a":\t"x" hooks:\n  Stop: []'],
+      ['a quoted value after a dash and a tab, continued at column 0', 'a:\n-\t"x\nb: y"'],
+      ['a quoted flow item after a tab, continued at column 0', 'a: [\t"x]\nb: y"]'],
+      ['a key after a flow sequence with a comment after a tab in it', 'a: [x\t# ]\n  ] hooks:\n  Stop: []'],
+      ['a colon and a quote after a nested close, before a later event', 'hooks:\n  Stop: [[p] :"x]\nk: y"]\n  Notification: []'],
+      ...[['a colon and a tab', '{m:\t"x}', 'y"}'], ['a colon at the end of the line', '{m:\n    "x}', 'y"}'], ['a comma after a finished item', '["x", "y]', 'z"]']]
+        .map(([n, from, to]): [string, string] => [`a quoted flow item after ${n}, before a later event`, `hooks:\n  Stop: ${from}\nk: ${to}\n  Notification: []`]),
+      ['a quoted value in a bracket inside a plain flow item', 'a: [x["y]]\nb: z'],
+      ['a quoted value on the lines after a comment, before a later event', 'hooks:\n  Stop: # c\n    - m: "x\nk: y"\n  Notification: []'],
+      ['a quoted value in a column-0 list item, continued at column 0', 'a:\n- "x\nb: y"'],
+      ['a quoted value in a list item after a key, continued at column 0', 'a: - k: "x\nb: y"'],
+      ['a quoted value still open on a deeper line after one of two lines', 'a: "x\n  y"\n  b: "z'],
+      ['a quoted key with no space after its colon', '"a":b'],
+      // A second bracket group is read only when it holds plain words, closes on its line and is no key
+      ['a key after a second bracket group', 'a: [x] [y] hooks:\n  Stop: []'],
+      ['a merge key after a second bracket group', 'a: [x] [y] <<: *b'],
+      ['an event after a second bracket group', 'hooks:\n  Stop: [x] [y] Notification: []'],
+      ['a second bracket group after a bracketed value of two lines', 'a: [x,\n  y] [z]'],
+      ['a second bracket group as a key', 'a: [x] [y]: 1'],
+      ['a second bracket group still open at the end of its line', 'a: [x] [y\nb: z]'],
+      ['a quoted value after a second bracket group, still open at the end of its line', 'a: [x] [y] "z\nb: "'],
+      ['plain words after a second bracket group', 'a: [x] [y] z'],
+      ['plain words after a bracketed value', 'a: [x] y'],
+      ['a second bracket group with no space before it', 'a: [x][y]'],
+      ['a braced group after a bracketed value', 'a: [x] {y}'],
+      ['a second bracket group after a quoted value', 'a: "x" [y]'],
+      ['a second bracket group after a braced value', 'a: {x: 1} [y]'],
+      ...[['a colon', 'y: z'], ['a question mark', '? y'], ['a comment', 'y #'], ['a double quote', '"y'], ['a single quote', "'y"], ['a bracket', '[y'], ['a brace', '{y'],
+        ['a comma', 'y, z'], ['an anchor', '&c y'], ['an alias', '*c'], ['a tag', '!t y'], ['a backslash', 'y\\']]
+        .map(([n, x]): [string, string] => [`a second bracket group that holds ${n}`, `a: [x] [${x}]`]),
     ])('manifest-unreadable: frontmatter with %s', (_n, fm) => {
       unreadable(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) }));
       unreadable(plugin({ 'agents/helper.md': skillWith(fm) }));
@@ -792,6 +1097,47 @@ describe('checkKitTree: hooks, servers and scripts are never left unshown', () =
     it('reads quoted child keys and a comment after hooks:', () => {
       const fm = 'hooks: # the hooks\n  "Stop": []\n  \'Notification\' : []\n  # a comment\n\n  SubagentStop:\n    - matcher: x\n      hooks:\n        - type: command';
       expect(parts(plugin({ 'skills/skill-a/SKILL.md': skillWith(fm) })).hookEvents).toEqual(['Notification', 'Stop', 'SubagentStop']);
+    });
+
+    // Ordinary values the open-value rules must leave readable: at the top level, before a hooks block, and inside one
+    it.each([
+      ['an indented double-quoted value of several lines', 'description: "one\n  two: x\n    three"'],
+      ['an indented single-quoted value of several lines', "description: 'one\n  it''s two\n  three'"],
+      ['a quoted value that starts on the next line', 'description:\n  "one\n  two"\nnotes:\n  - k: \'one\n    two\''],
+      ['a quoted value with a blank line in it', 'description: "one\n\n  two"'],
+      ['a quoted value with a # line in it', 'description: "one\n  # two\n  three"'],
+      ['a quoted value with a comment after it', 'description: "one" # "two\nmodel: \'x\'\t# [y'],
+      ['a flow sequence with quoted items', 'tools: ["Read", \'Bash\', "a]b", don\'t, C#]'],
+      ['a flow sequence over several lines', 'tools: ["Read", # one ]\n  \'Bash\',\n\n  # two ]\n  Write ]'],
+      ['a flow mapping with nested values', 'meta: {a: [x, "y}"], "b":"z", u: http://x/y}'],
+      ['a flow value as a key in a list item', 'a:\n  - [x, y]: "z"'],
+      ['a quote inside a plain value', 'description: Use the "x" tool: it helps\nnote: don\'t [stop\nhint: Which "x" tool ? this'],
+      ['a plain value whose next lines start with a quote', 'description: Use it for\n  "one" and "two\n  \'three\' too'],
+      ['a plain value that starts on the next line', 'description:\n  Use it for\n  "one" and "two'],
+      ['a literal block scalar', 'description: |\n  "one" runs on\n\n  \'two" more\n    "three": x "'],
+      ['a folded block scalar with a header and a comment', 'description: >-2 # c\n    "one" runs on'],
+      ['a block scalar in a list item, and a comment that holds a colon', 'a:\n  - k: |\n      "one" runs on\n    j: "x"\n  - "y"\n  - don\'t # note: "z" y'],
+      ['an escaped quote, a backslash at the end and a doubled quote', 'a: "x\\"y" # c\nb: "x\\\\"\nc: \'x\'\'y\''],
+      ['a value that starts with a star, alone and before a comment', 'b: *c\nd: *c # e: f\ng: *c\t# h? i'],
+      ['a value that starts with a star, and one in a list item', 'globs: *.md, *.ts\nmore:\n  - *.ts'],
+      ['a colon and a question mark with no space after them where a value starts', 'a: :x\nb: ?x'],
+      ['a deeper line that starts with a colon and no space', 'a: x\n  :y\nb: |\n  :z'],
+      ['a deeper line that starts with a colon and a no-break space', 'a: x\n  :\u00A0y'],
+      ['a mark inside a plain value', 'description: Read & write, now! or *later*\ntools: [R&D, a*b, hi!]'],
+      ['a second colon and a quote inside a plain value', 'description: Use it: "now" or later'],
+      ['a tab before a colon and before a comment', '"a"\t: "x"\nb:\n  - x\t# c: "d'],
+      ['a tab after the colon of a quoted key', '"a":\t"x"'],
+      ['a colon with no space after it, then a quote, in a list item', 'a:\n  - see:"x y'],
+      ['a second bracket group after a bracketed value', 'argument-hint: [file] [options]'],
+      ['a second bracket group that holds an option and a placeholder', 'argument-hint: [system] [--source <path>]'],
+      ['several bracket groups before a comment', 'argument-hint: [file]  [a|b] [out.md ...] # c: "d'],
+    ])('still reads %s', (_n, fm) => {
+      const inside = fm.split('\n').map((l) => (l === '' ? l : `      ${l}`)).join('\n');
+      for (const path of ['skills/skill-a/SKILL.md', 'agents/helper.md', 'commands/run.md']) {
+        expect(parts(plugin({ [path]: skillWith(fm) })).hookEvents).toEqual([]);
+        expect(parts(plugin({ [path]: skillWith(`${fm}\nhooks:\n  Stop:\n    - x: 1\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+        expect(parts(plugin({ [path]: skillWith(`hooks:\n  Stop:\n    -\n${inside}\n  Notification: []`) })).hookEvents).toEqual(['Notification', 'Stop']);
+      }
     });
 
     // Round 3, 5: a block sequence under an empty-valued key

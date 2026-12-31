@@ -368,6 +368,7 @@ describe('what the go-live leaves as it was (wave 405)', () => {
     expect(r.g.r.coord.mintGeneration({ identity: COORD, sessionId: COORD, role: 'coordinator', term: 1, rowIncarnation: 'coord-incarnation', startId: cs,
       startReportedAt: T0 + 1_000, resumed: false, model: null, lane: 'lane-a', host: null, outcome: 'renewed', mono: 1, proc: 'p1', now: T0 + 1_000 },
     null, true)).toMatchObject({ ok: true });
+    r.g.r.db.prepare("UPDATE continuity_generations SET promptWrite = 'sent' WHERE sessionId = ?").run(COORD); // its first prompt was sent (#5670)
     const startAt = T0 + 2_000;
     const start = reportStart(r.g, startAt);
     // The pass past the coordinator's nudge point re-nudges it, though the Overlord's attempt is pending.

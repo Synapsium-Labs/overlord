@@ -53,7 +53,9 @@ import { FRAME_HANDLERS, TestboxService, type Conn, type PristineDeps } from './
 import { systemctlManager, type SystemManager } from './systemd.js';
 import { toolsSettings } from './tools.js';
 import { attachToolSync, statusOf, ToolSync, toolSyncOf } from './toolsync.js';
+import { terminalStands } from './terminalModule.js';
 import { holdsCheckedTwg, unitCapture } from './twgCapture.js';
+import { TwgStagingDesk } from './twgStagingDesk.js';
 import { boundedExec, SERVICE_PATH, SHORT_BOUND_MS } from './exec.js';
 
 /** WebSocket close code for a frame the service will not take (RFC 6455 "policy violation"). */
@@ -190,7 +192,7 @@ export function readToken(file: string): string {
 export interface ServiceSeams {
   readonly sys?: SystemManager; readonly inputs?: PristineDeps['inputs']; readonly probeRunner?: ProbeRunner;
   /** D-8907: where the drain request and the service's runtime directory are, and the drain's clock. */
-  readonly box?: BoxPaths & { readonly now?: () => number };
+  readonly box?: Pick<BoxPaths, 'runtimeDir' | 'drainRequest'> & Partial<BoxPaths> & { readonly now?: () => number };
   /** The capture desk's home, temporary directory and runner seams (spec 2026-11-22 PR 3b). */
   readonly capture?: Pick<CaptureDeskOpts, 'home' | 'tmuxBase' | 'uid' | 'seams'>;
 }
@@ -214,12 +216,12 @@ export function announceReady(runtimeDir: string, release: string | null, pid: n
 
 /** The live probe desk (D-8290): the role and the settings from the box's own lines, the fleet config directories the
  *  service user's home names, and the day's count under `<root>/probes`. */
-export function probeDeskFor(cfg: TestboxConfig, runner: ProbeRunner | null, home: string = os.homedir()): ProbeDesk {
+export function probeDeskFor(cfg: TestboxConfig, runner: ProbeRunner | null, home: string = os.homedir(), held?: () => boolean): ProbeDesk {
   const root = path.join(cfg.root, 'probes');
   return new ProbeDesk({
     role: probeRole(cfg.lines), settings: probeSettings(cfg.lines, root, home), runner,
     fleetDirs: () => fleetConfigDirs([home]), realPath: realPathOf, store: fileBudgetStore(path.join(root, 'budget.json')),
-    now: () => Date.now(),
+    now: () => Date.now(), ...(held === undefined ? {} : { held }),
   });
 }
 
@@ -336,7 +338,7 @@ export function captureRunnerFor(root: string, tmuxBase: string, toolsPath: () =
 /** The kit desk (Kit W25): the role from the box's own lines, and the runner with git behind `kitShell` (the cap and the empty
  *  environment are the runner's own, so the exec's environment is only `PATH` and `LANG`), GitHub's URL, the service's `tar`, and
  *  every call bounded by the kit deadline. */
-export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now(), run?: KitDeskDeps['run'], sys?: SystemManager): KitDesk {
+export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.now(), run?: KitDeskDeps['run'], sys?: SystemManager, held?: () => boolean): KitDesk {
   const exec = boundedExec({ PATH: SERVICE_PATH, LANG: 'C' }, TESTBOX_KIT_DEADLINE_MS);
   // Kit wave 23: the Atlassian CLI's release, checked against this release's own pins and captured by its own unit. The registry is the
   // upstream the box's proxy reads, the one registry its firewall opens to the service.
@@ -348,7 +350,7 @@ export function kitDeskFor(cfg: TestboxConfig, now: () => number = () => Date.no
   } };
   const deps = { shell: kitShell(exec), remoteUrlOf: githubUrlOf, root: cfg.root, tar: exec, now, maxFileBytes: KIT_FETCH_MAX_FILE_BYTES, ...twg };
   // `run` is a test's seam (the real one reaches GitHub); the service never passes one.
-  return new KitDesk({ role: probeRole(cfg.lines), run: run ?? ((id, source) => runKitFetch(deps, id, source)), root: cfg.root });
+  return new KitDesk({ role: probeRole(cfg.lines), run: run ?? ((id, source) => runKitFetch(deps, id, source)), root: cfg.root, ...(held === undefined ? {} : { held }) });
 }
 
 /** What the desk reads of a build's file (L3): its own kind through `lstat`, never a link's target, its hard-link count and
@@ -380,6 +382,8 @@ export interface CaptureDeskOpts {
   readonly toolsPath?: () => string | null;
   /** Whether the box admits work (the tool sync's `admitting`, gate G2). */
   readonly admitting?: () => boolean;
+  /** Whether the box is the staging run's alone (`captureDesk.ts#CaptureDeskDeps.held`). */
+  readonly held?: () => boolean;
   readonly home?: string;
   /** The service's temporary directory (default `os.tmpdir()`, `/tmp` private to the unit). */
   readonly tmuxBase?: string;
@@ -416,7 +420,7 @@ export function captureDeskWith(cfg: TestboxConfig, runner: CaptureRunnerLike | 
   return new CaptureDesk({
     role: probeRole(cfg.lines), runner,
     root: cfg.root, tmuxBase, fleetDirs: () => fleetConfigDirs([home]), realPath: realPathOf, buildFacts: buildFileFacts, timings,
-    ...(o.admitting === undefined ? {} : { admitting: o.admitting }), ...(o.seams?.now === undefined ? {} : { now: o.seams.now }),
+    ...(o.admitting === undefined ? {} : { admitting: o.admitting }), ...(o.held === undefined ? {} : { held: o.held }), ...(o.seams?.now === undefined ? {} : { now: o.seams.now }),
     prune: (inUse) => { pruneBuilds(cfg.root, inUse); },
   });
 }
@@ -448,7 +452,7 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
   const git = realGit(boundedExec(gitEnv(os.homedir()), cfg.unitMaxMs));
   const sys = seams.sys ?? systemctlManager(short, boundedExec(sysEnv, cfg.unitMaxMs));
   // D-8907: the drain's driver. A standing request closes admissions through the same `admitting` the takeover uses.
-  const box = seams.box ?? BOX_PATHS;
+  const box: BoxPaths = { ...BOX_PATHS, ...seams.box };
   const drain = new Drainer({ requestFile: box.drainRequest, runtimeDir: box.runtimeDir, now: seams.box?.now ?? (() => Date.now()), fs: boxFs });
   // TB6 (D-7408, D-7426): the tool sync. Its takeover closes admissions (`admitting`), never the run limit the service
   // reports, so every status answer during it still reads as the frame family's.
@@ -458,6 +462,17 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
   });
   // TB6 (spec §2.10): each spec's PATH names the set current when it is built, never the link a sync switches.
   const settings = { ...cfg, get toolsBin(): string { return tools.bin(); } };
+  const node = (): string => tools.node() ?? process.versions.node;
+  // Kit wave 23, slice 4: the Atlassian CLI's staging run, which has the box to itself. A tool sync that is under way or a drain that
+  // stands refuses it; a sync that starts beside it ends in a restart, which waits for it (`svc.idle`).
+  const staging = new TwgStagingDesk({
+    sys, root: cfg.root, runtimeDir: box.twgStagingDir, serverKeyFile: box.serverKeyFile, now: seams.box?.now ?? (() => Date.now()),
+    manifest: TWG_MANIFEST.id, holdsCli: () => holdsCheckedTwg(cfg.root, TWG_MANIFEST.id),
+    terminalStands: () => facts.release !== null && terminalStands(release, facts.release, node()),
+    busy: () => !svc.free() || !probes.idle() || tools.busy() || drain.closed(), freed: () => svc.stagingFreed(),
+  });
+  const held = (): boolean => staging.held();
+  const probes = probeDeskFor(cfg, seams.probeRunner ?? null, undefined, held);
   const svc = new TestboxService({
     settings, rows: readRepoRows(cfg.repos), sys,
     probe: () => reflinkProbe(reflinkProbeDir(cfg.root), short), mirror: mirrorOps(git),
@@ -470,13 +485,14 @@ export function serviceFor(cfg: TestboxConfig, release: string, exit: (code: num
     // changes and writes `tools.json` only after that start (spec 2026-11-22 §2.5).
     pristine: {
       settings: pristineSettings(cfg.lines, durationMs), inputs: seams.inputs ?? ((m, id, paths, optional) => runTreeFiles(git, m, id, paths, optional)),
-      node: () => tools.node() ?? process.versions.node, platform: `${process.platform}-${process.arch}`,
+      node, platform: `${process.platform}-${process.arch}`,
     },
-    probes: probeDeskFor(cfg, seams.probeRunner ?? null),
+    probes,
     // Spec 2026-11-22 PR 3b: the capture's tools are the current set's when each capture starts, and it starts only while
     // the box admits work (gate G2).
-    captures: captureDeskFor(cfg, { ...seams.capture, release: facts.release, toolsPath: () => tools.bin(), admitting: () => tools.admitting() }),
-    kits: kitDeskFor(cfg, seams.box?.now, undefined, sys),
+    captures: captureDeskFor(cfg, { ...seams.capture, release: facts.release, toolsPath: () => tools.bin(), admitting: () => tools.admitting(), held }),
+    kits: kitDeskFor(cfg, seams.box?.now, undefined, sys, held),
+    staging,
     // Kit wave 23: the compiled module the CLI's sign-in needs, built for this release once the box holds the checked CLI.
     terminal: { tree: release, held: () => holdsCheckedTwg(cfg.root, TWG_MANIFEST.id) },
     // D-8907: a submission queued while a drain has the queue on disk goes there at once; a cancel for a run on disk

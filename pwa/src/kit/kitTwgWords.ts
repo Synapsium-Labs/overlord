@@ -116,6 +116,9 @@ export const twgPollMsOf = (waiting: boolean): number | null => (waiting ? TWG_P
 
 // ─── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Which tap places the key: Repair refuses while the box runs another release than the one last installed, and Apply release shows only then. */
+const KEY_CURE = 'On the test box card, press Apply release if it is offered, otherwise Repair. If the card could not read the last install, read it again first. A box set up by hand must be connected on that card first.';
+
 /** Keyed by the twg vocabulary, so a word added to `TWG_REFUSALS` without a sentence is a compile error. */
 export const TWG_REFUSAL_WORDS: Readonly<Record<TwgRefusal, string>> = {
   'twg-input-refused': 'An input was not in the form the Atlassian CLI takes.',
@@ -130,6 +133,16 @@ export const TWG_REFUSAL_WORDS: Readonly<Record<TwgRefusal, string>> = {
   'twg-release-mismatch': 'This is not the version of the CLI that this server pins.',
   'twg-box-not-applied': 'The test box has not applied its release yet. Press Apply release on the test box card, then try again.',
   'twg-staging-unpassed': 'The staging test has not passed for this version.',
+  'twg-signing-off': "This server's signing is switched off, so nothing can be sent to the test box.",
+  'twg-box-key-missing': `The test box does not hold this server's key. ${KEY_CURE}`,
+  'twg-box-key-mismatch': `The test box holds another server's key. ${KEY_CURE}`,
+  'twg-pty-missing': 'The test box has not built the terminal module of its release. Its card says why; try again once it has.',
+  'twg-box-busy': 'The test box is busy with a test run, a capture or an update. Wait, then try again.',
+  'twg-box-unwritable': "The test box could not write the run's files, or clear the last run's. On the test box card, press Apply release if it is offered, otherwise Repair. Then try again.",
+  'twg-box-unreadable': "The test box's service could not read what the run shows, so the run was stopped. The service must be restarted since its last release was applied: on the test box card, press Apply release if it is offered, otherwise Repair. Then try again.",
+  'twg-staging-stopped': 'The run was stopped before its code was shown.',
+  'twg-contract-unmeasured': "The CLI's answers are not recorded for every operation of this version, so there is nothing to test against.",
+  'twg-frame-refused': "The test box did not accept this server's request. Try again.",
   'twg-usage': 'The Atlassian CLI did not accept what the server asked it to do.',
   'twg-sign-in-unreadable': "The Atlassian CLI's sign-in prompt could not be read. Try again.",
   'twg-unreadable': 'The Atlassian CLI, or its answer, could not be read. Try again.',

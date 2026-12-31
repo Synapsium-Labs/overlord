@@ -8,11 +8,11 @@
 # (its old addresses, or none on a fresh boot), and the script exits 1 after the transaction so the unit says so. A row
 # the loaded table holds no two sets for is left out of the transaction: with no name either it waits for the installer
 # and is no fault, and with a name the script exits 1 too. It
-# touches no rule and no cgroup set, and reads no config file and no test box variable. Every system call goes
+# touches no rule, no cgroup set and not the staging run's site (`twgsite`, which twg-staging-net opens and closes), and reads no config file and no test box variable. Every system call goes
 # through one seam, TB_SYS (empty on a box), so the tests run it against a fixture resolver and firewall.
 set -uo pipefail
 
-ROWS=(github registry release nodejs chrome osmirror twg)
+ROWS=(github registry release nodejs chrome osmirror twgfiles twg twgapi)
 _sys() { if [ -n "${TB_SYS:-}" ]; then "$TB_SYS" "$@"; else "$@"; fi; }
 die() { printf 'ccrc-testbox-egress: %s\n' "$*" >&2; exit 2; }
 

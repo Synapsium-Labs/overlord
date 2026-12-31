@@ -4,7 +4,7 @@
  * (the caller is the server itself and its inputs are built, not parsed): take one call from the lane, read the
  * slot's key, for a write ask the policy as the ccrc actor and journal a `pending` row, call Linear, shape the answer,
  * settle the journal and the rate service (`oneCallOutcome`: one call spent, and a `rate-limited` answer, a 429 or a
- * RATELIMITED body, closes the slot for its wait).
+ * RATELIMITED body, closes the slot for its wait, or this lane only when Linear says one endpoint's own limit was met).
  *
  * L4 DELIVERY, inert until wave 3: nothing calls it yet. It NEVER THROWS: a thrown fetch is `unreachable`.
  *
@@ -20,7 +20,7 @@ import {
 import {
   ccrcActor, type LinearJournal, type LinearJournalCode, type LinearPendingInput, type LinearSettledOutcome,
 } from './journal.js';
-import type { LinearAnswerRefusalWord } from './ops.js';
+import { linearErrorSays, type LinearAnswerRefusalWord } from './ops.js';
 import type { CcrcPass, LinearWriteAsk, LinearWritePolicy } from './policy.js';
 import { askWithDeadline } from './policyPoint.js';
 import { oneCallOutcome, type LinearRateTaker } from './rate.js';
@@ -79,6 +79,8 @@ export type CcrcOpOutcome =
      *  `success`. The word stays `unreachable` (spec §6.8's rule, unchanged for every other reader); this marks it apart from a
      *  transport failure, which never carries it. Set only on that answer, never on a timeout, a rate limit or a thrown fetch. */
     outsideTable?: true;
+    /** Linear's own words for the refusal (`linearErrorSays`: one line, masked, bounded), when its answer held any. Never journaled. */
+    said?: string;
     /** `keepBody` only: the body Linear answered, when one arrived (a refused 200, a 4xx `errors` body). */
     body?: unknown;
     /** `keepBody` only: the HTTP status of the response, when one arrived. */
@@ -121,7 +123,7 @@ async function run(deps: CcrcCallDeps, ask: CcrcOpAsk): Promise<CcrcOpOutcome> {
   const take = deps.rate.take({ lane: ask.lane, slot: ask.slot, calls: 1 });
   if (!take.ok) return { ok: false, word: 'rate-limited', retryAfterS: take.retryAfterS, from: 'share' };
   /** The one call this op made, as the rate service reads it (`oneCallOutcome`); null while none has gone out. */
-  let sent: { ok: boolean; reason?: string; retryAfterS?: number } | null = null;
+  let sent: { ok: boolean; reason?: string; retryAfterS?: number; endpoint?: true } | null = null;
   try {
     const k = await readLinearSlotKey(deps.ccrcDir, ask.slot);
     if (k.kind !== 'key') return { ok: false, word: 'not-configured', maybeSent: false };
@@ -188,9 +190,11 @@ async function run(deps: CcrcCallDeps, ask: CcrcOpAsk): Promise<CcrcOpOutcome> {
       journalEnd(outcome, shaped.word, null, decisionId);
       // D-9132: a body was received and shaped, and its answer is outside the closed table (or not `success`): `unreachable` in word.
       const outsideTable = shaped.word === 'unreachable' ? { outsideTable: true as const } : {};
+      const says = linearErrorSays(body);
+      const said = says === null ? {} : { said: says };
       return shaped.detail === undefined
-        ? { ok: false, word: shaped.word, maybeSent: write && outcome === 'unknown', ...outsideTable, ...kept(body) }
-        : { ok: false, word: shaped.word, maybeSent: write && outcome === 'unknown', detail: shaped.detail, ...outsideTable, ...kept(body) };
+        ? { ok: false, word: shaped.word, maybeSent: write && outcome === 'unknown', ...outsideTable, ...said, ...kept(body) }
+        : { ok: false, word: shaped.word, maybeSent: write && outcome === 'unknown', detail: shaped.detail, ...outsideTable, ...said, ...kept(body) };
     };
     if (!r.ok) {
       if (r.reason === 'rate-limited') {

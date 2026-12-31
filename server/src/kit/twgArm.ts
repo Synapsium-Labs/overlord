@@ -43,7 +43,11 @@ export type TwgArmCause =
   | 'twg-binary-unplaced' | 'twg-binary-mismatch' | 'twg-binary-unmeasured'
   | 'twg-contract-missing' | 'twg-contract-unmeasured'
   | 'twg-upgrade-required' | 'twg-policy-unmeasured'
-  | 'twg-staging-unpassed';
+  | 'twg-staging-unpassed'
+  | 'twg-network-unreachable' | 'twg-network-unmeasured';
+
+/** Whether this server reached the hosts the standing pass used (`twgNetwork.ts#twgNetworkOf`), with the ones that did not answer. */
+export type TwgNetworkFact = { kind: 'answered' | 'unmeasured' } | { kind: 'unreachable'; hosts: readonly string[] };
 
 export interface TwgArmFacts {
   host: TwgHost;
@@ -57,9 +61,11 @@ export interface TwgArmFacts {
   policy: { kind: 'unmeasured' | 'clear' | 'warn' | 'refuse' };
   /** `twgStagingPassed` over the staging record. */
   stagingPassed: boolean;
+  network: TwgNetworkFact;
 }
 
-export type TwgArmVerdict = { kind: 'ok' } | { kind: 'refused'; causes: readonly TwgArmCause[] };
+/** `hosts`: the ones that did not answer, beside `twg-network-unreachable` alone. */
+export type TwgArmVerdict = { kind: 'ok' } | { kind: 'refused'; causes: readonly TwgArmCause[]; hosts?: readonly string[] };
 
 /** The arm verdict: every cause that stands, in the order above, or ok. */
 export function twgArmOf(f: TwgArmFacts): TwgArmVerdict {
@@ -74,7 +80,10 @@ export function twgArmOf(f: TwgArmFacts): TwgArmVerdict {
   else if (f.contract.holds === 'unmeasured') causes.push('twg-contract-unmeasured');
   if (f.policy.kind === 'refuse') causes.push('twg-upgrade-required');
   else if (f.policy.kind === 'unmeasured') causes.push('twg-policy-unmeasured');
+  // The network is a pass's own, so without one there is nothing to say of it.
   if (!f.stagingPassed) causes.push('twg-staging-unpassed');
+  else if (f.network.kind === 'unmeasured') causes.push('twg-network-unmeasured');
+  else if (f.network.kind === 'unreachable') return { kind: 'refused', causes: [...causes, 'twg-network-unreachable'], hosts: f.network.hosts };
   return causes.length === 0 ? { kind: 'ok' } : { kind: 'refused', causes };
 }
 
@@ -113,4 +122,9 @@ export const TWG_ARM_CAUSE_TEXT: Readonly<Record<TwgArmCause, string>> = {
   'twg-upgrade-required': 'Atlassian\'s update policy refuses the pinned release',
   'twg-policy-unmeasured': 'Atlassian\'s update policy could not be read',
   'twg-staging-unpassed': 'the staging acceptance has not passed for this manifest',
+  'twg-network-unreachable': 'the server cannot reach every Atlassian host the staging run used',
+  'twg-network-unmeasured': 'the server has not tried the Atlassian hosts of this staging pass; Check on the Kit page does',
 };
+/** Every cause's sentence, in the verdict's order, with the hosts that did not answer named in theirs. */
+export const twgArmCauseTexts = (v: TwgArmVerdict & { kind: 'refused' }): string[] =>
+  v.causes.map((c) => (c === 'twg-network-unreachable' && v.hosts !== undefined ? `${TWG_ARM_CAUSE_TEXT[c]} (${v.hosts.join(', ')})` : TWG_ARM_CAUSE_TEXT[c]));

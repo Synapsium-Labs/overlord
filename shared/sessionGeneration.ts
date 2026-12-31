@@ -46,6 +46,7 @@ const NOT_VERIFIED_MAP = {
   'not-judged': 'probing, an answer was graded unmeasured',
   'facts-unread': 'probing, the deadline passed and the facts of the card never read',
   'switch-changed': 'probing, the renewal switch was changed over an open question',
+  'no-live-check': 'renewal is live, and no live check has verified the running generation',
 } as const;
 export type NotVerifiedWord = keyof typeof NOT_VERIFIED_MAP;
 export const NOT_VERIFIED_WORDS = Object.keys(NOT_VERIFIED_MAP) as NotVerifiedWord[];
