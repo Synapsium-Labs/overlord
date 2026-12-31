@@ -997,14 +997,7 @@ const progress = String.fromCodePoint(128994) + ' Checking';
 const complete = workTurn(progress, identity);
 const prior = [user(9, 'earlier prompt', identity), asst(10, [text('earlier answer')], identity)];
 
-// @promise OVD-S156
-it.each<[string, Array<Rec | string>]>([
-  ['both identifiers missing', workTurn(progress, {})],
-  ['generation missing', workTurn(progress, { sessionId: identity.sessionId })],
-  ['session missing', workTurn(progress, { generation: identity.generation })],
-  ['empty session and null generation', workTurn(progress, { sessionId: '', generation: null })],
-  ['malformed interior row', [...complete.slice(0, 2), '{"type":"assistant",', ...complete.slice(2)]],
-])('Preserves the entire reply without a fold for %s', (_reason, source) => {
+function expectUnfolded(source: Array<Rec | string>): void {
   const binaries = jqBinaries();
   expect(binaries.length).toBeGreaterThan(0);
   for (const jq of binaries) {
@@ -1013,6 +1006,31 @@ it.each<[string, Array<Rec | string>]>([
     expect(row).not.toHaveProperty('work');
     expect(JSON.stringify(row)).not.toContain('omit');
   }
+}
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when both identifiers are missing', () => {
+  expectUnfolded(workTurn(progress, {}));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the generation is missing', () => {
+  expectUnfolded(workTurn(progress, { sessionId: identity.sessionId }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the session is missing', () => {
+  expectUnfolded(workTurn(progress, { generation: identity.generation }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for an empty session and null generation', () => {
+  expectUnfolded(workTurn(progress, { sessionId: '', generation: null }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for a malformed interior row', () => {
+  expectUnfolded([...complete.slice(0, 2), '{"type":"assistant",', ...complete.slice(2)]);
 });
 
 // @promise OVD-S156
