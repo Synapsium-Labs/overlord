@@ -446,6 +446,13 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     expect((await sendPrompt(d, ID, 'one more message', {})).ok).toBe(false); expect(keysOf(t)).toBe('line'); t.look = null; t.box = two; t.keys.length = 0;
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
+  it.each([['cleared it', 'replace', ''], ['saved it, and could not give it back', 'stash', 'their words']] as const)('nor once another send %s and typed nothing', async (_n, onDraft, meanwhile) => {
+    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two);
+    const stillMeant = (now: string) => { if (now !== 'typing') return 'go' as const; t.box = meanwhile; return 'stop' as const; };
+    expect(await sendPrompt(d, ID, 'one more message', { onDraft, stillMeant })).toMatchObject({ ok: false, error: 'target-moved' });
+    expect(t.lines).not.toContain('one more message'); t.keys.length = 0; t.box = two;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  });
   it('what an earlier send left counts no more once another send typed', async () => {
     const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';
     expect(await sendPrompt(d, ID, 'something else entirely, sent since', {})).toEqual({ ok: true });

@@ -819,6 +819,7 @@ async function clearBox(
   const deadline = now() + opts.budgetMs;
   let rows = rowsShown(opts.from);
   let capped = atRowCap(opts.from);
+  leftBy(d.queue).delete(id);
   await d.tmux.sendKey(id, 'C-u');
 
   for (let i = 1; ; i++) {
@@ -1241,13 +1242,6 @@ function leftBy(queue: KeyedQueue): Map<string, string> {
   leftInBox.set(queue, map);
   return map;
 }
-/** `tmux`, with `pressed` told before each key and each typed line. */
-function tellingKeys(tmux: Tmux, pressed: () => void): Tmux {
-  const told = Object.create(tmux) as Tmux;
-  told.sendKey = (...a) => { pressed(); return tmux.sendKey(...a); };
-  told.sendLiteral = (...a) => { pressed(); return tmux.sendLiteral(...a); };
-  return told;
-}
 const rowsKey = (ansiPane: string): string => {
   const lines = ansiPane.split('\n');
   const span = boxSpanOf(lines);
@@ -1396,6 +1390,7 @@ async function stashDraft(
   // budget) is handed to `giveBackStash`. No stash was held a line above, so one held afterwards is this draft.
   carry.held = { text, turnWasRunning };
   // Step 3.
+  leftBy(d.queue).delete(id);
   await d.tmux.sendKey(id, STASH_KEY);
   // Step 4. `stash()` either ran whole or did not run, so a box that never reads empty still holds the draft.
   for (let i = 0; i < STASH_TRIES; i++) {
@@ -1692,7 +1687,7 @@ async function typeStopOf(d: SendDeps, id: string, at: Pick<TypeStop, 'line' | '
  * as they always have.
  */
 export function sendPrompt(
-  deps: SendDeps,
+  d: SendDeps,
   id: string,
   text: string,
   opts: { onDraft?: OnDraft; attachments?: readonly string[]; resumeIfOwn?: boolean | 'whole';
@@ -1710,8 +1705,7 @@ export function sendPrompt(
            *  the Enter it stopped. The caller knows which moment it answered. */
           stillMeant?: (at: SendMoment) => 'go' | 'stop' } = {},
 ): Promise<SendResult> {
-  const left = leftBy(deps.queue);
-  const d: SendDeps = { ...deps, tmux: tellingKeys(deps.tmux, () => { left.delete(id); }) };
+  const left = leftBy(d.queue);
   const sleep = d.sleep ?? defaultSleep;
   const onDraft: OnDraft = opts.onDraft ?? 'refuse';
   // Computed up front, from `text`/`attachments` alone — independent of the
@@ -1813,7 +1807,9 @@ export function sendPrompt(
           now = await d.tmux.captureAnsi(id);
         }
         if (now !== null && own.holds(now)) {
-          return moved(again ? 'enter-again' : 'enter') ? { press: false, refused: TARGET_MOVED } : { press: true };
+          if (moved(again ? 'enter-again' : 'enter')) return { press: false, refused: TARGET_MOVED };
+          left.delete(id);
+          return { press: true };
         }
         if (again) return { press: false, refused: null };
         if (now === null) return { press: false, refused: { ok: false, error: 'not-alive' } };
@@ -1965,6 +1961,7 @@ export function sendPrompt(
     if (moved('typing')) return TARGET_MOVED;
     if (opts.beforeTyping?.() === 'stop') return TARGET_MOVED;
     let at: Pick<TypeStop, 'line' | 'why'> | null = null;
+    left.delete(id);
     if (!(await typeComposedLines(d.tmux, id, parts, (s) => {
       at = s;
       if (s.line === 'later') carry.typed = [...carry.typed, '']; // the line break before the line that failed
