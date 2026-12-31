@@ -33,7 +33,7 @@ function BoundChat({ sessionId, port }: { readonly sessionId: string; readonly p
     }
     if (next.status !== prev.status && next.status !== null) onFrame({ type: 'status', status: next.status, statusUpdatedAt: next.statusUpdatedAt });
   }), [store]);
-  return <OverlordChat port={port} live={live} subscribe={subscribe} working={working} />;
+  return <OverlordChat port={port} live={live} liveSessionId={sessionId} subscribe={subscribe} working={working} />;
 }
 
 /** Part 7. With no bound session the thread still reads (it answers `none` after a retire), with no live rows. */

@@ -158,13 +158,13 @@ export function ChatReply({ entry }: { entry: ReplyEntry }): ReactNode {
   const character = useCharacter();
   useReplySeen(row.id, ref, replyReceiptWatched(response));
   return (
-    <div className="oc-reply" role="group" aria-label={savedName === null ? `Overlord reply ${row.id}` : `${isolatedName(savedName)} reply ${row.id}`} ref={ref}>
+    <div className="oc-reply" role="group" aria-label={savedName === null ? `Overlord reply ${row.id}` : `${isolatedName(savedName)} reply ${row.id}`}>
       <div className="tm-author">
         <span aria-hidden="true"><Character character={character} mood="neutral" scale={1} play={false} label="Overlord" /></span>
         <strong>{savedName === null ? 'The Overlord' : isolatedName(savedName)}</strong>
         <time title={new Date(row.at).toLocaleString()}>{new Date(row.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
       </div>
-      <ReplyBody key={row.term + ':' + row.entryUuid} text={row.text} work={row.cut ? undefined : row.work} />
+      <ReplyBody key={row.term + ':' + row.entryUuid} text={row.text} entry={entry} proseRef={ref} />
       {(row.cut || row.offRecord) && (
         <p className="oc-reply-marks">
           {row.offRecord && <span className="oc-mark">{OFF_RECORD_WORDS}</span>}

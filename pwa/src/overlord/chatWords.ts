@@ -24,6 +24,7 @@
 // It is read only through the readers that already exist (`buildChatItems`, the history door's items), so another harness
 // changes those readers, not this file.
 import type { SessionStatus, SessionStreamMsg } from '../../../shared/api';
+import { replyWork } from '../../../shared/replyWork';
 import type {
   ChatEarlierAnswer, ChatEntry, ChatOlder, ChatSendAnswer, ChatThread, ChatTicks, ReplyResponse, TickStage,
 } from '../../../shared/overlordChat';
@@ -112,8 +113,9 @@ export function turnOrigin(text: string): TurnOrigin {
 /** One row of the chat part. `entry` is the record's (a message, its server line, a divider); `live` is a transcript row that is
  *  not a user turn; the next three are what a user turn becomes; the last two are an earlier page's. No row but `entry` holding a
  *  `message` is ever drawn as the operator's words. */
+type LiveTool = Extract<ChatItem, { kind: 'tool' }>;
 export type ChatRow =
-  | { readonly kind: 'entry'; readonly key: string; readonly entry: ChatEntry }
+  | { readonly kind: 'entry'; readonly key: string; readonly entry: ChatEntry; readonly tools?: readonly LiveTool[] }
   | { readonly kind: 'live'; readonly key: string; readonly item: ChatItem }
   | { readonly kind: 'pane-turn'; readonly key: string; readonly text: string }
   | { readonly kind: 'ccrc-line'; readonly key: string; readonly name: string }
@@ -194,21 +196,63 @@ function opensTurn(item: ChatItem): boolean {
 /** A live item as the turn's one definition reads it (shared/operatorMessages.ts#replyTurnStart). */
 const turnRowOf = (item: ChatItem): ReplyTurnRow => ({ uuid: keyUuidOf(item), opens: opensTurn(item) });
 
+/** Only group calls we can still inspect on this connection. A count alone cannot
+ *  reconstruct a command, and the text before the answer may include a warning. */
+function turnTools(live: readonly ChatItem[], start: number, at: number, reply: ReplyEntry): LiveTool[] {
+  const { cut, text, work, offRecord } = reply.row;
+  if (cut || offRecord || start < 0 || !assistantUuidOf(live[at]!)) return [];
+  const evidence = replyWork(text, work);
+  if (work !== undefined && !evidence) return [];
+  const calls: LiveTool[] = [];
+  const prose: string[] = [];
+  let opened = opensTurn(live[start]!);
+  for (let i = start + 1; i <= at; i++) {
+    const row = live[i]!;
+    if (row.kind === 'divider') continue;
+    if (!opened && opensTurn(row)) { opened = true; continue; }
+    if (!opened) return [];
+    if (row.kind === 'message' && row.event.kind === 'assistant') prose.push(row.event.text);
+    else if (row.kind === 'tool' && row.use.name !== 'AskUserQuestion' && row.use.toolId
+      && row.result?.toolId === row.use.toolId && row.result.isError === false
+      && (row.result.truncatedBytes ?? 0) === 0) calls.push(row);
+    else return [];
+  }
+  if (prose.join('\n\n') !== text || new Set(calls.map(c => c.use.toolId)).size !== calls.length
+    || (evidence && evidence.toolCount !== calls.length)) return [];
+  return calls;
+}
+
 /** The live indexes a recorded reply's text stands for, besides its own row: a reply is the text of every block of its turn joined,
  *  so each live assistant text row after the turn's start and before the entry is dropped. The start is the hook's own
  *  (`replyTurnStart`, review 4237 F3): right after the previous reply's key row when the list holds it, else right after the newest
  *  row that opens a turn, else the start of the list. A notice, a typed command or a message taken in mid-turn ends no turn. Tool
- *  rows, dividers and the user turns themselves stay. `bounds`: each recorded reply's `entryUuid`, with its previous reply's key
- *  (null when the row names none). A turn with no recorded reply (one still streaming) is not in the set. */
-function liveTurnText(live: readonly ChatItem[], bounds: ReadonlyMap<string, string | null>): ReadonlySet<number> {
+ *  rows stay in place unless the matching reply can present them together.
+ *  A turn with no recorded reply (one still streaming) is not in the set. */
+function liveTurnRows(live: readonly ChatItem[], byEntry: ReadonlyMap<string, Unit>, term: number | null,
+  ambiguous: ReadonlySet<string>): ReadonlySet<number> {
   const dropped = new Set<number>();
   const done = new Set<string>();
   const rows = live.map(turnRowOf);
+  // Multiple blocks can legitimately share a row key. Leave their tools inline
+  // when that key cannot identify a single final answer or predecessor.
+  const keyCounts = new Map<string, number>();
+  for (const { uuid } of rows) if (uuid) keyCounts.set(uuid, (keyCounts.get(uuid) ?? 0) + 1);
   live.forEach((item, at) => {
     const uuid = keyUuidOf(item);
-    if (uuid === null || !bounds.has(uuid) || done.has(uuid)) return;
+    if (uuid === null || done.has(uuid)) return;
+    const unit = byEntry.get(uuid);
+    if (!unit?.reply) return;
     done.add(uuid);
-    const start = replyTurnStart(rows, at, bounds.get(uuid) ?? null);
+    const previous = unit.reply.row.previousEntryUuid ?? null;
+    const start = replyTurnStart(rows, at, previous);
+    const tools = term !== null && unit.reply.row.term === term && !ambiguous.has(uuid)
+      && keyCounts.get(uuid) === 1 && (!previous || (keyCounts.get(previous) === 1 && !ambiguous.has(previous)))
+      ? turnTools(live, start, at, unit.reply) : [];
+    const entry = unit.rows[0];
+    if (tools.length && entry?.kind === 'entry') {
+      unit.rows[0] = { ...entry, tools };
+      for (let i = start + 1; i < at; i++) if (live[i]!.kind === 'tool') dropped.add(i);
+    }
     for (let i = start + 1; i < at; i += 1) if (assistantUuidOf(live[i]!) !== null) dropped.add(i);
   });
   return dropped;
@@ -221,21 +265,27 @@ function liveTurnText(live: readonly ChatItem[], bounds: ReadonlyMap<string, str
  *  - a message id is drawn once, whatever both sources say; a nudge naming an id the page does not hold is a link row;
  *  - a recorded reply whose `entryUuid` is a live assistant row TAKES THAT ROW'S PLACE: one row, the recorded reply, and the other
  *    live rows of the same record (two text blocks share a uuid) are not drawn; nor is any live assistant text row of the same
- *    turn (`liveTurnText`: the reply is the turn's whole text, so those words would show twice); a reply with no live row sits by time, as a
+ *    turn (`liveTurnRows`: the reply is the turn's whole text, so those words would show twice); a reply with no live row sits by time, as a
  *    message does; a reply id is drawn once, and not at all when `drawnReplies` (an earlier page's) already holds it;
  *  - every other user turn is a ccrc line or a pane turn, never the operator's words. */
-export function mergeLive(thread: readonly ChatEntry[], live: readonly ChatItem[], drawnReplies: ReadonlySet<number> = NO_IDS): readonly ChatRow[] {
+export function mergeLive(thread: readonly ChatEntry[], live: readonly ChatItem[], drawnReplies: ReadonlySet<number> = NO_IDS,
+  liveTerm: number | null = null): readonly ChatRow[] {
   const units = unitsOf(thread, drawnReplies);
   const byId = new Map<number, Unit>();
   const byEntry = new Map<string, Unit>();
+  const ambiguous = new Set<string>();
   for (const u of units) {
     if (u.id !== null) byId.set(u.id, u);
-    if (u.reply !== undefined && !byEntry.has(u.reply.row.entryUuid)) byEntry.set(u.reply.row.entryUuid, u);
+    if (u.reply !== undefined) {
+      const uuid = u.reply.row.entryUuid;
+      if (byEntry.has(uuid)) ambiguous.add(uuid);
+      else byEntry.set(uuid, u);
+    }
   }
   const placed = new Set<Unit>();
   const seen = new Set<number>();
   const out: { at: number | null; rows: ChatRow[] }[] = [];
-  const turnText = liveTurnText(live, new Map([...byEntry].map(([key, u]): [string, string | null] => [key, u.reply?.row.previousEntryUuid ?? null])));
+  const turnText = liveTurnRows(live, byEntry, liveTerm, ambiguous);
   for (const [at, item] of live.entries()) {
     if (turnText.has(at)) continue;
     const turns = userTurnsOf(item);

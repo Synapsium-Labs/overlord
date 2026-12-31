@@ -1,21 +1,27 @@
-import { useState } from 'react';
+import { createContext, useContext, useId, useState, type ReactNode, type Ref } from 'react';
 import { Button, Icon } from '@overlord/ui';
-import { replyWork, type ReplyWork } from '../../../shared/replyWork';
+import { replyWork } from '../../../shared/replyWork';
+import type { ChatEntry } from '../../../shared/overlordChat';
 import { ReplyMarkdown } from '../lib/markdown';
 
-/** The full row stays intact for copy, receipts and historical replay. */
-export function ReplyBody({ text, work }: { text: string; work?: ReplyWork }) {
+export const ReplyTools = createContext<ReadonlyMap<ChatEntry, ReactNode[]>>(new Map());
+
+/** Only the prose is observed for a read receipt. An expanded result can fill the viewport. */
+export function ReplyBody({ text, entry, proseRef }: { text: string; entry: ChatEntry; proseRef?: Ref<HTMLDivElement> }) {
   const [expanded, setExpanded] = useState(false);
-  const verified = replyWork(text, work);
-  if (!verified) return <div className="oc-reply-text"><ReplyMarkdown text={text} /></div>;
-  const { answerAt, toolCount } = verified;
-  const chars = Array.from(text);
+  const id = useId();
+  const tools = useContext(ReplyTools).get(entry);
+  const work = entry.kind === 'reply' && !entry.row.cut && !entry.row.offRecord ? entry.row.work : undefined;
+  const count = tools?.length ?? replyWork(text, work)?.toolCount;
+  const label = count === 1 ? '1 tool call' : count + ' tool calls';
   return <>
-    <Button variant="ghost" size="fit" className="oc-work" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      <Icon name="chevron-right" />
-      {toolCount} {toolCount === 1 ? 'tool call' : 'tool calls'}
-    </Button>
-    {expanded && <div className="oc-reply-text oc-steps"><ReplyMarkdown text={chars.slice(0, answerAt - 2).join('')} /></div>}
-    <div className="oc-reply-text"><ReplyMarkdown text={chars.slice(answerAt).join('')} /></div>
+    {tools?.length ? <>
+      <Button variant="ghost" size="fit" className="oc-work" aria-expanded={expanded} aria-controls={id}
+        onClick={() => setExpanded(open => !open)}>
+        <Icon name="chevron-right" />{label}
+      </Button>
+      <div id={id} className="oc-steps" hidden={!expanded}>{expanded && tools}</div>
+    </> : count ? <p className="oc-quiet">{label} · Details unavailable</p> : null}
+    <div ref={proseRef} className="oc-reply-text"><ReplyMarkdown text={text} /></div>
   </>;
 }
