@@ -615,21 +615,38 @@ def tr_launch($rows; $uses; $p): $uses[.] as $i
       end
     end;
 def reply_carries_max: 64;
+# The normal receipt reader skips damaged lines. Even a complete-looking turn
+# can then be missing a whole call/result pair. For candidate summaries only,
+# check the raw suffix back to the prompt, ignoring a clipped older prefix.
+def tr_intact($w; $opening):
+  ($w | split("\n")) as $lines
+  | def scan($i):
+      if $i < 0 then false
+      elif $lines[$i] == "" then scan($i - 1)
+      else ([$lines[$i] | try fromjson catch null][0]) as $row
+      | if ($row | type) != "object" then false
+        elif $row.uuid == $opening.uuid then $row == $opening
+        else scan($i - 1) end
+      end;
+  scan(($lines | length) - 1);
+def tr_work_uuid: tr_isuuid and (split("-") | map(length)) == [8,4,4,4,12];
 # Only explicitly marked commentary can be folded. Validate the alternating tool
 # batches without keeping inputs, results or reasoning in the report.
-def tr_work($rows; $p):
+def tr_work($w; $rows; $p):
   # A reply key points to the previous answer. The fallback points to the
   # opening prompt itself. Require one real prompt before the work in both
   # cases, without changing the wider receipt and privacy window.
   (if $rows[$p].type == "assistant" then $p + 1 else $p end) as $start
   | $rows[$start] as $opening
   | $rows[$start + 1:] as $turn
-  | if ($opening | .type == "user" and prompt and (.uuid | tr_isuuid)) != true
+  | if ($opening | .type == "user" and prompt and (.uuid | tr_work_uuid)) != true
+    or ($opening.sessionId | tr_work_uuid | not)
+    or ($opening.generation | type != "number" or . < 1 or . > 9007199254740991 or . != floor)
     or ([$turn[].uuid] | index($opening.uuid)) != null
     or ([$opening.sessionId, $opening.generation] != [$turn[0].sessionId, $turn[0].generation])
   then null else
   if ($turn | length) < 3 or ($turn | length) % 2 != 1
-    or ([$turn[].uuid | select(tr_isuuid)] | unique | length) != ($turn | length)
+    or ([$turn[].uuid | select(tr_work_uuid)] | unique | length) != ($turn | length)
     or ([$turn[] | [.sessionId, .generation]] | unique | length) != 1
     or ([$turn[] | select(.isApiErrorMessage == true or .isCompactSummary == true)] | length) > 0
     or $turn[-1].type != "assistant" or $turn[-1].message.stop_reason != "end_turn"
@@ -650,6 +667,7 @@ def tr_work($rows; $p):
     | ([$turn[:-1][] | select(.type == "assistant") | tr_texts[] | select(tr_nonblank)] | join("\n\n")) as $work
     | if ($batches | index(null)) != null or $work == "" or ($ids | length) > 65535
         or ($ids | unique | length) != ($ids | length)
+        or (tr_intact($w; $opening) | not)
       then null else {answerAt: (($work | length) + 2), toolCount: ($ids | length)} end
   end end;
 def tr_turn($w; $k):
@@ -667,7 +685,7 @@ def tr_turn($w; $k):
         | [$rows[$p + 1:][] | tr_notices[] | tr_launch($rows; $uses; $p)] as $l
         | ([$l[] | .key | select(. != null)] | unique) as $c
         | {entryUuid: $a[-1].uuid, text: ($t | join("\n\n")),
-              work: (try tr_work($rows; $p) catch null),
+              work: (try tr_work($w; $rows; $p) catch null),
               answers: ([$rows[$p:][] | ((select(.type == "user" and prompt) | tr_texts[]),
                 (select(tr_absorbed) | .attachment.prompt | select(type == "string"))) | split("\n")[] | nudge] | unique),
               opener: (if ($o | length) > 0 and ($o[-1] | .type == "user" and prompt)
