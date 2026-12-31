@@ -12,12 +12,14 @@ slice: rehearsal-results
 slice: restart-when-idle
   scenarios: TBD-busy-restart-waits, TBD-busy-limit, TBD-first-prompt-idle, TBD-nothing-lost
 slice: one-session-live
-  scenarios: TBD-one-session-only, TBD-named-stays-named, TBD-recreated-session, TBD-unreadable-scope, TBD-older-build, TBD-turn-off, TBD-off-ends-busy-wait, TBD-everyone-refused, TBD-everyone-accepted, TBD-scope-shown, TBD-old-off-stays-off, TBD-old-live-states-no-reach, TBD-old-live-over-everyone, TBD-old-live-running, TBD-old-live-keeps-level, TBD-everyone-survives-restart, TBD-restart-pauses, TBD-paused-keeps-chat, TBD-paused-keeps-level, TBD-restart-keeps-work, TBD-restart-before-call, TBD-confirm-again, TBD-old-confirmation, TBD-confirmation-other-choice, TBD-confirmation-named-again, TBD-off-keeps-read, TBD-prompt-after-off, TBD-late-press, TBD-accepted-press-known, TBD-lost-reply, TBD-switch-ends-waiting, TBD-press-old-conversation, TBD-scope-change-told, TBD-rename-keeps-restarted, TBD-old-screen-scope, TBD-old-screen-live, TBD-old-screen-after-verified, TBD-quiz-cannot-widen, TBD-quiz-no-baseline, TBD-start-consent-cannot-widen, TBD-neighbours-unchanged
+  scenarios: TBD-one-session-only, TBD-named-stays-named, TBD-recreated-session, TBD-unreadable-scope, TBD-unreadable-keeps-level, TBD-older-build, TBD-turn-off, TBD-off-ends-busy-wait, TBD-everyone-refused, TBD-scope-shown, TBD-old-off-stays-off, TBD-old-live-states-no-reach, TBD-old-live-running, TBD-old-live-keeps-level, TBD-restart-pauses, TBD-paused-keeps-chat, TBD-paused-keeps-level, TBD-restart-keeps-work, TBD-restart-before-call, TBD-confirm-again, TBD-old-confirmation, TBD-confirmation-other-choice, TBD-confirmation-named-again, TBD-off-keeps-read, TBD-prompt-after-off, TBD-late-press, TBD-accepted-press-known, TBD-lost-reply, TBD-switch-ends-waiting, TBD-press-old-conversation, TBD-scope-change-told, TBD-rename-keeps-restarted, TBD-old-screen-scope, TBD-old-screen-live, TBD-quiz-cannot-widen, TBD-quiz-no-baseline, TBD-start-consent-cannot-widen, TBD-neighbours-unchanged
 ```
 
 ## Delivery
 
-The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. If the pause rule is approved, `one-session-live` also modifies RNCK-3, OVD-S224 and RNCK-6. Every other scenario is new.
+The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. `one-session-live` also modifies RNCK-3 and OVD-S224 (a paused choice, a Live without its reach and an unreadable choice count as live for authority) and RNCK-6 (the pause at every server start). Every other scenario is new.
+
+Section 3.2.1 (C85), "Set these live too", of `docs/superpowers/specs/2026-11-09-overlord-design.md` disagrees with the rule that the start consent never writes the renewal switch. It is updated once `one-session-live` is built, not before.
 
 Every step uses disposable fixtures. No step renews, restarts or clears a live session.
 
@@ -53,3 +55,11 @@ A census in `overlord-consent.test.ts` holds `CONSENT_LANES` (`shared/overlord-c
 - At which moment the named session is judged for the quiz.
 - Scenarios for an owed or a failed check during a pause, for other sessions staying unchanged in a pause or at a Live without a reach, and for the choices offered from there.
 - Whether the reminder follows a first prompt typed after Off, and where a change that is "announced once" is announced.
+- More tests state an old rule than the table above lists. For Off: `continuity-generation-machine.test.ts` with `sim/renewalDeciderSets.ts`, `continuity-renewal-feed.test.ts` with `sim/renewalActSets.ts`, and `continuity-owed-check.test.ts`. For a Live with no reach: every server test that stores one with a bare `setLaneArm`. For the start consent: `pwa/test/settings-overlord-consent.test.tsx` and `pwa/test/overlord-consent-confirm.test.tsx`.
+- Rules with no scenario of their own: a waiting press stays waiting while the choice cannot be read; after Off, an open round of start checks closes unless that renewal's restart already happened; the pause itself begins no debt; a press that is not accepted is answered with its reason and stores nothing.
+- Off through every other door that can set the switch: Settings Apply, a switch item and the settings export read the stored word, which stays `shadow` while a session is named. Each door ends the named session's live renewal, or says that it did not.
+- A server restart while a restart call is unanswered.
+- The operator names another session while a restart is waiting. TBD-rename-keeps-restarted covers only one that already happened.
+- What the gate of the every-session choice needs is settled in the specification, under "Later": a completed live renewal, not a passed check.
+- A renewal under way while the choice cannot be read is held: nothing is written and no call goes out. Today such a call is recorded as refused, and the renewal stops.
+- Starting or rebinding an Overlord while one session is named or paused is refused, and one that is asleep or stopped can still be restarted.
