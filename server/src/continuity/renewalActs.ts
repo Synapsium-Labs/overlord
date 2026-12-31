@@ -302,10 +302,12 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
  *  it before its first key, a failed look included. The first such refusal stores the wait on the generation, later ones write
  *  nothing, and the lane plans it again at every look, a new server's too. (A pane that never shows a turn, as with remote control
  *  on, refuses nothing for one: a gate before live renewal.) A prompt that waited begins the card's window just before its first key.
- *  Four cases leave the window running with no key pressed here. In two nothing is owed: the session is measured gone, or the
+ *  Five cases leave the window running with no key pressed here. In two nothing is owed: the session is measured gone, or the
  *  designation's own start typed the prompt. In two the prompt is lost, and the log says so, because nothing was stored of it yet:
- *  the generation cannot be read again for the first look, or the first wait cannot be written. A server that dies between the mint
- *  and that first write leaves the prompt lost too, with no line.
+ *  the generation cannot be read again for the first look, or the first wait cannot be written. The fifth takes two faults: the first
+ *  key of a prompt that had waited never starts or puts nothing in, and its wait then cannot be written again, so the prompt is lost
+ *  with its write still stored as begun. A server that dies between the mint and that first write leaves the prompt lost too, with
+ *  no line.
  *  A first key that provably put nothing in (`typedNothing`) owes the prompt again from the time it was first owed, with no window,
  *  whether it waited before or not. Where that is not proven it is never typed again, and a server that dies between the key and
  *  this write leaves it so too.

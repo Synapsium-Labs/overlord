@@ -64,11 +64,13 @@ otherwise.
 - **A go-live while the Overlord's first prompt waits** (F4 of 6773). The re-stamp clears the wait, and the go-live's own first prompt
   is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
   (#5979 with #5881) must land before the first live session.
-- **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. The switch-off cancels the
-  prompt: after it the server types nothing more, and it does not type the prompt when renewal is switched on again either. The log
-  has the generation's own line, `carded -> degraded on disarmed`, and nothing about the prompt. It always degrades: `back` spares a
-  generation that is `proven` or `uncounted`, and one that waits for its card is neither, because its mint stores it as not proven
-  and nothing proves it before the card is read. Ruled as right for now. A session
+- **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. From the next lane pass
+  that reads renewal as off or shadow, the waiting prompt is cancelled. A prompt whose pass was already running can still be typed,
+  and a switch turned back on before any pass cancels nothing (#6002). Once a pass has seen the switch off, the server types no first
+  prompt for that generation, also not when renewal is switched on again. The log has the generation's own line,
+  `carded -> degraded on disarmed`, and nothing about the prompt. That pass always degrades it: `back` spares a generation that is
+  `proven` or `uncounted`, and one that waits for its card is neither, because its mint stores it as not proven and nothing proves it
+  before the card is read. Ruled as right for now. A session
   that was already restarted is meant to finish its walk once renewal can be on for one session; that belongs to that later change.
 - **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
   server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
