@@ -948,6 +948,64 @@ it('Keeps the warning and question visible on replay even when a tool count is r
   }
 }, 90000);
 
+// Compare the live transcript with the same backlog on replay once its replies
+// are recorded. Even matching prose and a complete result cannot prove a turn.
+// @promise OVD-S156
+it('Keeps uncertain, failed and operator-facing calls inline before and after recording', async () => {
+  for (const skin of SKINS) for (const stale of [false, true]) {
+    const base = fixtureFor(3);
+    const cases = stale ? ['stale term'] : [
+      'missing work', 'invalid offset', 'wrong count', 'cut input', 'cut output', 'failed',
+      'ExitPlanMode', 'SendUserFile', 'reused first', 'reused again',
+    ];
+    const events: unknown[] = [];
+    const entries = cases.map((reason, i) => {
+      const at = 5 * i;
+      const step = 'Checking ' + reason;
+      const answer = 'Reviewed ' + reason;
+      const toolId = reason.startsWith('reused') ? 'same-call' : 'call-' + i;
+      const name = reason === 'ExitPlanMode' || reason === 'SendUserFile' ? reason : 'Bash';
+      events.push(
+        { kind: 'user', uuid: 'open-' + i, ts: ts(at), text: 'Review ' + reason },
+        { kind: 'assistant', uuid: 'step-' + i, ts: ts(at + 1), text: step },
+        { kind: 'tool_use', uuid: 'step-' + i, ts: ts(at + 1), toolId, name,
+          input: JSON.stringify({ command: 'echo ' + reason }), truncatedBytes: reason === 'cut input' ? 5 : 0 },
+        { kind: 'tool_result', ts: ts(at + 2), toolId, text: reason, isError: reason === 'failed',
+          truncatedBytes: reason === 'cut output' ? 5 : 0 },
+        { kind: 'assistant', uuid: 'answer-' + i, ts: ts(at + 3), text: answer },
+      );
+      const work = { answerAt: step.length + (reason === 'invalid offset' ? 3 : 2), toolCount: reason === 'wrong count' ? 2 : 1 };
+      return replyEntry(101 + i, Date.parse(ts(at + 3)), {
+        entryUuid: 'answer-' + i, text: step + '\n\n' + answer, ...(reason === 'missing work' ? {} : { work }),
+      });
+    });
+    const designation = stale ? { ...ROW, term: 2, designatedTerm: 2 } : ROW;
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1440 }, {
+      ...base, api: { ...base.api, '/api/overlord/designation': { ok: true, designation } },
+      socketFrames: { [`/ws/session/${SID}`]: [{ type: 'backlog', uuid: 'conv-1', offset: events.length, file: 'f', missing: false, events }] },
+    });
+    try {
+      let recorded = false;
+      await ctx.route('**/api/overlord/chat', route => route.fulfill({ json: { ...(threadOf(3) as object), entries: recorded ? entries : [] } }));
+      const chat = page.locator('.oc-chat');
+      const inline = async () => {
+        await chat.locator('.oc-pane-turn-text').filter({ hasText: 'Review ' + cases[cases.length - 1] }).waitFor({ timeout: 15000 });
+        const cards = chat.locator('.toolcard');
+        expect(await cards.count(), cases.join(', ')).toBe(cases.length);
+        for (const [i, reason] of cases.entries()) expect(await cards.nth(i).isVisible(), reason).toBe(true);
+        expect(await chat.getByRole('button', { name: /^\d+ tool calls?$/ }).count()).toBe(0);
+        expect(await chat.textContent()).not.toContain('Details unavailable');
+      };
+      await page.goto(server!.origin + '/overlord');
+      await inline();
+      recorded = true;
+      await page.reload();
+      await chat.locator('.oc-reply-text').filter({ hasText: 'Reviewed ' + cases[cases.length - 1] }).waitFor({ timeout: 15000 });
+      await inline();
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
 // An offset is evidence of a boundary, never permission to hide authored text.
 // Exercise the disclosure with real tool rows in the same turn.
 // @promise OVD-S156
