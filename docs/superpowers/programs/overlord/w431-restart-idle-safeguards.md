@@ -121,7 +121,7 @@ and leaves every other pane alone. It is a commit of its own, checked against th
 
 ## The checks that were broken once
 
-The 120 checks listed here were taken out or bent once, one at a time, in a scratch copy of the tree. Each turned at least one case red.
+The 122 checks listed here were taken out or bent once, one at a time, in a scratch copy of the tree. Each turned at least one case red.
 The list was made by hand from the diff, so a check that is not on it is not claimed. A run stopped after a few failures, so only "red" is
 recorded, not how many cases would fail.
 
@@ -142,7 +142,7 @@ recorded, not how many cases would fail.
 | Is our text still there | the slow expression again; pieces from the 12th character on; pieces from the 3rd character on; "Send it" goes by the first 24 characters | `send-whole-box` |
 | Our own chip | no closing rule needed; a row under it is no matter; offered with no closing rule | `send-whole-box` |
 | "Send it" | no closing rule needed; not asked of a chip nobody left; not asked of what was left; a chip nobody left is pressed; the record outlives its Enter; one plain row whose rule is out of view is not looked for | `send-whole-box` |
-| What a send left there | forgotten as the next send begins; a key does not forget it; typing does not forget it; not kept when a refused send gave the text back; not kept when a delivered one did | `send-whole-box` |
+| What a send left there | forgotten as the next send begins; an Enter, a clear, the stash key or typing does not forget it (one break each); not kept when a refused send gave the text back; not kept when a delivered one did | `send-whole-box` |
 | The Enter's look | no wait for our own typing; a second Enter waits too; a box out of view is not named; a session that ended is not named; a resumed text that left is not named; always `verify-failed`; a blank row after a full one refused; a blank row after any row accepted; no slack at a row's end; a slack of 20 | the sender's files |
 | Clean-up limits | 3 s for our own text; no limit for it; no limit for other text; no limit on the presses; one press a row, for a saved draft and for an attachment; a hidden row counts in a box that shows all its rows | `send-cleanup-keys`, `send` |
 | Another conversation's start | no guard in the call; an unread place in the starts goes; a lost first start goes; a judged start still counts; an older start counts; a compaction counts; a resume of the same one counts; the try is used up | `continuity-renewal-start-receipt` |
