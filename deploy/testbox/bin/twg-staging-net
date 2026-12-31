@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# The Atlassian CLI's staging unit's two privileged steps (Kit wave 23, slice 4; spec
+# docs/superpowers/specs/2026-12-23-kit-twg-test-box-design.md, sections 5.2 and 5.3), as root:
+#
+#   ExecStartPre=+twg-staging-net open <run root> <names file>
+#   ExecStopPost=+twg-staging-net close <run root>
+#
+# `open` looks every egress row up afresh, writes how many packets the unit's last firewall rule has counted, then puts the addresses of the
+# one site the start names in the site's two address sets. Any step that fails fails the unit's start, with the site closed. `close` empties
+# those two sets, whatever the run came to, removes the start's values and writes the count again. The two counts are
+# `out/twg-staging/dropped`, `before<TAB>n` and `after<TAB>n`; a count that could not be read has no line, and the run's judge takes that as
+# unmeasured.
+#
+# ONE START'S VALUES SERVE ONE RUN (D-10087). A unit that is started again by itself, with no start the server signed, finds none, and `open`
+# refuses before the site opens. A removal that fails is said, and fails the step, after the counts are written.
+#
+# A RELOAD OF THE FIREWALL begins the count again, so a count from before it says nothing. A reload that flushes the whole ruleset, as the
+# distribution's own does, empties the site's two sets as well: `close` looks at them first, and with both empty it writes no `after` line.
+# A load of the box's own file alone, which the installer makes through bin/firewall, begins the count again and keeps every set. It is not
+# noticed once the new count has reached the old one: 3 before and 3 after reads as none dropped, 3 and 8 as five. Only a smaller count says
+# that a reload came between. A settings edit is refused, or waits, while a run is on. Apply release and Repair do not ask: they load the file
+# and then restart the service, which ends the run as failed, so its count is not judged. What is left is a load by hand during a run, or a
+# run that ends in the moment between that load and the restart.
+#
+# WHO WRITES WHAT. The run root is this program's user's (root, on a box). `specs` and `out/twg-staging` are the test service's: root reads
+# one name from a file it did not write and writes one file in a directory it does not own. So each directory is entered first and checked from
+# inside, where no later rename can swap it; it and the input must be real, of the one owner the run root's own `specs` has, and writable by
+# no other user (the service's group has no other member); the name read is held to the one form a site has; and a file is made in the run
+# root and renamed into place, so root never opens a name the service can swap. The vendor's program can reach neither directory: it has a
+# user of its own.
+#
+# The system manager opens the unit's report file itself, by its name in the service's directory, as it does for the box's other units. So
+# `open` refuses a link there before the program starts, and nothing is written through one that was there already.
+#
+# Nothing is printed on standard output: that is the unit's report file, which every command of the unit writes from its start.
+# Every system call goes through one seam, TB_SYS (empty on a box), so the tests run it against a fixture firewall and resolver.
+set -uo pipefail
+export LC_ALL=C
+umask 022
+exec >&2
+
+_sys() { if [ -n "${TB_SYS:-}" ]; then "$TB_SYS" "$@"; else "$@"; fi; }
+die() { printf 'ccrc-testbox-twg-staging-net: %s\n' "$*"; exit 1; }
+
+SITE=twgsite UNIT_SET=twg_cg
+OUT=out/twg-staging INPUT=twg-staging
+
+# `owner <path> <d|->`: the owner's number, of a real directory or a regular file that no other user may write.
+owner() {
+  local mode uid
+  read -r mode _ uid _ < <(ls -ldn -- "$1" 2>/dev/null) || return 1
+  case $mode in "$2"*) ;; *) return 1 ;; esac
+  case $mode in ????????w*) return 1 ;; esac
+  printf '%s' "$uid"
+}
+# `enter <path under the run root> <owner>`: from inside that directory, checked there.
+enter() {
+  if [ -L "$root/$1" ] || ! cd -P -- "$root/$1" 2>/dev/null; then die "no directory $1 in the run root"; fi
+  if [ ! . -ef "$root/$1" ] || [ "$(owner . d)" != "$2" ]; then die "$1 is not the test service's alone"; fi
+}
+shut() { printf 'flush set inet ccrc_testbox %s_v4\nflush set inet ccrc_testbox %s_v6\n' "$SITE" "$SITE" | _sys nft -f -; }
+# The packets the unit's last rule has counted, or nothing.
+counted() { _sys nft list chain inet ccrc_testbox output 2>/dev/null | sed -n "s/^.*@$UNIT_SET counter packets \([0-9][0-9]*\) bytes .*$/\1/p" | head -n 1; }
+# Whether one of the site's sets holds an address. A set that could not be listed counts as empty.
+filled() {
+  local v
+  for v in 4 6; do
+    [ -z "$(_sys nft list set inet ccrc_testbox "${SITE}_v$v" 2>/dev/null | sed -n "/^[[:space:]]*set ${SITE}_v$v {/,/^[[:space:]]*}/{/elements = {/p}")" ] || return 0
+  done
+  return 1
+}
+# The start's values removed, by the checks `open` reads them under. None there is already done.
+spend() (
+  enter specs "$svc"
+  if [ ! -e "$INPUT" ] && [ ! -L "$INPUT" ]; then exit 0; fi
+  [ "$(owner "$INPUT" -)" = "$svc" ] || die "the start's values are not a file of the test service's alone, and were left"
+  _sys rm -f -- "./$INPUT" || die "the start's values were not removed"
+)
+# `leave <text>`: the counts' file, whole or not at all, in the directory this stands in. It is made in the run root, where the service can
+# swap no name for a link, and moved in by one rename, which replaces whatever stands there and follows nothing.
+leave() {
+  local tmp
+  tmp=$(_sys mktemp "$root/.twg-dropped.XXXXXX") || return 1
+  if printf '%s' "$1" > "$tmp" && _sys chmod 0644 "$tmp" && _sys mv -fT -- "$tmp" ./dropped; then return 0; fi
+  _sys rm -f -- "$tmp"
+  return 1
+}
+
+case ${1:-}.$# in open.3|close.2) ;; *) die "usage: twg-staging-net open <run root> <names file> | close <run root>" ;; esac
+self=$(cd -P -- "$(dirname -- "$0")" && pwd) || die "cannot find its own directory"
+root=$2
+case $root in /*) ;; *) die "not an absolute run root" ;; esac
+
+if [ "$1" = close ]; then
+  open=no closed=no spent=no
+  if filled; then open=yes; fi
+  if shut; then closed=yes; fi
+  svc=$(owner "$root/specs" d) || die "no specs directory of the test service's alone"
+  if spend; then spent=yes; fi
+  [ "$closed" = yes ] || die "the site's addresses are not closed"
+  enter "$OUT" "$svc"
+  before='' after=''
+  if [ "$(owner dropped -)" = "$(id -u)" ]; then before=$(head -c 256 -- dropped | sed -n 's/^before\t\([0-9][0-9]*\)$/\1/p' | head -n 1); fi
+  if [ "$open" = yes ]; then after=$(counted); fi
+  leave "${before:+before$'\t'$before$'\n'}${after:+after$'\t'$after$'\n'}" || die "the counts were not written"
+  [ "$spent" = yes ] || die "a start's values still stand, and could serve another run"
+  exit 0
+fi
+
+shut || die "the site's sets could not be emptied"
+svc=$(owner "$root/specs" d) || die "no specs directory of the test service's alone"
+enter specs "$svc"
+[ "$(owner "$INPUT" -)" = "$svc" ] || die "the start's values are not a file of the test service's alone"
+site=''
+while IFS=$'\t' read -r key value; do
+  [ "$key" = site ] || continue
+  [ -z "$site" ] || die "the start names two sites"
+  site=$value
+done < <(head -c 4096 -- "$INPUT")
+[[ $site =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net$ ]] || die "the start names no site under atlassian.net"
+
+# Every row afresh. A row with a name that did not resolve keeps its addresses (exit 1), which is no fault of this run's.
+"$self/egress" "$3"
+[ $? -le 1 ] || die "the egress rows were not looked up"
+
+elements=''
+for family in 4 6; do
+  list=''
+  while read -r a _; do
+    if [ "$family" = 4 ]; then [[ $a =~ ^[0-9.]+$ ]] || continue; else [[ $a =~ ^[0-9A-Fa-f:]+$ && $a == *:* ]] || continue; fi
+    case ", $list, " in *", $a, "*) ;; *) list+="${list:+, }$a" ;; esac
+  done < <(_sys getent "ahostsv$family" "$site" 2>/dev/null)
+  [ -z "$list" ] || elements+="add element inet ccrc_testbox ${SITE}_v$family { $list }"$'\n'
+done
+[ -n "$elements" ] || die "the site did not resolve"
+
+enter "$OUT" "$svc"
+[ ! -L stdout ] || die "the report file is a link"
+before=$(counted)
+leave "${before:+before$'\t'$before$'\n'}" || die "the count was not written"
+printf '%s' "$elements" | _sys nft -f - || die "nft refused the site's addresses"
+exit 0

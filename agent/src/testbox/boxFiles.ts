@@ -53,9 +53,16 @@ export const DRAIN_REQUEST_FILE = '/run/ccrc-testbox-drain/request';
 /** No file of these is longer: a longer one is not read. */
 export const BOX_FILE_MAX = 4096;
 
+/** The Atlassian CLI's staging unit's runtime directory (Kit wave 23, slice 4; `twgStagingDesk.ts` reads it): the unit's program writes there
+ *  and the system manager removes it when the unit stops. The unit file names it, and a test compares the two. */
+export const TWG_STAGING_DIR = '/run/ccrc-testbox-twg-staging';
+/** The public half of the server's key, which the admin lane places at a connect and a repair (`ccd/ccrc-testbox-admin`): one line, the
+ *  key's SPKI in base64. The box takes no signed frame without it. */
+export const SERVER_KEY_FILE = '/etc/ccrc-testbox/server-key.pub';
+
 /** Where the service's files and the request are; the entry point's are the fixed ones, a test passes a fixture's. */
-export interface BoxPaths { readonly runtimeDir: string; readonly drainRequest: string }
-export const BOX_PATHS: BoxPaths = { runtimeDir: RUNTIME_DIR, drainRequest: DRAIN_REQUEST_FILE };
+export interface BoxPaths { readonly runtimeDir: string; readonly drainRequest: string; readonly twgStagingDir: string; readonly serverKeyFile: string }
+export const BOX_PATHS: BoxPaths = { runtimeDir: RUNTIME_DIR, drainRequest: DRAIN_REQUEST_FILE, twgStagingDir: TWG_STAGING_DIR, serverKeyFile: SERVER_KEY_FILE };
 
 /** One small file as it was read: its text, proven absent, or not readable and why. Three answers, never folded: an
  *  absent file is a fact (no request, no node files), an unreadable one is no information. */

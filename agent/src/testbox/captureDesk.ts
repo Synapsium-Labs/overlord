@@ -67,6 +67,8 @@ export interface CaptureDeskDeps {
   readonly timings?: CaptureTimings;
   /** Whether the box admits work now (the tool sync's `admitting`, gate G2); absent, always. */
   readonly admitting?: () => boolean;
+  /** The box is another act's alone (the Atlassian CLI's staging run), so a capture waits, where a closed box ends it; absent, never. */
+  readonly held?: () => boolean;
   /** The builds store's prune, given the builds a capture still needs; absent, nothing. */
   readonly prune?: (inUse: readonly string[]) => void;
 }
@@ -159,6 +161,7 @@ export class CaptureDesk {
       }
       return;
     }
+    if (this.d.held?.() === true) return;
     const { state, started } = admit(this.queue, { runs: CAPTURE_SLOTS, sessionRuns: CAPTURE_SLOTS });
     this.queue = state;
     for (const e of started) {
@@ -209,6 +212,9 @@ export class CaptureDesk {
     }
     this.pump();
   }
+
+  /** The box is free again: the capture that waited for it starts. */
+  admitNow(): void { this.pump(); }
 
   /** No capture waiting or running. */
   idle(): boolean { return this.queue.waiting.length === 0 && this.queue.running.length === 0; }

@@ -837,7 +837,7 @@ describe('the server, whatever the staging run adds', () => {
 
 describe('the staging run on the server', () => {
   // @promise OVD-S241
-  it.fails('signs and sends nothing while the operator\'s switch stands, and the state read keeps the last step', async () => {
+  it('signs and sends nothing while the operator\'s switch stands, and the state read keeps the last step', async () => {
     const s = await stagingServer();
     s.signing(false);
     expect(await s.start()).toMatchObject({ error: 'twg-signing-off' });
@@ -862,7 +862,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S242
-  it.fails('refuses a start with no step-up, sign-in off, sessions here, a bad site or no contract, and asks the box nothing', async () => {
+  it('refuses a start with no step-up, sign-in off, sessions here, a bad site or no contract, and asks the box nothing', async () => {
     const good = await stagingServer();
     expect(await good.start()).toMatchObject({ status: 200, body: { ok: true } });
     expect(good.box.frames[0]).toMatchObject({ act: 'start', manifest: TWG_MANIFEST.id, start: START });
@@ -885,7 +885,7 @@ describe('the staging run on the server', () => {
   }, 120_000);
 
   // @promise OVD-S243
-  it.fails('answers the address and code to the start alone, and says them nowhere else', async () => {
+  it('answers the address and code to the start alone, and says them nowhere else', async () => {
     const s = await stagingServer();
     const answer = await s.start();
     expect(answer).toMatchObject({ status: 200, body: { ok: true, code: CODE, url: expect.stringContaining(CODE) as string } });
@@ -905,7 +905,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S240
-  it.fails('answers the box\'s own word for a key that is not this server\'s, and for a missing one', async () => {
+  it('answers the box\'s own word for a key that is not this server\'s, and for a missing one', async () => {
     const s = await stagingServer();
     for (const word of ['twg-box-key-mismatch', 'twg-box-key-missing']) {
       s.box.refusal = word;
@@ -918,7 +918,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S247
-  it.fails('ends a run the box no longer knows as cut off, stores no pass for it, and still reads a finished run\'s report', async () => {
+  it('ends a run the box no longer knows as cut off, stores no pass for it, and still reads a finished run\'s report', async () => {
     for (const earlier of [false, true]) {
       const s = await stagingServer();
       if (earlier) s.pass();
@@ -942,7 +942,7 @@ describe('the staging run on the server', () => {
   }, 90_000);
 
   // @promise OVD-S251
-  it.fails('keeps a limited run\'s report by itself, and leaves the pass and the sign-in door as they were', async () => {
+  it('keeps a limited run\'s report by itself, and leaves the pass and the sign-in door as they were', async () => {
     const s = await stagingServer();
     const full = (await s.run()).full;
     expect(full).toMatchObject({ verdict: 'passed', reasons: [] });
@@ -965,7 +965,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S252
-  it.fails('stores nothing of a report that repeats a value the operator entered, or holds a word that is on no list', async () => {
+  it('stores nothing of a report that repeats a value the operator entered, or holds a word that is on no list', async () => {
     const s = await stagingServer();
     const slot = (file: string, key = 'access_token') => ({ slot: [{ file, mode: '600', keys: [key] }] });
     const trace = (over: object) => ({ trace: { ...reportOf('').trace, ...over } });
@@ -987,7 +987,7 @@ describe('the staging run on the server', () => {
   }, 90_000);
 
   // @promise OVD-S253
-  it.fails('refuses a report for another job, manifest, binary or run digest, and leaves the standing record', async () => {
+  it('refuses a report for another job, manifest, binary or run digest, and leaves the standing record', async () => {
     const s = await stagingServer();
     const full = (await s.run()).full;
     expect(full?.verdict).toBe('passed');
@@ -1002,7 +1002,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S254
-  it.fails('fails a full report for each requirement it does not meet, by name, and passes one that meets them all', async () => {
+  it('fails a full report for each requirement it does not meet, by name, and passes one that meets them all', async () => {
     const s = await stagingServer();
     const r = reportOf('');
     const error = { kind: 'error', code: 'AUTH_INVALID', exit: 77 } as const;
@@ -1034,7 +1034,7 @@ describe('the staging run on the server', () => {
   }, 120_000);
 
   // @promise OVD-S258
-  it.fails('fails a run in which Jira gave no page token, and lists the reads that gave none', async () => {
+  it('fails a run in which Jira gave no page token, and lists the reads that gave none', async () => {
     const s = await stagingServer();
     const none = reportOf('').cursors.map((c) => (c.op.startsWith('jira.') ? { ...c, seen: 0, fitting: 0 } : c));
     const { full } = await s.run((id) => reportOf(id, { cursors: none }));
@@ -1049,7 +1049,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S259
-  it.fails('refuses Live by the host this server cannot reach, and for a pass whose hosts were never tried', async () => {
+  it('refuses Live by the host this server cannot reach, and for a pass whose hosts were never tried', async () => {
     const clear = { v: 1, at: Date.now(), updatePolicy: { mode: 'none', minimumVersion: '1.0.0' }, notified: null };
     const s = await stagingServer();
     await s.place();
@@ -1077,7 +1077,7 @@ describe('the staging run on the server', () => {
   }, 90_000);
 
   // @promise OVD-S245
-  it.fails('names the part that is behind: the test box, the fleet agent, or a box not applied yet, and starts nothing', async () => {
+  it('names the part that is behind: the test box, the fleet agent, or a box not applied yet, and starts nothing', async () => {
     const s = await stagingServer();
     s.box.reason = 'box-unsupported';
     expect((await s.start()).error).toBe('box-unsupported');
@@ -1095,7 +1095,7 @@ describe('the staging run on the server', () => {
   }, 60_000);
 
   // @promise OVD-S249
-  it.fails('says the grant may remain where a run left no report', async () => {
+  it('says the grant may remain where a run left no report', async () => {
     const s = await stagingServer();
     for (const [end, report, remains] of [['failed', false, true], ['timed-out', false, true], ['reported', true, false]] as const) {
       expect((await s.start()).status).toBe(200);
@@ -1137,7 +1137,7 @@ describe('the staging run on the server', () => {
 
 describe('the staging program', () => {
   // @promise OVD-S249,OVD-S248
-  it.fails('signs out of every slot still signed in however it ends, but by a kill, and keeps every slot in its own directory', async () => {
+  it('signs out of every slot still signed in however it ends, but by a kill, and keeps every slot in its own directory', async () => {
     if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
     const hangsAt = (when: string, nth?: number): TwgKnobs => ({ on: [{ when, do: 'hang', ...(nth === undefined ? {} : { nth }) }] });
     /** A stop once the run hangs where the case says: a cancel, the time limit and the service's stop all reach the program so. */
@@ -1185,7 +1185,7 @@ describe('the staging program', () => {
   }, 300_000);
 
   // @promise OVD-S252,OVD-S254
-  it.fails('leaves a report the server accepts, with no token, code or entered value in it, and counts a file outside its slots', async () => {
+  it('leaves a report the server accepts, with no token, code or entered value in it, and counts a file outside its slots', async () => {
     if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
     const [p, stray] = await Promise.all([stagingProgram({ reach: [{ when: 'jira workitem get', host: START.site }] }), stagingProgram({ outside: 'jira project get' })]);
     const [{ report, out, err }, strayed] = [await p.ended(), await stray.ended()];
@@ -1213,7 +1213,7 @@ describe('the staging program', () => {
   }, 300_000);
 
   // @promise OVD-S255
-  it.fails('names a host outside the list that was tried at sign-in, in a write or at sign-out, and the run fails for it', async () => {
+  it('names a host outside the list that was tried at sign-in, in a write or at sign-out, and the run fails for it', async () => {
     if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
     const host = 'elsewhere.example.invalid';
     const s = await stagingServer();
@@ -1232,7 +1232,7 @@ describe('the staging program', () => {
   }, 300_000);
 
   // @promise OVD-S256
-  it.fails('never passes a run whose trace did not start, ended early or cannot be read, or whose drop count is missing', async () => {
+  it('never passes a run whose trace did not start, ended early or cannot be read, or whose drop count is missing', async () => {
     const s = await stagingServer();
     const whole = reportOf('').trace;
     for (const state of ['not-started', 'ended-early', 'unreadable'] as const) {
@@ -1282,7 +1282,7 @@ describe('the staging program', () => {
   }, 300_000);
 
   // @promise OVD-S257
-  it.fails('reports a refresh that changed nothing, or a slot with no known expiry, as unmeasured, and such a run fails', async () => {
+  it('reports a refresh that changed nothing, or a slot with no known expiry, as unmeasured, and such a run fails', async () => {
     const s = await stagingServer();
     const r = reportOf('').refresh!;
     for (const refresh of [{ ...r, copy: { kind: 'unmeasured' as const } }, { ...r, copy: { kind: 'unmeasured' as const }, byCommand: { kind: 'unmeasured' as const } }]) {
@@ -1301,7 +1301,7 @@ describe('the staging program', () => {
   }, 300_000);
 
   // @promise OVD-S250
-  it.fails('makes each slot that has a token due before it refreshes, and reports what each refresh answered', async () => {
+  it('makes each slot that has a token due before it refreshes, and reports what each refresh answered', async () => {
     if (!LINUX) { expect(existsSync(STAGING_UNIT_FILE)).toBe(true); return; }
     const p = await stagingProgram();
     const { report } = await p.ended();

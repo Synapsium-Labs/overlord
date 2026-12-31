@@ -16,12 +16,14 @@ const errno = (e: unknown): string => (typeof e === 'object' && e !== null && 'c
 export type BoundedRead = { t: 'bytes'; bytes: Buffer } | Exclude<SmallRead, { t: 'text' }>;
 
 /** One regular file's bytes, whole, or not at all when it holds more than `max`. `absent` only on a proven absence (no such file, or a
- *  name on its path that is no directory). */
-export function readBounded(file: string, max: number): BoundedRead {
+ *  name on its path that is no directory). With `owner`, only a file of that user's, as the open handle says it. */
+export function readBounded(file: string, max: number, owner?: number): BoundedRead {
   let fd: number | null = null;
   try {
     fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-    if (!fstatSync(fd).isFile()) return { t: 'unreadable', why: 'not a regular file' };
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { t: 'unreadable', why: 'not a regular file' };
+    if (owner !== undefined && st.uid !== owner) return { t: 'unreadable', why: "another user's file" };
     const buf = Buffer.alloc(max + 1);
     let n = 0;
     for (let got = -1; got !== 0 && n < buf.length; n += got) got = readSync(fd, buf, n, buf.length - n, n);
@@ -37,8 +39,8 @@ export function readBounded(file: string, max: number): BoundedRead {
 }
 
 /** One small file's text, by the same rules. */
-export function readSmall(file: string, max: number = BOX_FILE_MAX): SmallRead {
-  const r = readBounded(file, max);
+export function readSmall(file: string, max: number = BOX_FILE_MAX, owner?: number): SmallRead {
+  const r = readBounded(file, max, owner);
   return r.t === 'bytes' ? { t: 'text', text: r.bytes.toString('utf8') } : r;
 }
 

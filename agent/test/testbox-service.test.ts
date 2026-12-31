@@ -491,9 +491,9 @@ describe('config.ts: the service reads its settings once, from the box-mode prin
 
 describe('systemd.ts: the static unit names only, the polkit rule\'s regex', () => {
   it('accepts exactly the names the service starts', () => {
-    expect([units.prepare(1), units.run(12), units.clean(3), units.clean('install'), units.install(), units.tools()]).toEqual([
+    expect([units.prepare(1), units.run(12), units.clean(3), units.clean('install'), units.install(), units.tools(), units.twgStaging()]).toEqual([
       'ccrc-testbox-prepare@1.service', 'ccrc-testbox-run@12.service', 'ccrc-testbox-clean@3.service', 'ccrc-testbox-clean@install.service',
-      'ccrc-testbox-install.service', 'ccrc-testbox-tools.service',
+      'ccrc-testbox-install.service', 'ccrc-testbox-tools.service', 'ccrc-testbox-twg-staging.service',
     ]);
   });
   it.each(['ccrc-testbox.service', 'ccrc-testbox-run@x.service', 'ccrc-testbox-run@install.service', 'ccrc-agent.service',
@@ -516,6 +516,16 @@ describe('systemd.ts: the static unit names only, the polkit rule\'s regex', () 
     expect(await answer({ status: 0, stdout: '' }).loaded(units.twgCapture()), 'no answer').toBeNull();
     expect(new Set(asked.map((x) => x.join(' ')))).toEqual(new Set(['systemctl show -p LoadState ccrc-testbox-twg-capture.service']));
     await expect(answer({ status: 0, stdout: 'LoadState=loaded\n' }).loaded('ccrc-agent.service')).rejects.toThrow(/not a test box unit/);
+  });
+  it('`active` tells a unit that runs from one that does not, and throws when the system manager did not say: silence is no word that nothing runs (Kit wave 23)', async () => {
+    const answer = (r: { status: number; stdout: string; killed?: boolean }) => systemctlManager(
+      async () => ({ stderr: '', killed: false, ...r }), async () => { throw new Error('the long bound is for a start'); }, 'systemctl').active(units.run(1));
+    for (const s of ['active', 'activating', 'deactivating', 'reloading']) expect(await answer({ status: 0, stdout: `ActiveState=${s}\n` }), s).toBe(true);
+    for (const s of ['inactive', 'failed']) expect(await answer({ status: 0, stdout: `ActiveState=${s}\n` }), s).toBe(false);
+    for (const [why, r] of [
+      ['a call that failed', { status: 1, stdout: 'ActiveState=inactive\n' }], ['a call that was stopped', { status: 0, stdout: 'ActiveState=inactive\n', killed: true }],
+      ['no answer', { status: 0, stdout: '' }], ['an empty one', { status: 0, stdout: 'ActiveState=\n' }],
+    ] as const) await expect(answer(r), why).rejects.toThrow('did not say whether ccrc-testbox-run@1.service runs');
   });
   it('runs `systemctl start --wait` under the long bound, `show` and `stop` under the short one, and a refused name reaches no exec', async () => {
     const short: string[][] = [];
@@ -714,8 +724,8 @@ describe('the WebSocket door: hello, the status answer, refusals', () => {
       await srv.close();
     }
   });
-  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit and (Kit W25) kit.submit and kit.act, nothing else yet', () => {
-    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'kit.act', 'kit.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync']);
+  it('the dispatch table takes run.submit, run.cancel, (TB6, D-7408) tools.sync, (D-8290) probe.submit and (the capture runner spec of 2026-11-22) capture.submit and (Kit W25) kit.submit and kit.act and (Kit wave 23) twg.value-ask and twg.staging, nothing else yet', () => {
+    expect(Object.keys(FRAME_HANDLERS).sort()).toEqual(['capture.submit', 'kit.act', 'kit.submit', 'probe.submit', 'run.cancel', 'run.submit', 'tools.sync', 'twg.staging', 'twg.value-ask']);
   });
 });
 
@@ -824,8 +834,8 @@ describe('a run through the units: prepare, run, clean, summary', () => {
     await box.svc.idle();
     expect(box.svc.status()).toMatchObject({ state: 'ok', heldRunUsers: [] });
   });
-  it('the start-up sweep cleans a directory a reboot left, and holds one whose unit is still active', async () => {
-    const box = makeBox();
+  /** Both slots as a reboot in the middle of their runs leaves them. */
+  const leftBehind = (box: Box): void => {
     for (const k of [1, 2]) {
       mkdirSync(path.join(runDir(box, k), 'checkout'), { recursive: true });
       writeFileSync(path.join(runDir(box, k), 'checkout', 'left'), 'x');
@@ -834,6 +844,27 @@ describe('a run through the units: prepare, run, clean, summary', () => {
       mkdirSync(path.join(box.root, 'specs'), { recursive: true });
       writeFileSync(path.join(box.root, 'specs', String(k)), encodeSpec(spec.spec));
     }
+  };
+  it('the sweeps hold a directory while the system manager does not say whether its units run, and clean it once it does (Kit wave 23)', async () => {
+    const box = makeBox();
+    leftBehind(box);
+    // The shipped adapter's reading of a `systemctl` that failed: a manager that is silent is no word that a unit has ended.
+    let answer = { status: 1, stdout: '', stderr: 'Failed to connect to bus', killed: false };
+    const real = systemctlManager(async () => answer, async () => { throw new Error('the long bound is for a start'); }, 'systemctl');
+    box.mgr.active = (unit) => real.active(unit);
+    await box.svc.start();
+    await box.svc.sweep();
+    expect([1, 2].map((k) => existsSync(runDir(box, k)))).toEqual([true, true]);
+    expect(box.svc.poolNow().map((s) => s.state)).toEqual(['held', 'held']);
+    expect(box.mgr.log, 'and no clean ran').toEqual([]);
+    answer = { status: 0, stdout: 'ActiveState=inactive\n', stderr: '', killed: false };
+    await box.svc.sweep();
+    expect([1, 2].map((k) => existsSync(runDir(box, k)))).toEqual([false, false]);
+    expect(box.svc.poolNow().map((s) => s.state)).toEqual(['free', 'free']);
+  });
+  it('the start-up sweep cleans a directory a reboot left, and holds one whose unit is still active', async () => {
+    const box = makeBox();
+    leftBehind(box);
     box.mgr.forceActive.add('ccrc-testbox-run@2.service');
     await box.svc.start();
     expect(existsSync(runDir(box, 1))).toBe(false);
