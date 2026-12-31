@@ -26,6 +26,7 @@ import {
   programKickoff,
   programResumeKickoff,
 } from '../../shared/api.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'demo-quiet-mesa';
 const BODY = { slug: 'build9-demo', title: 'Build 9 demo' };
@@ -71,7 +72,7 @@ function makeRunner(panes: string[] = PING_PANES): { run: Runner; execs: string[
     if (args[0] === 'capture-pane') {
       const p = panes[Math.min(capIdx, panes.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };

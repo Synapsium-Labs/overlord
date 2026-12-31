@@ -20,6 +20,7 @@ import { configDirFor } from '../src/config.js';
 import { CONVERSATION_ROTATE_READS, conversationAfterClearFor, type TurnReadDeps } from '../src/turnverdict.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const PROJECT = 'demo';
 const FRESH = 'demo-quiet-mesa';
@@ -45,7 +46,7 @@ function makeRunner(home: string): Runner {
     if (verb === 'capture-pane') {
       const p = CLEAR_PANES[Math.min(capIdx, CLEAR_PANES.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };

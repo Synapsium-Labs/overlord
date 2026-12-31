@@ -17,6 +17,7 @@ import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import { testDeps, withFakeClock } from '../helpers.js';
 import { mkTmp } from '../tmpHelpers.js';
 import { quietAtTestEnd } from '../laneQuiet.js';
+import { drawnBox } from '../drawnBox.js';
 
 export const ID = 'lane-a-project-a';
 export const PEER = 'lane-b-project-a';
@@ -49,7 +50,7 @@ export const lane = (panes: string[], dead = false) => {
     calls.push([...args]);
     if (args[0] === 'has-session') return { ran: true, code: dead ? 1 : 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: dead ? 1 : 0, stdout: dead ? '' : `${PID}\n`, stderr: '' };
-    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? ''; capIdx++; return { ran: true, code: 0, stdout: pane, stderr: '' }; }
+    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? ''; capIdx++; return { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' }; }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
   return { home, calls, run };

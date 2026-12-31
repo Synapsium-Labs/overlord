@@ -20,6 +20,7 @@ import { ACTOR_FLAGS_CAP, CHILD_ARGV_CAP, ROUTE_ARGV_CAP, ROUTE_CAP } from '../s
 import { configDirFor } from '../src/config.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const PROJECT = 'demo';
 const OMITTED = 'child-omitted:no-child-argv-cap';
@@ -46,7 +47,7 @@ function makeRunner(home: string, creates: string, atWsAdd: () => void = () => {
     if (verb === 'capture-pane') {
       const p = CLEAR_PANES[Math.min(capIdx, CLEAR_PANES.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };

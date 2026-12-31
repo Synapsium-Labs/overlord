@@ -24,6 +24,7 @@ import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'lane-a-project-a';
 const UUID = 'a'.repeat(36);
@@ -62,7 +63,7 @@ const lane = (panes: string[]) => {
     calls.push([...args]);
     if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PID}\n`, stderr: '' };
-    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? ''; capIdx++; return { ran: true, code: 0, stdout: pane, stderr: '' }; }
+    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? ''; capIdx++; return { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' }; }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
   return { home, calls, run };
@@ -235,7 +236,7 @@ describe('a held timer line claims nothing (review 3841 F1)', () => {
   const primedLive = async () => {
     const pane = livePane();
     const h = lane([emptyBox]);
-    const run: Runner = async (cmd, args) => { const box = pane(args); const r = await h.run(cmd, args); return box === undefined ? r : { ...r, stdout: box }; };
+    const run: Runner = async (cmd, args) => { const box = pane(args); const r = await h.run(cmd, args); return box === undefined ? r : { ...r, stdout: drawnBox(box) }; };
     const coord = new CoordStore(openCoordDb(path.join(h.home, '.ccrc', 'coord.db')));
     const w = quietAtTestEnd(new FleetWatcher(withFakeClock({ ...testDeps(h.home, run), coord } as Deps), new Bus(), 2000));
     await w.tick();

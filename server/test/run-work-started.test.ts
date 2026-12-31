@@ -18,6 +18,7 @@ import { BRIEF_TAKEN_START_PREFIX } from '../src/coord/briefwatch.js';
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
+import { drawnBox } from './drawnBox.js';
 
 const WORKER = 'project-a-quiet-basin';
 const OTHER = 'project-a-still-mesa';
@@ -135,7 +136,7 @@ const liveHarness = (): Harness => {
   const run: Runner = async (_cmd, args) => {
     if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PID}\n`, stderr: '' };
-    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: `❯ ${box}\n`, stderr: '' };
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: drawnBox(`❯ ${box}\n`), stderr: '' };
     if (args[0] === 'send-keys') {
       if (args[3] === '-l') box += args[5]!;
       else if (args[3] === 'Enter') box = '';

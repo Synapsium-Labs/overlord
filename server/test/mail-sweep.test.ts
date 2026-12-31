@@ -35,6 +35,7 @@ import { queueProgramKickoff } from '../src/coord/kickoff.js';
 import { buildServer } from '../src/server.js';
 import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { boxPane, EMPTY_BOX } from './inputBoxPane.js';
+import { drawnBox } from './drawnBox.js';
 
 // Stall watch settings (design 2026-10-05 §9, M20): a resolver that really throws, switched on by one row at a time.
 // Every other row runs the real `resolveStallWatch`; the mock passes straight through while `fault.resolve` is null.
@@ -276,7 +277,7 @@ const harness = (opts: { hasSession?: boolean; substrate?: string; panes?: (stri
     if (args[0] === 'capture-pane') {
       const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null;
       capIdx++;
-      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
     }
     if (args[0] === 'send-keys') return { ran: true, code: 0, stdout: '', stderr: '' };
     return { ran: true, code: 1, stdout: '', stderr: '' };
@@ -759,7 +760,7 @@ describe('sweepMail: the send', () => {
       if (args[0] === 'capture-pane') {
         const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null;
         capIdx++;
-        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
       }
       if (args[0] === 'send-keys') return { ran: true, code: 0, stdout: '', stderr: '' };
       return { ran: true, code: 1, stdout: '', stderr: '' };

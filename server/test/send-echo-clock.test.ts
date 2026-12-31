@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, ownPasteChip, ownRenderedBox, ECHO_BUDGET_MS, ECHO_POLL_MS, ECHO_TRIES, SUBMIT_TRIES } from '../src/inject/send.js';
 import { Tmux, type Runner } from '../src/exec.js';
+import { drawnBox } from './drawnBox.js';
 
 // D-6366: how long `sendPrompt` waits for the typed text to echo in the box. The wait was a fixed ECHO_TRIES polls,
 // so a loaded box (slow captures) spent its 12 polls before the echo rendered and the send was refused `verify-failed`
@@ -45,7 +46,7 @@ function rig(o: { captureMs?: number; echoAtPoll?: number; shown?: string; fakeC
       const ansi = args.includes('-e');
       if (ansi && typed && !entered) ansiSinceTyped++;
       const echoed = typed && !entered && o.echoAtPoll !== undefined && ansiSinceTyped >= o.echoAtPoll;
-      return { ran: true, code: 0, stdout: echoed ? `❯ ${o.shown ?? TEXT}\n` : '❯ \n', stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(echoed ? `❯ ${o.shown ?? TEXT}\n` : '❯ \n'), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
@@ -233,7 +234,7 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
         return { ran: true, code: 0, stdout: '', stderr: '' };
       }
       if (args[0] === 'capture-pane') {
-        if (!entered) return { ran: true, code: 0, stdout: typed ? '❯ hello from the lane\n' : '❯ \n', stderr: '' };
+        if (!entered) return { ran: true, code: 0, stdout: drawnBox(typed ? '❯ hello from the lane\n' : '❯ \n'), stderr: '' };
         capturesAfterEnter++;
         t += HUNG_MS;
         return { ran: true, code: 1, stdout: '', stderr: 'timed out' };
@@ -275,7 +276,7 @@ describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
           if (failAt.has(k)) return { ran: true, code: 1, stdout: '', stderr: 'blip' };
           if (absentAt.has(k)) return { ran: true, code: 0, stdout: '⏺ a transcript row\n', stderr: '' };
         }
-        return { ran: true, code: 0, stdout: typed ? '❯ hello from the lane\n' : '❯ \n', stderr: '' };
+        return { ran: true, code: 0, stdout: drawnBox(typed ? '❯ hello from the lane\n' : '❯ \n'), stderr: '' };
       }
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };

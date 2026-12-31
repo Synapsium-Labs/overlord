@@ -58,6 +58,7 @@ import { CHILD, PARENT, hookInput, requestBody, standardFixture, type Approvals 
 import {
   catchUpBody, catchUpExpected, degradeLine, feedRecorder, flushedAfterRecord, interruptDeps, withoutFlush, type FeedRecorder,
 } from './feedWriterFixture.js';
+import { drawnBox } from './drawnBox.js';
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -255,7 +256,7 @@ const nudgeRig = async (o: { notifyLog?: boolean } = {}) => {
   const run: Runner = async (_cmd, args) => {
     if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${NUDGE_PID}\n`, stderr: '' };
-    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: `❯ ${box}\n`, stderr: '' };
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: drawnBox(`❯ ${box}\n`), stderr: '' };
     if (args[0] === 'send-keys') {
       sends.push([...args]);
       box = args[3] === '-l' ? box + args[5]! : '';

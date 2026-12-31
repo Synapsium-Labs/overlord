@@ -9,6 +9,7 @@ import { Tmux, type Runner } from '../src/exec.js';
 import { renderEnvelope } from '../src/coord/envelope.js';
 // The box the way Claude Code draws it, shared with the mail lane suite (Desktop polish wave 185).
 import { boxPane, EMPTY_BOX } from './inputBoxPane.js';
+import { drawnBox } from './drawnBox.js';
 
 /** D-6366: the echo polls a free sleep takes: the wait is the larger of ECHO_TRIES polls and ECHO_BUDGET_MS. */
 const ECHO_WAIT_POLLS = ECHO_BUDGET_MS / ECHO_POLL_MS;
@@ -40,8 +41,11 @@ const CAPTURED_QUEUE_HINT_ROW =
 const TMUX_CAPTURED_COMBINED_RESET_ROW =
   '❯ \x1b[2mghost\x1b[0;1mBOLD REAL\x1b[0m';
 
-/** Tmux backed by a fake runner: capture-pane returns scripted panes in order (last one repeats; null → code 1). */
-function fakeTmux(panes: (string | null)[]) {
+/** A pane a case counts the rows of, or reads back whole: shown exactly as written, never completed. */
+const asWritten = (pane: string): string => pane;
+/** Tmux backed by a fake runner: capture-pane returns scripted panes in order (last one repeats; null → code 1), a bare box row
+ *  completed to the box Claude Code draws (`drawnBox`). */
+function fakeTmux(panes: (string | null)[], draw: (pane: string) => string = drawnBox) {
   const calls: string[][] = [];
   let capIdx = 0;
   const run: Runner = async (cmd, args) => {
@@ -49,7 +53,7 @@ function fakeTmux(panes: (string | null)[]) {
     if (args[0] === 'capture-pane') {
       const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null;
       capIdx++;
-      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: draw(pane), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
@@ -438,7 +442,7 @@ describe('sendPrompt', () => {
   });
 
   it('multiline sends M-Enter between literals', async () => {
-    const { tmux, calls } = fakeTmux(['❯ \n', '❯ a\n  b\n', '❯ \n']);
+    const { tmux, calls } = fakeTmux(['❯ \n', boxPane(['a', 'b']), '❯ \n']);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'a\nb');
     expect(res).toEqual({ ok: true });
     expect(sendKeysCalls(calls)).toEqual([
@@ -456,7 +460,7 @@ describe('sendPrompt', () => {
   // old shape gets it stripped here too. This is the claim the corrected
   // docstring rests on, so it is asserted rather than described.
   it('never types a leading blank row — the M-Enter loop cannot manufacture one', async () => {
-    const { tmux, calls } = fakeTmux(['❯ \n', '❯ real first line\n  second line\n', '❯ \n']);
+    const { tmux, calls } = fakeTmux(['❯ \n', boxPane(['real first line', 'second line']), '❯ \n']);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', '\n   \nreal first line\nsecond line',
     );
@@ -841,7 +845,7 @@ describe('holdIfAutoContinueArmed (D-2368)', () => {
   it('the armed phrase exactly 8 real rows from the end still holds with a trailing newline', async () => {
     const stale = 'Usage limit reached · continuing automatically at 11:50am · esc or type to cancel';
     const pane = [stale, ...Array.from({ length: 6 }, (_, i) => `pane row ${i}`), '❯ '].join('\n') + '\n';
-    const { tmux, calls } = fakeTmux([pane]);
+    const { tmux, calls } = fakeTmux([pane], asWritten);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hi', { holdIfAutoContinueArmed: true });
     expect(res).toMatchObject({ ok: false, error: 'auto-continue-armed' });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -1414,7 +1418,7 @@ describe('sendPrompt with attachments', () => {
   it('types the paths above the text as one turn', async () => {
     const { tmux, calls } = fakeTmux([
       '❯ \n',        // initial capture — empty draft
-      `❯ ${P}\n`,    // verify capture — box echoes the path (needle from line 1)
+      boxPane([P, 'what is this']), // verify capture — box echoes the path (needle from line 1)
       '❯ \n',        // after Enter — box emptied, turn accepted
     ]);
     const res = await sendPrompt(
@@ -1696,7 +1700,7 @@ describe('sendPrompt echo verification', () => {
     // trailing spaces away — so the needle itself must be trimmed.
     const { tmux, calls } = fakeTmux([
       '❯ \n',                       // initial — empty draft
-      '❯ note:  \n  second line\n', // verify — echoed
+      boxPane(['note:  ', 'second line']), // verify — echoed
       '❯ \n',                       // after Enter — box emptied
     ]);
     const res = await sendPrompt(
@@ -1887,7 +1891,7 @@ describe('refuseIfTurnRunning (worker stall watch §4.1)', () => {
   });
 
   it('refuses turn-running before any keystroke when the caller opts in, and hands back the stripped pane', async () => {
-    const { tmux, calls } = fakeTmux([RUNNING]);
+    const { tmux, calls } = fakeTmux([RUNNING], asWritten);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hi', { refuseIfTurnRunning: true });
     expect(res).toEqual({ ok: false, error: 'turn-running', pane: RUNNING });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -1897,7 +1901,7 @@ describe('refuseIfTurnRunning (worker stall watch §4.1)', () => {
 
   it('decides on the SGR-stripped window: a colour code inside the phrase still refuses', async () => {
     const ansi = '\x1b[38;5;174m✳\x1b[39m \x1b[2mCerebrating… (12s · esc to \x1b[1minterrupt\x1b[0m\x1b[2m)\x1b[0m\n❯ \n';
-    const { tmux, calls } = fakeTmux([ansi]);
+    const { tmux, calls } = fakeTmux([ansi], asWritten);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hi', { refuseIfTurnRunning: true });
     expect(res).toEqual({ ok: false, error: 'turn-running', pane: '✳ Cerebrating… (12s · esc to interrupt)\n❯ \n' });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -1943,7 +1947,7 @@ describe('refuseIfTurnRunning (worker stall watch §4.1)', () => {
 
   it('the spinner row exactly 8 real rows from the end still refuses with a trailing newline', async () => {
     const pane = [BUSY_ROW, ...Array.from({ length: 6 }, (_, i) => `pane row ${i}`), '❯ '].join('\n') + '\n';
-    const { tmux, calls } = fakeTmux([pane]);
+    const { tmux, calls } = fakeTmux([pane], asWritten);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hi', { refuseIfTurnRunning: true });
     expect(res).toMatchObject({ ok: false, error: 'turn-running' });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -1967,7 +1971,7 @@ describe('refuseIfTurnRunning (worker stall watch §4.1)', () => {
 describe('refuseIfTurnRunning reads the anchored spinner row (worker stall watch §5.1, M3)', () => {
   it('a spinner row with a hint after the phrase still refuses turn-running, before any keystroke', async () => {
     const pane = '✻ Working… (3s · esc to interrupt · ctrl+t to show todos)\n❯ \n';
-    const { tmux, calls } = fakeTmux([pane]);
+    const { tmux, calls } = fakeTmux([pane], asWritten);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'hi', { refuseIfTurnRunning: true });
     expect(res).toEqual({ ok: false, error: 'turn-running', pane });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -2280,9 +2284,9 @@ describe('a lost reply after Enter does not end the proof (D-6366)', () => {
         return { ran: true, code: 0, stdout: '', stderr: '' };
       }
       if (args[0] === 'capture-pane') {
-        if (!entered) return { ran: true, code: 0, stdout: typed ? OURS : (o.before ?? EMPTY), stderr: '' };
+        if (!entered) return { ran: true, code: 0, stdout: drawnBox(typed ? OURS : (o.before ?? EMPTY)), stderr: '' };
         const pane = afterEnter[Math.min(post++, afterEnter.length - 1)] ?? null;
-        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
       }
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };

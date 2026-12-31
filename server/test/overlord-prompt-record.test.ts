@@ -36,6 +36,7 @@ import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
 import { sendPrompt } from '../src/inject/send.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
+import { drawnBox } from './drawnBox.js';
 
 // ── the deciders' cases, against the real module ───────────────────────────────────────────────────────────────────────
 
@@ -113,7 +114,7 @@ async function rig(opts: RigOpts = {}): Promise<Rig> {
   let capIdx = 0;
   const run: Runner = async (cmd, args) => {
     calls.push([cmd, ...args]);
-    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)]!; capIdx += 1; return { ran: true, code: 0, stdout: pane, stderr: '' }; }
+    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)]!; capIdx += 1; return { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' }; }
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
@@ -525,7 +526,7 @@ const lane = (opts: { panes?: string[]; emptyAfterEnter?: boolean } = {}) => {
     if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PID}\n`, stderr: '' };
     if (args[0] === 'capture-pane' && opts.emptyAfterEnter === true && calls.some((c) => c[0] === 'send-keys' && c[3] === 'Enter')) return { ran: true, code: 0, stdout: framedBox(''), stderr: '' };
-    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null; capIdx++; return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' }; }
+    if (args[0] === 'capture-pane') { const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null; capIdx++; return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' }; }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
   return { home, calls, run };

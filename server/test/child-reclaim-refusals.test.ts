@@ -24,6 +24,7 @@ import { okRuns, okRun } from './coordReadHelpers.js';
 import { holdReason } from '../src/coord/rundefs.js';
 import { ACTOR_FLAGS_CAP, CCD_ARGV, sweepDec } from '../src/ccdargv.js';
 import { seedLegacyProgramme } from './helpers/plan.js';
+import { drawnBox } from './drawnBox.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PROJECT = 'demo';
@@ -77,7 +78,7 @@ function makeRunner(home: string, cfg: RunnerCfg = {}): { run: Runner; calls: st
     if (verb === 'capture-pane') {
       const p = CLEAR_PANES[Math.min(capIdx, CLEAR_PANES.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };   // ensure, ws-hold, ws-release, send-keys, has-session…
   };

@@ -18,6 +18,7 @@ import type { GenerationState } from '../../shared/continuity.js';
 import { seedRoster } from './helpers.js';
 import { fakeTime, type FakeTime } from './fakeTime.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 export const PROMPT_ID = 'claude-a-project-f';
 const U1 = '1'.repeat(36);
@@ -46,7 +47,7 @@ export async function promptRig(id: string = PROMPT_ID): Promise<{ app: FastifyI
     if (args[0] === 'capture-pane') {
       const pane = panes[Math.min(capIdx, panes.length - 1)]!;
       capIdx += 1;
-      return { ran: true, code: 0, stdout: pane, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
     }
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
     return { ran: true, code: 0, stdout: '', stderr: '' };

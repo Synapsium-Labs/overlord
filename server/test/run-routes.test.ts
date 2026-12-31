@@ -151,7 +151,7 @@ function makeRunner(home: string, cfg: RunnerConfig = {}): { run: Runner; calls:
     if (verb === 'capture-pane') {
       const p = panes[Math.min(capIdx, panes.length - 1)]!;
       capIdx++;
-      return { ran: true as const, code: 0, stdout: p, stderr: '' };
+      return { ran: true as const, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     // D-5238: the resume arm's live `/clear` gate reads the pane. `ensure` finds it already alive (`cmd_ensure`'s
     // `alive: <id>`), and its pid names the idle live file `openApp` writes — the measured-idle pane every resume
@@ -4715,6 +4715,7 @@ import { landingLineAct, landingVerdict, renderDequeueBrief, renderMergedBrief, 
 import type { PrLandingLine } from '../src/prstate.js';
 import { DONE_REFUSAL_CODES } from '../../shared/api.js';
 import { legacyOpens } from './helpers/plan.js';
+import { drawnBox } from './drawnBox.js';
 
 describe('an opted-in project: the lineage through the run routes (landing order wave 4)', () => {
   let app: FastifyInstance | undefined;

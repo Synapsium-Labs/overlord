@@ -29,6 +29,7 @@ import { SERVER_CAPS, SERVER_CAPS_FILE, renderServerCaps } from '../../shared/ap
 import { execFileSync } from 'node:child_process';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ccrcRoot = path.resolve(here, '..', '..');
@@ -123,7 +124,7 @@ const box = async (cfg: BoxCfg = {}) => {
     if (verb === 'capture-pane') {
       const p = CLEAR_PANES[Math.min(capIdx, CLEAR_PANES.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };

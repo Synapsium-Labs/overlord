@@ -26,6 +26,7 @@ import { MAIL_MAX_ATTEMPTS } from '../../shared/api.js';
 import { okRun } from './coordReadHelpers.js';
 import { seedRoster, testDeps, withFakeClock } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const PROJECT = 'demo';
 /** A redirect id (spec §2.1): ccd's loops would read it as a flag. */
@@ -332,7 +333,7 @@ describe('one refused row wedges nothing fleet-wide (Review Focus 3)', () => {
       if (args[0] === 'capture-pane') {
         const pane = CLEAR_PANES[Math.min(capIdx, CLEAR_PANES.length - 1)]!;
         capIdx += 1;
-        return { ran: true, code: 0, stdout: pane, stderr: '' };
+        return { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
       }
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };
