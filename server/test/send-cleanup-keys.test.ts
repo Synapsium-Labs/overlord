@@ -61,6 +61,20 @@ describe('text typed over a saved draft after a first line that went nowhere', (
   });
 });
 
+// The box shows 20 rows here, and one clear takes at most 24 presses.
+describe('a draft taller than the box, which the caller asked to replace', () => {
+  const tall = Array.from({ length: 22 }, (_v, i) => `draft row ${i + 1}`).join('\n');
+  it('is cleared to its end, hidden rows and all, and the text goes in alone', async () => {
+    const t = terminal(); t.height = 50; t.box = tall;
+    expect(await send(t, TEXT, { onDraft: 'replace' })).toEqual({ ok: true }); expect([t.sent, t.box]).toEqual([[TEXT], '']);
+  });
+  it('words that arrive while it is cleared stop it', async () => {
+    const t = terminal(); t.height = 50; t.box = tall; let n = 0;
+    t.at = (what, key) => { if (what === 'key' && key === 'C-u') n += 1; if (what === 'look' && n === 3) { n += 1; t.box += '\nand new words'; } };
+    expect(await send(t, TEXT, { onDraft: 'replace' })).toMatchObject({ ok: false }); expect(t.lines).toEqual([]); expect(t.box).toMatch(/and new words$/);
+  });
+});
+
 describe('a later line that fails, after lines that went in', () => {
   /** The third line fails; two are confirmed. */
   const start = (answer: ExecResult, lands = 0): Terminal => {

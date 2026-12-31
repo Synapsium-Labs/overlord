@@ -812,6 +812,7 @@ async function clearBox(
   const now = d.now ?? Date.now;
   const deadline = now() + CLEAR_BUDGET_MS;
   let rows = rowsShown(opts.from);
+  let capped = atRowCap(opts.from);
   await d.tmux.sendKey(id, 'C-u');
 
   for (let i = 1; ; i++) {
@@ -840,8 +841,10 @@ async function clearBox(
     // which reports `boxText`).
     const left = draftOf(ansi);
     const shown = rowsShown(ansi);
-    if (!shown.every((row, n) => row === rows[n])) return { state: 'residue', draft: left };
-    rows = shown;
+    // A box at its row limit shows a row it had hidden, at the top, for each one that goes at the bottom.
+    const goesOn = (hidden: number): boolean => shown.slice(hidden).every((row, n) => row === rows[n]);
+    if (!goesOn(0) && !(capped && shown.length > 1 && goesOn(1))) return { state: 'residue', draft: left };
+    rows = shown; capped = atRowCap(ansi);
     if (i >= opts.presses || now() >= deadline) return { state: 'residue', draft: left };
     await d.tmux.sendKey(id, 'C-u');
   }
@@ -1112,12 +1115,17 @@ function renderedAsTyped(ansiPane: string, parts: readonly string[], head: 'tail
   return inView.replace(/\\+$/, '').slice(-ECHO_NEEDLE);
 }
 
+/** Is the box at its row limit, so that rows of it may be hidden above the ones in view? */
+const atRowCap = (ansiPane: string): boolean => boxRows(ansiPane)?.length === boxRowCap(ansiPane.replace(/\n$/, '').split('\n').length);
+
 /** How far short of the pane's width a full row may end: the box's own columns, and a wide character that did not fit. */
 const WRAP_SLACK = 8;
 /** The most columns one tab takes: a terminal's widest tab stop. */
 const TAB_COLUMNS = 8;
-/** At least the columns `text` takes: anything outside ASCII is counted as two, so a row is never thought shorter than it is. */
-const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : c > '\x7e' ? 2 : 1), 0);
+/** Where characters two columns wide begin (Hangul, then the symbols, kana, ideographs and emoji); the alphabets before it take one. */
+const WIDE_FROM = '\u1100';
+/** At least the columns `text` takes: everything from `WIDE_FROM` on is counted as two, so a row is never thought shorter than it is. */
+const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : c >= WIDE_FROM ? 2 : 1), 0);
 
 /**
  * #6005. How far into `text` the row `seen` reaches when it draws `text` from `at` on, character for character; -1 when it does not. The
@@ -1154,17 +1162,20 @@ function drawnTo(text: string, at: number, seen: string): number {
  *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. Spaces
  *    at that join are not compared: the row's end hides them. A space lost or added exactly there cannot be seen.
  *  - A long line drawn as one bare paste chip is that chip's row (`renderedAsTyped` holds it to its place among the others).
+ *  - A letter and its accent are the same text spelled as one character or as two (NFC), so both sides are read in one spelling.
  *  - `tail`: the first row in view may be anywhere in the text, for a box at its row limit.
  */
-function rowsAsTyped(ansiPane: string, parts: readonly string[], tail: boolean): boolean {
+function rowsAsTyped(ansiPane: string, typed: readonly string[], tail: boolean): boolean {
+  const parts = typed.map((p) => p.normalize('NFC'));
   const pane = ansiPane.split('\n');
   const span = boxSpanOf(pane);
   if (span === null || span.close === null) return false;
   const width = boxRowText(pane[span.close]!).trimEnd().length;
-  const rows = pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd());
+  const rows = pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd().normalize('NFC'));
   /** Is this the end of a row the terminal broke, with `rest` of the line still to come? */
   const wraps = (row: string, rest: string): boolean => {
-    const next = /^\s/.test(rest) ? 1 + columnsOf(rest.trimStart().split(/\s/, 1)[0]!) : 0;
+    // The spaces before the next word, and the word, which only a space or a tab ends: a space that does not break joins two words.
+    const next = columnsOf(/^[ \t]+[^ \t]*/.exec(rest)?.[0] ?? '');
     return columnsOf(row) + next >= width - WRAP_SLACK;
   };
   const from = (line: number, at: number): boolean => {
@@ -1209,7 +1220,8 @@ function holdsWhole(ansiPane: string, parts: readonly string[], provenance: Type
   if (squash(parts.join('')) === '') return squash((boxRows(ansiPane) ?? ['?']).join('')) === '';
   if (provenance === 'unproven') return renderedAsTyped(ansiPane, parts, 'whole') !== null && rowsAsTyped(ansiPane, parts, false);
   if (rowsAsTyped(ansiPane, parts, false)) return true;
-  return (ownRenderedBox(ansiPane, parts, provenance) !== null && rowsAsTyped(ansiPane, parts, true)) || ownPasteChip(ansiPane, parts, provenance) !== null;
+  // Only a box at its row limit hides rows: below it every row is in view, and one that is not as typed is a change.
+  return (atRowCap(ansiPane) && ownRenderedBox(ansiPane, parts, provenance) !== null && rowsAsTyped(ansiPane, parts, true)) || ownPasteChip(ansiPane, parts, provenance) !== null;
 }
 
 /** #6005. The rows a refused send left in a session's box, for `submitEnter`: its caller is shown one of them, and one Enter sends them
@@ -1220,7 +1232,11 @@ function leftBy(queue: KeyedQueue): Map<string, string> {
   leftInBox.set(queue, map);
   return map;
 }
-const rowsKey = (ansiPane: string): string => (boxRows(ansiPane) ?? []).map((r) => r.trimEnd()).join('\n');
+const rowsKey = (ansiPane: string): string => {
+  const lines = ansiPane.split('\n');
+  const span = boxSpanOf(lines);
+  return span === null || span.close === null ? '' : lines.slice(span.marker, span.close).map((row) => boxRowText(row).trimEnd()).join('\n');
+};
 
 /** `ownRenderedBox`'s submit proof: the box, read whole, still CONTAINS the tail
  *  that was in view (anywhere, not only at its end). False on an emptied box, on
@@ -1234,18 +1250,27 @@ const stillContains = (tail: string): StillInBox => (pane) => {
   return rows === null || squash(rows.join('')).includes(tail);
 };
 
-/** Too few characters to say that a box which holds them somewhere holds our text. */
-const PART_FLOOR = 8;
+/** How much of a text's start another text may share by chance. */
+const SHARED_START = 12;
 /**
- * #6005. `echoed`, or the box still holds the end of `text` anywhere in it. A person can put words in front of a text whose Enter was
- * swallowed, or take a space out of its first row: the marker row then no longer starts as ours does, and that read as "the turn was
- * taken" for a text nobody sent. Compared without spaces, as an edit of them is no departure; trailing backslashes are left out for
- * `renderedAsTyped`'s reason. The start alone says nothing here: a person's next draft can share it.
+ * #6005. `echoed`, or the box still holds a piece of `text` anywhere in it: any `ECHO_NEEDLE` characters in a row, or the whole of a
+ * shorter text. A person can put words in front of a text whose Enter was swallowed, take a space out of its first row, or rewrite its
+ * end: the marker row then no longer starts as ours does, and that read as "the turn was taken" for a text nobody sent. Compared
+ * without spaces, as an edit of them is no departure; trailing backslashes are left out for `renderedAsTyped`'s reason. The very start
+ * alone says nothing here: a person's next draft can share it, so a piece begins `SHARED_START` characters in, or is the text's end. A
+ * text edited so far that no such piece is left reads as gone.
  */
 const stillHolds = (text: string, echoed: StillInBox): StillInBox => {
   const own = squash(text).replace(/\\+$/, '');
-  const end = own.length < PART_FLOOR ? null : own.slice(-ECHO_NEEDLE);
-  return (pane, draft) => echoed(pane, draft) || (end !== null && squash([draft, ...continuationRows(pane)].join('')).includes(end));
+  let pieces: Set<string> | null = null;
+  return (pane, draft) => {
+    if (echoed(pane, draft)) return true;
+    const box = squash([draft, ...continuationRows(pane)].join(''));
+    if (own.length <= ECHO_NEEDLE) return own !== '' && box.includes(own);
+    if (pieces === null) { pieces = new Set(); for (let at = Math.min(SHARED_START, own.length - ECHO_NEEDLE); at + ECHO_NEEDLE <= own.length; at++) pieces.add(own.slice(at, at + ECHO_NEEDLE)); }
+    for (let at = 0; at + ECHO_NEEDLE <= box.length; at++) if (pieces.has(box.slice(at, at + ECHO_NEEDLE))) return true;
+    return false;
+  };
 };
 
 /** The exact text `dispatch.ts` types into a resumed worker's box before a
@@ -2143,11 +2168,14 @@ export function sendPrompt(
         // operator taps Send it. The machine does not submit a box it could not
         // read, which is the whole of §4.1's argument and is untouched. The one
         // shape it now submits itself is the one it CAN read whole.
-        leftBy(d.queue).set(id, rowsKey(lastPane));
+        // #6005: and it is offered only when that row is the whole box. Rows under it are not shown to the operator, and may be a
+        // person's: one Enter would send them too.
+        const offered = PASTE_CHIP.test(lastDraft) && !hasContentBelowMarker(lastPane);
+        if (offered) leftBy(d.queue).set(id, rowsKey(lastPane));
         return {
           ok: false, error: 'verify-failed', pane: (after ?? '').slice(-PANE_TAIL),
           draft: lastDraft,
-          ...(PASTE_CHIP.test(lastDraft) ? { submittable: true } : {}),
+          ...(offered ? { submittable: true } : {}),
         };
       }
     }

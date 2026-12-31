@@ -133,7 +133,9 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
     inWindow(w, 'first-key', () => { w.sql("ALTER TABLE continuity_generations RENAME TO lost"); });
     await w.act(again); w.sql('ALTER TABLE lost RENAME TO continuity_generations');
     expect(w.gen().promptWaitsSince).not.toBeNull();
-    await w.go(4 * PERIOD); expect(w.t.lines).toEqual([]);
+    // The store works again: the next look ends the wait, so the card's window runs and the generation has an end.
+    await w.go(PERIOD); expect(w.gen().promptWaitsSince).toBeNull();
+    await w.go(4 * PERIOD); expect(w.t.lines).toEqual([]); expect(w.gen().state).not.toBe('carded');
     w.close();
   });
 

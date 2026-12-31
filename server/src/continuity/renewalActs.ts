@@ -360,7 +360,7 @@ const droppedKey = (genId: number): string => `first-prompt-dropped:${genId}`;
  *  Every first prompt's write is stored as begun before its first key, and as sent only once the sender says so: the reminder follows
  *  a sent one alone (`reminderWithheld`).
  *  #6002: one whose target changed, or could not be read again, stops for good (`lineOf`), and its wait ends with it: the card's window
- *  begins then. Where that cannot be written either, this process remembers it (`droppedKey`); a new server that finds the wait still
+ *  begins then. Where that cannot be written either, this process remembers it (`droppedKey`) and writes it at a later look; a new server that finds the wait still
  *  stored plans the prompt afresh, against what it reads then. */
 async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
   const now = reread(deps, t.genId);
@@ -373,7 +373,8 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
     storeSent(deps, t, say);
     r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return;
   }
-  if (deps.memo?.has(droppedKey(t.genId)) === true) { r.skipped += 1; return; }
+  // Its wait is ended as soon as the store takes it: until then nothing else gives this generation an end.
+  if (deps.memo?.has(droppedKey(t.genId)) === true) { if (waited) window(false); r.skipped += 1; return; }
   let typed = false;
   const beforeTyping = (): 'go' | 'stop' => {
     typed = window(true);

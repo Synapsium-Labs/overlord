@@ -199,6 +199,44 @@ describe('a typed tab', () => {
   });
 });
 
+describe('a row that ends where the terminal broke it', () => {
+  const sentAs = async (text: string, cols: number, setup: (t: Terminal) => void = () => undefined): Promise<{ t: Terminal; res: SendResult }> => {
+    const t = terminal(); t.cols = cols; t.words = true; setup(t); return { t, res: await send(t, text) };
+  };
+  // What a message may hold where a row happens to end: each is sent with one Enter.
+  it.each<[string, string]>([
+    ['a run of spaces longer than the room a full row may leave', `${'word '.repeat(8)}end${' '.repeat(18)}and then the rest of it`],
+    ['two words joined by a space that does not break', `${'word '.repeat(8)}no: 1000\u00a0000\u00a0000\u00a0000 kilograms and more words after it`],
+    ['a line in another alphabet', 'Это обычное сообщение на другом языке, которое не помещается в одну строку и переносится дальше'],
+  ])('%s', async (_n, text) => {
+    const { t, res } = await sentAs(text, 60); expect(res).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]);
+  });
+  it('an accent the terminal draws as one letter and the text spells as two is the same text', async () => {
+    const text = 'please try another place today, the cafe\u0301 is closed'; const t = terminal(); t.at = (what) => { if (what === 'look') t.box = t.box.normalize('NFC'); };
+    expect(await send(t, text)).toEqual({ ok: true }); expect(enters(t)).toBe(1);
+  });
+  it('a line break put into a half-full row of another alphabet: no Enter', async () => {
+    const text = 'Это обычное сообщение на другом языке, и потом ещё немного слов'; const t = terminal(); t.cols = 60; t.words = true;
+    const broken = text.replace('и потом', '\nи потом'); afterTyping(t, () => { t.box = broken; });
+    expect(await send(t, text)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, broken]);
+  });
+  it('the first line\'s indent taken out of a box below its row limit: no Enter', async () => {
+    const text = '    indented first line of the message\nand the second one'; const t = terminal(); t.height = 50; afterTyping(t, () => { t.box = text.trimStart(); });
+    expect(await send(t, text)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, text.trimStart()]);
+  });
+});
+
+describe('a text is gone only when none of it is left', () => {
+  // The first Enter opened something and submitted nothing; then a person typed into the box.
+  it.each<[string, string, (b: string) => string]>([
+    ['a short command with a character before it', '/clear', (b) => `x${b}`], ['a short word with a word before it', 'yes', (b) => `oh ${b}`],
+    ['a long text with words before and after it', TEXT, (b) => `so ${b} or not`], ['a longer text with a word before it and its end rewritten', `${TEXT}, then tell the others about it`, (b) => `so ${b.slice(0, -12)}something else`],
+  ])('%s: not ok, and no second Enter', async (_n, text, edit) => {
+    const t = terminal(); t.swallow = 1; afterFirstEnter(t, () => { t.box = edit(t.box); });
+    expect(await send(t, text)).toMatchObject({ ok: false }); expect([enters(t), t.sent, t.box]).toEqual([1, [], edit(text)]);
+  });
+});
+
 describe('a box that does not end in its closing rule is never submitted', () => {
   // These panes are drawn here row by row, broken on purpose: no helper completes them.
   const RULE = '─'.repeat(200);
@@ -267,6 +305,16 @@ describe('submitEnter, the operator\'s "Send it"', () => {
   it.each([['an extra row', (b: string) => `${b}\nmore`], ['a changed later row', (b: string) => b.replace('third', 'fourth')]])('%s: no Enter, box-mismatch', async (_n, change) => {
     const { t, d, claim } = await stuck(`${TEXT}\nand a second row\nand a third`); t.box = change(t.box);
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  });
+  it('our paste chip with a person\'s row under it is not offered, and nothing sends it', async () => {
+    const t = terminal(); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const both = '[Pasted text #1]\nand a thought of mine';
+    afterTyping(t, () => { t.box = both; });
+    const res = await sendPrompt(d, ID, 'a very long line '.repeat(60), {}); expect(res).toMatchObject({ ok: false, error: 'verify-failed' }); expect(res).not.toHaveProperty('submittable');
+    expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect([enters(t), t.box]).toEqual([0, both]);
+  });
+  it('an indent changed since the send left the box: no Enter', async () => {
+    const { t, d, claim } = await stuck(`${TEXT}\n    an indented row`); t.box = `${TEXT}\nan indented row`; const left = t.box;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], left]);
   });
   it('an extra row under a one-row text, with nothing known of any send (a new server): no Enter', async () => {
     const t = terminal(); t.box = `${TEXT}\nmore`; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
