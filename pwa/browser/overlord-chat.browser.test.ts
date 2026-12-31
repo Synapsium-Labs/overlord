@@ -926,33 +926,85 @@ it('Guided recovery offers the live session action once and groups advanced sett
 }, 90000);
 
 // @promise OVD-S156
+it('Keeps the warning and question visible on replay even when a tool count is recorded', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const warning = 'Approval required before restarting';
+    const question = 'Should I wait for the build?';
+    const before = warning + '\n\n' + question;
+    const entries = [replyEntry(101, NOW - 30000, {
+      text: before + '\n\n**No changes made**', work: { answerAt: before.length + 2, toolCount: 1 },
+    })];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, socketFrames: {}, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const reply = page.locator('.oc-reply');
+      await reply.locator('strong').filter({ hasText: 'No changes made' }).waitFor({ timeout: 15000 });
+      for (const text of [warning, question]) expect(await reply.getByText(text, { exact: true }).isVisible(), text).toBe(true);
+      expect(await reply.getByRole('button', { name: /^1 tool call$/ }).count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// An offset is evidence of a boundary, never permission to hide authored text.
+// Exercise the disclosure with real tool rows in the same turn.
+// @promise OVD-S156
 it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
-    const work = { answerAt: 12, toolCount: 1 };
+    const progress = String.fromCodePoint(128994) + ' Checking';
+    const warning = 'Approval required before restarting';
+    const preamble = progress + '\n\n' + warning;
+    const work = { answerAt: Array.from(preamble).length + 2, toolCount: 1 };
+    const events = [
+      { kind: 'user', uuid: 'opener', ts: ts(1), text: 'Review the build' },
+      { kind: 'assistant', uuid: 'step', ts: ts(2), text: preamble },
+      { kind: 'tool_use', uuid: 'step', ts: ts(2), toolId: 'call', name: 'Bash', input: JSON.stringify({ command: 'git status' }) },
+      { kind: 'tool_result', ts: ts(3), toolId: 'call', text: 'clean', isError: false },
+      { kind: 'assistant', uuid: 'answer', ts: ts(4), text: '**Ready**\n\nReview first' },
+    ];
     const entries = [
       replyEntry(100, NOW - 60000, { text: 'Legacy warning\n\nKeep this visible' }),
-      replyEntry(101, NOW - 30000, { text: String.fromCodePoint(128994) + ' Checking\n\n**Ready**\n\nReview first', work }),
+      replyEntry(101, NOW - 30000, { entryUuid: 'answer', text: preamble + '\n\n**Ready**\n\nReview first', work }),
     ];
     const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
-      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+      ...base, socketFrames: { [`/ws/session/${SID}`]: [{ type: 'backlog', uuid: 'conv-1', offset: events.length, file: 'f', missing: false, events }] },
+      api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
     });
     try {
       await page.goto(server!.origin + '/overlord');
       const answers = page.locator('.oc-reply-text');
       await answers.filter({ hasText: 'Review first' }).waitFor({ timeout: 15000 });
+      await page.locator('.oc-chat .oc-pane-turn-text').filter({ hasText: 'Review the build' }).waitFor({ timeout: 15000 });
       expect(await answers.filter({ hasText: 'Legacy warning' }).count()).toBe(1);
       expect(await answers.locator('strong').allTextContents()).toContain('Ready');
       const control = page.getByRole('button', { name: '1 tool call' });
       expect(await control.count()).toBe(1);
       expect(await control.getAttribute('aria-expanded')).toBe('false');
-      const progress = page.getByText(String.fromCodePoint(128994) + ' Checking', { exact: true });
-      expect(await progress.isVisible()).toBe(false);
+      const visible = async () => {
+        for (const words of [warning, progress, 'Review first']) {
+          const text = answers.filter({ hasText: words });
+          expect(await text.count(), words).toBe(1);
+          expect(await text.isVisible()).toBe(true);
+        }
+      };
+      const tools = page.locator('.oc-chat .toolcard');
+      await visible();
+      expect(await tools.count()).toBe(0);
       await control.press('Enter');
-      expect(await progress.isVisible()).toBe(true);
+      expect(await control.getAttribute('aria-expanded')).toBe('true');
+      expect(await tools.count()).toBe(1);
+      expect(await tools.isVisible()).toBe(true);
+      expect(await tools.textContent()).toContain('git status');
+      expect(await tools.textContent()).toContain('clean');
+      expect(await tools.locator('.tool-row').count()).toBe(0);
+      await visible();
       await control.press('Space');
-      expect(await progress.isVisible()).toBe(false);
-      expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);
+      expect(await control.getAttribute('aria-expanded')).toBe('false');
+      expect(await tools.count()).toBe(0);
+      await visible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     } finally { await ctx.close(); }
   }
