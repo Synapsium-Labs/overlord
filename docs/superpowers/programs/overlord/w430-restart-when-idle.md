@@ -65,8 +65,9 @@ otherwise.
   is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
   (#5979 with #5881) must land before the first live session.
 - **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. From the next lane pass
-  that reads renewal as off or shadow, the waiting prompt is cancelled. A prompt that an earlier pass had already planned can
-  still be typed, and a switch turned back on before any pass cancels nothing (#6002). Once a pass has cancelled the waiting prompt,
+  that reads renewal as off or shadow, the waiting prompt is cancelled. Since wave 431 a prompt that an earlier pass had already
+  planned is stopped too, also when the switch is on again by then (#6002). A switch turned back on before any pass still cancels no
+  wait: the next pass plans that prompt again, and it is typed. Once a pass has cancelled the waiting prompt,
   the server types no first prompt for that generation, also not when renewal is switched on again. That pass degrades it, never
   undoes it, also when the new conversation has already read its card and no pass has applied that read yet. Two exceptions. First,
   where a newer start of the session is stored and the same pass takes it up, the pass ends the waiting generation because of that
@@ -82,12 +83,11 @@ otherwise.
 - **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
   server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
   follows either, so that renewal fails at the end of its window (#6002).
-- **What is read again just before the first key** is the generation's row alone. A card read or a newer start that is stored but
-  that no pass has applied yet does not stop the line, whether it was stored before the look or during it (#6002). Slightly worse than
-  main, because this wave can type the line minutes after the restart.
-- **The draft stash key** is pressed before the check that the send is still wanted (#6002).
-- **The sender's Enter.** A retry compares only the first 24 characters of the first row, so another draft with the same start can be
-  submitted and reported as sent. Same on main; a change of its own (#6005).
+- **Closed by wave 431: what is read again just before the first key.** In this wave it was the generation's row alone. Now the switch and
+  its change count, the designation, the session's starts and the stored card read are read again too, before every key (#6002).
+- **Closed by wave 431: the draft stash key.** The check that the send is still wanted now comes before it (#6002).
+- **Closed by wave 431: the sender's Enter.** A retry compared only the first 24 characters of the first row. Now every Enter needs the
+  whole box to be our text (#6005). What that leaves open is in the wave 431 note.
 
 ## The generation-day simulator
 
@@ -96,7 +96,8 @@ Ruled by the coordinator:
 
 - G6 counts `carded` from the start of the card's window that the store holds, with the same bound. Without a stored wait it counts
   from the restart, as before. A wait stored after the window was over excuses nothing. A renewal's budget gets back the stored wait
-  alone. **Nothing bounds `carded` while a prompt waits**, in the simulator as in the product, until wave 431 adds the limit.
+  alone. **Nothing bounds `carded` while a prompt waits**, in the simulator as in the product. Wave 431 adds no limit
+  for it: the notice to the operator after a long wait is left for a later part.
 - The simulated sender now asks the caller just before its first key, types nothing on a `stop`, and refuses with a real reason code.
   Before, it never asked, so the seeds did not walk the path the real sender takes.
 - G13 is new: a wait begins only at an answer that came before the first key, a waiting prompt is asked again at every pass, and at
