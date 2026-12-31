@@ -978,14 +978,14 @@ function workTurn(progress: string, identity: Rec): Rec[] {
       content: [text(progress), toolUse('call1', { private: 'omit me' })] } }),
     toolResult(3, 'call1', 'omit output'),
     asst(4, [text('Ready'), text('Review first')]),
-  ].map(row => ({ ...row, ...identity }));
+  ].map((row, i) => ({ ...row, ...identity, parentUuid: i === 0 ? null : U(i) }));
 }
 
-const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '') => {
+const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '', session = '') => {
   const f = path.join(dir, `work-report-${seq++}.jsonl`);
   writeFileSync(f, jsonl(source), 'utf8');
   const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
-    '--arg', 'previous', previous,
+    '--arg', 'previous', previous, '--arg', 'replySession', session,
     'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
     { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
   expect(r.status, r.stderr).toBe(0);
@@ -996,6 +996,70 @@ const identity = { sessionId: U(20), generation: 1 };
 const progress = String.fromCodePoint(128994) + ' Checking';
 const complete = workTurn(progress, identity);
 const prior = [user(9, 'earlier prompt', identity), asst(10, [text('earlier answer')], identity)];
+
+// One block per row. The two calls can precede both results, or the first
+// result can arrive before the second call. Each result links to its own call.
+function splitTurn(parallel: boolean): Rec[] {
+  const base = (n: number, parent: number) => ({ uuid: U(n), parentUuid: U(parent), sessionId: U(20), isSidechain: false });
+  const block = (n: number, parent: number, part: Rec, final = false) => ({
+    ...base(n, parent), type: 'assistant', message: { id: final ? 'm2' : 'm1', type: 'message', role: 'assistant',
+      stop_reason: final ? 'end_turn' : 'tool_use', content: [part] },
+  });
+  const result = (n: number, parent: number, id: string) => ({
+    ...toolResult(n, id, 'omit output'), ...base(n, parent), sourceToolAssistantUUID: U(parent),
+  });
+  const second = block(7, parallel ? 5 : 6, toolUse('call2', { private: 'omit input' }));
+  const firstResult = result(6, 5, 'call1');
+  const thought = { type: 'thinking', thinking: 'omit thinking', signature: 'omit signature' };
+  return [
+    { ...user(1, 'go'), ...base(1, 10) },
+    { ...base(2, 1), type: 'attachment', attachment: { type: 'environment' } },
+    block(3, 2, thought), block(4, 3, text(progress)), block(5, 4, toolUse('call1', {})),
+    { type: 'call-started', sessionId: U(20), toolUseId: 'call1' },
+    ...(parallel ? [second, firstResult] : [firstResult, second]),
+    result(8, 7, 'call2'),
+    { ...base(9, 8), type: 'attachment', attachment: { type: 'prompt_snapshot' } },
+    block(11, 9, thought, true), block(12, 11, text('Ready'), true),
+  ];
+}
+
+// @promise OVD-S156
+it('Requires intact split rows and the current Stop session before reporting a count', () => {
+  const binaries = jqBinaries();
+  expect(binaries.length).toBeGreaterThan(0);
+  for (const jq of binaries) for (const parallel of [false, true]) {
+    const read = workReport(jq);
+    const rows = splitTurn(parallel);
+    for (const id of ['', U(21)]) expect(read(rows, 512, '', id)).not.toHaveProperty('work');
+    for (const broken of [
+      ...[[7], [8], [7, 8], [9]].map(ids => rows.filter(r => !ids.some(n => r['uuid'] === U(n)))),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, parentUuid: U(5) } : r),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, sourceToolAssistantUUID: U(5) } : r),
+      rows.map(r => r['uuid'] === U(7) ? { ...r, sessionId: U(21) } : r),
+      rows.map(r => r['uuid'] === U(9) ? { ...r, type: 'system', subtype: 'compact_boundary', parentUuid: null } : r),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'call2', is_error: true, content: 'failed' }] } } : r),
+    ]) {
+      const row = read(broken, 512, '', U(20));
+      expect(row['text']).toBe(progress + '\n\nReady');
+      expect(row).not.toHaveProperty('work');
+    }
+    expect(read(rows.slice(0, -1), 512, '', U(20))).not.toHaveProperty('work');
+  }
+});
+
+// @promise OVD-S156
+it.fails('Counts both orders of linked split calls without copying any inputs, outputs or thinking', () => {
+  const evidence = [];
+  for (const jq of jqBinaries()) for (const parallel of [false, true]) {
+    const row = workReport(jq)(splitTurn(parallel), 512, '', U(20));
+    expect(row).toMatchObject({ entryUuid: U(12), text: progress + '\n\nReady' });
+    expect(JSON.stringify(row)).not.toContain('omit');
+    evidence.push(row['work']);
+  }
+  expect(evidence.length).toBeGreaterThanOrEqual(2);
+  for (const work of evidence) expect(work).toEqual({ answerAt: 12, toolCount: 2 });
+});
 
 function expectUnfolded(source: Array<Rec | string>): void {
   const binaries = jqBinaries();
@@ -1031,6 +1095,22 @@ it('Preserves the entire reply without a fold for an empty session and null gene
 // @promise OVD-S156
 it('Preserves the entire reply without a fold for a malformed interior row', () => {
   expectUnfolded([...complete.slice(0, 2), '{"type":"assistant",', ...complete.slice(2)]);
+});
+
+// @promise OVD-S156
+it('Keeps the full reply when a missing pair leaves no verifiable predecessor', () => {
+  // The remaining call and result still match one another. A count based
+  // only on those survivors would pass even if a whole batch went missing.
+  const unlinked = complete.map(row => {
+    const copy = { ...row };
+    delete copy['parentUuid'];
+    return copy;
+  });
+  expectUnfolded(unlinked);
+  for (const i of [1, 2, 3]) {
+    expectUnfolded(complete.map((row, at) => at === i ? unlinked[at]! : row));
+    expectUnfolded(complete.map((row, at) => at === i ? { ...row, parentUuid: U(17) } : row));
+  }
 });
 
 // @promise OVD-S156
