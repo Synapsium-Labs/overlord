@@ -65,18 +65,21 @@ otherwise.
   is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
   (#5979 with #5881) must land before the first live session.
 - **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. From the next lane pass
-  that reads renewal as off or shadow, the waiting prompt is cancelled. A prompt whose pass was already running can still be typed,
-  and a switch turned back on before any pass cancels nothing (#6002). Once a pass has seen the switch off, the server types no first
-  prompt for that generation, also not when renewal is switched on again. The log has the generation's own line,
-  `carded -> degraded on disarmed`, and nothing about the prompt. That pass always degrades it: `back` spares a generation that is
-  `proven` or `uncounted`, and one that waits for its card is neither, because its mint stores it as not proven and nothing proves it
-  before the card is read. Ruled as right for now. A session
+  that reads renewal as off or shadow, the waiting prompt is cancelled. A prompt that an earlier pass had already planned can
+  still be typed, and a switch turned back on before any pass cancels nothing (#6002). Once a pass has cancelled the waiting prompt,
+  the server types no first prompt for that generation, also not when renewal is switched on again. That pass degrades it, also when
+  the new conversation has already read its card and no pass has applied that read yet. One exception: where that read leaves the
+  start check nothing to ask, the same pass ends the generation as `active` and not verified. The log has the generation's own lines,
+  `carded -> degraded on disarmed` where no read was stored, and nothing about the prompt. `back` does not apply: it spares a
+  generation that is `proven` or `uncounted`, and this one is neither, because its mint stores it as not proven and only a passed
+  start check proves it. Ruled as right for now. A session
   that was already restarted is meant to finish its walk once renewal can be on for one session; that belongs to that later change.
 - **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
   server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
   follows either, so that renewal fails at the end of its window (#6002).
-- **What is read again just before the first key** is the generation's row alone. A card read or a newer start stored during the look
-  does not stop the line (#6002). Slightly worse than main, because this wave can type the line minutes after the restart.
+- **What is read again just before the first key** is the generation's row alone. A card read or a newer start that is stored but
+  that no pass has applied yet does not stop the line, whether it was stored before the look or during it (#6002). Slightly worse than
+  main, because this wave can type the line minutes after the restart.
 - **The draft stash key** is pressed before the check that the send is still wanted (#6002).
 - **The sender's Enter.** A retry compares only the first 24 characters of the first row, so another draft with the same start can be
   submitted and reported as sent. Same on main; a change of its own (#6005).
