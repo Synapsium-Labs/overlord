@@ -67,12 +67,17 @@ otherwise.
 - **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. From the next lane pass
   that reads renewal as off or shadow, the waiting prompt is cancelled. A prompt that an earlier pass had already planned can
   still be typed, and a switch turned back on before any pass cancels nothing (#6002). Once a pass has cancelled the waiting prompt,
-  the server types no first prompt for that generation, also not when renewal is switched on again. That pass degrades it, also when
-  the new conversation has already read its card and no pass has applied that read yet. One exception: where that read leaves the
-  start check nothing to ask, the same pass ends the generation as `active` and not verified. The log has the generation's own lines,
-  `carded -> degraded on disarmed` where no read was stored, and nothing about the prompt. `back` does not apply: it spares a
-  generation that is `proven` or `uncounted`, and this one is neither, because its mint stores it as not proven and only a passed
-  start check proves it. Ruled as right for now. A session
+  the server types no first prompt for that generation, also not when renewal is switched on again. That pass degrades it, never
+  undoes it, also when the new conversation has already read its card and no pass has applied that read yet. Two exceptions. First,
+  where a newer start of the session is stored and the same pass takes it up, the pass ends the waiting generation because of that
+  start (`ended`), not as degraded. It opens a generation for the newer start, and ends that one at once by these same rules. Second,
+  where the stored read leaves the start check nothing fair to ask, or holds no record of what it showed, the same pass ends the
+  generation as `active` and not verified. A start check left with nothing to ask because its own reads failed is degraded like the
+  rest (`probing -> degraded on disarmed`). The log has the generations' own lines, for example `carded -> degraded on disarmed` for
+  one degraded with no read stored, and nothing about the prompt. `back` does not spare it: it spares a generation that is `proven`
+  or `uncounted`, and this one is neither, because its mint stores it as not proven and only a passed start check proves it. Once
+  renewal is on again, a generation that was degraded this way mails the session "renewal degraded", and the Overlord also gets an
+  operator item, unless a newer start of the session has ended that generation first: then there is no mail and no item for it. Ruled as right for now. A session
   that was already restarted is meant to finish its walk once renewal can be on for one session; that belongs to that later change.
 - **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
   server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
