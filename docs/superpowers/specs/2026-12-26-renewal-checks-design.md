@@ -71,14 +71,14 @@ flowchart TD
 
 **A live check stays owed until it is passed.** The rules are:
 
-- **When it begins.** When a live renewal ends the Overlord's old conversation, or when a start opens a new one while renewal is live for it, whichever comes first. It is stored at that moment. So an Overlord has Chat only during every live start, a healthy one included, until its check passes. A renewal that stops before the old conversation ends creates no debt.
+- **When it begins.** When a live renewal ends the Overlord's old conversation, or when a start opens a new one while renewal is live for it, whichever comes first. It is stored at that moment. So an Overlord has Chat only during every live start, a healthy one included, until its check passes. A renewal that stops before the old conversation ends creates no debt, unless its restart was requested and the answer is not known: the old conversation may then have ended.
 - **What ends it.** Only a fair check that passes while renewal is live for that Overlord, in the same generation or a later one. Renewal must have stayed live, with no change to its switch, from the question until the pass is recorded. A check that spans a change does not count, and another one is opened.
 - **What does not end it.** Turning renewal off, at any point of a start; changing its reach; a restart; a new generation; a server restart; a pass during a rehearsal.
 - **Whose it is.** The Overlord's, not the session's. Moving the Overlord to another session, or retiring it and designating one again, carries the debt.
 - **While renewal is off.** Every check is a rehearsal, so an Overlord that owes a live check stays at Chat until renewal is live for it again. Its later check opens because of the debt, whatever else its record says.
 - **A record that cannot be read** counts as owed. So does a record made before this rule existed, unless the renewal switch has never been changed on that installation.
 
-**An Overlord that was only ever rehearsed owes nothing.** While renewal is off, its authority is the operator's level, unless its rehearsal failed: a failed one holds Chat only, as today. While renewal is live for it, it is not verified and has Chat only, like any other. If renewal is turned off again before a live start, no live check was due, and the operator's level is read again.
+**An Overlord that was only ever rehearsed owes nothing.** While renewal is off, its authority is the operator's level, unless its rehearsal failed: a failed one holds Chat only, as today. While renewal is live for it, it is not verified and has Chat only, like any other. If renewal is turned off again before a live start, no live check was due, and the operator's level is read again. For authority, a pause after a server restart counts as live (section 4); this rule waits on the operator.
 
 The cost is real. An Overlord's card shows messages waiting for it, its notes and its checkpoint, so today only its notes can give a fair question. It needs three notes for "which was written last", or three notes on open threads with different next acts for "what comes next". With fewer, the first live renewal can go well and still end not verified. Coordinators have no such levels and carry on.
 
@@ -116,9 +116,9 @@ The operator approved a first live step that reaches one named session only. Thi
 | Who sets it | The operator only, through the existing switch and its checks. The replay quiz cannot set the renewal switch, and a quiz taken while a session is named is no baseline. | No new door. The quiz has its own way to turn switches on for every session. |
 | How it is shown | Settings says Off, On for one session with its name, Paused after a restart with its name, or On for every session. An older screen never shows a named session as Off. | The operator can see the reach at a glance. |
 | How it is reversed | One act sets it to Off. No new live renewal starts. A renewal whose restart was already requested finishes on the live record. One that has not requested it stops, and the session is unchanged. A live check that is owed stays owed (section 2). | Stopping halfway could strand the session. Turning renewal off must not restore authority. |
-| After the server restarts | On for one session is paused until the operator confirms the session again. A confirmation from before the restart does not count. A renewal that is already running is treated as it is when renewal is turned off. Confirming again ends no owed live check and brings back no earlier press of Renew now. For authority, paused counts as live: the named Overlord has Chat only unless its current start has passed a live check. The pause itself begins no debt. | Stored rows cannot prove that no older build ran in between. A server restart must not give a level back. |
-| What counts as a change | Naming, changing or clearing the session. Naming and changing need a fresh confirmation. Each change is announced once, and it ends a press of Renew now for that session that is still waiting. | The stored switch reads the same before and after. |
-| On for every session | Refused until the named session has a verified live renewal on record | "One session first" would otherwise be only a request. |
+| After the server restarts | On for one session is paused until the operator confirms the session again. A confirmation from before the restart does not count. A renewal that is already running is treated as it is when renewal is turned off. Confirming again ends no owed live check and brings back no earlier press of Renew now. For authority, paused counts as live: the named Overlord has Chat only unless its current start has passed a live check. So the pause gives no level back and takes no earned level away. A failed check, an owed check or a standing safeguard still holds the Overlord. This authority rule waits on the operator. The pause itself begins no debt. | Stored rows cannot prove that no older build ran in between. A server restart must not give a level back. |
+| What counts as a change | Naming, changing or clearing the session. Naming and changing need a fresh confirmation. It is bound to the session, the reach and the setting's revision, never to the time of the last write. Each change is announced once, and it ends a press of Renew now for that session that is still waiting. | The stored switch reads the same before and after. Today's confirmation key, `laneArmConfirmKey` in `server/src/coord/laneArm.ts`, uses the write time, so it repeats when the setting changes twice within one clock tick. It must not be reused here. |
+| On for every session | Refused until the named session has a verified live renewal on record. After that it still needs a request that says every session, and a fresh confirmation that says so. A request for Live that does not state its reach is refused. | "One session first" would otherwise be only a request. An older screen's Live cannot say its reach, so it must never widen it. |
 
 The start switch and the launch profile switch are separate and do not change.
 
@@ -171,14 +171,18 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 | TBD-older-build | Renewal is on for one named session | A build that does not know the setting reads the switch | It reads renewal as off for every session |
 | TBD-turn-off | Renewal is on for one named session, whose renewal is running | The operator turns it off | If its restart was already requested, that renewal finishes. If not, it stops and the session is unchanged. No new live renewal starts |
 | TBD-everyone-refused | No named session has a verified live renewal on record | The operator asks for every session | The request is refused with the reason, and the setting is unchanged |
+| TBD-everyone-accepted | A verified live renewal is on record, renewal is on for one named session, and the switch's other checks pass | The operator asks for every session, with a fresh confirmation that says every session | It is accepted, and renewal is on for every session |
 | TBD-scope-shown | Renewal is on for one named session | The operator opens Settings | It says that renewal is on for one session and names it |
 | TBD-old-off-stays-off | Renewal is on for one named session | An older build turns it off, and this build starts again | Renewal is off for every session and no session is named |
 | TBD-restart-pauses | Renewal is on for one named session | The server restarts, whether or not a record says what ran in between | No new live renewal starts for any session, and Settings names the session and asks for a new confirmation |
 | TBD-paused-keeps-chat | Renewal is on for one named session, an Overlord that was only rehearsed | The server restarts and renewal is paused | The Overlord still has Chat only |
+| TBD-paused-keeps-level | Renewal is on for one named session, an Overlord whose current start passed a live check | The server restarts and renewal is paused | The Overlord keeps the level it had, as far as the other safeguards allow |
 | TBD-restart-keeps-work | The named session was already restarted by its renewal, and a live check is owed | The server restarts | That renewal finishes on the live record, and the live check stays owed |
 | TBD-restart-before-call | A renewal of the named session has not requested its restart | The server restarts | The renewal stops, the session is unchanged and its held messages are delivered |
 | TBD-confirm-again | Renewal is paused after a server restart, a press of Renew now from before it was never acted on, and a live check is owed | The operator confirms the session again | Renewal is on for that session only, the old press is not acted on, and the live check stays owed |
 | TBD-old-confirmation | A confirmation was opened before the server restarted or the named session changed | The operator confirms it | It is refused and the setting is unchanged |
+| TBD-confirmation-other-choice | A confirmation was opened for one session | It is sent for another session, or, once a verified live renewal is on record, for every session | It is refused and the setting is unchanged |
+| TBD-confirmation-named-again | A confirmation was opened for one session, and the operator then named another session and the first one again, whether or not within one clock tick | The first confirmation is sent | It is refused and the setting is unchanged |
 | TBD-off-keeps-read | The named session was already restarted by its renewal, its read of the card is stored but not yet acted on, and a live check is owed | Renewal is turned off | That renewal goes on to its checks, no first prompt or reminder is typed, the live check stays owed and the session is not restarted again |
 | TBD-prompt-after-off | The named session was already restarted by its renewal, has not read its card, and its first prompt still waits | Renewal is turned off | The first prompt is still typed once, that renewal finishes, and no new live renewal starts |
 | TBD-late-press | A press of Renew now was sent, and the operator confirmed the same session again before it arrived | The press arrives for the first time | It is not accepted, nothing is recorded as requested and no renewal starts |
@@ -188,7 +192,8 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 | TBD-press-old-conversation | A screen shows one conversation of the named session, and that conversation has since been replaced | The operator presses Renew now on that screen | The press is not accepted, nothing is recorded as requested and the new conversation is not restarted |
 | TBD-scope-change-told | Renewal is on for one named session | The operator names another session | A fresh confirmation is asked for. Once it is given, one notice names the new session, and only that session can be renewed live |
 | TBD-old-screen-scope | Renewal is on for one named session | An older screen shows the switch | It does not show Off as chosen, and choosing Off there turns renewal off |
-| TBD-old-screen-live | No named session has a verified live renewal on record | An older screen asks for Live, which means every session | It is refused and the setting is unchanged |
+| TBD-old-screen-live | No named session has a verified live renewal on record | An older screen asks for Live, which cannot say its reach | It is refused and the setting is unchanged |
+| TBD-old-screen-after-verified | A verified live renewal is on record, and renewal is on for one named session or paused after a server restart | An older screen asks for Live, which cannot say its reach | It is refused and the setting is unchanged |
 | TBD-quiz-cannot-widen | Renewal is off, or on for one named session | The replay quiz's own way of turning switches on is used for renewal | It is refused and the setting is unchanged |
 | TBD-quiz-no-baseline | Renewal is on for one named session | A replay quiz is recorded | It does not count as a baseline |
 | TBD-neighbours-unchanged | Renewal is on for one named session | Another session is due for its daily restart or for compaction | It is restarted or compacted as before |
@@ -200,7 +205,7 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 - Ask only about what the session was shown, and never count an unmeasured check as passed. Vision revision 39, approved by the operator on 2026-12-26.
 - A round with no fair question is recorded as not measured. This replaces the earlier rule that counted it as passed. Operator, 2026-12-26.
 - The first live step reaches one named session only. Operator, 2026-12-26.
-- An Overlord that is not verified keeps Chat only until a fair live check passes, and then has only the level already chosen, under every other limit. Turning renewal off, restarting or changing its reach does not restore authority. Operator, 2026-12-26.
+- An Overlord that is not verified keeps Chat only until a fair live check passes, and then has only the level already chosen, under every other limit. Turning renewal off, restarting or changing its reach does not restore authority. Operator, 2026-12-26. Section 2 says which Overlords this covers. It does not settle the pause after a server restart, which is below.
 - Safeguards, account holds and past failures stay until the operator clears them. Operator, 2026-12-26.
 - A check that passes while renewal is off is not a live check, so it does not end the debt. Operator, 2026-12-27.
 - An Overlord whose record is older than this rule owes a live check, unless the renewal switch was never changed on that installation. Operator, 2026-12-27.
@@ -208,7 +213,9 @@ manual: none - Turning renewal on stays the existing act of the operator, after 
 
 ### Waiting on you
 
-Three smaller limits in this design are also the author's and can be changed in review: the 10-minute limit for a busy session, refusing renewal for every session until one live renewal is verified, and one fair question answered rightly being enough to verify.
+- **Does a pause after a server restart count as live for the Overlord's authority?** Proposed: yes. While renewal is on for one session and paused, the named Overlord has Chat only unless its current start has passed a live check. You have been asked and have not decided. Until you do, this rule in sections 2 and 4, and the scenarios TBD-paused-keeps-chat and TBD-paused-keeps-level, are a proposal.
+
+Three smaller limits in this design are the author's and can be changed in review: the 10-minute limit for a busy session, refusing renewal for every session until one live renewal is verified, and one fair question answered rightly being enough to verify.
 
 ### Later
 
