@@ -6329,7 +6329,7 @@ export class CoordStore {
   keepClearingDeadline(g: GenRow): ReturnType<typeof keepClearingDeadline> { return keepClearingDeadline(this.db, g); }
   holdFirstPrompt(id: number, e: GenExpect, since: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since); }
   beginCardWindow(id: number, e: GenExpect, at: number, typing: boolean): { changed: boolean } { return beginCardWindow(this.db, id, e, at, typing); }
-  firstPromptSent(id: number, e: GenExpect): { changed: boolean } { return firstPromptSent(this.db, id, e); }
+  firstPromptSent(id: number, e: GenExpect, at: number): { changed: boolean } { return firstPromptSent(this.db, id, e, at); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
   /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the

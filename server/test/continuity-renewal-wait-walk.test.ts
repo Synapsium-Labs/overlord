@@ -79,6 +79,8 @@ async function world(who: Who) {
     /** Runs while a prompt looks at the pane, before its first key, and right after that key. */
     looking: async (): Promise<void> => undefined,
     typing: async (): Promise<void> => undefined,
+    /** Is a prompt typed without asking the caller first, as a host that does not know the question does? */
+    unasked: false,
     /** The Overlord's write-set step before each restart call. */
     before: (): BeforeRenewAnswer => ({ ok: true }),
     /** Did the designation's own start type this generation's first prompt? */
@@ -111,7 +113,7 @@ async function world(who: Who) {
       send: async (_id, _key, beforeTyping) => {
         const a = x.pane(); prompts.push({ at: wall, ok: a.ok }); await x.looking();
         if (!a.ok && a.error !== 'verify-failed') return a;
-        if (beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
+        if (!x.unasked && beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
         typed.push(beforeTyping === undefined ? 'other' : 'owed'); await x.typing();
         return a;
       },
@@ -619,6 +621,13 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
       w.wait(30_000); await w.pass(); expect(w.gen().state).toBe('degraded'); expect(w.typed).toEqual([]);
       w.close();
     }
+  });
+
+  it('a prompt that waited is typed once also by a host that never asked before its first key', async () => {
+    const w = await replying(who); await w.go(PERIOD); w.x.unasked = true; w.x.pane = () => ({ ok: true }); await w.go(PERIOD); const sent = w.now();
+    expect(w.gen()).toMatchObject({ promptWaitsSince: null, promptWrite: 'sent', deadlineAt: sent + 45_000 });
+    w.wait(10_000); await w.pass(); expect(w.typed).toEqual(['owed']);
+    w.close();
   });
 
   it('a prompt the designation\'s own start typed is stored as sent, waited for or not, so its one reminder follows', async () => {

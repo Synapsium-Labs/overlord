@@ -911,18 +911,19 @@ export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; d
 export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
   return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL, promptWrite = NULL', [since]);
 }
+/** A prompt's wait ends and the window begins at the bound deadline; one that never waited keeps the deadline its mint gave it. */
+const WAIT_ENDS_SQL = 'deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL';
 /** #5670: the first prompt's write begins, just before its first key, and in the same write the card's window begins at `at` if the
  *  prompt waited (one that never waited keeps the window its mint gave it). So a server that dies before this still owes a prompt that
  *  waited, and one that dies after it leaves a prompt nobody knows the end of: never typed again, and no reminder follows it.
- *  Without `typing` the window begins with no key pressed here (the session is gone, or the designation's own start typed the
- *  prompt), and no write is stored as begun. */
+ *  Without `typing` the window begins with no key pressed (the session is gone), and no write is stored as begun. */
 export function beginCardWindow(db: DatabaseSync, id: number, expect: GenExpect, at: number, typing: boolean): { changed: boolean } {
-  return cardWindow(db, id, expect, `${typing ? "promptWrite = 'begun', " : ''}deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL`,
-    [deadlineFor('carded', at)!]);
+  return cardWindow(db, id, expect, `${typing ? "promptWrite = 'begun', " : ''}${WAIT_ENDS_SQL}`, [deadlineFor('carded', at)!]);
 }
-/** #5670: the sender said the first prompt was sent, which is what lets the window's reminder follow it. */
-export function firstPromptSent(db: DatabaseSync, id: number, expect: GenExpect): { changed: boolean } {
-  return cardWindow(db, id, expect, "promptWrite = 'sent'", []);
+/** #5670: the first prompt was sent, by the sender's word or by the designation's own start, which is what lets the window's reminder
+ *  follow it. One that is still marked as waiting waits no more: its window begins at `at`, so a sent prompt is never typed again. */
+export function firstPromptSent(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
+  return cardWindow(db, id, expect, `promptWrite = 'sent', ${WAIT_ENDS_SQL}`, [deadlineFor('carded', at)!]);
 }
 function cardWindow(db: DatabaseSync, id: number, expect: GenExpect, set: string, values: readonly number[]): { changed: boolean } {
   if (expect.state !== 'carded' || expect.walk !== 'live') return { changed: false };

@@ -317,7 +317,6 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
   const waited = typeof g.promptWaitsSince === 'number';
   const window = (typing: boolean): boolean => deps.coord.beginCardWindow(g.id, genExpectOf(g), deps.now(), typing).changed;
   if (deps.designationPrompted?.(t.sessionId, t.genId) === true) {
-    if (waited) window(false);
     storeSent(deps, t, say);
     r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return;
   }
@@ -353,7 +352,7 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
 function storeSent(deps: RenewalActsDeps, t: ActTarget, say: (l: string) => void): void {
   const now = reread(deps, t.genId);
   if (now.kind === 'gone' || (now.kind === 'live' && (now.g.state !== 'carded' || now.g.walk !== 'live'))) return;
-  if (now.kind === 'unread' || !deps.coord.firstPromptSent(now.g.id, genExpectOf(now.g)).changed) say('that the first prompt was sent could not be stored, so no reminder follows it');
+  if (now.kind === 'unread' || !deps.coord.firstPromptSent(now.g.id, genExpectOf(now.g), deps.now()).changed) say('that the first prompt was sent could not be stored, so no reminder follows it');
 }
 
 /** Is the session measured gone (`RenewalActsDeps.sessionVerdict`)? A reading that failed is not. */
