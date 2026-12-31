@@ -69,6 +69,19 @@ Live renewal is off, so none can happen today. The first two are from review 677
 - **The sender's Enter.** A retry compares only the first 24 characters of the first row, so another draft with the same start can be
   submitted and reported as sent. Same on main; a change of its own.
 
+## The generation-day simulator
+
+Five of its 200 seeds went red on G6: a first prompt that waits makes `carded` last longer than its 45 seconds and one lane period.
+Ruled by the coordinator:
+
+- G6 counts `carded` from the start of the card's window that the store holds, with the same bound. Without a stored wait it counts
+  from the restart, as before. A wait stored after the window was over excuses nothing. A renewal's budget gets back the stored wait
+  alone. **Nothing bounds `carded` while a prompt waits**, in the simulator as in the product, until wave 431 adds the limit.
+- The simulated sender now asks the caller just before its first key, types nothing on a `stop`, and refuses with a real reason code.
+  Before, it never asked, so the seeds did not walk the path the real sender takes.
+- G13 is new: a wait begins only at an answer that came before the first key, a waiting prompt is asked again at every pass, and at
+  most one is typed per generation.
+
 ## Left for later
 
 - Wave 431, before live renewal: the recheck of a queued send, the stored scope-change marker, the recheck before typing and
