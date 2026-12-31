@@ -66,7 +66,9 @@ otherwise.
   (#5979 with #5881) must land before the first live session.
 - **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. The switch-off cancels the
   prompt: after it the server types nothing more, and it does not type the prompt when renewal is switched on again either. The log
-  has the generation's own line, `carded -> degraded on disarmed`, and nothing about the prompt. Ruled as right for now. A session
+  has the generation's own line, `carded -> degraded on disarmed`, and nothing about the prompt. It always degrades: `back` spares a
+  generation that is `proven` or `uncounted`, and one that waits for its card is neither, because its mint stores it as not proven
+  and nothing proves it before the card is read. Ruled as right for now. A session
   that was already restarted is meant to finish its walk once renewal can be on for one session; that belongs to that later change.
 - **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
   server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
