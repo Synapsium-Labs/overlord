@@ -12,7 +12,7 @@ slice: rehearsal-results
 slice: restart-when-idle
   scenarios: TBD-busy-restart-waits, TBD-busy-limit, TBD-first-prompt-idle, TBD-nothing-lost
 slice: one-session-live
-  scenarios: TBD-one-session-only, TBD-named-stays-named, TBD-recreated-session, TBD-unreadable-scope, TBD-older-build, TBD-turn-off, TBD-everyone-refused, TBD-scope-shown, TBD-old-off-stays-off, TBD-restart-pauses, TBD-paused-keeps-chat, TBD-restart-keeps-work, TBD-restart-before-call, TBD-confirm-again, TBD-old-confirmation, TBD-off-keeps-read, TBD-prompt-after-off, TBD-late-press, TBD-accepted-press-known, TBD-lost-reply, TBD-switch-ends-waiting, TBD-press-old-conversation, TBD-scope-change-told, TBD-old-screen-scope, TBD-old-screen-live, TBD-quiz-cannot-widen, TBD-quiz-no-baseline, TBD-neighbours-unchanged
+  scenarios: TBD-one-session-only, TBD-named-stays-named, TBD-recreated-session, TBD-unreadable-scope, TBD-older-build, TBD-turn-off, TBD-everyone-refused, TBD-everyone-accepted, TBD-scope-shown, TBD-old-off-stays-off, TBD-restart-pauses, TBD-paused-keeps-chat, TBD-paused-keeps-level, TBD-restart-keeps-work, TBD-restart-before-call, TBD-confirm-again, TBD-old-confirmation, TBD-confirmation-other-choice, TBD-confirmation-named-again, TBD-off-keeps-read, TBD-prompt-after-off, TBD-late-press, TBD-accepted-press-known, TBD-lost-reply, TBD-switch-ends-waiting, TBD-press-old-conversation, TBD-scope-change-told, TBD-old-screen-scope, TBD-old-screen-live, TBD-old-screen-after-verified, TBD-quiz-cannot-widen, TBD-quiz-no-baseline, TBD-neighbours-unchanged
 ```
 
 ## Delivery
