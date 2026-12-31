@@ -1030,9 +1030,17 @@ it('Requires intact split rows and the current Stop session before reporting a c
   for (const jq of binaries) for (const parallel of [false, true]) {
     const read = workReport(jq);
     const rows = splitTurn(parallel);
+    const without = (n: number, field: string) => rows.map(r => {
+      const copy = { ...r };
+      if (r['uuid'] === U(n)) delete copy[field];
+      return copy;
+    });
     for (const id of ['', U(21)]) expect(read(rows, 512, '', id)).not.toHaveProperty('work');
     for (const broken of [
       ...[[7], [8], [7, 8], [9]].map(ids => rows.filter(r => !ids.some(n => r['uuid'] === U(n)))),
+      without(7, 'parentUuid'), without(8, 'parentUuid'), without(8, 'sourceToolAssistantUUID'),
+      rows.map(r => r['uuid'] === U(7) || r['uuid'] === U(8)
+        ? JSON.parse(JSON.stringify(r).replace('call2', 'call1')) as Rec : r),
       rows.map(r => r['uuid'] === U(8) ? { ...r, parentUuid: U(5) } : r),
       rows.map(r => r['uuid'] === U(8) ? { ...r, sourceToolAssistantUUID: U(5) } : r),
       rows.map(r => r['uuid'] === U(7) ? { ...r, sessionId: U(21) } : r),
