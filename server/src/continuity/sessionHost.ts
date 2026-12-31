@@ -20,6 +20,7 @@
 // (slug port-declares-what-w1a-consumes).
 import type { InjectedPromptKey } from '../../../shared/injected-prompts.mjs';
 import type { TypeStop } from '../unmeasured.js';
+import type { LineMoment } from './lineTarget.js';
 import type { Reading } from './renewalDue.js';
 
 /** The rows of `INJECTED_PROMPTS` the lane types through `deliver`: the port types list rows, never free text (spec §3.8
@@ -34,8 +35,10 @@ export interface SessionHost {
    *  the receipt before any retry, and never asks twice for one try. */
   renew(sessionId: string, n: number): Promise<RenewResult>;
   /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. `beforeTyping`
-   *  (#5670) is asked just before its first character, and `stop` types nothing; never asked, nothing was typed. */
-  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping): Promise<DeliverResult>;
+   *  (#5670) is asked just before its first character, and `stop` types nothing; never asked, nothing was typed. `stillMeant`
+   *  (#6002) is asked as the session's queue takes the line up and right before every key that types, saves a draft or submits;
+   *  after `stop` the line goes no further, and the answer is `refused` with `target-moved`. */
+  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant): Promise<DeliverResult>;
   /** The session's context, from a fresh usage sidecar; a stale or missing one is unmeasured. */
   contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>>;
   /** The second half of the receipt: the newest fresh conversation's start (`startup`) reported since a start id, under a
@@ -60,6 +63,8 @@ export type RenewKind = RenewResult['kind'];
 
 /** The caller's last word before a prompt's first character. */
 export type BeforeTyping = () => 'go' | 'stop';
+/** Is the line still meant for what it was planned for, at this moment (#6002)? */
+export type StillMeant = (at: LineMoment) => 'go' | 'stop';
 
 /** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. `typeStop` (#5670): the
  *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. */

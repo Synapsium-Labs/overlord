@@ -106,7 +106,7 @@ export async function targetWorld(who: Who) {
     /** Runs each time a turn asks the session's queue for its place, before it is queued: `n` counts from the last reset. */
     queued: null as ((n: number) => void) | null,
   };
-  let asked = 0;
+  let asked = 0; let seq = 0;
   const entropy = { hex: (n: number) => 'a'.repeat(2 * n), below: (n: number) => { ids += 1; return ids % n; },
     uuid: () => { ids += 1; return `00000000-0000-4000-8000-${String(ids).padStart(12, '0')}`; } };
   let kept = { retried: new Set<number>(), emptyTries: new Map() as never, memo: new Set<string>() };
@@ -144,7 +144,7 @@ export async function targetWorld(who: Who) {
     const deps = {
       io: {}, cfg: { registryDir: '/nowhere' }, tmux: new m.exec.Tmux(t.run), queue: queue.seen,
       runCcd: async (argv: readonly string[]) => { calls.push(argv.join(' ')); const a = x.ccd(); if (a.ok) begin(); return a; },
-      fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, time: { clock: { wall: () => wall } }, notifyLog: { append: () => true },
+      fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, time: { clock: { wall: () => wall } }, notifyLog: { append: () => true, epoch: 'e-1', flush: async () => undefined, record: (e: object) => { seq += 1; return { ...e, seq, at: wall }; } },
     } as unknown as Parameters<typeof m.wiring.renewalActsOf>[0];
     const wiring = m.wiring.renewalActsOf(deps, s as never, [], {} as never, async () => ({ ok: false }), serial, kept.memo, () => x.before());
     try { return await wiring.run(planned); } finally { warn.mockRestore(); }

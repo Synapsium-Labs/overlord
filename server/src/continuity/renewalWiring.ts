@@ -46,8 +46,8 @@ export function renewalHostOf(
     runCcd: deps.runCcd, fleetState: deps.fleetState,
     // One `sendPrompt` per row the port can name (`RenewalPrompt` has five: the three first lines, D-9704's carry-on line and
     // the continue nudge), each typed by reference to the list.
-    send: (id, key, beforeTyping) => {
-      const hook = beforeTyping === undefined ? {} : { beforeTyping };
+    send: (id, key, beforeTyping, stillMeant) => {
+      const hook = { ...(beforeTyping === undefined ? {} : { beforeTyping }), ...(stillMeant === undefined ? {} : { stillMeant }) };
       switch (key) {
         case 'overlord-first-prompt':
           return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });

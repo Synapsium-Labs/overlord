@@ -21,6 +21,7 @@ import { STATE_DEADLINE_S } from '../../../shared/continuity.js';
 import type { LaneArmLane, LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { LaneFacts } from '../../../shared/serviceability.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
+import { ownStartStands } from '../continuity/lineTarget.js';
 import type { SessionHost } from '../continuity/sessionHost.js';
 import type { ActorFlags } from '../ccdargv.js';
 import { laneFactsOf } from '../limits.js';
@@ -58,8 +59,8 @@ export function recordFirstPrompts(host: Pick<SessionHost, 'deliver'>, wall: () 
   const sent = new Map<string, { readonly at: number; gen: number | null }>();
   return {
     host: {
-      deliver: async (id, prompt) => {
-        const d = await host.deliver(id, prompt);
+      deliver: async (id, prompt, beforeTyping, stillMeant) => {
+        const d = await host.deliver(id, prompt, beforeTyping, stillMeant);
         if (d.kind === 'sent' && prompt === 'overlord-first-prompt') sent.set(id, { at: wall(), gen: null });
         return d;
       },
@@ -285,6 +286,7 @@ export async function restartBody(d: StartStepsDeps, r: { id: string; endAttempt
   // The markers are guards, never the fact (C4): a failed keep-awake or first prompt is said in the answer, not refused.
   const awake = await body.keepAwake(id, 'on');
   if (awake.ok && awake.foreign.length > 0) raiseForeignMarker(d, id, awake.foreign);
-  const sent = await d.host.deliver(id, 'overlord-first-prompt');
+  // #6002: it is meant for the session as it is designated now, under this term, and that is asked again before each key.
+  const sent = await d.host.deliver(id, 'overlord-first-prompt', undefined, () => (ownStartStands(standing, coord.designationRead()) ? 'go' : 'stop'));
   return { ok: true, awake: awake.ok, prompted: sent.kind === 'sent' };
 }

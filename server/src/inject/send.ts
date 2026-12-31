@@ -92,7 +92,8 @@ export type SendResult =
         | 'nothing-to-submit'
         // `recheck` answered `stop` inside the session's queue slot, before a key was pressed: the caller's decision about WHERE
         // this text goes changed while the call waited. Nothing was typed; the caller acts on its new decision. `beforeTyping`'s
-        // `stop` answers it too, just before the first character; a draft this call stashed is given back.
+        // `stop` answers it too, just before the first character; a draft this call stashed is given back. `stillMeant`'s `stop`
+        // (#6002) answers it at any of its moments, so there it may also mean typed and not submitted: that caller knows which.
         | 'target-moved';
       /** #5670: on `type-failed`, and only for a caller that gave `beforeTyping`: where the typing stopped, and why. */
       typeStop?: TypeStop;
@@ -530,6 +531,10 @@ async function watchSubmit(
   return { seen: maybe ? 'maybe-restored' : 'ours', pane: last, unseenAfterRead: failedSinceRead || absentSinceRead };
 }
 
+/** #6002: may this Enter be pressed? Asked right before each Enter that submits, `again` for one pressed after an Enter that was not
+ *  seen to land. A refusal is the answer the send ends with, and no key is pressed for it. */
+type EnterGate = (again: boolean) => Promise<{ readonly press: true } | { readonly press: false; readonly refused: SendResult }>;
+
 /**
  * What says OUR TEXT is still in the box, read from one capture that has a box
  * (`pane`, and `draft`, its marker row). `submitted` polls it after Enter and
@@ -563,10 +568,13 @@ async function submitOverHeldStash(
   sleep: (ms: number) => Promise<void>,
   still: StillInBox,
   turnWasRunning: boolean,
+  gate: EnterGate,
 ): Promise<SendResult> {
   const classify = (pane: string, draft: string): SubmitSeen =>
     !still(pane, draft) ? 'gone' : stashHeld(pane) ? 'ours' : 'maybe-restored';
   for (let press = 0; press < 2; press++) {
+    const may = await gate(press > 0);
+    if (!may.press) return may.refused;
     await d.tmux.sendKey(id, 'Enter');
     const { seen, pane, unseenAfterRead } = await watchSubmit(d, id, sleep, classify);
     if (seen === 'gone') return { ok: true };
@@ -597,13 +605,16 @@ async function pressEnterAndConfirm(
   id: string,
   sleep: (ms: number) => Promise<void>,
   still: StillInBox,
+  gate: EnterGate,
 ): Promise<SendResult> {
   // D-6366: `sendKey`'s boolean stays out of the decision: in remote mode a `false` can follow a press that landed
   // (`remote/runner.ts`), so the box reads below are the only proof either way.
-  await d.tmux.sendKey(id, 'Enter');
-  if (await submitted(d, id, sleep, still)) return { ok: true };
-  await d.tmux.sendKey(id, 'Enter');
-  if (await submitted(d, id, sleep, still)) return { ok: true };
+  for (const again of [false, true]) {
+    const may = await gate(again);
+    if (!may.press) return may.refused;
+    await d.tmux.sendKey(id, 'Enter');
+    if (await submitted(d, id, sleep, still)) return { ok: true };
+  }
   return enterIgnored(d, id, { classify: (pane, draft) => (still(pane, draft) ? 'ours' : 'gone'), onGone: async () => ({ ok: true }) });
 }
 
@@ -1224,6 +1235,7 @@ async function submitAroundStash(
   sleep: (ms: number) => Promise<void>,
   still: StillInBox,
   stash: HeldStash,
+  gate: EnterGate,
 ): Promise<SendResult> {
   const stashAwareStill = (pane: string, draft: string): SubmitSeen => {
     if (!still(pane, draft)) return 'gone';
@@ -1234,6 +1246,8 @@ async function submitAroundStash(
     return 'ours';
   };
   for (let press = 0; press < 2; press++) {
+    const may = await gate(press > 0);
+    if (!may.press) return may.refused;
     await d.tmux.sendKey(id, 'Enter');
     const { seen, pane, unseenAfterRead } = await watchSubmit(d, id, sleep, stashAwareStill);
     if (seen === 'gone') return verifyRestore(d, id, sleep, stash);
@@ -1378,6 +1392,9 @@ async function giveBackStash(
  */
 export type OnDraft = 'refuse' | 'replace' | 'stash';
 
+/** #6002: the moments `stillMeant` is asked at, in their order. `enter-again` is an Enter pressed after one that was not seen to land. */
+export type SendMoment = 'queue' | 'first-key' | 'typing' | 'enter' | 'enter-again';
+
 /** THE SEND'S LINE LOOP (D-5046), the one copy: each composed line as one checked literal, `M-Enter` between lines (the
  *  newline inside Claude Code's input box), stopping at the first line tmux refused, with what was typed so far left in
  *  the box. `false`: a line was refused. `sendPrompt` types every message through it, and the box frames recipe's driver
@@ -1488,7 +1505,12 @@ export function sendPrompt(
           /** #5670: asked once every check that types nothing has passed, just before the first character: the caller stores that
            *  its text is about to be typed. `stop` returns `target-moved` and types nothing. Never asked, nothing was typed. A caller
            *  that gives it is also told, on `type-failed`, where the typing stopped (`typeStop`), so it can take that back. */
-          beforeTyping?: () => 'go' | 'stop' } = {},
+          beforeTyping?: () => 'go' | 'stop';
+          /** #6002: is the text still meant for this session? Asked inside the session's queue slot and then right before each of this
+           *  call's steps: the first key pressed on a box that holds a draft, the first character, and every Enter. `stop`, or a
+           *  throw, returns `target-moved`: before the first character nothing was typed, after it the text was not submitted by
+           *  the Enter it stopped. The caller knows which moment it answered. */
+          stillMeant?: (at: SendMoment) => 'go' | 'stop' } = {},
 ): Promise<SendResult> {
   const sleep = d.sleep ?? defaultSleep;
   const onDraft: OnDraft = opts.onDraft ?? 'refuse';
@@ -1506,6 +1528,12 @@ export function sendPrompt(
   const parts = composed.split('\n');
   const needle = (parts.find((p) => p.trim().length > 0) ?? '').trim().slice(0, ECHO_NEEDLE);
   // D-6010: the body is one attempt; a failure after its `C-s` is handed to `giveBackStash` before the slot frees.
+  /** #6002: is the text still meant for this session? A caller whose own reading throws has not said so. */
+  const moved = (at: SendMoment): boolean => {
+    try { return opts.stillMeant?.(at) === 'stop'; } catch { return true; }
+  };
+  const TARGET_MOVED = { ok: false, error: 'target-moved' } as const;
+  const gate: EnterGate = async (again) => (moved(again ? 'enter-again' : 'enter') ? { press: false, refused: TARGET_MOVED } : { press: true });
   const attempt = async (carry: StashCarry): Promise<SendResult> => {
     const pane = await d.tmux.captureAnsi(id);
     if (pane === null) return { ok: false, error: 'not-alive' };
@@ -1575,10 +1603,10 @@ export function sendPrompt(
     const turnBefore = turnRunning(armWindow);
     const submit = (still: StillInBox): Promise<SendResult> =>
       carry.held !== null
-        ? submitAroundStash(d, id, sleep, still, carry.held)
+        ? submitAroundStash(d, id, sleep, still, carry.held, gate)
         : heldBefore
-          ? submitOverHeldStash(d, id, sleep, still, turnBefore)
-          : pressEnterAndConfirm(d, id, sleep, still);
+          ? submitOverHeldStash(d, id, sleep, still, turnBefore, gate)
+          : pressEnterAndConfirm(d, id, sleep, still, gate);
     if (draft || hasContentBelowMarker(pane)) {
       // D-6367, `resumeIfOwn: 'whole'`: Retry's resume of text a refused send left in the box. A MODE of the resume
       // above, not a third path to Enter: it compares the box READ WHOLE (every visual row, `renderedAsTyped`, the
@@ -1636,6 +1664,9 @@ export function sendPrompt(
         // D-6011: the resume goes through the same `submit`, so a held stash gates its retry Enter too.
         return submit(stillStartsWith(needle));
       }
+      // #6002: from here on this call presses keys on a box that holds someone's text: a clear, or the `C-s` that saves it. A text
+      // no longer meant for this session presses none, and that draft is left exactly as it was.
+      if (moved('first-key')) return TARGET_MOVED;
       // `ownStrandedClear`: the one clear that is not `onDraft: 'replace'`. It is
       // the caller's PROOF, not the box's shape, that opens it: "this system
       // PROVED it typed this `/clear`" (`isStrandedClear` is the text half). A
@@ -1703,7 +1734,9 @@ export function sendPrompt(
     // clear below is NOT run on this arm: with `--` in place, what is left to
     // make tmux refuse a literal is the session or the link failing (inferred,
     // not measured), and a clear would meet the same failure.
-    if (opts.beforeTyping?.() === 'stop') return { ok: false, error: 'target-moved' };
+    // #6002: asked again here, since the looks above took time. A draft this call saved is given back (`giveBackStash`).
+    if (moved('typing')) return TARGET_MOVED;
+    if (opts.beforeTyping?.() === 'stop') return TARGET_MOVED;
     if (carry.held !== null) carry.typed = parts;   // D-6010: from here on the box holds our text over the stash
     let at: Pick<TypeStop, 'line' | 'why'> | null = null;
     if (!(await typeComposedLines(d.tmux, id, parts, (s) => { at = s; }))) {
@@ -1961,7 +1994,7 @@ export function sendPrompt(
     return submit(stillStartsWith(needle));
   };
   return d.queue.run(id, async (): Promise<SendResult> => {
-    if (opts.recheck?.() === 'stop') return { ok: false, error: 'target-moved' };
+    if (opts.recheck?.() === 'stop' || moved('queue')) return TARGET_MOVED;
     const carry: StashCarry = { held: null, typed: null };
     const res = await attempt(carry);
     return res.ok || carry.held === null ? res : giveBackStash(d, id, sleep, carry, res);

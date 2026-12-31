@@ -29,12 +29,13 @@ export interface TargetRow {
 
 /** A designation that could not be read: it equals nothing, itself included. */
 export const DESIGNATION_UNREAD = 'unread';
-/** Who the Overlord is designated to be, in one word to compare: the session, its conversation and the term. Only the Overlord's lines
- *  ask it; every other role's word is always the same. */
+/** Who the Overlord is designated to be, in one word to compare: the session and the term, live or pending. Not its conversation: that is
+ *  bound again as each fresh one settles, and the starts say it already. Only the Overlord's lines ask; every other role's word is
+ *  always the same. */
 export function designationMarkOf(role: FleetRole, read: DesignationRead): string {
   if (role !== 'overlord') return 'not-asked';
   if (read.kind === 'unmeasured') return DESIGNATION_UNREAD;
-  if (read.kind === 'designated') return `designated:${read.sessionId}:${read.row.bound?.generation ?? ''}:${read.term}`;
+  if (read.kind === 'designated') return `designated:${read.sessionId}:${read.term}`;
   return `pending:${read.row?.pending?.sessionId ?? ''}:${read.row?.term ?? ''}`;
 }
 
@@ -42,3 +43,79 @@ export const plannedFor = (g: TargetRow & { readonly role: FleetRole }, scope: {
   identity: g.identity, term: g.term, rowIncarnation: g.rowIncarnation, state: g.state, probeRounds: g.probeRounds,
   scopeMark: scope.ok ? scope.mark : null, designation: designationMarkOf(g.role, designation),
 });
+
+/** Which line it is. `card`: the first prompt and the reminder of `carded`, which ask for the session's card. `state`: every other
+ *  line (the second round's reminder in `probing`, the carry-on line, the continue nudge). */
+export type LineKind = 'card' | 'state';
+export const lineKindOf = (state: GenerationState): LineKind => (state === 'carded' ? 'card' : 'state');
+
+/** One moment's readings, all of them raw. `judged`: the last start the lane has judged. `card`: a card read stored for the
+ *  target's start. */
+export interface LineFacts {
+  readonly row: { readonly kind: 'live'; readonly g: TargetRow } | { readonly kind: 'gone' } | { readonly kind: 'unread'; readonly detail: string };
+  readonly renewal: 'live' | 'off' | 'unread';
+  readonly scope: { readonly ok: true; readonly mark: number } | { readonly ok: false; readonly detail: string };
+  readonly designation: DesignationRead;
+  readonly starts: { readonly ok: true; readonly rows: readonly { readonly id: number; readonly uuid: string; readonly source: string }[] } | { readonly ok: false; readonly detail: string };
+  readonly judged: { readonly ok: true; readonly lastStartId: number } | { readonly ok: false; readonly detail: string };
+  readonly card: { readonly ok: true; readonly read: object | null } | { readonly ok: false; readonly detail: string };
+}
+export type LineVerdict = { readonly stands: true } | { readonly stands: false; readonly why: 'changed' | 'unread'; readonly detail: string };
+/** What the verdict needs of an act's target. */
+export interface LineTarget { readonly sessionId: string; readonly role: FleetRole; readonly startId: number; readonly meant?: PlannedFor }
+
+const changed = (detail: string): LineVerdict => ({ stands: false, why: 'changed', detail });
+const unread = (detail: string): LineVerdict => ({ stands: false, why: 'unread', detail });
+
+/** Does the line's target stand? Nothing it was planned without, and nothing that cannot be read now, counts as standing. */
+export function lineVerdict(t: LineTarget, kind: LineKind, now: LineFacts): LineVerdict {
+  const { meant } = t;
+  if (meant === undefined || meant.scopeMark === null || meant.designation === DESIGNATION_UNREAD) return unread('what it was planned for was not read');
+  if (now.row.kind === 'unread') return unread(`the generation could not be read (${now.row.detail})`);
+  if (now.row.kind === 'gone') return changed('the generation is no longer live');
+  const { g } = now.row;
+  if (g.sessionId !== t.sessionId || g.identity !== meant.identity || g.startId !== t.startId || g.rowIncarnation !== meant.rowIncarnation) return changed('the session is another incarnation');
+  if (g.term !== meant.term) return changed('the term moved on');
+  if (g.state !== meant.state || g.probeRounds !== meant.probeRounds) return changed(`the generation moved on (${g.state})`);
+  if (now.renewal !== 'live') return now.renewal === 'off' ? changed('renewal was switched off') : unread('the renewal switch could not be read');
+  if (!now.scope.ok) return unread(`whether renewal was switched since could not be read (${now.scope.detail})`);
+  if (now.scope.mark !== meant.scopeMark) return changed('renewal was switched off and on again');
+  const designation = designationMarkOf(t.role, now.designation);
+  if (designation === DESIGNATION_UNREAD) return unread('the designation could not be read');
+  if (designation !== meant.designation) return changed('the designation changed');
+  if (!now.starts.ok) return unread(`the session's starts could not be read (${now.starts.detail})`);
+  const from = now.starts.rows.find((s) => s.id === t.startId);
+  if (from === undefined) return unread(`start ${t.startId} has no row`);
+  const later = now.starts.rows.filter((s) => s.id > t.startId);
+  if (kind === 'card') {
+    // Any later start, a compaction too: the session is past the moment this line was for.
+    if (later.length > 0) return changed('the session started again');
+    if (!now.card.ok) return unread(`the card reads could not be read (${now.card.detail})`);
+    return now.card.read === null ? { stands: true } : changed('the session read its card');
+  }
+  // A line for a conversation at work outlives its compactions, and the starts the lane judged and left the generation standing on.
+  if (!now.judged.ok) return unread(`the lane's place in the starts could not be read (${now.judged.detail})`);
+  const { lastStartId } = now.judged;
+  return later.some((s) => s.id > lastStartId && s.source !== 'compact' && s.uuid !== from.uuid) ? changed('another conversation started') : { stands: true };
+}
+
+/** The moment a line is asked about: as the session's queue takes it up, right before its first key of any kind, right before its
+ *  first character, right before its first Enter, and before an Enter pressed again. */
+export type LineMoment = 'queue' | 'first-key' | 'typing' | 'enter' | 'enter-again';
+
+/** The log's words for a line stopped at that moment: what was typed, and never that it was sent. */
+export function lineStopWords(at: LineMoment, detail: string): string {
+  switch (at) {
+    case 'queue': case 'first-key': case 'typing': return `not typed: its target changed (${detail})`;
+    case 'enter': return `typed and not submitted: its target changed (${detail})`;
+    case 'enter-again': return `not confirmed: its first Enter was not seen to land, and its target changed before a second (${detail})`;
+    default: { const never: never = at; return never; }
+  }
+}
+
+/** The designation's own start, whose door types the Overlord's first prompt itself (Restart): is the session it started still the
+ *  one designated, under the same term, as when the door decided? */
+export function ownStartStands(decided: DesignationRead, now: DesignationRead): boolean {
+  const mark = designationMarkOf('overlord', decided);
+  return mark !== DESIGNATION_UNREAD && mark === designationMarkOf('overlord', now);
+}

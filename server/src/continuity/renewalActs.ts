@@ -27,6 +27,9 @@
 // is when `heldCallFeeds` says so, keyed to the held try, so a generation that ended or moved to another try is left alone.
 // So a door on the serialiser no longer waits for a coordinator's call, up to the runner's 300 s.
 //
+// Every line the acts type carries what it was planned for (`ActTarget.meant`), and is asked about again as the session's queue takes it
+// up and right before every key (#6002, `lineOf`): one whose target changed or cannot be read stops there, for good.
+//
 // The first prompt is sent at most once, though it may take many looks: while it waits (#5670, `firstPrompt`) the lane plans it
 // again at every pass, one `deliver` each. It re-reads its generation first and is typed only while that generation is still the
 // live `carded` one, and not after the designation's own start typed it (wave 357). Every other act is single-shot: the card
@@ -46,7 +49,8 @@ import type { ItemReachOf } from '../coord/pushOutboxStore.js';
 import { assembleCheckpoint, CHECKPOINT_RULINGS_MAX } from './checkpoint.js';
 import { genExpectOf, genViewOf, type GenRow } from './continuityStore.js';
 import { endsConversation, generationStep, type GenEvent } from './generationMachine.js';
-import type { ActTarget, PlannedAct } from './generationsLane.js';
+import { GENERATIONS_LANE, type ActTarget, type PlannedAct } from './generationsLane.js';
+import { lineKindOf, lineStopWords, lineVerdict, type LineMoment, type LineVerdict } from './lineTarget.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
   firstPromptAsksGone, firstPromptWaits, firstPromptWaitWords, handoverInRenewal,
@@ -60,7 +64,7 @@ import {
   scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
-import type { RenewResult, SessionHost } from './sessionHost.js';
+import type { RenewResult, SessionHost, StillMeant } from './sessionHost.js';
 import type { SessionVerdict } from '../exec.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
@@ -73,7 +77,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
   | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow' | 'firstPromptSent'
-  | 'releaseRenewCall' | 'renewalScopeMark' | 'startsOf'>;
+  | 'releaseRenewCall' | 'renewalScopeMark' | 'startsOf' | 'cardReadOfStart' | 'designationRead' | 'generationsCursor'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -220,7 +224,9 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
     case 'first-prompt': return firstPrompt(deps, t, r, say);
     case 'renudge-card': {
       // Spec §10.3 (M2-2): only the first prompt carries a coordinator's next steps; the re-nudge asks for the card again.
-      const d = await deps.host.deliver(t.sessionId, RENUDGE_PROMPT_OF_ROLE(t.role));
+      const line = lineOf(deps, t, `the ${a.kind}`);
+      const d = await deps.host.deliver(t.sessionId, RENUDGE_PROMPT_OF_ROLE(t.role), undefined, line.stillMeant);
+      if (line.stopped(r, say)) return;
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the ${a.kind} was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -229,7 +235,9 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
       // D-9704: the role's carry-on line, typed once the probes passed; a role with none (the Overlord) is skipped.
       const prompt = RESUME_PROMPT_OF_ROLE[t.role];
       if (prompt === null) { r.skipped += 1; return; }
-      const d = await deps.host.deliver(t.sessionId, prompt);
+      const line = lineOf(deps, t, 'the carry-on line');
+      const d = await deps.host.deliver(t.sessionId, prompt, undefined, line.stillMeant);
+      if (line.stopped(r, say)) return;
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the carry-on line was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -270,7 +278,9 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
       if (now.kind !== 'live' || now.g.state !== 'active') { r.skipped += 1; say('the continue nudge was not typed: the generation is no longer the live active one'); return; }
       if (deps.notice.has(t.sessionId, a.key)) { r.skipped += 1; return; }
       if (!deps.notice.record(t.sessionId, a.key)) { r.failed += 1; say(`the continue nudge was not typed: its notice ${a.key} could not be recorded`); return; }
-      const d = await deps.host.deliver(t.sessionId, 'renewal-continue-nudge');
+      const line = lineOf(deps, t, 'the continue nudge');
+      const d = await deps.host.deliver(t.sessionId, 'renewal-continue-nudge', undefined, line.stillMeant);
+      if (line.stopped(r, say)) return;
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the continue nudge was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -298,6 +308,39 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
   return g === undefined ? { kind: 'gone' } : { kind: 'live', g };
 }
 
+/** One line's question, for `deliver`'s `stillMeant` (#6002): `lineVerdict` (L1) over the raw rows, read anew at each moment it is
+ *  asked. `stopped` answers whether it said stop, and then has logged what became of the line and counted it: a target that changed
+ *  before a character was typed is skipped, everything else failed. A line that stopped is never tried again. */
+function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string): { readonly stillMeant: StillMeant; readonly stopped: (r: Counts, say: (l: string) => void) => boolean } {
+  let stop: { readonly at: LineMoment; readonly why: 'changed' | 'unread'; readonly detail: string } | null = null;
+  const kind = lineKindOf(t.meant?.state ?? 'carded');
+  const { coord } = deps;
+  const now = (): LineVerdict => {
+    try {
+      return lineVerdict(t, kind, { row: reread(deps, t.genId), renewal: coord.renewalSwitch(), scope: coord.renewalScopeMark(), designation: coord.designationRead(),
+        starts: coord.startsOf(t.sessionId, ALL_STARTS), judged: coord.generationsCursor(GENERATIONS_LANE), card: coord.cardReadOfStart(t.startId) });
+    } catch (e) { return { stands: false, why: 'unread', detail: `a reading failed: ${e instanceof Error ? e.message : String(e)}` }; }
+  };
+  return {
+    stillMeant: (at) => {
+      const v = now();
+      if (v.stands) return 'go';
+      stop = { at, why: v.why, detail: v.detail };
+      return 'stop';
+    },
+    stopped: (r, say) => {
+      if (stop === null) return false;
+      const typed = stop.at === 'enter' || stop.at === 'enter-again';
+      if (typed || stop.why === 'unread') r.failed += 1; else r.skipped += 1;
+      say(`${what}: ${lineStopWords(stop.at, stop.detail)}`);
+      return true;
+    },
+  };
+}
+
+/** The memo's key for a first prompt that stopped for good while its wait could not be ended in the store (#6002). */
+const droppedKey = (genId: number): string => `first-prompt-dropped:${genId}`;
+
 /** The first prompt. Wave 357, fix B: it is typed only into the generation that is still the identity's live carded one (a later
  *  start may have ended it since the pass planned it), and never after the designation's own Restart typed it into the same
  *  session (X4). A Create types none (Overlord wave 392): this line is its body's first prompt.
@@ -315,7 +358,10 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
  *  whether it waited before or not. Where that is not proven it is never typed again, and a server that dies between the key and
  *  this write leaves it so too.
  *  Every first prompt's write is stored as begun before its first key, and as sent only once the sender says so: the reminder follows
- *  a sent one alone (`reminderWithheld`). */
+ *  a sent one alone (`reminderWithheld`).
+ *  #6002: one whose target changed, or could not be read again, stops for good (`lineOf`), and its wait ends with it: the card's window
+ *  begins then. Where that cannot be written either, this process remembers it (`droppedKey`); a new server that finds the wait still
+ *  stored plans the prompt afresh, against what it reads then. */
 async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: (l: string) => void): Promise<void> {
   const now = reread(deps, t.genId);
   if (now.kind === 'unread') { r.failed += 1; say(`the first prompt was not typed: the generation could not be read (${now.detail})`); return; }
@@ -327,13 +373,20 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
     storeSent(deps, t, say);
     r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return;
   }
+  if (deps.memo?.has(droppedKey(t.genId)) === true) { r.skipped += 1; return; }
   let typed = false;
   const beforeTyping = (): 'go' | 'stop' => {
     typed = window(true);
     if (!typed) say('the first prompt was not typed: the card\'s window could not be written');
     return typed ? 'go' : 'stop';
   };
-  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], beforeTyping);
+  const line = lineOf(deps, t, 'the first prompt');
+  const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], beforeTyping, line.stillMeant);
+  if (line.stopped(r, say)) {
+    // #6002: a prompt that waited waits no more: it was for a moment that has passed, and planning it again would aim it at another.
+    if (waited && !typed && !window(false)) deps.memo?.add(droppedKey(g.id));
+    return;
+  }
   if (d.kind === 'sent') { r.delivered += 1; storeSent(deps, t, say); return; }
   const gone = firstPromptAsksGone(d, typed) && await measuredGone(deps, t.sessionId);
   const stop = d.kind === 'refused' ? d.typeStop : undefined;
