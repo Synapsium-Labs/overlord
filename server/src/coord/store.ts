@@ -78,7 +78,7 @@ import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linki
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
 import {
-  advanceCursor, advanceObserved, answerRenewCall, appendNote, beginCardWindow, holdFirstPrompt, keepClearingDeadline, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
+  advanceCursor, advanceObserved, answerRenewCall, appendNote, beginCardWindow, firstPromptSent, holdFirstPrompt, keepClearingDeadline, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
   degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
   putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
@@ -6328,7 +6328,8 @@ export class CoordStore {
   /** #5670: a refused renewal's deadline as its stored calls say, and the owed first prompt with the card's window. */
   keepClearingDeadline(g: GenRow): ReturnType<typeof keepClearingDeadline> { return keepClearingDeadline(this.db, g); }
   holdFirstPrompt(id: number, e: GenExpect, since: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since); }
-  beginCardWindow(id: number, e: GenExpect, at: number): { changed: boolean } { return beginCardWindow(this.db, id, e, at); }
+  beginCardWindow(id: number, e: GenExpect, at: number, typing: boolean): { changed: boolean } { return beginCardWindow(this.db, id, e, at, typing); }
+  firstPromptSent(id: number, e: GenExpect): { changed: boolean } { return firstPromptSent(this.db, id, e); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
   /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the

@@ -71,7 +71,7 @@ export type WatcherCoordMember =
   | 'deliveredUnacked'
   | 'delivery' | 'designationRead' | 'digestApprovals' | 'digestAsks' | 'dispatchAbandonSetting' | 'dispatchNode' | 'drainUntold' | 'driftAwaitingReview'
   | 'driftFindingRows' | 'driftFindingsOpenAt' | 'driftHeldQuestions' | 'driftOpenRuns' | 'driftOutstandingDeliveries'
-  | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'foldPrLineage' | 'gapWordOver' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
+  | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'firstPromptSent' | 'foldPrLineage' | 'gapWordOver' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
   | 'handoverBefore'
   | 'handoverOf' | 'hasMailWithSubject' | 'hasNotice' | 'hasOutstandingMail' | 'hasQueuedMailFor' | 'heldApprovalRowsByChild' | 'heldApprovalsFor'
   | 'heldAskFor' | 'heldQuestionRows' | 'holdAccount' | 'holdFirstPrompt' | 'holdParked' | 'importLaneArmMarker' | 'ingestJournal' | 'insertApprovalAt' | 'insertAsk'

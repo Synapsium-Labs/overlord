@@ -301,9 +301,11 @@ export interface GenRow {
   readonly notVerifiedBy: string | null;
   /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
   readonly failedAt: number | null;
-  /** When this `carded` generation's first prompt was first refused because its conversation was replying (#5670), or null: none
-   *  waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
+  /** When this `carded` generation's first prompt was first refused with none of it typed (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
   readonly promptWaitsSince: number | null;
+  /** How far this generation's first prompt got (#5670): `begun`, written before its first key; `sent`, once the sender said so; or
+   *  null. As stored, so a word this build does not know is kept, and says no more than null (`renewalFeed.ts#reminderWithheld`). */
+  readonly promptWrite: string | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -364,7 +366,7 @@ const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, sta
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
   + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
-  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince';
+  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -434,7 +436,7 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
     notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
-    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'),
+    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite),
   };
 }
 
@@ -760,7 +762,8 @@ export function restampOverlordGeneration(db: DatabaseSync, sessionId: string, t
   { changed: boolean; recarded: WalkMode | null } {
   // Departure 9994: the clock write below (`enteredAt`, `renudged` and the walk's deadline column) sets a deadline for a state
   // the row is already in, beside the machine's steps (`stepGeneration`'s I2 note names every writer that does). A first prompt
-  // that waited (#5670) is not owed past it: the go-live types the body its own.
+  // that waited (#5670) is not owed past it, and in production nothing types it then: the go-live's own first prompt is not wired yet
+  // (deviation 9995). Whether a prompt was sent stays as it was: the conversation is the same one.
   const deadline = deadlineFor('carded', at);
   const carded = `${CARDED_LIVE_SQL} OR ${CARDED_SHADOW_SQL}`;
   const rows = stmt(db, "UPDATE continuity_generations SET identity = 'overlord', term = ?, "
@@ -903,21 +906,28 @@ export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; d
   }
 }
 
-/** #5670: a live `carded` generation's first prompt was refused because its conversation is replying, so it waits, `since` the first
- *  such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
- *  window calls a card read late. */
+/** #5670: a live `carded` generation's first prompt was refused with none of it typed, so it waits, `since` the first such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
+ *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it. */
 export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
-  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL', since);
+  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL, promptWrite = NULL', [since]);
 }
-/** #5670: the card's window begins at `at`, and nothing waits any more: written just before the first key of a prompt that waited,
- *  so a server that dies before it still owes the prompt, and one that dies after it leaves the ordinary window with its nudge. */
-export function beginCardWindow(db: DatabaseSync, id: number, expect: GenExpect, at: number): { changed: boolean } {
-  return cardWindow(db, id, expect, 'promptWaitsSince = NULL, deadlineAt = ?', deadlineFor('carded', at)!);
+/** #5670: the first prompt's write begins, just before its first key, and in the same write the card's window begins at `at` if the
+ *  prompt waited (one that never waited keeps the window its mint gave it). So a server that dies before this still owes a prompt that
+ *  waited, and one that dies after it leaves a prompt nobody knows the end of: never typed again, and no reminder follows it.
+ *  Without `typing` the window begins with no key pressed here (the session is gone, or the designation's own start typed the
+ *  prompt), and no write is stored as begun. */
+export function beginCardWindow(db: DatabaseSync, id: number, expect: GenExpect, at: number, typing: boolean): { changed: boolean } {
+  return cardWindow(db, id, expect, `${typing ? "promptWrite = 'begun', " : ''}deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL`,
+    [deadlineFor('carded', at)!]);
 }
-function cardWindow(db: DatabaseSync, id: number, expect: GenExpect, set: string, value: number): { changed: boolean } {
+/** #5670: the sender said the first prompt was sent, which is what lets the window's reminder follow it. */
+export function firstPromptSent(db: DatabaseSync, id: number, expect: GenExpect): { changed: boolean } {
+  return cardWindow(db, id, expect, "promptWrite = 'sent'", []);
+}
+function cardWindow(db: DatabaseSync, id: number, expect: GenExpect, set: string, values: readonly number[]): { changed: boolean } {
   if (expect.state !== 'carded' || expect.walk !== 'live') return { changed: false };
   try {
-    return changedOf(stmt(db, `UPDATE continuity_generations SET ${set} WHERE ${CAS}`).run(value, ...casArgs(id, expect)));
+    return changedOf(stmt(db, `UPDATE continuity_generations SET ${set} WHERE ${CAS}`).run(...values, ...casArgs(id, expect)));
   } catch {
     return { changed: false };
   }

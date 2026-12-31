@@ -74,7 +74,7 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
     let r: SendResult;
     try { r = await deps.send(sessionId, prompt, beforeTyping); }
     catch (e) { return { kind: 'unreachable', detail: messageOf(e) }; }
-    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error };
+    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }) };
   }
 
   async function contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>> {

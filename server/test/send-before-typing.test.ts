@@ -2,7 +2,8 @@
 // so a caller can store that its text is about to be typed. A pane that refuses is never asked about.
 import { describe, expect, it } from 'vitest';
 import { renewalActsOf, renewalHostOf } from '../src/continuity/renewalWiring.js';
-import { Tmux, type Runner } from '../src/exec.js';
+import { typedNothing } from '../src/continuity/renewalFeed.js';
+import { Tmux, type ExecResult, type Runner } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, type SendResult } from '../src/inject/send.js';
 import { boxed } from './ccdWsHelpers.js';
@@ -70,5 +71,51 @@ describe('sendPrompt asks beforeTyping just before the first character', () => {
     const wiring = renewalActsOf({ tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
     await wiring.run([{ target, act: { kind: 'first-prompt' } }] as never);
     expect(begun).toBe(windows);
+  });
+});
+
+describe('sendPrompt says where its typing stopped, to a caller that gave beforeTyping', () => {
+  const OK: ExecResult = { ran: true, code: 0, stdout: '', stderr: '', killed: false, signal: null };
+  const REFUSED: ExecResult = { ...OK, code: 1, stderr: "can't find pane" };
+  const lost = (reason: 'spawn' | 'transport' | 'timeout'): ExecResult => ({ ran: false, reason, detail: 'd', code: 1, stdout: '', stderr: 'd' });
+  /** `text` typed into an empty box, its line number `at` answered `answer`; the pane then shows `after`. How often it was looked at too. */
+  async function stopped(text: string, at: number, answer: ExecResult, after: string | null, given = true) {
+    let lines = 0; let looks = 0; let pane: string | null = boxed(); const order: string[] = [];
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'capture-pane') { looks += 1; return pane === null ? REFUSED : { ...OK, stdout: pane }; }
+      if (args[0] !== 'send-keys') return OK;
+      if (!args.includes('-l')) { order.push(args.at(-1)!); return OK; }
+      lines += 1; order.push('text'); if (lines !== at) return OK;
+      pane = after; looks = 0; return answer;
+    };
+    const res = await sendPrompt({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => undefined }, 'lane-a', text,
+      { onDraft: 'stash', ...(given ? { beforeTyping: () => 'go' as const } : {}) });
+    return { res, order, looks };
+  }
+  it.each([
+    ['tmux refused it: the box is empty', REFUSED, boxed(), 'refused', 'empty', 1], ['tmux refused it: the box holds text', REFUSED, boxed('hel'), 'refused', 'holds-text', 1],
+    ['tmux refused it: the pane cannot be read', REFUSED, null, 'refused', 'unread', 1], ['tmux refused it: there is no box', REFUSED, 'some text\n', 'refused', 'unread', 1],
+    ['tmux refused it: a dialog is open', REFUSED, MENU, 'refused', 'unread', 1],
+    ['its command never started', lost('spawn'), boxed(), 'spawn', 'not-taken', 0], ['the link failed', lost('transport'), boxed(), 'transport', 'not-taken', 0],
+    ['the call timed out', lost('timeout'), boxed(), 'timeout', 'not-taken', 0],
+    ['it was killed', { ...REFUSED, killed: true }, boxed(), 'cut-short', 'not-taken', 0], ['it died of a signal', { ...REFUSED, signal: 'SIGTERM' }, boxed(), 'cut-short', 'not-taken', 0],
+    ['nobody measured how it ended', { ran: true, code: 1, stdout: '', stderr: '' }, boxed(), 'unmeasured', 'not-taken', 0],
+  ] as const)('at the first line: %s', async (_name, answer, after, why, look, looks) => {
+    const s = await stopped('hello', 1, answer, after);
+    expect(s).toEqual({ res: { ok: false, error: 'type-failed', typeStop: { line: 'first', why, look } }, order: ['text'], looks });
+  });
+  it('at a later line, whose first line is in the box, with no look', async () => {
+    expect(await stopped('hello\nagain', 2, REFUSED, boxed())).toEqual({
+      res: { ok: false, error: 'type-failed', typeStop: { line: 'later', why: 'refused', look: 'not-taken' } }, order: ['text', 'M-Enter', 'text'], looks: 0 });
+  });
+  it('and says and looks at nothing more for any other caller', async () => {
+    expect(await stopped('hello', 1, REFUSED, boxed(), false)).toEqual({ res: { ok: false, error: 'type-failed' }, order: ['text'], looks: 0 });
+  });
+  it('and only a first line that provably put nothing in counts as nothing typed', () => {
+    const lines = ['first', 'later'] as const; const whys = ['spawn', 'transport', 'timeout', 'refused', 'cut-short', 'unmeasured'] as const;
+    const looks = ['empty', 'holds-text', 'unread', 'not-taken'] as const;
+    const nothing = lines.flatMap((line) => whys.flatMap((why) => looks.map((look) => ({ line, why, look })))).filter(typedNothing);
+    expect(nothing.map((s) => `${s.line} ${s.why} ${s.look}`)).toEqual(['first spawn empty', 'first spawn holds-text', 'first spawn unread', 'first spawn not-taken', 'first refused empty']);
+    expect(typedNothing(undefined)).toBe(false);
   });
 });

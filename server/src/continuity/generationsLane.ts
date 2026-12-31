@@ -123,7 +123,7 @@ import {
   actsOfStep, beforeDeadline, liveCheckDebt, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
-  renewDue, standingActs, waitStopWords, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
+  reminderWithheld, renewDue, standingActs, waitStopWords, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
 import { COMPACTION_UNREAD, compactionJournalUnread, openUnsuspendedCountOf, resumptionUnmeasured, startRowOf, type ReadyList } from '../coord/unattended.js';
@@ -397,7 +397,14 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // The pre-step row holds both the walk's written column and the probe count that `degrade` resets (review 2183 F8).
     const { column } = effectiveGeneration(gen, live);
     if (probesFailedTwiceOf({ role: gen.role, from, event, view: gen, next: step.next.state, column })) latchProbes(gen);
-    if (live) { for (const act of actsOfStep(step.actions, from, event, about)) planned.push({ target: targetOf(gen), act }); return; }
+    if (live) {
+      for (const act of actsOfStep(step.actions, from, event, about)) {
+        // #5670: the step has spent the window's one reminder, so what withholds it is said once, by whichever process took the step.
+        const withheld = act.kind === 'renudge-card' ? reminderWithheld(from, gen.promptWrite) : null;
+        if (withheld === null) planned.push({ target: targetOf(gen), act }); else deps.log(`ccrc-server: renewal: ${gen.sessionId} n=${gen.n}: ${withheld}`);
+      }
+      return;
+    }
     const line = shadowLine(gen, from, step, event);
     recorded.push(line);
     deps.log(line);
@@ -979,7 +986,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     if (calls !== null && !calls.ok) { fail('generations', calls.detail, `generation ${g.id}'s renew waits for the next pass, and`); continue; }
     const owed = calls === null ? null : renewDue(g.attempts, calls.calls, r?.drain, r?.turn, now);
     if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
-    // #5670: a first prompt refused because the fresh conversation was replying is owed until it is typed, at every look.
+    // #5670: a first prompt refused with none of it typed is owed until it is typed, at every look.
     if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: targetOf(g), act: { kind: 'first-prompt' } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a

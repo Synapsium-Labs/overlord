@@ -19,6 +19,7 @@
 // `compact` (C39's act) is not declared: no consumer asks for it in W1a, so it stays ccd's auto-compact until one does
 // (slug port-declares-what-w1a-consumes).
 import type { InjectedPromptKey } from '../../../shared/injected-prompts.mjs';
+import type { TypeStop } from '../unmeasured.js';
 import type { Reading } from './renewalDue.js';
 
 /** The rows of `INJECTED_PROMPTS` the lane types through `deliver`: the port types list rows, never free text (spec §3.8
@@ -60,10 +61,11 @@ export type RenewKind = RenewResult['kind'];
 /** The caller's last word before a prompt's first character. */
 export type BeforeTyping = () => 'go' | 'stop';
 
-/** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. */
+/** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. `typeStop` (#5670): the
+ *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. */
 export type DeliverResult =
   | { readonly kind: 'sent' }
-  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'refused'; readonly reason: string; readonly typeStop?: TypeStop }
   | { readonly kind: 'unreachable'; readonly detail: string };
 
 /** `receipt`'s answers: a start reported since the id (the newest one), none yet, or the starts could not be read. */
