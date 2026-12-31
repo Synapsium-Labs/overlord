@@ -61,5 +61,11 @@ A census in `overlord-consent.test.ts` holds `CONSENT_LANES` (`shared/overlord-c
 - A server restart while a restart call is unanswered.
 - The operator names another session while a restart is waiting. TBD-rename-keeps-restarted covers only one that already happened.
 - What the gate of the every-session choice needs is settled in the specification, under "Later": a completed live renewal, not a passed check.
-- A renewal under way while the choice cannot be read is held: nothing is written and no call goes out. Today such a call is recorded as refused, and the renewal stops.
+- A renewal under way while the choice cannot be read is held, as the specification says. Today a call about to go out is recorded as refused, and the lane ends a walk already past its restart as switched off (`generationsPass` in `generationsLane.ts`, `renewalFeed` in `renewalFeed.ts`). The tests PR changes both.
 - Starting or rebinding an Overlord while one session is named or paused is refused, and one that is asleep or stopped can still be restarted.
+- A restart call that is still unanswered at Off, at the pause or at a Live without its reach has no scenario. TBD-turn-off and TBD-old-live-running cover only what is already known.
+- A session that is named and was only rehearsed, with no passed live check, gets its live renewal. No scenario says so.
+- `continuity-owed-check.test.ts` also states the old rule for a choice that cannot be read: "no call goes out while the switch cannot be read, and the renewal goes back as after a refusal".
+- The same file expects no owed live check when the stored word is one this build does not know: "begins when a session becomes the Overlord while renewal is live, and where the switch cannot be read". The specification now has a start owe one there too, so the tests PR changes that expectation.
+- Whether a start that opens while the choice is paused, or at a Live without its reach, owes a live check. Today a bare Live begins one.
+- What the answer says to a press of Renew now that was waiting when the server restarted. It never acts.
