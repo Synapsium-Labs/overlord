@@ -183,7 +183,8 @@ export async function targetWorld(who: Who) {
     s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(ID);
     begin(); await pass();
   }
-  const flip = (word: 'live' | 'off'): void => { s.setLaneArm(CONTINUITY_LANE, word, wall); };
+  /** The switch as the operator's card sets it: off is the card's `shadow`. */
+  const flip = (word: 'live' | 'off'): void => { s.setLaneArm(CONTINUITY_LANE, word === 'live' ? 'live' : 'shadow', wall); };
   flip('live');
   const w = {
     ID, x, t, logs, calls, gen, plan, act, pass, begin, report, flip,
