@@ -17,7 +17,7 @@ slice: one-session-live
 
 ## Delivery
 
-The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. `one-session-live` also modifies RNCK-3 and OVD-S224 (a paused choice, a Live without its reach and an unreadable choice count as live for authority) and RNCK-6 (the pause at every server start). Every other scenario is new.
+The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. `one-session-live` also modifies RNCK-3 and OVD-S224 (a paused choice, a Live without its reach and an unreadable choice count as live for authority) and RNCK-6 (the pause at every server start, and the hold while the choice cannot be read or is not understood, which can last longer than its 10-minute limit). Every other scenario is new.
 
 Section 3.2.1 (C85), "Set these live too", of `docs/superpowers/specs/2026-11-09-overlord-design.md` disagrees with the rule that the start consent never writes the renewal switch. It is updated once `one-session-live` is built, not before.
 
@@ -56,16 +56,16 @@ A census in `overlord-consent.test.ts` holds `CONSENT_LANES` (`shared/overlord-c
 - Scenarios for an owed or a failed check during a pause, for other sessions staying unchanged in a pause or at a Live without a reach, and for the choices offered from there.
 - Whether the reminder follows a first prompt typed after Off, and where a change that is "announced once" is announced.
 - More tests state an old rule than the table above lists. For Off: `continuity-generation-machine.test.ts` with `sim/renewalDeciderSets.ts`, `continuity-renewal-feed.test.ts` with `sim/renewalActSets.ts`, and `continuity-owed-check.test.ts`. For a Live with no reach: every server test that stores one with a bare `setLaneArm`. For the start consent: `pwa/test/settings-overlord-consent.test.tsx` and `pwa/test/overlord-consent-confirm.test.tsx`.
-- Rules with no scenario of their own: a waiting press stays waiting while the choice cannot be read; after Off, an open round of start checks closes unless that renewal's restart already happened; the pause itself begins no debt; a press that is not accepted is answered with its reason and stores nothing.
+- Rules with no scenario of their own: a waiting press stays waiting while the choice cannot be read; a renewal under way is held while the choice cannot be read or is not understood; a start owes a live check while the choice cannot be read, is not understood, is paused or is a Live without its reach; after Off, an open round of start checks closes unless that renewal's restart already happened; the pause itself begins no debt; a press that is not accepted is answered with its reason and stores nothing.
 - Off through every other door that can set the switch: Settings Apply, a switch item and the settings export read the stored word, which stays `shadow` while a session is named. Each door ends the named session's live renewal, or says that it did not.
-- A server restart while a restart call is unanswered.
 - The operator names another session while a restart is waiting. TBD-rename-keeps-restarted covers only one that already happened.
 - What the gate of the every-session choice needs is settled in the specification, under "Later": a completed live renewal, not a passed check.
-- A renewal under way while the choice cannot be read is held, as the specification says. Today a call about to go out is recorded as refused, and the lane ends a walk already past its restart as switched off (`generationsPass` in `generationsLane.ts`, `renewalFeed` in `renewalFeed.ts`). The tests PR changes both.
+- A renewal under way while the choice cannot be read or is not understood is held, as the specification says. Today a call about to go out is recorded as refused, and the lane ends every renewal under way, before or after its restart, as switched off (`generationsPass` in `generationsLane.ts`, `renewalFeed` in `renewalFeed.ts`). An unknown stored word is a second change: today `renewalSwitch` in `server/src/coord/store.ts` answers `off` for it, so the renewal ends as switched off. The tests PR pins the new behaviour, and an implementation PR changes it.
+- A case for a renewal that is under way when the stored word is one this build does not know.
 - Starting or rebinding an Overlord while one session is named or paused is refused, and one that is asleep or stopped can still be restarted.
-- A restart call that is still unanswered at Off, at the pause or at a Live without its reach has no scenario. TBD-turn-off and TBD-old-live-running cover only what is already known.
+- A restart call that is still unanswered at Off, at a server restart (the pause) or at a Live without its reach has no scenario. TBD-turn-off and TBD-old-live-running cover only what is already known.
 - A session that is named and was only rehearsed, with no passed live check, gets its live renewal. No scenario says so.
 - `continuity-owed-check.test.ts` also states the old rule for a choice that cannot be read: "no call goes out while the switch cannot be read, and the renewal goes back as after a refusal".
-- The same file expects no owed live check when the stored word is one this build does not know: "begins when a session becomes the Overlord while renewal is live, and where the switch cannot be read". The specification now has a start owe one there too, so the tests PR changes that expectation.
-- Whether a start that opens while the choice is paused, or at a Live without its reach, owes a live check. Today a bare Live begins one.
+- The same file expects no owed live check when the stored word is one this build does not know: "begins when a session becomes the Overlord while renewal is live, and where the switch cannot be read". The specification now has a start owe one there too, so the tests PR adds that case as an expected failure, and an implementation PR changes the old expectation.
+- A start that opens while the choice is paused, for the named Overlord, or at a Live without its reach, for any Overlord, owes a live check. Today a bare Live already begins one.
 - What the answer says to a press of Renew now that was waiting when the server restarted. It never acts.
