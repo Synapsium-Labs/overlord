@@ -46,9 +46,9 @@ The programme's deviations for this wave are D-10020 to D-10024, defined in the 
 
 ## 3. Proof against the real code
 
-Each line below is one mutant: one replacement in the shipped code, run alone, and the first case that turned red. All 84 were
-killed: 53 from the first round, and 31 (marked **R**) for the repairs of review 6718. The test files are in `server/test/` and
-`pwa/test/`.
+Each line below is one mutant: a change to the shipped code, or to the lists it is checked against, run alone, and the first case
+that turned red. All 88 were killed: 53 from the first round, 31 (marked **R**) for the repairs of review 6718, and 4 (marked
+**M**) for the census row this branch joined with main's. The test files are in `server/test/` and `pwa/test/`.
 
 **The reader** (`shared/kitDocument.ts`), by `kit-document-reader`, the two marked *pinned* by `kit-document-read`:
 
@@ -158,6 +158,12 @@ killed: 53 from the first round, and 31 (marked **R**) for the repairs of review
 | another kit door missing from the rules file | `box-token-census`: the box-token bullet names every Kit door |
 | an extra kit door in the rules file | `box-token-census`: the box-token bullet names every Kit door |
 | an extra document door in the rules file | `box-token-census`: the box-token bullet names every Kit door |
+| **M** the document's door named twice in the rules file | `box-token-census`: the box-token bullet names every Kit door |
+| **M** the document's door not owed, and not named | `box-token-census`: the box-token bullet names every Kit door |
+| **M** another kit door owed | `box-token-census`: the owed row holds the three staging doors and the document's read alone |
+| **M** the door named, and its file left out of the comparison | `box-token-census`: the box-token bullet names every Kit door |
+
+These eleven were run on the branch after it took main with #5913 and #5976. The other 77 were run before that.
 
 In a real Chromium at 360 and 1440 px, by keyboard: the focus went from **Edit as JSON** to the message, to the document when it
 came, and back on **Close**; **Read the document again** kept it; a person who had clicked elsewhere kept theirs; and a kit of
@@ -173,7 +179,10 @@ The panel has no cleanup for when it goes away: React ignores a read that lands 
 
 ## 5. Owed elsewhere
 
-- The closed client census (`server/test/ccrc-api-closed.test.ts`) is a rules file: its `kit.show` row lands in a pull request
-  of its own, before this one.
-- The rules file's census sentence for the new door lands in a pull request of its own, after this one. Until then the census
-  accepts the paragraph with or without the document's door, and with no other name missing or extra.
+- The rules file's census sentence for the new door lands in a pull request of its own, after this one. Until then the door is a
+  row of `KIT_PARAGRAPH_OWED` in `server/test/box-token-census.test.ts`, beside the three staging doors of wave 23 (#5976): the
+  census accepts the paragraph with or without it, and with no other name missing or extra. The row's entry goes once the
+  sentence stands.
+
+The closed client census (`server/test/ccrc-api-closed.test.ts`) is a rules file too. It learned to expect the `kit.show` row in a
+pull request of its own, #5913, which landed before this one.
