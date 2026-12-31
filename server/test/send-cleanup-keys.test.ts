@@ -125,6 +125,34 @@ describe('our own whole text, both Enters swallowed over a saved draft', () => {
   });
 });
 
+// A row costs two kills, and each kill a look before the next: at 50 ms a look and 50 ms a wait, twenty rows are 39 kills in about 4 s.
+describe('how long one clean-up of our own text may take', () => {
+  const rows = (n: number): string => Array.from({ length: n }, (_v, i) => `row ${i + 1} of our own message`).join('\n');
+  /** Both Enters swallowed over a saved draft, a look taking `look` ms from the first kill on. */
+  async function cleaned(n: number, look: number) {
+    const t = terminal(); t.box = DRAFT; t.swallow = 2; t.twoKills = true; let clock = 0; let first: number | null = null; let last = 0;
+    t.at = (what, key) => { if (what === 'look' && first !== null) clock += look; if (what === 'key' && key === 'C-u') { first ??= clock; last = clock; } };
+    const res = await sendPrompt({ tmux: new Tmux(t.run), queue: new KeyedQueue(), now: () => clock, sleep: async (ms) => { clock += ms; } }, ID, rows(n), { onDraft: 'stash' });
+    return { t, res, took: last - first! };
+  }
+  it('twenty rows are cleared to the last one, and the draft comes back', async () => {
+    const { t, res } = await cleaned(20, 50); expect(count(t, 'C-u')).toBe(39); expect([t.box, t.stash]).toEqual([DRAFT, null]); expect(res).toMatchObject({ ok: false, error: 'enter-ignored-restored' });
+  });
+  it('looks that are slow end it at its limit: what is left stays, and so does the draft in the stash', async () => {
+    const { t, took } = await cleaned(20, 1000); expect(t.box).toMatch(/^row 1 of our own message\n/); expect(t.stash).toBe(DRAFT); expect(count(t, 'C-s')).toBe(1);
+    expect(took).toBeGreaterThan(3000); expect(took).toBeLessThanOrEqual(6000 + 1050);
+  });
+});
+
+describe('how long the clear of a draft the caller asked to replace may take', () => {
+  it('looks that are slow end it at 3 s: nothing is typed, and what is left of the draft stays', async () => {
+    const t = terminal(); t.box = Array.from({ length: 10 }, (_v, i) => `a person's row ${i + 1}`).join('\n'); let clock = 0; let first: number | null = null; let last = 0;
+    t.at = (what, key) => { if (what === 'look' && first !== null) clock += 500; if (what === 'key' && key === 'C-u') { first ??= clock; last = clock; } };
+    const res = await sendPrompt({ tmux: new Tmux(t.run), queue: new KeyedQueue(), now: () => clock, sleep: async (ms) => { clock += ms; } }, ID, 'our message', { onDraft: 'replace' });
+    expect(res.ok).toBe(false); expect(t.lines).toEqual([]); expect(t.box).toMatch(/^a person's row 1\n/); expect(last - first!).toBeGreaterThan(1500); expect(last - first!).toBeLessThanOrEqual(3000 + 700);
+  });
+});
+
 describe('the other clears look before every press too', () => {
   const OLD = 'the first line of an old draft\nits second\nits third';
   it("'replace', the operator's own: clears what they were shown, then sends", async () => {
@@ -133,6 +161,10 @@ describe('the other clears look before every press too', () => {
   it("'replace' stops at text that was not there, and says what is left", async () => {
     const t = terminal(); t.box = OLD; afterKey(t, 'C-u', 1, () => { t.box = 'newer words'; });
     expect(await send(t, TEXT, { onDraft: 'replace' })).toEqual({ ok: false, error: 'draft-clear-failed', draft: 'newer words' }); expect(count(t, 'C-u')).toBe(1); expect(t.lines).toEqual([]);
+  });
+  it("'replace' stops at a row put on top of the draft, in a box that shows all its rows", async () => {
+    const t = terminal(); t.box = OLD; afterKey(t, 'C-u', 1, () => { t.box = `mine on top\n${t.box}`; });
+    expect(await send(t, TEXT, { onDraft: 'replace' })).toEqual({ ok: false, error: 'draft-clear-failed', draft: 'mine on top' }); expect(count(t, 'C-u')).toBe(1); expect(t.lines).toEqual([]);
   });
   it('a /clear the caller left there is cleared; one a person changed meanwhile is not', async () => {
     const t = terminal(); t.box = '/clear'; expect(await send(t, TEXT, { ownStrandedClear: true })).toEqual({ ok: true }); expect(t.sent).toEqual([TEXT]);
@@ -149,6 +181,11 @@ describe('the other clears look before every press too', () => {
     t.look = () => { if (t.lines.length === 0) return undefined; looks += 1; return looks > ECHO_BUDGET_MS / ECHO_POLL_MS + 1 ? undefined : `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`; };
     const res = await send(t, TEXT, { attachments: [CLIP] });
     expect(res).toMatchObject({ ok: false, error: 'verify-failed' }); expect(res).not.toHaveProperty('draft'); expect([t.box, t.sent]).toEqual(['', []]);
+  });
+  it('and one of twelve rows to its last one, at two presses a row', async () => {
+    const t = terminal(); t.twoKills = true; let looks = 0; const text = Array.from({ length: 12 }, (_v, i) => `row ${i + 1} of it`).join('\n');
+    t.look = () => { if (t.lines.length === 0) return undefined; looks += 1; return looks > ECHO_BUDGET_MS / ECHO_POLL_MS + 1 ? undefined : `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`; };
+    expect(await send(t, text, { attachments: [CLIP] })).toMatchObject({ ok: false, error: 'verify-failed' }); expect([t.box, t.sent]).toEqual(['', []]); expect(count(t, 'C-u')).toBeGreaterThan(20);
   });
   it('an attachment the box never shows: nothing can be proven ours, so no C-u', async () => {
     const t = terminal(); t.look = () => (t.lines.length === 0 ? undefined : `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n`);

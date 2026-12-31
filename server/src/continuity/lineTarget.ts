@@ -56,13 +56,21 @@ export interface LineFacts {
   readonly renewal: 'live' | 'off' | 'unread';
   readonly scope: { readonly ok: true; readonly mark: number } | { readonly ok: false; readonly detail: string };
   readonly designation: DesignationRead;
-  readonly starts: { readonly ok: true; readonly rows: readonly { readonly id: number; readonly uuid: string; readonly source: string }[] } | { readonly ok: false; readonly detail: string };
+  readonly starts: { readonly ok: true; readonly rows: readonly StartRead[] } | { readonly ok: false; readonly detail: string };
   readonly judged: { readonly ok: true; readonly lastStartId: number } | { readonly ok: false; readonly detail: string };
   readonly card: { readonly ok: true; readonly read: object | null } | { readonly ok: false; readonly detail: string };
 }
 export type LineVerdict = { readonly stands: true } | { readonly stands: false; readonly why: 'changed' | 'unread'; readonly detail: string };
 /** What the verdict needs of an act's target. */
 export interface LineTarget { readonly sessionId: string; readonly role: FleetRole; readonly startId: number; readonly meant?: PlannedFor }
+
+/** One of a session's starts, as the checks read it. */
+export interface StartRead { readonly id: number; readonly uuid: string; readonly source: string }
+/** The first start of ANOTHER conversation after `from` that the lane has not judged yet, or undefined. A compaction, and a resume of
+ *  the same conversation, are none; one the lane judged and left the generation standing on is none either. */
+export function unjudgedConversation(rows: readonly StartRead[], from: StartRead, lastJudgedId: number): StartRead | undefined {
+  return rows.find((s) => s.id > from.id && s.id > lastJudgedId && s.source !== 'compact' && s.uuid !== from.uuid);
+}
 
 const changed = (detail: string): LineVerdict => ({ stands: false, why: 'changed', detail });
 const unread = (detail: string): LineVerdict => ({ stands: false, why: 'unread', detail });
@@ -95,8 +103,7 @@ export function lineVerdict(t: LineTarget, kind: LineKind, now: LineFacts): Line
   }
   // A line for a conversation at work outlives its compactions, and the starts the lane judged and left the generation standing on.
   if (!now.judged.ok) return unread(`the lane's place in the starts could not be read (${now.judged.detail})`);
-  const { lastStartId } = now.judged;
-  return later.some((s) => s.id > lastStartId && s.source !== 'compact' && s.uuid !== from.uuid) ? changed('another conversation started') : { stands: true };
+  return unjudgedConversation(now.starts.rows, from, now.judged.lastStartId) === undefined ? { stands: true } : changed('another conversation started');
 }
 
 /** The moment a line is asked about: as the session's queue takes it up, right before its first key of any kind, right before its

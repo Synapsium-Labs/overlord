@@ -11,7 +11,7 @@ import type { RenewalPrompt } from '../src/continuity/sessionHost.js';
 import { Tmux } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, submitEnter, type SendResult } from '../src/inject/send.js';
-import { terminal, type Terminal } from './renewalTargetWorld.js';
+import { notRun, terminal, type Terminal } from './renewalTargetWorld.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -211,6 +211,11 @@ describe('a row that ends where the terminal broke it', () => {
   ])('%s', async (_n, text) => {
     const { t, res } = await sentAs(text, 60); expect(res).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]);
   });
+  it.each<[string, number, number]>([['a last row that is exactly full leaves a blank one for the caret: one Enter', 58, 1], ['a blank row under a short one is a row more: no Enter', 30, 0]])('%s', async (_n, length, n) => {
+    const text = 'y'.repeat(length); const t = terminal(); t.cols = 60; const rule = '─'.repeat(60);
+    t.look = () => (t.box === text ? `${rule}\n❯ ${text}\n  \n${rule}\n` : undefined);
+    expect((await send(t, text)).ok).toBe(n === 1); expect(enters(t)).toBe(n);
+  });
   it('an accent the terminal draws as one letter and the text spells as two is the same text', async () => {
     const text = 'please try another place today, the cafe\u0301 is closed'; const t = terminal(); t.at = (what) => { if (what === 'look') t.box = t.box.normalize('NFC'); };
     expect(await send(t, text)).toEqual({ ok: true }); expect(enters(t)).toBe(1);
@@ -237,6 +242,81 @@ describe('a text is gone only when none of it is left', () => {
   });
 });
 
+describe('a text whose Enter was ignored is held while any 24 characters in a row of it are left', () => {
+  const LETTERS = 'abcdefghijklmnopqrstuvwxyz'; const NOTICE = mailNudgeOf(ID, { fromId: 'lane-b-project-a', subject: 'news' }).line;
+  it.each<[string, string, string]>([
+    ['one letter changed at each end', LETTERS, 'ZbcdefghijklmnopqrstuvwxyZ'], ['two letters changed at its start', LETTERS, 'ZZcdefghijklmnopqrstuvwxyz'],
+    ['the start of it with a word in front', TEXT, 'so please look at the failing build'], ['the start of a mail notice with a letter in front', NOTICE, `x ${NOTICE.slice(0, 35)}`],
+    ['the whole of it with a word in front', TEXT, `so ${TEXT}`],
+  ])('%s: not ok, no second Enter, nothing cleared or typed again', async (_n, text, box) => {
+    const t = terminal(); t.swallow = 1; afterFirstEnter(t, () => { t.box = box; });
+    const res = await send(t, text); expect(res).toMatchObject({ ok: false, error: 'enter-ignored' }); expect(res).not.toHaveProperty('submittable');
+    expect(keysOf(t)).toBe('line,Enter'); expect([t.box, t.sent]).toEqual([box, []]);
+  });
+  it('control: a box really empty is ok', async () => {
+    for (const text of [LETTERS, TEXT, NOTICE]) { const t = terminal(); expect(await send(t, text)).toEqual({ ok: true }); expect([keysOf(t), t.sent, t.box]).toEqual(['line,Enter', [text], '']); }
+  });
+  // The cost of it, in the safe direction: whether ours was taken is not known from such a box.
+  it('a person\'s next draft that shares 24 characters with ours after a real send: not confirmed, and the draft is left alone', async () => {
+    const t = terminal(); const mine = 'please look at the failing build of mine'; afterFirstEnter(t, () => { t.box = mine; });
+    expect(await send(t)).toMatchObject({ ok: false, error: 'enter-ignored' }); expect([keysOf(t), t.sent, t.box]).toEqual(['line,Enter', [TEXT], mine]);
+  });
+  it('a very long run of backslashes in the text does not hold the server up', async () => {
+    // Drawn as one paste chip, so only the reading of the text itself takes time.
+    const text = `${'\\'.repeat(100_000)}x`; const t = terminal(); t.look = () => (t.box === text ? chipPane() : undefined); const from = performance.now();
+    expect(await send(t, text)).toEqual({ ok: true }); expect(performance.now() - from).toBeLessThan(3000);
+  });
+});
+
+const chipPane = (closed = true, chip = '[Pasted text #1]'): string => `${'─'.repeat(200)}\n❯ ${chip}\n${closed ? `${'─'.repeat(200)}\n  ? for shortcuts` : ''}`;
+describe('our own paste chip is submitted only in a box read down to its closing rule', () => {
+  const LONG = 'x'.repeat(820);
+  /** A terminal that draws our long line as its chip; `closed` says whether the rule under it is in view. */
+  const chips = (closed: (t: Terminal) => boolean): Terminal => { const t = terminal(); t.look = () => (t.box === LONG ? chipPane(closed(t)) : undefined); return t; };
+  it('no closing rule in view: no Enter, nothing cleared, not offered', async () => {
+    const t = chips(() => false); const res = await send(t, LONG);
+    expect(res).toMatchObject({ ok: false }); expect(res).not.toHaveProperty('submittable'); expect(keysOf(t)).toBe('line'); expect([t.box, t.sent]).toEqual([LONG, []]);
+  });
+  it('no closing rule in view after an ignored first Enter: no second one, not offered', async () => {
+    const t = chips((x) => enters(x) === 0); t.swallow = 1; const res = await send(t, LONG);
+    expect(res).toMatchObject({ ok: false }); expect(res).not.toHaveProperty('submittable'); expect(keysOf(t)).toBe('line,Enter'); expect(t.sent).toEqual([]);
+  });
+  it('a blank row under it: more than our chip, no Enter', async () => {
+    const t = terminal(); t.look = () => (t.box === LONG ? chipPane(true, '[Pasted text #1]\n  ') : undefined);
+    expect(await send(t, LONG)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
+  });
+  it('control: the whole closed box is exactly one Enter', async () => {
+    const t = chips(() => true); expect(await send(t, LONG)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['line,Enter', [LONG]]);
+  });
+  describe('"Send it"', () => {
+    /** Our chip left by a send whose two Enters were swallowed. */
+    async function left(closed: (t: Terminal) => boolean) {
+      const t = chips((x) => enters(x) < 3 && closed(x)); t.swallow = 2; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
+      expect(await sendPrompt(d, ID, LONG, {})).toMatchObject({ ok: false, error: 'enter-ignored', draft: '[Pasted text #1]', submittable: true }); t.keys.length = 0;
+      return { t, d };
+    }
+    it('no closing rule in view: no Enter', async () => {
+      const { t, d } = await left(() => true); t.look = () => chipPane(false);
+      expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.box]).toEqual([[], LONG]);
+    });
+    it('control: the whole closed box is exactly one Enter', async () => {
+      const { t, d } = await left(() => true); expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [LONG]]);
+    });
+    it('a chip no send of this server is known to have left there: no Enter', async () => {
+      const t = chips(() => true); t.box = LONG;
+      expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+    });
+    it('nor when no closing rule is in view either', async () => {
+      const t = terminal(); t.look = () => chipPane(false);
+      expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-unreadable' }); expect(t.keys).toEqual([]);
+    });
+    it('a chip put there after ours was sent: no Enter', async () => {
+      const { t, d } = await left(() => true); expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: true }); t.keys.length = 0; t.box = LONG;
+      expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+    });
+  });
+});
+
 describe('a box that does not end in its closing rule is never submitted', () => {
   // These panes are drawn here row by row, broken on purpose: no helper completes them.
   const RULE = '─'.repeat(200);
@@ -257,6 +337,16 @@ describe('a first Enter waits for the whole text to be drawn', () => {
     const t = terminal(); const text = `${TEXT}\nsecond row\nthird row`; let looks = 0;
     t.look = () => { if (t.lines.length < 3) return undefined; looks += 1; if (looks > 3) { t.look = null; return undefined; } return `${'─'.repeat(200)}\n❯ ${TEXT}\n${'─'.repeat(200)}`; };
     expect(await send(t, text)).toEqual({ ok: true }); expect(enters(t)).toBe(1); expect(t.sent).toEqual([text]);
+  });
+  it('a session that ends before the first Enter is said to be gone', async () => {
+    const t = terminal(); const text = `${TEXT}\nsecond row`; let looks = 0;
+    t.look = () => { if (t.lines.length < 2) return undefined; looks += 1; return looks === 1 ? `${'─'.repeat(200)}\n❯ ${TEXT}\n${'─'.repeat(200)}` : null; };
+    expect(await send(t, text)).toEqual({ ok: false, error: 'not-alive' }); expect(enters(t)).toBe(0);
+  });
+  it('a box that leaves the capture before the first Enter is said to be unreadable: no Enter, our text left in it', async () => {
+    const t = terminal(); const text = `${TEXT}\nsecond row`; let looks = 0;
+    t.look = () => { if (t.lines.length < 2) return undefined; looks += 1; return looks === 1 ? `${'─'.repeat(200)}\n❯ ${TEXT}\n${'─'.repeat(200)}` : 'nothing like a box here\n'; };
+    expect(await send(t, text)).toMatchObject({ ok: false, error: 'box-unreadable' }); expect(enters(t)).toBe(0); expect(t.box).toBe(text);
   });
   it('a box that never shows it all is refused by what it shows, with our text left in it', async () => {
     const t = terminal(); const text = `${TEXT}\nsecond row`;
@@ -320,6 +410,41 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const t = terminal(); t.box = `${TEXT}\nmore`; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
     expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
     t.box = TEXT; expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: true });
+  });
+  it('a send that pressed no key since leaves it as it was: one Enter', async () => {
+    for (const text of [TEXT, `${TEXT}\nand a second row`]) {
+      const { t, d, claim } = await stuck(text); expect(await sendPrompt(d, ID, 'another message', {})).toMatchObject({ ok: false, error: 'draft-present' });
+      expect(await sendPrompt(d, ID, 'a line whose target moved', { stillMeant: () => 'stop' })).toMatchObject({ ok: false, error: 'target-moved' });
+      expect(t.keys).toEqual([]); expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [text]]);
+    }
+  });
+  it.each([['was delivered', false], ['could not be typed', true]] as const)('a message that %s around it, and gave it back: still one Enter', async (_n, fails) => {
+    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); if (fails) t.fails = { answer: notRun('spawn') };
+    expect((await sendPrompt(d, ID, 'a notice that came meanwhile', { onDraft: 'stash' })).ok).toBe(!fails); expect([t.box, t.stash]).toEqual([two, null]);
+    t.keys.length = 0; t.sent.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [two]]);
+  });
+  it('an ignored Enter, and then a word in front of the text: not ok', async () => {
+    const { t, d, claim } = await stuck(); t.swallow = 1; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'enter-ignored' }); expect([keysOf(t), t.sent]).toEqual(['Enter', []]);
+  });
+  it('one plain row on a new server, no closing rule in view: one Enter, and a word put in front after an ignored one is not ok', async () => {
+    const t = terminal(); t.box = TEXT; t.swallow = 1; t.look = () => `${'─'.repeat(200)}\n❯ ${t.box}\n`; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
+    expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, TEXT)).toEqual({ ok: false, error: 'enter-ignored' }); expect(t.keys).toEqual(['Enter']);
+  });
+  it('no closing rule in view: no Enter, for a plain text a send left there too', async () => {
+    const { t, d, claim } = await stuck(); t.look = () => `${'─'.repeat(200)}\n❯ ${TEXT}\n`;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-unreadable' }); expect(t.keys).toEqual([]);
+  });
+  it('nor once a retry sent it: the same rows put there again are not known to be ours', async () => {
+    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two);
+    expect(await sendPrompt(d, ID, two, { resumeIfOwn: 'whole' })).toEqual({ ok: true }); t.keys.length = 0; t.box = two;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  });
+  it('nor once another send typed and stopped there, with no key pressed', async () => {
+    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';
+    t.look = () => (t.box === '' ? undefined : `${'─'.repeat(200)}\n❯ something else altogether\n${'─'.repeat(200)}`);
+    expect((await sendPrompt(d, ID, 'one more message', {})).ok).toBe(false); expect(keysOf(t)).toBe('line'); t.look = null; t.box = two; t.keys.length = 0;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it('what an earlier send left counts no more once another send typed', async () => {
     const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';

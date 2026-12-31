@@ -114,12 +114,13 @@ describe('sendPrompt submits a paste chip it can prove is its own (D-5087)', () 
 
   it('an Enter the box swallows twice is enter-ignored, and the chip is still offered as the rescue', async () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: CHIP, entered: [CHIP] });
-    const res = await sendPrompt(deps(tmux), 'lane-a', recorded(1000, 'c1000'));
+    const sender = deps(tmux);
+    const res = await sendPrompt(sender, 'lane-a', recorded(1000, 'c1000'));
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: '[Pasted text #1]', submittable: true });
     expect(enters(calls)).toBe(2);
-    // ...and the rescue still sends exactly that chip.
+    // ...and the rescue still sends exactly that chip: the server that left it there knows it as ours (#6005).
     const rescue = phaseTmux({ start: CHIP, typed: CHIP });
-    expect(await submitEnter(deps(rescue.tmux), 'lane-a', '[Pasted text #1]')).toEqual({ ok: true });
+    expect(await submitEnter({ ...sender, tmux: rescue.tmux }, 'lane-a', '[Pasted text #1]')).toEqual({ ok: true });
   });
 
   // PROVENANCE, the "cleared by our own lane" arm: the box held something, this call cleared it, then typed.

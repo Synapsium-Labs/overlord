@@ -60,6 +60,8 @@ export interface Terminal {
   words: boolean;
   /** What a typed tab is drawn as. */
   tab: string;
+  /** Whether a row takes two kills, as Claude Code's does: one empties it, the next joins it away. */
+  twoKills: boolean;
   /** How many Enters an overlay swallows before one submits. */
   swallow: number;
   /** What a look answers in place of the pane: `null` a failed capture, a string that screen. */
@@ -74,7 +76,7 @@ export function terminal(): Terminal {
   // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
   const t: Terminal = {
-    box: '', stash: null, running: false, cols: 200, height: 0, words: false, tab: '\t', swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
+    box: '', stash: null, running: false, cols: 200, height: 0, words: false, tab: '\t', twoKills: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {
       if (args[0] === 'capture-pane') {
         t.at?.('look', '');
@@ -91,7 +93,7 @@ export function terminal(): Terminal {
         return f?.answer ?? tmux(0);
       }
       if (key === 'M-Enter') t.box += '\n';
-      if (key === 'C-u') t.box = t.box.includes('\n') ? t.box.slice(0, t.box.lastIndexOf('\n')) : '';
+      if (key === 'C-u') { const cut = t.box.lastIndexOf('\n'); t.box = t.twoKills && cut !== t.box.length - 1 ? t.box.slice(0, cut + 1) : t.box.slice(0, Math.max(0, cut)); }
       if (key === 'Enter' && t.box !== '') {
         if (t.swallow > 0) t.swallow -= 1;
         else { t.sent.push(t.box); t.box = t.stash ?? ''; t.stash = null; }
@@ -146,8 +148,8 @@ export async function targetWorld(who: Who) {
     if (!r.ok) throw new Error('start');
     return r.id;
   };
-  /** A fresh conversation begins, and the registry says so. */
-  const begin = (at?: number): void => { uuid = uuidOf(starts + 1); report({ uuid, ...(at === undefined ? {} : { at }) }); };
+  /** Another conversation begins, and the registry says so: a fresh one, or what a `/clear` or a resume of another one reports. */
+  const begin = (at?: number, source: 'startup' | 'resume' | 'clear' = 'startup'): void => { uuid = uuidOf(starts + 1); report({ uuid, source, ...(at === undefined ? {} : { at }) }); };
   const gen = () => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows.find((g) => g.sessionId === ID)!; };
   const readings = (): GenReadings => ({ usage: { kind: 'reading', uuid: null, usage: { ts: 1, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null,
     ctxTokens: x.full ? 900_000 : 10_000, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false } }, compactions: { kind: 'absent' },

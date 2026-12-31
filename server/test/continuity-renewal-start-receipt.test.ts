@@ -3,7 +3,7 @@
 // planned under one scope of renewal is not made under another (#6002).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callsMayHaveEnded } from '../src/continuity/renewalFeed.js';
-import { receiptOf } from '../src/continuity/renewalPreCall.js';
+import { lastVerdict, receiptOf, replacementVerdict, type PreCallVerdict } from '../src/continuity/renewalPreCall.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { ccd, LOST, PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
 
@@ -63,6 +63,43 @@ describe.each(['coordinator', 'overlord'] as const)('a start recorded before the
       w.close();
     });
 
+    // A `/clear` or a resume of another conversation: the lane has not judged that start yet, and would end this generation for it.
+    describe.each(['clear', 'resume'] as const)('another conversation begun by a %s, which the lane has not judged', (source) => {
+      it.each([['this process', false], ['a new process', true]] as const)('holds the call with the try not used up, and the old generation ends by the normal rule, in %s', async (_n, fresh) => {
+        for (const turn of [1, 2]) {
+          const w = await targetWorld(who); const p = await planned(w, tryN); const before = answers(w).length; const old = w.gen().id;
+          w.onTurn(turn, () => { w.begin(undefined, source); });
+          await w.act(p);
+          expect(w.calls).toEqual([]); expect(answers(w)).toHaveLength(tryN === 1 ? 0 : before); expect(answers(w)).not.toContain('start-recorded');
+          expect(w.gen()).toMatchObject({ id: old, state: 'clearing', attempts: tryN }); expect([w.items(), w.stays()]).toEqual([0, 0]);
+          expect(w.logs.some((l) => l.includes(`try ${tryN} waits: another conversation started (start `))).toBe(true);
+          // Asked again before any pass, it waits again.
+          await w.act(p); expect(w.calls).toEqual([]);
+          if (fresh) await w.reopen();
+          w.x.full = false; await w.go(PERIOD);
+          expect(w.gen()).toMatchObject({ n: 2, state: 'carded' }); expect(w.calls).toEqual([]);
+          expect(w.s.db.prepare('SELECT state, outcome FROM continuity_generations WHERE id = ?').get(old)).toEqual({ state: 'ended', outcome: source === 'clear' ? 'cleared' : 'woken' });
+          w.close();
+        }
+      });
+      it('holds no call once the lane has judged that start and left the generation standing', async () => {
+        const w = await targetWorld(who); const p = await planned(w, tryN);
+        // Reported under a conversation the registry does not name: the lane passes it over.
+        w.report({ source, uuid: uuidOf(77) }); await w.act(p); expect(w.calls).toEqual([]);
+        await w.go(PERIOD); expect(w.calls).toHaveLength(1); expect(lastTry(w)).toEqual({ try: tryN, answer: 'started' });
+        w.close();
+      });
+    });
+
+    it('waits when the lane\'s place in the starts cannot be read, with the same try left to make', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.onTurn(2, () => { w.sql('ALTER TABLE continuity_cursor RENAME TO lost'); });
+      await w.act(p); w.sql('ALTER TABLE lost RENAME TO continuity_cursor');
+      expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN });
+      await w.go(PERIOD); expect(w.calls).toHaveLength(1);
+      w.close();
+    });
+
     it('waits for a later pass when the starts cannot be read, with no failure and the same try left to make', async () => {
       const w = await targetWorld(who); const p = await planned(w, tryN); const before = answers(w).length;
       w.onTurn(2, () => { w.sql('ALTER TABLE continuity_starts RENAME TO starts_lost'); });
@@ -111,6 +148,25 @@ describe.each(['coordinator', 'overlord'] as const)('a start recorded before the
   });
 });
 
+describe('the order the last checks count in', () => {
+  const no = (why: Extract<PreCallVerdict, { go: false }>['why']): PreCallVerdict => ({ go: false, why, detail: why });
+  // From the one that says most about the renewal to the ones that only wait: a try is taken back when nothing else stops it.
+  const ORDER = [['own', 'moved'], ['receipt', 'started'], ['renewal', 'off'], ['scope', 'off'], ['limit', 'limit'], ['receipt', 'receipt-unread'], ['replaced', 'replaced']] as const;
+  const go = { go: true } as const; const all = { own: go, receipt: go, renewal: go, scope: go, limit: go, replaced: go };
+  it.each(ORDER.map((o, i) => [i, `${o[0]} ${o[1]}`] as const))('%i: %s comes before every later one', (i) => {
+    const mine = no(ORDER[i]![1]);
+    for (const later of ORDER.slice(i + 1).filter((o) => o[0] !== ORDER[i]![0])) expect(lastVerdict({ ...all, [later[0]]: no(later[1]), [ORDER[i]![0]]: mine }), later.join(' ')).toBe(mine);
+    expect(lastVerdict({ ...all, [ORDER[i]![0]]: mine })).toBe(mine);
+  });
+  it('goes when nothing stops it', () => { expect(lastVerdict(all)).toEqual(go); });
+  it('a recorded start settles the claim also when renewal went off meanwhile', async () => {
+    const w = await targetWorld('coordinator'); const p = await planned(w, 1);
+    w.onTurn(2, () => { w.begin(); w.flip('off'); });
+    await w.act(p); expect(w.calls).toEqual([]); expect(lastTry(w)).toEqual({ try: 1, answer: 'start-recorded' });
+    w.close();
+  });
+});
+
 describe('the claim of a call that was not made', () => {
   it('a claim that cannot be taken back stays unanswered, and that is said', async () => {
     const w = await targetWorld('coordinator'); const p = await planned(w, 1);
@@ -132,6 +188,23 @@ describe('the claim of a call that was not made', () => {
   it('a recorded start says the old conversation may have ended', () => {
     expect(callsMayHaveEnded({ ok: true, calls: [{ answer: 'start-recorded' }] })).toBe(true);
     expect(callsMayHaveEnded({ ok: true, calls: [{ answer: 'refused' }] })).toBe(false);
+  });
+});
+
+describe('a conversation that replaced this one, by the lane\'s place in the starts', () => {
+  const row = (id: number, source: string, uuid: string) => ({ id, uuid, source });
+  const rows = (...later: ReturnType<typeof row>[]) => ({ ok: true as const, rows: [row(5, 'startup', 'u5'), ...later] });
+  const at = (lastStartId: number) => ({ ok: true as const, lastStartId });
+  it.each<[string, ReturnType<typeof rows>, number, boolean]>([
+    ['a /clear not judged yet', rows(row(6, 'clear', 'u6')), 5, false], ['a resume of another one not judged yet', rows(row(6, 'resume', 'u6')), 5, false],
+    ['a fork not judged yet', rows(row(6, 'fork', 'u6')), 5, false], ['the older of two not judged yet', rows(row(8, 'resume', 'u5'), row(6, 'clear', 'u6')), 5, false],
+    ['a /clear the lane judged', rows(row(6, 'clear', 'u6')), 6, true], ['a resume of the same one', rows(row(6, 'resume', 'u5')), 5, true],
+    ['a compaction', rows(row(6, 'compact', 'u5')), 5, true], ['an older start', { ok: true, rows: [row(5, 'startup', 'u5'), row(4, 'clear', 'u4')] }, 3, true], ['nothing later', rows(), 5, true],
+  ])('%s', (_n, starts, judged, go) => { expect(replacementVerdict(starts, 5, at(judged)).go).toBe(go); });
+  it('what cannot be read waits', () => {
+    expect(replacementVerdict({ ok: false, detail: 'locked' }, 5, at(5))).toMatchObject({ go: false, why: 'receipt-unread' });
+    expect(replacementVerdict(rows(), 9, at(5))).toMatchObject({ go: false, why: 'receipt-unread' });
+    expect(replacementVerdict(rows(), 5, { ok: false, detail: 'locked' })).toMatchObject({ go: false, why: 'receipt-unread' });
   });
 });
 

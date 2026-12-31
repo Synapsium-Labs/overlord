@@ -8,7 +8,7 @@ import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { designationMarkOf, lineVerdict, ownStartStands, plannedFor, type LineFacts, type LineMoment } from '../src/continuity/lineTarget.js';
 import type { ActTarget, PlannedAct } from '../src/continuity/generationsLane.js';
 import type { RenewalAct } from '../src/continuity/renewalFeed.js';
-import { restartBody, type StartStepsDeps } from '../src/coord/overlordStartSteps.js';
+import { recordFirstPrompts, restartBody, type StartStepsDeps } from '../src/coord/overlordStartSteps.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
 
@@ -127,6 +127,15 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
     w.close();
   });
 
+  it('one stopped before typing counts as passed over; one stopped after it, or over a target nobody could read, as failed', async () => {
+    const seen: [number, number][] = [];
+    for (const [at, change] of [['first-key', CHANGES[6]![1]], ['enter', CHANGES[6]![1]], ['first-key', (w: TargetWorld): void => { vi.spyOn(w.s, 'cardReadOfStart').mockImplementationOnce(() => { throw new Error('locked'); }); }]] as const) {
+      const { w, p } = await promptPlanned(who); inWindow(w, at, () => { change(w); });
+      const r = await w.act(p); expect(w.t.sent).toEqual([]); seen.push([r.failed, r.skipped]); w.close();
+    }
+    expect(seen).toEqual([[0, 1], [1, 0], [1, 0]]);
+  });
+
   it('one whose wait cannot be ended in the store is remembered in this process', async () => {
     const { w, p } = await promptPlanned(who);
     w.t.running = true; await w.act(p); w.t.running = false; w.wait(PERIOD); const again = w.plan();
@@ -171,6 +180,26 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
     const { w, p } = await promptPlanned(who); await w.act(p); w.t.sent.length = 0;
     for (let i = 0; i < 3; i += 1) await w.go(PERIOD);
     expect(w.t.sent).toHaveLength(1);
+    w.close();
+  });
+});
+
+describe('what the lane itself plans, by its own steps', () => {
+  it.each(['coordinator', 'overlord'] as const)('the reminder of a second start check is for the round the step leaves the %s in, and is typed', async (who) => {
+    const { w, p } = await promptPlanned(who); await w.act(p); w.readCard();
+    for (let i = 0; i < 4 && w.gen().state !== 'probing'; i += 1) await w.go(PERIOD);
+    expect(w.gen()).toMatchObject({ state: 'probing', probeRounds: 0 }); w.t.sent.length = 0;
+    const open = w.s.openProbeRound(w.ID); if (!open.ok || open.rows.length === 0) throw new Error('no open round');
+    expect(w.s.answerRound(open.rows[0]!.roundId, w.ID, open.rows.map((q) => ({ qid: q.qid, answer: 'x', grade: 'fail' })), 'unmeasured', w.now()).ok).toBe(true);
+    w.wait(PERIOD); const due = w.plan();
+    expect(due.map((a) => a.act.kind)).toContain('renudge-card'); expect(w.gen()).toMatchObject({ state: 'probing', probeRounds: 1 });
+    await w.act(due); expect(w.t.sent).toHaveLength(1);
+    w.close();
+  });
+  it('the first prompt of a first generation, minted from a start the lane had passed, is typed', async () => {
+    const w = await targetWorld('coordinator'); w.sql('PRAGMA foreign_keys = OFF; DELETE FROM continuity_generations');
+    w.wait(PERIOD); const p = w.plan(); expect(p.map((a) => a.act)).toEqual([{ kind: 'first-prompt' }]); expect(w.gen()).toMatchObject({ n: 1, state: 'carded' });
+    await w.act(p); expect(w.t.sent).toEqual([FIRST.coordinator]);
     w.close();
   });
 });
@@ -236,6 +265,11 @@ describe('the designation\'s own start', () => {
     ['the term moved on', read('overlord-quiet-otter', 4)], ['another session is designated', read('overlord-calm-heron', 3)],
     ['nobody is designated', { kind: 'not-designated', row: null }], ['it cannot be read', { kind: 'unmeasured', why: 'x' }],
   ])('stops when %s', async (_n, now) => { expect(await restart(now)).toEqual({ answer: 'stop', prompted: false }); });
+  it('the record of the doors\' first prompts passes both of the sender\'s questions on', async () => {
+    const asked: string[] = [];
+    const host = recordFirstPrompts({ deliver: async (_id, _p, before, still) => { asked.push(before?.() ?? 'no question', still?.('enter') ?? 'no question'); return { kind: 'refused', reason: 'target-moved' }; } }, () => 0).host;
+    await host.deliver('overlord-quiet-otter', 'overlord-first-prompt', () => 'go', () => 'stop'); expect(asked).toEqual(['go', 'stop']);
+  });
   it('an unread designation never equals itself', () => {
     expect(ownStartStands({ kind: 'unmeasured', why: 'x' }, { kind: 'unmeasured', why: 'x' })).toBe(false);
     expect(designationMarkOf('coordinator', { kind: 'unmeasured', why: 'x' })).toBe('not-asked');

@@ -60,7 +60,7 @@ import {
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  ALL_STARTS, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
+  ALL_STARTS, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
   scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
@@ -455,9 +455,10 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     // Every reading here is synchronous and nothing is awaited between the last one and the call (#5670), so nothing the call was
     // checked against can change before it goes out.
     const calls = deps.coord.renewCallsOf(t.genId, t.episode);
+    const starts = deps.coord.startsOf(t.sessionId, ALL_STARTS);
     const v = lastVerdict({
       own: preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls),
-      receipt: receiptVerdict(receiptOf(deps.coord.startsOf(t.sessionId, ALL_STARTS), t.startId)),
+      receipt: receiptVerdict(receiptOf(starts, t.startId)), replaced: replacementVerdict(starts, t.startId, deps.coord.generationsCursor(GENERATIONS_LANE)),
       renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
       limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
     });
@@ -470,7 +471,8 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     // One count for the act: failed when a read or a write failed on the way, else skipped.
     const claimOf = heldClaimOf(turn.held);
     if (claimOf.kind === 'take-back') {
-      // #5670: the starts could not be read, so this try is still there to make: no failure, and the renewal's deadline ends the wait.
+      // #5670: the starts could not be read, or one is not judged yet, so this try is still there to make: no failure, and the
+      // renewal's deadline ends the wait.
       say(`try ${tryN} waits: ${turn.held.detail}`);
       const back = deps.coord.releaseRenewCall(key);
       if (back.ok) { r.skipped += 1; return; }

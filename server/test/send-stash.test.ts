@@ -682,15 +682,19 @@ describe("onDraft: 'stash' (D-5911)", () => {
       expect(res).toEqual({ ok: true });
     });
 
-    it("D-6367: `resumeIfOwn: 'whole'` never stashes (onDraft is not consulted) and its Enter's restore is not mistaken for our text", async () => {
+    // #6005: any 24 characters in a row of ours in the box count as ours still there, so a restored draft that shares them is not confirmed.
+    it.each([
+      ['a restored draft that shares fewer than 24 characters with ours is not mistaken for our text', 20, { ok: true }],
+      ['one that shares 24 or more is not confirmed, and is left alone', 30, { ok: false, error: 'enter-ignored' }],
+    ] as const)("D-6367: `resumeIfOwn: 'whole'` never stashes (onDraft is not consulted): %s", async (_n, shared, answer) => {
       const ours = 'please review the latest diff of the module';
-      const human = `${ours.slice(0, 30)} and then the human kept typing`;
+      const human = `${ours.slice(0, shared)} and then the human kept typing`;
       const f = fakeCc({ box: [ours], stash: [human] });
       const res = await send(f, ours, { ...STASH, resumeIfOwn: 'whole' });
       expect(f.keys).toEqual(['Enter']);
       expect(f.state.history).toEqual([ours]);
       expect(f.state.box).toEqual([human]);
-      expect(res).toEqual({ ok: true });
+      expect(res).toMatchObject(answer);
     });
 
     it('post-merge review: a capture missing the indicator after a swallowed Enter is not a delivery', async () => {

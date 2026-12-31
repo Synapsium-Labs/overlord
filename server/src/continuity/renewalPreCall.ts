@@ -7,6 +7,7 @@
 // that feeds it to the machine (`refusedBeforeCallEvent`).
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { GenEvent } from './generationMachine.js';
+import { unjudgedConversation, type StartRead } from './lineTarget.js';
 import { busyWaitOf, type StoredCall } from './renewalRefusal.js';
 import type { ReceiptRead } from './sessionHost.js';
 
@@ -42,10 +43,11 @@ export type PreCallClaims =
 
 /** The call goes ahead, or it does not, and why: `gone` and `moved` are the generation's, `claim` the claim row's, `off` the
  *  renewal switch's (#5670), `limit` a refused renewal's 10 minutes (#5670), `unread` a read that failed (never "unchanged").
- *  `started` and `receipt-unread` are the receipt's (#5670): a fresh start is recorded already, or the starts could not say. */
+ *  `started` and `receipt-unread` are the receipt's (#5670): a fresh start is recorded already, or the starts could not say.
+ *  `replaced`: another conversation started, and the lane has not judged that start yet (#5670). */
 export type PreCallVerdict =
   | { readonly go: true }
-  | { readonly go: false; readonly why: 'gone' | 'moved' | 'claim' | 'off' | 'limit' | 'unread' | 'started' | 'receipt-unread'; readonly detail: string };
+  | { readonly go: false; readonly why: 'gone' | 'moved' | 'claim' | 'off' | 'limit' | 'unread' | 'started' | 'receipt-unread' | 'replaced'; readonly detail: string };
 
 /**
  * The pre-call re-read's rule. The call goes ahead only when the generation is still live and is still the one the claim
@@ -90,7 +92,7 @@ export function scopeMarkVerdict(planned: number | null | undefined, now: { read
 
 /** A session's starts, as the receipt reads them: every row of the session, in any order. */
 export type ReceiptStarts =
-  | { readonly ok: true; readonly rows: readonly { readonly id: number; readonly uuid: string; readonly source: string }[] }
+  | { readonly ok: true; readonly rows: readonly StartRead[] }
   | { readonly ok: false; readonly detail: string };
 /** Every start of a session, for `startsOf`'s limit: a window would hide the start the renewal is counted from, or a new one whose
  *  own report is old (#5670). */
@@ -120,13 +122,28 @@ export function receiptVerdict(r: ReceiptRead): PreCallVerdict {
   }
 }
 
+/** Has another conversation replaced this one, by a start the lane has not judged (#5670)? The receipt knows only a `startup`: a
+ *  `/clear` or a resume of another conversation is not this renewal's own, and still the lane ends the generation for it, so a call
+ *  made now would restart a session that is new already. The call waits, its try not used up, until the lane has judged that start:
+ *  then the generation has ended by the ordinary rule, or it stands and the call is made. Never read as the renewal having worked. */
+export function replacementVerdict(starts: ReceiptStarts, sinceStartId: number, judged: { readonly ok: true; readonly lastStartId: number } | { readonly ok: false; readonly detail: string }): PreCallVerdict {
+  const unread = (detail: string): PreCallVerdict => ({ go: false, why: 'receipt-unread', detail });
+  if (!starts.ok) return unread(`the starts could not be read (${starts.detail})`);
+  const from = starts.rows.find((s) => s.id === sinceStartId);
+  if (from === undefined) return unread(`start ${sinceStartId} has no row`);
+  if (!judged.ok) return unread(`the lane's place in the starts could not be read (${judged.detail})`);
+  const other = unjudgedConversation(starts.rows, from, judged.lastStartId);
+  return other === undefined ? { go: true } : { go: false, why: 'replaced', detail: `another conversation started (start ${other.id}), and it is not judged yet` };
+}
+
 /** The call's last checks, in the order their answers count: the generation and its claim, a start already recorded, the switch
- *  and its changes, the wait's limit, and last a receipt that could not be read, which costs the try nothing. */
+ *  and its changes, the wait's limit, and last the two that cost the try nothing: starts that could not be read, and another
+ *  conversation's start that is not judged yet. */
 export function lastVerdict(checks: { readonly own: PreCallVerdict; readonly receipt: PreCallVerdict; readonly renewal: PreCallVerdict; readonly scope: PreCallVerdict;
-  readonly limit: PreCallVerdict }): PreCallVerdict {
-  const { own, receipt, renewal, scope, limit } = checks;
+  readonly limit: PreCallVerdict; readonly replaced: PreCallVerdict }): PreCallVerdict {
+  const { own, receipt, renewal, scope, limit, replaced } = checks;
   const started: PreCallVerdict = !receipt.go && receipt.why === 'started' ? receipt : { go: true };
-  return [own, started, renewal, scope, limit, receipt].find((v) => !v.go) ?? { go: true };
+  return [own, started, renewal, scope, limit, receipt, replaced].find((v) => !v.go) ?? { go: true };
 }
 
 /** A refused renewal's limit, asked again in the call's own turn (#5670): the call was planned before it, and can have waited in the
@@ -151,11 +168,12 @@ export function heldCallAnswer(v: HeldCall): { readonly kind: 'refused'; readonl
 
 /** What becomes of a held call's claim (#5670). `answer`: the word it is answered with, `refused` as `heldCallAnswer` says, or for
  *  a start that is recorded its own word, `start-recorded`: the call was not made because a new conversation is there, so nothing
- *  may read it as "the old one still runs" (`renewalFeed.ts#callsMayHaveEnded`). `take-back`: the starts could not be read, so the
- *  claim goes and the same try is there to make on a later pass; the renewal's deadline still ends that wait. */
+ *  may read it as "the old one still runs" (`renewalFeed.ts#callsMayHaveEnded`). `take-back`: the starts could not be read, or
+ *  another conversation's start is not judged yet, so the claim goes and the same try is there to make on a later pass; the
+ *  renewal's deadline still ends that wait. */
 export type HeldClaim = { readonly kind: 'answer'; readonly word: 'refused' | 'start-recorded' } | { readonly kind: 'take-back' };
 export function heldClaimOf(v: HeldCall): HeldClaim {
-  if (v.why === 'receipt-unread') return { kind: 'take-back' };
+  if (v.why === 'receipt-unread' || v.why === 'replaced') return { kind: 'take-back' };
   return { kind: 'answer', word: v.why === 'started' ? 'start-recorded' : heldCallAnswer(v).kind };
 }
 
@@ -168,7 +186,7 @@ export function heldClaimOf(v: HeldCall): HeldClaim {
  * renewal is off (#5670): the lane's next pass ends that walk as switched off (`disarmed`). If renewal is on again by then, the
  * walk waits for its `clearing` deadline, which finds nothing ended. Nor is one held at the wait's limit (#5670): the lane's next
  * pass stops that renewal, in its one place. Nor one the receipt held (#5670): a recorded start is the next generation's, by the
- * lane's ordinary mint, and starts that could not be read say nothing of the try.
+ * lane's ordinary mint, and starts that could not be read, or that the lane has not judged, say nothing of the try.
  */
 export const heldCallFeeds = (v: HeldCall): boolean => v.why === 'unread' || v.why === 'moved';
 
