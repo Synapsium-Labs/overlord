@@ -20,33 +20,54 @@ Step 5 of `docs/superpowers/plans/2026-12-26-renewal-checks.md`, under sections 
   the limit, also when it was queued before it (`renewalPreCall.ts#waitLimitVerdict`). The first call is made at the handover
   deadline whatever the session does. A drain that could not be read is never called busy. It holds the next call while the newest
   call was refused; it does not hold the retry of a call whose answer was lost.
-- **The first prompt** waits when it finds the pane showing a running turn (`continuity_generations.promptWaitsSince`, the time of
-  the first such refusal). The card's window has not begun while it waits, so the generation has no deadline and nothing gives
-  up on the prompt. The window begins just before the first key, through `sendPrompt`'s new `beforeTyping`, so a prompt is never
-  typed twice. A look at the pane that types nothing leaves the prompt owed, with nothing written, so it stays owed whenever the
-  server stops.
+- **The first prompt waits while none of it was typed** (`renewalFeed.ts#firstPromptWaits`): behind a running turn, an open dialog, a
+  held stash, an unreadable box, an armed auto-continue or a look that failed. One set of answers, whether it waited before or not.
+  The first such refusal stores the time (`continuity_generations.promptWaitsSince`) and the log names its cause once. The card's
+  window does not run while it waits, so the generation has no deadline and nothing gives up on the prompt. The window begins just
+  before the first key, through `sendPrompt`'s new `beforeTyping`. A prompt typed at its first look keeps the window its restart gave
+  it.
+- **How far the write got is stored** (`continuity_generations.promptWrite`, also migration 197): `begun` in the same write that begins
+  the window, before the first key, then `sent` once the sender says so.
+- **A first key that puts nothing in owes the prompt again**, from the time it was first owed and with no window. Two cases prove it
+  (`renewalFeed.ts#typedNothing`): the first line's command never started, or tmux itself refused that line and a fresh look shows the
+  box still empty. A failed link, a call that timed out or was cut short, a later line, a box that holds text or was not read, an
+  answer that does not say how tmux ended, and a server that stops in between are all unknown: the prompt is never typed again, and the
+  ordinary window runs to its end. A send that never left the server reads as a failed link, so it is unknown too: lost, never doubled.
+  `Tmux.sendLiteral` reports the reason and `sendPrompt` passes it on (`typeStop`) only to a caller that gave `beforeTyping`.
+- **The reminder follows only a prompt stored as `sent`** (`renewalFeed.ts#reminderWithheld`). The Overlord's reminder is the same text
+  as its first prompt, and an unknown write may still land just before the reminder's keys, so even a box that looks empty proves
+  nothing. A row with no word, from an older build say, counts as unknown. The log says once that the reminder was withheld and why. A
+  card read settles it: the generation goes on. The line that asks a `probing` generation to read its card again is not this reminder.
 - **`not-alive` is not "gone".** One look at the pane that failed answers it too, so the act then asks whether the session itself
-  is there (`Tmux.sessionVerdict`). Only a session measured gone gets the ordinary window, with nothing typed. One that is there,
-  and one whose reading failed, keep the prompt owed. The other case that begins the window with nothing typed is a prompt the
-  designation's own start sent meanwhile.
-- **Who writes `promptWaitsSince`.** `continuityStore.ts#cardWindow` alone sets it, and clears it as the window begins. Every way
-  out of the wait clears it too: a step out of `carded` (`stepGeneration`), the next mint, the go-live's re-stamp and a retire
-  (`endOverlordGeneration`).
+  is there (`Tmux.sessionVerdict`). Only a session measured gone is owed nothing: the ordinary window runs with nothing typed and no
+  reminder. The other prompt not typed here is one the designation's own start sent; it is stored as `sent`.
+- **Who writes the two facts.** `continuityStore.ts#cardWindow` alone sets them. Every way out of the wait clears `promptWaitsSince`
+  too: a step out of `carded` (`stepGeneration`), the next mint, the go-live's re-stamp and a retire (`endOverlordGeneration`). The
+  re-stamp keeps `promptWrite`, because the conversation is the same one.
 - **The Overlord's step before each call** (its account facts and route) no longer ends a wait when it fails for the moment: the
   next pass asks again, inside the same 10 minutes. A failure that lasts ends the renewal as before.
 - **The log** carries listed words only (`renewalRefusal.ts#refusalText`); any other reads `unrecognised`. The stop says how long
   it waited and the newest listed cause.
-- **An Overlord session** waits, stops and gets its first prompt the same way. Every walked case runs for both roles.
+- **An Overlord session** waits, stops and gets its first prompt the same way, and the walked cases run for both roles. The exceptions:
+  only the Overlord has a step before the restart call that can fail, a retire and a go-live.
 
-## Known limits, both gates before live renewal (wave 431)
+## Known limits, all gates before live renewal
 
-Live renewal is off, so neither can happen today. Both are from review 6771.
+Live renewal is off, so none can happen today. The first two are from review 6771, the others from review 6773.
 
 - **A pane that never shows a running turn** (F3). The first prompt waits for a reply only where the pane shows the turn. With
   remote control on it does not, so there the prompt can be typed into a running reply, as before this wave.
 - **A first prompt that waits behind another cause** (F4): an open dialog, a held stash, an unreadable box, a pane or a session
-  that cannot be read. It has no limit and nobody is told, and the session's held messages stay held. The rule will be an operator
-  item after a long wait, and never giving up on the prompt.
+  that cannot be read. It has no limit and nobody is told, and the session's held messages stay held. This now covers a prompt that
+  never waited before, too. The rule will be an operator item after a long wait, and never giving up on the prompt (wave 431).
+- **A go-live while the Overlord's first prompt waits** (F4 of 6773). The re-stamp clears the wait, and the go-live's own first prompt
+  is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
+  (#5979 with #5881) must land before the first live session.
+- **What is read again just before the first key** is the generation's row alone. A card read or a newer start stored during the look
+  does not stop the line (#6002). Slightly worse than main, because this wave can type the line minutes after the restart.
+- **The draft stash key** is pressed before the check that the send is still wanted (#6002).
+- **The sender's Enter.** A retry compares only the first 24 characters of the first row, so another draft with the same start can be
+  submitted and reported as sent. Same on main; a change of its own.
 
 ## Left for later
 
@@ -57,7 +78,8 @@ Live renewal is off, so neither can happen today. Both are from review 6771.
     says "still busy". A narrow race.
   - F7: a renewal switch or a claim that cannot be read in the call's own turn ends a renewal that waits. The session is as it
     was. The Overlord's fix above covers the earlier step only.
-  - F8: a server that stops during the first look at the pane loses the first prompt; only the nudge is typed, as before.
+  - F8: a server that stops during the first look at the pane loses the first prompt, before anything is stored of it. The stored
+    write does not close this, and no reminder follows either, so that renewal fails at the end of its window.
   - F9: the stop line says "still busy" also when the drain was not read or the session read idle, and says 10 minutes also when
     the server was away longer.
 - Wave 431, carried on from wave 428 and not fixed here: a lasting refusal that follows an exit 6 can read as a failure after
