@@ -24,6 +24,12 @@ Show each question once with its last confirmed progress in plain text. A receip
 
 On a lost response, explain that recording is uncertain. Offer an explicit retry only with the original question, privacy, key, session and term still valid. Otherwise explain the duplication risk before an explicit new send. Never resend on refresh, reconnect, remount or navigation. Keep private drafts out of browser storage. This slice uses existing reads and adds no polling.
 
+## Preserving access to replies
+
+For a reply with only a legacy link, provide a direct way from the review to read it in Timeline without implying that it answers this question. Preserve the draft and selection on return. Keep the reply visible exactly once in Timeline, with the original privacy treatment and warnings. Do not reveal a private message through a public preview, a label or a navigation target. If the destination is unknown, open Timeline without selecting a guessed reply.
+
+Keep #5819 open. Coordinate delivery with the verified reply work so operators who can already read replies inline retain that ability for verified answers. Hold any change that would remove all inline answers from an existing deployment until the replacement attribution path is available. The selection, privacy and delivery fixes can ship independently.
+
 ## Promise delta
 
 ```promise-delta
