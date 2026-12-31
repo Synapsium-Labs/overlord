@@ -3619,7 +3619,7 @@ _hook_reply_report() {   # 0 on every path
   tp=$(jq -r '.transcript_path | strings' <<<"$payload" 2>/dev/null)
   if [[ "$tp" == /* && -f "$tp" ]]; then
     body=$(_hook_timeout "$(_hook_left "$dl")" tail -c "$REPLY_READ_MAX_BYTES" -- "$tp" 2>/dev/null | _hook_timeout "$(_hook_left "$dl")" jq -Rsc -L "$ROSTER_CARD_LIB" \
-      --arg k "${k:0:36}" --arg id "$id" --argjson t "$t0" --argjson a "$(_hook_epoch_ms)" --argjson m "$REPLY_REPORT_MAX_BYTES" \
+      --arg k "${k:0:36}" --arg id "$id" --arg replySession "$psid" --argjson t "$t0" --argjson a "$(_hook_epoch_ms)" --argjson m "$REPLY_REPORT_MAX_BYTES" \
       'include "transcript"; reply_report(.; $k; $id; $t; $a; $m)' 2>/dev/null) || body=""
   fi
   for l in ${sp[@]+"${sp[@]}"}; do
