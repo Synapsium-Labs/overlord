@@ -1114,14 +1114,43 @@ function renderedAsTyped(ansiPane: string, parts: readonly string[], head: 'tail
 
 /** How far short of the pane's width a full row may end: the box's own columns, and a wide character that did not fit. */
 const WRAP_SLACK = 8;
+/** The most columns one tab takes: a terminal's widest tab stop. */
+const TAB_COLUMNS = 8;
 /** At least the columns `text` takes: anything outside ASCII is counted as two, so a row is never thought shorter than it is. */
-const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c > '\x7e' ? 2 : 1), 0);
+const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : c > '\x7e' ? 2 : 1), 0);
+
+/**
+ * #6005. How far into `text` the row `seen` reaches when it draws `text` from `at` on, character for character; -1 when it does not. The
+ * one looser place is a tab in `text`: it is a tab, or one to `TAB_COLUMNS` spaces, in the row, each tab with its own, and spaces typed
+ * beside it count on top. A tab drawn as nothing or as anything else does not match, nor does a tab where none was typed. Spaces added
+ * or removed exactly at a typed tab, within that bound, cannot be seen.
+ */
+function drawnTo(text: string, at: number, seen: string): number {
+  if (text.startsWith(seen, at)) return at + seen.length;
+  // Each place the row may have reached, with how many spaces its tab has taken so far.
+  let places = new Map<number, ReadonlySet<number>>([[at, new Set([0])]]);
+  for (const ch of seen) {
+    const next = new Map<number, Set<number>>();
+    const reach = (i: number, taken: number): void => { next.set(i, (next.get(i) ?? new Set()).add(taken)); };
+    const step = (i: number, taken: number): void => {
+      if (text[i] !== '\t') { if (taken === 0 && text.startsWith(ch, i)) reach(i + ch.length, 0); return; }
+      if (ch === '\t' && taken === 0) reach(i + 1, 0);
+      if (ch === ' ' && taken < TAB_COLUMNS) reach(i, taken + 1);
+      if (taken > 0) step(i + 1, 0);
+    };
+    for (const [i, counts] of places) for (const taken of counts) step(i, taken);
+    if (next.size === 0) return -1;
+    places = next;
+  }
+  // A row ends in a visible character, its padding cut, so every way to read it reaches the same place.
+  return Math.max(...places.keys());
+}
 
 /**
  * #6005. Are the box's rows `parts` row by row, SPACES INCLUDED? `renderedAsTyped` compares up to whitespace, so a space somebody took
  * out or put in between two words is no difference to it; this is asked beside it, before an Enter and before a cleanup key.
  *  - A line begins on a row of its own, its indent as typed, after the box's own two columns.
- *  - Inside a row every space is as typed. A row's end is the box's padding, so spaces there are not compared.
+ *  - Inside a row every space is as typed, a typed tab as `drawnTo` reads it. A row's end is the box's padding, so spaces there are not compared.
  *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. Spaces
  *    at that join are not compared: the row's end hides them. A space lost or added exactly there cannot be seen.
  *  - A long line drawn as one bare paste chip is that chip's row (`renderedAsTyped` holds it to its place among the others).
@@ -1147,8 +1176,9 @@ function rowsAsTyped(ansiPane: string, parts: readonly string[], tail: boolean):
       for (let first = true; ; first = false) {
         if (row >= rows.length) return false;
         const seen = first ? rows[row]! : rows[row]!.trimStart();
-        if (!text.startsWith(seen, at)) return false;
-        const rest = text.slice(at + seen.length);
+        const end = drawnTo(text, at, seen);
+        if (end === -1) return false;
+        const rest = text.slice(end);
         row++;
         if (rest.trim() === '') break;
         if (!wraps(rows[row - 1]!, rest)) return false;
@@ -1163,7 +1193,7 @@ function rowsAsTyped(ansiPane: string, parts: readonly string[], tail: boolean):
   const head = rows[0]!.trimStart();
   for (let line = 0; line < parts.length; line++) {
     if (from(line, 0)) return true;
-    for (let at = head === '' ? -1 : parts[line]!.indexOf(head, 1); at > 0; at = parts[line]!.indexOf(head, at + 1)) if (from(line, at)) return true;
+    if (head !== '') for (let at = 1; at < parts[line]!.length; at++) if (from(line, at)) return true;
   }
   return false;
 }

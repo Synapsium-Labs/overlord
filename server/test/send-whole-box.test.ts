@@ -3,6 +3,9 @@
 // and never `ok`. `ok` comes only from a later capture that shows the text gone.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
+import { IDLE_COMPACT_NUDGE_PROMPT } from '../../shared/api.js';
+import { operatorMessageSubject } from '../../shared/operatorMessages.js';
+import { FIXED_LINE_MAIL, mailNudgeOf } from '../src/coord/envelope.js';
 import { renewalHostOf } from '../src/continuity/renewalWiring.js';
 import type { RenewalPrompt } from '../src/continuity/sessionHost.js';
 import { Tmux } from '../src/exec.js';
@@ -161,6 +164,38 @@ describe('spaces are compared row by row', () => {
     const text = Array.from({ length: 30 }, (_v, i) => `row number ${i + 1} of this message`).join('\n');
     const t = terminal(); t.height = 50; t.at = (what) => { if (what === 'look' && t.lines.length === 30) { t.at = null; t.box = t.box.replace('row number 25', 'rownumber 25'); } };
     expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
+  });
+});
+
+// A tab this call typed is one tab, or one to eight spaces, in the row (no recorded capture shows how it is drawn). Nothing else is looser.
+describe('a typed tab', () => {
+  const CODE = 'if (ready) {\n\treturn  first\tsecond;\t// both of them\n\t\t  deeper still\n}\nwhy does this fail today?';
+  const EARLY = 'say\twhat broke in the last build of the day';
+  const typed = async (tab: string, text: string, edit?: (box: string) => string): Promise<{ t: Terminal; res: SendResult }> => {
+    const t = terminal(); t.tab = tab;
+    if (edit !== undefined) { expect(edit(text)).not.toBe(text); t.at = (what) => { if (what === 'look' && t.box === text) t.box = edit(text); }; }
+    return { t, res: await send(t, text) };
+  };
+  it.each([['one space', ' '], ['four spaces', '    '], ['eight spaces', '        '], ['a tab', '\t']])('drawn as %s: exactly one Enter', async (_n, tab) => {
+    for (const text of [CODE, EARLY]) { const { t, res } = await typed(tab, text); expect(res).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]); }
+  });
+  it.each([['nothing', ''], ['nine spaces', ' '.repeat(9)], ['another character', '→']])('drawn as %s: no Enter, nothing cleared or typed again, not ok', async (_n, tab) => {
+    for (const text of [CODE, EARLY]) { const { t, res } = await typed(tab, text); expect(res).toMatchObject({ ok: false }); expect(t.keys.filter((k) => k === 'Enter' || k === 'C-u' || k === 'C-s')).toEqual([]); expect(t.lines).toEqual(text.split('\n')); expect(t.box).toBe(text); }
+  });
+  it.each<[string, (b: string) => string]>([['one letter changed beside it', (b) => b.replace('\tsecond', '\tsecand')], ['one space removed elsewhere in its row', (b) => b.replace('return  first', 'return first')],
+    ['one space removed after two tabs, below the least they take', (b) => b.replace('\t\t  deeper', 'deeper')], ['a tab where a space was typed', (b) => b.replace('of them', 'of\tthem')],
+  ])('%s: no Enter', async (_n, edit) => {
+    const { t, res } = await typed('    ', CODE, edit); expect(res).toMatchObject({ ok: false }); expect(enters(t)).toBe(0); expect(t.box).toBe(edit(CODE));
+  });
+  it('at the row limit too: the first row in view may begin after a tab', async () => {
+    const text = Array.from({ length: 30 }, (_v, i) => `row\tnumber ${i + 1}\tof this message`).join('\n'); const t = terminal(); t.height = 50; t.tab = '    ';
+    expect(await send(t, text)).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]);
+  });
+  it('none of the renewal prompts, the mail notices or the idle nudge holds a tab', () => {
+    const mail = { fromId: 'lane-b-project-a', subject: 'news' };
+    const lines = [...Object.values(INJECTED_PROMPTS).map((p) => p.text), IDLE_COMPACT_NUDGE_PROMPT, mailNudgeOf(ID, mail).line, mailNudgeOf(ID, mail, undefined, 0, true).line,
+      ...FIXED_LINE_MAIL.flatMap((r) => [operatorMessageSubject(7), 'timer: 2 due', 'pair: x#1'].map((subject) => (r.name === 'operator-message' ? r.line({ subject: operatorMessageSubject(7), body: '' }, 0) : r.line({ subject, body: '' }, 0))))];
+    expect(lines.filter((l) => l === '' || l.includes('\t'))).toEqual([]);
   });
 });
 

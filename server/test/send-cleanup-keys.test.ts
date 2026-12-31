@@ -72,6 +72,11 @@ describe('a later line that fails, after lines that went in', () => {
     const t = start(answer); expect(await send(t, LINES)).toMatchObject({ ok: false, error: 'type-failed' });
     expect([t.box, t.stash]).toEqual([DRAFT, null]); expect(count(t, 'C-u')).toBeGreaterThan(0);
   });
+  it('a tab in the confirmed lines, drawn as four spaces: still ours, so they are cleared and the draft comes back', async () => {
+    const t = start(notRun('spawn')); t.tab = '    ';
+    expect(await send(t, `${TEXT}\tthen stop\n\tand a second line\nand a third line`)).toMatchObject({ ok: false, error: 'type-failed' });
+    expect([t.box, t.stash]).toEqual([DRAFT, null]); expect(count(t, 'C-u')).toBeGreaterThan(0);
+  });
   it('part of the third is in the box: more than was confirmed, so both are kept', async () => {
     const t = start(notRun('timeout'), 5); await send(t, LINES);
     expect([t.box, t.stash]).toEqual([`${TEXT}\nand a second line\nand a`, DRAFT]); expect(count(t, 'C-u')).toBe(0);

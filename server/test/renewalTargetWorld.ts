@@ -58,6 +58,8 @@ export interface Terminal {
   cols: number; height: number;
   /** Whether a long line wraps at its spaces, or wherever the row is full. */
   words: boolean;
+  /** What a typed tab is drawn as. */
+  tab: string;
   /** How many Enters an overlay swallows before one submits. */
   swallow: number;
   /** What a look answers in place of the pane: `null` a failed capture, a string that screen. */
@@ -72,14 +74,14 @@ export function terminal(): Terminal {
   // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
   const t: Terminal = {
-    box: '', stash: null, running: false, cols: 200, height: 0, words: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
+    box: '', stash: null, running: false, cols: 200, height: 0, words: false, tab: '\t', swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {
       if (args[0] === 'capture-pane') {
         t.at?.('look', '');
         const other = t.look?.();
         if (other === null) return tmux(1);
         const top = `${t.running ? '✻ Working… (3s · esc to interrupt)\n' : ''}${t.stash === null ? '' : ' › stashed ·\n'}`;
-        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box, t.cols, t.height, t.words)}\n${rule}\n  ? for shortcuts`;
+        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box.replaceAll('\t', t.tab), t.cols, t.height, t.words)}\n${rule}\n  ? for shortcuts`;
         return { ...tmux(0), stdout: other ?? `${'\n'.repeat(Math.max(0, t.height - drawn.split('\n').length))}${drawn}` };
       }
       if (args[0] !== 'send-keys') return tmux(0);
