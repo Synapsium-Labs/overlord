@@ -624,7 +624,7 @@ def tr_intact($w; $opening):
       if $i < 0 then false
       elif $lines[$i] == "" then scan($i - 1)
       else ([$lines[$i] | try fromjson catch null][0]) as $row
-      | if ($row | type) != "object" then false
+      | if ($row | type) != "object" or ($row.type | type) != "string" then false
         elif $row.uuid == $opening.uuid then $row == $opening
         else scan($i - 1) end
       end;
@@ -648,6 +648,10 @@ def tr_work($w; $rows; $p):
   if ($turn | length) < 3 or ($turn | length) % 2 != 1
     or ([$turn[].uuid | select(tr_work_uuid)] | unique | length) != ($turn | length)
     or ([$turn[] | [.sessionId, .generation]] | unique | length) != 1
+    # An explicit predecessor outside this chain can mean a missing pair
+    # even when the remaining rows alternate and every call has a result.
+    or ([range(0; $turn | length) as $i | $turn[$i]
+          | select(has("parentUuid") and .parentUuid != $rows[$start + $i].uuid)] | length) > 0
     or ([$turn[] | select(.isApiErrorMessage == true or .isCompactSummary == true)] | length) > 0
     or $turn[-1].type != "assistant" or $turn[-1].message.stop_reason != "end_turn"
     or ($turn[-1].message.phase // "final_answer") != "final_answer"
