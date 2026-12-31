@@ -168,6 +168,7 @@ import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
 import { decideLaneArmImport, laneArmRowViewOf, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
 import { liveCheckOf, oweLiveCheckInTx, recordLivePass, settleLiveCheck, type LiveCheck } from '../continuity/owedCheckStore.js';
+import { moveScopeMarkInTx, scopeMarkOf, type ScopeMarkRead } from '../continuity/renewalSwitchStore.js';
 import { CONTINUITY_LANE, FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
@@ -7519,6 +7520,7 @@ export class CoordStore {
       // same word written again changes nothing; a word that could not be read may have changed.
       if (lane !== CONTINUITY_LANE || (was.kind === 'row' && was.choice === choice)) return;
       probes.noteSwitchChanged(this.db, at);
+      moveScopeMarkInTx(this.db, 'everyone');
       // Switched off over a renewal whose call may have ended the Overlord's old conversation: the live check is owed from here.
       if (choice !== 'live') probes.oweForOpenRenewInTx(this.db, at);
     };
@@ -7532,6 +7534,9 @@ export class CoordStore {
     const v = laneArmRowViewOf(CONTINUITY_LANE, this.laneArmSetting(CONTINUITY_LANE));
     return v.stored === 'unreadable' ? 'unread' : v.live ? 'live' : 'off';
   }
+  /** The scope-change marker (#5670, #6002, `continuity/renewalSwitchStore.ts`): it moves with every change of the switch above, so
+   *  what was planned under one count is known to be out of date under another, off and on again included. */
+  renewalScopeMark(): ScopeMarkRead { return scopeMarkOf(this.db); }
 
   /** THE ONE-TIME IMPORT of a lane's retired marker (R-6), called only by the watcher with a registry listing it measured:
    *  in one transaction, the row is read, `decideLaneArmImport` decides, and the import columns (and, for a never-written
