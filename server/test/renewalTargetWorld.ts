@@ -34,11 +34,19 @@ export const tmux = (code: number, more: { killed?: boolean; signal?: string | n
   ({ ran: true, code, stdout: '', stderr: code === 0 ? '' : 'no current client', ...more });
 export const notRun = (reason: 'spawn' | 'transport' | 'timeout'): ExecResult => ({ ran: false, reason, detail: 'd', code: 1, stdout: '', stderr: 'd' });
 
-const RULE = '─'.repeat(200);
+/** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, and a pane of `height` rows keeps the last
+ *  (height - 10) / 2 of them in view, `❯` on the first it shows. */
+function boxRowsOf(text: string, cols: number, height: number): string {
+  const rows = text.split('\n').flatMap((l) => (l === '' ? [''] : l.match(new RegExp(`.{1,${cols - 2}}`, 'g'))!));
+  const shown = height === 0 ? rows : rows.slice(-Math.floor((height - 10) / 2));
+  return shown.map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n');
+}
 /** Claude Code's terminal as tmux shows it: a box, its prompt stash and a running turn. `at` runs just before tmux answers a
  *  look or takes a key, so a test can change the world in exactly that window. */
 export interface Terminal {
   box: string; stash: string | null; running: boolean;
+  /** The pane's width, and its height: 0 draws only what it shows, and then no box is ever at its row limit. */
+  cols: number; height: number;
   /** How many Enters an overlay swallows before one submits. */
   swallow: number;
   /** What a look answers in place of the pane: `null` a failed capture, a string that screen. */
@@ -53,15 +61,15 @@ export function terminal(): Terminal {
   // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
   const t: Terminal = {
-    box: '', stash: null, running: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
+    box: '', stash: null, running: false, cols: 200, height: 0, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {
       if (args[0] === 'capture-pane') {
         t.at?.('look', '');
         const other = t.look?.();
         if (other === null) return tmux(1);
         const top = `${t.running ? '✻ Working… (3s · esc to interrupt)\n' : ''}${t.stash === null ? '' : ' › stashed ·\n'}`;
-        const rows = t.box.split('\n').map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n');
-        return { ...tmux(0), stdout: other ?? `${top}${RULE}\n${rows}\n${RULE}\n  ? for shortcuts` };
+        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box, t.cols, t.height)}\n${rule}\n  ? for shortcuts`;
+        return { ...tmux(0), stdout: other ?? `${'\n'.repeat(Math.max(0, t.height - drawn.split('\n').length))}${drawn}` };
       }
       if (args[0] !== 'send-keys') return tmux(0);
       const key = args.at(-1)!; t.at?.('key', key); t.keys.push(key);

@@ -1,0 +1,188 @@
+// Before EVERY Enter that submits text, a fresh capture shows the whole box, from its marker row to its closing rule, equal to the text
+// this call typed (#6005). An extra row, a longer or another draft, a blank, failed or stale capture: no Enter, no clear, no retyping,
+// and never `ok`. `ok` comes only from a later capture that shows the text gone.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
+import { renewalHostOf } from '../src/continuity/renewalWiring.js';
+import type { RenewalPrompt } from '../src/continuity/sessionHost.js';
+import { Tmux } from '../src/exec.js';
+import { KeyedQueue } from '../src/inject/queue.js';
+import { sendPrompt, submitEnter, type SendResult } from '../src/inject/send.js';
+import { terminal, type Terminal } from './renewalTargetWorld.js';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+const ID = 'lane-a-project-a';
+const TYPES = ['renewal-first-prompt', 'renewal-continue', 'overlord-first-prompt', 'coordinator-renewal-first-prompt', 'renewal-continue-nudge'] as const satisfies readonly RenewalPrompt[];
+const keysOf = (t: Terminal): string => t.keys.map((k) => (k.length > 8 ? 'line' : k)).join(',');
+const enters = (t: Terminal): number => t.keys.filter((k) => k === 'Enter').length;
+
+/** `then` runs right after the first Enter was taken by the terminal. */
+function afterFirstEnter(t: Terminal, then: () => void): void {
+  let seen = false;
+  t.at = (what, key) => { if (seen && what === 'look') { t.at = null; then(); } if (what === 'key' && key === 'Enter') seen = true; };
+}
+/** `then` runs right before the capture that follows the typing. */
+function afterTyping(t: Terminal, then: () => void): void {
+  let seen = false;
+  t.at = (what, key) => { if (seen && what === 'look') { t.at = null; then(); } if (what === 'key' && key.length > 8) seen = true; };
+}
+
+describe.each(TYPES)('%s, through the renewal host', (type) => {
+  const text = INJECTED_PROMPTS[type].text;
+  const deliver = (t: Terminal) => renewalHostOf({ tmux: new Tmux(t.run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never,
+    { startsOf: () => ({ ok: true, rows: [] }) } as never).deliver(ID, type);
+
+  describe.each([['one row', 200], ['a wrapped display', 60]] as const)('on %s', (_d, cols) => {
+    const at = (): Terminal => { const t = terminal(); t.cols = text.length > 190 && cols === 200 ? 400 : cols; return t; };
+    it.each([['on the same line', ' and then some'], ['on a row of its own', '\nand then some']])('extra text %s after the typing: no Enter, nothing cleared, not sent', async (_n, extra) => {
+      const t = at(); afterTyping(t, () => { t.box += extra; });
+      expect((await deliver(t)).kind).toBe('refused');
+      expect(keysOf(t)).toBe('line'); expect([t.box, t.sent]).toEqual([text + extra, []]);
+    });
+    it.each([['on the same line', ' and then some'], ['on a row of its own', '\nand then some']])('extra text %s after an ignored first Enter: no second one, not sent', async (_n, extra) => {
+      const t = at(); t.swallow = 1; afterFirstEnter(t, () => { t.box += extra; });
+      expect((await deliver(t)).kind).toBe('refused');
+      expect(keysOf(t)).toBe('line,Enter'); expect([t.box, t.sent]).toEqual([text + extra, []]);
+    });
+    it.each<[string, () => string | null]>([['blank', () => ''], ['failed', () => null]])('captures %s after the first Enter: no second one, not sent', async (_n, look) => {
+      const t = at(); t.swallow = 1; afterFirstEnter(t, () => { t.look = look; });
+      expect((await deliver(t)).kind).toBe('refused');
+      expect(keysOf(t)).toBe('line,Enter'); expect([t.box, t.sent]).toEqual([text, []]);
+    });
+    it('control: an ignored first Enter and the box unchanged and readable is exactly one more Enter, sent once', async () => {
+      const t = at(); t.swallow = 1;
+      expect(await deliver(t)).toEqual({ kind: 'sent' }); expect(keysOf(t)).toBe('line,Enter,Enter'); expect(t.sent).toEqual([text]);
+    });
+    it('control: a first Enter that worked is the only one', async () => {
+      const t = at(); expect(await deliver(t)).toEqual({ kind: 'sent' }); expect(keysOf(t)).toBe('line,Enter'); expect(t.sent).toEqual([text]);
+    });
+  });
+});
+
+const TEXT = 'please look at the failing build and say what broke';
+type Opts = NonNullable<Parameters<typeof sendPrompt>[3]>;
+const send = (t: Terminal, text = TEXT, opts: Opts = { onDraft: 'stash' }): Promise<SendResult> => sendPrompt({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, text, opts);
+
+/** The ways a send reaches its Enters: into an empty box, over a stash that is not its own, around a draft it saved, and finishing its
+ *  own text that an earlier call left in the box. */
+const PATHS: [string, (t: Terminal) => void, Opts][] = [
+  ['an empty box', () => undefined, { onDraft: 'stash' }],
+  ['over a stash held before', (t) => { t.stash = 'someone saved this earlier'; }, { onDraft: 'stash' }],
+  ['around a draft it saved', (t) => { t.box = 'half a thought'; }, { onDraft: 'stash' }],
+  ['its own text, resumed', (t) => { t.box = TEXT; }, { onDraft: 'stash', resumeIfOwn: true }],
+  ['its own text, resumed whole', (t) => { t.box = TEXT; }, { resumeIfOwn: 'whole' }],
+];
+describe.each(PATHS)('a send into %s', (name, set, opts) => {
+  const resumed = name.startsWith('its own');
+  const start = (): Terminal => { const t = terminal(); set(t); return t; };
+  // The first Enter works; before the next look a person's new draft is in the box.
+  it.each([['24 characters', 24], ['23 characters', 23], ['no character', 0]])('a new draft that shares %s with ours after the first Enter worked is never submitted', async (_n, shared) => {
+    const t = start(); const draft = `${TEXT.slice(0, shared)}~ a person's own words`;
+    afterFirstEnter(t, () => { t.box = draft; });
+    const res = await send(t, TEXT, opts);
+    expect(enters(t)).toBe(1); expect(t.sent).toEqual([TEXT]); expect(t.box).toBe(draft);
+    // Read from the marker row alone, a draft that starts as ours does may be ours. A whole resume goes by our last characters, and those left.
+    if (shared === 24 && opts.resumeIfOwn !== 'whole') expect(res).toMatchObject({ ok: false });
+    if (!res.ok) expect(res).not.toHaveProperty('submittable');
+  });
+  it.each([['an extra row', `${TEXT}\nmore`], ['a longer draft', `${TEXT} more`]])('%s after an ignored first Enter: no second one, not ok, nothing cleared', async (_n, box) => {
+    const t = start(); t.swallow = 1; afterFirstEnter(t, () => { t.box = box; });
+    const res = await send(t, TEXT, opts);
+    expect(res).toMatchObject({ ok: false }); expect(res).not.toHaveProperty('submittable'); expect(enters(t)).toBe(1); expect([t.box, t.sent]).toEqual([box, []]);
+    expect(t.keys).not.toContain('C-u');
+  });
+  it.each<[string, (string | null)[]]>([
+    ['eight blank captures', Array(8).fill('')], ['eight failed captures', Array(8).fill(null)], ['one stale match and seven blanks', [undefined as never, ...Array(7).fill('')]],
+  ])('%s, then a draft with nothing of ours: that draft is not submitted', async (_n, looks) => {
+    const t = start(); let i = 0;
+    afterFirstEnter(t, () => { const stale = TEXT; const now = t.box; t.box = stale; t.look = () => { const v = looks[i]; i += 1; if (i === 2 && looks[0] === undefined) t.box = now; if (i > looks.length) { t.look = null; t.box = 'a person\'s own words'; return undefined; } return v; }; });
+    await send(t, TEXT, opts);
+    expect(enters(t)).toBe(1); expect(t.sent).toEqual([TEXT]);
+  });
+  it('one failed capture right before the second Enter stops it', async () => {
+    const t = start(); t.swallow = 1; let looks = 0;
+    afterFirstEnter(t, () => { t.look = () => { looks += 1; return looks >= 8 ? null : undefined; }; });
+    expect(await send(t, TEXT, opts)).toMatchObject({ ok: false }); expect(enters(t)).toBe(1); expect(t.sent).toEqual([]);
+  });
+  it('control: an ignored first Enter with everything readable and unchanged is exactly one more', async () => {
+    const t = start(); t.swallow = 1; expect(await send(t, TEXT, opts)).toMatchObject({ ok: true }); expect(enters(t)).toBe(2); expect(t.sent).toEqual([TEXT]);
+    expect(t.lines).toHaveLength(resumed ? 0 : 1);
+  });
+  if (resumed) {
+    it.each([['an extra row', `${TEXT}\nmore`], ['a longer draft', `${TEXT} more`]])('%s that came right before the first Enter: none is pressed', async (_n, box) => {
+      const t = start(); let looks = 0; t.at = (what) => { if (what === 'look') { looks += 1; if (looks === 2) t.box = box; } };
+      expect(await send(t, TEXT, opts)).toMatchObject({ ok: false, error: 'draft-present', draft: box }); expect(t.keys).toEqual([]);
+    });
+  }
+});
+
+describe('a first Enter waits for the whole text to be drawn', () => {
+  it('a box still drawing our later rows is looked at again, and then submitted once', async () => {
+    const t = terminal(); const text = `${TEXT}\nsecond row\nthird row`; let looks = 0;
+    t.look = () => { if (t.lines.length < 3) return undefined; looks += 1; if (looks > 3) { t.look = null; return undefined; } return `${'─'.repeat(200)}\n❯ ${TEXT}\n${'─'.repeat(200)}`; };
+    expect(await send(t, text)).toEqual({ ok: true }); expect(enters(t)).toBe(1); expect(t.sent).toEqual([text]);
+  });
+  it('a box that never shows it all is refused by what it shows, with our text left in it', async () => {
+    const t = terminal(); const text = `${TEXT}\nsecond row`;
+    t.look = () => (t.lines.length < 2 ? undefined : `${'─'.repeat(200)}\n❯ ${TEXT}\n${'─'.repeat(200)}`);
+    const res = await send(t, text);
+    expect(res).toMatchObject({ ok: false, error: 'verify-failed', draft: TEXT }); expect(res).not.toHaveProperty('submittable'); expect(enters(t)).toBe(0); expect(t.box).toBe(text);
+  });
+});
+
+describe('a box at its row limit, a message taller than it can show', () => {
+  const lines = (n: number): string => Array.from({ length: n }, (_v, i) => `row number ${i + 1} of this message`).join('\n');
+  const tall = (): Terminal => { const t = terminal(); t.height = 50; return t; };
+  it.each([['one row under the limit', 19], ['at the limit', 20], ['one row over it', 21], ['far over it', 45]])('%s: submitted once', async (_n, n) => {
+    const t = tall(); expect(await send(t, lines(n))).toEqual({ ok: true }); expect(enters(t)).toBe(1); expect(t.sent).toEqual([lines(n)]);
+  });
+  it.each([['at the limit', 20], ['over it', 30]])('%s: an ignored first Enter is exactly one more', async (_n, n) => {
+    const t = tall(); t.swallow = 1; expect(await send(t, lines(n))).toEqual({ ok: true }); expect(enters(t)).toBe(2); expect(t.sent).toEqual([lines(n)]);
+  });
+  const changes: [string, (box: string) => string][] = [['extra text below ours', (b) => `${b}\nmore`], ['one changed row in view', (b) => b.replace('row number 15', 'row number XV')]];
+  it.each(changes)('%s: no Enter, and none after an ignored first', async (_n, change) => {
+    const first = tall(); first.at = (what) => { if (what === 'look' && first.lines.length === 25) { first.at = null; first.box = change(first.box); } };
+    expect(await send(first, lines(25))).toMatchObject({ ok: false }); expect(enters(first)).toBe(0); expect(first.sent).toEqual([]);
+    const second = tall(); second.swallow = 1; afterFirstEnter(second, () => { second.box = change(second.box); });
+    expect(await send(second, lines(25))).toMatchObject({ ok: false }); expect(enters(second)).toBe(1); expect(second.sent).toEqual([]);
+  });
+  it.each<[string, () => string | null]>([['blank', () => ''], ['failed', () => null]])('captures %s after the first Enter: no second', async (_n, look) => {
+    const t = tall(); t.swallow = 1; afterFirstEnter(t, () => { t.look = look; });
+    expect(await send(t, lines(25))).toMatchObject({ ok: false }); expect(enters(t)).toBe(1);
+  });
+  it.each([true, 'whole'] as const)('a resume (%s) never presses Enter there: what is above cannot be seen', async (resumeIfOwn) => {
+    const t = tall(); t.box = lines(25); expect(await send(t, lines(25), { resumeIfOwn })).toMatchObject({ ok: false, error: 'draft-present' }); expect(t.keys).toEqual([]);
+  });
+});
+
+describe('submitEnter, the operator\'s "Send it"', () => {
+  /** A send whose two Enters were both swallowed, and the queue the server keeps. */
+  async function stuck(text = TEXT) {
+    const t = terminal(); t.swallow = 2; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
+    const res = await sendPrompt(d, ID, text, {}); if (res.ok) throw new Error('sent');
+    expect(res).toMatchObject({ error: 'enter-ignored', submittable: true }); t.keys.length = 0;
+    return { t, d, claim: res.draft! };
+  }
+  it.each([['one row', TEXT], ['several rows', `${TEXT}\nand a second row\nand a third`]])('submits what the send left, %s, with one Enter', async (_n, text) => {
+    const { t, d, claim } = await stuck(text); expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect(keysOf(t)).toBe('Enter'); expect(t.sent).toEqual([text]);
+  });
+  it.each([['an extra row', (b: string) => `${b}\nmore`], ['a changed later row', (b: string) => b.replace('third', 'fourth')]])('%s: no Enter, box-mismatch', async (_n, change) => {
+    const { t, d, claim } = await stuck(`${TEXT}\nand a second row\nand a third`); t.box = change(t.box);
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  });
+  it('an extra row under a one-row text, with nothing known of any send (a new server): no Enter', async () => {
+    const t = terminal(); t.box = `${TEXT}\nmore`; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
+    expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+    t.box = TEXT; expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: true });
+  });
+  it('what an earlier send left counts no more once another send typed', async () => {
+    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';
+    expect(await sendPrompt(d, ID, 'something else entirely, sent since', {})).toEqual({ ok: true });
+    t.box = two; t.keys.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  });
+  it('a new draft with our first 24 characters after its Enter worked is not submitted, and the answer is not ok', async () => {
+    const { t, d, claim } = await stuck(); afterFirstEnter(t, () => { t.box = `${TEXT.slice(0, 24)}~ mine`; });
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'enter-ignored' }); expect(keysOf(t)).toBe('Enter'); expect(t.box).toBe(`${TEXT.slice(0, 24)}~ mine`);
+  });
+});
