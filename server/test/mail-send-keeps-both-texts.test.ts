@@ -16,6 +16,7 @@ import type { SessionRecord } from '../src/registry.js';
 import type { Deps } from '../src/server.js';
 import { transcriptPath } from '../src/transcript/resolve.js';
 import { FleetWatcher, IDLE_NUDGE_SWEEP_MS, type StallTick } from '../src/watch.js';
+import { quietAtTestEnd } from './laneQuiet.js';
 import { IDLE_COMPACT_NUDGE_PROMPT, MAIL_REPLAY_MS, type FleetSession } from '../../shared/api.js';
 import { operatorMessageSubject } from '../../shared/operatorMessages.js';
 import { testDeps, withFakeClock } from './helpers.js';
@@ -76,7 +77,7 @@ async function world() {
     w.coord = new CoordStore(openCoordDb(db));
     const notifyLog = new NotifyLog(path.join(home, '.ccrc', 'notify.json')); await notifyLog.load();
     const deps = { ...testDeps(home, run), coord: w.coord, notifyLog, viewers: { isVisible: () => false } } as unknown as Deps;
-    w.watcher = new FleetWatcher(withFakeClock(deps), new Bus(), 2000, path.join(home, 'state-cache.json'));
+    w.watcher = quietAtTestEnd(new FleetWatcher(withFakeClock(deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
     const box = t.look; t.look = () => null; await w.watcher.tick(); t.look = box;
   };
   await boot(); vi.setSystemTime(NOW); idle(); say(IDLE_TAIL);
