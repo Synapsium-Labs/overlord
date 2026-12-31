@@ -76,6 +76,34 @@ describe('sendPrompt asks beforeTyping just before the first character', () => {
   });
 });
 
+describe('sendPrompt asks stillMeant at each of its steps', () => {
+  const ANSWERS = [['stop', () => 'stop' as const], ['a throw, which has not said go', (): 'stop' => { throw new Error('unreadable'); }]] as const;
+  const MOMENTS = ['queue', 'first-key', 'typing', 'enter', 'enter-again'] as const;
+  // A pane with a draft, whose first Enter puts nothing through: every moment comes. `keys` is what went out before the stop.
+  it.each(ANSWERS.flatMap(([name, answer]) => ([
+    ['queue', []], ['first-key', []], ['typing', ['C-s', 'C-s']], ['enter', ['C-s', 'text']], ['enter-again', ['C-s', 'text', 'Enter']],
+  ] as const).map(([at, keys]) => ({ name, answer, at, keys }))))('$name at "$at"', async ({ answer, at, keys }) => {
+    let box = boxed(DRAFT); let held: string | null = null; let looks = 0; const order: string[] = []; const asked: string[] = [];
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'capture-pane') looks += 1;
+      if (args[0] === 'send-keys') {
+        const key = args.at(-1)!; order.push(args.includes('-l') ? 'text' : key);
+        if (args.includes('-l')) box = ` › stashed ·\n${boxed(key)}`;
+        else if (key === 'C-s') { const back: string | null = held; held = back === null ? DRAFT : null; box = back === null ? ` › stashed ·\n${boxed()}` : boxed(back); }
+      }
+      return { ran: true, code: 0, stdout: args[0] === 'capture-pane' ? box : '', stderr: '' };
+    };
+    const res = await sendPrompt({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => undefined }, 'lane-a', 'hello',
+      { onDraft: 'stash', stillMeant: (now) => { asked.push(now); return now === at ? answer() : 'go'; } });
+    expect(res).toMatchObject({ ok: false, error: 'target-moved' });
+    expect(asked).toEqual(MOMENTS.slice(0, MOMENTS.indexOf(at) + 1));
+    expect(order.slice(0, keys.length)).toEqual(keys); expect(order.filter((k) => k === 'text').length).toBe(keys.filter((k) => k === 'text').length);
+    expect(order.filter((k) => k === 'Enter').length).toBe(keys.filter((k) => k === 'Enter').length);
+    // Asked first of all as the queue takes it up: a line stopped there does not even look at the pane.
+    if (at === 'queue') expect([looks, order]).toEqual([0, []]);
+  });
+});
+
 describe('sendPrompt says where its typing stopped, to a caller that gave beforeTyping', () => {
   const OK: ExecResult = { ran: true, code: 0, stdout: '', stderr: '', killed: false, signal: null };
   const REFUSED: ExecResult = { ...OK, code: 1, stderr: "can't find pane" };
