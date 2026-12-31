@@ -45,6 +45,7 @@ import './overlordChat.css';
 
 export interface OverlordChatProps {
   readonly liveSessionId?: string;
+  readonly liveTerm?: number | null;
   readonly working?: boolean;
   readonly port: OverlordChatPort;
   /** The current generation's transcript rows, oldest first. */
@@ -109,7 +110,7 @@ function Row({ row, sessionId }: { row: ChatRow; sessionId: string }): ReactNode
   }
 }
 
-export function OverlordChat({ port, live, liveSessionId, subscribe, working }: OverlordChatProps): ReactNode {
+export function OverlordChat({ port, live, liveSessionId, liveTerm, subscribe, working }: OverlordChatProps): ReactNode {
   const chat = useOverlordChat(port);
   // The chat names its speaker as the operator named the character (delegated rulings PR 1, choice C5), or as today.
   // A saved name is isolated inside the two sentences (review 4849 F9).
@@ -127,7 +128,7 @@ export function OverlordChat({ port, live, liveSessionId, subscribe, working }: 
   // A reply an earlier generation's page already draws is not drawn again in the thread (`mergeLive`'s third argument).
   const earlierRows = [...chat.earlier.values()].flatMap((s) => s.rows);
   const rows = t === null ? [] : mergeLive(chat.entries, designated ? live : [], replyIdsOf(earlierRows),
-    liveSessionId === t.sessionId ? t.term : null);
+    liveSessionId === t.sessionId && liveTerm === t.term ? t.term : null);
   const sessionId = t?.sessionId ?? '';
   // Both views read the same verified tools. Key by the actual record, never
   // by display text, a question number or a previous session's reply id.
