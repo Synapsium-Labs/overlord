@@ -37,6 +37,17 @@ export type NotRanReason = 'transport' | 'spawn' | 'timeout';
 /** The arm `ExecResult` (`exec.ts`) and `CcdResult` (`coord/ports.ts`) both carry when the command never ran. */
 export interface NotRan { ran: false; reason: NotRanReason; detail: string }
 
+/** #5670: why one line tmux was asked to type did not succeed. The call never ran, or may not have (`NotRanReason`); tmux ran and
+ *  refused it by itself (`refused`); something ended tmux first (`cut-short`); or nobody measured how it ended (`unmeasured`). */
+export type LineFailure = NotRanReason | 'refused' | 'cut-short' | Unmeasured;
+
+/** #5670: where a send's typing stopped: at its first line or a later one, why, and what a fresh look at the input box showed. The
+ *  look is taken only after a first line that was `refused`, and is `not-taken` otherwise: no look can prove a call that may still
+ *  land. It only reports; what follows from it is the caller's decision (`renewalFeed.ts#typedNothing`). */
+export interface TypeStop {
+  readonly line: 'first' | 'later'; readonly why: LineFailure; readonly look: 'empty' | 'holds-text' | 'unread' | 'not-taken';
+}
+
 /** D-6840: the sentence a lane writes for a call that never ran, or may not have: the verb, the runner's
  *  reason and its own words. One spelling for every lane that answers it as unmeasured and retried later. */
 export function notRanSentence(verb: string, r: NotRan): string {

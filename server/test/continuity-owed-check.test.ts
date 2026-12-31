@@ -192,7 +192,8 @@ function beforeTheRule(file: string, edit: (db: DatabaseSync) => void = () => un
   const db = new DatabaseSync(file);
   db.exec('DROP TABLE overlord_live_check');
   db.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown');
-  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+  for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
   db.exec('ALTER TABLE continuity_probes DROP COLUMN askedLive');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN switchChanged');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN beforeDebt');
@@ -1265,7 +1266,8 @@ describe('who proved a generation, over a database from before it was kept (migr
   /** The database at `file` put back to the schema just before this record, its rows as they were. */
   const beforeTheRecord = (file: string): void => {
     const db = new DatabaseSync(file);
-    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+    for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
     db.exec('ALTER TABLE overlord_live_check DROP COLUMN begunBy');
     db.exec(`PRAGMA user_version = ${OWN - 1}`); db.close();
   };
@@ -1320,6 +1322,11 @@ describe('a renewal that stops before the restart (#5670, the checks design sect
   const BUSY: RenewResult = { kind: 'refused', reason: 'busy' };
   /** The renewal goes on until its one call is answered. */
   const refused = async (f: ReturnType<typeof installation>, say: RenewResult): Promise<void> => { f.renewalDue(say); f.pass(); f.renewalOver(); expect(f.gen()!.state).toBe('clearing'); await f.act(); expect(f.calls()).toBe(1); };
+  /** A renewal ccd refused because the session is busy waits (slice restart-when-idle): it goes on, with no second call, and ends 10
+   *  minutes after that refusal. */
+  const waitedOut = async (f: ReturnType<typeof installation>): Promise<void> => {
+    f.pass(); await f.act(); expect(f.gen()!.state).toBe('clearing');
+    f.wait(600_000); f.pass(); await f.act(); expect(f.gen()!.state).not.toBe('clearing'); expect(f.calls()).toBe(1); };
   /** Every raise the lane plans or takes over the next passes, a standing item's included. */
   const raised = async (f: ReturnType<typeof installation>): Promise<string[]> => {
     const all: string[] = []; const items = (): void => { for (const p of f.planned()) if (p.act.kind === 'raise-item') all.push(p.act.why); };
@@ -1329,7 +1336,7 @@ describe('a renewal that stops before the restart (#5670, the checks design sect
   const stops = [
     ['switched off while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.turn('shadow'); }],
     ['out of time while it waited to begin', async (f: ReturnType<typeof installation>) => { f.renewalDue(BUSY); f.renewalOver(); f.wait(3_600_000); }],
-    ['refused as busy', async (f: ReturnType<typeof installation>) => { await refused(f, BUSY); }],
+    ['refused as busy, and still busy 10 minutes later', async (f: ReturnType<typeof installation>) => { await refused(f, BUSY); await waitedOut(f); }],
   ] as const;
 
   /** What a failed renewal leaves behind: the stays noted for the session, the operator's items, and the mail it was sent. The renewal
@@ -1369,7 +1376,9 @@ describe('a renewal that stops before the restart (#5670, the checks design sect
   const reached = async (f: Made, say: RenewResult, before: boolean | 'passing' = false): Promise<void> => {
     f.renewalDue(say); f.pass(); f.renewalOver(); expect(f.gen()!.state).toBe('clearing'); await f.act(before); expect(f.calls()).toBe(before === false ? 1 : 0); };
   const PASSING: readonly (readonly [string, (f: Made) => Promise<void>, readonly ('overlord' | 'coordinator')[]])[] = [
-    ...WORDS.map((reason) => [`ccd refused: ${reason}`, (f: Made) => reached(f, { kind: 'refused', reason }), ['overlord', 'coordinator']] as const),
+    // `busy` is the one that waits first; the port's `marker` here carries no `working`, so it is over at once like the rest.
+    ...WORDS.map((reason) => [`ccd refused: ${reason}`, async (f: Made) => { await reached(f, { kind: 'refused', reason }); if (reason === 'busy') await waitedOut(f); },
+      ['overlord', 'coordinator']] as const),
     // Only the Overlord's call has a step before it (`beforeRenew`).
     ['refused before the call, for a cause that passes', (f) => reached(f, { kind: 'started' }, 'passing'), ['overlord']],
     ['its kill failed', (f) => reached(f, { kind: 'kill-failed' }), ['overlord', 'coordinator']],

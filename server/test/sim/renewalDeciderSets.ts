@@ -653,7 +653,7 @@ const G_STATES: GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'c
 export const GEN_EVENT_KINDS: Readonly<Record<GEvent['kind'], true>> = {
   'due': true, 'drained': true, 'handover': true, 'host-ended': true, 'host-failed': true, 'started': true, 'card-read': true,
   'probes': true, 'nudge-due': true, 'deadline': true, 'host-gave-up': true, 'disarmed': true, 'host-kept': true, 'late-proof': true,
-  'refused-before-call': true, 'probes-unmeasured': true,
+  'refused-before-call': true, 'probes-unmeasured': true, 'host-busy': true,
 };
 /** The events the exhaustive oracle feeds: each kind with its fields at their edge values. Kept by hand, and checked against
  *  `GEN_EVENT_KINDS` (above) for a missing kind; a missing field value is not checked. */
@@ -665,7 +665,7 @@ export const GEN_EVENTS: GEvent[] = [
   { kind: 'nudge-due' }, { kind: 'deadline' }, { kind: 'host-gave-up' }, { kind: 'disarmed' }, { kind: 'host-kept' },
   { kind: 'late-proof', readAt: 1, passedAt: 2 }, { kind: 'probes-unmeasured', why: 'nothing-fair' },
   { kind: 'refused-before-call', lasting: true, why: 'w' }, { kind: 'refused-before-call', lasting: false, why: 'w' },
-  { kind: 'host-failed', afterEnd: false, cannot: true },
+  { kind: 'host-failed', afterEnd: false, cannot: true }, { kind: 'host-busy' },
 ];
 
 /** Every view: each state with `cls` and the counters at their edge values. */
@@ -753,6 +753,8 @@ export const GEN_RULES: readonly Rule[] = [
     ev: (e) => e.kind === 'host-failed' && !e.afterEnd, when: (g) => !g.hostEnded, then: AS_IT_WAS },
   { why: '"A failure after it retries within the state\'s deadline"; renew is idempotent on n', st: ['clearing'],
     ev: (e) => e.kind === 'host-failed', then: (g) => ({ state: 'clearing', over: { tries: g.tries + 1, hostEnded: true }, actions: ['renew'] }) },
+  { why: '#5670, slice restart-when-idle: ccd refused because the session is busy, so another try is owed and nothing else changes', st: ['clearing'],
+    ev: (e) => e.kind === 'host-busy', then: (g) => ({ state: 'clearing', over: { tries: g.tries + 1 }, actions: ['renew'] }) },
   { why: 'clearing "90, for all tries", after the first half: degraded', st: ['clearing'], ev: (e) => e.kind === 'deadline',
     when: (g) => g.hostEnded, then: DEGRADE },
   { why: 'clearing times out before the first half: the renewal stopped before the restart (#5670)', st: ['clearing'], ev: (e) => e.kind === 'deadline', then: AS_IT_WAS },
@@ -809,7 +811,7 @@ const ev = (kind: GEvent['kind'], x: Record<string, unknown> = {}): GEvent => ({
  *  refusal by ccd or before the call among them), which leaves it as it was. */
 const CANNOT = [ev('drained'), ev('host-failed', { afterEnd: false, cannot: true })];
 const EARLY_STOPS = [[ev('drained'), ev('host-failed', { afterEnd: false })], [ev('drained'), ev('refused-before-call', { lasting: false, why: 'w' })],
-  [ev('drained'), ev('deadline')], [ev('deadline')], [ev('disarmed')], [ev('drained'), ev('disarmed')]];
+  [ev('drained'), ev('host-busy'), ev('host-busy'), ev('deadline')], [ev('drained'), ev('deadline')], [ev('deadline')], [ev('disarmed')], [ev('drained'), ev('disarmed')]];
 
 export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
   return {
@@ -1133,6 +1135,10 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G46 the walk forgets the failed stay', old: "drain(g, 'hard', { wasFailed: true })", new: "drain(g, 'hard')" },
     { id: 'G47 the reason is lost', old: '{ notVerified: g.notVerified })', new: '{})' },
     { id: 'G48 the uncounted proof is lost', old: '{ uncounted: g.uncounted })', new: '{})' },
+    // #5670, slice restart-when-idle: a busy session waits.
+    { id: 'G48b a busy session ends its renewal', old: "    if (e.kind === 'host-busy') return to(g, 'clearing', ['renew'], { tries: g.tries + 1 });\n", new: "    if (e.kind === 'host-busy') return hostFailed(g, { afterEnd: false });\n" },
+    { id: 'G48c a busy refusal owes no try', old: "return to(g, 'clearing', ['renew'], { tries: g.tries + 1 });", new: "return to(g, 'clearing', []);" },
+    { id: 'G48d a busy refusal says the conversation ended', old: "return to(g, 'clearing', ['renew'], { tries: g.tries + 1 });", new: "return to(g, 'clearing', ['renew'], { tries: g.tries + 1, hostEnded: true });" },
     // #5670, whose proof counts, and what a step writes of it.
     { id: 'G49 any proof counts while live', old: "r.proven && (!live || r.provenBy === ('live' satisfies CheckedBy))", new: 'r.proven' },
     { id: 'G50 only a recorded rehearsal does not count', old: "r.provenBy === ('live' satisfies CheckedBy)", new: "r.provenBy !== 'rehearsal'" },

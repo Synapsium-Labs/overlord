@@ -6115,6 +6115,28 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE continuity_generations ADD COLUMN failedAt INTEGER;
   ALTER TABLE overlord_live_check ADD COLUMN begunBy TEXT;
   `,
+
+  // ── 197: user_version 196 -> 197 ──────────────────────────────────────────
+  // A renewal that meets a busy session waits (#5670, spec 2026-12-26-renewal-checks-design.md section 3, slice
+  // restart-when-idle), and what it waits on is stored, so a new server process waits on the same thing.
+  // `continuity_renew_calls.waitCause` and `waitAt`: on a call ccd refused because the session is busy, the refusal's listed words
+  // and when it was answered (`continuityStore.ts#answerRenewCall`, the one writer); both null on every other call. The first one
+  // of a renewal begins its 10 minutes. `continuity_generations.promptWaitsSince`: when a live `carded` generation's first prompt
+  // was first refused with none of it typed; null when none waits (`continuityStore.ts#holdFirstPrompt`
+  // and `beginCardWindow`, cleared by every step out of `carded`). NO BACKFILL: an earlier row waits on nothing.
+  // `continuity_generations.promptWrite`: how far this generation's first prompt got, `begun` just before its first key and `sent`
+  // once the sender said so, null when none was begun or it is owed again (the same writers, and `firstPromptSent`). NO BACKFILL:
+  // a row with no word, or one this build does not know, says nothing of its prompt, so no reminder follows it.
+  // COLUMNS THAT ADD: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is
+  // POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 196 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitCause TEXT;
+  ALTER TABLE continuity_renew_calls ADD COLUMN waitAt INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWaitsSince INTEGER;
+  ALTER TABLE continuity_generations ADD COLUMN promptWrite TEXT;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

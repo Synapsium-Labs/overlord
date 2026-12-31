@@ -28,6 +28,9 @@ import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js
 import type { SoftAnswer, SoftWait } from './softRenewal.js';
 import type { DeliverResult, RenewalPrompt, RenewResult } from './sessionHost.js';
 import type { DrainRead } from './renewalDrain.js';
+import { BUSY_WAIT_LIMIT_MS, busyWaitOf, refusalWaits, renewMayGo, sessionSeen, type StoredCall } from './renewalRefusal.js';
+import type { TurnMarkRead } from '../coord/stall.js';
+import type { TypeStop } from '../unmeasured.js';
 import type { CompactionUserEntry } from '../idlenudge.js';
 import type { Reading } from './renewalDue.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
@@ -286,9 +289,10 @@ export function renewalFeed(f: FeedFacts): readonly GenEvent[] {
 export function renewAnswerEvent(r: RenewResult): GenEvent {
   switch (r.kind) {
     case 'started': return { kind: 'host-ended' };
-    // #5670: whatever word ccd refused with (`marker` for a session in the middle of a reply, `busy` for any other pane it cannot
-    // use, and the rest), and exit 6: the renewal stopped before the restart. Exit 6's own item is `answerActs`'s.
-    case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false };
+    // #5670: a refusal that passes when the session is idle waits (`refusalWaits`). Any other, and exit 6: the renewal stopped
+    // before the restart. Exit 6's own item is `answerActs`'s.
+    case 'refused': return refusalWaits(r) ? { kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false };
+    case 'kill-failed': return { kind: 'host-failed', afterEnd: false };
     case 'capability-missing': return { kind: 'host-failed', afterEnd: false, cannot: true };
     case 'wake-failed': return { kind: 'host-gave-up' };
     case 'wake-unrestored': case 'unproven': case 'unreachable': return { kind: 'host-failed', afterEnd: true };
@@ -328,6 +332,62 @@ export function liveCheckDebt(from: GenerationState, next: GenerationState, ende
 export function renewOwed(state: GenerationState, attempts: number, claimedTries: readonly number[]): number | null {
   if (state !== 'clearing' || attempts < 1) return null;
   return claimedTries.includes(attempts) ? null : attempts;
+}
+
+/** The owed try, where its call may go out at `now` (#5670, `renewMayGo`): never into a reply the server sees once ccd has refused,
+ *  and never past the wait's limit. Null: none is owed, or it waits for a later pass. */
+export function renewDue(attempts: number, calls: readonly StoredCall[], drain: DrainRead | undefined, turn: TurnMarkRead | undefined, now: number): number | null {
+  const owed = renewOwed('clearing', attempts, calls.map((c) => c.try));
+  return owed !== null && renewMayGo(calls, sessionSeen(drain, turn), now) ? owed : null;
+}
+
+/** The log's words for a renewal that ran out of time while ccd refused it (#5670), or null for any other: one of its refusals
+ *  waited, and its newest call, answered or not, reads `refused`. So a call after a busy refusal whose answer is lost, still out or
+ *  `unreachable` gives null. Listed words only, never ccd's own text. */
+export function waitStopWords(calls: readonly StoredCall[]): string | null {
+  const wait = busyWaitOf(calls);
+  return wait === null || calls.at(-1)?.answer !== 'refused' ? null
+    : `the renewal stopped ${BUSY_WAIT_LIMIT_MS / 60_000} minutes after ccd first refused its restart: the session was still busy (${wait.cause})`;
+}
+
+/** Is it proven that a prompt whose typing stopped put nothing in the session's box (#5670)? Its first line's command never started;
+ *  or tmux itself refused that line and a fresh look shows the box as empty as it was. Everything else is not known: a failed link, a
+ *  call that ran out of time or was cut short, a later line, a box that holds text or was not read, and no word on it at all. A box
+ *  that looks empty proves nothing there, since those keys may still land. */
+export function typedNothing(stop: TypeStop | undefined): boolean {
+  return stop?.line === 'first' && (stop.why === 'spawn' || (stop.why === 'refused' && stop.look === 'empty'));
+}
+
+/** Is the first prompt still owed after this answer (#5670)? Always while no character of it was typed, whether it waited before or
+ *  not: every answer that came before its first key (`typed` false), and a first key that provably put nothing in (`typedNothing`).
+ *  But for a session measured `gone`, which has the ordinary window: no later look would find it. `gone` is asked only where
+ *  `firstPromptAsksGone` says so. */
+export function firstPromptWaits(answer: DeliverResult, typed: boolean, gone: boolean): boolean {
+  return typed ? answer.kind === 'refused' && typedNothing(answer.typeStop) : !gone;
+}
+
+/** Must the session itself be asked for before a first prompt that was not typed is judged (#5670)? `not-alive` alone does not say
+ *  it is gone: one look at the pane that failed gives the same answer. */
+export function firstPromptAsksGone(answer: DeliverResult, typed: boolean): boolean {
+  return !typed && answer.kind === 'refused' && answer.reason === 'not-alive';
+}
+
+/** The log's words for why the first prompt waits (#5670): listed words only, never an error's own text. */
+export function firstPromptWaitWords(answer: DeliverResult): string {
+  if (answer.kind !== 'refused') return 'the session could not be reached, and nothing was typed';
+  if (answer.reason === 'turn-running') return 'the new conversation is replying';
+  return answer.typeStop === undefined ? `refused before its first key (${answer.reason})` : `its first key failed (${answer.typeStop.why}) and nothing was typed`;
+}
+
+/** Why `carded`'s reminder is not typed at its nudge point, or null when it is (#5670). It goes only after a first prompt stored as
+ *  `sent`: the Overlord's reminder is that same prompt, and one whose write began and has no known end may still land, just before the
+ *  reminder's own keys, whatever the box showed. A row that says nothing of its prompt, or says it in a word this build does not
+ *  know, is as uncertain. A card read settles it, and the generation has then left `carded`: a line that asks a `probing` one to
+ *  read its card again is not this reminder. */
+export function reminderWithheld(from: GenerationState, promptWrite: string | null): string | null {
+  if (from !== 'carded' || promptWrite === 'sent') return null;
+  return promptWrite === 'begun' ? 'the reminder was withheld: the first prompt\'s typing began and it is not known whether it was sent'
+    : 'the reminder was withheld: nothing stored says the first prompt was sent';
 }
 
 /** One act the lane takes for a generation: the port's calls, the system mail, the checkpoint, the item and the hold-off. */

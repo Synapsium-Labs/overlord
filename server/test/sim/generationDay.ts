@@ -72,7 +72,13 @@ export interface GenDayModules {
   readonly permit?: Pick<typeof import('../../src/continuity/renewalFeed.js'), 'renewalPermit'>;
   /** The runner of the planned acts; `runRenewalActs` unless a mutation row hands a mutated copy of it. */
   readonly acts?: typeof runRenewalActs;
+  /** What the day's `k`-th first prompt meets (#5670), in place of what was drawn for it; every draw is still made. */
+  readonly prompts?: (k: number) => Partial<PromptDraw> | undefined;
 }
+
+/** What the fake host drew for one prompt: the link drops, the pane refuses it, the call's length, and once it is typed how long until
+ *  the session reads its card and whether that read matches. */
+export interface PromptDraw { readonly drop: boolean; readonly refuse: boolean; readonly latency: number; readonly late: number; readonly matches: boolean }
 
 export const GEN_DAY_EDGES = ['soft-renewal', 'hard-renewal', 'renewed', 'crash-gap', 'freeze-gap', 'start-while-down', 'degraded',
   'hold-off', 'budget-wait', 'probe-retry', 'renudge', 'unplanned-start', 'overlord-first', 'clearing-timeout-back',
@@ -83,7 +89,9 @@ export const GEN_DAY_EDGES = ['soft-renewal', 'hard-renewal', 'renewed', 'crash-
   // wave 356
   'late-proof',
   // #5670: a start check that was not measured, and a running generation verified by a later one.
-  'not-verified', 'verified-later'] as const;
+  'not-verified', 'verified-later',
+  // #5670: a first prompt that waited behind its pane or its link, and whose card window then began.
+  'first-prompt-waited'] as const;
 export type GenDayEdge = (typeof GEN_DAY_EDGES)[number];
 
 const START = Date.parse('2026-11-13T00:00:00Z');
@@ -289,6 +297,19 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
       // generations lane's own cursor fires it (fix round 1, m5), so a pass that skipped step TWO never mints at another
       // cursor's read after the walk; the beat's after-pass call mints then instead.
       const mintHook: { due: (() => void) | null } = { due: null };
+      /** One write of the first prompt's wait, and a line where the store's row then says that the wait began or ended (#5670). */
+      const cardWindowLine = (id: number, write: () => { changed: boolean }): { changed: boolean } => {
+        const before = rowById(id);
+        const w = write();
+        liveNow = null;
+        const after = w.changed ? rowById(id) : undefined;
+        if (before !== undefined && after !== undefined && (before.promptWaitsSince === null) !== (after.promptWaitsSince === null)) {
+          const waits = after.promptWaitsSince !== null;
+          if (!waits) cover('first-prompt-waited');
+          line('card-window', idOf(after.identity, after.n), waits ? 'waits' : 'begins', 'lane');
+        }
+        return w;
+      };
       const traced = Object.assign(Object.create(base) as object, {
         generationsCursor: (...a: Parameters<CoordStore['generationsCursor']>) => {
           if (a[0] === GENERATIONS_LANE) {
@@ -316,6 +337,9 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           if (w.ok) traceMint(a[0].identity, w.n);
           return w;
         },
+        holdFirstPrompt: (...a: Parameters<CoordStore['holdFirstPrompt']>) => cardWindowLine(a[0], () => store.holdFirstPrompt(...a)),
+        beginCardWindow: (...a: Parameters<CoordStore['beginCardWindow']>) => cardWindowLine(a[0], () => store.beginCardWindow(...a)),
+        firstPromptSent: (...a: Parameters<CoordStore['firstPromptSent']>) => cardWindowLine(a[0], () => store.firstPromptSent(...a)),
         setHoldOff: (...a: Parameters<CoordStore['setHoldOff']>) => {
           const w = store.setHoldOff(...a);
           liveNow = null;
@@ -453,6 +477,7 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
         });
       };
       let slowBudget = 0;      // a pass's acts hang at most once
+      let firstPrompts = 0;    // the day's first prompts so far (`GenDayModules.prompts`)
       let crashDownFor = 0;
       const crashNow = (): void => {
         if (world.isDown() || frozen()) return;
@@ -498,12 +523,21 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           await hostDelay(latency);
           return { kind: 'started' };
         },
-        async deliver(who): Promise<DeliverResult> {
-          const drop = chance(entropy, 0.04); const refuse = chance(entropy, 0.03);
-          const latency = between(1, 3) * SEC; const late = between(2, 60) * SEC; const matches = chance(entropy, 0.9);
+        // As the ccd adapter and the sender do it (#5670): `beforeTyping`, which only a first prompt gives, is asked just before the
+        // first key of a prompt that will be typed, never of one that is refused or never reaches the host.
+        async deliver(who, _prompt, beforeTyping): Promise<DeliverResult> {
+          const drawn: PromptDraw = { drop: chance(entropy, 0.04), refuse: chance(entropy, 0.03),
+            latency: between(1, 3) * SEC, late: between(2, 60) * SEC, matches: chance(entropy, 0.9) };
+          const id = idOf(who, row(who).n);
+          const says = (state: string): void => { if (beforeTyping !== undefined) line('first-prompt', id, state, 'host'); };
+          if (beforeTyping !== undefined) firstPrompts += 1;
+          const { drop, refuse, latency, late, matches } = { ...drawn, ...(beforeTyping === undefined ? {} : mods.prompts?.(firstPrompts)) };
+          says('asked');
           await hostDelay(latency);
-          if (drop) { cover('link-drop'); return { kind: 'unreachable', detail: 'the agent link dropped' }; }
-          if (refuse) return { kind: 'refused', reason: 'a dialog is open' };
+          if (drop) { cover('link-drop'); says('dropped'); return { kind: 'unreachable', detail: 'the agent link dropped' }; }
+          if (refuse) { says('refused'); return { kind: 'refused', reason: 'dialog-open' }; }
+          if (beforeTyping?.() === 'stop') { says('stopped'); return { kind: 'refused', reason: 'target-moved' }; }
+          says('typed');
           world.envAfter(late, () => doorWrite(() => readCard(who, matches)));
           return { kind: 'sent' };
         },
@@ -537,6 +571,9 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           putCheckpoint: guard((...a: Parameters<CoordStore['putCheckpoint']>) => traced.putCheckpoint(...a)),
           stepGeneration: guard((...a: Parameters<CoordStore['stepGeneration']>) => traced.stepGeneration(...a)),
           setHoldOff: guard((...a: Parameters<CoordStore['setHoldOff']>) => traced.setHoldOff(...a)),
+          holdFirstPrompt: guard((...a: Parameters<CoordStore['holdFirstPrompt']>) => traced.holdFirstPrompt(...a)),
+          beginCardWindow: guard((...a: Parameters<CoordStore['beginCardWindow']>) => traced.beginCardWindow(...a)),
+          firstPromptSent: guard((...a: Parameters<CoordStore['firstPromptSent']>) => traced.firstPromptSent(...a)),
           raiseItem: guard((...a: Parameters<CoordStore['raiseItem']>) => traced.raiseItem(...a)),
         }) as unknown as RenewalActsDeps['coord'];
       };
@@ -928,12 +965,14 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
       }
       return null;
     } },
-  { name: 'G6', says: 'each transient state ends within its deadline plus one lane period plus the act-held span (the time the lane spent inside acts after that deadline, each span counted up to the host\'s longest hang), and a renewal that lands (a later generation active) spends at most RENEWAL_BUDGET_S from checkpointed or clearing, plus one lane period per state, unless the server was down or frozen meanwhile',
+  { name: 'G6', says: 'each transient state ends within its deadline plus one lane period plus the act-held span (the time the lane spent inside acts after that deadline, each span counted up to the host\'s longest hang), and a renewal that lands (a later generation active) spends at most RENEWAL_BUDGET_S from checkpointed or clearing, plus one lane period per state, unless the server was down or frozen meanwhile; a card whose first prompt waited is bounded from the window that then begins, and the budget gives back the stored wait alone (#5670)',
     check(lines) {
       // The lane sees a deadline at its next pass, so each state may run one period past it (review 1912, F10).
       const slack = RENEWAL_LANE_PERIOD_MS;
       const budget = RENEWAL_BUDGET_S * 1_000 + BUDGET_STATES.length * slack;
-      const cur = new Map<string, { state: string; at: number; n: number; waived: boolean }>();
+      // `waits` (#5670): when the first prompt's stored wait began, while it stands. Nothing bounds `carded` until it ends.
+      interface Cur { state: string; at: number; readonly n: number; waived: boolean; waits?: number }
+      const cur = new Map<string, Cur>();
       const began = new Map<string, { at: number; n: number; waived: boolean }>();
       // The lane runs one pass at a time, so a beat that falls inside acts is skipped and a deadline is judged after them (wave
       // 357, calls 4573 and 4620). Each act-held span, from the acts' own start and end lines, widens a state's bound by the part
@@ -950,6 +989,18 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         }
         return held;
       };
+      const outlasted = (c: Cur, l: SequenceLine): Violation | null => {
+        const deadlineS = STATE_DEADLINE_S[c.state as keyof typeof STATE_DEADLINE_S];
+        if (deadlineS === undefined || c.waived || c.waits !== undefined
+          || l.at - c.at <= deadlineS * 1_000 + slack + heldPast(c.at + deadlineS * 1_000, l.at)) return null;
+        return violation('G6', l, `${l.id}: ${c.state} lasted ${l.at - c.at} ms, past its ${deadlineS} s, one lane period and the act-held span`);
+      };
+      /** The wait ends, by the window's start or with the state: the renewal's budget gets that span back. */
+      const waitEnds = (who: string, c: Cur, at: number): void => {
+        const b = began.get(who);
+        if (c.waits !== undefined && b !== undefined) b.at += at - c.waits;
+        delete c.waits;
+      };
       for (const l of lines) {
         if (l.kind === 'server' && (l.state === 'down' || l.state.startsWith('frozen'))) {
           for (const c of cur.values()) c.waived = true;
@@ -961,14 +1012,21 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
           else if (open !== null) { spans.push({ from: open, to: l.at }); open = null; }
           continue;
         }
-        if (l.kind !== 'gen') continue;
+        if (l.kind !== 'gen' && l.kind !== 'card-window') continue;
         const who = l.id.slice(0, l.id.lastIndexOf('#')); const n = Number(l.id.slice(l.id.lastIndexOf('#') + 1));
         const c = cur.get(who);
-        const deadlineS = c === undefined ? undefined : STATE_DEADLINE_S[c.state as keyof typeof STATE_DEADLINE_S];
-        if (c !== undefined && c.n === n && deadlineS !== undefined && !c.waived
-          && l.at - c.at > deadlineS * 1_000 + slack + heldPast(c.at + deadlineS * 1_000, l.at)) {
-          return violation('G6', l, `${l.id}: ${c.state} lasted ${l.at - c.at} ms, past its ${deadlineS} s, one lane period and the act-held span`);
+        if (l.kind === 'card-window') {
+          if (c === undefined || c.n !== n || c.state !== 'carded') continue;
+          // A wait is stored inside the window it takes away: one stored later excuses nothing.
+          const late = outlasted(c, l);
+          if (late !== null) return late;
+          if (l.state === 'waits') c.waits = l.at;
+          else if (c.waits !== undefined) { waitEnds(who, c, l.at); c.at = l.at; }
+          continue;
         }
+        const late = c === undefined || c.n !== n ? null : outlasted(c, l);
+        if (late !== null) return late;
+        if (c !== undefined) waitEnds(who, c, l.at);
         cur.set(who, { state: l.state, at: l.at, n, waived: false });
         if ((l.state === 'checkpointed' || l.state === 'clearing') && !began.has(who)) began.set(who, { at: l.at, n, waived: false });
         if (l.state === 'degraded') began.delete(who);   // the renewal ended without landing, on either generation
@@ -1133,6 +1191,35 @@ export const GEN_DAY_INVARIANTS: readonly Invariant[] = [
         if (o !== undefined) {
           open.delete(who);
           if (!o.called && !o.died) return violation('G12', l, `${o.id}: left clearing (${l.state}) without a renew call ever reaching the host`);
+        }
+      }
+      return null;
+    } },
+  { name: 'G13', says: 'a first prompt\'s wait begins only at an answer that came before its first key, a waiting one is asked again at every pass unless the server dies or freezes, and at most one is typed per generation (#5670)',
+    check(lines) {
+      const answered = new Map<string, string>(); const typed = new Set<string>();
+      /** The waiting first prompts, and whether a pass ran since the last time each was asked. */
+      const waiting = new Map<string, { due: boolean }>();
+      for (const l of lines) {
+        if (l.kind === 'server' && (l.state === 'down' || l.state.startsWith('frozen'))) for (const w of waiting.values()) w.due = false;
+        if (l.kind === 'gen') waiting.delete(l.id);
+        if (l.kind === 'first-prompt') {
+          const w = waiting.get(l.id);
+          if (w !== undefined) w.due = false;
+          if (l.state === 'typed' && typed.has(l.id)) return violation('G13', l, `${l.id}: its first prompt was typed twice`);
+          if (l.state === 'typed') typed.add(l.id);
+          answered.set(l.id, l.state);
+        }
+        if (l.kind === 'card-window' && l.state === 'waits') {
+          const a = answered.get(l.id);
+          if (a !== 'refused' && a !== 'dropped' && a !== 'stopped') return violation('G13', l, `${l.id}: its first prompt waits after ${a ?? 'no answer'}`);
+          waiting.set(l.id, { due: false });
+        } else if (l.kind === 'card-window') waiting.delete(l.id);
+        if (l.kind === 'pass') {
+          for (const [id, w] of waiting) {
+            if (w.due) return violation('G13', l, `${id}: its waiting first prompt was not asked again after a pass`);
+            w.due = l.at < ACTS_END;   // no acts start in the day's last minutes
+          }
         }
       }
       return null;

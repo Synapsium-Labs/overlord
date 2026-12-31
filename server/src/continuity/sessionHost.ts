@@ -19,6 +19,7 @@
 // `compact` (C39's act) is not declared: no consumer asks for it in W1a, so it stays ccd's auto-compact until one does
 // (slug port-declares-what-w1a-consumes).
 import type { InjectedPromptKey } from '../../../shared/injected-prompts.mjs';
+import type { TypeStop } from '../unmeasured.js';
 import type { Reading } from './renewalDue.js';
 
 /** The rows of `INJECTED_PROMPTS` the lane types through `deliver`: the port types list rows, never free text (spec §3.8
@@ -32,8 +33,9 @@ export interface SessionHost {
    *  renewal's generation number, carried for the record: the caller keeps the call idempotent on `(n, try)` by reading
    *  the receipt before any retry, and never asks twice for one try. */
   renew(sessionId: string, n: number): Promise<RenewResult>;
-  /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. */
-  deliver(sessionId: string, prompt: RenewalPrompt): Promise<DeliverResult>;
+  /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. `beforeTyping`
+   *  (#5670) is asked just before its first character, and `stop` types nothing; never asked, nothing was typed. */
+  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping): Promise<DeliverResult>;
   /** The session's context, from a fresh usage sidecar; a stale or missing one is unmeasured. */
   contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>>;
   /** The second half of the receipt: the newest fresh conversation's start (`startup`) reported since a start id, under a
@@ -44,8 +46,10 @@ export interface SessionHost {
 /** `renew`'s answers, each on its side of the receipt's first half (the header). */
 export type RenewResult =
   | { readonly kind: 'started' }                                   // both halves pending the start report
-  | { readonly kind: 'refused'; readonly reason: string }          // nothing touched: before the first half
-  | { readonly kind: 'kill-failed' }                               // before the first half; the unit was stopped
+  // Nothing touched: before the first half. `reason` is ccd's word, `cause` the listed code beside it (`renewalRefusal.ts`, #5670),
+  // which says whether the refusal passes when the session is idle.
+  | { readonly kind: 'refused'; readonly reason: string; readonly cause?: string }
+  | { readonly kind: 'kill-failed' }                              // before the first half; the unit was stopped
   | { readonly kind: 'wake-failed' } | { readonly kind: 'wake-unrestored' }   // after the first half
   | { readonly kind: 'unproven' }                                  // exit 7: the old uuid is back; try again later
   | { readonly kind: 'unreachable'; readonly detail: string }      // no answer: the half is unknown
@@ -54,10 +58,14 @@ export type RenewResult =
 /** The words of `RenewResult`, for a reader that must name each. */
 export type RenewKind = RenewResult['kind'];
 
-/** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. */
+/** The caller's last word before a prompt's first character. */
+export type BeforeTyping = () => 'go' | 'stop';
+
+/** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. `typeStop` (#5670): the
+ *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. */
 export type DeliverResult =
   | { readonly kind: 'sent' }
-  | { readonly kind: 'refused'; readonly reason: string }
+  | { readonly kind: 'refused'; readonly reason: string; readonly typeStop?: TypeStop }
   | { readonly kind: 'unreachable'; readonly detail: string };
 
 /** `receipt`'s answers: a start reported since the id (the newest one), none yet, or the starts could not be read. */

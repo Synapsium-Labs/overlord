@@ -209,7 +209,7 @@ describe('an armed continuity row samples a live pass (review 6537 M2)', { timeo
 });
 
 // @promise OVD-S263
-it.fails('a restart that falls due in the middle of a reply happens once, after that reply ends, and records no failure', async () => {
+it('a restart that falls due in the middle of a reply happens once, after that reply ends, and records no failure', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
@@ -355,7 +355,7 @@ it.fails('a restart that falls due in the middle of a reply happens once, after 
 }, 180_000);
 
 // @promise OVD-S264
-it.fails('a session still busy 10 minutes after a refused restart stops renewing, unchanged, its held messages delivered once', async () => {
+it('a session still busy 10 minutes after a refused restart stops renewing, unchanged, its held messages delivered once', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
@@ -550,7 +550,7 @@ it.fails('a session still busy 10 minutes after a refused restart stops renewing
 }, 180_000);
 
 // @promise OVD-S265
-it.fails('the first prompt of a session still replying after its restart is sent once, after that reply ends', async () => {
+it('the first prompt of a session still replying after its restart is sent once, after that reply ends', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);
@@ -677,7 +677,7 @@ it.fails('the first prompt of a session still replying after its restart is sent
 }, 180_000);
 
 // @promise OVD-S266
-it.fails('a renewal that completes or stops keeps its messages, run, worker, notes, open items and the earlier conversation', async () => {
+it('a renewal that completes or stops keeps its messages, run, worker, notes, open items and the earlier conversation', async () => {
     const must = (held: boolean, what: string): void => { if (!held) void Promise.reject(new Error(`control: ${what}`)); };
     const clock = Date.now; let now = NOW; Date.now = () => now; const heard: string[] = []; const spoke = console.warn; console.warn = (...line: unknown[]) => { heard.push(line.map(String).join(' ')); };
     const OLD = 'a'.repeat(36);

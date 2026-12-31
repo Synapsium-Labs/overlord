@@ -239,14 +239,21 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
     'each renew answer lands on its side of the receipt\'s first half; unknown and unproven count as after it': () => {
       expect(Object.fromEntries(Object.entries(ANSWERS).map(([k, r]) => [k, m.renewAnswerEvent(r)]))).toEqual({
         started: { kind: 'host-ended' },
-        refused: { kind: 'host-failed', afterEnd: false }, 'kill-failed': { kind: 'host-failed', afterEnd: false },
+        refused: { kind: 'host-busy' }, 'kill-failed': { kind: 'host-failed', afterEnd: false },
         'capability-missing': { kind: 'host-failed', afterEnd: false, cannot: true },
         'wake-failed': { kind: 'host-gave-up' }, 'wake-unrestored': { kind: 'host-failed', afterEnd: true },
         unproven: { kind: 'host-failed', afterEnd: true }, unreachable: { kind: 'host-failed', afterEnd: true },
       });
-      // #5670: every word ccd refuses with is the same answer, and only a host that cannot renew at all is told apart. ccd's own list
-      // of words is run through the machine and the store in `continuity-owed-check.test.ts`.
-      for (const reason of ['busy', 'held', 'marker', 'a-later-word']) expect(m.renewAnswerEvent({ kind: 'refused', reason }), reason).toEqual({ kind: 'host-failed', afterEnd: false });
+      // #5670 (slice restart-when-idle): ccd's `busy`, whatever its detail, and its `marker` over a working turn wait for the session to
+      // be idle. Every other word it refuses with is one answer, and only a host that cannot renew at all is told apart from it. ccd's
+      // own list of words is run through the machine and the store in `continuity-owed-check.test.ts`.
+      for (const r of [{ reason: 'busy' }, { reason: 'busy', cause: 'mid-turn' }, { reason: 'busy', cause: 'unrecognised' }, { reason: 'marker', cause: 'working' }]) {
+        expect(m.renewAnswerEvent({ kind: 'refused', ...r }), JSON.stringify(r)).toEqual({ kind: 'host-busy' });
+      }
+      for (const r of [{ reason: 'held' }, { reason: 'opted-out' }, { reason: 'marker' }, { reason: 'marker', cause: 'failed' }, { reason: 'marker', cause: 'nothing-readable' },
+        { reason: 'marker', cause: 'unrecognised' }, { reason: 'held', cause: 'working' }, { reason: 'a-later-word' }]) {
+        expect(m.renewAnswerEvent({ kind: 'refused', ...r }), JSON.stringify(r)).toEqual({ kind: 'host-failed', afterEnd: false });
+      }
     },
     '#5670: the live check a step says the Overlord owes: begun by an end or a call that may have ended it, taken back only over an unclear answer with the old process alive': () => {
       const calls = (...answers: (string | null)[]) => ({ ok: true as const, calls: answers.map((answer, i) => ({ try: i + 1, answer })) }) as unknown as NonNullable<Parameters<FeedModule['liveCheckDebt']>[4]>;
@@ -1187,11 +1194,17 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A13 an answer in a later stay does not cover it', old: ' || (i.closedAt !== null && i.closedAt >= stay)', new: '' },
     { id: 'A14 an answer at the stay\'s entry is an earlier stay\'s', old: 'i.closedAt >= stay', new: 'i.closedAt > stay' },
     { id: 'A7 every item says the session works on', old: '  switch (about) {\n', new: '  switch (undefined as ItemAbout | undefined) {\n' },
-    { id: 'A3 a kill failure read as after', old: "case 'refused': case 'kill-failed': return", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };\n    case 'refused': return" },
+    { id: 'A3 a kill failure read as after', old: "case 'kill-failed': return { kind: 'host-failed', afterEnd: false };", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };" },
     // #5670: a refusal and exit 6 stopped before the restart, a host that cannot renew did not, and the debt a step begins or takes back.
     { id: 'A15 a host that cannot renew is a refusal', old: ', cannot: true };', new: ' };' },
-    { id: 'A16 a refusal is a host that cannot renew', old: "case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false };", new: "case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false, cannot: true };" },
-    { id: 'A17 one word alone is a stop', old: "case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false };", new: "case 'refused': case 'kill-failed': return { kind: 'host-failed', afterEnd: false, ...(r.kind === 'refused' && r.reason !== 'busy' ? { cannot: true as const } : {}) };" },
+    { id: 'A16 a refusal is a host that cannot renew', old: "{ kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false };", new: "{ kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false, cannot: true };" },
+    { id: 'A16b a kill failure is a host that cannot renew', old: "case 'kill-failed': return { kind: 'host-failed', afterEnd: false };", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: false, cannot: true };" },
+    { id: 'A17 one word alone is a stop', old: "{ kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false };", new: "{ kind: 'host-busy' } : { kind: 'host-failed', afterEnd: false, ...(r.reason !== 'held' ? { cannot: true as const } : {}) };" },
+    // #5670, slice restart-when-idle: which refusals wait.
+    { id: 'A17b no refusal waits', old: 'return refusalWaits(r) ?', new: 'return false ?' },
+    { id: 'A17c every refusal waits', old: 'return refusalWaits(r) ?', new: 'return true ?' },
+    { id: 'A17d busy alone waits', old: 'return refusalWaits(r) ?', new: "return r.reason === 'busy' ?" },
+    { id: 'A17e every marker refusal waits', old: 'return refusalWaits(r) ?', new: "return r.reason === 'busy' || r.reason === 'marker' ?" },
     { id: 'A18 the old process alive is not asked', old: 'if (kept && calls.ok', new: 'if (calls.ok' },
     { id: 'A19 an answer that says it ended is forgiven', old: '!callsMayHaveEnded({ ok: true, calls: calls.calls.filter((c) => c.answer !== \'unreachable\') })', new: 'true' },
     { id: 'A20 an unclear answer is never taken back', old: ".filter((c) => c.answer !== 'unreachable')", new: '' },

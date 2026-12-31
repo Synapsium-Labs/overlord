@@ -117,6 +117,9 @@ const CENSUS: readonly Row[] = [
   { source: 'tmux-verdict', file: 'server/src/coord/deadDispatch.ts', hits: 1, stances: ['true-of-pane'],
     why: '`ReturnedChildFacts.pane`: only `live` binds; a hibernated child reads `gone`, which is true of its pane, so '
       + 'the verdict keeps the run (`child-workspace`) as before' },
+  { source: 'tmux-verdict', file: 'server/src/continuity/renewalWiring.ts', hits: 1, stances: ['true-of-pane'],
+    why: 'a renewal\'s first prompt that waits (#5670) asks tmux once a look at the pane failed: a sleeper\'s pane is gone, which is '
+      + 'true, and nothing can be typed there, so the card has its ordinary window, as before' },
   { source: 'tmux-verdict', file: 'server/src/exec.ts', hits: 1, stances: ['true-of-pane'],
     why: '`hasSession`: whether a pane is live, which a sleeper\'s is not' },
   { source: 'tmux-verdict', file: 'server/src/server.ts', hits: 1, stances: ['true-of-pane'],
