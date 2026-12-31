@@ -341,8 +341,9 @@ export function renewDue(attempts: number, calls: readonly StoredCall[], drain: 
   return owed !== null && renewMayGo(calls, sessionSeen(drain, turn), now) ? owed : null;
 }
 
-/** The log's words for a renewal that ran out of time while ccd refused it (#5670), or null for any other: its newest answered call
- *  did not get through, and one of its refusals waited. Listed words only, never ccd's own text. */
+/** The log's words for a renewal that ran out of time while ccd refused it (#5670), or null for any other: one of its refusals
+ *  waited, and its newest call, answered or not, reads `refused`. So a call after a busy refusal whose answer is lost, still out or
+ *  `unreachable` gives null. Listed words only, never ccd's own text. */
 export function waitStopWords(calls: readonly StoredCall[]): string | null {
   const wait = busyWaitOf(calls);
   return wait === null || calls.at(-1)?.answer !== 'refused' ? null

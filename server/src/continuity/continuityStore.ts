@@ -817,8 +817,9 @@ export type StepResult = { changed: true } | { changed: false; why?: 'stamp-refu
 /** One step of a walk: the machine's next view, written to the walk's column (`effectiveGeneration`'s `column`).
  *  Entering a state with a deadline sets that column's deadline from `STATE_DEADLINE_S`; staying in a state leaves it
  *  as it was (ruling I2: no step takes a new deadline for a state the row is already in; the writers outside the steps that do
- *  are the go-live's re-stamp, `restampOverlordGeneration`, departure 9994, and #5670's two: `keepClearingDeadline`, for a refused
- *  renewal that waits, and the owed first prompt's `holdFirstPrompt` and `beginCardWindow`); entering `active` or
+ *  are the go-live's re-stamp, `restampOverlordGeneration`, departure 9994, and #5670's: `keepClearingDeadline`, for a refused
+ *  renewal that waits, and the owed first prompt's `holdFirstPrompt`, `beginCardWindow` and `firstPromptSent`, the last two only
+ *  when a wait stands); entering `active` or
  *  `degraded` clears it and ends the walk. A step never ends a generation: only a mint does, so `ended` is refused.
  *  `card`, when given (a `card-read` step), records the card hash and snapshot the generation read, in the same write.
  *  `onProven`, when given, runs inside the step's transaction after a live step `provesConversation` (L1); a throw from it

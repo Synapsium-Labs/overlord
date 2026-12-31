@@ -226,7 +226,8 @@ describe.each(['coordinator', 'overlord'] as const)('the wait of a refused renew
     expect(w.now()).toBe(from + LIMIT); expect(shown(w)).toEqual(was); expect(w.calls).toHaveLength(1);
     expect(w.gen().holdOffUntilObservedMs).not.toBeNull();
     const stop = w.logs.filter((l) => l.includes('stopped'));
-    expect(stop).toHaveLength(1); expect(stop[0]).toMatch(new RegExp(`${IDS[who]}.*busy: status-unreadable`));
+    // The session's id, and the cause somewhere after it.
+    expect(stop).toHaveLength(1); expect(stop[0]!.split(IDS[who]).slice(1).join('')).toContain('busy: status-unreadable');
     expect(w.logs.join('\n')).not.toContain('/srv/box');
     expect([w.items(), w.stays()]).toEqual([0, 0]);
     w.close();
@@ -602,7 +603,7 @@ describe.each(['coordinator', 'overlord'] as const)('the owed first prompt: the 
       w.x.full = false; const at = w.now(); expect(w.gen()).toMatchObject({ state: 'carded', promptWaitsSince: at, promptWrite: null, deadlineAt: null });
       if (newProcess) await w.reopen();
       await w.go(120_000); expect(w.gen()).toMatchObject({ state: 'carded', promptWaitsSince: at, deadlineAt: null, renudged: false }); expect(w.typed).toEqual([]);
-      const said = w.logs.filter((l) => l.includes('the first prompt waits')); expect(said).toHaveLength(1); expect(said[0]).toMatch(new RegExp(`the first prompt waits: ${words.replace(/[()]/g, '\\$&')}$`));
+      const said = w.logs.filter((l) => l.includes('the first prompt waits')); expect(said).toHaveLength(1); expect(said[0]!.endsWith(`the first prompt waits: ${words}`), said[0]).toBe(true);
       expect(w.logs.join('\n')).not.toContain('/srv/box');
       w.x.pane = () => ({ ok: true }); w.wait(1_000); await w.pass(); const sent = w.now();
       expect(w.typed).toEqual(['owed']); expect(w.gen()).toMatchObject({ promptWaitsSince: null, promptWrite: 'sent', deadlineAt: sent + 45_000 });
@@ -855,7 +856,7 @@ describe.each(['coordinator', 'overlord'] as const)('a first prompt whose first 
     });
 
     it('is never typed again by a new server when the old one died before it could say what its first key did', async () => {
-      const { w, t, since } = await firstKey(who, true, { answer: tmux(1) }); expect(w.gen().promptWaitsSince).toBe(since);
+      const { w, t, since } = await firstKey(who, waited, { answer: tmux(1) }); expect(w.gen().promptWaitsSince).toBe(since);
       const real = t.run; let out = (): void => undefined; const asked = new Promise<void>((r) => { out = r; });
       w.x.tmux = (cmd, args) => { if (!args.includes('-l')) return real(cmd, args); out(); return new Promise(() => undefined); };
       w.wait(PERIOD); void w.pass(); await asked; const at = w.now(); await w.reopen(); w.x.tmux = real;

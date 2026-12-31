@@ -53,7 +53,8 @@ Step 5 of `docs/superpowers/plans/2026-12-26-renewal-checks.md`, under sections 
 
 ## Known limits, all gates before live renewal
 
-Live renewal is off, so none can happen today. The first two are from review 6771, the others from review 6773.
+Live renewal is off, so none can happen today. The first two are from review 6771, the others from review 6773 unless they say
+otherwise.
 
 - **A pane that never shows a running turn** (F3). The first prompt waits for a reply only where the pane shows the turn. With
   remote control on it does not, so there the prompt can be typed into a running reply, as before this wave.
@@ -63,11 +64,18 @@ Live renewal is off, so none can happen today. The first two are from review 677
 - **A go-live while the Overlord's first prompt waits** (F4 of 6773). The re-stamp clears the wait, and the go-live's own first prompt
   is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
   (#5979 with #5881) must land before the first live session.
+- **Renewal switched to off or shadow while a first prompt waits** (F1 of review 6774), for both roles. The switch-off cancels the
+  prompt: after it the server types nothing more, and it does not type the prompt when renewal is switched on again either. The log
+  has the generation's own line, `carded -> degraded on disarmed`, and nothing about the prompt. Ruled as right for now. A session
+  that was already restarted is meant to finish its walk once renewal can be on for one session; that belongs to that later change.
+- **A first prompt lost before anything is stored of it** (F8 of 6771, F4 of 6774): from the mint until the first look's write, by a
+  server that stops, or by a read or write of the store that fails. A failed read or write is logged, a stop is not. No reminder
+  follows either, so that renewal fails at the end of its window (#6002).
 - **What is read again just before the first key** is the generation's row alone. A card read or a newer start stored during the look
   does not stop the line (#6002). Slightly worse than main, because this wave can type the line minutes after the restart.
 - **The draft stash key** is pressed before the check that the send is still wanted (#6002).
 - **The sender's Enter.** A retry compares only the first 24 characters of the first row, so another draft with the same start can be
-  submitted and reported as sent. Same on main; a change of its own.
+  submitted and reported as sent. Same on main; a change of its own (#6005).
 
 ## The generation-day simulator
 
@@ -82,6 +90,10 @@ Ruled by the coordinator:
 - G13 is new: a wait begins only at an answer that came before the first key, a waiting prompt is asked again at every pass, and at
   most one is typed per generation.
 
+**The simulator does not walk a busy restart wait** (F3 of review 6774). Its fake host still refuses a restart with words that are not
+ccd's, so every refusal there is a lasting one, and G6 and G10 still state the old bounds for `clearing`. The walk file,
+`continuity-renewal-wait-walk.test.ts`, covers that wait.
+
 ## Left for later
 
 - Wave 431, before live renewal: the recheck of a queued send, the stored scope-change marker, the recheck before typing and
@@ -91,15 +103,23 @@ Ruled by the coordinator:
     says "still busy". A narrow race.
   - F7: a renewal switch or a claim that cannot be read in the call's own turn ends a renewal that waits. The session is as it
     was. The Overlord's fix above covers the earlier step only.
-  - F8: a server that stops during the first look at the pane loses the first prompt, before anything is stored of it. The stored
-    write does not close this, and no reminder follows either, so that renewal fails at the end of its window.
+  - F8: the first prompt lost before anything is stored of it, under "Known limits". The stored write does not close this. One cure
+    for all of it is to store the prompt as owed at the mint.
   - F9: the stop line says "still busy" also when the drain was not read or the session read idle, and says 10 minutes also when
     the server was away longer.
+- Wave 431, from review 6774, all before live renewal:
+  - F3: the simulator learns the restart wait. Its fake host answers with ccd's real word, and G6 and G10 count the wait.
+  - F5: a busy refusal whose own write fails leaves no wait stored. The next pass may then call into a reply the server sees, and the
+    10 minutes start at the second refusal. ccd still refuses that call.
+  - F6: two guards have no test that fails without them: the reminder is withheld in `carded` alone (`reminderWithheld`), and the
+    stop line speaks only when the newest call was refused (`waitStopWords`).
 - Wave 431, carried on from wave 428 and not fixed here: a lasting refusal that follows an exit 6 can read as a failure after
   exit 6, with no raise lost, when it starts from a failed stay whose item is still open (review 6733 F3).
 - Six refusal words nobody has ruled (`draft`, `background`, `scheduled`, `recent-swap`, `attached`, `unplaced`) end the renewal
   at the first refusal, as before.
-- `unreachable` still logs ccd's first error line, which can hold a path. This wave's rule covers refusals only.
+- The log can still carry ccd's first error line, which can hold a path, on an unknown exit and on `unreachable`, and the text of an
+  error thrown after the first key. Ruled: the rule "never ccd's own text or a path" covers these too. This wave applies it to
+  refusals only, so it is still open (wave 431, F9 of review 6774).
 - A Renew now that ccd refuses for a lasting cause stays due and is tried again after each hold-off, with nobody told (review
   6733 F1). A wait makes it rarer and does not end it.
 - The handover note is accepted only in `checkpointed` (`notes.ts#handoverAsked`). A handover reply that outlasts the 180 seconds
