@@ -399,9 +399,10 @@ describe(TABLES_PIN, () => {
       continuity_probes: [...['answerRound', 'noteSwitchChanged', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
         'server/src/continuity/owedCheckStore.ts#oweLiveCheckInTx'],
       continuity_reads: ['server/src/continuity/continuityStore.ts#stampContinuityRead'],
-      // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call.
+      // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call,
+      // whose unanswered claim is taken back when the call could not be judged (#5670).
       continuity_checkpoints: ['server/src/continuity/continuityStore.ts#putCheckpoint'],
-      continuity_renew_calls: ['answerRenewCall', 'claimRenewCall'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+      continuity_renew_calls: ['answerRenewCall', 'claimRenewCall', 'releaseRenewCall'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
       continuity_soft_renewals: ['server/src/continuity/continuityStore.ts#recordSoftRenewal'],
       continuity_start_loads: ['server/src/continuity/continuityStore.ts#insertStartLoads'],
       // The push outbox (Overlord W1): one writer per move of `OUTBOX_TRANSITIONS`, and the purge of terminal unbound rows.

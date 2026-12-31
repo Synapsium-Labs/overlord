@@ -113,6 +113,7 @@ import type { GenAction, GenStep } from './generationMachine.js';
 import { readyWaitApplies, softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { DrainRead } from './renewalDrain.js';
+import { plannedFor, type PlannedFor } from './lineTarget.js';
 import { designatedClassAtMint, holdOfStart, holdTargetOf, placeHiddenOf, probesFailedTwiceOf, type PlaceMarkReading, type W1Inputs } from './renewalReadings.js';
 import { OVERLORD_PROJECT, type AttemptAction, type DesignationRead, type SettleFact } from '../../../shared/overlord-designation.js';
 import { newestStartVerdict } from './sandboxCheck.js';
@@ -147,7 +148,7 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'setGenerationDue' | 'clearShadowWalk' | 'generationsCursor' | 'advanceCursor' | 'laneArmSetting' | 'openCoordinatorIds'
   | 'run' | 'bindingRunsOf' | 'cardReadOfStart' | 'stepGeneration' | 'probeRows' | 'openRound' | 'snapshotFacts' | 'liveNotes'
   | 'designationRead' | 'handoverOf' | 'softRenewalsOf' | 'recordSoftRenewal' | 'renewCallsOf' | 'itemsTitledFrom'
-  | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
+  | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting' | 'renewalScopeMark'
   // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
   | 'degradeStaysOf'
   // #5670: a refused renewal's deadline, kept as its stored calls say
@@ -316,6 +317,8 @@ export interface ActTarget {
   readonly n: number; readonly startId: number; readonly cls: GenRow['walkClass'];
   /** The renewal a `renew` belongs to: the wall time the generation entered its state (`clearing` for a renew). */
   readonly episode: number;
+  /** What a line or a restart of this target was planned for (#6002). Absent, it was never read, and neither goes out. */
+  readonly meant?: PlannedFor;
 }
 /** One act the pass planned: the caller takes it while `continuity` is live (`runRenewalActs`). */
 export interface PlannedAct { readonly target: ActTarget; readonly act: RenewalAct }
@@ -392,6 +395,15 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       deps.log(`ccrc-server: generations: the probes-failed-twice latch failed for generation ${gen.id}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // What everything this pass plans is planned for (#6002): the generation, the designation and the switch's changes as this pass
+  // read them. The pass is synchronous, so one reading stands for all of it.
+  const scope = coord.renewalScopeMark();
+  const aimOf = (g: GenRow): ActTarget => ({ ...targetOf(g), meant: plannedFor(g, scope, designationRead) });
+  /** A minted generation's, from its row; none when that cannot be read, so its line stops. */
+  const aimOfMint = (rows: ReturnType<GenerationsCoord['liveGenerations']>, id: number): Pick<ActTarget, 'meant'> => {
+    const g = rows.ok ? rows.rows.find((x) => x.id === id) : undefined;
+    return g === undefined ? {} : { meant: plannedFor(g, scope, designationRead) };
+  };
   // A written step's acts: planned while live, recorded (and logged) in shadow, naming every machine action.
   const onStep = (gen: GenRow, from: GenerationStateOf, step: GenStep, event: GenEvent, about?: ItemAbout): void => {
     // The pre-step row holds both the walk's written column and the probe count that `degrade` resets (review 2183 F8).
@@ -401,7 +413,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       for (const act of actsOfStep(step.actions, from, event, about)) {
         // #5670: the step has spent the window's one reminder, so what withholds it is said once, by whichever process took the step.
         const withheld = act.kind === 'renudge-card' ? reminderWithheld(from, gen.promptWrite) : null;
-        if (withheld === null) planned.push({ target: targetOf(gen), act }); else deps.log(`ccrc-server: renewal: ${gen.sessionId} n=${gen.n}: ${withheld}`);
+        // Planned for the generation as this step leaves it: a line of the state before it would never stand.
+        if (withheld === null) planned.push({ target: aimOf({ ...gen, state: step.next.state, probeRounds: step.next.probeRounds }), act }); else deps.log(`ccrc-server: renewal: ${gen.sessionId} n=${gen.n}: ${withheld}`);
       }
       return;
     }
@@ -616,6 +629,8 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
           const again = coord.liveGenerations();
           if (!again.ok) { fail('generations', again.detail, 'the batch stopped after a mint and the cursor stays'); stopped = true; break; }
           gens = again;
+          const first = firstPrompts.get(s.sessionId);
+          if (w.ok && first !== undefined) firstPrompts.set(s.sessionId, { ...first, target: { ...first.target, ...aimOfMint(again, w.id) } });
         }
         planned.push(...firstPrompts.values());
         // The cursor moves past what was judged only when every start in it was judged; a mint that could not be written
@@ -646,7 +661,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
             // Its first prompt, as every live mint's (wave 356).
             if (live) {
               planned.push({ target: { genId: w.id, identity: id, sessionId: id, role: first.verdict.role, n: w.n,
-                startId: first.start.id, cls: null, episode: now }, act: { kind: 'first-prompt' } });
+                startId: first.start.id, cls: null, episode: now, ...aimOfMint(coord.liveGenerations(), w.id) }, act: { kind: 'first-prompt' } });
             }
           } else if (w.kind === 'superseded') superseded += 1;
           else { stopped = true; break; }
@@ -965,7 +980,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       if (live && effectiveGeneration(g, live).state === 'active') {
         try {
           const wake = wakeActsOf(deps, g, r, input.names, now);
-          if (wake !== null) planned.push({ target: targetOf(g), act: wake });
+          if (wake !== null) planned.push({ target: aimOf(g), act: wake });
         } catch (e) { deps.log(`ccrc-server: generations: ${g.sessionId}'s wake was not judged: ${errText(e)}`); }
       }
     }
@@ -985,9 +1000,9 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
     if (calls !== null && !calls.ok) { fail('generations', calls.detail, `generation ${g.id}'s renew waits for the next pass, and`); continue; }
     const owed = calls === null ? null : renewDue(g.attempts, calls.calls, r?.drain, r?.turn, now);
-    if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
+    if (owed !== null) planned.push({ target: aimOf(g), act: { kind: 'renew', try: owed } });
     // #5670: a first prompt refused with none of it typed is owed until it is typed, at every look.
-    if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: targetOf(g), act: { kind: 'first-prompt' } });
+    if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: aimOf(g), act: { kind: 'first-prompt' } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a
     // field it could not read. The role is asked first (review 6070 F1): a role whose answer reads the count (the Overlord) is

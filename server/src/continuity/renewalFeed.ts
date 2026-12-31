@@ -301,8 +301,8 @@ export function renewAnswerEvent(r: RenewResult): GenEvent {
 }
 
 /** Can a renewal's calls have ended the old conversation, for all they say (#5670)? Yes for a call with no answer, for an answer
- *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them), and for calls
- *  that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
+ *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them, and `start-recorded`,
+ *  the word of a call that was not made because a new conversation's start is there already), and for calls that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
 export function callsMayHaveEnded(calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false }): boolean {
   return !calls.ok || calls.calls.some(({ answer }) => {
     const e = answer === null ? null : renewAnswerEvent({ kind: answer } as RenewResult);

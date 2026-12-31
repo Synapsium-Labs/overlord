@@ -1,0 +1,148 @@
+// A restart that already happened is never asked for again (#5670, wave 431): every try, the first included, reads the session's
+// starts inside its own turn, right before the call, by the stored start's id and never by time or a window of rows. And a restart
+// planned under one scope of renewal is not made under another (#6002).
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { callsMayHaveEnded } from '../src/continuity/renewalFeed.js';
+import { receiptOf } from '../src/continuity/renewalPreCall.js';
+import { removeTmpFixtures } from './tmpHelpers.js';
+import { ccd, LOST, PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
+
+afterEach(() => { vi.restoreAllMocks(); });
+afterEach(removeTmpFixtures);
+
+/** The plan of this try: the first, or the second after a first whose answer was lost. */
+async function planned(w: TargetWorld, tryN: 1 | 2) {
+  const p = await w.owed();
+  if (tryN === 1) return p;
+  w.x.ccd = () => LOST; await w.act(p); expect(w.calls).toHaveLength(1); w.calls.length = 0; w.x.ccd = () => ccd(0);
+  w.wait(PERIOD); const next = w.plan(); expect(next.map((a) => a.act)).toEqual([{ kind: 'renew', try: 2 }]);
+  return next;
+}
+const lastTry = (w: TargetWorld) => w.claims().at(-1);
+const answers = (w: TargetWorld) => w.claims().map((c) => c.answer);
+
+describe.each(['coordinator', 'overlord'] as const)('a start recorded before the call: the %s', (who: Who) => {
+  describe.each([1, 2] as const)('try %i', (tryN) => {
+    // The act's turns on the session's queue: the claim and the seal, then the call.
+    it.each<[string, (w: TargetWorld, start: () => void) => void]>([
+      ['while the call waits its turn', (w, start) => { w.onTurn(2, start); }],
+      ['between the plan and the claim', (w, start) => { w.onTurn(1, start); }],
+    ])('is not made again when it lands %s', async (_when, arrange) => {
+      for (const old of [false, true]) {
+        const w = await targetWorld(who); const p = await planned(w, tryN);
+        // Two hundred rows with a newer report stand before a start whose own report is older.
+        if (old) for (let i = 0; i < 205; i += 1) w.report({ source: 'compact', uuid: uuidOf(1), at: w.now() + 1 });
+        arrange(w, () => { w.begin(old ? w.now() - 1 : undefined); });
+        await w.act(p);
+        expect(w.calls).toEqual([]); expect(lastTry(w)).toEqual({ try: tryN, answer: 'start-recorded' });
+        expect(w.logs.some((l) => l.includes(`try ${tryN} not made: a start is recorded`))).toBe(true);
+        expect([w.items(), w.stays()]).toEqual([0, 0]);
+        // The new conversation is the next generation, in this process and in a new one.
+        w.x.full = false; await w.reopen(); for (let i = 0; i < 3 && w.gen().n === 1; i += 1) await w.go(PERIOD);
+        expect(w.gen()).toMatchObject({ n: 2, state: 'carded' }); expect(w.calls).toEqual([]);
+        w.close();
+      }
+    });
+
+    it('is not made again when it lands during the step before the call', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN); let once = true;
+      w.x.before = async () => { if (once) { once = false; w.begin(); } return { ok: true }; };
+      await w.act(p);
+      // A coordinator has no such step, so its call goes out.
+      expect(w.calls).toHaveLength(who === 'overlord' ? 0 : 1);
+      if (who === 'overlord') expect(lastTry(w)).toEqual({ try: tryN, answer: 'start-recorded' });
+      w.close();
+    });
+
+    it('control: a compaction, a resume, a start of the same conversation and a neighbour\'s start each leave exactly one call', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN); const mine = uuidOf(1);
+      for (let i = 0; i < 198; i += 1) w.report({ source: 'compact', uuid: mine });
+      w.onTurn(2, () => { w.report({ source: 'compact', uuid: mine }); w.report({ source: 'resume', uuid: mine }); w.report({ uuid: mine }); w.report({ id: 'lane-a-project-b' }); });
+      await w.act(p);
+      expect(w.calls).toHaveLength(1); expect(lastTry(w)).toEqual({ try: tryN, answer: 'started' });
+      w.close();
+    });
+
+    it('waits for a later pass when the starts cannot be read, with no failure and the same try left to make', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN); const before = answers(w).length;
+      w.onTurn(2, () => { w.sql('ALTER TABLE continuity_starts RENAME TO starts_lost'); });
+      await w.act(p);
+      expect(w.calls).toEqual([]); expect(answers(w)).toHaveLength(tryN === 1 ? 0 : before);
+      w.sql('ALTER TABLE starts_lost RENAME TO continuity_starts');
+      expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN }); expect([w.items(), w.stays()]).toEqual([0, 0]);
+      expect(w.logs.some((l) => l.includes(`try ${tryN} waits: the receipt could not be read`))).toBe(true);
+      await w.reopen(); await w.go(PERIOD);
+      expect(w.calls).toHaveLength(1); expect(lastTry(w)).toEqual({ try: tryN, answer: 'started' });
+      w.close();
+    });
+
+    it('waits when the start the renewal is counted from is not there, and the renewal still ends at its deadline', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN); const { startId, deadlineAt } = w.gen();
+      w.sql(`PRAGMA foreign_keys = OFF; DELETE FROM continuity_starts WHERE id = ${startId}`);
+      await w.act(p); expect(w.calls).toEqual([]);
+      w.wait(deadlineAt! - w.now() - 1); await w.pass(); expect(w.gen().state).toBe('clearing');
+      w.wait(1); await w.pass(); expect(w.gen().state).not.toBe('clearing'); expect(w.calls).toEqual([]);
+      w.close();
+    });
+
+    it('is not made when renewal went off and on again since it was planned, though the switch reads live', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.onTurn(2, () => { w.flip('off'); w.flip('live'); });
+      await w.act(p);
+      expect(w.calls).toEqual([]); expect(lastTry(w)).toEqual({ try: tryN, answer: 'refused' });
+      expect(w.logs.some((l) => l.includes('renewal was switched off and on again since it was planned'))).toBe(true);
+      expect([w.items(), w.stays()]).toEqual([0, 0]);
+      w.close();
+    });
+
+    it('is not made when the scope-change marker cannot be read', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.onTurn(2, () => { w.sql('DELETE FROM renewal_scope_changes'); });
+      await w.act(p); expect(w.calls).toEqual([]);
+      w.close();
+    });
+
+    it('control: the same switch word written again changes nothing, and the call is made once', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.onTurn(2, () => { w.flip('live'); });
+      await w.act(p); expect(w.calls).toHaveLength(1);
+      w.close();
+    });
+  });
+});
+
+describe('the claim of a call that was not made', () => {
+  it('a claim that cannot be taken back stays unanswered, and that is said', async () => {
+    const w = await targetWorld('coordinator'); const p = await planned(w, 1);
+    w.onTurn(2, () => { w.sql("ALTER TABLE continuity_starts RENAME TO starts_lost; CREATE TRIGGER t BEFORE DELETE ON continuity_renew_calls BEGIN SELECT RAISE(ABORT, 'x'); END"); });
+    await w.act(p);
+    expect(w.calls).toEqual([]); expect(answers(w)).toEqual([null]);
+    expect(w.logs.join('\n')).toContain("try 1's claim could not be taken back");
+    w.close();
+  });
+
+  it('only an unanswered claim is taken back', async () => {
+    const w = await targetWorld('coordinator'); await w.act(await planned(w, 1));
+    const g = w.s.db.prepare('SELECT generationId, episode FROM continuity_renew_calls').get() as { generationId: number; episode: number };
+    expect(w.s.releaseRenewCall({ generationId: g.generationId, episode: g.episode, try: 1 })).toEqual({ ok: true, released: false });
+    expect(answers(w)).toEqual(['started']);
+    w.close();
+  });
+
+  it('a recorded start says the old conversation may have ended', () => {
+    expect(callsMayHaveEnded({ ok: true, calls: [{ answer: 'start-recorded' }] })).toBe(true);
+    expect(callsMayHaveEnded({ ok: true, calls: [{ answer: 'refused' }] })).toBe(false);
+  });
+});
+
+describe('the receipt, by the stored start\'s id', () => {
+  const row = (id: number, source: 'startup' | 'resume' | 'clear' | 'compact', uuid = `u${id}`) => ({ id, uuid, source });
+  it('answers the newest fresh start after it, whatever order the rows come in', () => {
+    expect(receiptOf({ ok: true, rows: [row(5, 'startup'), row(7, 'startup'), row(9, 'startup'), row(8, 'startup')] }, 5)).toEqual({ kind: 'started', startId: 9, uuid: 'u9' });
+  });
+  it('a missing start to count from is unreadable, never a start and never none', () => {
+    expect(receiptOf({ ok: true, rows: [row(9, 'startup')] }, 5)).toMatchObject({ kind: 'unreadable' });
+    expect(receiptOf({ ok: true, rows: [] }, 5)).toMatchObject({ kind: 'unreadable' });
+    expect(receiptOf({ ok: false, detail: 'locked' }, 5)).toEqual({ kind: 'unreadable', detail: 'locked' });
+  });
+});

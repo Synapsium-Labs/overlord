@@ -19,10 +19,11 @@
 // serialiser and then the session's queue (`RenewTurns.locked`); that turn re-reads nothing, so they can land on a row a door
 // ended while the act waited for the serialiser. The call runs in a turn of its own: on the session's queue only, or on the
 // serialiser too for a role `renewCallHoldsSerialiser` (L1) names, the Overlord. In that same turn, just before the call, the
-// generation row, this episode's claim rows and the renewal switch (#5670) are read again (`preCallVerdict` and
-// `renewalSwitchVerdict`, L1); nothing else is (the roll's re-ask
+// generation row, this episode's claim rows, the session's recorded starts, the renewal switch and the count of its changes (#5670)
+// are read again (`lastVerdict`, L1); nothing else is (the roll's re-ask
 // reads the session's own state, this one does not: a send between the turns is left to ccd's `session-busy`). A held call
-// is not made: its claim is answered `refused` (`heldCallAnswer`, L1), and the try is fed to the machine as a ccd refusal
+// is not made: its claim is answered `refused`, or `start-recorded` where a new conversation is there already, or taken back
+// where the starts could not be read (`heldClaimOf`, L1), and the try is fed to the machine as a ccd refusal
 // is when `heldCallFeeds` says so, keyed to the held try, so a generation that ended or moved to another try is left alone.
 // So a door on the serialiser no longer waits for a coordinator's call, up to the runner's 300 s.
 //
@@ -55,7 +56,8 @@ import {
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  heldCallAnswer, heldCallFeeds, preCallVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
+  ALL_STARTS, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
+  scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
@@ -70,7 +72,8 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 /** The store members the acts reach, declared by this consumer. */
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
-  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow' | 'firstPromptSent'>;
+  | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow' | 'firstPromptSent'
+  | 'releaseRenewCall' | 'renewalScopeMark' | 'startsOf'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -395,10 +398,15 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
+    // Every reading here is synchronous and nothing is awaited between the last one and the call (#5670), so nothing the call was
+    // checked against can change before it goes out.
     const calls = deps.coord.renewCallsOf(t.genId, t.episode);
-    const own = preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls);
-    const on = own.go ? renewalSwitchVerdict(deps.coord.renewalSwitch()) : own;
-    const v = on.go && calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : on;
+    const v = lastVerdict({
+      own: preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls),
+      receipt: receiptVerdict(receiptOf(deps.coord.startsOf(t.sessionId, ALL_STARTS), t.startId)),
+      renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
+      limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
+    });
     if (!v.go) return { called: false, held: v };
     return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
   };
@@ -406,9 +414,18 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   if (!turn.called) {
     // Held (fix round 1, F1, F4, F5): the claim answered `refused`, then the try fed as a ccd refusal is, when the rule says so.
     // One count for the act: failed when a read or a write failed on the way, else skipped.
+    const claimOf = heldClaimOf(turn.held);
+    if (claimOf.kind === 'take-back') {
+      // #5670: the starts could not be read, so this try is still there to make: no failure, and the renewal's deadline ends the wait.
+      say(`try ${tryN} waits: ${turn.held.detail}`);
+      const back = deps.coord.releaseRenewCall(key);
+      if (back.ok) { r.skipped += 1; return; }
+      r.failed += 1; say(`try ${tryN}'s claim could not be taken back: it stays unanswered, and its deadline reads it as a lost answer`);
+      return;
+    }
     say(`try ${tryN} not made: ${turn.held.detail}`);
     const answer = heldCallAnswer(turn.held);
-    const written = deps.coord.answerRenewCall(key, answer.kind);
+    const written = deps.coord.answerRenewCall(key, claimOf.word);
     if (!written.ok) say(`try ${tryN}'s claim could not be answered: it stays unanswered, and its deadline reads it as a lost answer`);
     const fed = heldCallFeeds(turn.held) ? (await feedAnswer(deps, t, tryN, answer, r, say)).kind : 'not-fed';
     if (turn.held.why === 'unread' || !written.ok || fed === 'unread' || fed === 'unwritten') r.failed += 1; else r.skipped += 1;

@@ -1562,7 +1562,7 @@ export function handoverBefore(db: DatabaseSync, identity: string, liveGeneratio
 
 // ------------------------------------------------------------------------------------------------- the checkpoint
 // `continuity_checkpoints` and `continuity_renew_calls` (Overlord spec §3.3.2 C37, §3.3.11 H12, W1a, the renewal act; its
-// migration). ONE writer, the generations lane, through `putCheckpoint`, `claimRenewCall` and `answerRenewCall`; the card's gatherer
+// migration). ONE writer, the generations lane, through `putCheckpoint`, `claimRenewCall`, `answerRenewCall` and `releaseRenewCall`; the card's gatherer
 // reads the checkpoint of the generation that ended last (`checkpointBefore`); the lane reads `continuity_renew_calls` twice,
 // the calls of one renewal (`renewCallsOf`) and, for the seal's fallback window, the generation's newest earlier episode
 // (`renewEpisodeBefore`), and a coordinator's rulings (`rulingRowsOf`, which reads mail and writes nothing). The seal's window
@@ -1711,6 +1711,17 @@ export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: strin
     const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ?, waitCause = ?, waitAt = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
       .run(answer, wait?.cause ?? null, wait?.at ?? null, k.generationId, k.episode, k.try);
     return { ok: true, recorded: Number(res.changes) === 1 };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Takes back a claimed try whose call was not made because the session's starts could not be read (#5670), so the same try is
+ *  claimed again on a later pass. Only while it is unanswered: `released: false` for an answered try and for one never claimed. */
+export function releaseRenewCall(db: DatabaseSync, k: RenewCallKey): { ok: true; released: boolean } | { ok: false } {
+  try {
+    const res = stmt(db, 'DELETE FROM continuity_renew_calls WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL').run(k.generationId, k.episode, k.try);
+    return { ok: true, released: Number(res.changes) === 1 };
   } catch {
     return { ok: false };
   }
