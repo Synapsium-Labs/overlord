@@ -17,7 +17,7 @@ slice: one-session-live
 
 ## Delivery
 
-The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. `one-session-live` also modifies RNCK-3 and OVD-S224 (a paused choice, a Live without its reach, and an unreadable choice or one that is not understood count as live for authority, and a start then owes a live check; an Overlord whose current conversation has no record yet, or an unreadable one, has Chat only while renewal is live or counts as live for it) and RNCK-6 (the pause at every server start, and the hold while the choice cannot be read or is not understood, which can last longer than its 10-minute limit). Every other scenario is new.
+The slice `shown-questions` also modifies the live requirement OREC-1 and its scenario OVD-S115, as the specification says. `one-session-live` also modifies RNCK-3 and OVD-S224 (a paused choice, a Live without its reach, and an unreadable choice or one that is not understood count as live for authority, and a start then owes a live check; an Overlord whose current conversation has no record yet, or an unreadable one, or a newer start no generation pass has found yet, has Chat only while renewal is live or counts as live for it) and RNCK-6 (the pause at every server start, and the hold while the choice cannot be read or is not understood, which can last longer than its 10-minute limit). Every other scenario is new.
 
 Section 3.2.1 (C85), "Set these live too", of `docs/superpowers/specs/2026-11-09-overlord-design.md` disagrees with the rule that the start consent never writes the renewal switch. It is updated once `one-session-live` is built, not before.
 
@@ -28,12 +28,12 @@ Every step uses disposable fixtures. No step renews, restarts or clears a live s
 3. `shown-questions`, tests PR: from the latest main, allocate the Promise IDs with the pinned kit, add the tests as strict expected failures, and prove that each fails without its marker.
 4. `shown-questions`, implementation PR, after its tests merge: remove only this slice's markers, change the existing tests listed below for this slice, sync Promise and run the preflight.
 5. `rehearsal-results`, `restart-when-idle` and `one-session-live` follow the same way, in that order, each with its own tests PR and implementation PR. One ID allocation runs at a time. `one-session-live` lands in several implementation PRs; until the last is merged, the switch refuses a session name. They land in this order:
-   a. the stored choice, inert;
-   b. the readers, which accept both forms: a stored name reaches that session only, and a bare Live still reaches everyone;
+   a. the stored choice, inert. From here on, neither the replay quiz nor the start consent writes the renewal switch while a name is stored;
+   b. the readers, which accept both forms: a stored name reaches that session only, and only where named renewal is turned on in the build. It is off in every build before the last PR, so until then a stored name acts in tests only. A bare Live still reaches everyone;
    c. the test setups that move from a bare Live to a named session, in tests-only PRs that keep titles, IDs, assertions and expected-failure markers;
-   d. the enforcing PRs. A bare Live then reaches nobody, and the switch accepts a name only in the last of them.
+   d. the enforcing PRs. A bare Live then reaches nobody, and the switch accepts a name only in the last of them. That last PR turns named renewal on for the switch and the readers together.
 
-   The server's half of the restart's own conversation check is on `main` before that last PR. A rehearsal never delays a live renewal that is due.
+   Both halves of the restart's own conversation check, ccd's and the server's, are on `main` before that last PR. So a rollback from it to any earlier build of this slice leaves a stored name inert and cannot widen it; the reader PR and the last PR each carry a test of that. A rehearsal never delays a live renewal that is due.
 6. Every PR needs the pinned preflight, the required checks, and a separate review of its exact head.
 7. Release and rollout are the operator's. The operator then turns renewal on for the one named session, and the evidence goes on issue #5670 before any wider use.
 
