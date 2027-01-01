@@ -28,7 +28,7 @@ Fleet lands the scope readers, public revision, guarded route and #5983 outcome 
 
 On draft #6019 at `70e587b8e`, a disposable server accepted the first request, called the simulated host and verified the new conversation. Replaying the identical request body then returned a second ID and called the host again. Reopening the database before replay gave the same result. The legacy endpoint ignores the body. These were simulated transport retries, never a reason for the console to resend.
 
-Drop the first response before the console receives it. Let the worker finish and verify the next generation. Repeat with and without reopening the store. Count requests, route writes and host calls **after** the first renewal. Run each path in its own fixture.
+Drop the first response before the console receives it. Let the worker finish and verify the next generation. Repeat with and without reopening the database in the fixture. Count requests, route writes and host calls **after** the first renewal. Run each path in its own fixture.
 
 | Path | Evidence required |
 | --- | --- |
@@ -36,6 +36,10 @@ Drop the first response before the console receives it. Let the worker finish an
 | Deliver an identical copy of the accepted request at the guarded server | Return the first ID and its own recorded result, even after the generation changed. No new request, route write or host call. |
 | Deliver a previously unseen key with the old target | Refuse it. The operator sees the changed target. No new request, route write or host call. |
 | Make a fresh choice on the verified generation after resolving the first request | Accept one new ID and perform one renewal. The first receipt still identifies the first result. |
+
+While the second renewal is draining, replay each accepted key and try an unseen key for the current target. The first key returns the original result. The second identifies the renewal in progress. Only the unseen key receives the underway refusal. Confirm exactly two stored requests across the whole sequence and no extra route writes or host calls.
+
+Separately restart the server. Live must stay paused across startup. Read back the original result and verify that a fresh Live request is blocked. Explicitly reconfirm the session. Reconfirmation alone must produce zero new requests, route writes or restarts. Only a subsequent eligible press may start another renewal.
 
 Use the guarded server's agreed wire format. Do not infer success from a 200 response, the session's current health or the absence of a second restart alone. A second stored request that is silently discarded also fails the check.
 
