@@ -639,7 +639,8 @@ async function pressEnterAndConfirm(
 }
 
 /**
- * Two Enters pressed and our own text never left: `pressEnterAndConfirm`'s refusal, shared by the stash path.
+ * One Enter or two pressed, and no look showed that our text was taken: `pressEnterAndConfirm`'s refusal, shared by the stash path.
+ * One, where the box no longer held our whole text, and nothing else, before the second (#6005).
  *
  * D-6366: this final read is the last chance to learn the text left, and the caller judges it with the classifier its
  * own watch uses. `gone` (the Enter landed after all; a reply lost, every poll blind) returns the caller's success,
@@ -657,9 +658,10 @@ async function enterIgnored(
   const last = readAfterEnter(await d.tmux.captureAnsi(id), judge.classify);
   if (last.read === 'seen' && last.seen === 'gone') return judge.onGone();
   if (last.read === 'seen' && last.seen === 'maybe-restored') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
-  // THE NAME STAYS `enter-ignored` — we pressed twice and the text never left,
-  // which is what that token reports and is true whatever the last capture
-  // shows. What CANNOT survive an absent box is the CLAIM beside it:
+  // THE NAME STAYS `enter-ignored`, for one Enter as for two: no look showed
+  // the text taken. It may have been, all the same: a person's next draft that
+  // shares 24 characters with a text that left reads as that text still there
+  // (`stillHolds`). What CANNOT survive an absent box is the CLAIM beside it:
   // `submittable` asserts "the box row IS the message and one Enter sends
   // exactly it", and `draft` is the correspondence claim `submitEnter` gates
   // that rescue on. With no box in the capture, `draftOf` would hand both of
@@ -669,7 +671,10 @@ async function enterIgnored(
   // #6005: nor can it survive a box that starts as our text does and is not our whole text: an extra row, a longer draft, or a
   // person's next one that shares our start. Whether ours was taken is not known there, so it is neither `ok` nor offered to be sent.
   if (last.read !== 'seen' || !judge.holds(last.pane)) return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
-  leftBy(d.queue).set(id, rowsKey(last.pane));
+  // And only where the row it names is the whole box: of a longer text, one drawn over several rows included, `draft` is the first row,
+  // which another attempt may share, and under a paste chip the other rows are not shown to the operator at all.
+  const offered = last.draft !== '' && drawnBox(last.pane)?.rows.length === 1;
+  if (offered) leftBy(d.queue).set(id, rowsKey(last.pane));
   return {
     ok: false, error: 'enter-ignored',
     draft: last.draft,
@@ -682,7 +687,7 @@ async function enterIgnored(
     // message). `submitEnter` refuses a blank row and its route a blank
     // `expect`, so a flag over `draft: ''` would be a rescue with no subject.
     // The diagnosis stays.
-    ...(last.draft !== '' ? { submittable: true } : {}),
+    ...(offered ? { submittable: true } : {}),
   };
 }
 
@@ -1282,8 +1287,8 @@ function holdsWhole(ansiPane: string, parts: readonly string[], provenance: Type
   return (atRowCap(ansiPane) && ownRenderedBox(ansiPane, parts, provenance) !== null && rowsAsTyped(ansiPane, parts, true)) || ownPasteChip(ansiPane, parts, provenance) !== null;
 }
 
-/** #6005. The rows a refused send left in a session's box, for `submitEnter`: its caller is shown one of them, and one Enter sends them
- *  all. Kept by the server's queue for the session, in memory only, and dropped at the first key a later send presses: a send that
+/** #6005. The one row a refused send left in a session's box, for `submitEnter`: what it says of its indent, and that a paste chip is the
+ *  server's own, its caller's claim cannot. Kept by the server's queue for the session, in memory only, and dropped at the first key a later send presses: a send that
  *  presses none leaves the box as it was. One that saved the box's text and saw it given back whole keeps it too. */
 const leftInBox = new WeakMap<KeyedQueue, Map<string, string>>();
 function leftBy(queue: KeyedQueue): Map<string, string> {
@@ -2360,9 +2365,8 @@ function hasContentBelowMarker(ansiPane: string): boolean {
  * silently destroying rows 2..N.
  *
  * NOT used for `enter-ignored`. That refusal's `draft` is a CORRESPONDENCE
- * CLAIM handed back to `submitEnter`, whose gate compares `draftOf`'s
- * single-row reading against it; a multi-row claim would refuse `box-mismatch`
- * on every rescue. Two questions, two readings, deliberately.
+ * CLAIM handed back to `submitEnter`, which presses only on a box of one row,
+ * the one the claim names. Two questions, two readings, deliberately.
  */
 const boxText = (ansiPane: string): string =>
   [draftOf(ansiPane), ...continuationRows(ansiPane)].filter((r) => r !== '').join('\n');
@@ -2414,13 +2418,14 @@ export function readBoxText(d: SendDeps, id: string): Promise<string | null> {
  * `answerAsk` takes with `askKey` and its menu-identity gate: answer the thing
  * you were shown, or answer nothing.
  *
- * The comparison is the box's MARKER ROW, trimmed, both sides — that row is
- * all `draftOf` can see and all the 409 could have carried, so equality of it
- * is exactly as much correspondence as that claim can prove. The rows below it
- * are held to what the refused send left there (`leftInBox`, #6005): a message
- * that differs only below its first row is refused `box-mismatch` as well. When
- * that is not known (a new server), only a box of one plain row is submitted:
- * a paste chip shows nothing of what it holds, so it is ours only by that record.
+ * The comparison is the WHOLE BOX (#6005): one row, and that row is the claim.
+ * A claim is one row, all `draftOf` can see and all the 409 could have carried,
+ * so over a longer text it names a first row that another attempt may share,
+ * and the Enter would send the rest unseen: `box-mismatch`, whoever typed it.
+ * What the last refused send left there (`leftInBox`) is held to the letter,
+ * its indent included. When that is not known (a new server), the row is the
+ * claim with no space around it, and no paste chip: a chip shows nothing of
+ * what it holds, so it is ours only by that record.
  */
 export function submitEnter(
   d: SendDeps,
@@ -2471,15 +2476,14 @@ export function submitEnter(
     if (draft !== claim && (d.maskDraft === undefined || d.maskDraft(draft).trim() !== claim)) {
       return { ok: false, error: 'box-mismatch' as const };
     }
-    // #6005: the claim is one row, and the Enter sends every row. So every row is what the last send of this session left in the box,
-    // or, when that is not known (a new server), the box is that one row alone and no paste chip. All of it is judged only in a box
-    // read down to its closing rule: with that out of view, what else the Enter would send is not known. This capture is the fresh one:
-    // nothing is awaited between it and the key.
-    const rows = boxRows(pane);
+    // #6005: the Enter sends every row, and the claim names one. So the box is that one row, judged only when it is read down to its
+    // closing rule: with that out of view, what else the Enter would send is not known. This capture is the fresh one: nothing is
+    // awaited between it and the key.
+    const rows = drawnBox(pane)?.rows;
     const left = leftBy(d.queue);
     const known = left.get(id);
-    if (rows === null) return { ok: false, error: 'box-unreadable' as const };
-    if (known === undefined ? hasContentBelowMarker(pane) || ANY_PASTE_CHIP.test(draft) : rowsKey(pane) !== known) return { ok: false, error: 'box-mismatch' as const };
+    if (rows === undefined) return { ok: false, error: 'box-unreadable' as const };
+    if (rows.length !== 1 || (known === undefined ? rows[0] !== draft || ANY_PASTE_CHIP.test(draft) : rowsKey(pane) !== known)) return { ok: false, error: 'box-mismatch' as const };
 
     await d.tmux.sendKey(id, 'Enter');
     // The same proof sendPrompt uses: OUR TEXT left the box, not "the box is

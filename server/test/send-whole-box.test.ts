@@ -426,18 +426,21 @@ describe('a box at its row limit, a message taller than it can show', () => {
 
 describe('submitEnter, the operator\'s "Send it"', () => {
   /** A send whose two Enters were both swallowed, and the queue the server keeps. */
+  const CHIP = 'x'.repeat(820);
+  /** A terminal that draws that long line as its paste chip, which shows nothing of what it holds: only the server's record says whose it is. */
+  const chipOf = (t: Terminal) => () => (t.box === CHIP ? chipPane() : undefined);
   async function stuck(text = TEXT) {
-    const t = terminal(); t.swallow = 2; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
+    const t = terminal(); t.swallow = 2; t.look = chipOf(t); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
     const res = await sendPrompt(d, ID, text, {}); if (res.ok) throw new Error('sent');
     expect(res).toMatchObject({ error: 'enter-ignored', submittable: true }); t.keys.length = 0;
     return { t, d, claim: res.draft! };
   }
-  it.each([['one row', TEXT], ['several rows', `${TEXT}\nand a second row\nand a third`]])('submits what the send left, %s, with one Enter', async (_n, text) => {
+  it.each([['one row', TEXT], ['one indented row', `    ${TEXT}`], ['a paste chip', CHIP]])('submits what the send left, %s, with one Enter', async (_n, text) => {
     const { t, d, claim } = await stuck(text); expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect(keysOf(t)).toBe('Enter'); expect(t.sent).toEqual([text]);
   });
-  it.each([['an extra row', (b: string) => `${b}\nmore`], ['a changed later row', (b: string) => b.replace('third', 'fourth')]])('%s: no Enter, box-mismatch', async (_n, change) => {
-    const { t, d, claim } = await stuck(`${TEXT}\nand a second row\nand a third`); t.box = change(t.box);
-    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+  it.each([['an extra row', `${TEXT}\nmore`], ['a blank row more', `${TEXT}\n`], ['a blank row above it', `\n${TEXT}`]])('%s: no Enter, nothing sent', async (_n, box) => {
+    const { t, d, claim } = await stuck(); t.box = box;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: box.startsWith('\n') ? 'blank-first-row' : 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it('our paste chip with a person\'s row under it is not offered, and nothing sends it', async () => {
     const t = terminal(); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const both = '[Pasted text #1]\nand a thought of mine';
@@ -445,9 +448,31 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const res = await sendPrompt(d, ID, 'a very long line '.repeat(60), {}); expect(res).toMatchObject({ ok: false, error: 'verify-failed' }); expect(res).not.toHaveProperty('submittable');
     expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect([enters(t), t.box]).toEqual([0, both]);
   });
+  it('our paste chip with our own rows under it, both Enters swallowed: not offered, and nothing sends it', async () => {
+    const t = terminal(); t.swallow = 2; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const text = `${'x'.repeat(820)}\nand a second row`;
+    t.look = () => (t.box === text ? chipPane(true, '[Pasted text #1]\n  and a second row') : undefined);
+    const res = await sendPrompt(d, ID, text, {}); expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: '[Pasted text #1]' }); expect(res).not.toHaveProperty('submittable');
+    t.keys.length = 0; expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], text]);
+  });
+  // Two attempts that share a first line: a press names that line alone, so it cannot say which of them it is for.
+  it('another attempt with the same first line: the first one\'s button sends nothing', async () => {
+    const t = terminal(); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const a = `${TEXT}\nbody A`; const b = `${TEXT}\nbody B`;
+    t.swallow = 2; const first = await sendPrompt(d, ID, a, { onDraft: 'refuse' }); expect(first).toMatchObject({ ok: false, error: 'enter-ignored', draft: TEXT }); expect(first).not.toHaveProperty('submittable');
+    t.swallow = 2; const second = await sendPrompt(d, ID, b, { onDraft: 'replace' }); expect(second).toMatchObject({ ok: false, error: 'enter-ignored', draft: TEXT }); expect(second).not.toHaveProperty('submittable');
+    t.keys.length = 0; expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box, t.sent]).toEqual([[], b, []]);
+  });
+  it.each([['several rows', `${TEXT}\nand a second row\nand a third`, 200], ['one line that wraps', TEXT, 30]])('%s: the press would name the first row alone, so it is not offered, and an old button\'s press sends nothing', async (_n, text, cols) => {
+    const t = terminal(); t.cols = cols; t.swallow = 2; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
+    const res = await sendPrompt(d, ID, text, {}); if (res.ok) throw new Error('sent'); expect(res.error).toBe('enter-ignored'); expect(res).not.toHaveProperty('submittable');
+    t.keys.length = 0; expect(await submitEnter(d, ID, res.draft!)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], text]);
+  });
+  it.each([['a changed row', `${TEXT}!`], ['a space in front of it', ` ${TEXT}`], ['a wide space behind it', `${TEXT}\u2003`]])('%s: no Enter, whether the send is known or not', async (_n, box) => {
+    const { t, d, claim } = await stuck(); t.box = box; expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' });
+    expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], box]);
+  });
   it('an indent changed since the send left the box: no Enter', async () => {
-    const { t, d, claim } = await stuck(`${TEXT}\n    an indented row`); t.box = `${TEXT}\nan indented row`; const left = t.box;
-    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], left]);
+    const { t, d, claim } = await stuck(`    ${TEXT}`); t.box = TEXT;
+    expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], TEXT]);
   });
   it('an extra row under a one-row text, with nothing known of any send (a new server): no Enter', async () => {
     const t = terminal(); t.box = `${TEXT}\nmore`; const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() };
@@ -455,16 +480,16 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     t.box = TEXT; expect(await submitEnter(d, ID, TEXT)).toEqual({ ok: true });
   });
   it('a send that pressed no key since leaves it as it was: one Enter', async () => {
-    for (const text of [TEXT, `${TEXT}\nand a second row`]) {
+    for (const text of [TEXT, CHIP]) {
       const { t, d, claim } = await stuck(text); expect(await sendPrompt(d, ID, 'another message', {})).toMatchObject({ ok: false, error: 'draft-present' });
       expect(await sendPrompt(d, ID, 'a line whose target moved', { stillMeant: () => 'stop' })).toMatchObject({ ok: false, error: 'target-moved' });
       expect(t.keys).toEqual([]); expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [text]]);
     }
   });
   it.each([['was delivered', false], ['could not be typed', true]] as const)('a message that %s around it, and gave it back: still one Enter', async (_n, fails) => {
-    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); if (fails) t.fails = { answer: notRun('spawn') };
-    expect((await sendPrompt(d, ID, 'a notice that came meanwhile', { onDraft: 'stash' })).ok).toBe(!fails); expect([t.box, t.stash]).toEqual([two, null]);
-    t.keys.length = 0; t.sent.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [two]]);
+    const { t, d, claim } = await stuck(CHIP); if (fails) t.fails = { answer: notRun('spawn') };
+    expect((await sendPrompt(d, ID, 'a notice that came meanwhile', { onDraft: 'stash' })).ok).toBe(!fails); expect([t.box, t.stash]).toEqual([CHIP, null]);
+    t.keys.length = 0; t.sent.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: true }); expect([keysOf(t), t.sent]).toEqual(['Enter', [CHIP]]);
   });
   it('an ignored Enter, and then a word in front of the text: not ok', async () => {
     const { t, d, claim } = await stuck(); t.swallow = 1; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
@@ -482,28 +507,28 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const { t, d, claim } = await stuck(); t.look = () => `${'─'.repeat(200)}\n❯ ${TEXT}\n`;
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-unreadable' }); expect(t.keys).toEqual([]);
   });
-  it('nor once a retry sent it: the same rows put there again are not known to be ours', async () => {
-    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two);
-    expect(await sendPrompt(d, ID, two, { resumeIfOwn: 'whole' })).toEqual({ ok: true }); t.keys.length = 0; t.box = two;
+  it('nor once a retry sent it: the same chip put there again is not known to be ours', async () => {
+    const { t, d, claim } = await stuck(CHIP);
+    expect(await sendPrompt(d, ID, CHIP, { resumeIfOwn: 'whole' })).toEqual({ ok: true }); t.keys.length = 0; t.box = CHIP;
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it('nor once another send typed and stopped there, with no key pressed', async () => {
-    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';
+    const { t, d, claim } = await stuck(CHIP); t.box = '';
     t.look = () => (t.box === '' ? undefined : `${'─'.repeat(200)}\n❯ something else altogether\n${'─'.repeat(200)}`);
-    expect((await sendPrompt(d, ID, 'one more message', {})).ok).toBe(false); expect(keysOf(t)).toBe('line'); t.look = null; t.box = two; t.keys.length = 0;
+    expect((await sendPrompt(d, ID, 'one more message', {})).ok).toBe(false); expect(keysOf(t)).toBe('line'); t.look = chipOf(t); t.box = CHIP; t.keys.length = 0;
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it.each([['cleared it', 'replace', ''], ['saved it, and could not give it back', 'stash', 'their words']] as const)('nor once another send %s and typed nothing', async (_n, onDraft, meanwhile) => {
-    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two);
+    const { t, d, claim } = await stuck(CHIP);
     const stillMeant = (now: string) => { if (now !== 'typing') return 'go' as const; t.box = meanwhile; return 'stop' as const; };
     expect(await sendPrompt(d, ID, 'one more message', { onDraft, stillMeant })).toMatchObject({ ok: false, error: 'target-moved' });
-    expect(t.lines).not.toContain('one more message'); t.keys.length = 0; t.box = two;
+    expect(t.lines).not.toContain('one more message'); t.keys.length = 0; t.box = CHIP;
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it('what an earlier send left counts no more once another send typed', async () => {
-    const two = `${TEXT}\nand a second row`; const { t, d, claim } = await stuck(two); t.box = '';
+    const { t, d, claim } = await stuck(CHIP); t.box = '';
     expect(await sendPrompt(d, ID, 'something else entirely, sent since', {})).toEqual({ ok: true });
-    t.box = two; t.keys.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
+    t.box = CHIP; t.keys.length = 0; expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'box-mismatch' }); expect(t.keys).toEqual([]);
   });
   it('a new draft with our first 24 characters after its Enter worked is not submitted, and the answer is not ok', async () => {
     const { t, d, claim } = await stuck(); afterFirstEnter(t, () => { t.box = `${TEXT.slice(0, 24)}~ mine`; });

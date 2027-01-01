@@ -329,10 +329,11 @@ describe('sendPrompt submits a row-capped box that is provably what it typed (D-
     expect(await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40)).toEqual({ ok: true });
   });
 
-  it('an Enter swallowed twice is enter-ignored; the marker row is the rescue\'s claim', async () => {
+  it('an Enter swallowed twice is enter-ignored, and not offered: the marker row is not the whole box', async () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: TALL40, entered: [TALL40] });
     const res = await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40);
-    expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: markerRowOf(TALL40), submittable: true });
+    expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: markerRowOf(TALL40) });
+    expect(res).not.toHaveProperty('submittable');
     expect(enters(calls)).toBe(2);
   });
   it('...but a BLANK marker row is no claim at all: enter-ignored with no submittable', async () => {
