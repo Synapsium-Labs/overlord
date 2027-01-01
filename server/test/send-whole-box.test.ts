@@ -231,6 +231,49 @@ describe('a row that ends where the terminal broke it', () => {
   });
 });
 
+describe('the start of a wrapped row', () => {
+  const AT = TEXT.indexOf(' ', 24) + 1; const put = (what: string) => (b: string): string => b.slice(0, AT) + what + b.slice(AT);
+  const narrow = (cols: number, words = false): Terminal => { const t = terminal(); t.cols = cols; t.words = words; return t; };
+  const EDITS: [string, (b: string) => string][] = [['two spaces', put('  ')], ['one space', put(' ')], ['a wide space', put('\u2003')], ['a tab', put('\t')]];
+  it.each(EDITS)('our own text from an earlier call, with %s put there: no key at all', async (_n, edit) => {
+    for (const resumeIfOwn of [true, 'whole'] as const) {
+      const t = narrow(AT + 2); t.box = edit(TEXT);
+      expect(await send(t, TEXT, { onDraft: 'stash', resumeIfOwn })).toMatchObject({ ok: false, error: 'draft-present' }); expect([t.keys, t.sent]).toEqual([[], []]);
+      const late = narrow(AT + 2); late.box = TEXT; late.swallow = 1; afterFirstEnter(late, () => { late.box = edit(late.box); });
+      expect(await send(late, TEXT, { onDraft: 'stash', resumeIfOwn })).toMatchObject({ ok: false }); expect([late.keys, late.sent, late.box]).toEqual([['Enter'], [], edit(TEXT)]);
+    }
+  });
+  it('control: unchanged, it is one Enter', async () => {
+    for (const resumeIfOwn of [true, 'whole'] as const) { const t = narrow(AT + 2); t.box = TEXT; expect(await send(t, TEXT, { onDraft: 'stash', resumeIfOwn })).toEqual({ ok: true }); expect([t.keys, t.sent]).toEqual([['Enter'], [TEXT]]); }
+  });
+  // The row above is exactly full, so the space we typed there is the first thing in the next one, or the wrap drops it.
+  it.each([['drawn', false], ['dropped', true]])('our own space after a full row, %s: one Enter', async (_n, words) => {
+    const t = narrow(AT + 1, words); expect(await send(t)).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [TEXT]]);
+  });
+  it('and a space more there: no Enter', async () => {
+    const t = narrow(AT + 1); afterTyping(t, () => { t.box = put(' ')(t.box); });
+    expect(await send(t)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, put(' ')(TEXT)]);
+  });
+  it('a run of our own spaces that goes on into the next row: one Enter, and none with one more or one less', async () => {
+    const run = `${'word '.repeat(8)}end${' '.repeat(18)}and then the rest of it`;
+    const sent = narrow(50); expect(await send(sent, run)).toEqual({ ok: true }); expect([enters(sent), sent.sent]).toEqual([1, [run]]);
+    for (const edit of [(b: string) => b.replace('end ', 'end  '), (b: string) => b.replace('end  ', 'end ')]) {
+      const t = narrow(50); afterTyping(t, () => { t.box = edit(t.box); }); expect(await send(t, run)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, edit(run)]);
+    }
+  });
+  it.each([['after our last word', `${TEXT}\u2003`], ['on a row of its own below it', `${TEXT}\n\u2003`], ['after our last word, one that does not break', `${TEXT}\u00a0`]])('a wide space %s: no Enter, and none after an ignored first', async (_n, box) => {
+    const t = terminal(); afterTyping(t, () => { t.box = box; }); expect(await send(t)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, box]);
+    const late = terminal(); late.swallow = 1; afterFirstEnter(late, () => { late.box = box; }); expect(await send(late)).toMatchObject({ ok: false }); expect([enters(late), late.box, late.sent]).toEqual([1, box, []]);
+  });
+  it('a space in front of our first word, or of our paste chip: no Enter', async () => {
+    const t = terminal(); afterTyping(t, () => { t.box = ` ${TEXT}`; }); expect(await send(t)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, ` ${TEXT}`]);
+    for (const chip of ['  [Pasted text #1]', '[Pasted text #1]\u2003']) {
+      const c = terminal(); c.look = () => (c.box === '' ? undefined : chipPane(true, chip)); const res = await send(c, 'x'.repeat(820));
+      expect(res).toMatchObject({ ok: false }); expect(enters(c)).toBe(0);
+    }
+  });
+});
+
 describe('a text is gone only when none of it is left', () => {
   // The first Enter opened something and submitted nothing; then a person typed into the box.
   it.each<[string, string, (b: string) => string]>([

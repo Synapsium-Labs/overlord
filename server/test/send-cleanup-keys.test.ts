@@ -288,3 +288,32 @@ describe('a row whose indent a person changed', () => {
     const t = stuck(); if (cols > 0) t.cols = cols; expect(await send(t, OURS)).toMatchObject({ ok: false, error: 'enter-ignored-restored' }); expect([t.box, t.stash]).toEqual([DRAFT, null]);
   });
 });
+
+// A person's spaces in front of a row the terminal wrapped: the row's own indent is two columns, and a space more is text. The row
+// breaks at `at`, one past a space, so nothing of our own text starts it. Every case types over a saved draft, through the renewal host.
+describe.each(FIRST_PROMPTS)('%s, a wrapped row whose start a person changed', (type) => {
+  const text = INJECTED_PROMPTS[type].text; const at = text.indexOf(' ', 39) + 1;
+  const put = (what: string) => (box: string): string => box.slice(0, at) + what + box.slice(at);
+  const EDITS: [string, (box: string) => string][] = [['two spaces', put('  ')], ['one space', put(' ')], ['a wide space', put('\u2003')], ['a space that does not break', put('\u00a0')], ['a tab', put('\t')],
+    ['a wide space that ends the row above', (b) => `${b.slice(0, at - 1)}\u2003${b.slice(at - 1)}`], ['a changed letter', (b) => `${b.slice(0, at)}~${b.slice(at + 1)}`]];
+  const MOMENTS: [string, number, number][] = [['on the first look after the typing', 0, 0], ['at the first swallowed Enter', 1, 1], ['at the second swallowed Enter', 2, 2]];
+  const world = (swallow: number): Terminal => { const t = terminal(); t.cols = at + 2; t.box = DRAFT; t.swallow = swallow; return t; };
+  const deliver = (t: Terminal) => renewalHostOf({ tmux: new Tmux(t.run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, { startsOf: () => ({ ok: true, rows: [] }) } as never).deliver(ID, type);
+  describe.each(MOMENTS)('%s', (_m, swallow, pressed) => {
+    it.each(EDITS)('%s: no Enter, no cleanup key, nothing typed again, both texts kept', async (_n, edit) => {
+      const t = world(swallow); const changed = edit(text); let typed = 0; let entered = 0;
+      t.at = (what, key) => {
+        if (what === 'key' && literal(key)) typed += 1;
+        if (what === 'key' && key === 'Enter') entered += 1;
+        if (what === 'look' && typed === 1 && entered === pressed) { t.at = null; t.box = edit(t.box); }
+      };
+      expect((await deliver(t)).kind).toBe('refused');
+      expect([t.box, t.stash, t.sent]).toEqual([changed, DRAFT, []]); expect([count(t, 'Enter'), count(t, 'C-u'), count(t, 'C-s'), t.lines.length]).toEqual([pressed, 0, 1, 1]);
+    });
+    it('control, unchanged: sent, or cleared once both Enters were swallowed, and the draft comes back', async () => {
+      const t = world(swallow); const sent = swallow < 2;
+      expect((await deliver(t)).kind).toBe(sent ? 'sent' : 'refused');
+      expect([t.box, t.stash, t.sent]).toEqual([DRAFT, null, sent ? [text] : []]); expect([count(t, 'Enter'), t.lines.length]).toEqual([Math.min(2, swallow + 1), 1]); expect(count(t, 'C-u') > 0).toBe(!sent);
+    });
+  });
+});

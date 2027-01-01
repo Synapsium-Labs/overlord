@@ -986,8 +986,9 @@ export type TypeProvenance = 'unproven' | 'proven-empty' | 'cleared-by-us';
  */
 export function ownPasteChip(ansiPane: string, parts: readonly string[], provenance: TypeProvenance): string | null {
   if (provenance === 'unproven') return null;
-  const rows = boxRows(ansiPane);
-  if (rows === null || rows.length > 1) return null;
+  // The row as drawn: a space beside the chip is not ours either.
+  const rows = drawnBox(ansiPane)?.rows;
+  if (rows === undefined || rows.length > 1) return null;
   const chip = LONE_PASTE_CHIP.exec(rows[0]!);
   if (chip === null) return null;
   const stated = chip[1] === undefined ? 0 : Number(chip[1]);
@@ -1143,6 +1144,12 @@ const TAB_COLUMNS = 8;
 const WIDE_FROM = '\u1100';
 /** At least the columns `text` takes: everything from `WIDE_FROM` on is counted as two, so a row is never thought shorter than it is. */
 const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : c >= WIDE_FROM ? 2 : 1), 0);
+/** The characters a terminal may draw two columns wide, for `columnRange`. */
+const MAYBE_WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{10000}-\u{10ffff}]|\p{Extended_Pictographic}/gu;
+/** The fewest and the most columns `text` takes. */
+const columnRange = (text: string): readonly [number, number] => { const least = [...text].length; return [least, least + (text.match(MAYBE_WIDE)?.length ?? 0)]; };
+/** tmux leaves out the plain spaces a row ends in, so only those cannot be told from padding: any other space there is text. */
+const lessPadding = (row: string): string => { let end = row.length; while (end > 0 && row[end - 1] === ' ') end--; return row.slice(0, end); };
 
 /**
  * #6005. How far into `text` the row `seen` reaches when it draws `text` from `at` on, character for character; -1 when it does not. The
@@ -1172,14 +1179,14 @@ function drawnTo(text: string, at: number, seen: string): number {
 }
 
 /** #6005. The box's rows as they are drawn, the marker row first and blank rows included: less the box's own two columns, a row's
- *  indent kept, and its end cut, where spaces typed there cannot be told from padding. With them the width of its closing rule.
+ *  indent kept, and the plain spaces at its end cut (`lessPadding`). With them the width of its closing rule.
  *  `null` when the capture does not show the box down to that rule. */
 function drawnBox(ansiPane: string): { readonly rows: readonly string[]; readonly width: number } | null {
   const pane = ansiPane.split('\n');
   const span = boxSpanOf(pane);
   if (span === null || span.close === null) return null;
   return {
-    rows: pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd()),
+    rows: pane.slice(span.marker, span.close).map((row, i) => lessPadding(boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, ''))),
     width: boxRowText(pane[span.close]!).trimEnd().length,
   };
 }
@@ -1188,9 +1195,13 @@ function drawnBox(ansiPane: string): { readonly rows: readonly string[]; readonl
  * #6005. Are the box's rows `parts` row by row, SPACES INCLUDED? `renderedAsTyped` compares up to whitespace, so a space somebody took
  * out or put in between two words is no difference to it; this is asked beside it, before an Enter and before a cleanup key.
  *  - A line begins on a row of its own, its indent as typed, after the box's own two columns.
- *  - Inside a row every space is as typed, a typed tab as `drawnTo` reads it. A row's end is the box's padding, so spaces there are not compared.
- *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. Spaces
- *    at that join are not compared: the row's end hides them. A space lost or added exactly there cannot be seen.
+ *  - Inside a row every space is as typed, a typed tab as `drawnTo` reads it. Plain spaces at a row's end are not in the capture, so
+ *    they are not compared; any other space there is.
+ *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. That row
+ *    begins with the next word: a wrap drops the spaces typed at the join (every capture of Claude Code 2.1.300 that wraps) or leaves
+ *    them at the end of the row above. Where they filled that row first, the ones left over begin the next one, those and no more:
+ *    `goesOn`, by a row of the box's width less its own two columns. Any other space in front of the word is a person's. A plain space lost there, or added where the row above still has
+ *    room for it, is not in the capture.
  *  - A long line drawn as one bare paste chip is that chip's row (`renderedAsTyped` holds it to its place among the others).
  *  - A letter and its accent are the same text spelled as one character or as two (NFC), so both sides are read in one spelling.
  *  - `tail`: the first row in view may be anywhere in the text, for a box at its row limit.
@@ -1207,22 +1218,39 @@ function rowsAsTyped(ansiPane: string, typed: readonly string[], tail: boolean):
     const next = columnsOf(/^[ \t]+[^ \t]*/.exec(rest)?.[0] ?? '');
     return columnsOf(row) + next >= width - WRAP_SLACK;
   };
+  /** Where in `text` the row `seen` starts, when the row above it ended at `end`, the spaces typed at the join before `next`; -1: nowhere. */
+  const goesOn = (text: string, end: number, next: number, above: string, seen: string): number => {
+    const lead = seen.length - seen.trimStart().length;
+    if (lead === 0) return next;
+    const join = text.slice(end, next);
+    // A tab at the join may be drawn on both rows: as many columns as the typed spaces and tabs can take, and nothing but them.
+    if (join.includes('\t')) return /^[ \t]*$/.test(seen.slice(0, lead)) && columnsOf(seen.slice(0, lead)) <= columnsOf(join) ? next : -1;
+    const hidden = join.slice(0, join.length - lead);
+    if (lead > join.length || lessPadding(hidden) !== '') return -1;
+    const [least, most] = columnRange(above + hidden);
+    return least <= width - 2 && width - 2 <= most ? next - lead : -1;
+  };
   const from = (line: number, at: number): boolean => {
     let row = 0;
     for (; line < parts.length; line++, at = 0) {
       const text = parts[line]!;
       if (row >= rows.length) return false;
       if (text.length > PASTE_COLLAPSE_FLOOR && BARE_PASTE_CHIP.test(rows[row]!)) { row++; continue; }
-      for (let first = true; ; first = false) {
+      for (let end = -1; ;) {
         if (row >= rows.length) return false;
-        const seen = first ? rows[row]! : rows[row]!.trimStart();
-        const end = drawnTo(text, at, seen);
+        let seen = rows[row]!;
+        if (end !== -1) {
+          const next = text.length - text.slice(end).trimStart().length;
+          at = goesOn(text, end, next, rows[row - 1]!, seen);
+          if (at === -1) return false;
+          if (at === next) seen = seen.trimStart();
+        }
+        end = drawnTo(text, at, seen);
         if (end === -1) return false;
-        const rest = text.slice(end);
         row++;
-        if (rest.trim() === '') break;
+        const rest = text.slice(end);
+        if (/^[ \t]*$/.test(rest)) break;
         if (!wraps(rows[row - 1]!, rest)) return false;
-        at = text.length - rest.trimStart().length;
       }
     }
     // A last row that is exactly full leaves the caret on a blank one of its own.
@@ -1230,10 +1258,11 @@ function rowsAsTyped(ansiPane: string, typed: readonly string[], tail: boolean):
   };
   if (from(0, 0)) return true;
   if (!tail) return false;
-  const head = rows[0]!.trimStart();
+  const head = rows[0]!;
   for (let line = 0; line < parts.length; line++) {
     if (from(line, 0)) return true;
-    if (head !== '') for (let at = 1; at < parts[line]!.length; at++) if (from(line, at)) return true;
+    // The first row in view may go on from one above it that nobody sees: then no space begins it, but one a typed tab is drawn as.
+    if (head !== '') for (let at = 1; at < parts[line]!.length; at++) if ((!/^\s/.test(head) || parts[line]![at] === '\t') && from(line, at)) return true;
   }
   return false;
 }
@@ -1265,7 +1294,7 @@ function leftBy(queue: KeyedQueue): Map<string, string> {
 const rowsKey = (ansiPane: string): string => {
   const lines = ansiPane.split('\n');
   const span = boxSpanOf(lines);
-  return span === null || span.close === null ? '' : lines.slice(span.marker, span.close).map((row) => boxRowText(row).trimEnd()).join('\n');
+  return span === null || span.close === null ? '' : lines.slice(span.marker, span.close).map((row) => lessPadding(boxRowText(row))).join('\n');
 };
 
 /** `ownRenderedBox`'s submit proof: the box, read whole, still CONTAINS the tail
