@@ -21,6 +21,12 @@ Reproduce the stopped phase with generation 8 and an older open notice for gener
 
 Use the existing `SessionGenerationView.stoppedAt` field. The current server's `fleetGenerationOf` omits the step. Fleet owns supplying it. On first load without a local request, compare a degraded frame carrying `checks-failed` with absent and unknown steps, then send the same step on a renewing frame. Assert the reported reason appears only on the matching degraded frame and only once alongside a matching local outcome. Check the pending request, hold-off and independent warning. Leave server storage, authority and transport untouched.
 
+## Verification without a restart
+
+On `57828b893` the same degraded frame appeared both when a fresh check had opened and when the server could not ask one. In 16 disposable cases a subsequent fair Live check restored the existing generation without a host call. Neither the stopped phase nor an absent reason establishes that a check is available. Keep this distinction in the priority scenario.
+
+In `pwa/test/overlord-recovery-words.test.tsx` retain the stopped status, the separate safeguard and the alternative to renew. Replace the unconditional next-step expectation with exact expectations for Live, Shadow and a missing lane. Cover both binding and non-binding rows, pending work, a hold-off, no current session, a generic stop, a failed check and an unavailable conversation. Keep “renewal stopped” distinct from “session stopped”. Replay the same generation moving from degraded to active and check that the old advice clears while any independent limit remains. Confirm zero requests from reading the explanation, including after reconnect. Do not infer or display any card contents or verification answers.
+
 ## Delivery
 
 1. Confirm the plan and merge this specification via GitHub. Keep the branch. Agree the two scenario allocations with Fleet. This work can proceed with current authority readings while Fleet owns the separate server reason and single-session renewal paths. Coordinate the Waiting on you explanation in `ThroneModes.tsx` with #5819.

@@ -24,6 +24,10 @@ When the current stopped generation reports a recognised step, show the step in 
 
 Show a pending request before shadow-mode advice or a recommendation to renew. Retain the separate warning for two failed checks even alongside a pending request. A completed request does not clear that safeguard. In shadow, explain that recording a request starts no renewal. Preserve Off with no restrictions. Preserve the current outcome, session identity, stale-response handling and eligibility of every action.
 
+For a stopped renewal with a current Live reading and no pending request or hold, explain the chance to recover in place before offering another renewal. For example, “If this conversation is still running, Overlord may be able to verify it when it reads the handover card again. Renew requests a fresh conversation. Existing safeguards stay in place.” A fresh read can still leave too little evidence to check. A verified conversation does not prove a restart took place or that other restrictions lifted. Never ask the operator to supply answers or create notes to pass verification.
+
+When the mode is missing, say the console cannot confirm whether a live check can run. A stopped phase alone cannot identify an open check, a missing card, a failed launch or a particular item. Keep a known stop reason visible. Do not suggest waiting for the current conversation when the server says it cannot run. An ongoing request, disabled action or known hold keeps its own explanation first.
+
 This slice only explains evidence already in the console. It adds no polling, server fields, permissions, automatic retries or changes to renewal or the authority calculation. An unavailable reading alone cannot establish a failure or a recovery.
 
 ## Promise delta
@@ -40,7 +44,7 @@ capabilities: overlord-recovery
 | Scenario | Given | When | Then |
 | --- | --- | --- | --- |
 | TBD-recovery-reading | A load or generation restriction applies | The operator views the restriction in Settings, Authority details, a session result or a decision | Unavailable readings identify what could not be measured, a stopped generation makes no claim about an unverified notice, measured readings retain their explanation and lifted rows never claim an active failure |
-| TBD-recovery-priority | A renewal request is pending and a separate safeguard applies | The session shows a stopped renewal or shadow mode, or an older authority response arrives | The pending state stays first, the safeguard remains visible and no extra request is sent |
+| TBD-recovery-priority | A stopped generation with or without a pending request and a separate safeguard | Live, Shadow, an unknown mode or an older authority response appears | The pending state stays first, a free Live session explains possible verification in place, unknown mode makes no promise, the safeguard remains visible and no extra request is sent |
 
 ## Verification
 
