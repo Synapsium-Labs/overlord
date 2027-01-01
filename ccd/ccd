@@ -7350,10 +7350,12 @@ _ws_slug_valid() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{1,30}$ ]]; }
 # unrelated session `demo-quiet-basin`, which `ws-shed-deps` holds across a real removal and
 # the spawn gate asks; a wake would read it unlinked as free, so the shed also holds the row
 # marker `$REG/<id>.shedding`, which no alias glob reaches, and the gate fails closed on it
-# (DEPSSHED region).
+# (DEPSSHED region). A ninth, #5670: project `.conv-demo` + slug `quiet-basin` -> id
+# `.conv-demo-quiet-basin`, aliasing the CONVERSATION LOCK `$REG/.conv-demo-quiet-basin.lock`
+# of the unrelated session `demo-quiet-basin`, which every writer of its `.uuid` takes.
 #
-# NOT reachable this way, and this set IS the boundary — TWENTY-FIVE dot-prefixed
-# artifacts live under `$REG`; the eight above are reachable, these seventeen are
+# NOT reachable this way, and this set IS the boundary — TWENTY-SIX dot-prefixed
+# artifacts live under `$REG`; the nine above are reachable, these seventeen are
 # not. THE CARDINAL IS MEASURED NOW, and it had to be: this paragraph said
 # EIGHT about a tree that already held nine, because `.account-placement.lock`
 # landed with `ccrc account` and nothing here reds when prose drifts.
