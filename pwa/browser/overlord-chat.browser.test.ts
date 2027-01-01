@@ -859,6 +859,12 @@ it('Phone modes and both composers fit the visible keyboard viewport', async () 
   }
 }, 80000);
 
+// These replay assertions inspect the bound conversation. The history can
+// paint first and be replaced while the designation arrives (#5940).
+async function waitForBoundThrone(page: Page): Promise<void> {
+  await page.locator('[data-throne-head][data-ready]').waitFor({ state: 'attached', timeout: 15000 });
+}
+
 // @promise OVD-S156
 it('Structured replies and clean activity previews preserve evidence without external images', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
@@ -872,6 +878,7 @@ it('Structured replies and clean activity previews preserve evidence without ext
       const requests: string[] = [];
       page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       const answer = page.locator('.oc-reply-text');
       await answer.waitFor({ timeout: 15000 });
       expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
@@ -941,6 +948,7 @@ it('Keeps the warning and question visible on replay even when a tool count is r
     try {
       await page.goto(server!.origin + '/overlord');
       const reply = page.locator('.oc-reply');
+      await waitForBoundThrone(page);
       await reply.locator('strong').filter({ hasText: 'No changes made' }).waitFor({ timeout: 15000 });
       for (const text of [warning, question]) expect(await reply.getByText(text, { exact: true }).isVisible(), text).toBe(true);
       expect(await reply.getByRole('button', { name: /^1 tool call$/ }).count()).toBe(0);
@@ -957,23 +965,33 @@ it('Keeps uncertain, failed and operator-facing calls inline before and after re
     const cases = stale ? ['stale term'] : [
       'missing work', 'invalid offset', 'wrong count', 'cut input', 'cut output', 'failed',
       'ExitPlanMode', 'SendUserFile', 'reused first', 'reused again',
+      'duplicate result', 'failure then success', 'result before call', 'result after answer', 'result in next turn',
     ];
     const events: unknown[] = [];
     const entries = cases.map((reason, i) => {
-      const at = 5 * i;
+      const at = 7 * i;
       const step = 'Checking ' + reason;
       const answer = 'Reviewed ' + reason;
       const toolId = reason.startsWith('reused') ? 'same-call' : 'call-' + i;
       const name = reason === 'ExitPlanMode' || reason === 'SendUserFile' ? reason : 'Bash';
+      const result = { kind: 'tool_result', ts: ts(at + 2), toolId, text: reason, isError: reason === 'failed',
+        truncatedBytes: reason === 'cut output' ? 5 : 0 };
+      // The last result alone can look successful even when the stream does
+      // not prove a unique result between this call and this answer.
       events.push(
         { kind: 'user', uuid: 'open-' + i, ts: ts(at), text: 'Review ' + reason },
         { kind: 'assistant', uuid: 'step-' + i, ts: ts(at + 1), text: step },
+        ...(reason === 'result before call' ? [{ ...result, ts: ts(at + 1) }] : []),
         { kind: 'tool_use', uuid: 'step-' + i, ts: ts(at + 1), toolId, name,
           input: JSON.stringify({ command: 'echo ' + reason }), truncatedBytes: reason === 'cut input' ? 5 : 0 },
-        { kind: 'tool_result', ts: ts(at + 2), toolId, text: reason, isError: reason === 'failed',
-          truncatedBytes: reason === 'cut output' ? 5 : 0 },
-        { kind: 'assistant', uuid: 'answer-' + i, ts: ts(at + 3), text: answer },
       );
+      if (reason === 'duplicate result') events.push(result);
+      if (reason === 'failure then success') events.push({ ...result, isError: true, text: 'Failed' });
+      const late = reason === 'result after answer' || reason === 'result in next turn';
+      if (!late) events.push(result);
+      events.push({ kind: 'assistant', uuid: 'answer-' + i, ts: ts(at + 3), text: answer });
+      if (reason === 'result in next turn') events.push({ kind: 'user', uuid: 'next-' + i, ts: ts(at + 4), text: 'Next question' });
+      if (late) events.push({ ...result, ts: ts(at + 5) });
       const work = { answerAt: step.length + (reason === 'invalid offset' ? 3 : 2), toolCount: reason === 'wrong count' ? 2 : 1 };
       return replyEntry(101 + i, Date.parse(ts(at + 3)), {
         entryUuid: 'answer-' + i, text: step + '\n\n' + answer, ...(reason === 'missing work' ? {} : { work }),
@@ -1085,6 +1103,7 @@ it('Keeps warnings and answers together when a reply is cut or its work evidence
     });
     try {
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       for (const { warning } of cases) {
         const whole = page.locator('.oc-reply-text').filter({ hasText: warning });
         await whole.waitFor({ state: 'visible', timeout: 15000 });
