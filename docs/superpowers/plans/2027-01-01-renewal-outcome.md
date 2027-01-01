@@ -13,6 +13,12 @@ slice: renewal-outcome
 
 At e4b66de96, eight disposable cases exercised the session screen and its real notification host. Normal Live and Shadow controls agreed with the row. An unreadable reply announced a Live renewal. A dropped reply re-enabled Renew now. After navigation, both Live and Shadow answers for the previous session announced on the new screen. After a simulated renewal ended and a second press began, a late Shadow answer or transport error for the first press announced over the newer Requested row.
 
+### Distinguish a consumed request from a completed renewal
+
+In a disposable run on [the Fleet candidate](https://github.com/Synapsium-Labs/overlord/commit/a34301e511250a5135517eced1321dfb9173a7bf), the request cursor had passed the only press. After switching to Shadow and back, the generation still carried an operator trigger. With no intervening Shadow pass, a new attempt reached the host after twelve simulated minutes. With one Shadow pass it took one minute. With two it never reached the host during the observation. Reopening the store produced the same results. Clearing only the carried trigger in a disposable comparison stopped both stale calls.
+
+Check the opposite case too. A fresh press during an earlier automatic restart returned 200 and the cursor passed it, yet no call followed over 24 simulated minutes. The same press after the return to active reached the host. Verify the older press cannot claim the newer attempt and the newer press cannot inherit the earlier receipt. Keep the outcome unknown while the server cannot link the records. Neither elapsed time, a moved cursor nor a return to active proves a result. Repeat through the full cooldown with no press and a fresh press as controls. This comparison requires no live renewal.
+
 ## Order and ownership
 
 Fleet lands the scope readers, public revision, guarded route and #5983 outcome lookup on main first. The console sender follows. Fleet then enforces the guard against older clients. Keep activation off until enforcement and both the server and host restart guards are verified. Do not make delivery of the sender depend on final activation.
