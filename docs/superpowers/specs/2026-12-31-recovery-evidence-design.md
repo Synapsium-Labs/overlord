@@ -26,7 +26,7 @@ The [isolation explanation in Vision #56](https://github.com/Synapsium-Labs/over
 
 | Current reading | Explanation |
 | --- | --- |
-| Unmeasured | The server could not verify isolation. Show the reported limit and suggest checking the current isolation diagnostic. |
+| Unmeasured | The server could not verify isolation. Show the reported limit. Explain that the cause is unavailable here and suggest checking Authority again after Fleet verifies isolation. |
 | Standing | The isolation check found shared access. Show the limit and suggest reviewing service accounts and access to server storage. The precise cause is unavailable here. |
 | Lifted | The isolation check passed. Show that this condition no longer limits authority. Do not suggest that Full is available, the hosts are separate or a witness has verified the change. |
 | Missing or unfamiliar | Identify unavailable evidence. Never infer a pass or shared access from the condition name, a working connection or an unrelated warning. |
