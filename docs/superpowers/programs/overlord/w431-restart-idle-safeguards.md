@@ -17,10 +17,10 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   the log never says it was sent. After an ignored Enter: no second Enter, and "not confirmed". It is never tried again and never aimed
   at what came after. A draft this call had stashed is given back; a new process that holds no stash gets no key.
 - **The registry is asked too, last.** The session can run another conversation that no start has reported, so the conversation the registry
-  names is read together with every look at the pane that one of our keys can follow, and as the queue takes the line up
-  (`send.ts` `besideLook`). The read starts no earlier than that look and has 2 s (`renewalWiring.ts#registryUuidInTime`). Another name, no
-  row, a failed read or a late one stops the line. Nothing is awaited between the judgement and the key. A caller that gives the sender no
-  such question is served as before.
+  names is read before every look at the pane that one of our keys can follow, and as the queue takes the line up (`send.ts` `beforeLook`).
+  The read has 2 s (`renewalWiring.ts#registryUuidInTime`). Another name, no row, a failed read or a late one stops the line. Only when it
+  has answered is the pane captured, and that capture is the last thing awaited before the key, so an edit made while the registry was
+  read is seen. A caller that gives the sender no such question is served as before.
 - **A first prompt that only the registry stopped stays owed**, from the time it was first held:
   - Nothing typed: it is planned again.
   - Typed over a saved draft: our text is cleared, only when the whole box is ours, the draft is given back, and it is planned again.
@@ -44,7 +44,7 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 
 ### The change count of the switch
 
-- Migration 198, `renewal_scope_changes`, one row per scope. Its one writer is `renewalSwitchStore.ts#moveScopeMarkInTx`, inside the
+- Migration 198: `renewal_scope_changes`, one row per scope, and the column `continuity_generations.begunUnder`. The table's one writer is `renewalSwitchStore.ts#moveScopeMarkInTx`, inside the
   switch's own transaction. It only rises, and the same value written again moves nothing.
 - Today the only scope is `everyone`. A switch for one session takes a row of its own, and the read adds the counts.
 - The restart call reads it too.
@@ -76,9 +76,14 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **The Overlord's two route writes before its restart** (the account set, then the model class) get the same check, right before each and
   inside the serialised turn (`renewalActs.ts#lastCheck`, asked by `overlordRoutes.ts#overlordLanePortOf`): its own generation, the switch and its change
   count, the recorded starts, a replacement and the registry. Before, both went out when the target changed after the plan, and only the
-  restart was stopped. Held there: no further write, no restart, and the try is treated as a held call. Nothing is claimed for a call, with one
-  exception: a try held because renewal was switched is stored as refused at once, so the walk is not restarted under a switch it did
-  not begin under. The final check before the call stays.
+  restart was stopped. Held there: no further write, no restart, and the try is treated as a held call. It claims nothing and touches no
+  stored call. The final check before the call stays.
+- **A renewal is made only under the switch it began under** (#6002). The switch's change count is stored on the generation
+  (`continuity_generations.begunUnder`) in the one update that begins the live walk (`continuityStore.ts#stepGeneration`), and no later
+  pass, try, process or switch change writes it again. It is compared with the count as it stands when a restart is planned, before the
+  claim, before each of the two route writes and before the call. Another count, one that is not known, or one that cannot be read: no
+  write, no claim, no call. The walk then ends at the `clearing` deadline, as any other. Only a new renewal, begun after that, stores its
+  own count. Rows from before the column, and a renewal that an older build began, are not known, so they make no restart.
 - **Starts that cannot be read**, or the lane's place in them: no call, no failure, and the claim is taken back, so the try is not used
   up. The renewal's deadline still ends the wait.
 - **`releaseRenewCall` is a new writer of `continuity_renew_calls`**, in the store file that owns the table. It deletes one claimed row,
@@ -101,6 +106,11 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   they filled the row above first, and then exactly those left over (`typedRows.ts#rowsAsTyped`). Any other space in front of the word, a wide or
   a non-breaking one too, means the box is not ours: no Enter, no Ctrl-U, no clear, no typing again. Every capture of a wrapped box
   (2.1.300, 220 columns) drops the space at the join. That a longer run goes on into the next row is drawn in tests only.
+- **Only plain spaces and tabs may be out of sight at a wrap.** Any other typed space has to be seen on one of the two rows.
+- **A row break is a wrap only where the next word did not fit**, or within a long word its next letter (`typedRows.ts#ROW_MARGIN`, by the
+  pane's width). Where a character may be one column or two and the word may have fitted, the box is not ours. The captures fill 216 of 220
+  columns and wrap a word that would end at 218. None shows 217, and a word that would end there counts as wrapped, by ruling: refusing it
+  would stop between 16% and 60% of ordinary messages of several rows, by a count over the manual's prose at 120 to 220 columns.
 - **A typed tab** is one tab, or one to eight spaces, in the row (`typedRows.ts#drawnTo`). Spaces typed next to it still count on top.
 - **`ok` needs a later look** that shows the text gone. A box that still holds ANY 24 characters in a row of ours, our first ones included, is not
   "gone", nor one that holds the whole of a shorter text. The price: a person's next draft that shares 24 or more characters with ours,
@@ -139,15 +149,18 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 
 - **The registry right after a `/clear`.** It follows the running process by a later look, so for a moment it can still name the old
   conversation, and a line of ours can then be typed into the new one.
-- **A change after both answers and before the key.** The registry and the pane are read together, and the key follows at once, but not in
-  the same instant.
+- **A registry change during the one capture before the key.** The registry answers first, then the pane is captured, then the key follows.
+  Another conversation that is recorded while that capture is taken is not seen.
 - **Plain spaces at the end of a row.** tmux leaves them out of a capture, so a row that a person only added them to, or a row of them
   alone at the bottom of the box, looks unchanged.
 - **Between the look and the key** there is a short gap. A person who types in it can still be hit.
 - **Rows above the window** of a box at its row limit.
-- **A space lost where a row wraps, or added there while the row above still has room for it**, and a line break put in where a row is
-  full: both look like wrapping. If Claude Code leaves out every space at the start of a wrapped row, as its captures suggest, none
-  added there can be seen at all.
+- **A plain space lost where a row wraps, or added there while the row above still has room for it.** If Claude Code leaves out every space
+  at the start of a wrapped row, as its captures suggest, none added there can be seen at all.
+- **A line break in place of the space where a row really wraps**, or behind a last row that is full: it is drawn the same.
+- **A line break at the one column no capture shows** (217 of 220, the same place in any other width). Where a row does take 217, a person who
+  replaces the space exactly there by a line break, or adds an empty row behind a last row of 216, between our typing and our Enter, sends
+  our text with that break. A capture of a row of 217 would settle it.
 - **Spaces added or removed exactly at a typed tab**, up to eight.
 - **How a typed tab is really drawn.** No committed capture of a real pane shows one. A tab drawn as nothing or as something else is refused.
 
@@ -189,7 +202,8 @@ and leaves every other pane alone. It is a commit of its own, checked against th
 
 ## The checks that were broken once
 
-The checks listed here, about 190, were taken out or bent once, one at a time, in a scratch copy of the final code. Each turned at least one case red.
+The checks listed here, about 210, were taken out or bent once, one at a time, in a scratch copy of the code as it was when that check last
+changed. Each turned at least one case red.
 The list was made by hand from the diff, so a check that is not on it is not claimed. A run stopped after a few failures, so only "red" is
 recorded, not how many cases would fail.
 
@@ -204,14 +218,14 @@ recorded, not how many cases would fail.
 | Whole box | no look at all; no look before a second Enter; whitespace erased; a row may break anywhere; no closing rule accepted; the row limit refused; a long line drawn in full refused; an edited text reads as gone; offered to be sent when changed; "Send it" ignores what was left | `send-whole-box`, `send-cleanup-keys` |
 | Typed tab | every space loose; no upper bound; drawn as nothing; exact again | the same two |
 | Cleanup keys | a clear with nothing confirmed; a clear on any text once lines are confirmed; an attachment clear on any text; presses that go on over changed rows | the same two |
-| Found by the branch review | a chip with rows under it is offered; a short text is not looked for; only the text's end is looked for; a hidden row that scrolls in stops a clear; the box's end counts below the row limit; every alphabet counted two columns wide; one space before the next word; a joined pair of words read as two; one spelling of an accent; an indent left out of what "Send it" compares | the same two |
+| Found by the branch review | a chip with rows under it is offered; a short text is not looked for; only the text's end is looked for; a hidden row that scrolls in stops a clear; the box's end counts below the row limit; one spelling of an accent; an indent left out of what "Send it" compares | the same two |
 | | a dropped prompt's wait is never ended | `continuity-renewal-line-target` |
 | Mail lane | a clear with nothing confirmed; no look before a second Enter | `mail-send-keeps-both-texts` |
 | Is our text still there | the slow expression again; pieces from the 12th character on; pieces from the 3rd character on; "Send it" goes by the first 24 characters | `send-whole-box` |
 | Our own chip | no closing rule needed; a row under it is no matter; a chip in place of a line too short to be one | `send-whole-box`, `send-paste-chip` |
 | "Send it" | no closing rule needed; a chip nobody left is pressed; the record outlives its Enter | `send-whole-box` |
 | What a send left there | forgotten as the next send begins; an Enter, a clear, the stash key or typing does not forget it (one break each); not kept when a refused send gave the text back; not kept when a delivered one did | `send-whole-box` |
-| The Enter's look | no wait for our own typing; a second Enter waits too; a box out of view is not named; a session that ended is not named; a resumed text that left is not named; always `verify-failed`; a blank row after a full one refused; a blank row after any row accepted; no slack at a row's end; a slack of 20 | the sender's files |
+| The Enter's look | no wait for our own typing; a second Enter waits too; a box out of view is not named; a session that ended is not named; a resumed text that left is not named; always `verify-failed`; a blank row after a full one refused; a blank row after any row accepted | the sender's files |
 | Clean-up limits | 3 s for our own text; no limit for it; no limit for other text; no limit on the presses; one press a row, for a saved draft and for an attachment; a hidden row counts in a box that shows all its rows; one that did not finish goes on to the stash key | `send-cleanup-keys`, `send` |
 | Another conversation's start | no guard in the call; an unread place in the starts goes; a lost first start goes; a judged start still counts; an older start counts; a compaction counts; a resume of the same one counts; the try is used up | `continuity-renewal-start-receipt` |
 | The registry's conversation | not asked; not wired; its answer not counted; another conversation goes; no row goes; an unreadable row goes; a read that throws; an unread own start goes; compared with the newest start; unread settles the claim; read after the other readings | `continuity-renewal-start-receipt` |
@@ -220,10 +234,12 @@ recorded, not how many cases would fail.
 | Order of the last checks | eight swaps: of neighbours, of "not judged" with the wait's limit, and of the registry with the wait's limit | `continuity-renewal-start-receipt` |
 | The claim | an answered one is taken back too; a take-back that fails counts as waiting | `continuity-renewal-start-receipt` |
 | What the lane aims at | a stepped line aimed at the state before; at the round before; the second mint path gives no target | `continuity-renewal-line-target` |
-| The registry, before every key | not asked with a look; asked before the look; not asked at the queue; not judged; judged before what is stored; not told apart from a target that changed; another conversation, no row, or an unreadable row goes; no time limit; the timer left running; not asked for the reminder, the carry-on line, the continue nudge or the first prompt (one break each) | `continuity-renewal-line-target`, `send-before-typing` |
+| The registry, before every key | not asked with a look; asked beside the look, or after it; not asked before a clear; the Enter goes by the look that saw our typing; not asked at the queue; not judged; judged before what is stored; not told apart from a target that changed; another conversation, no row, or an unreadable row goes; no time limit; the timer left running; not asked for the reminder, the carry-on line, the continue nudge or the first prompt (one break each) | `continuity-renewal-line-target`, `send-before-typing` |
 | A prompt the registry stopped | over for good; its wait begins anew; typed again when it was left in the box; left in the box and not remembered, by the act or by the store; cleared and counted as left; a later look may type; a box nobody could judge ends the wait; any refusal keeps it; every look is logged | `continuity-renewal-line-target` |
 | The handover request | queued unasked; its keys not asked about; a stop counts an attempt; every mail of the session asked about; its subject alone asked about | `continuity-renewal-line-target`, `mail-send-keeps-both-texts` |
-| The two route writes | the set unasked; the class unasked; without the registry, its own generation, the switch, its change count, the recorded start or the replacement (one break each); a try held for the switch not spent | `continuity-owed-check` |
+| The two route writes | the set unasked; the class unasked; without the registry, its own generation, the switch, its change count, the recorded start or the replacement (one break each); a held try claims and answers | `continuity-owed-check` |
+| What a renewal began under | not stored; stored again at every step; an unread count stored as 0; an owed restart planned unasked, or withheld unsaid; claimed unasked; an unread row claimed; the last check does not ask, or goes by its own pass; a count not known, or not read, counts as unchanged; an older count will do | `continuity-renewal-began-under`, `continuity-owed-check` |
+| Where a row may break | any space may go at a wrap; anywhere; a word at the last column on record; one column of slack more; the unknown column refused; by the most columns; a wide letter as one; a mark as a column; no next letter within a word; a caret row under any row, or by the row less its spaces; no left-over spaces; a tab join of any width | `send-whole-box`, `send-cleanup-keys` |
 | A wrapped row | begins with any space; left-over spaces count wherever the row above ends; at a typed tab any width, any kind of space, or read as any other; a row ends in any space; a typed wide space may be missing; a space begins the first row in view | `send-whole-box`, `send-cleanup-keys` |
 | "Send it", the whole box | offered over several rows; presses on several rows; spaces ignored on a new server; a chip with spaces beside it | `send-whole-box`, `send-paste-chip` |
 | The question on its way | the doors' record of first prompts drops it; the session host drops it; an answer that throws counts as "go"; a stop after typing, or over an unread target, counts as no failure | `continuity-renewal-line-target` |
