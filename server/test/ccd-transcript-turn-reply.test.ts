@@ -971,46 +971,207 @@ for (const jq of jqBinaries()) {
   });
 }
 
+function workTurn(progress: string, identity: Rec): Rec[] {
+  return [
+    user(1, 'go'),
+    asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
+      content: [text(progress), toolUse('call1', { private: 'omit me' })] } }),
+    toolResult(3, 'call1', 'omit output'),
+    asst(4, [text('Ready'), text('Review first')]),
+  ].map((row, i) => ({ ...row, ...identity, parentUuid: i === 0 ? null : U(i) }));
+}
+
+const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '', session = U(20)) => {
+  const f = path.join(dir, `work-report-${seq++}.jsonl`);
+  writeFileSync(f, jsonl(source), 'utf8');
+  const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
+    '--arg', 'previous', previous, '--arg', 'replySession', session,
+    'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
+    { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
+  expect(r.status, r.stderr).toBe(0);
+  return JSON.parse(String(r.stdout)) as Rec;
+};
+
+const identity = { sessionId: U(20), generation: 1 };
+const progress = String.fromCodePoint(128994) + ' Checking';
+const complete = workTurn(progress, identity);
+// @promise OVD-S156
+it('requires the Stop session for a marked batch too', () => {
+  for (const jq of jqBinaries()) for (const id of ['', U(21)]) {
+    const row = workReport(jq)(complete, 512, '', id);
+    expect(row['text']).toBe(progress + '\n\nReady\n\nReview first');
+    expect(row).not.toHaveProperty('work');
+  }
+});
+const prior = [user(9, 'earlier prompt', identity), asst(10, [text('earlier answer')], identity)];
+
+// One block per row. The two calls can precede both results, or the first
+// result can arrive before the second call. Each result links to its own call.
+function splitTurn(parallel: boolean): Rec[] {
+  const base = (n: number, parent: number) => ({ uuid: U(n), parentUuid: U(parent), sessionId: U(20), isSidechain: false });
+  const block = (n: number, parent: number, part: Rec, final = false) => ({
+    ...base(n, parent), type: 'assistant', message: { id: final ? 'm2' : 'm1', type: 'message', role: 'assistant',
+      stop_reason: final ? 'end_turn' : 'tool_use', content: [part] },
+  });
+  const result = (n: number, parent: number, id: string) => ({
+    ...toolResult(n, id, 'omit output'), ...base(n, parent), sourceToolAssistantUUID: U(parent),
+  });
+  const second = block(7, parallel ? 5 : 6, toolUse('call2', { private: 'omit input' }));
+  const firstResult = result(6, 5, 'call1');
+  const thought = { type: 'thinking', thinking: 'omit thinking', signature: 'omit signature' };
+  return [
+    { ...user(1, 'go'), ...base(1, 10) },
+    { ...base(2, 1), type: 'attachment', attachment: { type: 'environment' } },
+    block(3, 2, thought), block(4, 3, text(progress)), block(5, 4, toolUse('call1', {})),
+    { type: 'call-started', sessionId: U(20), toolUseId: 'call1' },
+    ...(parallel ? [second, firstResult] : [firstResult, second]),
+    result(8, 7, 'call2'),
+    { ...base(9, 8), type: 'attachment', attachment: { type: 'prompt_snapshot' } },
+    block(11, 9, thought, true), block(12, 11, text('Ready'), true),
+  ];
+}
+
+// @promise OVD-S156
+it('Requires intact split rows and the current Stop session before reporting a count', () => {
+  const binaries = jqBinaries();
+  expect(binaries.length).toBeGreaterThan(0);
+  for (const jq of binaries) for (const parallel of [false, true]) {
+    const read = workReport(jq);
+    const rows = splitTurn(parallel);
+    const without = (n: number, field: string) => rows.map(r => {
+      const copy = { ...r };
+      if (r['uuid'] === U(n)) delete copy[field];
+      return copy;
+    });
+    for (const id of ['', U(21)]) expect(read(rows, 512, '', id)).not.toHaveProperty('work');
+    for (const broken of [
+      ...[[7], [8], [7, 8], [9]].map(ids => rows.filter(r => !ids.some(n => r['uuid'] === U(n)))),
+      without(7, 'parentUuid'), without(8, 'parentUuid'), without(8, 'sourceToolAssistantUUID'),
+      rows.map(r => r['uuid'] === U(7) || r['uuid'] === U(8)
+        ? JSON.parse(JSON.stringify(r).replace('call2', 'call1')) as Rec : r),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, parentUuid: U(5) } : r),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, sourceToolAssistantUUID: U(5) } : r),
+      rows.map(r => r['uuid'] === U(7) ? { ...r, sessionId: U(21) } : r),
+      rows.map(r => r['uuid'] === U(9) ? { ...r, type: 'system', subtype: 'compact_boundary', parentUuid: null } : r),
+      rows.map(r => r['uuid'] === U(8) ? { ...r, message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'call2', is_error: true, content: 'failed' }] } } : r),
+    ]) {
+      const row = read(broken, 512, '', U(20));
+      expect(row['text']).toBe(progress + '\n\nReady');
+      expect(row).not.toHaveProperty('work');
+    }
+    expect(read(rows.slice(0, -1), 512, '', U(20))).not.toHaveProperty('work');
+  }
+});
+
+// @promise OVD-S156
+it.fails('Counts both orders of linked split calls without copying any inputs, outputs or thinking', () => {
+  const evidence = [];
+  for (const jq of jqBinaries()) for (const parallel of [false, true]) {
+    const row = workReport(jq)(splitTurn(parallel), 512, '', U(20));
+    expect(row).toMatchObject({ entryUuid: U(12), text: progress + '\n\nReady' });
+    expect(JSON.stringify(row)).not.toContain('omit');
+    evidence.push(row['work']);
+  }
+  expect(evidence.length).toBeGreaterThanOrEqual(2);
+  for (const work of evidence) expect(work).toEqual({ answerAt: 12, toolCount: 2 });
+});
+
+function expectUnfolded(source: Array<Rec | string>): void {
+  const binaries = jqBinaries();
+  expect(binaries.length).toBeGreaterThan(0);
+  for (const jq of binaries) {
+    const row = workReport(jq)(source, 512);
+    expect(row).toMatchObject({ entryUuid: U(4), text: progress + '\n\nReady\n\nReview first' });
+    expect(row).not.toHaveProperty('work');
+    expect(JSON.stringify(row)).not.toContain('omit');
+  }
+}
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when both identifiers are missing', () => {
+  expectUnfolded(workTurn(progress, {}));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the generation is missing', () => {
+  expectUnfolded(workTurn(progress, { sessionId: identity.sessionId }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold when the session is missing', () => {
+  expectUnfolded(workTurn(progress, { generation: identity.generation }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for an empty session and null generation', () => {
+  expectUnfolded(workTurn(progress, { sessionId: '', generation: null }));
+});
+
+// @promise OVD-S156
+it('Preserves the entire reply without a fold for a malformed interior row', () => {
+  expectUnfolded([...complete.slice(0, 2), '{"type":"assistant",', ...complete.slice(2)]);
+});
+
+// @promise OVD-S156
+it('Keeps the full reply when a missing pair leaves no verifiable predecessor', () => {
+  // The remaining call and result still match one another. A count based
+  // only on those survivors would pass even if a whole batch went missing.
+  const unlinked = complete.map(row => {
+    const copy = { ...row };
+    delete copy['parentUuid'];
+    return copy;
+  });
+  expectUnfolded(unlinked);
+  for (const i of [1, 2, 3]) {
+    expectUnfolded(complete.map((row, at) => at === i ? unlinked[at]! : row));
+    expectUnfolded(complete.map((row, at) => at === i ? { ...row, parentUuid: U(17) } : row));
+  }
+});
+
+// @promise OVD-S156
+it('Keeps warnings visible without verified identity', () => {
+  const warning = 'Approval required before restarting';
+  for (const jq of jqBinaries()) {
+    const readReport = workReport(jq);
+    const row = readReport(workTurn(warning, {}), 512);
+    expect(row).toMatchObject({ entryUuid: U(4), text: warning + '\n\nReady\n\nReview first' });
+    expect(row).not.toHaveProperty('work');
+  }
+});
+
+// @promise OVD-S156
+it('Rejects a fold on a truncated reply, incomplete tool chain or ambiguous opening', () => {
+  for (const jq of jqBinaries()) {
+    const readReport = workReport(jq);
+    expect(readReport(complete, 16)).not.toHaveProperty('work');
+    expect(readReport(complete.slice(0, 3), 512)).not.toHaveProperty('work');
+    expect(readReport(complete.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
+    for (const opening of [[], [user(11, 'extra', identity), complete[0]!], [user(2, 'duplicate id', identity)],
+      [user(1, 'different generation', { ...identity, generation: 2 })],
+      [user(1, 'different session', { ...identity, sessionId: U(21) })]]) {
+      const ambiguous = readReport([...prior, ...opening, ...complete.slice(1)], 512, U(10));
+      expect(ambiguous['text']).toBe(progress + '\n\nReady\n\nReview first');
+      expect(ambiguous).not.toHaveProperty('work');
+    }
+  }
+});
+
 // @promise OVD-S156
 it.fails('Reports a scalar boundary only for complete verified work before the final message', () => {
   const evidence = [];
   for (const jq of jqBinaries()) {
-    const rows = [
-      user(1, 'go'),
-      asst(2, [], { message: { role: 'assistant', phase: 'commentary', stop_reason: 'tool_use',
-        content: [text(String.fromCodePoint(128994) + ' Checking'), toolUse('call1', { private: 'omit me' })] } }),
-      toolResult(3, 'call1', 'omit output'),
-      asst(4, [text('Ready'), text('Review first')]),
-    ];
-    const readReport = (source: Rec[], limit: number, previous = '') => {
-      const f = path.join(dir, 'work-report.jsonl');
-      writeFileSync(f, jsonl(source), 'utf8');
-      const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
-        '--arg', 'previous', previous,
-        'include "transcript"; reply_report(.; $previous; "lane-a"; 111; 222; $cap)', f],
-        { encoding: 'utf8', timeout: 60000, env: ghContainedEnv(dir) });
-      expect(r.status, r.stderr).toBe(0);
-      return JSON.parse(String(r.stdout)) as Rec;
-    };
+    const rows = complete;
+    const readReport = workReport(jq);
     const row = readReport(rows, 512);
     expect(row['text']).toBe(String.fromCodePoint(128994) + ' Checking\n\nReady\n\nReview first');
     expect(JSON.stringify(row)).not.toContain('omit');
-    expect(readReport(rows, 16)).not.toHaveProperty('work');
-    expect(readReport(rows.slice(0, 3), 512)).not.toHaveProperty('work');
-    expect(readReport(rows.filter((_, i) => i !== 2), 512)).not.toHaveProperty('work');
     // Stop normally supplies the last reply key. Its row precedes the next
     // prompt, whereas a key missing from the tail falls back to that prompt.
-    const prior = [user(9, 'earlier prompt'), asst(10, [text('earlier answer')])];
     const keyed = readReport([...prior, ...rows], 512, U(10));
     expect(keyed).toMatchObject({ entryUuid: U(4), text: row['text'], opener: 'prompt' });
     const fallback = readReport(rows, 512, U(10));
     expect(fallback['text']).toBe(row['text']);
-    for (const opening of [[], [user(11, 'extra'), rows[0]!], [user(2, 'duplicate id')],
-      [user(1, 'different generation', { generation: 2 })]]) {
-      const ambiguous = readReport([...prior, ...opening, ...rows.slice(1)], 512, U(10));
-      expect(ambiguous['text']).toBe(row['text']);
-      expect(ambiguous).not.toHaveProperty('work');
-    }
     evidence.push(row['work'], keyed['work'], fallback['work']);
   }
   expect(evidence).toContainEqual({ answerAt: 12, toolCount: 1 });
