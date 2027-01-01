@@ -1,0 +1,40 @@
+# Preserve verified advice across visits
+
+[Issue #5819](https://github.com/Synapsium-Labs/overlord/issues/5819) · [Vision #56](https://github.com/Synapsium-Labs/overlord-vision/pull/56) · [Specification](../specs/2027-01-01-decision-reply-evidence-design.md)
+
+## Slices
+
+```horkos-slices
+slice: advice-origin
+  scenarios: TBD-advice-origin, TBD-advice-replay
+slice: advice-links
+  scenarios: TBD-advice-links, TBD-advice-retention
+slice: advice-return
+  scenarios: TBD-advice-return, TBD-advice-focus
+```
+
+## Baseline
+
+On `e4b66de96`, the operator store reads a pickup window in `server/src/operatorModel/store.ts` and persists one reply ID from `shared/operatorMessages.ts`. The rule at line 421 falls back to the newest pickup when no named ID verifies. Nineteen focused cases in `server/test/operator-model-replies.test.ts` passed, including this fallback and its privacy controls. The hook collects candidate IDs from nudges in `ccd/lib/transcript.jq`. A candidate or a verified turn boundary alone cannot establish the decision. The review in `pwa/src/overlord/ThroneModes.tsx` keeps message IDs in memory and reads the last row to track progress.
+
+## Before delivery
+
+Confirm the identity contract with Fleet. Coordinate with the selection and delivery work in #5819 and the turn evidence in #5810. Fleet owns request routing, acknowledgement and resolution under #6020, #5982 and #5987. Keep this work confined to the operator's private advice. Obtain product plan approval and merge the specification through its own PR. Agree scenario allocation with Fleet for each slice. Use the pinned kit and pin only the delta. Each slice gets a tests PR from updated main, followed by an implementation PR after those tests merge. Preflight each head, review hosted findings separately, run required CI and use the normal queue. Keep the capability unavailable until the server supports both writing and reading the evidence.
+
+## Record the origin
+
+1. Map authoritative decision sources alongside `fleetReview.ts`. Pair each supported kind with a current and a superseded example. Compare equal IDs across kinds, replaced session questions, term changes during a send and a missing source. Use synthetic records only.
+2. Exercise the real prompt route, private store and existing send deduplication. Drop responses before and after recording. Repeat a key with changed selection, privacy, operator or destination, then send identical text deliberately with a fresh key. Prove one receipt per intended send, one queued notification, no orphan on rollback and no decision action. Keep existing unlinked-client cases.
+3. Add checked advice identity at the existing prompt boundary and private insert. Keep the record and link atomic, respect serialisation by the source owner and fail closed when that owner cannot establish freshness. Recheck the private database migration and older reader behaviour.
+
+## Verify links
+
+1. Trace a synthetic named question from its server delivery through the hook and reply record. Require corroboration for each candidate from the authoritative delivery record and the specific turn. If the existing path cannot establish provenance, withhold the link and agree the missing evidence with Fleet before enabling it. Never parse generated prose or assume a reply answers everything picked up.
+2. Pair two questions with an earlier reply arriving last. Exercise a complete same-revision set, mixed revisions, a wrong session or term, unknown or cut IDs, duplicate reports, pickup-only linkage and a carried private result. Verify ordinary privacy behaviour in the legacy tests unchanged. Remove each check in isolation to prove the new cases detect it.
+3. Write links atomically in the private store. Project only permitted links through bounded readers. Exercise reply pagination, event replay, retention, erasure, downgrade and reopen. Compare private readers and authorised wire output, including old rows and missing pages. Verify the same evidence through the real composed server before enabling linked sends.
+
+## Return to the discussion
+
+1. Compose the confirmed links and per-question progress in the existing review. Keep the first delivery's selection, privacy, queue and retry behaviour. Use the existing event refresh and prove zero background polling or implicit sends. Verify capability absence, failure, stale results, an erased row and recovery after reconnect.
+2. In both skins exercise a fresh load, two interleaved sends, mixed decisions, an older page and a late answer during navigation. Check a short phone with the keyboard visible, a 1440 px desktop and a 2560 px widescreen. Verify focus, scroll anchoring, reduced motion, screen reader announcement, one-tap jump and return. Present browser renders before the UI merge.
+3. Verify a synthetic question through the actual composed service to its verified answer after remount. Confirm the original decision remains open. Separately coordinate Fleet's end-to-end decision action evidence. Keep live controls unchanged.
