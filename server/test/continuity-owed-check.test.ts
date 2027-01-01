@@ -1036,10 +1036,10 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     const f = await clearing(); await f.send(); f.s.db.exec(lost); expect([f.gen()!.state, f.level()]).toEqual(['clearing', 'chat']); await f.close();
   });
 
-  it('no call goes out once renewal is off: one planned before the switch-off is answered as refused, nothing is owed and the walk ends on the next pass', async () => {
+  it('no call goes out once renewal is off: one planned before the switch-off is not claimed, nothing is owed and the walk ends on the next pass', async () => {
     for (const id of [OVERLORD, COORDINATOR]) {
       const f = await clearing(':memory:', id); f.turn('shadow'); await f.act();
-      expect([f.calls(), answers(f), f.gen()!.state, f.gen()!.hostEnded], id).toEqual([0, ['refused'], 'clearing', false]);
+      expect([f.calls(), answers(f), f.gen()!.state, f.gen()!.hostEnded], id).toEqual([0, [], 'clearing', false]);
       if (id === OVERLORD) expect(seen(f)).toEqual(FULL); else f.pass();
       expect(f.gen(), id).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false }); expect(f.degraded).toEqual([]);
       await f.close();
@@ -1050,7 +1050,7 @@ describe('renewal switched off, or the Overlord retired, while a renewal\'s call
     const f = await clearing(); f.turn('shadow'); await f.act(); f.turn('live');
     // Until the limit the walk stands, and no second call is planned for it.
     for (let i = 0; i < 3; i += 1) { f.pass(); expect(f.planned().filter((p) => p.act.kind === 'renew'), `pass ${i + 1}`).toEqual([]); await f.act(); }
-    expect([f.calls(), answers(f), f.gen()!.state, f.level(), f.s.liveCheck().state]).toEqual([0, ['refused'], 'clearing', 'full', 'passed']);
+    expect([f.calls(), answers(f), f.gen()!.state, f.level(), f.s.liveCheck().state]).toEqual([0, [], 'clearing', 'full', 'passed']);
     f.wait(3_600_000); f.pass();
     expect(f.gen()).toMatchObject({ state: 'active', walk: null, proven: true, hostEnded: false });
     expect([f.calls(), f.degraded, seen(f)]).toEqual([0, [], FULL]);
