@@ -72,12 +72,12 @@ One new function, `_conv_name`, becomes the only code that writes the name. Its 
 |---|---|---|
 | `_sync_uuid` | The pane's pid and its live record | The pane still runs a process whose record names the same id and no background job. Asked before the operator's choices are kept, and again directly before the write |
 | `_ci_bg_follow` | The background worker's record | The same worker's record still names the same job and id |
-| `_follow_continued_in` | The transcript's `continued-in` record. It may have been read on an earlier tick | The transcript is read under the lock, and must name this successor. Its size and time prove nothing: another successor can be written with the same length in the same second |
+| `_follow_continued_in` | The transcript's `continued-in` record. It may have been read on an earlier tick | The end of the transcript, from which the successor was read, is read again and is the same byte for byte. Its size and time prove nothing: another successor can be written with the same length in the same second |
 | `_ci_resume_follow` | The whole chain of `continued-in` records | The chain still ends on the same id |
 | `cmd_start`, `cmd_ws_add` | None: the id was minted by this call | Only the name, which must still be empty |
 | `cmd_hibernate` | None: the new id was minted, and the old one is the id this restart ended | Only the name |
 
-**The pending hop.** A transcript can name a successor that is not written yet. The tick then remembers it, and hops once it appears. Before that hop it reads the transcript again, under the lock. If the transcript names another successor, names none, or cannot be read, the tick drops what it remembered and writes no name. The next tick starts again from the transcript. A hop on the tick that first reads the successor needs no second read, because that read is already made under the lock.
+**The pending hop.** A transcript can name a successor that is not written yet. The tick then remembers it with the end of the transcript that named it, and hops once it appears. **Every** hop compares that end with the transcript again, byte for byte and under the lock, also on the tick that first reads the successor. If it differs or cannot be read, the tick writes no name and drops what it remembered: the pending hop, and the note that this transcript was already read (`_CI_DONE`). Without the second part, a transcript with the same size and time would never be read again. The next tick starts again from the transcript.
 
 The second check costs nothing on a quiet tick. It runs only when there is a name to write, or when a transcript that has changed is read.
 
@@ -95,6 +95,7 @@ The second check costs nothing on a quiet tick. It runs only when there is a nam
 - Only then is the worktree removed, still without force, and after it the branch, only while it points at that commit. On any doubt **both** stay, and the message names both and the command that adopts them.
 - If the row has meanwhile been given a name by someone else, its fields stay as well.
 - The compactions lock, which guards the row's generation, is taken after the worktree is made, today as well. Its refusal says that nothing was created, which is not true. That refusal gets the same undo, and so does a generation that cannot be written.
+- The undo covers only the refusals this change adds or changes: the name, the compactions lock and the generation. Three later refusals of `cmd_ws_add` stay as they are, outside this change: the accounts file cannot be read, the named account no longer qualifies, and no account is left. They keep the worktree and the branch on purpose, and name the command that adopts them.
 - `cmd_start` removes only the fields that this call added. A row that already had some of them keeps those.
 
 | Who | How it waits | If it cannot write |
@@ -105,7 +106,7 @@ The second check costs nothing on a quiet tick. It runs only when there is a nam
 | `cmd_start` for a row with no name, `cmd_ws_add` | Up to 20 s | Refuses, and says that nothing was created and that the command can be run again. After a failed write: undone, as above |
 | The fresh restart's own writes, and its last answer | Uses the lock it holds, or waits up to 20 s | Writes nothing more, and answers as section e says |
 
-**Held twice by the restart.** First from just before the turn marker is read until the new id is written, so it covers the account pick, the comparison, the journal row, the stop and the kill. Then from the end of the wake until the restart exits. It is released in between, because a spawn that resumes a conversation takes it. The compactions lock is never held by the restart at all, so the spawn always gets it and the new session keeps its generation.
+**Held twice by the restart.** First from just before the turn marker is read until just before the wake. So it covers the account pick, the comparison, the journal row, the stop, the kill and, with `--fresh`, the write of the new id. A plain `--roll` writes no new id, and its first hold ends at the same place. Then from the end of the wake until the restart exits. It is released in between, because a spawn that resumes a conversation takes it. The compactions lock is never held by the restart at all, so the spawn always gets it and the new session keeps its generation.
 
 **No deadlock.** The tick never waits, so stopping the unit, in the act or in a put-back, never waits on a supervisor that waits on us. The restart waits for no other lock while it holds this one, in either hold. `cmd_ws_add`, and `cmd_start` for a row with no name, take the compactions lock of the same id while they hold this one. That wait has its own limit of 5 s, and a session with no name has no hook or spawn that could hold it. The release is an explicit unlock, so a child that inherited the descriptor cannot keep it; if `ccd` is killed, the kernel frees it when its short-lived children exit.
 
@@ -167,12 +168,13 @@ After the wake, and before any other write, the restart takes the lock again and
 | Exit | What is proven | What the caller may do |
 |---|---|---|
 | 4 | The old conversation is back in the registry, and asleep | The renewal ends. No second try |
+| 6 | The kill failed: the old pane is still alive, its unit is stopped and the sleep marker is written. Nothing was started | Nothing by itself. A second try is refused `conversation-locked`, because the session has no supervisor now |
 | 7 | The registry names the old conversation again. **Not** that it runs | Try again |
 | 8 | Nothing: where the session stands is not known | Never try again |
 
 **Why exit 7 allows another try.** Only because of that name: a second call is checked against it from the start, and is refused if the live process runs anything else. Exit 7 says nothing about what runs now, and no caller may report the old conversation as running because of it.
 
-**A put-back is proven.** Exits 4 and 7 are given only after the registry has been read again, still under the lock, and names the old id. The account this restart moved must be back too. If another command has moved the account since, its choice stands, as today. Exit 4 also needs the sleep marker written, the unit stopped and no live pane. A write that reports success is not proof.
+**A put-back is proven.** Exits 4 and 7 are given only after the registry has been read again, still under the lock, and names the old id. The account this restart moved must be back too. If another command has moved the account since, its choice stands, and the exit stays the same. On `main` only the arm of exit 7 checks this. The arm of exit 4, and the attempt made when the session cannot be put back to sleep, write the old account over the newer choice. Both gain the same check. Exit 4 also needs the sleep marker written, the unit stopped and no live pane. A write that reports success is not proof.
 
 **The unknown answer:**
 
@@ -187,7 +189,7 @@ Both write a `failed` journal row with the word `roll-name-unowned`, and a line 
 
 When the registry names another conversation, the id, the account, `.fresh`, `.woke` and `.hibernated` stay as they stand, and neither the unit nor the pane is stopped: by then they may belong to the newer conversation. A left-over `.fresh` is harmless. The next spawn uses it only if it equals the id the registry names, and otherwise removes it and says so, as it does today with any stale marker.
 
-**How today's server reads each exit**, in `ccdSessionHost.ts` and `renewAnswerEvent` in `renewalFeed.ts`. The server half must add the last row:
+**How today's server reads each exit**, in `ccdSessionHost.ts` and `renewAnswerEvent` in `renewalFeed.ts`. The server half must add the last row. It must also change what `renewalFeed.ts` says for exit 7: today it reports that the session keeps working on its old conversation, which that exit does not prove.
 
 | Exit | Server's word | What it does |
 |---|---|---|
@@ -218,6 +220,7 @@ The caller must send the conversation its renewal **began** with. It must never 
 - **A writer's source can change just after its second check.** The source is Claude Code's own file, and nothing can lock it. What is left is the time of one file write. The next tick reads the source again.
 - **A plain `--roll`** resumes whatever the registry names when it wakes. If a `/clear` fell in that window and the tick recorded it after release, the newer conversation is the one resumed.
 - **A file put into a new worktree between the undo's status read and its removal.** Git still refuses a file it lists. An ignored one that appears in that moment would go.
+- **Three later refusals of `cmd_ws_add`**, all about the account, still leave the worktree and the branch, with the command that adopts them. That is today's design, and this change does not touch it.
 - **Removing a session** deletes the name without this lock. A removal before the comparison refuses the restart. One after it can still race, as today.
 - **A hand edit** of the registry takes no lock.
 - **Another fault in `ccd`**, which this change leaves alone: `_ci_rec_live`, the check of whether a background worker still runs, compares a record's start time in the older form only. It has its own ticket.
@@ -273,6 +276,8 @@ All in fixture homes, in `server/test/ccd-hibernate-expect-uuid.test.ts`.
 - The expected, registry and live ids missing, malformed and different.
 - The name changed after a true receipt, with the real wake and spawn: never success, one launch of the minted id, and its generation kept. The name changed just before the new id is written, and changed, removed or locked with no receipt and after a failed wake: nothing put back. Each answers 8 with the flag and 5 without it. The unchanged controls keep 0, 7 and 4 both ways.
 - Only the write that puts the old name back fails, and only the one that puts the account back: with no receipt and after a failed wake, 8 with the flag and 5 without it. A session that cannot be put back to sleep: the same two answers.
+- The account moved by another command during the restart, with no receipt, after a failed wake, and when the session cannot be put back to sleep: its choice stands and the exit is the same. The control is an account nobody moved, which goes back.
+- A kill that fails: exit 6 and no launch, and a second guarded call is refused `conversation-locked`, with no launch.
 - `ws-add` and a new `start` refused on the lock: no worktree, branch or registry row is left. With the lock released, the same command succeeds and the session starts once. A slug taken while `ws-add` waited for the lock: refused, and what took it is untouched.
 - The write of the name failing in each of them: this call's worktree, branch and fields are gone, and the same command then succeeds. Kept, with the worktree and the branch both named: an ignored file, an untracked file under `status.showUntrackedFiles=no`, a status that cannot be read, a directory that is not the one this call made, and a branch that moved. A field that stood before is kept too. The control is a clean worktree.
 - `ws-add` refused on the compactions lock: the same undo, and the same command succeeds once it is free.
