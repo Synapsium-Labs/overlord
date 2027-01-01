@@ -23,6 +23,7 @@ Read and run on `main` at `e4b66de96a`, in fixture homes.
 | With no receipt (exit 7) and after a failed wake (exit 4), the old id is written over a newer name. | Run |
 | None of them takes a lock, and each decides on an id it read earlier. | Code |
 | While the restart would hold the lock, the only other lock it can reach is the journal's rotation lock, which is `flock -n` and never waits. | A call-graph walk over `ccd/ccd` and `ccd/lib` |
+| All 26 live session records on a working host, from eight builds (2.1.339 to 2.1.358), carry a `procStart` equal to field 22 of `/proc/<pid>/stat`. None equals what `ps -o lstart=` prints, which is the only form `ccd` compares a record with today. So a comparison with `ps` alone would refuse every one of these sessions. | Read on live records |
 | `_sync_uuid` reads the operator's `/model` and `/effort` choices just before it writes. That reader took 0.02 s on a 106 MB transcript with no such command in it. | Run |
 
 A first implementation added the lock and the comparison. Its review reproduced four more faults. Each has a rule in section 2:
@@ -104,10 +105,10 @@ It is the line directly before the journal row, after the account pick and insid
 
 - The whole file is one JSON object. A record cut short while it was written does not count.
 - Its `pid` is the pane's pid.
-- Its `procStart` is present and equals the start time that `ps` gives for that pid now. Claude Code writes this field and makes the same comparison itself.
+- Its `procStart` is present and equals that process's start time now. Current Claude Code builds on Linux write the kernel's start ticks, field 22 of `/proc/<pid>/stat`. An earlier build wrote what `ps -o lstart=` prints. Either form is accepted, because either one names exactly one start of that pid.
 - Its `sessionId` is a well-formed id.
 
-`ccd`'s other readers of these records accept one with no `procStart`, or a pid that `ps` prints nothing for. They ask whether a worker might still be alive, and there "cannot tell" must not read as dead. Here "cannot tell" must not end a conversation, so the two rules differ on purpose.
+`ccd`'s other readers of these records accept one with no `procStart`, or a process whose start time cannot be read. They ask whether a worker might still be alive, and there "cannot tell" must not read as dead. Here "cannot tell" must not end a conversation, so the two rules differ on purpose.
 
 The live id is not read a second time before the stop. About 200 ms pass between the comparison and the unit's stop, and they are spent on the journal row, the operator's kept choices and the sleep marker. The read itself is cheap. But a refusal at that point would leave a journalled stop that did not happen, and the journal row must come first: it is what tells the server that the stop was deliberate.
 
@@ -210,7 +211,7 @@ All in fixture homes, in `server/test/ccd-hibernate-expect-uuid.test.ts`.
 
 - The reproduction, once as a coordinator and once as an Overlord; and the same swap without the flag, which keeps today's result.
 - The registry or live id swapped at each step before the comparison: refused, nothing touched.
-- The live record with another pid, with an old `procStart`, with none, and without its final brace: refused, no kill and no launch. The control is the running process's own record.
+- The live record with another pid, with an old `procStart`, with none, and without its final brace: refused, no kill and no launch. The controls are the running process's own record, with its start time in each of the two forms.
 - The real `_sync_uuid`, in its own process, at each step from the comparison to the kill: it writes nothing, and the restart is of the checked conversation.
 - Each writer that has a source: the name changed after the source was read, and the source changed after that. It writes nothing, and `_sync_uuid` keeps no operator choice. The unchanged controls write.
 - The lock held, unusable, and with no `flock`; each writer skipping or waiting, then writing.
