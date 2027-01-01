@@ -240,6 +240,29 @@ describe('the order the last checks count in', () => {
   });
 });
 
+describe.each(['coordinator', 'overlord'] as const)('the claim of a call: the %s', (who) => {
+  it.each([1, 2] as const)('try %i: stands, unanswered, before the call goes out, and with no claim stored there is no call', async (tryN) => {
+    const w = await targetWorld(who); const p = await planned(w, tryN); const made = w.calls.length; const prior = answers(w); const seen: unknown[] = [];
+    w.x.ccd = () => { seen.push(answers(w)); return ccd(0); };
+    await w.act(p); expect(seen).toEqual([[...prior, null]]); expect(w.calls).toHaveLength(made + 1);
+    w.close();
+    const u = await targetWorld(who); const q = await planned(u, tryN); const before = u.calls.length;
+    u.sql("CREATE TRIGGER t BEFORE INSERT ON continuity_renew_calls BEGIN SELECT RAISE(ABORT, 'x'); END");
+    await u.act(q); expect(u.calls).toHaveLength(before); expect(u.logs.join('\n')).toContain(`try ${tryN} not made: its claim could not be written`);
+    u.close();
+  });
+
+  it.each([1, 2] as const)('try %i: claimed by a process that died before the answer, it is never made again, here or after a restart', async (tryN) => {
+    for (const fresh of [false, true]) {
+      const w = await targetWorld(who); const p = await planned(w, tryN); const g = w.gen(); const made = w.calls.length;
+      expect(w.s.claimRenewCall({ generationId: g.id, episode: g.enteredAt, try: tryN }, g.enteredAt)).toEqual({ ok: true, claimed: true });
+      if (fresh) await w.reopen();
+      await w.act(p); expect(w.calls).toHaveLength(made); expect(w.plan().filter((a) => a.act.kind === 'renew' && a.act.try === tryN)).toEqual([]);
+      w.close();
+    }
+  });
+});
+
 describe('the claim of a call that was not made', () => {
   it('a claim that cannot be taken back stays unanswered, and that is said', async () => {
     const w = await targetWorld('coordinator'); const p = await planned(w, 1);
