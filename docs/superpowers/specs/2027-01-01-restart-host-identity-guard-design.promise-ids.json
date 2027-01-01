@@ -1,0 +1,72 @@
+{
+  "base": "8dd25b430252ed0184c722f1098886b2d1abaab6",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "renewal-checks",
+      "id": "TBD-guarded-restart",
+      "tbd": "TBD-guarded-restart"
+    },
+    {
+      "capability": "renewal-checks",
+      "id": "TBD-name-kept",
+      "tbd": "TBD-name-kept"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "TBD-restart-named-conversation",
+      "tbd": "TBD-restart-named-conversation"
+    },
+    {
+      "id": "TBD-restart-plain-resumed",
+      "tbd": "TBD-restart-plain-resumed"
+    },
+    {
+      "id": "TBD-restart-other-refused",
+      "tbd": "TBD-restart-other-refused"
+    },
+    {
+      "id": "TBD-restart-record-unproven",
+      "tbd": "TBD-restart-record-unproven"
+    },
+    {
+      "id": "TBD-restart-lock-refused",
+      "tbd": "TBD-restart-lock-refused"
+    },
+    {
+      "id": "TBD-restart-old-supervisor",
+      "tbd": "TBD-restart-old-supervisor"
+    },
+    {
+      "id": "TBD-restart-name-moved",
+      "tbd": "TBD-restart-name-moved"
+    },
+    {
+      "id": "TBD-restart-put-back-unproven",
+      "tbd": "TBD-restart-put-back-unproven"
+    },
+    {
+      "id": "TBD-restart-back-retry",
+      "tbd": "TBD-restart-back-retry"
+    },
+    {
+      "id": "TBD-restart-back-asleep",
+      "tbd": "TBD-restart-back-asleep"
+    },
+    {
+      "id": "TBD-late-writer-skips",
+      "tbd": "TBD-late-writer-skips"
+    },
+    {
+      "id": "TBD-create-refused-retries",
+      "tbd": "TBD-create-refused-retries"
+    },
+    {
+      "id": "TBD-create-undone",
+      "tbd": "TBD-create-undone"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2027-01-01-restart-host-identity-guard-design.md"
+}
