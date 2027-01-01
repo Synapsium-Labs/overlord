@@ -217,7 +217,7 @@ function beforeTheRule(file: string, edit: (db: DatabaseSync) => void = () => un
   const db = new DatabaseSync(file);
   db.exec('DROP TABLE overlord_live_check');
   db.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown');
-  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+  for (const column of ['notVerified', 'provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite', 'begunUnder']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
   for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
   db.exec('ALTER TABLE continuity_probes DROP COLUMN askedLive');
   db.exec('ALTER TABLE continuity_probes DROP COLUMN switchChanged');
@@ -1394,7 +1394,7 @@ describe('who proved a generation, over a database from before it was kept (migr
   /** The database at `file` put back to the schema just before this record, its rows as they were. */
   const beforeTheRecord = (file: string): void => {
     const db = new DatabaseSync(file);
-    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
+    for (const column of ['provenBy', 'notVerifiedBy', 'failedAt', 'promptWaitsSince', 'promptWrite', 'begunUnder']) db.exec(`ALTER TABLE continuity_generations DROP COLUMN ${column}`);
     for (const column of ['waitCause', 'waitAt']) db.exec(`ALTER TABLE continuity_renew_calls DROP COLUMN ${column}`);
     db.exec('ALTER TABLE overlord_live_check DROP COLUMN begunBy');
     db.exec(`PRAGMA user_version = ${OWN - 1}`); db.close();
