@@ -15,6 +15,8 @@ At e4b66de96, eight disposable cases exercised the session screen and its real n
 
 ## Order and ownership
 
+Fleet lands the scope readers, public revision, guarded route and #5983 outcome lookup on main first. The console sender follows. Fleet then enforces the guard against older clients. Keep activation off until enforcement and both the server and host restart guards are verified. Do not make delivery of the sender depend on final activation.
+
 1. Confirm the operator plan and Fleet's evidence contract. Coordinate #5931 for recovery words and #5884 for the shared eligibility check. Fleet owns the renewal operation, server evidence, public confirmation revision and enforcement under #5670, #6025 and #5983. Resolve rollout order with Fleet before opening the specification PR. Keep its branch after merge.
 2. Require the single-session and request evidence readers on main before consuming them. Agree the scenario allocation with Fleet. Use the pinned kit on a tests branch from updated main. Exercise the console API reader, request store, menu, Settings and session flow. Demonstrate the failures without expected-failure markers. Keep the successful controls. Merge only the tests through that PR.
 3. After tests merge, start the implementation branch from updated main. Bind the displayed target before the first send. Share the request state and notification decision across both entry points. Keep frame-driven reads separate from writes. Reuse Fleet's contract and the existing authority reader. Run Promise sync for this slice against updated main and pin only this delta. No new polling, server change or automatic activation.
@@ -22,6 +24,8 @@ At e4b66de96, eight disposable cases exercised the session screen and its real n
 
 ## Evidence matrix
 
+- Use two devices and identical timestamps. Keep one offline while the other reconfirms the same session after a server restart. Reject an unseen old press in transit. For a stored request awaiting pickup, verify its recorded end and the return of held messages. Reconcile an issued restart once and preserve any check owed. A settled replay returns its own outcome. Repeat with Off then On between frames. No confirmation revives a press.
+- Count zero Live writes to older endpoints that ignore target fields, including fallback after refusal. An old client cannot start Live on the enforcing server. Count zero automatic resends. Compare confirmed failure before acceptance with missing and unreadable records. Only definitive evidence that no request can still act permits a fresh press after uncertainty.
 - Compare a changed term, generation, session, missing revision and same-session reconfirmation before click, in transit and before pickup. A known key returns its original answer. An unseen stale key never creates a request.
 - Pair Live and Shadow with missing mode, invalid JSON, null, empty object, missing ID, lost response and HTTP 502. Exercise refusal before commit and loss after commit. Assert the status, accessible announcement, button and exact counts of reads and writes together.
 - Navigate away and back. Reverse the order of two responses and deliver a stale frame after a final response. With a second device active, ensure an old result cannot enable a duplicate or replace the newer notice. Include sign-out, reconnect, coalesced reads and unavailable lookup.

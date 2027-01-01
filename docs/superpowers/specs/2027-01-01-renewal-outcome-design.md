@@ -4,6 +4,8 @@
 
 ## One press, one conversation
 
+Require a guarded route or negotiated capability that enforces the displayed target. Disable Live requests if that support is missing or unreadable. Never fall back to an endpoint that ignores the guard, even after a refusal. Keep the last request's outcome, eligibility for a new request and any outstanding live check separate.
+
 Use the same status and action in Settings and the session overview. Apply the same eligibility check to the command palette. Keep the selected session's current health and independent restrictions visible. An ongoing renewal blocks another press on every screen, including a second device. It does not identify who requested it.
 
 Before sending, keep one key with the displayed session, term, generation and public `confirmRevision`. Check those values against the current selection. A replaced conversation or changed setting needs a refreshed view and a new operator choice. Never fill in missing values from a later frame, expose process identifiers or include keys in notices. An explicit retry of the same intent must retain its original key and target. Never resubmit on refresh, reconnect, confirmation or a timer.
@@ -17,6 +19,7 @@ Before sending, keep one key with the displayed session, term, generation and pu
 | No readable receipt, lost reply or gateway error | Say “Couldn’t confirm renewal. Checking session status.” If the lookup fails, say the result remains unknown. Keep a second press disabled. |
 | Valid recording without a mode | Confirm only the recording. Never predict a restart. |
 | Confirmed refusal before acceptance | Show the reason. Distinguish a changed target from unavailable evidence. Refresh a changed choice and point to reconfirmation when offered. |
+| Server confirms a failed write left no request and no late delivery can act | Permit a fresh press if otherwise eligible. A missing lookup result alone keeps the press unconfirmed. |
 | Ended without renewing | Explain the recorded cause, including cancellation on a setting change or interruption by another start. Offer a fresh press only when all other checks allow it. |
 | Renewed | Match the stored request, session and resulting generation. Report verification and current authority separately. |
 
