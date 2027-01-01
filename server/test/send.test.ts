@@ -1005,10 +1005,6 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
   const envelopeA = renderEnvelope(envelopeInput(1, 'first message body'));
   const envelopeB = renderEnvelope(envelopeInput(2, 'a completely different second message'));
 
-  /** The exact multi-row shape a real tmux pane shows once `sendPrompt`'s own
-   *  M-Enter loop has typed a multi-line envelope: marker `❯ ` on line one,
-   *  every further line indented two spaces with no marker — the same
-   *  convention `submit-route.test.ts`'s blank-first-row fixture uses. */
   it('both envelopes share the identical marker row — the precondition this bug needs', () => {
     // Sanity-checks the premise itself: if this ever stops being true (a
     // future renderEnvelope change puts something delivery-specific on line
@@ -1464,13 +1460,11 @@ describe('sendPrompt with attachments', () => {
   });
 
   it('fires no blind floor of presses when the pane claims the box is already empty (#6005)', async () => {
-    // The guarantee this test exists to hold is "never fewer presses than the
-    // text costs". Was "one C-u per typed line" (3 for a 3-line prompt), too
-    // few — clearing 3 rows costs 5. But a clear that merely LOOKS after each
-    // press would satisfy any count against this fake, whose box reads empty
-    // from the first frame: it would stop at one press and strand the text,
-    // which is exactly what happens when a stale render is why the echo failed.
-    // So the floor is fired blind, and this pane can't talk it out of it.
+    // The box reads empty from the first frame on, so nothing in it is proven
+    // ours and no C-u may be pressed. This used to press the two-a-line floor
+    // blind, so that a stale render could not end the clear after one press;
+    // a press no look stands behind can take a person's text, so the text the
+    // render hides stays in the box instead.
     const P2 = '/home/u/.cc-clips/claude9-Proj/clip-20260726-150341-c3d4.jpg';
     const { tmux, calls } = fakeTmux(['❯ \n']); // box stays empty — never echoes
     await sendPrompt(
@@ -1481,11 +1475,7 @@ describe('sendPrompt with attachments', () => {
   });
 
   it('fires none for a caption that wraps either (#6005)', async () => {
-    // C-u kills a visual ROW, not a logical line: a 260-char line at 120
-    // columns occupied 3 rows and took 3 presses (measured 2026-07-27). A floor
-    // computed from `split('\n').length` alone would under-press by one per
-    // wrapped row and leave the tail of a long caption — with the clip path
-    // above it — in the box.
+    // The same for text of several rows: how many it takes buys no press.
     const long = 'w'.repeat(300);            // 3 rows in a 120-column box
     const { tmux, calls } = fakeTmux([`${'─'.repeat(120)}\n❯ \n`]);
     await sendPrompt(
@@ -1655,7 +1645,7 @@ describe('a clear cannot hold the session queue open', () => {
   /** Wall clock the clear itself spent, i.e. from the last typed keystroke on. */
   const clearElapsed = (clock: { now: () => number }, before: number) => clock.now() - before;
 
-  it('a 500-line attachment prompt the pane never shows ends inside the 3 s budget, not by its line count', async () => {
+  it('a 500-line attachment prompt the pane never shows ends at most 3.5 s after the echo wait, not by its line count', async () => {
     const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join('\n');
     const { tmux, calls, clock } = boxTmux({ staleFrames: Infinity });
     let atClear = 0;
