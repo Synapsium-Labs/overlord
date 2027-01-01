@@ -33,7 +33,7 @@ Every step uses disposable fixtures. No step renews, restarts or clears a live s
    c. the test setups that move from a bare Live to a named session, in tests-only PRs that keep titles, IDs, assertions and expected-failure markers;
    d. the enforcing PRs. A bare Live then reaches nobody, and the switch accepts a name only in the last of them. That last PR turns named renewal on for the switch and the readers together.
 
-   Both halves of the restart's own conversation check, ccd's and the server's, are on `main` before that last PR. So a rollback from it to any earlier build of this slice leaves a stored name inert and cannot widen it; the reader PR and the last PR each carry a test of that. A rehearsal never delays a live renewal that is due.
+   Both halves of the restart's own conversation check, ccd's and the server's, are on `main` before that last PR. So a rollback from it to any earlier build of this slice leaves a stored name inert and cannot widen it; the reader PR and the last PR each carry a test of that. Neither `overlord-route-v1` nor `overlord-answer-v1`, alone or together, ships before the name-aware authority reading and writers are on `main` and in every build a rollback still supports. A rehearsal never delays a live renewal that is due.
 6. Every PR needs the pinned preflight, the required checks, and a separate review of its exact head.
 7. Release and rollout are the operator's. The operator then turns renewal on for the one named session, and the evidence goes on issue #5670 before any wider use.
 
