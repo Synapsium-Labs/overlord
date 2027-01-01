@@ -99,7 +99,8 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   first look of the give-back, the pop, the clear of our own stranded text, `replace`, the attachment clean-up, the look after a refused
   first line, and the check that the draft came back. Then no further key is pressed, the box and the stash both stay, and the log says so.
 - **The first look of every send asks for the rule too.** Without it: `box-unreadable`, and no key at all, no typing and no Ctrl-S. Before, a
-  box that looked empty was typed into, and a person's text below the last row in view was changed.
+  box that looked empty was typed into, and a person's text below the last row in view was changed. Mail for such a pane stays queued and
+  is tried again.
 - **The spaces at the start of a row are text.** A row whose indent changed is not ours, before the first Ctrl-U and between two. The
   clear and the check before an Enter read the rows through the same function (`send.ts#drawnBox`).
 - **`replace` and the clear of our own stranded text changed with it.** Both use that clear. It stops at the first look where the box is
