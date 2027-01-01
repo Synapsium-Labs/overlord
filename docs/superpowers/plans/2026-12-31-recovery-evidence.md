@@ -17,6 +17,8 @@ Feed the result of `effectiveRung` into the console fixtures. Exercise standing,
 
 Exercise a local request with `beginRenew` followed by a delayed response for a different press. A live acknowledgement survives a stale Shadow frame. In contrast, a mode-less `renew-pending` response ends on Shadow under today's contract. Check both. A degraded generation can retain an old operator due. That field alone cannot stand in for a pending request. Verify the separate two-failures warning in each case. Preserve the existing successful suppression of another send while the request waits.
 
+Reproduce the stopped phase with generation 8 and an older open notice for generation 7. Repeat with no notice. The generation row currently promises an explanatory item without reading one. Check the visible number and phase, title and accessible description in Settings and session overview. Keep the existing exact assertion that a stopped phase takes priority over an older due trigger in `session-generation-row.test.tsx`. Replace only the unsupported sentence with an exact, evidence-backed description. Preserve the renewing control. Check that no request for notices is added and no action is taken.
+
 ## Delivery
 
 1. Confirm the plan and merge this specification via GitHub. Keep the branch. Agree the two scenario allocations with Fleet. This work can proceed with current authority readings while Fleet owns the separate server reason and single-session renewal paths. Coordinate the Waiting on you explanation in `ThroneModes.tsx` with #5819.

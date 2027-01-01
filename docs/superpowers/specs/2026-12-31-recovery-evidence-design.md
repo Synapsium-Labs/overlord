@@ -16,6 +16,8 @@ Keep the current authority, what limits it and the next available action togethe
 
 Use the binding's reading in Settings, the session's renewal result, Authority details and Waiting on you. Use neutral condition names in the Authority table so a lifted condition never reads as an active failure. Keep the effect and reading visible. Preserve the original decision link. When further evidence is missing, do not guess whether a rehearsal failed or a live check is owed. Specific explanations for those cases follow separately once Fleet supplies the reason.
 
+The stopped phase establishes that renewal stopped for the displayed generation. It cannot establish that a particular notice explains the stop. An open notice can describe an earlier generation. Keep the generation number and stopped status together. Give the same evidence in the tooltip and spoken description. Do not direct someone to an unverified notice or imply a decision is due. This needs no inbox lookup.
+
 ## Which action is useful now
 
 Show a pending request before shadow-mode advice or a recommendation to renew. Retain the separate warning for two failed checks even alongside a pending request. A completed request does not clear that safeguard. In shadow, explain that recording a request starts no renewal. Preserve Off with no restrictions. Preserve the current outcome, session identity, stale-response handling and eligibility of every action.
@@ -35,7 +37,7 @@ capabilities: overlord-recovery
 
 | Scenario | Given | When | Then |
 | --- | --- | --- | --- |
-| TBD-recovery-reading | A load or generation restriction applies | The operator views the restriction in Settings, Authority details, a session result or a decision | Unavailable readings identify what could not be measured, measured readings retain their explanation and lifted rows never claim an active failure |
+| TBD-recovery-reading | A load or generation restriction applies | The operator views the restriction in Settings, Authority details, a session result or a decision | Unavailable readings identify what could not be measured, a stopped generation makes no claim about an unverified notice, measured readings retain their explanation and lifted rows never claim an active failure |
 | TBD-recovery-priority | A renewal request is pending and a separate safeguard applies | The session shows a stopped renewal or shadow mode, or an older authority response arrives | The pending state stays first, the safeguard remains visible and no extra request is sent |
 
 ## Verification
