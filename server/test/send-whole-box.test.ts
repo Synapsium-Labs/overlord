@@ -427,8 +427,12 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const { t, d, claim } = await stuck(); t.swallow = 1; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'enter-ignored' }); expect([keysOf(t), t.sent]).toEqual(['Enter', []]);
   });
-  it('one plain row on a new server, no closing rule in view: one Enter, and a word put in front after an ignored one is not ok', async () => {
-    const t = terminal(); t.box = TEXT; t.swallow = 1; t.look = () => `${'─'.repeat(200)}\n❯ ${t.box}\n`; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
+  it('one plain row on a new server, no closing rule in view: no Enter', async () => {
+    const t = terminal(); t.box = TEXT; t.look = () => `${'─'.repeat(200)}\n❯ ${t.box}\n`;
+    expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, TEXT)).toEqual({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.box]).toEqual([[], TEXT]);
+  });
+  it('one plain row on a new server: one Enter, and a word put in front after an ignored one is not ok', async () => {
+    const t = terminal(); t.box = TEXT; t.swallow = 1; afterFirstEnter(t, () => { t.box = `so ${TEXT}`; });
     expect(await submitEnter({ tmux: new Tmux(t.run), queue: new KeyedQueue() }, ID, TEXT)).toEqual({ ok: false, error: 'enter-ignored' }); expect(t.keys).toEqual(['Enter']);
   });
   it('no closing rule in view: no Enter, for a plain text a send left there too', async () => {

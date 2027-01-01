@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { submitEnter } from '../src/inject/send.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 
-const BOX = (text: string) => `some scrollback\n❯ ${text}\n`;
+/** The box down to its closing rule: with that out of view no Enter is pressed (#6005). */
+const RULE = '─'.repeat(10);
+const BOX = (text: string) => `some scrollback\n${RULE}\n❯ ${text}\n${RULE}\n`;
 const EMPTY_BOX = '❯ \n';
 const MENU = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n';
 

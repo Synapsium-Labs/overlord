@@ -60,12 +60,13 @@ import {
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  ALL_STARTS, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
+  ALL_STARTS, conversationVerdict, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
   scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { RenewResult, SessionHost, StillMeant } from './sessionHost.js';
 import type { SessionVerdict } from '../exec.js';
+import type { RegistryUuidRead } from '../coord/incarnationRebindPolicy.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
 import type { GenerationState } from '../../../shared/continuity.js';
 
@@ -115,6 +116,9 @@ export interface RenewalActsDeps {
   /** Is the session itself there (#5670)? Asked when a look at the pane of a first prompt that waits answered `not-alive`. Only
    *  `gone` is gone: `unknown`, a throw, and no reader at all (a test) are not, so the prompt stays owed. */
   readonly sessionVerdict?: (sessionId: string) => Promise<SessionVerdict>;
+  /** The conversation the registry names for a session now (#5670), asked in the call's own turn, right before each call. Absent: not
+   *  asked (a test with no registry). */
+  readonly registryUuid?: (sessionId: string) => Promise<RegistryUuidRead>;
   /** The renew act's turns (the header). Absent: each step runs as it is, in the same order (a test with no serialiser). */
   readonly turns?: RenewTurns;
   /** Plan M2-3: the wake's durable once-only record, a record-only feed notice keyed by `wakeKeyOf` (the idle nudge's record),
@@ -452,8 +456,9 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
-    // Every reading here is synchronous and nothing is awaited between the last one and the call (#5670), so nothing the call was
-    // checked against can change before it goes out.
+    // The registry first, the one reading that is awaited: what changes while it is made is seen by those after it. Every other one
+    // is synchronous and nothing is awaited between the last and the call (#5670), so nothing those checked can change before it goes out.
+    const named = await deps.registryUuid?.(t.sessionId);
     const calls = deps.coord.renewCallsOf(t.genId, t.episode);
     const starts = deps.coord.startsOf(t.sessionId, ALL_STARTS);
     const v = lastVerdict({
@@ -461,6 +466,7 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
       receipt: receiptVerdict(receiptOf(starts, t.startId)), replaced: replacementVerdict(starts, t.startId, deps.coord.generationsCursor(GENERATIONS_LANE)),
       renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
       limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
+      conversation: named === undefined ? { go: true } : conversationVerdict(starts, t.startId, named),
     });
     if (!v.go) return { called: false, held: v };
     return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
@@ -471,8 +477,8 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
     // One count for the act: failed when a read or a write failed on the way, else skipped.
     const claimOf = heldClaimOf(turn.held);
     if (claimOf.kind === 'take-back') {
-      // #5670: the starts could not be read, or one is not judged yet, so this try is still there to make: no failure, and the
-      // renewal's deadline ends the wait.
+      // #5670: the starts or the registry could not be read, or another conversation is there, so this try is still there to make:
+      // no failure, and the renewal's deadline ends the wait.
       say(`try ${tryN} waits: ${turn.held.detail}`);
       const back = deps.coord.releaseRenewCall(key);
       if (back.ok) { r.skipped += 1; return; }

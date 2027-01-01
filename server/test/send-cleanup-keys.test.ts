@@ -192,3 +192,91 @@ describe('the other clears look before every press too', () => {
     expect(await send(t, TEXT, { attachments: [CLIP] })).toMatchObject({ ok: false, error: 'verify-failed' }); expect(count(t, 'C-u')).toBe(0);
   });
 });
+
+// A capture can end above a row the box holds: its first row is there and its closing rule is not. Such a box is neither empty nor ours.
+describe('a look that ends before the closing rule', () => {
+  /** The box cut off below its first row. */
+  const cut = (t: Terminal): string => `${t.stash === null ? '' : ' › stashed ·\n'}${'─'.repeat(t.cols)}\n❯ ${t.box.split('\n')[0]}\n`;
+  /** From the look for which `when` holds on, `n` looks are cut. */
+  const cutWhen = (t: Terminal, when: () => boolean, n = Infinity, then: () => void = () => undefined): void => {
+    let left = n; let on = false;
+    t.look = () => { if (!on && when()) { on = true; then(); } if (!on || left <= 0) return undefined; left -= 1; return cut(t); };
+  };
+  const stuck = (): Terminal => { const t = terminal(); t.box = DRAFT; t.swallow = 2; t.twoKills = true; return t; };
+  const TWO = `${TEXT}\nand a second line`;
+  const kept = (t: Terminal, box: string, kills: number): void => {
+    expect([t.box, t.stash, t.sent]).toEqual([box, DRAFT, []]); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([kills, 1]); expect(warned.join('\n')).toContain("with the draft still in Claude Code's stash");
+  };
+  it("between two kills, over a person's new row: no further key, both texts kept", async () => {
+    const t = stuck(); cutWhen(t, () => count(t, 'C-u') === 1, 1, () => { t.box += 'new words of theirs'; });
+    expect(await send(t, TWO)).toMatchObject({ ok: false, error: 'enter-ignored' }); kept(t, `${TEXT}\nnew words of theirs`, 1);
+  });
+  it.each<[string, (t: Terminal) => void]>([['the same row in view', (t) => { t.look = null; }], ['a look with no box in it', (t) => { t.look = () => 'nothing here\n'; }]])('control, %s: one kill, both texts kept', async (_n, show) => {
+    const t = stuck(); afterKey(t, 'C-u', 1, () => { t.box += 'new words of theirs'; show(t); });
+    await send(t, TWO); kept(t, `${TEXT}\nnew words of theirs`, 1);
+  });
+  it('control, nobody typed: cleared, and the draft comes back', async () => {
+    const t = stuck(); expect(await send(t, TWO)).toMatchObject({ ok: false, error: 'enter-ignored-restored' }); expect([t.box, t.stash]).toEqual([DRAFT, null]);
+  });
+  it('once our text is gone, over a row below an empty first one: not read as empty, no pop', async () => {
+    const t = stuck(); cutWhen(t, () => count(t, 'C-u') === 1, Infinity, () => { t.box = '\ntheirs'; }); await send(t); kept(t, '\ntheirs', 1);
+  });
+  it('at the pop alone: no pop', async () => {
+    const t = stuck(); let empty = 0; cutWhen(t, () => count(t, 'C-u') > 0 && t.box === '' && ++empty === 2, Infinity, () => { t.box = '\ntheirs'; }); await send(t); kept(t, '\ntheirs', 1);
+  });
+  it('at the first look of the give-back, over an empty first row: no pop', async () => {
+    const t = terminal(); t.box = DRAFT; t.fails = { answer: notRun('spawn') }; cutWhen(t, () => t.lines.length > 0, 1, () => { t.box = '\ntheirs'; });
+    expect(await send(t)).toMatchObject({ ok: false, error: 'type-failed' }); kept(t, '\ntheirs', 0); expect(warned.join('\n')).toContain('the whole box is not in the capture');
+  });
+  it('after the key that saves the draft: not read as empty, so nothing is typed and no second key is pressed', async () => {
+    const t = terminal(); t.box = DRAFT; cutWhen(t, () => count(t, 'C-s') === 1, Infinity, () => { t.box = '\ntheirs'; });
+    expect(await send(t)).toMatchObject({ ok: false, error: 'stash-failed' }); expect(t.lines).toEqual([]); kept(t, '\ntheirs', 0);
+  });
+  it('after the send: the draft is not reported as restored', async () => {
+    const t = terminal(); t.box = DRAFT; cutWhen(t, () => t.sent.length > 0);
+    expect(await send(t)).toEqual({ ok: true, draftRestore: 'restore-unverified' }); expect([t.box, count(t, 'C-s')]).toEqual([DRAFT, 1]);
+  });
+  it('where a first line was refused: the look could not say whether anything went in', async () => {
+    const t = terminal(); t.fails = { answer: tmux(1) }; cutWhen(t, () => t.lines.length > 0);
+    expect(await send(t, TEXT, { beforeTyping: () => 'go' })).toMatchObject({ ok: false, error: 'type-failed', typeStop: { line: 'first', why: 'refused', look: 'unread' } });
+  });
+  it.each<[string, Opts, string]>([['a /clear the caller left there', { ownStrandedClear: true }, '/clear'], ["a draft the caller asked to replace", { onDraft: 'replace' }, 'an old draft']])('%s: no key at all', async (_n, opts, box) => {
+    const t = terminal(); t.box = `${box}\ntheirs`; cutWhen(t, () => true);
+    expect(await send(t, TEXT, opts)).toEqual({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.box]).toEqual([[], `${box}\ntheirs`]);
+  });
+  it.each<[string, Opts, string]>([['a /clear the caller left there', { ownStrandedClear: true }, '/clear'], ["a draft the caller asked to replace", { onDraft: 'replace' }, 'an old draft']])('%s, cut once it is gone: nothing is typed', async (_n, opts, box) => {
+    const t = terminal(); t.box = box; cutWhen(t, () => count(t, 'C-u') === 1, Infinity, () => { t.box = '\ntheirs'; });
+    expect(await send(t, TEXT, opts)).toEqual({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.box]).toEqual([['C-u'], '\ntheirs']);
+  });
+  it('an attachment that never echoed: the box is unreadable, never read as cleared', async () => {
+    const t = terminal(); cutWhen(t, () => t.lines.length > 0, Infinity, () => { t.box = '\ntheirs'; });
+    expect(await send(t, TEXT, { attachments: ['/home/u/.cc-clips/lane-a-project-a/shot.png'] })).toMatchObject({ ok: false, error: 'box-unreadable' }); expect([count(t, 'C-u'), t.box]).toEqual([0, '\ntheirs']);
+  });
+  it('a retry whose text leaves between its two looks: unreadable, not "nothing to submit"', async () => {
+    const t = terminal(); t.box = TEXT; let looks = 0; cutWhen(t, () => ++looks === 2, Infinity, () => { t.box = '\ntheirs'; });
+    expect(await send(t, TEXT, { resumeIfOwn: 'whole' })).toMatchObject({ ok: false, error: 'box-unreadable' }); expect(t.keys).toEqual([]);
+  });
+});
+
+// The spaces a row starts with are text: a person who only moved a row has changed it.
+describe('a row whose indent a person changed', () => {
+  const ROWS = ['  first of ours', '    second of ours', 'third of ours'] as const;
+  const OURS = ROWS.join('\n');
+  const stuck = (): Terminal => { const t = terminal(); t.box = DRAFT; t.swallow = 2; return t; };
+  const CHANGES: [string, 0 | 1, string][] = [['added to the first row', 0, `  ${ROWS[0]}`], ['taken from the first row', 0, ROWS[0].trim()], ['changed on the first row', 0, `\u2003${ROWS[0].trim()}`],
+    ['added to a later row', 1, `   ${ROWS[1]}`], ['taken from a later row', 1, ROWS[1].trim()], ['changed on a later row', 1, `  ${ROWS[1].trim()}`]];
+  describe.each(CHANGES)('%s', (_n, at, now) => {
+    const change = (t: Terminal): void => { const rows = t.box.split('\n'); rows[at] = now; t.box = rows.join('\n'); };
+    it('before the first kill: no key, both texts kept', async () => {
+      const t = stuck(); t.at = (what) => { if (what === 'look' && count(t, 'Enter') === 2) { t.at = null; change(t); } };
+      await send(t, OURS); expect([t.box, t.stash]).toEqual([ROWS.map((r, i) => (i === at ? now : r)).join('\n'), DRAFT]); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([0, 1]);
+    });
+    it('between two kills: no further key, both texts kept', async () => {
+      const t = stuck(); afterKey(t, 'C-u', 1, () => { change(t); });
+      expect(await send(t, OURS)).toMatchObject({ ok: false, error: 'enter-ignored' }); expect([t.box, t.stash]).toEqual([[ROWS[0], ROWS[1]].map((r, i) => (i === at ? now : r)).join('\n'), DRAFT]); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([1, 1]);
+    });
+  });
+  it.each([0, 24])('control, untouched (rows cut at %i columns, 0 for none): cleared, and the draft comes back', async (cols) => {
+    const t = stuck(); if (cols > 0) t.cols = cols; expect(await send(t, OURS)).toMatchObject({ ok: false, error: 'enter-ignored-restored' }); expect([t.box, t.stash]).toEqual([DRAFT, null]);
+  });
+});

@@ -3,7 +3,7 @@
 // planned under one scope of renewal is not made under another (#6002).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { callsMayHaveEnded } from '../src/continuity/renewalFeed.js';
-import { lastVerdict, receiptOf, replacementVerdict, type PreCallVerdict } from '../src/continuity/renewalPreCall.js';
+import { conversationVerdict, lastVerdict, receiptOf, replacementVerdict, type PreCallVerdict } from '../src/continuity/renewalPreCall.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { ccd, LOST, PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
 
@@ -91,6 +91,64 @@ describe.each(['coordinator', 'overlord'] as const)('a start recorded before the
       });
     });
 
+    // A `/clear` or a resume whose report is older than the generation's own start: the lane passes it over as late, and its place in
+    // the starts moves past it. What the registry names is the other conversation all the same.
+    describe.each(['clear', 'resume'] as const)('another conversation begun by a %s the lane passed over as late', (source) => {
+      it.each([['this process', false], ['a new process', true]] as const)('is never restarted, and the renewal ends at its deadline as one not made, in %s', async (_n, fresh) => {
+        const w = await targetWorld(who); const p = await planned(w, tryN); const before = answers(w).length; const old = w.gen();
+        /** The generations ever begun. */
+        const starts = (): number => (w.s.db.prepare('SELECT count(*) AS n FROM continuity_generations').get() as { n: number }).n;
+        w.begin(old.startReportedAt - 1, source); if (fresh) await w.reopen();
+        await w.go(PERIOD);
+        expect(w.calls).toEqual([]);
+        // The lane has judged that start, and the generation stands on its try.
+        const at = w.s.generationsCursor('generations'); expect(at).toMatchObject({ ok: true, lastStartId: w.lastStart() });
+        expect(w.gen()).toMatchObject({ id: old.id, state: 'clearing', attempts: tryN }); expect(answers(w)).toHaveLength(tryN === 1 ? 0 : before); expect(answers(w)).not.toContain('start-recorded');
+        await w.act(p); expect(w.calls).toEqual([]);
+        expect(w.logs.some((l) => l.includes(`try ${tryN} waits: the registry names another conversation`))).toBe(true);
+        // Nothing but the deadline ends the wait, and it ends it once: no call, no new generation, and no renewal counted.
+        w.x.full = false; w.wait(old.deadlineAt! - w.now() - 1); await w.pass(); expect(w.gen().state).toBe('clearing');
+        w.wait(1); await w.pass();
+        // After a lost answer the old conversation may be gone already, so that renewal is the degraded one.
+        const ended = { id: old.id, state: tryN === 1 ? 'active' : 'degraded', n: 1 }; expect(w.gen()).toMatchObject(ended); expect(starts()).toBe(1);
+        // A session that is still full is renewed again after the hold-off, and held again each time, for as long as that lasts.
+        w.x.full = true; await w.go(60 * PERIOD); expect(w.calls).toEqual([]); expect(starts()).toBe(1);
+        w.x.full = false; await w.go(10 * PERIOD); expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject(ended);
+        expect(answers(w)).not.toContain('started'); expect(answers(w)).not.toContain('start-recorded');
+        w.close();
+      });
+    });
+    it('is not made when the registry names another conversation and no start of it was reported, and is made once it names this one again', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN); const mine = w.uuid();
+      w.onTurn(2, () => { w.name(uuidOf(77)); });
+      await w.act(p); expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN }); expect([w.items(), w.stays()]).toEqual([0, 0]);
+      w.name(mine); await w.go(PERIOD); expect(w.calls).toHaveLength(1); expect(lastTry(w)).toEqual({ try: tryN, answer: 'started' });
+      w.close();
+    });
+    it.each([['has no row for the session', 'gone', 'the registry has no row for the session'], ['cannot be read', 'unreadable', "the registry's conversation could not be read"]] as const)(
+      'waits when the registry %s, with the same try left to make', async (_n, how, words) => {
+        const w = await targetWorld(who); const p = await planned(w, tryN); const mine = w.uuid();
+        w.onTurn(2, () => { w.unregister(how); });
+        await w.act(p); expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN }); expect([w.items(), w.stays()]).toEqual([0, 0]);
+        expect(w.logs.some((l) => l.includes(`try ${tryN} waits: ${words}`))).toBe(true);
+        w.name(mine); await w.go(PERIOD); expect(w.calls).toHaveLength(1);
+        w.close();
+      });
+    it('waits when reading the registry throws, with the same try left to make', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.x.reading = () => { w.x.reading = null; throw new Error('the link broke'); };
+      await w.act(p); expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN });
+      expect(w.logs.some((l) => l.includes(`try ${tryN} waits: the registry's conversation could not be read (the link broke)`))).toBe(true);
+      await w.go(PERIOD); expect(w.calls).toHaveLength(1);
+      w.close();
+    });
+    it('is not made when the other conversation begins while the registry is read', async () => {
+      const w = await targetWorld(who); const p = await planned(w, tryN);
+      w.x.reading = () => { w.x.reading = null; w.begin(undefined, 'clear'); };
+      await w.act(p); expect(w.x.reading).toBeNull(); expect(w.calls).toEqual([]); expect(w.gen()).toMatchObject({ state: 'clearing', attempts: tryN });
+      w.close();
+    });
+
     it('waits when the lane\'s place in the starts cannot be read, with the same try left to make', async () => {
       const w = await targetWorld(who); const p = await planned(w, tryN);
       w.onTurn(2, () => { w.sql('ALTER TABLE continuity_cursor RENAME TO lost'); });
@@ -148,11 +206,26 @@ describe.each(['coordinator', 'overlord'] as const)('a start recorded before the
   });
 });
 
+describe('the conversation the registry names', () => {
+  const rows = [{ id: 5, uuid: 'mine', source: 'startup' }, { id: 6, uuid: 'other', source: 'clear' }];
+  it('is compared with the generation\'s own start, whatever started since', () => {
+    expect(conversationVerdict({ ok: true, rows }, 5, { kind: 'measured', uuid: 'mine' })).toEqual({ go: true });
+    expect(conversationVerdict({ ok: true, rows }, 5, { kind: 'measured', uuid: 'other' })).toMatchObject({ go: false, why: 'replaced' });
+    expect(conversationVerdict({ ok: true, rows }, 5, { kind: 'measured', uuid: 'never seen' })).toMatchObject({ go: false, why: 'replaced' });
+  });
+  it('holds when either side cannot be read', () => {
+    expect(conversationVerdict({ ok: true, rows }, 4, { kind: 'measured', uuid: 'mine' })).toMatchObject({ go: false, why: 'receipt-unread' });
+    expect(conversationVerdict({ ok: false, detail: 'x' }, 5, { kind: 'measured', uuid: 'mine' })).toMatchObject({ go: false, why: 'receipt-unread' });
+    expect(conversationVerdict({ ok: true, rows }, 5, { kind: 'absent' })).toMatchObject({ go: false, why: 'registry-unread' });
+    expect(conversationVerdict({ ok: true, rows }, 5, { kind: 'unmeasured', detail: 'x' })).toMatchObject({ go: false, why: 'registry-unread' });
+  });
+});
+
 describe('the order the last checks count in', () => {
   const no = (why: Extract<PreCallVerdict, { go: false }>['why']): PreCallVerdict => ({ go: false, why, detail: why });
   // From the one that says most about the renewal to the ones that only wait: a try is taken back when nothing else stops it.
-  const ORDER = [['own', 'moved'], ['receipt', 'started'], ['renewal', 'off'], ['scope', 'off'], ['limit', 'limit'], ['receipt', 'receipt-unread'], ['replaced', 'replaced']] as const;
-  const go = { go: true } as const; const all = { own: go, receipt: go, renewal: go, scope: go, limit: go, replaced: go };
+  const ORDER = [['own', 'moved'], ['receipt', 'started'], ['renewal', 'off'], ['scope', 'off'], ['limit', 'limit'], ['receipt', 'receipt-unread'], ['replaced', 'replaced'], ['conversation', 'registry-unread']] as const;
+  const go = { go: true } as const; const all = { own: go, receipt: go, renewal: go, scope: go, limit: go, replaced: go, conversation: go };
   it.each(ORDER.map((o, i) => [i, `${o[0]} ${o[1]}`] as const))('%i: %s comes before every later one', (i) => {
     const mine = no(ORDER[i]![1]);
     for (const later of ORDER.slice(i + 1).filter((o) => o[0] !== ORDER[i]![0])) expect(lastVerdict({ ...all, [later[0]]: no(later[1]), [ORDER[i]![0]]: mine }), later.join(' ')).toBe(mine);

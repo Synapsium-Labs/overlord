@@ -1678,7 +1678,7 @@ describe('a clear cannot hold the session queue open', () => {
   });
 
   it('a box that will not clear releases the queue inside the budget, so /interrupt is not stuck behind it', async () => {
-    const { tmux, clock } = boxTmux({ initial: ['stuck'], overlayFrom: 2, overlay: '❯ stuck forever\n' });
+    const { tmux, clock } = boxTmux({ initial: ['stuck'], overlayFrom: 2, overlay: `${'─'.repeat(80)}\n❯ stuck forever\n${'─'.repeat(80)}\n` });
     const queue = new KeyedQueue();
     const order: string[] = [];
     const send = sendPrompt(

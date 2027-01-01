@@ -1716,8 +1716,8 @@ export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: strin
   }
 }
 
-/** Takes back a claimed try whose call was not made because the session's starts could not be read (#5670), so the same try is
- *  claimed again on a later pass. Only while it is unanswered: `released: false` for an answered try and for one never claimed. */
+/** Takes back a claimed try whose call was not made because the session's starts or its registry row could not be read, or because
+ *  another conversation is there (#5670), so the same try is claimed again on a later pass. Only while it is unanswered: `released: false` for an answered try and for one never claimed. */
 export function releaseRenewCall(db: DatabaseSync, k: RenewCallKey): { ok: true; released: boolean } | { ok: false } {
   try {
     const res = stmt(db, 'DELETE FROM continuity_renew_calls WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL').run(k.generationId, k.episode, k.try);

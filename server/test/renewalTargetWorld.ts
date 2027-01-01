@@ -2,6 +2,7 @@
 // acts, host, sender and queue as the watcher wires them (`renewalActsOf`), over a store on disk that a new process can open
 // again. Only ccd and the terminal are scripted, so nothing here reaches a session.
 import { expect, vi } from 'vitest';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
@@ -11,6 +12,7 @@ import type { GenReadings, PlannedAct } from '../src/continuity/generationsLane.
 import type { BeforeRenewAnswer } from '../src/continuity/renewalPreCall.js';
 import type { CcdResult } from '../src/coord/ports.js';
 import type { ExecResult, Runner } from '../src/exec.js';
+import { localIO } from '../src/io.js';
 import { cardShown } from './sim/cardShown.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -116,6 +118,9 @@ const freshProcess = async () => ({
 export async function targetWorld(who: Who) {
   const ID = IDS[who];
   const file = path.join(mkTmp('ccrc-renew-target-'), '.ccrc', 'coord.db');
+  /** The registry on disk, as ccd writes a session's row: what it names is read again right before each restart. */
+  const registryDir = path.join(mkTmp('ccrc-renew-registry-'), '.cc-sessions'); mkdirSync(registryDir);
+  const field = (name: string): string => path.join(registryDir, `${ID}.${name}`);
   let m = await freshProcess(); let s = new m.store.CoordStore(m.db.openCoordDb(file));
   let wall = T0; let ids = 0; let starts = 0; let proc = 1; let uuid = ''; let snaps = 0;
   const logs: string[] = []; const calls: string[] = [];
@@ -126,6 +131,8 @@ export async function targetWorld(who: Who) {
     ccd: (): CcdResult => ccd(0),
     /** The Overlord's write-set step before each restart call. */
     before: async (): Promise<BeforeRenewAnswer> => ({ ok: true }),
+    /** Runs as the registry's uuid has been read, before what was read is used. */
+    reading: null as (() => void) | null,
     /** Runs each time a turn asks the session's queue for its place, before it is queued: `n` counts from the last reset. */
     queued: null as ((n: number) => void) | null,
   };
@@ -148,8 +155,11 @@ export async function targetWorld(who: Who) {
     if (!r.ok) throw new Error('start');
     return r.id;
   };
+  let broken = false;
+  /** The registry names this conversation, whether a start of it is reported or not. */
+  const name = (now: string): void => { uuid = now; if (broken) rmSync(field('uuid'), { recursive: true }); broken = false; writeFileSync(field('uuid'), now); writeFileSync(field('wrapper'), 'lane-a'); writeFileSync(field('workdir'), registryDir); };
   /** Another conversation begins, and the registry says so: a fresh one, or what a `/clear` or a resume of another one reports. */
-  const begin = (at?: number, source: 'startup' | 'resume' | 'clear' = 'startup'): void => { uuid = uuidOf(starts + 1); report({ uuid, source, ...(at === undefined ? {} : { at }) }); };
+  const begin = (at?: number, source: 'startup' | 'resume' | 'clear' = 'startup'): void => { name(uuidOf(starts + 1)); report({ uuid, source, ...(at === undefined ? {} : { at }) }); };
   const gen = () => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows.find((g) => g.sessionId === ID)!; };
   const readings = (): GenReadings => ({ usage: { kind: 'reading', uuid: null, usage: { ts: 1, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null,
     ctxTokens: x.full ? 900_000 : 10_000, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false } }, compactions: { kind: 'absent' },
@@ -165,7 +175,7 @@ export async function targetWorld(who: Who) {
   const act = async (planned: readonly PlannedAct[]) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(' ')); });
     const deps = {
-      io: {}, cfg: { registryDir: '/nowhere' }, tmux: new m.exec.Tmux(t.run), queue: queue.seen,
+      io: { ...localIO, readFileMeasured: async (f: string) => { const read = await localIO.readFileMeasured(f); if (f === field('uuid')) x.reading?.(); return read; } }, cfg: { registryDir }, tmux: new m.exec.Tmux(t.run), queue: queue.seen,
       runCcd: async (argv: readonly string[]) => { calls.push(argv.join(' ')); const a = x.ccd(); if (a.ok) begin(); return a; },
       fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, time: { clock: { wall: () => wall } }, notifyLog: { append: () => true, epoch: 'e-1', flush: async () => undefined, record: (e: object) => { seq += 1; return { ...e, seq, at: wall }; } },
     } as unknown as Parameters<typeof m.wiring.renewalActsOf>[0];
@@ -189,7 +199,11 @@ export async function targetWorld(who: Who) {
   const flip = (word: 'live' | 'off'): void => { s.setLaneArm(CONTINUITY_LANE, word === 'live' ? 'live' : 'shadow', wall); };
   flip('live');
   const w = {
-    ID, x, t, logs, calls, gen, plan, act, pass, begin, report, flip,
+    ID, x, t, logs, calls, gen, plan, act, pass, begin, name, report, flip,
+    /** The registry's row goes, or one that cannot be read stands in its place. */
+    unregister: (how: 'gone' | 'unreadable'): void => { rmSync(field('uuid')); broken = how === 'unreadable'; if (broken) mkdirSync(field('uuid')); },
+    uuid: () => uuid,
+    lastStart: (): number => starts,
     get s() { return s; },
     now: () => wall,
     wait: (ms: number): void => { wall += ms; },

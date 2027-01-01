@@ -9,6 +9,7 @@ import { CCD_ARGV, HIBERNATE_FRESH_CAP, capSupported, ccdCan, sweepDec } from '.
 import { routeSetOutcome } from '../routeSetOutcome.js';
 import type { WatcherDeps } from '../deps.js';
 import type { WatcherCoordPort } from '../coord/ports.js';
+import { registryUuidOf } from '../coord/attribution.js';
 import { queueSystemMail } from '../coord/rundefsTx.js';
 import { sendPrompt } from '../inject/send.js';
 import { INJECTED_PROMPTS } from '../../../shared/injected-prompts.mjs';
@@ -121,6 +122,8 @@ export function renewalActsOf(
     run: (planned) => runRenewalActs({
       coord, host, now, log: (line) => console.warn(line), memo,
       routePrecompact, beforeRenew, designationPrompted, turns, notice: wakeNoticeOf(deps, coord), sessionVerdict: (id) => deps.tmux.sessionVerdict(id),
+      // #5670: a registry read that throws has not named a conversation.
+      registryUuid: (id) => registryUuidOf(deps.io, deps.cfg, id).catch((e: unknown) => ({ kind: 'unmeasured' as const, detail: e instanceof Error ? e.message : String(e) })),
       mail: (toId, subject, body) => queueSystemMail(coord, null, { fromId: 'operator', toId, runId: null, kind: 'status', subject, body }).queued,
     }, planned),
     retract: async (ids) => {

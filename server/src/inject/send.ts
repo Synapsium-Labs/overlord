@@ -759,10 +759,13 @@ const paneWidth = (pane: string): number =>
 const visualRows = (lines: readonly string[], width: number): number =>
   lines.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / Math.max(1, width - 2))), 0);
 
-/** The box's rows as a capture shows them, the marker row first, less the blank ones at the bottom: a kill leaves a blank row behind
- *  until the next press joins it away. A box whose closing rule is out of view is read as far as its rows go. */
-function rowsShown(ansiPane: string): string[] {
-  const rows = [draftOf(ansiPane), ...continuationRows(ansiPane)].map((r) => r.trim());
+/** The box's rows as a clear compares them (`drawnBox`, indents included), less the blank ones at the bottom: a kill leaves a blank row
+ *  behind until the next press joins it away. None: the box is empty. `null`: it is not in view down to its closing rule, so it is
+ *  neither empty nor known to hold only what was there. */
+function rowsShown(ansiPane: string): string[] | null {
+  const box = drawnBox(ansiPane);
+  if (box === null) return null;
+  const rows = [...box.rows];
   while (rows.length > 0 && rows.at(-1) === '') rows.pop();
   return rows;
 }
@@ -772,7 +775,7 @@ type ClearOutcome =
   | { state: 'residue'; draft: string }
   | { state: 'menu' }
   | { state: 'dead' }
-  /** No box in the capture — the presses are landing somewhere we cannot read,
+  /** No box in the capture, or one whose closing rule is not (#6005) — the presses are landing somewhere we cannot read,
    *  so neither `cleared` nor `residue` can be claimed. See `draftOfMeasured`. */
   | { state: 'unreadable' };
 
@@ -788,7 +791,8 @@ type ClearOutcome =
  * ONE LOOK BEFORE EVERY PRESS (#6005). `from` is the capture the caller judged the box by, taken as its last act: it is the look before
  * the first press. Each later press goes only after a new one that shows what our own presses leave: the same rows, or the same rows
  * less some at the bottom (kills run bottom-up). Any other text appeared meanwhile and is a person's: nothing more is pressed, and it
- * is answered as `residue`. No press is fired blind: a box that does not show the text cannot prove whose it is.
+ * is answered as `residue`, and so is one of these rows with another indent. No press is fired blind: a box that does not show the text
+ * cannot prove whose it is, and one without its closing rule may hide a person's row just below what it shows.
  *
  * Terminating a look round on the box's FIRST row alone was sound only while
  * that row had started NON-blank: kills run bottom-up and `draftOf` reads row
@@ -818,6 +822,7 @@ async function clearBox(
   const now = d.now ?? Date.now;
   const deadline = now() + opts.budgetMs;
   let rows = rowsShown(opts.from);
+  if (rows === null) return { state: 'unreadable' };
   let capped = atRowCap(opts.from);
   leftBy(d.queue).delete(id);
   await d.tmux.sendKey(id, 'C-u');
@@ -834,22 +839,24 @@ async function clearBox(
     // hammering C-u into a live menu and then report the user their own
     // "1. Yes" as leftover text. Bail and let the caller say so.
     if (hasMenu(stripSgr(ansi))) return { state: 'menu' };
-    // THE BOX IS NOT IN THIS CAPTURE. Every terminator below reads the box, so
-    // continuing would hammer C-u into a pane whose content we cannot see and
-    // then report `cleared` off a scan that found nothing — destroying an
-    // operator's draft and calling it success. Stop and say which it is.
-    if (draftOfMeasured(ansi).box === 'absent') return { state: 'unreadable' };
+    // THE BOX IS NOT IN THIS CAPTURE, OR NOT DOWN TO ITS CLOSING RULE. Every
+    // terminator below reads the box, so continuing would hammer C-u into a
+    // pane whose content we cannot see and then report `cleared` off a scan
+    // that found nothing — destroying an operator's draft and calling it
+    // success. Stop and say which it is.
+    const shown = rowsShown(ansi);
+    if (shown === null) return { state: 'unreadable' };
     // THE WHOLE BOX, not the marker row. `draftOf` reads row one only, and this
     // used to terminate on that alone.
-    if (draftOf(ansi) === '' && !hasContentBelowMarker(ansi)) return { state: 'cleared' };
+    if (shown.length === 0) return { state: 'cleared' };
     // `residue.draft` still reports the MARKER ROW — that field is display, and
     // on a blank marker row it correctly reports '' meaning "row one is empty".
     // The caller's own refusal is what carries the full text (`draft-present`,
     // which reports `boxText`).
     const left = draftOf(ansi);
-    const shown = rowsShown(ansi);
     // A box at its row limit shows a row it had hidden, at the top, for each one that goes at the bottom.
-    const goesOn = (hidden: number): boolean => shown.slice(hidden).every((row, n) => row === rows[n]);
+    const before = rows;
+    const goesOn = (hidden: number): boolean => shown.slice(hidden).every((row, n) => row === before[n]);
     if (!goesOn(0) && !(capped && shown.length > 1 && goesOn(1))) return { state: 'residue', draft: left };
     rows = shown; capped = atRowCap(ansi);
     if (i >= opts.presses || now() >= deadline) return { state: 'residue', draft: left };
@@ -1163,6 +1170,19 @@ function drawnTo(text: string, at: number, seen: string): number {
   return Math.max(...places.keys());
 }
 
+/** #6005. The box's rows as they are drawn, the marker row first and blank rows included: less the box's own two columns, a row's
+ *  indent kept, and its end cut, where spaces typed there cannot be told from padding. With them the width of its closing rule.
+ *  `null` when the capture does not show the box down to that rule. */
+function drawnBox(ansiPane: string): { readonly rows: readonly string[]; readonly width: number } | null {
+  const pane = ansiPane.split('\n');
+  const span = boxSpanOf(pane);
+  if (span === null || span.close === null) return null;
+  return {
+    rows: pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd()),
+    width: boxRowText(pane[span.close]!).trimEnd().length,
+  };
+}
+
 /**
  * #6005. Are the box's rows `parts` row by row, SPACES INCLUDED? `renderedAsTyped` compares up to whitespace, so a space somebody took
  * out or put in between two words is no difference to it; this is asked beside it, before an Enter and before a cleanup key.
@@ -1176,11 +1196,10 @@ function drawnTo(text: string, at: number, seen: string): number {
  */
 function rowsAsTyped(ansiPane: string, typed: readonly string[], tail: boolean): boolean {
   const parts = typed.map((p) => p.normalize('NFC'));
-  const pane = ansiPane.split('\n');
-  const span = boxSpanOf(pane);
-  if (span === null || span.close === null) return false;
-  const width = boxRowText(pane[span.close]!).trimEnd().length;
-  const rows = pane.slice(span.marker, span.close).map((row, i) => boxRowText(row).replace(i === 0 ? /^.\s?/u : /^ {0,2}/, '').trimEnd().normalize('NFC'));
+  const box = drawnBox(ansiPane);
+  if (box === null) return false;
+  const { width } = box;
+  const rows = box.rows.map((row) => row.normalize('NFC'));
   /** Is this the end of a row the terminal broke, with `rest` of the line still to come? */
   const wraps = (row: string, rest: string): boolean => {
     // The spaces before the next word, and the word, which only a space or a tab ends: a space that does not break joins two words.
@@ -1349,17 +1368,14 @@ function stashHeld(ansiPane: string): boolean {
   return STASH_HELD_RE.test(lines[marker - 2]!);
 }
 
-/** The box is in the capture, no menu owns the keyboard, and it holds nothing: no marker-row text (a placeholder
- *  reads empty, D-5910) and no row below it. */
-const boxEmptyAndFree = (ansiPane: string): boolean => {
-  if (hasMenu(stripSgr(ansiPane))) return false;
-  const read = draftOfMeasured(ansiPane);
-  return read.box === 'present' && read.draft === '' && !hasContentBelowMarker(ansiPane);
-};
+/** The box is in the capture down to its closing rule (#6005), no menu owns the keyboard, and it holds nothing: no marker-row text (a
+ *  placeholder reads empty, D-5910) and no row below it. */
+const boxEmptyAndFree = (ansiPane: string): boolean => !hasMenu(stripSgr(ansiPane)) && rowsShown(ansiPane)?.length === 0;
 
-/** The box reads back exactly `text` (`boxText`, so a chip compares as the chip row it rendered as) with no menu up. */
+/** The box, in view down to its closing rule (#6005), reads back exactly `text` (`boxText`, so a chip compares as the chip row it
+ *  rendered as) with no menu up. */
 const boxHolds = (ansiPane: string, text: string): boolean =>
-  !hasMenu(stripSgr(ansiPane)) && draftOfMeasured(ansiPane).box === 'present' && boxText(ansiPane) === text;
+  !hasMenu(stripSgr(ansiPane)) && boxRows(ansiPane) !== null && boxText(ansiPane) === text;
 
 /** What the stash path carries from the stash to the submit: the box text it stashed, and whether a turn was
  *  already running before this call pressed anything (so a running turn afterwards proves nothing of ours). */
@@ -1526,7 +1542,7 @@ function withoutBoxClaims(res: SendResult): SendResult {
  * attachment clear) must not leave the human's draft in Claude Code's stash behind an empty box: ccd's box readers
  * read an empty box as empty, and a held stash is lost with the session. So, on one fresh capture:
  *  - no held-stash indicator: the draft is not in the stash (it came back, or the human took it), nothing to do;
- *  - a menu, or no box in the capture: nothing can be pressed safely; a warn line says where the draft is;
+ *  - a menu, or no whole box in the capture, its closing rule included: nothing can be pressed safely; a warn line says where the draft is;
  *  - the box holds text: it is cleared only when it is provably OURS — the whole box, marker row to closing rule, equals
  *    the lines tmux confirmed this call wrote (`typed`) after the box read empty under the stash (#6005). A start in
  *    common proves nothing: a person types over a saved draft too, and their first letters can be ours. The indicator
@@ -1552,9 +1568,9 @@ async function giveBackStash(
   if (fresh === null) return strand('the pane could not be read');
   if (!stashHeld(fresh)) return res;
   if (hasMenu(stripSgr(fresh))) return strand('a dialog is open');
-  if (draftOfMeasured(fresh).box === 'absent') return strand('the box is not in the capture');
-  const now = boxText(fresh);
-  if (now !== '' || hasContentBelowMarker(fresh)) {
+  const rows = rowsShown(fresh);
+  if (rows === null) return strand('the whole box is not in the capture');
+  if (rows.length > 0) {
     if (carry.typed.length === 0 || !holdsWhole(fresh, carry.typed, 'unproven')) return strand('the box holds text this send cannot prove its own');
     const cleared = await clearBox(d, id, sleep, { from: fresh, presses: 2 * visualRows(carry.typed, paneWidth(fresh)) + CLEAR_EXTRA_PRESSES, settleMs: CLEAR_OWN_POLL_MS, budgetMs: CLEAR_OWN_BUDGET_MS });
     if (cleared.state !== 'cleared') return withoutBoxClaims(strand(`our text did not clear: ${cleared.state}`));
@@ -1608,8 +1624,8 @@ export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly 
 async function typeStopOf(d: SendDeps, id: string, at: Pick<TypeStop, 'line' | 'why'>): Promise<TypeStop> {
   if (at.line !== 'first' || at.why !== 'refused') return { ...at, look: 'not-taken' };
   const now = await d.tmux.captureAnsi(id);
-  if (now === null || hasMenu(stripSgr(now)) || draftOfMeasured(now).box === 'absent') return { ...at, look: 'unread' };
-  return { ...at, look: boxEmptyAndFree(now) ? 'empty' : 'holds-text' };
+  const rows = now === null || hasMenu(stripSgr(now)) ? null : rowsShown(now);
+  return { ...at, look: rows === null ? 'unread' : rows.length === 0 ? 'empty' : 'holds-text' };
 }
 
 /**
@@ -1816,6 +1832,8 @@ export function sendPrompt(
         const tail = stripSgr(now).slice(-PANE_TAIL);
         const seen = draftOfMeasured(now);
         if (seen.box === 'absent') return { press: false, refused: { ok: false, error: 'box-unreadable', pane: tail } };
+        // An empty row with the rest of the box out of view is no empty box.
+        if (seen.draft === '' && boxRows(now) === null) return { press: false, refused: { ok: false, error: 'box-unreadable', pane: tail } };
         // A whole resume whose text left between its first look and this one: `nothing-to-submit`, as for a box found empty.
         if (opts.resumeIfOwn === 'whole' && boxEmptyAndFree(now)) return { press: false, refused: { ok: false, error: 'nothing-to-submit' } };
         return { press: false, refused: provenance === 'unproven' ? { ok: false, error: 'draft-present', draft: boxText(now) }
@@ -2030,12 +2048,12 @@ export function sendPrompt(
         // either, as nothing in it can be proven ours. `clearBox` looks again before every press.
         const fresh = await d.tmux.captureAnsi(id);
         if (fresh === null) return { ok: false, error: 'not-alive' };
-        const box = draftOfMeasured(fresh);
+        const rows = rowsShown(fresh);
         const cleared: ClearOutcome = hasMenu(stripSgr(fresh)) ? { state: 'menu' }
-          : box.box === 'absent' ? { state: 'unreadable' }
+          : rows === null ? { state: 'unreadable' }
             : holdsWhole(fresh, parts, 'unproven')
               ? await clearBox(d, id, sleep, { from: fresh, presses: 2 * visualRows(parts, paneWidth(fresh)) + CLEAR_EXTRA_PRESSES, settleMs: CLEAR_OWN_POLL_MS, budgetMs: CLEAR_OWN_BUDGET_MS })
-              : box.draft === '' && !hasContentBelowMarker(fresh) ? { state: 'cleared' } : { state: 'residue', draft: box.draft };
+              : rows.length === 0 ? { state: 'cleared' } : { state: 'residue', draft: draftOf(fresh) };
         // A pane that died mid-clear is `not-alive`, the same as at the
         // `onDraft: 'replace'` site: `verify-failed` with no residue is byte-identical
         // to a clean clear, so reporting it that way told the caller "cleared"
@@ -2421,20 +2439,20 @@ export function submitEnter(
       return { ok: false, error: 'box-mismatch' as const };
     }
     // #6005: the claim is one row, and the Enter sends every row. So every row is what the last send of this session left in the box,
-    // or, when that is not known (a new server), the box is that one row alone and no paste chip. What was left, and a chip, are judged
-    // only in a box read down to its closing rule: with that out of view, what else the Enter would send is not known. This capture is
-    // the fresh one: nothing is awaited between it and the key.
+    // or, when that is not known (a new server), the box is that one row alone and no paste chip. All of it is judged only in a box
+    // read down to its closing rule: with that out of view, what else the Enter would send is not known. This capture is the fresh one:
+    // nothing is awaited between it and the key.
     const rows = boxRows(pane);
     const left = leftBy(d.queue);
     const known = left.get(id);
-    if (rows === null && (known !== undefined || ANY_PASTE_CHIP.test(draft))) return { ok: false, error: 'box-unreadable' as const };
+    if (rows === null) return { ok: false, error: 'box-unreadable' as const };
     if (known === undefined ? hasContentBelowMarker(pane) || ANY_PASTE_CHIP.test(draft) : rowsKey(pane) !== known) return { ok: false, error: 'box-mismatch' as const };
 
     await d.tmux.sendKey(id, 'Enter');
     // The same proof sendPrompt uses: OUR TEXT left the box, not "the box is
     // empty" — a busy session swaps the row for its queue hint instead.
     const needle = draft.slice(0, ECHO_NEEDLE);
-    if (!(await submitted(d, id, sleep, stillHolds((rows ?? [draft]).join(''), stillStartsWith(needle))))) return { ok: false, error: 'enter-ignored' as const };
+    if (!(await submitted(d, id, sleep, stillHolds(rows.join(''), stillStartsWith(needle))))) return { ok: false, error: 'enter-ignored' as const };
     left.delete(id);
     return { ok: true as const };
   });
