@@ -19,6 +19,12 @@ Trace the status line as well as the action. In the disposable render, Shadow pl
 
 Isolate the phase guard with a healthy session, no local request and no operator due. Retain a separate positive control for an operator due. Reconcile the earlier mid-walk press expectation in `session-renew-request.test.tsx` and both Shadow expectations in `overlord-recovery-words.test.tsx` with the new specification. Preserve the settlement check for a previously accepted request that returns to its original generation. Capture an eligible action on session A, navigate to another eligible session B and invoke the old callback. Neither session should receive a request.
 
+### A press that arrives while an earlier restart is clearing
+
+On [the Fleet candidate](https://github.com/Synapsium-Labs/overlord/commit/a34301e511250a5135517eced1321dfb9173a7bf), a disposable automatic renewal reached `clearing` with a full context and no registry entry at the restart check. Reduce usage to 900 tokens, restore the registry and switch to Shadow and back between checks. A fresh POST while still clearing returned 200. The reader advanced past it without calling the host for 48 half-minute passes. The same press after the session returned to active reached the host. Reopening the database gave the same results.
+
+Replay that phase change with the menu already open and again with recovery open. No request should leave either view while clearing. After a new active reading, test a fresh press independently of the earlier callback. Fleet owns the server check for a change after the console sends. [The outcome plan](https://github.com/Synapsium-Labs/overlord/issues/5985) covers that receipt.
+
 ## Delivery
 
 1. Confirm the plan and merge the specification through GitHub. Retain the specification branch. Coordinate scenario allocation and the console boundary with Fleet. Use separate commits and PRs for tests and implementation. Do not change the server response or depend on a future refusal code.
