@@ -1,4 +1,3 @@
-import { ghContainedEnv } from './ccdWsHelpers.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +6,8 @@ import { expect, it } from 'vitest';
 import { generateAccountsSh } from '../../shared/generate.mjs';
 import { REGIONS } from '../../shared/hook-helpers.mjs';
 import { parseRoster } from '../../shared/roster.js';
+import { ghContainedEnv } from './ccdWsHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 
 // #5670 positive control for the existing command, before checking a supplied conversation ID.
 // Two disposable sleepers stand in for the pane and supervisor. Bash functions simulate the session and service manager.
@@ -22,7 +23,7 @@ it('an idle fresh roll without an expected ID restarts exactly once and leaves i
     /** What a session's record holds as its start time: the kernel's start ticks, or what ps prints on a box with no /proc. */
     const startOf = (pid: number | undefined): string => existsSync(`/proc/${pid}/stat`)
       ? readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ')[19]!
-      : execFileSync('sh', ['-c', `LC_ALL=C TZ=UTC ps -o lstart= -p ${pid}`], { encoding: 'utf8' }).trim();
+      : execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' } }).trim();
     const at = (name: string): string => path.join(home, name);
     const put = (name: string, text: string, mode = 0o600): void => {
       mkdirSync(path.dirname(at(name)), { recursive: true });
@@ -51,13 +52,20 @@ it('an idle fresh roll without an expected ID restarts exactly once and leaves i
       sleep() { :; }; _have_systemctl() { return 1; }; _spawn_settle() { return 0; }
     `);
     /** One ccd process: the real source, the stand-ins, then `code`. */
-    const sh = (code: string): string => execFileSync('bash', ['-c',
-      'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-      cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
-        HOME: home, PATH: process.env['PATH'] ?? '/usr/bin:/bin', TMPDIR: home, LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
-        XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
-        CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-        GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true, net: true }) }).trim();
+    const sh = (code: string): string => {
+      const env = ghContainedEnv(home, {
+        HOME: home, PATH: process.env['PATH'] ?? '/usr/bin:/bin', TMPDIR: home, LANG: 'C.UTF-8',
+        CCD_SRC: CCD, CCD_CODE: code, CCD_MOUNTINFO: at('mountinfo'), CCD_CHILD_TMPDIR_SUN_MAX: '4096',
+        CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid',
+      }, { systemd: true, tmux: true, net: true });
+      const r = spawnSyncGroup('bash', ['-c',
+        'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"',
+      ], { cwd: home, encoding: 'utf8', env, timeout: 30_000 });
+      if (r.error) throw r.error;
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim();
+    };
     const calls = (what: RegExp): string[] => text('calls').split('\n').filter((l) => what.test(l));
     mkdirSync(at('.cc-sessions')); mkdirSync(at('.cc-limits')); mkdirSync(at('projects/project-a'), { recursive: true });
     const stopAt = Date.now() - 7_200_000;
@@ -78,7 +86,7 @@ it('an idle fresh roll without an expected ID restarts exactly once and leaves i
     const result = sh(`( cmd_hibernate --roll --fresh ${ID} ) 2>&1; echo "rc=$?"`);
     expect(result.split('\n').slice(-2)).toEqual([`rolled ${ID}`, 'rc=0']);
     const next = text(`.cc-sessions/${ID}.uuid`).trim();
-    expect(next).toMatch(/^[0-9a-f-]{36}$/);
+    expect(next).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     expect([UUID, OTHER]).not.toContain(next);
     expect(calls(/^tmux kill-session/)).toHaveLength(1);
     const starts = calls(/^tmux new-session/);
