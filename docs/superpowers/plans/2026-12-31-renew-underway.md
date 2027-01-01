@@ -9,6 +9,16 @@ slice: renew-underway
   scenarios: TBD-renew-underway, TBD-renew-recheck
 ```
 
+## Reproduction and controls
+
+With the console code shared by `eff2054b4` and `e4b66de96`, a disposable transport received a request on a renewing generation for all three lane samples (Live, Shadow and absent). A second immediate activation was suppressed. A local pending request also correctly suppressed both attempts, including after a delayed answer to an older press. The defect occurs on the first activation when this device has no request.
+
+For each lane sample, compare the actual transport count across two activations. Expect zero on a renewing generation, zero with a genuine local request, and exactly one for an eligible session at rest or after a stopped renewal. Keep the transport unresolved until the second activation. Confirm the no-send cases leave the request store unchanged. A valid running generation at rest has no phase. Exercise the console's decoded session rather than fabricating a phase named `active`.
+
+Trace the status line as well as the action. In the disposable render, Shadow plus a live renewing phase showed recording-only advice alongside the progress line, while the same phase with Live showed progress. Verify progress in both, the absence of recording-only advice during a real renewal and the presence of that advice during a rehearsal alone. The existing two-failure warning stays visible.
+
+Isolate the phase guard with a healthy session, no local request and no operator due. Retain a separate positive control for an operator due. Reconcile the earlier mid-walk press expectation in `session-renew-request.test.tsx` and both Shadow expectations in `overlord-recovery-words.test.tsx` with the new specification. Preserve the settlement check for a previously accepted request that returns to its original generation. Capture an eligible action on session A, navigate to another eligible session B and invoke the old callback. Neither session should receive a request.
+
 ## Delivery
 
 1. Confirm the plan and merge the specification through GitHub. Retain the specification branch. Coordinate scenario allocation and the console boundary with Fleet. Use separate commits and PRs for tests and implementation. Do not change the server response or depend on a future refusal code.
