@@ -816,11 +816,11 @@ describe('sweepMail: the send', () => {
     expect(deliveryRow(coord, id).lastError).toBe('stash-failed');
   });
 
-  it('wave 185: a nudge on a bare marker row with no closing rule is never resumed: no key at all', async () => {
+  it('wave 185: a nudge on a bare marker row with no closing rule is never resumed: no Enter, stashed', async () => {
     // THE HAZARD'S SHAPE at the lane. The newest glyph row is our nudge but not the box's (a past user turn above a box
     // whose own marker is out of view): under it a reply, no closing rule. The resume used to press Enter here, which
-    // submits whatever the real box holds. A box without its closing rule is unreadable (#6005), so the lane presses nothing,
-    // Ctrl-S included, and the row waits.
+    // submits whatever the real box holds. Now the lane takes its stash arm (this scripted pane never empties, so
+    // `stash-failed`), and no Enter is sent.
     const h = harness({ panes: [`❯ ${NUDGE}\n\n⏺ ok\n`] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
@@ -830,9 +830,9 @@ describe('sweepMail: the send', () => {
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
 
     await w.sweepMail();
-    expect(keyPresses(h.calls)).toEqual([]);
+    expect(keyPresses(h.calls)).toEqual(['C-s']);
     expect(literalSends(h.calls)).toEqual([]);
-    expect(deliveryRow(coord, id).lastError).toBe('box-unreadable');
+    expect(deliveryRow(coord, id).lastError).toBe('stash-failed');
   });
 
   it('F3 / bug #21: resumes its OWN unsubmitted nudge rather than self-blocking with draft-present', async () => {
