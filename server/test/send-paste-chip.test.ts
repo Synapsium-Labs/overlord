@@ -234,6 +234,11 @@ describe('ownPasteChip: the decision, guard by guard', () => {
     const chipAndTail = CHIP.replace('[Pasted text #1]', '[Pasted text #1] amet consectetur');
     expect(ownPasteChip(chipAndTail, ONE, 'proven-empty')).toBeNull();
   });
+  it('CLOSING RULE: refuses a chip whose box is not in view down to its closing rule (#6005)', () => {
+    const rows = CHIP.split('\n'); const cut = rows.slice(0, rows.findIndex((row) => row.includes('[Pasted text #1]')) + 1).join('\n');
+    expect(draftOf(cut)).toBe('[Pasted text #1]');
+    expect(ownPasteChip(cut, ONE, 'proven-empty')).toBeNull();
+  });
   it('LINE COUNT: the stated count must be the newlines typed, and no count means one line', () => {
     const ten = Array.from({ length: 10 }, (_, j) => recorded(81, `L${j}`));
     expect(ownPasteChip(CHIP_LINES, ten, 'proven-empty')).toBe('[Pasted text #2 +9 lines]');
