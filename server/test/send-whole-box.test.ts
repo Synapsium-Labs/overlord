@@ -283,7 +283,8 @@ describe('the start of a wrapped row', () => {
     expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
   });
   it('at the row limit, a space in front of the first row in view: no Enter', async () => {
-    const line = `${'word '.repeat(9)}x`; const text = Array.from({ length: 30 }, (_v, i) => `${line} ${i + 10} and a second half of this row that goes on`).join('\n');
+    // The first row in view is the second half of a line: the last of our spaces ends the row above it.
+    const line = `${'word '.repeat(9)}xx`; const text = `${Array.from({ length: 30 }, (_v, i) => `${line} ${i + 10} and a second half of this row that goes on`).join('\n')}\nend`;
     const at = (edit: (pane: string) => string): Terminal => { const t = narrow(51); t.height = 50; t.look = () => (t.box === text ? edit(shownBy(t)) : undefined); return t; };
     const same = at((p) => p); expect(await send(same, text)).toEqual({ ok: true }); expect(enters(same)).toBe(1);
     const t = at((p) => p.replace('❯ ', '❯  ')); expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
