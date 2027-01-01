@@ -19,6 +19,12 @@ Start with the scripted terminal in `mail-send-keeps-both-texts.test.ts`, the de
 
 Use the handover route from `continuity-handover-resume.test.ts`. Adapt the two walks in `continuity-renewal-acts.test.ts` wave 357 F. Force a temporary refusal, let the hold expire and re-enter on the same generation. Submit the old note first during the second checkpoint, both as a delayed first delivery and as a retry. Today it can be accepted and sealed in place of the second note. Repeat in reverse order, while active, with a reused wall time and after reopening the store. Run a cycle before the second submission with the same clock reading and the first note still stored. The old note must not advance the checkpoint. Verify the saved and sealed note independently.
 
+### Exercise the client and server together
+
+Use the loopback recorder from `door-tools-argv.test.ts` and pass the exact body that `ccrc-api` sends for `note_handover` to the server fixture in `overlord-gate-doors.test.ts`. Keep the synthetic identities consistent across the two fixtures. Supply the fixture generation and matching hook report as in `overlord-inbox-routes.test.ts` and `continuity-witness.test.ts`. Assert both the reply and the number of stored notes. Repeat without a measured witness and confirm no write.
+
+On a34301e51 the existing transport example containing just `text` reaches the recorder but fails with 400 at the server. The current note with `threads`, `cautions`, `tone` and optional `resume` returns 202 during the checkpoint. Merely adding `requestId` to that note also returns 202 and stores a row even for an unknown ID. The same requests outside the checkpoint return 409. An envelope containing only `requestId` and a nested `note` before attribution returns 400 on the old server. These are compatibility controls. Require a usable note from the actual instruction and tool definition on the upgraded pair, with explicit refusal on an incompatible pair. Do not resend in the old format after a refusal.
+
 ## Implementation after the tests merge
 
 1. Persist a fresh request reference atomically with checkpoint entry. Keep the existing generation and designation checks. Verify an older database with a checkpoint already in progress or an unbound note. Preserve historical records and never assume a match. Exercise restart and a return to an older release in disposable storage before rollout.

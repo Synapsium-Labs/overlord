@@ -6,6 +6,8 @@
 
 When an automatic renewal reaches the point where the designated Overlord can leave a note, give that conversation a short instruction to use its existing handover action. The ordinary inbox stays closed during renewal. Only the server's own request for that checkpoint may produce this instruction. Use fixed wording and a server-issued request reference. Include no operator text, mail body or verification answers.
 
+The instruction and the handover tool together must describe an input the server accepts. Identify the request reference, the thread list and its fields, cautions, tone and optional resumption text. Leave attribution to the existing client. A successful send alone is insufficient evidence of a saved note. An incompatible client and server must refuse the handover without retrying it in an older format.
+
 Create a durable, unique request reference when entering the checkpoint. Keep it with the designated conversation, designation term, generation and checkpoint until the attempt ends. It conveys no authority. The same generation can enter a second checkpoint after a temporary refusal. Never identify the request by generation, subject or arrival time alone.
 
 Before delivery and retry, verify the current request, designation, conversation and safe input conditions. A changed or unmeasured target, a draft, or an expired request prevents the send. An outstanding older delivery cannot cover, suppress or replace a new request. Recover outstanding delivery state after restart. If delivery is uncertain, reconcile it without inserting another prompt on the strength of a missing receipt.
