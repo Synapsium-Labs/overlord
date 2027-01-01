@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccd",
+  "maxDelta": 60,
+  "d": "D-10089",
+  "reason": "#5670, host half: the guarded restart (`ccd hibernate --roll --expect-uuid`), the conversation name's lock and one writer, and the restart's receipt, success and put-back arms; they must sit in the verb that stops and starts the session. Measured +60 net code lines against the merge-base.",
+  "added": "2027-01-01",
+  "createdAt": "2027-01-01"
+}

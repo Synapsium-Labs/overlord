@@ -120,6 +120,11 @@ _compact_lock_vanished	C3
 _compact_lock_flock	C3
 _compact_lock_acquire	C3
 _compact_lock_release	C3
+_conv_lock	C3
+_conv_unlock	C3
+_conv_name	C3
+_conv_own	C3
+_conv_expect	C3
 _compact_lock_why_remedy	C3
 _compact_lock_why_short	C3
 _reg_generation_valid	C1
