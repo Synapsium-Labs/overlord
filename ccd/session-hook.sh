@@ -3616,10 +3616,16 @@ _hook_reply_report() {   # 0 on every path
     && -f "$REG/$id.generation" && ! -e "$REG/$id.child" && ! -L "$REG/$id.child" ]] || return 0
   t0=$(_hook_epoch_ms); dl=$(( t0 + REPORT_TIMEOUT_S * 1000 )); [[ -f "$kf" && ! -L "$kf" ]] && { IFS= read -r k < "$kf"; } 2>/dev/null
   [[ -f "$f" && ! -L "$f" ]] && { while IFS= read -r l; do [[ "$l" == '{'* ]] && sp+=("$l"); done < "$f"; } 2>/dev/null
-  tp=$(jq -r '.transcript_path | strings' <<<"$payload" 2>/dev/null)
+  # Only the original string can identify work. The event prefilter cleans
+  # punctuation for routing, which must not turn a different value into proof.
+  local replySession
+  tp=$(jq -r --arg sid "${psid:0:36}" '(.transcript_path | strings) as $path |
+    (if .session_id == $sid then $sid else "" end), $path' <<<"$payload" 2>/dev/null)
+  replySession=${tp%%$'\n'*}
+  tp=${tp#*$'\n'}
   if [[ "$tp" == /* && -f "$tp" ]]; then
     body=$(_hook_timeout "$(_hook_left "$dl")" tail -c "$REPLY_READ_MAX_BYTES" -- "$tp" 2>/dev/null | _hook_timeout "$(_hook_left "$dl")" jq -Rsc -L "$ROSTER_CARD_LIB" \
-      --arg k "${k:0:36}" --arg id "$id" --arg replySession "$psid" --argjson t "$t0" --argjson a "$(_hook_epoch_ms)" --argjson m "$REPLY_REPORT_MAX_BYTES" \
+      --arg k "${k:0:36}" --arg id "$id" --arg replySession "$replySession" --argjson t "$t0" --argjson a "$(_hook_epoch_ms)" --argjson m "$REPLY_REPORT_MAX_BYTES" \
       'include "transcript"; reply_report(.; $k; $id; $t; $a; $m)' 2>/dev/null) || body=""
   fi
   for l in ${sp[@]+"${sp[@]}"}; do
