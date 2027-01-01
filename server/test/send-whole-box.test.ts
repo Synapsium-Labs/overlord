@@ -232,6 +232,12 @@ describe('a row that ends where the terminal broke it', () => {
 });
 
 describe('the start of a wrapped row', () => {
+  /** What the terminal draws for its box at its row limit, rows of 48 characters after the first column. */
+  const shownBy = (t: Terminal): string => {
+    const w = t.cols - 2; const rows = t.box.split('\n').flatMap((l) => Array.from({ length: Math.ceil(l.length / w) }, (_v, i) => l.slice(i * w, (i + 1) * w))).slice(-20);
+    const rule = '─'.repeat(t.cols); const drawn = `${rule}\n${rows.map((r, i) => `${i === 0 ? '❯' : ' '} ${r}`).join('\n')}\n${rule}\n  ? for shortcuts`;
+    return `${'\n'.repeat(50 - drawn.split('\n').length)}${drawn}`;
+  };
   const AT = TEXT.indexOf(' ', 24) + 1; const put = (what: string) => (b: string): string => b.slice(0, AT) + what + b.slice(AT);
   const narrow = (cols: number, words = false): Terminal => { const t = terminal(); t.cols = cols; t.words = words; return t; };
   const EDITS: [string, (b: string) => string][] = [['two spaces', put('  ')], ['one space', put(' ')], ['a wide space', put('\u2003')], ['a tab', put('\t')]];
@@ -264,6 +270,23 @@ describe('the start of a wrapped row', () => {
   it.each([['after our last word', `${TEXT}\u2003`], ['on a row of its own below it', `${TEXT}\n\u2003`], ['after our last word, one that does not break', `${TEXT}\u00a0`]])('a wide space %s: no Enter, and none after an ignored first', async (_n, box) => {
     const t = terminal(); afterTyping(t, () => { t.box = box; }); expect(await send(t)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, box]);
     const late = terminal(); late.swallow = 1; afterFirstEnter(late, () => { late.box = box; }); expect(await send(late)).toMatchObject({ ok: false }); expect([enters(late), late.box, late.sent]).toEqual([1, box, []]);
+  });
+  // A tab at the break is drawn on both rows, its columns shared between them.
+  it('a tab typed where the row breaks: one Enter, and none with more columns than a tab takes', async () => {
+    const text = 'please look at the failing\tbuild and say what broke'; const tab = (n: number, more = ''): Terminal => { const t = narrow(30); t.tab = ' '.repeat(n); if (more !== '') afterTyping(t, () => { t.box = text.replace('\t', more); }); return t; };
+    for (const n of [1, 4, 8]) { const t = tab(n); expect(await send(t, text)).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]); }
+    for (const more of [' '.repeat(11), `\t\u2003`]) { const t = tab(4, more); expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0); }
+  });
+  it('a wide space we typed at the end of a line, taken out: no Enter', async () => {
+    const text = `${TEXT}\u2003\nand a second row`; const same = terminal(); expect(await send(same, text)).toEqual({ ok: true }); expect(same.sent).toEqual([text]);
+    const t = terminal(); afterTyping(t, () => undefined); t.at = (what) => { if (what === 'look' && t.lines.length === 2) t.box = text.replace('\u2003', ''); };
+    expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
+  });
+  it('at the row limit, a space in front of the first row in view: no Enter', async () => {
+    const line = `${'word '.repeat(9)}x`; const text = Array.from({ length: 30 }, (_v, i) => `${line} ${i + 10} and a second half of this row that goes on`).join('\n');
+    const at = (edit: (pane: string) => string): Terminal => { const t = narrow(51); t.height = 50; t.look = () => (t.box === text ? edit(shownBy(t)) : undefined); return t; };
+    const same = at((p) => p); expect(await send(same, text)).toEqual({ ok: true }); expect(enters(same)).toBe(1);
+    const t = at((p) => p.replace('❯ ', '❯  ')); expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
   });
   it('a space in front of our first word, or of our paste chip: no Enter', async () => {
     const t = terminal(); afterTyping(t, () => { t.box = ` ${TEXT}`; }); expect(await send(t)).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, ` ${TEXT}`]);

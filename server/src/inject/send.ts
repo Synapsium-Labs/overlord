@@ -673,7 +673,7 @@ async function enterIgnored(
   if (last.read !== 'seen' || !judge.holds(last.pane)) return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
   // And only where the row it names is the whole box: of a longer text, one drawn over several rows included, `draft` is the first row,
   // which another attempt may share, and under a paste chip the other rows are not shown to the operator at all.
-  const offered = last.draft !== '' && drawnBox(last.pane)?.rows.length === 1;
+  const offered = drawnBox(last.pane)?.rows.length === 1;
   if (offered) leftBy(d.queue).set(id, rowsKey(last.pane));
   return {
     ok: false, error: 'enter-ignored',
@@ -682,11 +682,10 @@ async function enterIgnored(
     // We typed it, we watched it echo, and nothing has cleared it: the box row
     // IS the message and Enter would send exactly it. See `SendResult`.
     //
-    // EXCEPT ON A BLANK MARKER ROW, which only a row-capped box reaches here
-    // (D-5088: the first row in view can be a blank line of our
-    // message). `submitEnter` refuses a blank row and its route a blank
-    // `expect`, so a flag over `draft: ''` would be a rescue with no subject.
-    // The diagnosis stays.
+    // EXCEPT WHERE IT IS NOT THE WHOLE BOX (`offered`), a blank marker row
+    // included, which only a row-capped box reaches here (D-5088: the first
+    // row in view can be a blank line of our message): a rescue with no
+    // subject. The diagnosis stays.
     ...(offered ? { submittable: true } : {}),
   };
 }
@@ -1230,9 +1229,7 @@ function rowsAsTyped(ansiPane: string, typed: readonly string[], tail: boolean):
     const join = text.slice(end, next);
     // A tab at the join may be drawn on both rows: as many columns as the typed spaces and tabs can take, and nothing but them.
     if (join.includes('\t')) return /^[ \t]*$/.test(seen.slice(0, lead)) && columnsOf(seen.slice(0, lead)) <= columnsOf(join) ? next : -1;
-    const hidden = join.slice(0, join.length - lead);
-    if (lead > join.length || lessPadding(hidden) !== '') return -1;
-    const [least, most] = columnRange(above + hidden);
+    const [least, most] = columnRange(above + join.slice(0, Math.max(0, join.length - lead)));
     return least <= width - 2 && width - 2 <= most ? next - lead : -1;
   };
   const from = (line: number, at: number): boolean => {
