@@ -628,5 +628,6 @@ describe('what a wrap may hide', () => {
     ['a word as long as a row, cut where the row is full', 40, ['x'.repeat(37), 'x'.repeat(5)], 'x'.repeat(42), true], ['the same cut before it', 40, ['x'.repeat(36), 'x'.repeat(6)], 'x'.repeat(42), false],
     ['a word that ends one column past the last', 40, ['x'.repeat(30), 'y'.repeat(7)], `${'x'.repeat(30)} ${'y'.repeat(7)}`, true], ['a word that ends at the last column', 40, ['x'.repeat(30), 'y'.repeat(6)], `${'x'.repeat(30)} ${'y'.repeat(6)}`, false],
     ['a caret on a row of its own after a last row that is full', 40, ['x'.repeat(37), ''], 'x'.repeat(37), true], ['a blank row under one with room left', 40, ['x'.repeat(36), ''], 'x'.repeat(36), false],
+    ['a caret row after a last row that a typed space fills', 40, ['x'.repeat(36), ''], `${'x'.repeat(36)} `, true], ['one that the space leaves short', 40, ['x'.repeat(35), ''], `${'x'.repeat(35)} `, false],
   ])('%s', (_n, width, rows, text, ours) => { expect(same(width, rows, text)).toBe(ours); });
 });
