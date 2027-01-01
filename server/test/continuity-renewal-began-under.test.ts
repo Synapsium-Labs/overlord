@@ -2,7 +2,7 @@
 // begins, and every later pass, try and process compares that with the count as it is then, so a switch turned off and on again in
 // between restarts nothing, whoever looks and however late. The Overlord's two route writes are in `continuity-owed-check.test.ts`.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PERIOD, targetWorld, type TargetWorld } from './renewalTargetWorld.js';
+import { PERIOD, ccd, targetWorld, type TargetWorld } from './renewalTargetWorld.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -46,6 +46,12 @@ describe.each(ROLES)('a restart of the %s that the registry held', (who) => {
     let planned: readonly { readonly act: { readonly kind: string } }[] = []; for (let i = 0; i < 12 && w.gen().state !== 'clearing'; i += 1) { w.wait(PERIOD); w.logs.length = 0; planned = w.plan(); }
     expect(planned.filter((p) => p.act.kind === 'renew')).toEqual([]); expect(w.logs.filter((l) => l.includes('its restart is not made: renewal was switched off and on again'))).toHaveLength(1);
     expect(w.gen().state).toBe('clearing'); w.wait(1_000); await w.pass(); expect([w.calls, w.claims()]).toEqual([[], []]);
+    w.close();
+  });
+  it.each([['and then the switch changed: that is what the log names', true], ['control: and nothing else, so busy is named', false]] as const)('a restart ccd refused as busy, %s', async (_n, changed) => {
+    const w = await targetWorld(who); w.x.ccd = () => ccd(3, 'ccd: session-busy: busy — mid-turn; nothing was touched\n'); await w.act(await w.owed()); if (changed) rearm(w);
+    w.logs.length = 0; for (let i = 0; i < 24 && w.gen().state === 'clearing'; i += 1) await w.go(PERIOD); expect(w.gen().state).not.toBe('clearing');
+    const names = (word: string): number => w.logs.filter((l) => l.includes(word)).length; expect([names('its restart is not made: renewal was switched off and on again'), names('the session was still busy')]).toEqual(changed ? [1, 0] : [0, 1]);
     w.close();
   });
   it.each<[string, (w: TargetWorld) => void]>([

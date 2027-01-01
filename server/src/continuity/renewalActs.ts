@@ -52,7 +52,7 @@ import type { ItemReachOf } from '../coord/pushOutboxStore.js';
 import { assembleCheckpoint, CHECKPOINT_RULINGS_MAX } from './checkpoint.js';
 import { genExpectOf, genViewOf, type GenRow } from './continuityStore.js';
 import { endsConversation, generationStep, type GenEvent } from './generationMachine.js';
-import { GENERATIONS_LANE, type ActTarget, type PlannedAct } from './generationsLane.js';
+import { GENERATIONS_LANE, handoverAskOwed, type ActTarget, type PlannedAct } from './generationsLane.js';
 import { lineKindOf, lineStopWords, lineVerdict, scopeMarkVerdict, type LineMoment, type LineVerdict } from './lineTarget.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
@@ -81,7 +81,7 @@ export const degradedItemTitle = (sessionId: string, n: number, why: string, ite
 export type RenewalActsCoord = Pick<CoordStore, 'liveGenerations' | 'stepGeneration' | 'setHoldOff' | 'claimRenewCall'
   | 'answerRenewCall' | 'renewCallsOf' | 'putCheckpoint' | 'liveNotes' | 'handoverOf' | 'checkpointedEntryOf' | 'renewEpisodeBefore' | 'rulingRowsOf' | 'itemsTitledFrom' | 'raiseItem'
   | 'moveItem' | 'bindingRunsOf' | 'run' | 'noteDegradeStay' | 'degradeStaysOf' | 'renewalSwitch' | 'holdFirstPrompt' | 'beginCardWindow' | 'firstPromptSent'
-  | 'releaseRenewCall' | 'renewalScopeMark' | 'startsOf' | 'cardReadOfStart' | 'designationRead' | 'generationsCursor'>;
+  | 'releaseRenewCall' | 'renewalScopeMark' | 'startsOf' | 'cardReadOfStart' | 'designationRead' | 'generationsCursor' | 'mailStoodSince'>;
 
 /** The renew act's turns (wave 360), declared by this consumer: the wiring builds them from the coordination serialiser and the
  *  session's queue, and decides nothing (which role's call keeps the serialiser is `renewCallHoldsSerialiser`'s). */
@@ -250,10 +250,17 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
       return;
     }
     case 'ask-handover': {
-      // #6002: asked of the conversation the session runs now, here and again before every key of its line (`handoverQuestionOf`).
+      // #6002: asked of the conversation the session runs now, here and again before every key of its line (`handoverQuestionOf`). One
+      // not queued stays owed: the lane plans it again while its step stands. So another look can have queued it during this read.
       const named = await deps.registryUuid?.(t.sessionId);
-      const v = named === undefined ? null : conversationVerdict(deps.coord.startsOf(t.sessionId, ALL_STARTS), t.startId, named);
-      if (v !== null && !v.go) { r.skipped += 1; say(`the ${RENEWAL_HANDOVER_SUBJECT} mail was not queued: ${v.detail}`); return; }
+      if (named !== undefined) {
+        const v = conversationVerdict(deps.coord.startsOf(t.sessionId, ALL_STARTS), t.startId, named);
+        if (!v.go) { r.skipped += 1; say(`the ${RENEWAL_HANDOVER_SUBJECT} mail was not queued: ${v.detail}`); return; }
+        const now = reread(deps, t.genId);
+        if (now.kind !== 'live' || !handoverAskOwed(deps.coord, now.g)) {
+          r.skipped += 1; say(`the ${RENEWAL_HANDOVER_SUBJECT} mail was not queued: ${now.kind === 'unread' ? `the generation could not be read (${now.detail})` : 'its step has ended, or its request is out already'}`); return;
+        }
+      }
       return mailOnce(deps, t, RENEWAL_HANDOVER_SUBJECT, RENEWAL_MAIL_OF_ROLE[t.role].handover, r, say);
     }
     case 'spot-probe': return mailOnce(deps, t, SPOT_PROBE_SUBJECT, RENEWAL_MAIL_OF_ROLE[t.role].spotProbe, r, say);
@@ -338,8 +345,8 @@ export function namedBefore(read: RenewalActsDeps['registryUuid'], sessionId: st
  *  asked, and over the registry's conversation as it was read right before the last look of that moment (`more`). `stopped` answers whether it
  *  said stop, and then has logged what became of the line and counted it: a target that changed before a character was typed is skipped,
  *  everything else failed. A line that stopped is never tried again, but for a first prompt the registry alone stopped: `byRegistry` has
- *  that stop's words, or null. */
-function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string): { readonly stillMeant: StillMeant; readonly more: DeliverMore;
+ *  that stop's words, or null. `before`: an earlier look typed the line, and it is still in the box. */
+function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string, before = false): { readonly stillMeant: StillMeant; readonly more: DeliverMore;
   readonly byRegistry: () => string | null; readonly stopped: (r: Counts, say: (l: string) => void) => boolean } {
   let stop: { readonly at: LineMoment; readonly why: 'changed' | 'unread'; readonly detail: string; readonly by?: 'registry' } | null = null;
   const kind = lineKindOf(t.meant?.state ?? 'carded');
@@ -365,7 +372,7 @@ function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string): { readonly s
       if (stop === null) return false;
       const typed = stop.at === 'enter' || stop.at === 'enter-again';
       if (typed || stop.why === 'unread') r.failed += 1; else r.skipped += 1;
-      say(`${what}: ${lineStopWords(stop.at, stop.detail)}`);
+      say(`${what}: ${before && !typed ? `typed before and not submitted: its target changed (${stop.detail})` : lineStopWords(stop.at, stop.detail)}`);
       return true;
     },
   };
@@ -417,8 +424,8 @@ async function firstPrompt(deps: RenewalActsDeps, t: ActTarget, r: Counts, say: 
     if (!typed) say('the first prompt was not typed: the card\'s window could not be written');
     return typed ? 'go' : 'stop';
   };
-  const line = lineOf(deps, t, 'the first prompt');
   const left = promptLeftInBox(g);
+  const line = lineOf(deps, t, 'the first prompt', left);
   const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role], beforeTyping, line.stillMeant, left ? { ...line.more, finish: true } : line.more);
   const ended = (): void => { if (waited && !typed && !window(false)) deps.memo?.add(droppedKey(g.id)); };
   const registry = line.byRegistry();

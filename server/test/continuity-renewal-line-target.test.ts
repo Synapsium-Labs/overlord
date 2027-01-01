@@ -271,6 +271,7 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
       const { w, own } = await left('enter'); w.name(own); w.wait(PERIOD); const again = w.plan();
       inWindow(w, 'queue', () => { change(w); });
       await w.act(again); expect(w.t.keys).toEqual([]); expect(w.t.sent).toEqual([]); expect(w.gen().promptWaitsSince).toBeNull();
+      expect(w.logs.filter((l) => l.includes('the first prompt: '))).toEqual([expect.stringContaining('the first prompt: typed before and not submitted: its target changed (')]);
       w.close();
     });
     it.each(PROCESSES)('anything else in the box ends it: no key, said once, no second copy and no reminder, by %s', async (_n, fresh) => {

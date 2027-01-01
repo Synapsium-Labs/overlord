@@ -2,6 +2,8 @@
 // acts, host, sender and queue as the watcher wires them (`renewalActsOf`), over a store on disk that a new process can open
 // again. Only ccd and the terminal are scripted, so nothing here reaches a session.
 import { expect, vi } from 'vitest';
+import { clearTimeout as endTimer, setTimeout as startTimer } from 'node:timers';
+import { setTimeout as lasts } from 'node:timers/promises';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CardFacts } from '../../shared/continuity-card.js';
@@ -129,6 +131,12 @@ export async function targetWorld(who: Who) {
   const t = terminal();
   const x = {
     full: false,
+    /** The session is quiet and an install waits for it, so its renewal is a soft one and asks for a handover note. */
+    quiet: false,
+    /** The session is at work, so no step that waits for it to rest moves on. */
+    atWork: false,
+    /** How long the registry takes to answer. Above 0 the server's own deadlines run too, both in real time. */
+    lag: 0,
     /** What ccd answers a restart; exit 0 lands the fresh conversation's start. */
     ccd: (): CcdResult => ccd(0),
     /** The Overlord's write-set step before each restart call. */
@@ -165,7 +173,8 @@ export async function targetWorld(who: Who) {
   const gen = () => { const r = s.liveGenerations(); if (!r.ok) throw new Error(r.detail); return r.rows.find((g) => g.sessionId === ID)!; };
   const readings = (): GenReadings => ({ usage: { kind: 'reading', uuid: null, usage: { ts: 1, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null,
     ctxTokens: x.full ? 900_000 : 10_000, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false } }, compactions: { kind: 'absent' },
-  behind: { kind: 'measured', value: false }, turn: { ok: true, state: 'done' } as never, drain: { held: false } });
+  behind: { kind: 'measured', value: x.quiet }, turn: { ok: true, state: 'done' } as never, drain: x.atWork ? { held: true, reason: 'unmeasured' } : { held: false },
+  ...(x.quiet ? { soft: { readersRunning: { kind: 'measured', value: 0 }, operatorQuietObservedMs: { kind: 'measured', value: 3_600_000 }, placeHiddenObservedMs: { kind: 'measured', value: 3_600_000 } } } : {}) });
   /** One lane pass at this moment; answers what it planned, and takes none of it. */
   const plan = (): readonly PlannedAct[] => {
     const g = s.liveGenerations().ok ? gen() : undefined;
@@ -177,9 +186,9 @@ export async function targetWorld(who: Who) {
   const act = async (planned: readonly PlannedAct[]) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(' ')); });
     const deps = {
-      io: { ...localIO, readFileMeasured: async (f: string) => { const read = await localIO.readFileMeasured(f); if (f === field('uuid')) x.reading?.(); return read; } }, cfg: { registryDir }, tmux: new m.exec.Tmux(t.run), queue: queue.seen,
+      io: { ...localIO, readFileMeasured: async (f: string) => { if (x.lag > 0 && f === field('uuid')) await lasts(x.lag); const read = await localIO.readFileMeasured(f); if (f === field('uuid')) x.reading?.(); return read; } }, cfg: { registryDir }, tmux: new m.exec.Tmux(t.run), queue: queue.seen,
       runCcd: async (argv: readonly string[]) => { calls.push(argv.join(' ')); const a = x.ccd(); if (a.ok) begin(); return a; },
-      fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, time: { clock: { wall: () => wall }, scheduler: { after: () => () => undefined } }, notifyLog: { append: () => true, epoch: 'e-1', flush: async () => undefined, record: (e: object) => { seq += 1; return { ...e, seq, at: wall }; } },
+      fleetState: { ccdVerbs: ['hibernate', HIBERNATE_FRESH_CAP] }, time: { clock: { wall: () => wall }, scheduler: { after: (ms: number, then: () => void) => { if (x.lag === 0) return () => undefined; const h = startTimer(then, ms); return () => { endTimer(h); }; } } }, notifyLog: { append: () => true, epoch: 'e-1', flush: async () => undefined, record: (e: object) => { seq += 1; return { ...e, seq, at: wall }; } },
     } as unknown as Parameters<typeof m.wiring.renewalActsOf>[0];
     const wiring = m.wiring.renewalActsOf(deps, s as never, [], {} as never, async () => ({ ok: false }), serial, kept.memo, () => x.before());
     try { return await wiring.run(planned); } finally { warn.mockRestore(); }

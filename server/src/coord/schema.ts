@@ -6142,14 +6142,15 @@ export const MIGRATIONS: readonly string[] = [
   // The scope-change marker (#5670, #6002, spec 2026-12-26-renewal-checks-design.md section 3, slice restart-when-idle):
   // `renewal_scope_changes`, one count a scope (`everyone`, the renewal switch), moved up by one in the transaction that changes
   // the switch (`continuity/renewalSwitchStore.ts`, the one writer). A line or a restart planned under one count is not typed or
-  // made under another, which the switch's word alone cannot say once it went off and on again. Seeded 0: what an older build
-  // planned was held in its own process and ended with it, so no earlier change needs counting.
+  // made under another, which the switch's word alone cannot say once it went off and on again. Seeded 0.
   // A TABLE THAT ADDS: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. A switch it
-  // writes moves no count, and nothing this build planned is still held by then. The slot is POSITIONAL (main may be ahead);
-  // whoever lands later renumbers; RE-MEASURE before merge (it must print 197 before this entry is counted):
+  // writes moves no count, so this build, rolled forward again, cannot see that it was switched meanwhile. The slot is POSITIONAL
+  // (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 197 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   // `continuity_generations.begunUnder` is that count as the generation's newest live renewal began, NULL = not known, which makes no
-  // restart: every row before this migration, and a renewal an older build began. Written by `continuityStore.ts#stepGeneration` alone.
+  // restart. Written by `continuityStore.ts#stepGeneration` alone, and not cleared as a walk ends. So a renewal that an older build
+  // began reads as not known only on a generation no renewal of this build walked before; on any other it has that earlier count, and
+  // where the older build also changed the switch, the old consent passes as unchanged. To be closed before live renewal (#6025).
   `
   ALTER TABLE continuity_generations ADD COLUMN begunUnder INTEGER;
   CREATE TABLE IF NOT EXISTS renewal_scope_changes (scope TEXT PRIMARY KEY, changes INTEGER NOT NULL);

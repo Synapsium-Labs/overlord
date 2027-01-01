@@ -8513,6 +8513,14 @@ export class CoordStore {
     return row !== undefined;
   }
 
+  /** Did a mail with this (fromId, toId, subject) stand at or after `since` (#6002): is one still out, whatever its age, or was one
+   *  queued, delivered or acked since? Whatever became of it after that does not matter, so a caller that asks before it sends never
+   *  sends a second one for the same wait. A failed read throws and never reads as `false`. */
+  mailStoodSince(fromId: string, toId: string, subject: string, since: number): boolean {
+    return this.db.prepare('SELECT 1 AS x FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.fromId = ? AND d.toId = ? AND m.subject = ? '
+      + `AND (d.state IN ${OUTSTANDING_STATES_SQL} OR m.at >= ? OR d.deliveredAt >= ? OR d.ackedAt >= ?) LIMIT 1`).get(fromId, toId, subject, since, since, since) !== undefined;
+  }
+
   /** Whether a mail with this (fromId, toId, subject) has a delivery ACKED, over every delivery state of the others (the boot
    *  pass's check that a queued operator message's nudge was typed and acked; F3). */
   hasAckedMailWithSubject(fromId: string, toId: string, subject: string): boolean {

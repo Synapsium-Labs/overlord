@@ -121,6 +121,7 @@ import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
+  RENEWAL_HANDOVER_SUBJECT,
   actsOfStep, beforeDeadline, liveCheckDebt, cardReadEventOf, handoverSince, holdOffStands, newestAnswerAbout, renewalFeed, itemProgrammeOf, renewalPermit,
   RENEWAL_ITEM_HOME, degradeItemOwed, degradeStayNoted, degradeStayTailed, degradeStreakOf, degradedItemStanding, degradedStayItemStands,
   renewalSessionPrefix,
@@ -153,6 +154,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'degradeStaysOf'
   // #5670: a refused renewal's deadline, kept as its stored calls say
   | 'keepClearingDeadline'
+  // #6002: whether the step's handover request went out
+  | 'mailStoodSince'
   // #5670: the live check the Overlord owes, and the record of a live pass
   | 'liveCheck' | 'recordLivePass' | 'settleLiveCheck'
   // wave 399: a degraded stay's tail, the newest renewal episode at or before the stay, whose calls say whether it followed exit 6
@@ -924,6 +927,11 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     }
     const handover = eff.state === 'checkpointed' ? coord.handoverOf(g.id) : null;
     if (handover !== null && !handover.ok) fail('generations', handover.detail, `generation ${g.id}'s handover waits for the next pass, and`);
+    // #6002: a request that was certainly not sent, and no note yet: it is asked for again below, by this step only.
+    let askOwed = false;
+    if (handover !== null && handover.ok && handoverSince(handover.handover?.at ?? null, g.enteredAt) === null) {
+      try { askOwed = handoverAskOwed(coord, g); } catch (e) { fail('generations', errText(e), `generation ${g.id}'s handover request waits for the next pass, and`); }
+    }
     // A live `clearing` renewal's calls: the current try claimed and never answered (review 2149 F6), and the newest answer,
     // which the item's words follow (F5).
     const clearingCalls = live && eff.state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
@@ -966,7 +974,11 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
         fail('generations', 'continuity_soft_renewals could not be written', `generation ${g.id}'s soft renewal is not counted, and nothing else is lost`);
       }
       onStep(g, from, step, e, about);
-      const stopped = from === 'clearing' && e.kind === 'deadline' ? waitStopWords(tries) : null;
+      // A restart also withheld for the switch stopped for that, whatever ccd last said.
+      const switched = scopeMarkVerdict(g.begunUnder, scope);
+      const busy = from === 'clearing' && e.kind === 'deadline' ? waitStopWords(tries) : null;
+      const stopped = askOwed && from === 'checkpointed' && e.kind === 'deadline' ? 'its handover note was never asked for: the request could not be queued before the deadline'
+        : busy !== null && !switched.go ? `its restart is not made: ${switched.detail}` : busy;
       if (stopped !== null) deps.log(`ccrc-server: renewal: ${g.sessionId} n=${g.n}: ${stopped}`);
       if (next === undefined) break;
       g = next;
@@ -985,6 +997,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       }
     }
     if (!live) continue;
+    if (askOwed && effectiveGeneration(g, live).state === 'checkpointed') planned.push({ target: aimOf(g), act: { kind: 'ask-handover' } });
     // A degraded generation's item is re-planned on every pass while it stays degraded and no item stands for this stay on its
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
     // is tried again; the acts check again before they raise.
@@ -1298,6 +1311,11 @@ const targetOf = (g: GenRow): ActTarget => ({
   genId: g.id, identity: g.identity, sessionId: g.sessionId, role: g.role, n: g.n, startId: g.startId, cls: g.walkClass,
   episode: g.enteredAt,
 });
+
+/** #6002: does the step that waits for the handover note still owe its request? Only while none stood since the step began, so one whose
+ *  delivery is uncertain is never sent twice. Asked as the step is walked, and again right before the mail is queued. */
+export const handoverAskOwed = (coord: Pick<GenerationsCoord, 'mailStoodSince'>, g: Pick<GenRow, 'state' | 'sessionId' | 'enteredAt'>): boolean =>
+  g.state === 'checkpointed' && !coord.mailStoodSince('operator', g.sessionId, RENEWAL_HANDOVER_SUBJECT, g.enteredAt);
 
 /** One shadow record: the step and the machine's actions it would have taken. */
 function shadowLine(g: GenRow, from: GenerationStateOf, step: GenStep, event: GenEvent): string {

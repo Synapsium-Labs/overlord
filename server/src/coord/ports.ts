@@ -79,7 +79,7 @@ export type WatcherCoordMember =
   | 'itemHistory' | 'itemsFor' | 'itemsTitledFrom' | 'journalGenerations' | 'judgeUnattendedProgramme' | 'keepClearingDeadline' | 'landingReadProjects' | 'laneArmSetting' | 'lapseApproval' | 'lapseClaimRow' | 'lastRunBySession' | 'laterReviewClosedFor' | 'laterReviewMovedAt'
   | 'ledgerFloor' | 'ledgerIssued' | 'ledgerProjects' | 'lifecycleBirthEventsFor' | 'lifecycleCreatesFor'
   | 'lifecycleFor' | 'lifecycleGapGens' | 'lifecycleLaneRowsSince' | 'lifecycleLeafEndsFor' | 'lifecycleReclaimRowsSince' | 'lifecycleStats' | 'linkTeamAuto' | 'linkingAll' | 'linkingFor' | 'liveBlocksOf' | 'liveCheck' | 'liveGenerations' | 'liveNotes' | 'liveProgrammeBlocksOf'
-  | 'mailOrigin' | 'mailQueuedSince' | 'markAcked' | 'markAdmissionWoken' | 'markApprovalFetched'
+  | 'mailOrigin' | 'mailQueuedSince' | 'mailStoodSince' | 'markAcked' | 'markAdmissionWoken' | 'markApprovalFetched'
   | 'markApprovalOperator' | 'markApprovalOperatorRows' | 'markBlockWoken' | 'markClaudeBuildAttempt'
   | 'markDeadCoordinatorBreakerDirty' | 'markDelivered' | 'markDeliveryAttempt' | 'markDriftPushed' | 'markDriftShadowed' | 'markFramesAttempt' | 'markIngested'
   | 'markLanded' | 'markOwnListsAttempt' | 'markPairMailedInTx' | 'markParkEscalated' | 'markReleaseNotified' | 'markTimersFired' | 'markUnattendedRungs' | 'markUnreachable' | 'maxMailDeliveryId'

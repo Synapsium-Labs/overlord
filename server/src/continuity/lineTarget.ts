@@ -4,7 +4,8 @@
 // generation can end or move on, the session can be started anew, renewal can be switched off (and on again), the Overlord can be
 // designated anew, and the card the line asks for can be read. So every line carries what it was planned for (`PlannedFor`, taken
 // where it is planned), and it is asked again at queue entry, right before its first key and right before every Enter
-// (`inject/send.ts`'s `stillMeant`). Changed or not read: it stops, it is never tried again and never aimed at what came after.
+// (`inject/send.ts`'s `stillMeant`). Changed or not read: it stops, and it is never aimed at what came after. It is
+// never tried again either, but for a first prompt that the registry alone stopped, which stays owed (`renewalActs.ts#lineOf`).
 //
 // THE RAW ROWS ARE ASKED, not only the generation's row: a start and a card read are stored when they are reported, and the row
 // follows them a lane pass later. So is the registry, last: the session can run another conversation that no start has reported yet.

@@ -1651,7 +1651,8 @@ export function sendPrompt(
           /** #6002: what `stillMeant` must know and can only wait for. Asked as the session's queue takes the line up, and before every
            *  look one of this call's keys can follow. It is waited for first, and the look is begun only then: the look is the last thing
            *  waited for before the key, so a person's edit made while this was asked is in it. Then `stillMeant` is asked, and the key
-           *  goes. A throw counts as `stop`. With it every Enter takes a look of its own. */
+           *  goes. A throw counts as `stop`. With it every Enter takes a look of its own. NOT asked before the clean-up's own looks: the
+           *  clear of our text and the give-back of a stashed draft go by what the box shows, whoever runs the session now. */
           beforeLook?: () => Promise<void> } = {},
 ): Promise<SendResult> {
   const left = leftBy(d.queue);
