@@ -39,6 +39,12 @@ Run all eighteen acceptance cases with an empty input. Assert that each intended
 
 Test drafts separately. On the new path, an existing draft must prevent insertion and remain intact. A late edit after insertion must prevent submission or retry and preserve the person's text. The earlier observations with a stashed draft describe the old sender only.
 
+### Check delivery after the session returns to active
+
+Hold the first delivery at each of the three interruption points by changing the registry conversation. Switch renewal off and advance the lane to active. Repeat with a pass into clearing before switching off. Record a fresh startup for the replacement and align the registry, hook, idle readings and empty terminal with it. On a34301e51 the watcher submitted the old reminder to the replacement in all six cases. Require zero keys for the old request even after reopening the store. Check that a new request and unrelated mail still work.
+
+Separately, deliver once and leave the row unacknowledged. Switch off, advance to active and change the conversation. Sweep one millisecond before, at and one millisecond after the ten-minute replay threshold in independent runs. On a34301e51 the last two sweeps submitted the reminder again and advanced the same row's replay count. Repeat with the original conversation, with acknowledgement before the sweep and with a mismatched conversation while still checkpointed. Require one submission in total, no new delivery credit and no replay increment for the cancelled request. Preserve the original delivery record. Check that an ordinary unacknowledged notice still follows its own replay policy.
+
 ### Exercise the client and server together
 
 Use the loopback recorder from `door-tools-argv.test.ts` and pass the exact body that `ccrc-api` sends for `note_handover` to the server fixture in `overlord-gate-doors.test.ts`. Keep the synthetic identities consistent across the two fixtures. Supply the fixture generation and matching hook report as in `overlord-inbox-routes.test.ts` and `continuity-witness.test.ts`. Assert both the reply and the number of stored notes. Repeat without a measured witness and confirm no write.
