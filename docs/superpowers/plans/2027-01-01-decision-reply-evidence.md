@@ -31,6 +31,19 @@ Fleet confirmed that no current producer can tie an actual delivery to the main 
 
 Before the first keystroke, record a one-time private delivery ID, the complete question set, session incarnation and designation term. The main submission must supply the prompt ID with independent evidence of receiving that delivery. The server must verify that relationship and consume it once. A delivery ID copied into a prompt cannot establish the relationship. Keep the capability off on a missing, duplicated or unreadable association. Correlate identical transport retries without consuming twice. Exercise cancellation before the first key, a refused send, a lost response, replacement of the session and a restart between submission and completion. Do not add raw prompts, tool payloads or decision contents to shared logs.
 
+#### Resuming an unfinished send
+
+Eight disposable cases on the restart draft `eff2054b4` used `operatorMessageNudgeLine`, `resumeRuleOf` and the fake terminal in `server/test/send-before-typing.test.ts`. Repeat on the merged revision before choosing integration points. The existing `beforeTyping` callback alone cannot establish delivery. It runs after the first stash key and does not run at all when the whole line is already present.
+
+| Box at send time | Required evidence and behaviour |
+|---|---|
+| Empty | Reserve before typing. Recheck the association at Enter and each retry. A refusal before typing sends no keys. |
+| Operator draft | Reserve before the first stash key. Preserve the draft on refusal. Stashing or restoring text does not count as submitting the question. |
+| Exact line awaiting Enter | Require the original pending association before linking a reply. Recheck it at Enter even if no text is typed. Never issue a second association from a matching line alone. |
+| Line disappeared or belongs to another message | Send no keys on this resume attempt. Leave the other text untouched and record no submission. |
+
+Exercise a lost Enter response followed by a retry, with the original submission arriving both before and after the retry. Only a verified main submission may consume the association. Preserve the ordinary chat fallback and the existing safeguards for ambiguous deliveries.
+
 ### Integration order agreed with Fleet
 
 Wait for #6019 to merge before selecting a migration number or editing the writer checks. Read `OPERATOR_MODEL_MIGRATIONS` in `server/src/operatorModel/schema.ts` and check how `server/src/operatorModel/db.ts` opens the private store. Its schema version advances independently of the coordination database. Reconcile `server/test/single-definition/writers-map.test.ts` with updated main. Reuse the existing private writers and keep their restrictions on stored operator text, privacy choices and send keys. Keep reply evidence out of the shared database.
