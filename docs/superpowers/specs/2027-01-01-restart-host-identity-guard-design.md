@@ -117,6 +117,10 @@ A roll without the flag does not compare identities and takes no lock before its
 
 `ccd caps` prints `hibernate-expect-uuid-v1`. It covers the flag **and** exit 8: a server that sends the flag must know that answer. The server half must refuse to restart through a host that lacks the word, because an older `ccd` rejects the flag with the usage line. The word says the code is there; a box with no `flock` still refuses at the act.
 
+### h. What the caller must send
+
+The caller must send the conversation its renewal **began** with. It must never read the id from the registry at the moment of the call: after a drift the registry names the replacement, so a second try would pass every check here and end that one. This was seen on `main` without the flag: an exit 5 followed by a second try acted on the replacement conversation and was reported as started. The form without the flag is not a fallback for a live restart. The server half enforces both rules.
+
 ## 3. What stays open
 
 - **The live process can change its own id.** `/clear` happens inside Claude Code, without ccd. Before the comparison it is caught, even while the registry still lags. Between the comparison and the kill it is not caught, and that newer conversation is ended. In the fixture this window is about 0.3 s, plus up to 10 s when the graceful stop is live. Its transcript stays on disk, and no attached terminal can cause it, because an attached terminal already refuses. Closing it needs Claude Code's cooperation.
@@ -127,8 +131,8 @@ A roll without the flag does not compare identities and takes no lock before its
 
 ## 4. Size and overlap
 
-- **Growth:** a throwaway prototype, not committed, added **53** net code lines to `ccd/ccd`: 40 for the guard and the lock, and 13 for section e. The limit is 40, so the coordinator allowed a waiver, for the final count only.
-- **Existing tests:** the prototype passes all 524 cases of the nine nearest suites. An earlier cut, without section e, ran 14 suites: 702 cases passed and 5 failed. Four want the new word in `ccdCapTokens.ts` and the new functions in `ccd/contexts.tsv`. The fifth, in `ccd-tick-budget`, fails the same way on a clean `main` on the test box.
+- **Growth:** 60 net code lines in `ccd/ccd`, against a limit of 40. The waiver is D-10089, defined in the [plan](../plans/2027-01-01-restart-host-identity-guard.md).
+- **Existing tests:** no existing behaviour case changed. Three inventories gained a row: the capability words, and two lists of journal words. One case in `ccd-tick-budget`, which compares the fake tmux with a real one, fails the same way on a clean `main` on the test box.
 - **PR #2907** changes `ccd/ccd` in one place, the library loader near line 48805. This change does not touch that part and adds no library.
 
 ## 5. Promise coverage
