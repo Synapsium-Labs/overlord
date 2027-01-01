@@ -9795,8 +9795,7 @@ export const LC_REFUSAL_WORD: Record<LcRefusalToken, string> = {
   'roll-fresh-unproven':
     'This session was put to sleep to start a fresh conversation, but the fresh start could not be proven, so the session is set back to its previous conversation. Nothing was lost, and a fresh start can be asked for again.',
   // #5670: the roll answers for the conversation it wrote, and this session names another one, or none that reads.
-  'roll-name-unowned':
-    'This session’s previous conversation was ended for a restart, but the restart could not be confirmed: the session may have moved to another conversation meanwhile. ccrc changed nothing more. Open the session to see which conversation it is in.',
+  'roll-name-unowned': 'This session’s previous conversation was ended for a restart, but the restart could not be confirmed: the session may have moved to another conversation meanwhile. ccrc changed nothing more. Open the session to see which conversation it is in.',
 };
 
 /** Derived from the map — the `PR_REASON_MAP` idiom, so a member added to the
