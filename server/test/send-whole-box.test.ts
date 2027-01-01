@@ -275,7 +275,7 @@ describe('the start of a wrapped row', () => {
   });
   // A tab at the break is drawn on both rows, its columns shared between them.
   it('a tab typed where the row breaks: one Enter, and none with more columns than a tab takes', async () => {
-    const text = 'please look at the failing\tbuild and say what broke'; const tab = (n: number, more = ''): Terminal => { const t = narrow(30); t.tab = ' '.repeat(n); if (more !== '') afterTyping(t, () => { t.box = text.replace('\t', more); }); return t; };
+    const text = 'please look at the failing\tbuild and say what broke'; const tab = (n: number, more = ''): Terminal => { const t = narrow(30); t.tab = ' '.repeat(n); if (more !== '') afterTyping(t, () => { t.box = text.replaceAll('\t', more); }); return t; };
     for (const n of [1, 4, 8]) { const t = tab(n); expect(await send(t, text)).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]); }
     for (const more of [' '.repeat(11), `\t\u2003`]) { const t = tab(4, more); expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0); }
   });
