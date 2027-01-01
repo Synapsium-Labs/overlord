@@ -8,7 +8,7 @@ Live renewal stays off, and no server code sends the new flag.
 
 ```horkos-slices
 slice: restart-identity
-  scenarios: TBD-restart-named-conversation, TBD-restart-other-refused, TBD-restart-record-unproven, TBD-restart-lock-refused, TBD-late-writer-skips, TBD-restart-name-moved, TBD-restart-put-back-unproven, TBD-restart-put-back-proven, TBD-create-refused-retries
+  scenarios: TBD-restart-named-conversation, TBD-restart-plain-resumed, TBD-restart-other-refused, TBD-restart-record-unproven, TBD-restart-lock-refused, TBD-restart-old-supervisor, TBD-late-writer-skips, TBD-restart-name-moved, TBD-restart-put-back-unproven, TBD-restart-back-retry, TBD-restart-back-asleep, TBD-create-refused-retries, TBD-create-undone
 ```
 
 ## Delivery
@@ -19,14 +19,15 @@ Three pull requests, each from `main` after the one before it has merged.
 2. **Tests only.** `server/test/ccd-hibernate-expect-uuid.test.ts` as strict expected failures, fixture homes only, with the slice's Promise delta and its IDs. Without the markers, each scenario fails on `main` for the missing behaviour, and its controls pass.
 3. **Implementation**, in `ccd/ccd`:
    1. `_conv_lock`, `_conv_unlock` and `_conv_name`, and every line that wrote the name moved onto `_conv_name`. Each caller reads the name before its source and gives `_conv_name` the check of that source.
-   2. `cmd_ws_add` and `cmd_start` take the lock before they create anything.
-   3. `--expect-uuid` in `cmd_hibernate`, and the last comparison with its strict reading of the live record.
-   4. The last answer: the name asked again after the wake, the put-back read back, and exit 8 or 5 when either is not proven.
+   2. `cmd_ws_add` and `cmd_start` take the lock before they create anything, and undo only their own work when the name cannot be written. `cmd_ws_add` asks again under the lock that the slug is free.
+   3. `--expect-uuid` in `cmd_hibernate`, the check that the session's supervisor takes the lock, and the last comparison with its strict reading of the live record. `cmd_supervise` records itself when it starts.
+   4. The last answer: the name asked again after the wake, the put-back read back, and exit 8 or 5 when anything is not proven. A plain `--roll` asks for no receipt.
    5. The capability word, the journal word and its sentence, and the functions' rows and edges in the context map.
-   6. Fault checks: each rule, each writer's lock and each second check removed one at a time. Every removal turns a case red.
-   7. The growth waiver, the Promise sync, and the expected-failure markers removed.
+   6. The three refusal words in `server/test/continuity-owed-check.test.ts`, for both roles: additions only, in a commit of their own.
+   7. Fault checks: each rule, each writer's lock and each second check removed one at a time. Every removal turns a case red.
+   8. The growth waiver, the Promise sync, and the expected-failure markers removed.
 
-The server half is a later pull request. It sends the flag with the conversation the renewal began with, requires the capability word, lists the three new refusal words, and stores exit 8 as an answer that is never tried again. Both halves are needed before any live renewal.
+The server half is a later pull request. It sends the flag with the conversation the renewal began with, requires the capability word, names the three new refusal words, ends the renewal on exit 4 and stores exit 8 as an answer that is never tried again. Both halves are needed before any live renewal, and so is a host whose supervisors were all restarted on the new code.
 
 ## Deviations found
 
