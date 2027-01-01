@@ -208,7 +208,7 @@ recorded, not how many cases would fail.
 | | a dropped prompt's wait is never ended | `continuity-renewal-line-target` |
 | Mail lane | a clear with nothing confirmed; no look before a second Enter | `mail-send-keeps-both-texts` |
 | Is our text still there | the slow expression again; pieces from the 12th character on; pieces from the 3rd character on; "Send it" goes by the first 24 characters | `send-whole-box` |
-| Our own chip | no closing rule needed; a row under it is no matter | `send-whole-box`, `send-paste-chip` |
+| Our own chip | no closing rule needed; a row under it is no matter; a chip in place of a line too short to be one | `send-whole-box`, `send-paste-chip` |
 | "Send it" | no closing rule needed; a chip nobody left is pressed; the record outlives its Enter | `send-whole-box` |
 | What a send left there | forgotten as the next send begins; an Enter, a clear, the stash key or typing does not forget it (one break each); not kept when a refused send gave the text back; not kept when a delivered one did | `send-whole-box` |
 | The Enter's look | no wait for our own typing; a second Enter waits too; a box out of view is not named; a session that ended is not named; a resumed text that left is not named; always `verify-failed`; a blank row after a full one refused; a blank row after any row accepted; no slack at a row's end; a slack of 20 | the sender's files |
