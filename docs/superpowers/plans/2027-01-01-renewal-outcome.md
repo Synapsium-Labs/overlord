@@ -24,6 +24,23 @@ Fleet lands the scope readers, public revision, guarded route and #5983 outcome 
 
 ## Evidence matrix
 
+### A lost reply after a successful renewal
+
+On draft #6019 at `70e587b8e`, a disposable server accepted the first request, called the simulated host and verified the new conversation. Replaying the identical request body then returned a second ID and called the host again. Reopening the database before replay gave the same result. The legacy endpoint ignores the body. These were simulated transport retries, never a reason for the console to resend.
+
+Drop the first response before the console receives it. Let the worker finish and verify the next generation. Repeat with and without reopening the store. Count requests, route writes and host calls **after** the first renewal. Run each path in its own fixture.
+
+| Path | Evidence required |
+| --- | --- |
+| Reconnect with the first response lost | The console reads by the original key. No second POST, new request, route write or host call. |
+| Deliver an identical copy of the accepted request at the guarded server | Return the first ID and its own recorded result, even after the generation changed. No new request, route write or host call. |
+| Deliver a previously unseen key with the old target | Refuse it. The operator sees the changed target. No new request, route write or host call. |
+| Make a fresh choice on the verified generation after resolving the first request | Accept one new ID and perform one renewal. The first receipt still identifies the first result. |
+
+Use the guarded server's agreed wire format. Do not infer success from a 200 response, the session's current health or the absence of a second restart alone. A second stored request that is silently discarded also fails the check.
+
+### Changes during a request
+
 - Use two devices and identical timestamps. Keep one offline while the other reconfirms the same session after a server restart. Reject an unseen old press in transit. For a stored request awaiting pickup, verify its recorded end and the return of held messages. Reconcile an issued restart once and preserve any check owed. A settled replay returns its own outcome. Repeat with Off then On between frames. No confirmation revives a press.
 - Count zero Live writes to older endpoints that ignore target fields, including fallback after refusal. An old client cannot start Live on the enforcing server. Count zero automatic resends. Compare confirmed failure before acceptance with missing and unreadable records. Only definitive evidence that no request can still act permits a fresh press after uncertainty.
 - Compare a changed term, generation, session, missing revision and same-session reconfirmation before click, in transit and before pickup. A known key returns its original answer. An unseen stale key never creates a request.
