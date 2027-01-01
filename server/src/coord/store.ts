@@ -3017,6 +3017,9 @@ export class CoordStore {
    *     its parent, the `parked` count below is `AND NOT HAS_HEIR_SQL`, so a
    *     revived park moves `mailParked` 1 -> 0 as `mailOutstanding` goes 0 -> 1.
    *     This arm's heir names no parent, and its count stays as written here.
+   *   `mailStoodSince` (#6002) — a read, and NOT reached: its one caller asks for
+   *     the renewal's own handover request, sent as `operator`, and every row this
+   *     method re-queues was sent by a session (the SENDER axis argued below).
    *   `hasOutstandingMail` — its slot cannot be swallowed, but NOT for the
    *     reason this walk first gave. That version said the slot is "keyed by
    *     SENDER" and then argued from `queueSystemMail`'s ADDRESSEE ("no call
