@@ -458,8 +458,9 @@ describe('every writer of the name takes the lock', () => {
   it('the tick\'s pane read skips while it is held, and writes on the next tick', () => {
     coordinator();
     live(record({ sessionId: OTHER }));
-    expect(h.sh(`${tmux()} ${hold()} _sync_uuid ${ID}; ${say('HELD')} ${DROP} _sync_uuid ${ID}; ${say('FREE')}`, { TMUX: '' }))
-      .toBe(`HELD:${UUID}\nFREE:${OTHER}`);
+    const promotes = before('_operator_choice_promote', 'echo PROMOTE');
+    expect(h.sh(`${tmux()} ${promotes} ${hold()} _sync_uuid ${ID}; ${say('HELD')} ${DROP} _sync_uuid ${ID}; ${say('FREE')}`, { TMUX: '' }),
+      'the operator\'s choices are kept once, by the tick that writes').toBe(`HELD:${UUID}\nPROMOTE\nFREE:${OTHER}`);
   });
 
   it('the tick\'s continued-in hop skips while it is held, and is not forgotten', () => {
@@ -553,6 +554,18 @@ describe('every writer of the name takes the lock', () => {
       }
     }
     expect(writers).toEqual(['_conv_name']);
+  });
+
+  it('a lock file removed while a writer waited on it is no lock: the wait answers refused', () => {
+    coordinator();
+    const gone = holdASecond.replace('/bin/sleep 1;', `/bin/sleep 1; rm -f "$REG/.conv-${ID}.lock";`);
+    expect(h.sh(`${gone} _conv_lock ${ID} 10; echo "rc=$? fd=$CONV_LOCK_FD"`)).toBe('rc=1 fd=');
+  });
+
+  it('a reap that ends with no row drops the conversation lock with the id\'s others', () => {
+    fs.writeFileSync(lockOf('demo-gone'), '');
+    h.sh('_ws_reap_lock_run reap ws-reap demo-gone busy true');
+    expect(fs.existsSync(lockOf('demo-gone'))).toBe(false);
   });
 
   it('reg-lock-prune drops an old conversation lock of an id with no row', () => {

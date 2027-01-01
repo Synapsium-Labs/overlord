@@ -9625,6 +9625,7 @@ export type LcRefusalToken =
   | 'session-live'             // forget, on a running session
   | 'session-verdict-unknown' | 'hibernated'  // tmux did not answer: fail-shut, nothing removed; `hibernated` (D-5242): forget on a sleeping row, wake or stop it first
   | 'roll-fresh-unproven'     // hibernate --roll --fresh (overlord W1a, review 1904 F1): the wake answered 0, but no spawn of the new uuid left its receipt (a concurrent wake, a lost create or an account move came first) — journaled `failed`; the old uuid is back, exit 7
+  | 'roll-name-unowned'        // hibernate --roll (#5670): after the stop, the registry no longer named this roll's conversation, or could not be read or locked; nothing was put back, exit 8 with --expect-uuid and 5 without
   | 'workspace-unreadable'     // forget (D-8140): the row's workspace field could not be read, so whether it is a workspace is unproven; nothing removed
   | 'spawn-failed'             // _lc_fail: the undo landed, the session did not come back
   | 'purge-refused'            // D-2605: the row's compaction mutex was unavailable, so the registry row stands // @anchor purge-refusal-union
@@ -9793,6 +9794,9 @@ export const LC_REFUSAL_WORD: Record<LcRefusalToken, string> = {
   // Overlord W1a (review 1904 F1): `ccd hibernate --roll --fresh` proves its fresh start by the consuming spawn's receipt.
   'roll-fresh-unproven':
     'This session was put to sleep to start a fresh conversation, but the fresh start could not be proven, so the session is set back to its previous conversation. Nothing was lost, and a fresh start can be asked for again.',
+  // #5670: the roll answers for the conversation it wrote, and this session names another one, or none that reads.
+  'roll-name-unowned':
+    'This session’s previous conversation was ended for a restart, but the restart could not be confirmed: the session may have moved to another conversation meanwhile. ccrc changed nothing more. Open the session to see which conversation it is in.',
 };
 
 /** Derived from the map — the `PR_REASON_MAP` idiom, so a member added to the

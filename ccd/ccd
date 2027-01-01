@@ -4020,6 +4020,53 @@ _compact_lock_release() {   # <fd>
   return 0
 }
 
+# THE CONVERSATION NAME'S LOCK AND ITS ONE WRITER (#5670; spec 2027-01-01-restart-host-identity-guard-design.md §2b).
+# `$REG/<id>.uuid` is written by `_conv_name` alone, under `$REG/.conv-<id>.lock`, and only over the name its caller decided
+# on: a writer that waited never puts its old answer over a newer conversation. A lock of its own, because the session hook
+# and every spawn take the compactions lock, and the reap lock is refused, never waited for. The supervisor's tick passes
+# wait 0, so a restart that holds this and stops the unit never waits on a tick that waits on it. CONV_LOCK_FD is the held
+# descriptor, or empty: this process holds at most one.
+CONV_LOCK_FD="" CONV_LOCK_WAIT=5 CONV_WRITE_WAIT=20   # seconds: the guarded restart's own wait, and a blocking writer's (longer than a restart's hold with a live graceful stop)
+_conv_lock() {   # id wait -> 0 held | 1 not obtained in time, or its path is unusable | 2 this box has no flock
+  local lock="$REG/.conv-$1.lock" fd=""
+  CONV_LOCK_FD=""
+  command -v flock >/dev/null 2>&1 || return 2
+  [[ ! -L "$lock" && ( -f "$lock" || ! -e "$lock" ) ]] || return 1
+  { exec {fd}>>"$lock"; } 2>/dev/null || return 1
+  _compact_lock_flock "$2" "$fd" 2>/dev/null && _compact_lock_same "$fd" "$lock" && { CONV_LOCK_FD="$fd"; return 0; }
+  { exec {fd}>&-; } 2>/dev/null
+  return 1
+}
+# An explicit unlock, never the close alone: a child that inherited the descriptor would keep the lock.
+_conv_unlock() { [[ -z "$CONV_LOCK_FD" ]] || { flock -u "$CONV_LOCK_FD"; exec {CONV_LOCK_FD}>&-; } 2>/dev/null; CONV_LOCK_FD=""; }
+_conv_name() {   # id new wait was -> 0 written | 1 no lock, or the write failed | 2 the registry names another conversation: nothing written
+  local cur="" own="" rc=2
+  [[ -n "$CONV_LOCK_FD" ]] || { _conv_lock "$1" "$3" || (( $? == 2 )) || return 1; own=1; }   # a box with no flock writes as it always has
+  _reg_get_to cur "$1" uuid
+  [[ "$cur" != "$4" ]] || { _reg_set "$1" uuid "$2"; rc=$?; }
+  [[ -z "$own" ]] || _conv_unlock
+  return "$rc"
+}
+_conv_own() {   # id name -> 0 the registry names it, under the lock, which stays held | 1 and CONV_WHY
+  local cur="" rc=0
+  [[ -n "$CONV_LOCK_FD" ]] || _conv_lock "$1" "$CONV_WRITE_WAIT" || rc=$?
+  CONV_WHY="its conversation lock could not be taken"; (( rc != 1 )) || return 1
+  CONV_WHY="its conversation id does not read"; _reg_get_to cur "$1" uuid || return 1
+  CONV_WHY="the registry names another conversation"; [[ "$cur" == "$2" ]]
+}
+_conv_expect() {   # id uuid -> 0 the registry AND the live process both name it | 1 with the refusal's CONV_WORD and CONV_WHY
+  local cur="" w="" cfg="" pid
+  CONV_WORD=conversation-unread CONV_WHY="the expected id does not read as a conversation id"; _reg_generation_valid "$2" || return 1
+  CONV_WHY="the registry's conversation id does not read"; _reg_get_to cur "$1" uuid && _reg_generation_valid "$cur" || return 1
+  [[ "$cur" == "$2" ]] || { CONV_WORD=other-conversation CONV_WHY="the registry names another conversation"; return 1; }
+  CONV_WHY="the live process's own conversation id does not read"
+  pid=$("${_TMX_ARGV[@]}" list-panes -t "$(_tmux_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1)
+  _reg_get_to w "$1" wrapper; _cfg_dir_to cfg "$w"
+  [[ -n "$cfg" && "$pid" =~ ^[0-9]+$ ]] && _ci_rec_read "$cfg/sessions/$pid.json" && _ci_rec_field sessionId && _reg_generation_valid "$_CI_VAL" || return 1
+  CONV_WORD=other-conversation CONV_WHY="the live process runs another conversation"; [[ "$_CI_VAL" == "$2" ]] || return 1
+  CONV_WHY="the live process moved it to a background job"; ! _ci_rec_field parkedJobId || [[ -z "$_CI_VAL" ]]
+}
+
 _compact_lock_why_remedy() {   # <id> <verb> -> the ONE sentence a durable
                                 # purge caller journals for the CURRENT
                                 # COMPACT_LOCK_WHY (r6 R5-M3). ONE renderer
@@ -8571,7 +8618,7 @@ cmd_ws_add() {   # [--no-rc] [--child <runId>] [--base <commit>] [--surface <wor
     || { _ccd_names; die "no account is available for placement any more${cls:+ for class $cls} — every lane this box knew at startup is now disabled, missing or gone from the roster${cls:+, or none of them still measures able to serve $cls and nor does the rung below it}. The worktree $wt and the branch $branch EXIST and no registry row names them: enable an account (rm $REG/<w>-disabled)${cls:+ or re-run without --route class=$cls}, then adopt them with: $CN_CCD start <wrapper> $project $wt"; }
   hw="$fresh"
   _reg_set "$id" wrapper "$hw";   _reg_set "$id" project "$project"
-  _reg_set "$id" workdir "$wt";   _reg_set "$id" uuid "$uuid"; ( CDPATH= builtin cd -- "$wt" >/dev/null 2>&1 && eval "$(_plat_workdirid_pane "$REG" "$id" "$wt"):" ) || :
+  _reg_set "$id" workdir "$wt";   _conv_name "$id" "$uuid" "$CONV_WRITE_WAIT" ""; ( CDPATH= builtin cd -- "$wt" >/dev/null 2>&1 && eval "$(_plat_workdirid_pane "$REG" "$id" "$wt"):" ) || :
   _reg_set "$id" workspace "$slug"; _reg_set "$id" base "$base"
   _reg_set "$id" branch "$branch"
   _ws_seed_home "$id" "$hw"
@@ -9768,6 +9815,7 @@ EOF
   echo hibernate-hold-ok   # D-6091: `cmd_hibernate --hold-ok <text>`; the server passes it only on this token (`capSupported`)
   echo hibernate-roll      # D-7458: `cmd_hibernate --roll`, the automatic roll's one act; the server sends it only on this token (`capSupported`)
   echo hibernate-fresh     # spec 2026-11-09 §3.3.11 H13: `cmd_hibernate --roll --fresh`, the roll whose wake starts a new conversation; sent only on this token
+  echo hibernate-expect-uuid-v1   # #5670: `cmd_hibernate --roll --expect-uuid <uuid>` AND its exit 8 (`roll-name-unowned`: never try again); the server must refuse a host without it
   echo fresh-pick-v1       # the Overlord W1 ccd arms C2: that fresh start picks its account from the route's ordered list (`acctorder`); the designation refuses `capability-missing` without it
   # `lifecycle-v1` says THIS copy of ccd writes `$REG/.lifecycle/`. It gates a
   # SERVER DECISION — sweep at all — not a file: absent means the mirror never
@@ -16711,6 +16759,7 @@ cmd_reg_lock_prune() {   # ccd reg-lock-prune [--dry-run] — drop per-id lock f
       .reap-*.lock) id="${n#.reap-}"; id="${id%.lock}" ;;
       .prstate-*.lock) id="${n#.prstate-}"; id="${id%.lock}" ;;
       .shed-*.lock) id="${n#.shed-}"; id="${id%.lock}" ;;
+      .conv-*.lock) id="${n#.conv-}"; id="${id%.lock}" ;;
       *) continue ;;
     esac
     if _reg_lock_drop "$f" "$id" "$dry"; then removed=$(( removed + 1 )); else kept=$(( kept + 1 )); fi
@@ -16818,7 +16867,7 @@ _ws_reap_lock_run() {   # act verb id busy-detail cmd [args...] -> cmd's rc, run
   exec {lfd}>&-
   # A reap, reclaim or expiry that ends with no row: the id's lock files go now (#4407), each by `_reg_lock_drop`'s
   # rule. Never a collection's: its id has no row by definition, and its next pass would only make the lock again.
-  [[ "$act" == collect ]] || for f in "$lock" "$REG/.prstate-$id.lock" "$REG/.shed-$id.lock" "$REG/.$id.compactions.lock"; do _reg_lock_drop "$f" "$id" || :; done
+  [[ "$act" == collect ]] || for f in "$lock" "$REG/.prstate-$id.lock" "$REG/.shed-$id.lock" "$REG/.conv-$id.lock" "$REG/.$id.compactions.lock"; do _reg_lock_drop "$f" "$id" || :; done
   return "$rc"
 }
 
@@ -19253,11 +19302,12 @@ _follow_continued_in() {   # id cfg — one hop per tick, on a quiescence-gated 
     fi
     sf="$_CI_F"
   fi
+  # The name first: a tick that cannot write it (the lock is held, or the name moved) keeps the hop pending, as an unwritten successor does.
+  _conv_name "$id" "$next" 0 "$uuid" || { _CI_PEND["$id"]="$key"; _CI_PENDNEXT["$id"]="$next"; _CI_PENDADDRS["$id"]="${pend:-${_CI_PENDADDRS[$id]}}"; return 0; }
   unset "_CI_PEND[$id]" "_CI_PENDNEXT[$id]" "_CI_PENDADDRS[$id]"
   unset "_CI_PATH[$pk]"   # M3: drop the entry for the uuid we're hopping OFF
   _CI_PATH["$cfg:$id:$next"]="$sf"   # the next tick's resolution, paid here instead of there
   _CI_EXPECT["$id"]="$next"   # our own hop's destination — recognised as a continuation, not a new walk
-  _reg_set "$id" uuid "$next"
   # THE FORK'S OWN PROCESS, FOUND ONCE, HERE (D-4945): the hop is the moment
   # this row is known to be following a forked session, so it is the one
   # moment worth a scan of the sessions directory. See `_ci_bg_follow`.
@@ -19596,12 +19646,11 @@ _ci_bg_follow() {   # id cfg — D-4945: move the registry to the id the followe
     _CI_BGSID["$id"]="$sid"; _CI_BGADDRS["$id"]="$addrs"
   fi
   _ci_extant "${_CI_BGADDRS[$id]}" || return 0
-  [[ -s "$_CI_F" ]] || return 0
+  [[ -s "$_CI_F" ]] && _conv_name "$id" "$sid" 0 "$uuid" || return 0   # not written: the memos stand, so the next tick asks again
   _ci_walk_add "$id" "$uuid"
   unset "_CI_PATH[$cfg:$id:$uuid]"
   _CI_PATH["$cfg:$id:$sid"]="$_CI_F"
   _CI_EXPECT["$id"]="$sid"
-  _reg_set "$id" uuid "$sid"
   return 0
 }
 
@@ -19752,7 +19801,10 @@ _ci_resume_follow() {   # id cfg -> the chain's last WRITTEN id into the registr
   from=$(_reg_get "$id" uuid)
   _ci_chain_end "$id" "$cfg" || return 0
   if [[ "$_CI_END" != "$from" ]]; then
-    _reg_set "$id" uuid "$_CI_END" \
+    # Another name stands: the walk started from a conversation this row has left, so it starts again from the one it names.
+    local wrc=0; _conv_name "$id" "$_CI_END" "$CONV_WRITE_WAIT" "$from" || wrc=$?
+    (( wrc != 2 )) || { _ci_resume_follow "$id" "$cfg"; return; }
+    (( ! wrc )) \
       || echo "ccd: warn: $id: could not write uuid $_CI_END into $REG/$id.uuid — resuming it anyway" >&2
     echo "ccd: $id: $from continued in $_CI_END (Claude Code's own continued-in record) — the registry follows it" >&2
   fi
@@ -20041,16 +20093,20 @@ _sync_uuid() {   # id — mirror the live process's CURRENT sessionId into the r
   # (`_ci_bg_follow`, D-4945: the id a `/clear` inside the background session
   # rotates to), then the chain. A pane that wins a genuine rotation ends the
   # following of any worker: the window holds the conversation again.
-  local id="$1" cfg pid sid
+  local id="$1" cfg pid sid was
   cfg=$(_cfg_dir "$(_reg_get "$id" wrapper)"); [[ -n "$cfg" ]] || return 0
   pid=$("${_TMX_ARGV[@]}" list-panes -t "$(_tmux_t "$id")" -F '#{pane_pid}' 2>/dev/null | head -1)
   if [[ -n "$pid" && -f "$cfg/sessions/$pid.json" ]]; then
     sid=$(grep -oE '"sessionId":"[0-9a-f-]{36}"' "$cfg/sessions/$pid.json" | head -1 | cut -d'"' -f4)
-    if [[ -n "$sid" && "$sid" != "$(_reg_get "$id" uuid)" ]] \
+    was=$(_reg_get "$id" uuid)
+    # The lock before the promote, which keeps the operator's choices for THIS rotation: a tick that cannot write the name keeps nothing either.
+    if [[ -n "$sid" && "$sid" != "$was" ]] \
        && ! _ci_pane_parked "$id" "$cfg" "$cfg/sessions/$pid.json" \
-       && ! _ci_pane_refused "$id" "$cfg" "$cfg/sessions/$pid.json" "$sid"; then
-      _operator_choice_promote "$id" "kept before a uuid rotation" "$sid" "$cfg"; _reg_set "$id" uuid "$sid"
-      unset "_CI_BG[$id]" "_CI_BGMISS[$id]" "_CI_BGSID[$id]" "_CI_BGADDRS[$id]"
+       && ! _ci_pane_refused "$id" "$cfg" "$cfg/sessions/$pid.json" "$sid" \
+       && { _conv_lock "$id" 0 || (( $? == 2 )); }; then
+      _operator_choice_promote "$id" "kept before a uuid rotation" "$sid" "$cfg"
+      _conv_name "$id" "$sid" 0 "$was" && unset "_CI_BG[$id]" "_CI_BGMISS[$id]" "_CI_BGSID[$id]" "_CI_BGADDRS[$id]"
+      _conv_unlock
     fi
   fi
   _ci_bg_follow "$id" "$cfg"
@@ -29435,10 +29491,10 @@ cmd_start() {   # <id>  |  <wrapper> <project> [workdir]
     fi
     _compact_lock_release "$gfd"; gfd=""
   fi
-  local uuid; uuid=$(_reg_get "$id" uuid); [[ -z "$uuid" ]] && uuid=$(_plat_uuid)
+  local was uuid; was=$(_reg_get "$id" uuid); uuid="${was:-$(_plat_uuid)}"
   _reg_set "$id" wrapper "$wrapper"
   [[ -n "$project" ]] && _reg_set "$id" project "$project"
-  _reg_set "$id" workdir "$workdir"; _reg_set "$id" uuid "$uuid"
+  _reg_set "$id" workdir "$workdir"; _conv_name "$id" "$uuid" "$CONV_WRITE_WAIT" "$was"
   # THE ENTRY FIELD'S SEED (path-identity spec §4.3; PI1 B). `$REG/<id>.workdirid` records where this session's
   # pane entered: the device, inode and birth time of the directory `cd` reached, the time, its physical spelling,
   # and the logical `.workdir` spelling it was given (`_ws_workdirid_read` is its one reader). Every valid line
@@ -34666,15 +34722,26 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
   # exit 3 `unplaced`, nothing touched. A move writes `wrapper` BEFORE `.fresh` and the uuid in one chain (a wake before the
   # marker resumes the old uuid, writes no receipt and is caught by exit 7); exits 4 and 7 put the old `wrapper` back beside
   # the old uuid, exit 5 keeps the account that names the uuid, and only a proven start records the move (`_fresh_pick_settle`).
+  # `--expect-uuid <uuid>` (#5670; spec 2027-01-01-restart-host-identity-guard-design.md): a mode of `--roll`, with or without
+  # `--fresh`. The caller names the conversation it checked. The name's lock (`_conv_lock`) is taken before the re-measure's
+  # slow half, and the last check before the journal row is that the registry and the live process both name that id; else
+  # exit 3 with `other-conversation`, `conversation-unread` or `conversation-locked`, nothing touched. Not on the pinned usage line.
+  # A ROLL ANSWERS FOR THE NAME TO ITS LAST WORD: `--fresh` (flag or not) and the flag ask `_conv_own` before the new name is
+  # written and again after the wake, and hold the lock from there to the exit. A registry that no longer names this roll's
+  # conversation gets no write, no stop and no `rolled`: exit 8 `ccd: roll-name-unowned — …` (where the session stands is not
+  # known; never try again) for a caller that passed the flag, and exit 5 for one that did not, which knows no such answer.
+  # `ccd caps` says `hibernate-expect-uuid-v1` for the flag and for exit 8 together.
   local usage="usage: ccd hibernate [--surface <word>] [--actor <text>] [--reason <text>] <id>"
   local lc_gh=0 lc_holdok=''   # `--hold-ok <text>` (D-6091)
-  local lc_roll=0 lc_fresh=0 lc_u1='' lc_u2='' lc_rcpt='' lc_cur='' lc_pick='' lc_mv='' lc_w=''
+  local lc_roll=0 lc_fresh=0 lc_u1='' lc_u2='' lc_rcpt='' lc_cur='' lc_pick='' lc_mv='' lc_w='' lc_gx=0 lc_own=''   # lc_own: the name this roll answers for; `--expect-uuid`'s from the start
   while (( $# )); do
     case "$1" in
       --roll)      lc_roll=1; shift ;;
       --roll=*)    die "$usage" ;;
       --fresh)     lc_fresh=1; shift ;;
       --fresh=*)   die "$usage" ;;
+      --expect-uuid)   [[ $# -ge 2 && $2 != -* ]] || die "$usage"; lc_gx=1; lc_own="$2"; shift 2 ;;
+      --expect-uuid=*) lc_gx=1; lc_own="${1#--expect-uuid=}"; shift ;;
       --surface)   [[ $# -ge 2 && $2 != -* ]] || die "$usage"; lc_gs=1; lc_surface="$2"; shift 2 ;;
       --surface=*) [[ ${1#--surface=} != -* ]] || die "$usage"; lc_gs=1; lc_surface="${1#--surface=}"; shift ;;
       --actor)     [[ $# -ge 2 && $2 != -* ]] || die "$usage"; lc_ga=1; lc_actor="$2"; shift 2 ;;
@@ -34701,7 +34768,7 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
     [[ -n "${lc_reason//[[:space:]]/}" ]] || die "--reason must be non-blank"
     _lc_dec_ok "$lc_reason" || die "--reason is longer than $_LC_DEC_MAX bytes"
   fi
-  (( lc_fresh && ! lc_roll )) && die "$usage"   # a fresh start is a mode of the roll
+  (( (lc_fresh || lc_gx) && ! lc_roll )) && die "$usage"   # a fresh start and an expected conversation are modes of the roll
   (( lc_roll && ! lc_gr )) && lc_reason=roll   # the roll names itself on its one journal row
   [[ $# -eq 1 ]] || die "$usage"
   local id="$1"
@@ -34737,6 +34804,7 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
   # about what runs or what is scheduled, so it refuses like a positive count.
   # A marker with no `crons` (an older hook) refuses `scheduled` the same way:
   # a session's crons and wakeups die with its process and nothing else shows them.
+  (( ! lc_gx )) || _conv_lock "$id" "$CONV_LOCK_WAIT" || _hib_refuse conversation-locked "the conversation lock of $id could not be taken"   # #5670: held to the wake
   local mf="$REG/$id.turn.json" line="" mst="" mbg="" mcr="" re
   [[ -f "$mf" ]] && { IFS= read -r line < "$mf"; } 2>/dev/null
   re='"state":"([a-z]+)"';   [[ "$line" =~ $re ]] && mst="${BASH_REMATCH[1]}"
@@ -34767,6 +34835,8 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
   done
   (( latest > 0 && now * 1000 > latest )) && hours=$(( (now * 1000 - latest) / 3600000 ))
   # ── the act, in this order ──
+  # 0. The last check, under the lock no writer of the name can pass (#5670): nothing above this line has written anything.
+  (( ! lc_gx )) || _conv_expect "$id" "$lc_own" || _hib_refuse "$CONV_WORD" "$CONV_WHY"
   # 1. The journal row FIRST: it is what makes the act deliberate to the
   #    dead-coordinator lane (`DEAD_COORDINATOR_DELIBERATE_ACTS`), because the
   #    `_ws_unsupervise` row below carries surface `none`. A kill that ended
@@ -34799,12 +34869,26 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
   local wrc=0 lc_woke='' lc_had_woke=0
   if [[ -e "$REG/$id.woke" || -L "$REG/$id.woke" ]]; then lc_had_woke=1; IFS= read -r lc_woke < "$REG/$id.woke" 2>/dev/null || true; fi
   if (( lc_fresh )); then   # the marker first: a uuid written without it would still resume (`_spawn_mode`), never the reverse
-    _reg_get_to lc_u1 "$id" uuid; lc_u2=$(_plat_uuid) && [[ -n "$lc_u2" ]] || wrc=1
+    _reg_get_to lc_u1 "$id" uuid; if (( lc_gx )); then lc_u1="$lc_own"; else lc_own="$lc_u1"; fi
+    lc_u2=$(_plat_uuid) && [[ -n "$lc_u2" ]] || wrc=1
     echo "$(date '+%F %T') hibernate $id: fresh start, uuid $lc_u1 -> $lc_u2$lc_mv" >> "$REG/swap.log"   # before the writes, so a kill keeps u1 named
-    (( wrc )) || { { [[ "$lc_pick" == "$lc_cur" ]] || _reg_set "$id" wrapper "$lc_pick"; } && _reg_set "$id" fresh "$lc_u2" && _reg_set "$id" uuid "$lc_u2"; } || wrc=$?
+    _conv_own "$id" "$lc_own" || wrc=1   # the lock, for a roll that does not hold it yet; no write over a name this roll did not stop
+    (( wrc )) || { { [[ "$lc_pick" == "$lc_cur" ]] || _reg_set "$id" wrapper "$lc_pick"; } && _reg_set "$id" fresh "$lc_u2" && _conv_name "$id" "$lc_u2" 0 "$lc_u1" && lc_own="$lc_u2"; } || wrc=$?
     echo "$(date '+%F %T') hibernate $id: fresh start writes rc $wrc" >> "$REG/swap.log"
   fi
+  _conv_unlock   # before the wake: a spawn's own follow takes this lock
   (( wrc )) || ( cmd_ensure "$id" ) || wrc=$?
+  # THE NAME IS ASKED AGAIN BEFORE THE ANSWER (#5670), and the lock is held from here to the exit, so the success answer and
+  # every put-back below are of the conversation this roll wrote. Another name, one that does not read, or a lock not
+  # obtained: no write, no stop (the pane and the unit may be the newer conversation's) and never `rolled`.
+  if (( lc_fresh || lc_gx )) && ! _conv_own "$id" "$lc_own"; then
+    local lc_xw=roll-wake-unrestored lc_xc=5
+    (( ! lc_gx )) || { lc_xw=roll-name-unowned lc_xc=8; }
+    echo "$(date '+%F %T') hibernate $id: roll not confirmed (wake rc $wrc): $CONV_WHY; nothing put back" >> "$REG/swap.log"
+    _lc_fail hibernate "$id" "" roll-name-unowned "$CONV_WHY (the wake exited $wrc); nothing was put back"
+    echo "ccd: $lc_xw — $id: its old conversation has ended and the restart cannot be confirmed, because $CONV_WHY (the wake exited $wrc). Nothing was put back: check which conversation it runs" >&2
+    exit "$lc_xc"
+  fi
   # A FRESH START IS PROVEN, NEVER ASSUMED (review 1904 F1): the wake's exit 0 also covers a concurrent wake that resumed
   # the old conversation (its pane is up, so this one answers `alive:`) and a stale removal. Only the receipt the
   # consuming `new` spawn writes (`_spawn_start`) proves it; without it, the old uuid is back and the answer is exit 7.
@@ -34813,7 +34897,7 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
     if [[ "$lc_rcpt" != "used $lc_u2" ]]; then
       # The account first, then the uuid it names; and only while `wrapper` still reads the pick, so a move that wrote it since stands (review 2360 F8).
       [[ "$lc_pick" == "$lc_cur" ]] || { _reg_get_to lc_w "$id" wrapper && [[ "$lc_w" == "$lc_pick" ]] && _reg_set "$id" wrapper "$lc_cur" && lc_w=", account back to $lc_cur" || lc_w=", account kept at ${lc_w:-unread}"; }
-      [[ -n "$lc_u1" ]] && { _reg_set "$id" uuid "$lc_u1" || true; }
+      [[ -n "$lc_u1" ]] && { _conv_name "$id" "$lc_u1" 0 "$lc_own" || true; }
       echo "$(date '+%F %T') hibernate $id: fresh start unproven (marker read ${lc_rcpt:-absent}), uuid back to $lc_u1$lc_w" >> "$REG/swap.log"
       _lc_fail hibernate "$id" "" roll-fresh-unproven "the wake answered 0, but no spawn of $lc_u2 left its receipt"
       echo "ccd: roll-fresh-unproven — $id: a fresh start into $lc_u2 could not be proven (a concurrent wake, a lost create or an account move came first); its uuid is back to ${lc_u1:-nothing}, and a fresh start can be asked for again" >&2
@@ -34840,7 +34924,7 @@ cmd_hibernate() {   # [--roll] [--surface <word>] [--actor <text>] [--reason <te
       if (( lc_had_woke )); then _reg_set "$id" woke "$lc_woke" || true; else rm -f -- "$REG/$id.woke"; fi
       # A fresh start that did not wake keeps the old conversation: its marker goes, the old uuid is back. Exit 4 only: on
       # exit 5 a pane may still run the new conversation, and the registry must keep naming it (plan review 1896 m-B6).
-      (( lc_fresh )) && { rm -f -- "$REG/$id.fresh"; [[ "$lc_pick" == "$lc_cur" ]] || { _reg_set "$id" wrapper "$lc_cur" && lc_w=", account back to $lc_cur" || lc_w=", account $lc_pick not put back"; }; [[ -z "$lc_u1" ]] || _reg_set "$id" uuid "$lc_u1" || true; }
+      (( lc_fresh )) && { rm -f -- "$REG/$id.fresh"; [[ "$lc_pick" == "$lc_cur" ]] || { _reg_set "$id" wrapper "$lc_cur" && lc_w=", account back to $lc_cur" || lc_w=", account $lc_pick not put back"; }; [[ -z "$lc_u1" ]] || _conv_name "$id" "$lc_u1" 0 "$lc_own" || true; }
       echo "$(date '+%F %T') hibernate $id: roll wake failed (rc $wrc), back to sleep$lc_w" >> "$REG/swap.log"
       _ccd_names
       echo "ccd: roll-wake-failed — $id was hibernated and its wake exited $wrc; it was put back to sleep (hibernated, unit stopped), and mail, an open screen or $CN_CCD ensure wakes it" >&2
