@@ -31,11 +31,13 @@ On a34301e51 each of the four interruptions above lost the request both with and
 
 ### Check the request after it is queued
 
-For the receive scenario, use the same coordination store in the quiet Overlord walk and the scripted watcher from `mail-send-keeps-both-texts.test.ts`. Align the clocks, session and conversation. Use the queued row from the real checkpoint transition. Check the request as the input queue takes its turn, before Enter and before a second Enter when the first was ignored. Keep a partial draft in the terminal.
+For the receive scenario, use the same coordination store in the quiet Overlord walk and the scripted watcher from `mail-send-keeps-both-texts.test.ts`. Align the clocks, session and conversation. Use the queued row from the real checkpoint transition. Check the request as the input queue takes its turn, before Enter and before a second Enter when the first was ignored.
 
 At each point compare an unchanged request with a changed conversation, a new designation term, renewal switched off, off then on, and arrival at or beyond the original deadline. On a34301e51 all twelve term, switch and deadline cases submitted the reminder and recorded delivery. The three conversation changes stopped submission. The three unchanged requests succeeded. The fixture retained all eighteen drafts.
 
-Require no stale submission, no delivery credit and an intact draft in every changed case. Check the persisted result after reopening the store. Distinguish a line that is known to be unsent from an Enter with an uncertain outcome. A later request must still be deliverable. Repeat after a change between the initial lookup and enqueue. Use the scope and consent history from #6025 for the off and on case, and keep Live off until the combined behaviour is verified.
+Run all eighteen acceptance cases with an empty input. Assert that each intended interruption point was reached. Require exactly one submission for each unchanged request, no stale submission and no delivery credit for a stopped instruction. Check the persisted result after reopening the store. Distinguish a line that is known to be unsent from an Enter with an uncertain outcome. A later request must still be deliverable. Repeat after a change between the initial lookup and enqueue. Use the scope and consent history from #6025 for the off and on case, and keep Live off until the combined behaviour is verified.
+
+Test drafts separately. On the new path, an existing draft must prevent insertion and remain intact. A late edit after insertion must prevent submission or retry and preserve the person's text. The earlier observations with a stashed draft describe the old sender only.
 
 ### Exercise the client and server together
 
