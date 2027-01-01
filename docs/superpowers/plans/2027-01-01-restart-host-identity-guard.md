@@ -19,15 +19,15 @@ Three pull requests, each from `main` after the one before it has merged.
 2. **Tests only.** `server/test/ccd-hibernate-expect-uuid.test.ts` as strict expected failures, fixture homes only, with the slice's Promise delta and its IDs. Without the markers, each scenario fails on `main` for the missing behaviour, and its controls pass.
 3. **Implementation**, in `ccd/ccd`:
    1. `_conv_lock`, `_conv_unlock` and `_conv_name`, and every line that wrote the name moved onto `_conv_name`. Each caller reads the name before its source and gives `_conv_name` the check of that source.
-   2. `cmd_ws_add` and `cmd_start` take the lock before they create anything, and undo only their own work when the name cannot be written. `cmd_ws_add` asks again under the lock that the slug is free.
-   3. `--expect-uuid` in `cmd_hibernate`, the check that the session's supervisor takes the lock, and the last comparison with its strict reading of the live record. `cmd_supervise` records itself when it starts.
+   2. `cmd_ws_add` and `cmd_start` take the lock before they create anything, and undo only their own work when the name cannot be written. `cmd_ws_add` asks again under the lock that the slug is free, and removes a worktree only after it has proved that it is its own and holds nothing, ignored files included. The tick's hop reads the transcript under the lock.
+   3. `--expect-uuid` in `cmd_hibernate`, the check that the active unit's main process is a supervisor that takes the lock, and the last comparison with its strict reading of the live record. `cmd_supervise` records itself when it starts.
    4. The last answer: the name asked again after the wake, the put-back read back, and exit 8 or 5 when anything is not proven. A plain `--roll` asks for no receipt.
    5. The capability word, the journal word and its sentence, and the functions' rows and edges in the context map.
    6. The three refusal words in `server/test/continuity-owed-check.test.ts`, for both roles: additions only, in a commit of their own.
    7. Fault checks: each rule, each writer's lock and each second check removed one at a time. Every removal turns a case red.
    8. The growth waiver, the Promise sync, and the expected-failure markers removed.
 
-The server half is a later pull request. It sends the flag with the conversation the renewal began with, requires the capability word, names the three new refusal words, ends the renewal on exit 4 and stores exit 8 as an answer that is never tried again. Both halves are needed before any live renewal, and so is a host whose supervisors were all restarted on the new code.
+The server half is a later pull request. It sends the flag with the conversation the renewal began with, requires the capability word, names the three new refusal words, ends the renewal on exit 4 and stores exit 8 as an answer that is never tried again. Both halves are needed before any live renewal, and so is a host whose supervisors were all restarted on the new code, with the evidence for each session that section 2b of the specification names.
 
 ## Deviations found
 

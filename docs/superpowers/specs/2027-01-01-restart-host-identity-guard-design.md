@@ -31,7 +31,7 @@ A first implementation added the lock and the comparison. Its review reproduced 
 | Fault in the first implementation | Rule |
 |---|---|
 | A delayed tick puts an old name back. `_sync_uuid` and `_ci_bg_follow` read their source first and the registry after it, so a name that changed in between looked like the one they had decided on. | b, "Read the name first" |
-| The write that puts the old name back fails, the minted name stays, and the restart still exits 7 or 4. Both say that the old conversation is back. | e, "A put-back is proven" |
+| The write that puts the old name back fails, the minted name stays, and the restart still exits 7 or 4. Both say that the old name is back. | e, "A put-back is proven" |
 | A live record with another process's pid, with an old `procStart`, or without its final brace is accepted, and the session is stopped. | c, "The live record" |
 | `ccd ws-add` is refused the lock after it made the worktree and the branch. The next try finds the slug in use, there is no registry row, and nothing starts. | b, "Lock first, then create" |
 | The write of a new name fails after the worktree, the branch or the row was made. Nothing reads the failure, and the next try is blocked in the same way. | b, "A failed write is undone" |
@@ -72,12 +72,14 @@ One new function, `_conv_name`, becomes the only code that writes the name. Its 
 |---|---|---|
 | `_sync_uuid` | The pane's pid and its live record | The pane still runs a process whose record names the same id and no background job. Asked before the operator's choices are kept, and again directly before the write |
 | `_ci_bg_follow` | The background worker's record | The same worker's record still names the same job and id |
-| `_follow_continued_in` | The transcript's `continued-in` record. It may have been read on an earlier tick | The transcript still has the size and time it had before this tick read it, so it names the same successor |
+| `_follow_continued_in` | The transcript's `continued-in` record. It may have been read on an earlier tick | The transcript is read under the lock, and must name this successor. Its size and time prove nothing: another successor can be written with the same length in the same second |
 | `_ci_resume_follow` | The whole chain of `continued-in` records | The chain still ends on the same id |
 | `cmd_start`, `cmd_ws_add` | None: the id was minted by this call | Only the name, which must still be empty |
 | `cmd_hibernate` | None: the new id was minted, and the old one is the id this restart ended | Only the name |
 
-The second check costs nothing on a quiet tick, because it runs only when there is a name to write.
+**The pending hop.** A transcript can name a successor that is not written yet. The tick then remembers it, and hops once it appears. Before that hop it reads the transcript again, under the lock. If the transcript names another successor, names none, or cannot be read, the tick drops what it remembered and writes no name. The next tick starts again from the transcript. A hop on the tick that first reads the successor needs no second read, because that read is already made under the lock.
+
+The second check costs nothing on a quiet tick. It runs only when there is a name to write, or when a transcript that has changed is read.
 
 **Lock first, then create.** A command that makes something for a new name takes the lock before it makes anything, and holds it until the name is written. A refusal then leaves nothing behind, and the same command works on the next try.
 
@@ -86,8 +88,13 @@ The second check costs nothing on a quiet tick, because it runs only when there 
 
 **A failed write is undone.** The name can also fail to be written after the lock was taken: a full disk, or a registry that refuses the write. The command then takes back what this call made, still under the lock, and refuses. The same command works once the cause is gone.
 
-- `cmd_ws_add` removes the registry fields it wrote, then the worktree, then the branch. The worktree goes by git's own removal **without force**, which refuses when someone has put a file in it or changed one. The branch goes only while it still points at the commit this call gave it. Whatever cannot be taken back stays, and the message names it and the command that adopts it, as the placement refusals of that function already do.
-- The lock that guards the row's generation is taken after the worktree is made, today as well. Its refusal says that nothing was created, which is not true. It gets the same undo.
+- `cmd_ws_add` removes the registry fields it wrote, then the worktree, then the branch. Git's own removal without force is not safe enough: it deletes ignored files, and with `status.showUntrackedFiles=no` it deletes untracked ones too. So `ccd` first proves all of these, in the way `ccd ws-rm` already reads a worktree:
+  - It is the directory this call made: the same device, inode and birth time as directly after it was created, and still a worktree of the same repository.
+  - Its `HEAD` and its branch both still point at the commit this call gave them.
+  - `git status` with `--untracked-files=all --ignored` was readable, warned of nothing and listed nothing.
+- Only then is the worktree removed, still without force, and after it the branch, only while it points at that commit. On any doubt **both** stay, and the message names both and the command that adopts them.
+- If the row has meanwhile been given a name by someone else, its fields stay as well.
+- The compactions lock, which guards the row's generation, is taken after the worktree is made, today as well. Its refusal says that nothing was created, which is not true. That refusal gets the same undo, and so does a generation that cannot be written.
 - `cmd_start` removes only the fields that this call added. A row that already had some of them keeps those.
 
 | Who | How it waits | If it cannot write |
@@ -105,11 +112,16 @@ The second check costs nothing on a quiet tick, because it runs only when there 
 **A supervisor that does not take the lock.** A supervisor started before the update runs the old code: it writes the name without the lock, and no lock here can stop it. So an updated supervisor is a requirement, and the host checks it.
 
 - Each supervisor records itself when it starts, in `$REG/<id>.supconv`: its pid and that process's start time. Only code that takes the lock writes this file.
-- The guarded restart reads it once it holds the lock. It must name a process that runs now with that start time. Anything else refuses `conversation-locked`, before the stop: no file, one that does not read, or a process that is gone.
-- systemd runs one supervisor for a session, so an updated one that is alive is the only one. After a rollback the recorded process is gone, and the restart refuses again.
-- A session with no supervisor is refused as well, because nothing shows who else writes its name.
+- The guarded restart reads it once it holds the lock. The pid must be the **main process of the session's unit, which must be active**, and that process must have the recorded start time. A process that merely still runs is not enough, because the unit may have another supervisor by now.
+- Anything else refuses `conversation-locked`, with exit 3, before the stop and with no launch: no file, one that does not read, a unit that is not active or does not answer, another main process, or another start time.
+- So a session that is **not supervised when the restart begins** is always refused, because nothing shows who else writes its name. After a rollback the unit has a new main process that wrote no record, and the restart refuses again.
 
-**Before any rollout is called complete, and before any live use**, every supervisor on the host must have been restarted on the new code. The update's own restart step does this, and its report must read `ok`. The check above holds even if that step was refused or failed for one session.
+**Before any rollout is called complete, and before any live use**, every supervisor on the host must have been restarted on the new code. The update's own restart step does this. Its report must read `ok`, but that is not proof on its own: with no active unit it reads `ok` too. So before recovery is confirmed, read-only evidence is needed for the session itself:
+
+- its own supervisor started after the update, and runs the fixed executable;
+- its pane is the same one as before the update.
+
+Evidence that cannot be read counts as not proven. The check above holds as well, even if the restart step was refused or failed for one session.
 
 **A box without `flock`:** writers work as today, and still make both checks. The guarded restart refuses.
 
@@ -155,8 +167,10 @@ After the wake, and before any other write, the restart takes the lock again and
 | Exit | What is proven | What the caller may do |
 |---|---|---|
 | 4 | The old conversation is back in the registry, and asleep | The renewal ends. No second try |
-| 7 | The old conversation is back in the registry | Try again |
+| 7 | The registry names the old conversation again. **Not** that it runs | Try again |
 | 8 | Nothing: where the session stands is not known | Never try again |
+
+**Why exit 7 allows another try.** Only because of that name: a second call is checked against it from the start, and is refused if the live process runs anything else. Exit 7 says nothing about what runs now, and no caller may report the old conversation as running because of it.
 
 **A put-back is proven.** Exits 4 and 7 are given only after the registry has been read again, still under the lock, and names the old id. The account this restart moved must be back too. If another command has moved the account since, its choice stands, as today. Exit 4 also needs the sleep marker written, the unit stopped and no live pane. A write that reports success is not proof.
 
@@ -169,7 +183,7 @@ After the wake, and before any other write, the restart takes the lock again and
 
 A guarded restart therefore never exits 5. A session that could not be put back to sleep is exit 8 with the flag, and exit 5 without it, as today.
 
-Both write a `failed` journal row with the word `roll-name-unowned`, and a line in `swap.log`, and both name the cause. Neither says that the old conversation is back.
+Both write a `failed` journal row with the word `roll-name-unowned`, and a line in `swap.log`, and both name the cause. Neither says that the old name is back.
 
 When the registry names another conversation, the id, the account, `.fresh`, `.woke` and `.hibernated` stay as they stand, and neither the unit nor the pane is stopped: by then they may belong to the newer conversation. A left-over `.fresh` is harmless. The next spawn uses it only if it equals the id the registry names, and otherwise removes it and says so, as it does today with any stale marker.
 
@@ -203,6 +217,7 @@ The caller must send the conversation its renewal **began** with. It must never 
 - **The live process can change its own id.** `/clear` happens inside Claude Code, without ccd. Before the comparison it is caught, even while the registry still lags. Between the comparison and the kill it is not caught, and that newer conversation is ended. In the fixture this window is about 0.3 s, plus up to 10 s when the graceful stop is live. Its transcript stays on disk, and no attached terminal can cause it, because an attached terminal already refuses. Closing it needs Claude Code's cooperation.
 - **A writer's source can change just after its second check.** The source is Claude Code's own file, and nothing can lock it. What is left is the time of one file write. The next tick reads the source again.
 - **A plain `--roll`** resumes whatever the registry names when it wakes. If a `/clear` fell in that window and the tick recorded it after release, the newer conversation is the one resumed.
+- **A file put into a new worktree between the undo's status read and its removal.** Git still refuses a file it lists. An ignored one that appears in that moment would go.
 - **Removing a session** deletes the name without this lock. A removal before the comparison refuses the restart. One after it can still race, as today.
 - **A hand edit** of the registry takes no lock.
 - **Another fault in `ccd`**, which this change leaves alone: `_ci_rec_live`, the check of whether a background worker still runs, compares a record's start time in the older form only. It has its own ticket.
@@ -233,14 +248,13 @@ RNCK-7 (lose nothing when a session is renewed) is the nearest requirement, but 
 | TBD-restart-plain-resumed | An idle session runs the conversation the caller names | The guarded restart runs without `--fresh` | That conversation is woken again, and the restart reports success without a receipt and without claiming one |
 | TBD-restart-record-unproven | The live process's record names another process, carries an older start time, carries one that is not a string, has none, or is cut short | The guarded restart runs | It is refused as unread, and nothing is stopped or started |
 | TBD-restart-lock-refused | Another process holds the session's conversation lock for longer than the wait | The guarded restart runs | It is refused as locked, and nothing is touched |
-| TBD-restart-old-supervisor | The session's supervisor was started before the update, or is not shown to be running the updated code | The guarded restart runs | It is refused as locked, and nothing is touched |
+| TBD-restart-old-supervisor | The session has no supervisor, or its supervisor was started before the update, or is not shown to be running the updated code | The guarded restart runs | It is refused as locked, and nothing is touched |
 | TBD-late-writer-skips | A supervisor tick is delayed while it reads, and the session's name or the tick's source changes meanwhile | The tick goes on | It writes nothing and keeps no operator choice, and the newer name stands |
 | TBD-restart-name-moved | The new conversation was started, and the registry then names another one | The restart gives its answer | It reports neither success nor a put-back, changes nothing more, and tells a guarded caller never to try again |
-| TBD-restart-put-back-unproven | The new conversation has no receipt, or its wake failed, and the old name, the old account or the sleep cannot be proven back | The restart gives its answer | It does not say that the old conversation is back, and tells a guarded caller never to try again |
-| TBD-restart-back-retry | The new conversation has no receipt, and the old name was read back | The restart gives its answer | It says that the old conversation is back, and the caller may try again |
+| TBD-restart-put-back-unproven | The new conversation has no receipt, or its wake failed, and the old name, the old account or the sleep cannot be proven back | The restart gives its answer | It does not say that the old name is back, and tells a guarded caller never to try again |
+| TBD-restart-back-retry | The new conversation has no receipt, and the old name was read back | The restart gives its answer | It says that the registry names the old conversation again, does not say that it runs, and the caller may try again |
 | TBD-restart-back-asleep | The wake failed, and the old name was read back with the session asleep | The restart gives its answer | It says that the old conversation is back and asleep, and the renewal ends with no second try |
 | TBD-create-refused-retries | A new workspace, or a new session, is refused because its conversation lock is held | The lock is released and the same command runs again | It succeeds, and the session starts once |
-
 | TBD-create-undone | The name of a new workspace, or of a new session, cannot be written after the rest was made | The command gives its answer | What this call made is gone, nothing it did not make is touched, and the same command succeeds once the cause is gone |
 
 ## 7. Tests
@@ -252,14 +266,16 @@ All in fixture homes, in `server/test/ccd-hibernate-expect-uuid.test.ts`.
 - The live record with another pid, and without its final brace: refused, no kill and no launch. Its `procStart` in each of the two forms, current and stale; as a number, current and stale; and absent. Only the two current strings restart.
 - The real `_sync_uuid`, in its own process, at each step from the comparison to the kill: it writes nothing, and the restart is of the checked conversation.
 - Each writer that has a source: the name changed after the source was read, and the source changed after that. It writes nothing, and `_sync_uuid` keeps no operator choice. The unchanged controls write.
-- The supervisor's own record absent, unreadable, of a process that is gone, and of a pid that now belongs to another process: refused, nothing touched. The control is a running supervisor's. The real `ccd supervise` writes it.
+- A hop to one successor is pending, and the transcript is replaced by one of the same length, in the same second, that names another. The first successor then appears: no name is written, and the next ticks follow the other. The same with a transcript that can no longer be read. The controls are an unchanged hop, pending and not.
+- A session that was never supervised: exit 3, no launch, nothing touched. The same for a supervisor's record that is absent, unreadable, of a process that is gone, of a pid that now belongs to another process, or of a living process that is not the unit's main one; and for a unit that is not active or does not answer. The control is the record of the active unit's main process. The real `ccd supervise` writes it.
 - A plain guarded `--roll`: success with no receipt, and no receipt claimed. A `--fresh` one: no success without its receipt.
 - The lock held, unusable, and with no `flock`; each writer skipping or waiting, then writing.
 - The expected, registry and live ids missing, malformed and different.
-- The name changed after a true receipt, with the real wake and spawn, with and without a supervisor: never success, one launch of the minted id, and its generation kept. The name changed just before the new id is written, and changed, removed or locked with no receipt and after a failed wake: nothing put back. Each answers 8 with the flag and 5 without it. The unchanged controls keep 0, 7 and 4 both ways.
+- The name changed after a true receipt, with the real wake and spawn: never success, one launch of the minted id, and its generation kept. The name changed just before the new id is written, and changed, removed or locked with no receipt and after a failed wake: nothing put back. Each answers 8 with the flag and 5 without it. The unchanged controls keep 0, 7 and 4 both ways.
 - Only the write that puts the old name back fails, and only the one that puts the account back: with no receipt and after a failed wake, 8 with the flag and 5 without it. A session that cannot be put back to sleep: the same two answers.
 - `ws-add` and a new `start` refused on the lock: no worktree, branch or registry row is left. With the lock released, the same command succeeds and the session starts once. A slug taken while `ws-add` waited for the lock: refused, and what took it is untouched.
-- The write of the name failing in each of them: this call's worktree, branch and fields are gone, and the same command then succeeds. A file put in the worktree, a branch that moved, and a field that stood before: each is kept, and the message names what stays.
+- The write of the name failing in each of them: this call's worktree, branch and fields are gone, and the same command then succeeds. Kept, with the worktree and the branch both named: an ignored file, an untracked file under `status.showUntrackedFiles=no`, a status that cannot be read, a directory that is not the one this call made, and a branch that moved. A field that stood before is kept too. The control is a clean worktree.
+- `ws-add` refused on the compactions lock: the same undo, and the same command succeeds once it is free.
 - The refusal words: each of the three as a case of the renewal's own test, for both roles.
 - A spawn that loses the comparison starts the newer conversation.
 - A tick during the success answer and during a put-back: it writes nothing.
