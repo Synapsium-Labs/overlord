@@ -31,6 +31,8 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **The other lines are tried once by design**, so a stop by the registry ends them, and no "still owed" is stored for them.
 - **The request for a handover** is asked about before it is queued and again before each of its keys (`renewalWiring.ts#handoverQuestionOf`).
   Stopped before a key, the mail stays queued as `renewing`, no attempt is counted, and the next sweep asks again. No other mail is asked about.
+  - That holds while the session is in a renewing state in which the mail counts as a handover request (`renewalFeed.ts#isHandoverAsk`), and
+    only the conversation is asked about. Both limits are under "Left for later".
   - **Stopped before it is queued, it stays owed.** Every later pass of the same `checkpointed` step plans it again, in a new process too
     (`generationsLane.ts#handoverAskOwed`). It is owed only while no such mail stood since the step began: none still out, and none queued,
     delivered or acked since (`store.ts#mailStoodSince`). So one whose delivery is uncertain is never sent twice. That goes by the server's
@@ -278,5 +280,12 @@ The cases for the line's target were written after its code, so these breaks are
 - The words for a text that did show and whose box then differs (`verify-failed`).
 - The smaller findings of reviews 6771 (F6 to F9), 6774 (F3, F5, F6, F8, F9) and 6775 (F2, F3), and the wording of the log at exit 1.
 - The switch's count over a rollback to an older build and a roll forward (above): #6025.
+- Both of these are closed in the separate hand-over PR, which must land before renewal goes live (measured in simulation, at a34301e51):
+  - Once the handover request is queued, only a changed conversation stops it. Renewal turned off, or off and on again, a changed term or a
+    reached deadline lets the line go out all the same, and it is marked delivered (12 of 12).
+  - A request from a cancelled renewal outlives it. With the session back in `active` the mail no longer counts as a handover request, so
+    the conversation is not asked about. One still queued was typed into the next conversation (6 of 6, also after its expiry). One delivered
+    and not acknowledged was sent again from 600,000 ms on, after the start and the conversation had changed; not at 599,999 ms, not after
+    an acknowledgement, and not while still `checkpointed`.
 - An operator's press ("Renew now") survives a quick Off then Live: the renewal it asked for can begin again under the new switch-on: #6025.
 - The go-live's own first prompt, which nothing wires yet (#5979 with #5881), and renewal for one session.

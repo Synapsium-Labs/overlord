@@ -1106,7 +1106,7 @@ export const RENEWAL_MAIL_OF_ROLE: Readonly<Record<FleetRole, { readonly handove
 export const RENEWING_STATES: ReadonlySet<GenerationState> = new Set<GenerationState>(['draining', 'checkpointed', 'clearing', 'carded', 'probing']);
 
 /** The states the handover ask is let through in: the ones that ask for the note and wait for it (review 2149 F10), so an
- *  undelivered ask never reaches the fresh conversation. */
+ *  undelivered ask is held from the fresh conversation while the session is in a later renewing state; not once the renewal ended. */
 const HANDOVER_STATES: ReadonlySet<GenerationState> = new Set<GenerationState>(['draining', 'checkpointed']);
 
 /** Does the renewal hold this delivery? Only while the recipient's generation's `state` column (never `shadowState`: shadow
