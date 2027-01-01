@@ -21,6 +21,12 @@ On `e4b66de96`, the operator store reads a pickup window in `server/src/operator
 
 Fleet reviewed the draft identity contract. Keep `server/src/inject/send.ts` with the restart safeguards owner under #6019. Coordinate with the selection and delivery work in #5819 and the turn evidence in #5810. Fleet owns request routing, acknowledgement and resolution under #6020, #5982 and #5987. Keep this work confined to the operator's private advice. Obtain product plan approval and merge the specification through its own PR. Agree scenario allocation with Fleet for each slice. Use the pinned kit and pin only the delta. Each slice gets a tests PR from updated main, followed by an implementation PR after those tests merge. Preflight each head, review hosted findings separately, run required CI and use the normal queue. Keep the capability unavailable until the server supports both writing and reading the evidence.
 
+### Integration order agreed with Fleet
+
+Wait for #6019 to merge before selecting a migration number or editing the writer checks. Read `OPERATOR_MODEL_MIGRATIONS` in `server/src/operatorModel/schema.ts` and check how `server/src/operatorModel/db.ts` opens the private store. Its schema version advances independently of the coordination database. Reconcile `server/test/single-definition/writers-map.test.ts` with updated main. Reuse the existing private writers and keep their restrictions on stored operator text, privacy choices and send keys. Keep reply evidence out of the shared database.
+
+Prove compatibility with the existing server, a downgrade after the console saw support and a reconnect with a new term. A client cannot infer support from ordinary chat, a pickup or an older reply ID. In each case retain the original draft or its confirmed receipt, show only the evidence still available and never silently send the question as an ordinary prompt. Keep the decision open and require a fresh choice before any new send.
+
 ## Record the origin
 
 1. Map authoritative decision sources alongside `fleetReview.ts`. Pair each supported kind with a current and a superseded example. Read flagged requests and explicitly revisioned open Fleet items from their authoritative stores. Compare equal IDs across kinds, term changes during a send and replaced revisions. Exercise distinct changed and unreadable responses. Prove no linking of approvals, session questions, usage limits, review caps or items lacking an explicit revision, even when a timestamp appears unique. Use synthetic records only.
