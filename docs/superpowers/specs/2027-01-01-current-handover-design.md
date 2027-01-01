@@ -12,6 +12,8 @@ Create a durable, unique request reference when entering the checkpoint. Keep it
 
 Keep the request pending from checkpoint entry, before the first registry lookup. If that lookup fails or times out before anything was queued, a later pass can still deliver the original request. Discard late lookup results. Require a fresh check of the same request, designation, conversation and safe input conditions before delivery or retry. Never redirect a request to a replacement conversation. A changed or unmeasured target, a draft, or an expired request prevents the send.
 
+Recheck the request at enqueue and when the sender takes its turn. Before typing or submitting, including a second Enter, require that the same checkpoint, designation term, conversation and uninterrupted Live consent for that session still apply. Stop at the original deadline. Switching renewal off and on cannot revive a cancelled instruction. Preserve the person's draft and never mark a stopped instruction as delivered.
+
 An outstanding older delivery cannot cover, suppress or replace a new request. Recover outstanding delivery state after restart. If delivery is uncertain, reconcile it without inserting another prompt on the strength of a missing receipt. Keep the original checkpoint deadline even when the first lookup fails.
 
 ## The conversation receiving the note

@@ -29,6 +29,14 @@ The scripted terminal also replaces global `setTimeout` with `setImmediate`. Use
 
 On a34301e51 each of the four interruptions above lost the request both with and without reopening the store. All eight reached the simulated host six passes after checkpoint entry with zero handover rows in mail. The two uninterrupted and two fast controls each queued exactly one request. No fixture supplied a note. These counts establish enqueue behaviour only.
 
+### Check the request after it is queued
+
+For the receive scenario, use the same coordination store in the quiet Overlord walk and the scripted watcher from `mail-send-keeps-both-texts.test.ts`. Align the clocks, session and conversation. Use the queued row from the real checkpoint transition. Check the request as the input queue takes its turn, before Enter and before a second Enter when the first was ignored. Keep a partial draft in the terminal.
+
+At each point compare an unchanged request with a changed conversation, a new designation term, renewal switched off, off then on, and arrival at or beyond the original deadline. On a34301e51 all twelve term, switch and deadline cases submitted the reminder and recorded delivery. The three conversation changes stopped submission. The three unchanged requests succeeded. The fixture retained all eighteen drafts.
+
+Require no stale submission, no delivery credit and an intact draft in every changed case. Check the persisted result after reopening the store. Distinguish a line that is known to be unsent from an Enter with an uncertain outcome. A later request must still be deliverable. Repeat after a change between the initial lookup and enqueue. Use the scope and consent history from #6025 for the off and on case, and keep Live off until the combined behaviour is verified.
+
 ### Exercise the client and server together
 
 Use the loopback recorder from `door-tools-argv.test.ts` and pass the exact body that `ccrc-api` sends for `note_handover` to the server fixture in `overlord-gate-doors.test.ts`. Keep the synthetic identities consistent across the two fixtures. Supply the fixture generation and matching hook report as in `overlord-inbox-routes.test.ts` and `continuity-witness.test.ts`. Assert both the reply and the number of stored notes. Repeat without a measured witness and confirm no write.
