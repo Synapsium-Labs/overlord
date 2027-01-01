@@ -175,7 +175,7 @@ recorded, not how many cases would fail.
 | The registry's conversation | not asked; not wired; its answer not counted; another conversation goes; no row goes; an unreadable row goes; a read that throws; an unread own start goes; compared with the newest start; unread settles the claim; read after the other readings | `continuity-renewal-start-receipt` |
 | A box without its closing rule | read as what it shows, or as empty or cleared: a clear's first look, its later looks, the give-back's first look, the empty box, the look after a refused line, the look before the first Enter, the attachment clean-up; the draft counted as restored | `send-cleanup-keys` |
 | A row's indent | not compared by a clear | `send-cleanup-keys` |
-| Order of the last checks | seven swaps of neighbours, of "not judged" with the wait's limit, and of the registry with the wait's limit | `continuity-renewal-start-receipt` |
+| Order of the last checks | eight swaps: of neighbours, of "not judged" with the wait's limit, and of the registry with the wait's limit | `continuity-renewal-start-receipt` |
 | The claim | an answered one is taken back too; a take-back that fails counts as waiting | `continuity-renewal-start-receipt` |
 | What the lane aims at | a stepped line aimed at the state before; at the round before; the second mint path gives no target | `continuity-renewal-line-target` |
 | The question on its way | the doors' record of first prompts drops it; the session host drops it; an answer that throws counts as "go"; a stop after typing, or over an unread target, counts as no failure | `continuity-renewal-line-target` |
