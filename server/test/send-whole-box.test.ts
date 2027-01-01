@@ -478,6 +478,11 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const res = await sendPrompt(d, ID, text, {}); expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: '[Pasted text #1]' }); expect(res).not.toHaveProperty('submittable');
     t.keys.length = 0; expect(await submitEnter(d, ID, '[Pasted text #1]')).toEqual({ ok: false, error: 'box-mismatch' }); expect([t.keys, t.box]).toEqual([[], text]);
   });
+  it('a person\'s paste chip in place of our second row, which is too short to be drawn as one: no Enter, no clear', async () => {
+    const t = terminal(); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const theirs = `${TEXT}\n[Pasted text #1]`;
+    t.look = () => { if (t.lines.length === 2 && t.box !== theirs) t.box = theirs; return undefined; };
+    expect(await sendPrompt(d, ID, `${TEXT}\nsecond row`, {})).toMatchObject({ ok: false, error: 'verify-failed' }); expect([enters(t), t.keys.includes('C-u'), t.box]).toEqual([0, false, theirs]);
+  });
   // Two attempts that share a first line: a press names that line alone, so it cannot say which of them it is for.
   it('another attempt with the same first line: the first one\'s button sends nothing', async () => {
     const t = terminal(); const d = { tmux: new Tmux(t.run), queue: new KeyedQueue() }; const a = `${TEXT}\nbody A`; const b = `${TEXT}\nbody B`;
