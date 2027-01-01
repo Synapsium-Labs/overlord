@@ -18,7 +18,7 @@ import { generateAccountsSh } from '../../shared/generate.mjs';
 import { REGIONS } from '../../shared/hook-helpers.mjs';
 import { parseRoster } from '../../shared/roster.js';
 
-// @promise TBD-restart-named-conversation
+// @promise OVD-S267
 it.fails('a restart that names the conversation an idle session runs ends it and starts one new one', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -116,7 +116,7 @@ it.fails('a restart that names the conversation an idle session runs ends it and
   }
 }, 120_000);
 
-// @promise TBD-restart-plain-resumed
+// @promise OVD-S268
 it.fails('a guarded restart without --fresh wakes the same conversation again and claims no receipt', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -212,7 +212,7 @@ it.fails('a guarded restart without --fresh wakes the same conversation again an
   }
 }, 120_000);
 
-// @promise TBD-restart-other-refused
+// @promise OVD-S269
 it.fails('a session that moved to another conversation after the check is refused and left as it was', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -323,7 +323,7 @@ it.fails('a session that moved to another conversation after the check is refuse
   }
 }, 120_000);
 
-// @promise TBD-restart-record-unproven
+// @promise OVD-S270
 it.fails('a live record that is not shown to be the running process\'s own refuses the restart as unread', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -434,7 +434,7 @@ it.fails('a live record that is not shown to be the running process\'s own refus
   }
 }, 180_000);
 
-// @promise TBD-restart-lock-refused
+// @promise OVD-S271
 it.fails('a guarded restart is refused as locked while another process holds the conversation\'s lock', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -541,7 +541,7 @@ it.fails('a guarded restart is refused as locked while another process holds the
   }
 }, 120_000);
 
-// @promise TBD-restart-old-supervisor
+// @promise OVD-S272
 it.fails('a session whose supervisor is not shown to run the updated code is refused as locked', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -658,7 +658,7 @@ it.fails('a session whose supervisor is not shown to run the updated code is ref
   }
 }, 120_000);
 
-// @promise TBD-late-writer-skips
+// @promise OVD-S277
 it.fails('a supervisor tick that was delayed while it read never writes over a name or a source that moved', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -771,7 +771,7 @@ it.fails('a supervisor tick that was delayed while it read never writes over a n
   }
 }, 120_000);
 
-// @promise TBD-restart-name-moved
+// @promise OVD-S273
 it.fails('a restart whose name moved on after the start claims neither success nor a put-back', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -877,7 +877,7 @@ it.fails('a restart whose name moved on after the start claims neither success n
   }
 }, 120_000);
 
-// @promise TBD-restart-put-back-unproven
+// @promise OVD-S274
 it.fails('a put-back that cannot be read back is never reported as one', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -987,7 +987,7 @@ it.fails('a put-back that cannot be read back is never reported as one', () => {
   }
 }, 180_000);
 
-// @promise TBD-restart-back-retry
+// @promise OVD-S275
 it.fails('a start with no receipt puts the old name back, does not say that it runs, and can be tried again', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -1090,7 +1090,7 @@ it.fails('a start with no receipt puts the old name back, does not say that it r
   }
 }, 120_000);
 
-// @promise TBD-restart-back-asleep
+// @promise OVD-S276
 it.fails('a wake that failed puts the old conversation back, asleep, and says so', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -1188,7 +1188,7 @@ it.fails('a wake that failed puts the old conversation back, asleep, and says so
   }
 }, 120_000);
 
-// @promise TBD-create-refused-retries
+// @promise OVD-S278
 it.fails('a creation refused on its conversation\'s lock leaves nothing, and the same command then works', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
@@ -1307,7 +1307,7 @@ it.fails('a creation refused on its conversation\'s lock leaves nothing, and the
   }
 }, 180_000);
 
-// @promise TBD-create-undone
+// @promise OVD-S279
 it.fails('a creation whose name cannot be written takes back what it made and nothing else', () => {
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';

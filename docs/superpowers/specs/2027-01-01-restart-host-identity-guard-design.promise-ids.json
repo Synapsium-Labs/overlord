@@ -1,70 +1,70 @@
 {
-  "base": "8dd25b430252ed0184c722f1098886b2d1abaab6",
+  "base": "57828b89389a9b2765d681d7296b2ef446ce39e5",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
       "capability": "renewal-checks",
-      "id": "TBD-guarded-restart",
+      "id": "RNCK-8",
       "tbd": "TBD-guarded-restart"
     },
     {
       "capability": "renewal-checks",
-      "id": "TBD-name-kept",
+      "id": "RNCK-9",
       "tbd": "TBD-name-kept"
     }
   ],
   "item": null,
   "scenarios": [
     {
-      "id": "TBD-restart-named-conversation",
+      "id": "OVD-S267",
       "tbd": "TBD-restart-named-conversation"
     },
     {
-      "id": "TBD-restart-plain-resumed",
+      "id": "OVD-S268",
       "tbd": "TBD-restart-plain-resumed"
     },
     {
-      "id": "TBD-restart-other-refused",
+      "id": "OVD-S269",
       "tbd": "TBD-restart-other-refused"
     },
     {
-      "id": "TBD-restart-record-unproven",
+      "id": "OVD-S270",
       "tbd": "TBD-restart-record-unproven"
     },
     {
-      "id": "TBD-restart-lock-refused",
+      "id": "OVD-S271",
       "tbd": "TBD-restart-lock-refused"
     },
     {
-      "id": "TBD-restart-old-supervisor",
+      "id": "OVD-S272",
       "tbd": "TBD-restart-old-supervisor"
     },
     {
-      "id": "TBD-restart-name-moved",
+      "id": "OVD-S273",
       "tbd": "TBD-restart-name-moved"
     },
     {
-      "id": "TBD-restart-put-back-unproven",
+      "id": "OVD-S274",
       "tbd": "TBD-restart-put-back-unproven"
     },
     {
-      "id": "TBD-restart-back-retry",
+      "id": "OVD-S275",
       "tbd": "TBD-restart-back-retry"
     },
     {
-      "id": "TBD-restart-back-asleep",
+      "id": "OVD-S276",
       "tbd": "TBD-restart-back-asleep"
     },
     {
-      "id": "TBD-late-writer-skips",
+      "id": "OVD-S277",
       "tbd": "TBD-late-writer-skips"
     },
     {
-      "id": "TBD-create-refused-retries",
+      "id": "OVD-S278",
       "tbd": "TBD-create-refused-retries"
     },
     {
-      "id": "TBD-create-undone",
+      "id": "OVD-S279",
       "tbd": "TBD-create-undone"
     }
   ],
