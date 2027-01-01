@@ -859,6 +859,12 @@ it('Phone modes and both composers fit the visible keyboard viewport', async () 
   }
 }, 80000);
 
+// These replay assertions inspect the bound conversation. The history can
+// paint first and be replaced while the designation arrives (#5940).
+async function waitForBoundThrone(page: Page): Promise<void> {
+  await page.locator('[data-throne-head][data-ready]').waitFor({ state: 'attached', timeout: 15000 });
+}
+
 // @promise OVD-S156
 it('Structured replies and clean activity previews preserve evidence without external images', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
@@ -872,6 +878,7 @@ it('Structured replies and clean activity previews preserve evidence without ext
       const requests: string[] = [];
       page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       const answer = page.locator('.oc-reply-text');
       await answer.waitFor({ timeout: 15000 });
       expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
@@ -941,6 +948,7 @@ it('Keeps the warning and question visible on replay even when a tool count is r
     try {
       await page.goto(server!.origin + '/overlord');
       const reply = page.locator('.oc-reply');
+      await waitForBoundThrone(page);
       await reply.locator('strong').filter({ hasText: 'No changes made' }).waitFor({ timeout: 15000 });
       for (const text of [warning, question]) expect(await reply.getByText(text, { exact: true }).isVisible(), text).toBe(true);
       expect(await reply.getByRole('button', { name: /^1 tool call$/ }).count()).toBe(0);
@@ -1095,6 +1103,7 @@ it('Keeps warnings and answers together when a reply is cut or its work evidence
     });
     try {
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       for (const { warning } of cases) {
         const whole = page.locator('.oc-reply-text').filter({ hasText: warning });
         await whole.waitFor({ state: 'visible', timeout: 15000 });
