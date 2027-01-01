@@ -17,7 +17,8 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   the log never says it was sent. After an ignored Enter: no second Enter, and "not confirmed". It is never tried again and never aimed
   at what came after. A draft this call had stashed is given back; a new process that holds no stash gets no key.
 - **The registry is asked too, last.** The session can run another conversation that no start has reported, so the conversation the registry
-  names is read before every look at the pane that one of our keys can follow, and as the queue takes the line up (`send.ts` `beforeLook`).
+  names is read before every look at the pane that a typed key, the stash key before it or an Enter can follow, and as the queue takes the line up
+  (`send.ts` `beforeLook`). Not before the clean-up's own looks: the clear of our text and the give-back of a stashed draft go by what the box shows.
   The read has 2 s (`renewalWiring.ts#registryUuidInTime`). Another name, no row, a failed read or a late one stops the line. Only when it
   has answered is the pane captured, and that capture is the last thing awaited before the key, so an edit made while the registry was
   read is seen. A caller that gives the sender no such question is served as before.
@@ -29,7 +30,14 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
     never typed again, one log line, no reminder. A box nobody could judge (a dialog, a running turn, no closing rule) keeps it waiting.
 - **The other lines are tried once by design**, so a stop by the registry ends them, and no "still owed" is stored for them.
 - **The request for a handover** is asked about before it is queued and again before each of its keys (`renewalWiring.ts#handoverQuestionOf`).
-  Stopped there, the mail stays queued as `renewing`, no attempt is counted, and the next sweep asks again. No other mail is asked about.
+  Stopped before a key, the mail stays queued as `renewing`, no attempt is counted, and the next sweep asks again. No other mail is asked about.
+  - **Stopped before it is queued, it stays owed.** Every later pass of the same `checkpointed` step plans it again, in a new process too
+    (`generationsLane.ts#handoverAskOwed`). It is owed only while no such mail stood since the step began: none still out, and none queued,
+    delivered or acked since (`store.ts#mailStoodSince`). So one whose delivery is uncertain is never sent twice. That goes by the server's
+    clock: one set back within the step could ask again.
+  - A conversation that really changed is not asked: each of those passes finds the change again.
+  - The step's deadline is as it was. A request that could not be queued before it gets one log line ("its handover note was never asked
+    for"), and the restart follows by today's rule, with its own checks. The next card then has no handover note from that renewal.
 - **The raw rows are asked**, not only the generation's row, which follows them a pass later. A card read stored for this start, or any
   later start of the session, drops the first prompt and the `carded` reminder. Both are matched by start id.
 - **Any stored card read drops those two lines**, also one that a later check would not count as current. A later start drops them too, a
@@ -83,7 +91,11 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   pass, try, process or switch change writes it again. It is compared with the count as it stands when a restart is planned, before the
   claim, before each of the two route writes and before the call. Another count, one that is not known, or one that cannot be read: no
   write, no claim, no call. The walk then ends at the `clearing` deadline, as any other. Only a new renewal, begun after that, stores its
-  own count. Rows from before the column, and a renewal that an older build began, are not known, so they make no restart.
+  own count. Rows from before the column are not known, so they make no restart.
+- **An older build is not guarded against here.** The stored count is not cleared as a walk ends, and an older build neither writes it nor
+  counts its own switch changes. After a rollback and a roll forward on one database, a renewal the older build began can therefore carry the
+  count of an earlier walk. A switch turned off and on under the older build is then not seen: the old consent passes as unchanged, with
+  both route writes and the restart. To be closed in #6025, before live renewal.
 - **Starts that cannot be read**, or the lane's place in them: no call, no failure, and the claim is taken back, so the try is not used
   up. The renewal's deadline still ends the wait.
 - **`releaseRenewCall` is a new writer of `continuity_renew_calls`**, in the store file that owns the table. It deletes one claimed row,
@@ -202,7 +214,7 @@ and leaves every other pane alone. It is a commit of its own, checked against th
 
 ## The checks that were broken once
 
-The checks listed here, about 210, were taken out or bent once, one at a time, in a scratch copy of the code as it was when that check last
+The checks listed here, about 225, were taken out or bent once, one at a time, in a scratch copy of the code as it was when that check last
 changed. Each turned at least one case red.
 The list was made by hand from the diff, so a check that is not on it is not claimed. A run stopped after a few failures, so only "red" is
 recorded, not how many cases would fail.
@@ -242,6 +254,8 @@ recorded, not how many cases would fail.
 | Where a row may break | any space may go at a wrap; anywhere; a word at the last column on record; one column of slack more; the unknown column refused; by the most columns; a wide letter as one; a mark as a column; no next letter within a word; a caret row under any row, or by the row less its spaces; no left-over spaces; a tab join of any width | `send-whole-box`, `send-cleanup-keys` |
 | A wrapped row | begins with any space; left-over spaces count wherever the row above ends; at a typed tab any width, any kind of space, or read as any other; a row ends in any space; a typed wide space may be missing; a space begins the first row in view | `send-whole-box`, `send-cleanup-keys` |
 | "Send it", the whole box | offered over several rows; presses on several rows; spaces ignored on a new server; a chip with spaces beside it | `send-whole-box`, `send-paste-chip` |
+| A handover request not sent | never planned again; planned after the step; a written note ignored; an unread answer counts as owed; never asked is not said, or is said of one that was asked; the act does not look again; any state will do; another conversation asked; one still out, queued, delivered or answered since does not count (one break each); any earlier one counts | `continuity-renewal-handover-owed` |
+| Two log words | a prompt typed before reads "not typed"; busy is named over the switch | `continuity-renewal-line-target`, `continuity-renewal-began-under` |
 | The question on its way | the doors' record of first prompts drops it; the session host drops it; an answer that throws counts as "go"; a stop after typing, or over an unread target, counts as no failure | `continuity-renewal-line-target` |
 | Change count | a value that is no whole count is read | `continuity-scope-change-marker` |
 
@@ -263,4 +277,6 @@ The cases for the line's target were written after its code, so these breaks are
 - Finding F3 of review 6733.
 - The words for a text that did show and whose box then differs (`verify-failed`).
 - The smaller findings of reviews 6771 (F6 to F9), 6774 (F3, F5, F6, F8, F9) and 6775 (F2, F3), and the wording of the log at exit 1.
+- The switch's count over a rollback to an older build and a roll forward (above): #6025.
+- An operator's press ("Renew now") survives a quick Off then Live: the renewal it asked for can begin again under the new switch-on: #6025.
 - The go-live's own first prompt, which nothing wires yet (#5979 with #5881), and renewal for one session.
