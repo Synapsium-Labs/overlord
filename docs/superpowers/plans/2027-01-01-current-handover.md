@@ -1,0 +1,23 @@
+# Deliver the current Overlord handover
+
+[Issue #5670](https://github.com/Synapsium-Labs/overlord/issues/5670) · [Specification](../specs/2027-01-01-current-handover-design.md)
+
+## Slices
+
+```horkos-slices
+slice: current-handover
+  scenarios: TBD-handover-receive, TBD-handover-current, TBD-handover-resume
+```
+
+## Reproduce before changing the delivery path
+
+Start with the scripted terminal in `mail-send-keeps-both-texts.test.ts`, the designated session in `overlord-inbox-routes.test.ts` and an isolated coordination store. At the checkpoint, the generic reminder currently directs the recipient to an inbox that returns 409. Keep that refusal as a control. An unacknowledged reminder can block a second enqueue even after the first attempt ends. Repeat after acknowledgement, with a peer sending the same subject and with a changed session or designation. Include a pending draft and a late edit during each send attempt.
+
+Use the handover route from `continuity-handover-resume.test.ts`. Adapt the two walks in `continuity-renewal-acts.test.ts` wave 357 F. Force a temporary refusal, let the hold expire and re-enter on the same generation. Submit the old note first during the second checkpoint, both as a delayed first delivery and as a retry. Today it can be accepted and sealed in place of the second note. Repeat in reverse order, while active, with a reused wall time and after reopening the store. Verify the saved and sealed note independently.
+
+## Implementation after the tests merge
+
+1. Persist a fresh request reference atomically with checkpoint entry. Keep the existing generation and designation checks. Verify an older database with a checkpoint already in progress or an unbound note. Preserve historical records and never assume a match. Exercise restart and a return to an older release in disposable storage before rollout.
+2. Bind the genuine system request and its delivery to that reference. Recheck immediately before sending, including any retry. Preserve the existing input protections from the Fleet restart work. Route only this instruction to the designated Overlord. Keep generic mail and every other role unchanged.
+3. Pass the received reference through the current note action. Check it again during storage and sealing. Exercise missing, stale, repeated and changed notes, crossed sessions and terms, disarm, a deadline without a note and a restart after acceptance. Test the old client explicitly. It must never silently attach a note to a new request.
+4. Run a disposable renewal through the real sender, client, route, store, checkpoint and replacement card. Verify the next work item independently of any mail receipt. Repeat with no note and with a hard renewal. Confirm no extra prompt or inbox access. Run the existing continuity, inbox, mail and client suites, type checks, pinned preflight and required CI. Coordinate files and scenario allocation with Fleet before the tests PR. Generate the Promise update on the implementation branch after tests merge.

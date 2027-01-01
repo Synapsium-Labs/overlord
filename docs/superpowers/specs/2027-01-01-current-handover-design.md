@@ -1,0 +1,36 @@
+# Preserve the current Overlord handover through renewal
+
+[Issue #5670](https://github.com/Synapsium-Labs/overlord/issues/5670) · [Vision #58](https://github.com/Synapsium-Labs/overlord-vision/pull/58) · [Plan](../plans/2027-01-01-current-handover.md)
+
+## The conversation leaving the note
+
+When an automatic renewal reaches the point where the designated Overlord can leave a note, give that conversation a short instruction to use its existing handover action. The ordinary inbox stays closed during renewal. Only the server's own request for that checkpoint may produce this instruction. Use fixed wording and a server-issued request reference. Include no operator text, mail body or verification answers.
+
+Create a durable, unique request reference when entering the checkpoint. Keep it with the designated conversation, designation term, generation and checkpoint until the attempt ends. It conveys no authority. The same generation can enter a second checkpoint after a temporary refusal. Never identify the request by generation, subject or arrival time alone.
+
+Before delivery and retry, verify the current request, designation, conversation and safe input conditions. A changed or unmeasured target, a draft, or an expired request prevents the send. An outstanding older delivery cannot cover, suppress or replace a new request. Recover outstanding delivery state after restart. If delivery is uncertain, reconcile it without inserting another prompt on the strength of a missing receipt.
+
+## The conversation receiving the note
+
+Carry the reference from the instruction through the existing handover client and route. Never look up the newest reference on behalf of an old submission. Retain all current caller and note validations. Compare the reference and designation with the open request in the same transaction that saves the note. Refuse mismatches and missing evidence without consuming a current request. An exact retry for the same active request returns the original result as a duplicate. A subsequent different note cannot replace it.
+
+When sealing the checkpoint, include only a note saved for that request. The replacement reads that same note through its existing card. Distinguish a notification, a saved note, a sealed note and evidence of resumption. Acknowledgement alone establishes none of the latter three. Preserve the existing deadline and record a missing note as missing. Never backfill a missing note from another renewal.
+
+Preserve hard renewal, coordinator and ordinary mail behaviour, the closed inbox, all restart safeguards and existing checks before authority returns. Do not enable Live, change authority or trigger a real restart. Do not add a second copy of note content or record prompt text.
+
+## Promise delta
+
+```promise-delta
+item: none
+cause: delivery
+per-slice
+capabilities: renewal-checks
+```
+
+## Acceptance examples
+
+| Scenario | Given | When | Then |
+| --- | --- | --- | --- |
+| TBD-handover-receive | A designated Overlord with a current checkpoint and a closed inbox | Its handover request is due | The intended conversation receives the fixed action and reference when safe, without disturbing a draft or opening the inbox |
+| TBD-handover-current | A refusal followed by another checkpoint on the same generation | An earlier delivery remains outstanding or an earlier note arrives first | Only the current request can provide the note, including across a service restart |
+| TBD-handover-resume | A valid current note or an acknowledgement alone | The renewal seals and a replacement reads its card | The replacement receives only the matching note or an explicit absence, and its resumed work is verified separately |
