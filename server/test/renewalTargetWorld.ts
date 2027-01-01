@@ -41,14 +41,14 @@ function wrapped(line: string, w: number, words: boolean): string[] {
   const out: string[] = []; let rest = line;
   while (rest.length > w) {
     const at = words ? rest.lastIndexOf(' ', w) : -1; const cut = at > 0 && rest.slice(0, at).trim() !== '' ? at : w;
-    out.push(rest.slice(0, cut)); rest = at === cut ? rest.slice(cut).trimStart() : rest.slice(cut);
+    out.push(rest.slice(0, cut)); rest = at === cut ? rest.slice(cut).replace(/^ +/, '') : rest.slice(cut);
   }
   return [...out, rest];
 }
-/** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, and a pane of `height` rows keeps the last
+/** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, its words one column earlier, as its boxes on record do, and a pane of `height` rows keeps the last
  *  (height - 10) / 2 of them in view, `❯` on the first it shows. */
 function boxRowsOf(text: string, cols: number, height: number, words: boolean): string {
-  const rows = text.split('\n').flatMap((l) => wrapped(l, cols - 2, words));
+  const rows = text.split('\n').flatMap((l) => wrapped(l, cols - (words ? 3 : 2), words));
   const shown = height === 0 ? rows : rows.slice(-Math.floor((height - 10) / 2));
   return shown.map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n');
 }

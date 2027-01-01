@@ -1,6 +1,7 @@
 // Before EVERY Enter that submits text, a fresh capture shows the whole box, from its marker row to its closing rule, equal to the text
 // this call typed (#6005). An extra row, a longer or another draft, a blank, failed or stale capture: no Enter, no clear, no retyping,
 // and never `ok`. `ok` comes only from a later capture that shows the text gone.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { IDLE_COMPACT_NUDGE_PROMPT } from '../../shared/api.js';
@@ -11,6 +12,7 @@ import type { RenewalPrompt } from '../src/continuity/sessionHost.js';
 import { Tmux } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, submitEnter, type SendResult } from '../src/inject/send.js';
+import { rowsAsTyped } from '../src/inject/typedRows.js';
 import { notRun, terminal, type Terminal } from './renewalTargetWorld.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -563,4 +565,68 @@ describe('submitEnter, the operator\'s "Send it"', () => {
     const { t, d, claim } = await stuck(); afterFirstEnter(t, () => { t.box = `${TEXT.slice(0, 24)}~ mine`; });
     expect(await submitEnter(d, ID, claim)).toEqual({ ok: false, error: 'enter-ignored' }); expect(keysOf(t)).toBe('Enter'); expect(t.box).toBe(`${TEXT.slice(0, 24)}~ mine`);
   });
+});
+
+// At the end of a wrapped row only plain spaces are out of the capture, and a break is a wrap only where the next word did not fit (#6005).
+describe('what a wrap may hide', () => {
+  const at = (cols: number): Terminal => { const t = terminal(); t.cols = cols; t.words = true; return t; };
+  const SAY = 'please look at the failing build and say what broke';
+  const SPACES = ['\u2003', '\u00a0', '\u3000', '\u2009', '\u202f'];
+  const CASES: [string, number, string, string][] = [
+    ...SPACES.map((c): [string, number, string, string] => [`U+${c.charCodeAt(0).toString(16).padStart(4, '0')} beside a plain space taken out`, 29, SAY.replace('failing ', `failing ${c}`), SAY]),
+    ...SPACES.map((c): [string, number, string, string] => [`U+${c.charCodeAt(0).toString(16).padStart(4, '0')} made a plain space`, 29, SAY.replace('failing ', `failing${c}`), SAY]),
+    ['a line break in place of a space where the next word fitted', 36, SAY, SAY.replace(' build', '\nbuild')],
+  ];
+  it.each(CASES)('%s: no Enter, first or second, resumed or typed, and nothing is cleared', async (_n, cols, text, edited) => {
+    expect(edited).not.toBe(text);
+    const sent = at(cols); afterTyping(sent, () => { sent.box = edited; });
+    expect(await send(sent, text)).toMatchObject({ ok: false }); expect([enters(sent), sent.box]).toEqual([0, edited]);
+    const late = at(cols); late.swallow = 1; afterFirstEnter(late, () => { late.box = edited; });
+    expect(await send(late, text)).toMatchObject({ ok: false }); expect([enters(late), late.box, late.sent]).toEqual([1, edited, []]);
+    for (const resumeIfOwn of [true, 'whole'] as const) {
+      const left = at(cols); left.box = edited;
+      expect(await send(left, text, { onDraft: 'refuse', resumeIfOwn })).toMatchObject({ ok: false, error: 'draft-present' }); expect([left.keys, left.box]).toEqual([[], edited]);
+    }
+    // Over a person's saved draft, the clean-up after the failed send clears nothing it cannot prove its own.
+    const over = at(cols); over.box = 'a half typed note'; afterTyping(over, () => { over.box = edited; });
+    expect(await send(over, text, { onDraft: 'stash' })).toMatchObject({ ok: false }); expect([keysOf(over), over.box, over.stash]).toEqual(['C-s,line', edited, 'a half typed note']);
+  });
+  it.each(SPACES.flatMap((c) => [` ${c}`, `${c} `, c]))('control: %j typed at the break and left there is one Enter at every width', async (gap) => {
+    const text = SAY.replace('failing ', `failing${gap}`);
+    for (let cols = 24; cols <= 56; cols += 1) { const t = at(cols); expect(await send(t, text), `${cols}`).toEqual({ ok: true }); expect([enters(t), t.sent]).toEqual([1, [text]]); }
+  });
+  it('at every width: our text as the terminal wraps it is one Enter, and a line break anywhere the next word fitted is none', async () => {
+    const gaps = [...SAY.matchAll(/ /g)].map((m) => m.index);
+    for (let cols = 24; cols <= 56; cols += 1) {
+      const same = at(cols); expect(await send(same, SAY), `${cols}`).toEqual({ ok: true }); expect(enters(same)).toBe(1);
+      // Where the terminal itself breaks the line, the two draw the same and nobody can tell them apart.
+      const w = cols - 3; const own = new Set<number>(); let start = 0;
+      while (SAY.length - start > w) { const cut = SAY.lastIndexOf(' ', start + w); own.add(cut); start = cut + 1; }
+      for (const gap of gaps.filter((g) => !own.has(g))) {
+        const edited = `${SAY.slice(0, gap)}\n${SAY.slice(gap + 1)}`; const t = at(cols); afterTyping(t, () => { t.box = edited; });
+        expect(await send(t, SAY), `${cols} ${gap}`).toMatchObject({ ok: false }); expect([enters(t), t.box]).toEqual([0, edited]);
+      }
+    }
+  });
+  const same = (width: number, rows: readonly string[], text: string): boolean => rowsAsTyped({ rows, width }, [text], false, () => false);
+  it('the boxes of Claude Code 2.1.300 on record are read as the text they wrap', () => {
+    for (const name of ['chip-above', 'paras-blank-marker', 'split-first-sent', 'with-chip']) {
+      const lines = readFileSync(new URL(`./fixtures/panes/cc300-paste-tall-${name}.txt`, import.meta.url), 'utf8').split('\n').map((l) => l.trimEnd());
+      const first = lines.findIndex((l, i) => /^ {2}\S/.test(l) && l.length > 200 && (lines[i + 1] ?? '').length > 200 && /^ {2}\S/.test(lines[i + 2] ?? '') && lines[i + 2]!.length < 100);
+      const rows = lines.slice(first, first + 3).map((l) => l.slice(2)); expect(rows[1], name).toMatch(/^zulu /); expect(rows[2], name).toMatch(/^hotel /);
+      expect(same(220, rows, rows.join(' ')), name).toBe(true);
+      // One column wider and the same break would be one the next word had room for.
+      expect(same(221, rows, rows.join(' ')), name).toBe(false);
+    }
+  });
+  it.each<[string, number, readonly string[], string, boolean]>([
+    ['wide letters that fill the row', 40, ['構'.repeat(18), '構構'], '構'.repeat(20), true], ['wide letters, with room for one more', 40, ['構'.repeat(17), '構構構'], '構'.repeat(20), false],
+    ['a word after wide letters that did not fit', 40, ['構'.repeat(15), 'building'], `${'構'.repeat(15)} building`, true], ['one that did', 40, ['構'.repeat(13), 'building'], `${'構'.repeat(13)} building`, false],
+    ['a sign that may be one column or two, and a word that may have fitted', 40, ['☎☎ please look at the plan', 'building'], '☎☎ please look at the plan building', false],
+    ['the same with a word that did not fit either way', 40, ['☎☎ please look at the next plan', 'building'], '☎☎ please look at the next plan building', true],
+    ['an accent spelled as a mark of its own is no column more', 40, ['q\u0301q\u0301q\u0301 please look at the plan', 'building'], 'q\u0301q\u0301q\u0301 please look at the plan building', false],
+    ['a word as long as a row, cut where the row is full', 40, ['x'.repeat(37), 'x'.repeat(5)], 'x'.repeat(42), true], ['the same cut before it', 40, ['x'.repeat(36), 'x'.repeat(6)], 'x'.repeat(42), false],
+    ['a word that ends one column past the last', 40, ['x'.repeat(30), 'y'.repeat(7)], `${'x'.repeat(30)} ${'y'.repeat(7)}`, true], ['a word that ends at the last column', 40, ['x'.repeat(30), 'y'.repeat(6)], `${'x'.repeat(30)} ${'y'.repeat(6)}`, false],
+    ['a caret on a row of its own after a last row that is full', 40, ['x'.repeat(37), ''], 'x'.repeat(37), true], ['a blank row under one with room left', 40, ['x'.repeat(36), ''], 'x'.repeat(36), false],
+  ])('%s', (_n, width, rows, text, ours) => { expect(same(width, rows, text)).toBe(ours); });
 });

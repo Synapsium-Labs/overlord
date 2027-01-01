@@ -5,18 +5,22 @@
 /** The box's rows as `send.ts#drawnBox` cuts them, and the width of its closing rule. */
 export interface DrawnBox { readonly rows: readonly string[]; readonly width: number }
 
-/** How far short of the pane's width a full row may end: the box's own columns, and a wide character that did not fit. */
-const WRAP_SLACK = 8;
+/** The columns of a row no text takes: the box's own two, and at least one more, kept for the caret. Every box of Claude Code 2.1.300 on
+ *  record that wraps (220 columns wide) has wrapped a word that would end at column 218 of its row, and none shows a row over 216. So a
+ *  word that ends at 217 may have fitted or not, and it counts as fitting. */
+const ROW_MARGIN = 3;
 /** The most columns one tab takes: a terminal's widest tab stop. */
 const TAB_COLUMNS = 8;
-/** Where characters two columns wide begin (Hangul, then the symbols, kana, ideographs and emoji); the alphabets before it take one. */
-const WIDE_FROM = '\u1100';
-/** At least the columns `text` takes: everything from `WIDE_FROM` on is counted as two, so a row is never thought shorter than it is. */
-const columnsOf = (text: string): number => [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : c >= WIDE_FROM ? 2 : 1), 0);
-/** The characters a terminal may draw two columns wide, for `columnRange`. */
+/** The characters every terminal draws two columns wide, and those one may: for `columnRange`. */
+const WIDE = /^(?:[\u1100-\u115f\u2e80-\u303e\u3041-\u4dbf\u4e00-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Emoji_Presentation})/u;
 const MAYBE_WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{10000}-\u{10ffff}]|\p{Extended_Pictographic}/gu;
-/** The fewest and the most columns `text` takes. */
-const columnRange = (text: string): readonly [number, number] => { const least = [...text].length; return [least, least + (text.match(MAYBE_WIDE)?.length ?? 0)]; };
+const LETTERS = new Intl.Segmenter('en', { granularity: 'grapheme' });
+/** The fewest and the most columns `text` takes: a letter with its marks is one letter at least, and every part of it on its own at most. */
+const columnRange = (text: string): readonly [number, number] => [
+  [...LETTERS.segment(text)].reduce((n, { segment }) => n + (WIDE.test(segment) ? 2 : 1), 0),
+  [...text].reduce((n, c) => n + (c === '\t' ? TAB_COLUMNS : 1), 0) + (text.match(MAYBE_WIDE)?.length ?? 0)];
+/** What a wrap may drop where a row begins: plain spaces and tabs. Any other space is drawn. */
+const lessJoin = (text: string): string => text.replace(/^[ \t]+/, '');
 /** tmux leaves out the plain spaces a row ends in, so only those cannot be told from padding: any other space there is text. */
 export const lessPadding = (row: string): string => { let end = row.length; while (end > 0 && row[end - 1] === ' ') end--; return row.slice(0, end); };
 
@@ -53,11 +57,13 @@ function drawnTo(text: string, at: number, seen: string): number {
  *  - A line begins on a row of its own, its indent as typed, after the box's own two columns.
  *  - Inside a row every space is as typed, a typed tab as `drawnTo` reads it. Plain spaces at a row's end are not in the capture, so
  *    they are not compared; any other space there is.
- *  - A line may go on in the next row only where the terminal wraps it: the row is full, or the next word did not fit in it. That row
- *    begins with the next word: a wrap drops the spaces typed at the join (every capture of Claude Code 2.1.300 that wraps) or leaves
- *    them at the end of the row above. Where they filled that row first, the ones left over begin the next one, those and no more:
- *    `goesOn`, by a row of the box's width less its own two columns. Any other space in front of the word is a person's. A plain
- *    space lost there, or added where the row above still has room for it, is not in the capture.
+ *  - A line may go on in the next row only where the terminal wraps it: the next word, or within a long word the next letter, did not
+ *    fit in the row (`ROW_MARGIN`). Where that cannot be told, by a character whose width is not known, it may have fitted: not a wrap.
+ *  - The next row begins with the next word: a wrap drops the plain spaces typed at the join (every capture of Claude Code 2.1.300 that
+ *    wraps) or leaves them at the end of the row above. Where they filled that row first, the ones left over begin the next one, those
+ *    and no more: `goesOn`, by a row of the box's width less its own two columns. Any other space in front of the word is a person's. A
+ *    plain space lost there, or added where the row above still has room for it, is not in the capture. Any other typed space is: it is
+ *    part of a word here, and is seen on one of the two rows.
  *  - A long line drawn as one bare paste chip is that chip's row (`renderedAsTyped` holds it to its place among the others).
  *  - A letter and its accent are the same text spelled as one character or as two (NFC), so both sides are read in one spelling.
  *  - `chip`: is this row the chip of this line?
@@ -67,47 +73,47 @@ export function rowsAsTyped(box: DrawnBox, typed: readonly string[], tail: boole
   const parts = typed.map((p) => p.normalize('NFC'));
   const { width } = box;
   const rows = box.rows.map((row) => row.normalize('NFC'));
-  /** Is this the end of a row the terminal broke, with `rest` of the line still to come? */
-  const wraps = (row: string, rest: string): boolean => {
-    // The spaces before the next word, and the word, which only a space or a tab ends: a space that does not break joins two words.
-    const next = columnsOf(/^[ \t]+[^ \t]*/.exec(rest)?.[0] ?? '');
-    return columnsOf(row) + next >= width - WRAP_SLACK;
-  };
-  /** Where in `text` the row `seen` starts, when the row above it ended at `end`, the spaces typed at the join before `next`; -1: nowhere. */
+  /** Is this the end of a row the terminal broke, with `rest` of the line still to come? Only if what comes next did not fit: the plain
+   *  spaces before the next word and that word, or within a word its next letter. */
+  const wraps = (row: string, rest: string): boolean =>
+    columnRange(row + (/^[ \t]+[^ \t]*/.exec(rest)?.[0] ?? String.fromCodePoint(rest.codePointAt(0)!)))[0] > width - ROW_MARGIN;
+  /** Where in `text` the row `seen` starts, when the row above it ended at `end`, the plain spaces typed at the join before `next`; -1:
+   *  nowhere. */
   const goesOn = (text: string, end: number, next: number, above: string, seen: string): number => {
-    const lead = seen.length - seen.trimStart().length;
+    const lead = seen.length - lessJoin(seen).length;
     if (lead === 0) return next;
     const join = text.slice(end, next);
     // A tab at the join may be drawn on both rows: as many columns as the typed spaces and tabs can take, and nothing but them.
-    if (join.includes('\t')) return /^[ \t]*$/.test(seen.slice(0, lead)) && columnsOf(seen.slice(0, lead)) <= columnsOf(join) ? next : -1;
+    if (join.includes('\t')) return columnRange(seen.slice(0, lead))[1] <= columnRange(join)[1] ? next : -1;
     const [least, most] = columnRange(above + join.slice(0, Math.max(0, join.length - lead)));
     return least <= width - 2 && width - 2 <= most ? next - lead : -1;
   };
   const from = (line: number, at: number): boolean => {
     let row = 0;
+    let last = '';
     for (; line < parts.length; line++, at = 0) {
       const text = parts[line]!;
       if (row >= rows.length) return false;
-      if (chip(text, rows[row]!)) { row++; continue; }
+      if (chip(text, rows[row]!)) { row++; last = ''; continue; }
       for (let end = -1; ;) {
         if (row >= rows.length) return false;
         let seen = rows[row]!;
         if (end !== -1) {
-          const next = text.length - text.slice(end).trimStart().length;
+          const next = text.length - lessJoin(text.slice(end)).length;
           at = goesOn(text, end, next, rows[row - 1]!, seen);
           if (at === -1) return false;
-          if (at === next) seen = seen.trimStart();
+          if (at === next) seen = lessJoin(seen);
         }
         end = drawnTo(text, at, seen);
         if (end === -1) return false;
         row++;
         const rest = text.slice(end);
-        if (/^[ \t]*$/.test(rest)) break;
+        if (/^[ \t]*$/.test(rest)) { last = rows[row - 1]! + rest; break; }
         if (!wraps(rows[row - 1]!, rest)) return false;
       }
     }
     // A last row that is exactly full leaves the caret on a blank one of its own.
-    return row === rows.length || (row === rows.length - 1 && rows[row] === '' && columnsOf(rows[row - 1]!) >= width - WRAP_SLACK);
+    return row === rows.length || (row === rows.length - 1 && rows[row] === '' && columnRange(last)[0] >= width - ROW_MARGIN);
   };
   if (from(0, 0)) return true;
   if (!tail) return false;
