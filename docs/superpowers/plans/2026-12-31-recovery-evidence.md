@@ -19,6 +19,8 @@ Exercise a local request with `beginRenew` followed by a delayed response for a 
 
 Reproduce the stopped phase with generation 8 and an older open notice for generation 7. Repeat with no notice. The generation row currently promises an explanatory item without reading one. Check the visible number and phase, title and accessible description in Settings and session overview. Keep the existing exact assertion that a stopped phase takes priority over an older due trigger in `session-generation-row.test.tsx`. Replace only the unsupported sentence with an exact, evidence-backed description. Preserve the renewing control. Check that no request for notices is added and no action is taken.
 
+Use the existing `SessionGenerationView.stoppedAt` field. The current server's `fleetGenerationOf` omits the step. Fleet owns supplying it. On first load without a local request, compare a degraded frame carrying `checks-failed` with absent and unknown steps, then send the same step on a renewing frame. Assert the reported reason appears only on the matching degraded frame and only once alongside a matching local outcome. Check the pending request, hold-off and independent warning. Leave server storage, authority and transport untouched.
+
 ## Delivery
 
 1. Confirm the plan and merge this specification via GitHub. Keep the branch. Agree the two scenario allocations with Fleet. This work can proceed with current authority readings while Fleet owns the separate server reason and single-session renewal paths. Coordinate the Waiting on you explanation in `ThroneModes.tsx` with #5819.

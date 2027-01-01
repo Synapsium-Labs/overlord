@@ -18,6 +18,8 @@ Use the binding's reading in Settings, the session's renewal result, Authority d
 
 The stopped phase establishes that renewal stopped for the displayed generation. It cannot establish that a particular notice explains the stop. An open notice can describe an earlier generation. Keep the generation number and stopped status together. Give the same evidence in the tooltip and spoken description. Do not direct someone to an unverified notice or imply a decision is due. This needs no inbox lookup.
 
+When the current stopped generation reports a recognised step, show the step in the row even on first load with no local request. Say it once if a matching outcome already names it. Without a step, leave the cause unspecified. Ignore unknown steps and steps on other phases. Preserve the pending outcome and any hold-off. A step alone cannot establish whether live verification is still owed.
+
 ## Which action is useful now
 
 Show a pending request before shadow-mode advice or a recommendation to renew. Retain the separate warning for two failed checks even alongside a pending request. A completed request does not clear that safeguard. In shadow, explain that recording a request starts no renewal. Preserve Off with no restrictions. Preserve the current outcome, session identity, stale-response handling and eligibility of every action.
