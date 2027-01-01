@@ -60,7 +60,8 @@ otherwise.
   remote control on it does not, so there the prompt can be typed into a running reply, as before this wave.
 - **A first prompt that waits behind another cause** (F4): an open dialog, a held stash, an unreadable box, a pane or a session
   that cannot be read. It has no limit and nobody is told, and the session's held messages stay held. This now covers a prompt that
-  never waited before, too. The rule will be an operator item after a long wait, and never giving up on the prompt (wave 431).
+  never waited before, too. The rule will be an operator item after a long wait, and never giving up on the prompt. Wave 431
+  did not build it; it is left for a later part.
 - **A go-live while the Overlord's first prompt waits** (F4 of 6773). The re-stamp clears the wait, and the go-live's own first prompt
   is not wired yet (deviation 9995), so nothing types the prompt, and no reminder follows, because none was sent. Whoever wires it
   (#5979 with #5881) must land before the first live session.
@@ -109,9 +110,11 @@ ccd's, so every refusal there is a lasting one, and G6 and G10 still state the o
 
 ## Left for later
 
-- Wave 431, before live renewal: the recheck of a queued send, the stored scope-change marker, the recheck before typing and
-  before each Enter, and the late read of a start receipt.
-- Wave 431, from review 6771:
+Wave 431 did the first of these: the recheck of a queued send, the stored scope-change marker, the recheck before typing and before
+each Enter, and the late read of a start receipt. Everything below is still open. What was meant for wave 431 and is not in it is left
+for a later part of the slice, before live renewal.
+
+- From review 6771, moved on by wave 431:
   - F6: a call held at the limit is stored as refused, so the deadline moves back over a lost call's 90 seconds, and the stop line
     says "still busy". A narrow race.
   - F7: a renewal switch or a claim that cannot be read in the call's own turn ends a renewal that waits. The session is as it
@@ -120,19 +123,19 @@ ccd's, so every refusal there is a lasting one, and G6 and G10 still state the o
     for all of it is to store the prompt as owed at the mint.
   - F9: the stop line says "still busy" also when the drain was not read or the session read idle, and says 10 minutes also when
     the server was away longer.
-- Wave 431, from review 6774, all before live renewal:
+- From review 6774, moved on by wave 431, all before live renewal:
   - F3: the simulator learns the restart wait. Its fake host answers with ccd's real word, and G6 and G10 count the wait.
   - F5: a busy refusal whose own write fails leaves no wait stored. The next pass may then call into a reply the server sees, and the
     10 minutes start at the second refusal. ccd still refuses that call.
   - F6: two guards have no test that fails without them: the reminder is withheld in `carded` alone (`reminderWithheld`), and the
     stop line speaks only when the newest call was refused (`waitStopWords`).
-- Wave 431, carried on from wave 428 and not fixed here: a lasting refusal that follows an exit 6 can read as a failure after
+- Carried on from wave 428, moved on by wave 431: a lasting refusal that follows an exit 6 can read as a failure after
   exit 6, with no raise lost, when it starts from a failed stay whose item is still open (review 6733 F3).
 - Six refusal words nobody has ruled (`draft`, `background`, `scheduled`, `recent-swap`, `attached`, `unplaced`) end the renewal
   at the first refusal, as before.
 - The log can still carry ccd's first error line, which can hold a path, on an unknown exit and on `unreachable`, and the text of an
   error thrown after the first key. Ruled: the rule "never ccd's own text or a path" covers these too. This wave applies it to
-  refusals only, so it is still open (wave 431, F9 of review 6774).
+  refusals only, so it is still open (F9 of review 6774).
 - A Renew now that ccd refuses for a lasting cause stays due and is tried again after each hold-off, with nobody told (review
   6733 F1). A wait makes it rarer and does not end it.
 - The handover note is accepted only in `checkpointed` (`notes.ts#handoverAsked`). A handover reply that outlasts the 180 seconds
