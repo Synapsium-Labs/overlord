@@ -381,6 +381,44 @@ describe('the reply report: sent at a main Stop, spooled and resent (the one rep
     return f;
   };
   const stopFor = (n: number, text: string | null = `reply ${n}`, extra: object = {}): object => stop({ transcript_path: transcript(n, text), ...extra });
+  // Run the actual Stop, including the event prefilter. A cleaned sender id
+  // is not evidence that the original event named this conversation.
+  const workStop = (session: unknown, n: number): void => {
+    const file = path.join(home, 'work turn.jsonl');
+    const link = (i: number) => ({ uuid: TU(n + i), parentUuid: TU(n + i - 1), sessionId: UUID, isSidechain: false });
+    const note = (text: string) => ({ type: 'text', text });
+    const assistant = (i: number, part: object, final = false) => ({
+      ...link(i), type: 'assistant', message: { role: 'assistant', type: 'message', id: final ? 'answer' : 'progress',
+        stop_reason: final ? 'end_turn' : 'tool_use', content: [part] },
+    });
+    fs.writeFileSync(file, [
+      { ...link(1), type: 'user', message: { role: 'user', content: 'Review' } },
+      assistant(2, note('Checking')), assistant(3, { type: 'tool_use', id: 'read', name: 'Read', input: {} }),
+      { ...link(4), type: 'user', sourceToolAssistantUUID: TU(n + 3), message: { role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'read', content: 'omitted' }] } },
+      assistant(5, note('Ready'), true),
+    ].map(row => JSON.stringify(row)).join('\n') + '\n');
+    run(stop({ transcript_path: file, session_id: session }));
+  };
+
+  // @promise OVD-S156
+  it('never verifies a different or normalised Stop session, preserving the reply', () => {
+    for (const [i, id] of [TU(2), UUID + '!', [UUID], '!' + UUID, UUID + ' '].entries()) {
+      workStop(id, 100 + 10 * i);
+      const row = reports()[i];
+      expect(row).toMatchObject({ entryUuid: TU(105 + 10 * i), text: 'Checking\n\nReady' });
+      expect(row).not.toHaveProperty('work');
+    }
+    workStop(undefined, 200);
+    expect(spoolLines()).toMatchObject([{ entryUuid: TU(205), text: 'Checking\n\nReady' }]);
+    expect(spoolLines()[0]).not.toHaveProperty('work');
+  });
+
+  // @promise OVD-S156
+  it.fails('passes the exact Stop identity to the reader for linked work', () => {
+    workStop(UUID, 300);
+    expect(reports()).toMatchObject([{ text: 'Checking\n\nReady', work: { answerAt: 10, toolCount: 1 } }]);
+  });
   const setStatus = (code: number | null): void => {
     const f = path.join(home, 'status');
     if (code === null) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, String(code));
