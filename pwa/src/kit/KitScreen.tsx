@@ -33,6 +33,8 @@ import {
   SERVICE_WORDS as SW, authorizeUrlOf, checkWords, pasteFinishWords, serviceHomesLine, serviceStateLine, signInNoticeOf, signInRefusalOf, signOutWords, takeSignInParam,
 } from './kitWords';
 import { SECRET_INPUT } from '../lib/secretInput';
+import { KitDocumentPanel } from './KitDocumentPanel';
+import { DOCUMENT_WORDS as DW } from './kitDocumentWords';
 import { KitInstallPart } from './KitInstallPart';
 import { KitTwgPart, useSettling } from './KitTwgPart';
 import { INSTALL_WORDS as IW } from './kitInstallWords';
@@ -566,6 +568,10 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
             </div>
           </Section>
         )}
+        {/* Kit W26: the whole kit as one JSON document. It reads nothing until it is opened. */}
+        <Section level={2} title={DW.title} purpose={DW.purpose} data-kit-document>
+          <KitDocumentPanel />
+        </Section>
       </div>
     </PageScaffold>
   );
