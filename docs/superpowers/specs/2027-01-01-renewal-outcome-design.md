@@ -23,6 +23,8 @@ Before sending, keep one key with the displayed session, term, generation and pu
 | Ended without renewing | Explain the recorded cause, including cancellation on a setting change or interruption by another start. Offer a fresh press only when all other checks allow it. |
 | Renewed | Match the stored request, session and resulting generation. Report verification and current authority separately. |
 
+If the server refuses a new press with `renew-underway`, explain that another renewal is already underway. No new request was recorded. If a previously accepted request ends with that reason, show that it stopped because another renewal was underway. Keep the original receipt in this case. Neither outcome establishes that the other renewal succeeded.
+
 Only a matching response may update the visible result. Leave the current row and announcements alone when a late answer belongs to a previous view or superseded press. Keep the original session's result available on return. Announce each change once. An ended request and a separate active renewal can coexist. A stopped check on a replacement session must never be presented as the outcome of the interrupted request.
 
 Use Fleet's signed-in read path for the original session and request when the current frame cannot establish the outcome. If no request ID arrived, reconcile using the original key. Coalesce concurrent reads. Retry an inconclusive read only on a later frame or reconnect. A missing record, unrelated advance, stale frame, unavailable lookup or changed setting alone cannot prove cancellation, failure or success. Require a definitive answer before permitting a new intent. Discard private request state on sign-out. Never raise authority or clear a safeguard here.

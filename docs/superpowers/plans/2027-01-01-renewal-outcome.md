@@ -19,6 +19,12 @@ In a disposable run on [the Fleet candidate](https://github.com/Synapsium-Labs/o
 
 Check the opposite case too. A fresh press during an earlier automatic restart returned 200 and the cursor passed it, yet no call followed over 24 simulated minutes. The same press after the return to active reached the host. Verify the older press cannot claim the newer attempt and the newer press cannot inherit the earlier receipt. Keep the outcome unknown while the server cannot link the records. Neither elapsed time, a moved cursor nor a return to active proves a result. Repeat through the full cooldown with no press and a fresh press as controls. This comparison requires no live renewal.
 
+### A request crossing the start of another renewal
+
+Use Fleet's two `renew-underway` responses. During clearing an unseen press must be refused without creating a request. A press already accepted just before another renewal starts must retain its receipt and end exactly once. Replay both outcomes after reconnect and after a delayed earlier acceptance. Check the visible status, announcement and eligibility in both views. The earlier response must never restore a completed request to pending.
+
+Repeat the switch to Shadow and back before first pickup, and separately after pickup. On a34301e51 the unread request still reached the simulated host on the second pass and blocked the fresh press with 409. Repeat after reopening the store. Require Fleet's confirmed outcome for the old request, no automatic resubmission, and an explicit operator choice after refresh. Compare uninterrupted Live with a genuine duplicate press.
+
 ## Order and ownership
 
 Fleet lands the scope readers, public revision, guarded route and #5983 outcome lookup on main first. The console sender follows. Fleet then enforces the guard against older clients. Keep activation off until enforcement and both the server and host restart guards are verified. Do not make delivery of the sender depend on final activation.
