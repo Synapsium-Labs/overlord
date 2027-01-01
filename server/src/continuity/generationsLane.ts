@@ -113,7 +113,7 @@ import type { GenAction, GenStep } from './generationMachine.js';
 import { readyWaitApplies, softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { DrainRead } from './renewalDrain.js';
-import { plannedFor, type PlannedFor } from './lineTarget.js';
+import { plannedFor, scopeMarkVerdict, type PlannedFor } from './lineTarget.js';
 import { designatedClassAtMint, holdOfStart, holdTargetOf, placeHiddenOf, probesFailedTwiceOf, type PlaceMarkReading, type W1Inputs } from './renewalReadings.js';
 import { OVERLORD_PROJECT, type AttemptAction, type DesignationRead, type SettleFact } from '../../../shared/overlord-designation.js';
 import { newestStartVerdict } from './sandboxCheck.js';
@@ -1000,7 +1000,10 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
     if (calls !== null && !calls.ok) { fail('generations', calls.detail, `generation ${g.id}'s renew waits for the next pass, and`); continue; }
     const owed = calls === null ? null : renewDue(g.attempts, calls.calls, r?.drain, r?.turn, now);
-    if (owed !== null) planned.push({ target: aimOf(g), act: { kind: 'renew', try: owed } });
+    // #6002: a restart is planned only under the switch its renewal began under. Said once, by the pass that came to it.
+    const began = owed === null ? null : scopeMarkVerdict(g.begunUnder, scope);
+    if (owed !== null && began?.go === true) planned.push({ target: aimOf(g), act: { kind: 'renew', try: owed } });
+    else if (began?.go === false && g.enteredAt === now) deps.log(`ccrc-server: renewal: ${g.sessionId} n=${g.n}: its restart is not made: ${began.detail}`);
     // #5670: a first prompt refused with none of it typed is owed until it is typed, at every look.
     if (g.promptWaitsSince !== null && effectiveGeneration(g, live).state === 'carded') planned.push({ target: aimOf(g), act: { kind: 'first-prompt' } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the

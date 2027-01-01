@@ -90,14 +90,6 @@ export function renewalSwitchVerdict(read: 'live' | 'off' | 'unread'): PreCallVe
   }
 }
 
-/** The scope the call was planned under, against the marker as the same turn reads it (#6002): a switch that went off and on again
- *  reads live, and what was planned before it is out of date all the same. A count that was not read, then or now, may have moved. */
-export function scopeMarkVerdict(planned: number | null | undefined, now: { readonly ok: true; readonly mark: number } | { readonly ok: false; readonly detail: string }): PreCallVerdict {
-  if (!now.ok) return { go: false, why: 'off', detail: `it could not be read whether renewal was switched since it was planned (${now.detail})` };
-  if (planned === null || planned === undefined) return { go: false, why: 'off', detail: 'it was planned with no reading of the renewal switch\'s changes' };
-  return planned === now.mark ? { go: true } : { go: false, why: 'off', detail: 'renewal was switched off and on again since it was planned' };
-}
-
 /** A session's starts, as the receipt reads them: every row of the session, in any order. */
 export type ReceiptStarts =
   | { readonly ok: true; readonly rows: readonly StartRead[] }

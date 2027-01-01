@@ -20,6 +20,7 @@ import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.
 import { oweLiveCheckInTx, takeBackLiveCheckInTx } from './owedCheckStore.js';
 import { callsMayHaveEnded, type DebtStep } from './renewalFeed.js';
 import { clearingDeadlineOf } from './renewalRefusal.js';
+import { scopeMarkOf } from './renewalSwitchStore.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
 import {
   TIMER_STATES, cancelActorOf, isTimerCancelReason, timerMoveAllowed, type TimerActor, type TimerCancelReason, type TimerDoor, type TimerState,
@@ -306,6 +307,9 @@ export interface GenRow {
   /** How far this generation's first prompt got (#5670): `begun`, written before its first key; `sent`, once the sender said so; or
    *  null. As stored, so a word this build does not know is kept, and says no more than null (`renewalFeed.ts#reminderWithheld`). */
   readonly promptWrite: string | null;
+  /** The count of the renewal switch's changes as this generation's newest live renewal began (#6002), written in the step that began it
+   *  and by nothing after it; null = not known. Its restart is made under that count alone (`lineTarget.ts#scopeMarkVerdict`). */
+  readonly begunUnder: number | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -366,7 +370,7 @@ const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, sta
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
   + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
-  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite';
+  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite, begunUnder';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -436,7 +440,7 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
     notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
-    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite),
+    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite), begunUnder: num('begunUnder'),
   };
 }
 
@@ -860,9 +864,12 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
       const args: (number | string | null)[] = [next.state, walk, next.cls, checks.proven ? 1 : 0, checks.provenBy, next.renudged ? 1 : 0, next.probeRounds,
         next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null, checks.notVerified, checks.notVerifiedBy, walk === null ? null : stay];
       if (entering) args.push(backToStay ?? now, deadlineFor(next.state, now));
+      // A live walk begins here: what it began under is stored with it, and no later step names the column (#6002).
+      const begins = mode === 'live' && expect.walk === null && walk !== null;
+      if (begins) { const mark = scopeMarkOf(db); args.push(mark.ok ? mark.mark : null); }
       if (card !== null) args.push(card.hash, card.snapshotId);
       const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, provenBy = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${begins ? ', begunUnder = ?' : ''}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
       if (w.changed && mode === 'live' && raw.identity === 'overlord') {

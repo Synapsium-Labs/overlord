@@ -148,3 +148,13 @@ export function ownStartStands(decided: DesignationRead, now: DesignationRead): 
   const mark = designationMarkOf('overlord', decided);
   return mark !== DESIGNATION_UNREAD && mark === designationMarkOf('overlord', now);
 }
+
+/** What the renewal began under, stored as it began (`continuity_generations.begunUnder`), against the marker as the same turn reads it
+ *  (#6002): a switch that went off and on again reads live, and a renewal from before that makes no restart, on any pass and by any
+ *  process. A count that was not read, then or now, may have moved. */
+export function scopeMarkVerdict(begun: number | null, now: { readonly ok: true; readonly mark: number } | { readonly ok: false; readonly detail: string }):
+  { readonly go: true } | { readonly go: false; readonly why: 'off'; readonly detail: string } {
+  if (!now.ok) return { go: false, why: 'off', detail: `it could not be read whether renewal was switched since this renewal began (${now.detail})` };
+  if (begun === null) return { go: false, why: 'off', detail: 'which of the renewal switch\'s changes this renewal began under is not known' };
+  return begun === now.mark ? { go: true } : { go: false, why: 'off', detail: 'renewal was switched off and on again since this renewal began' };
+}

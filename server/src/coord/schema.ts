@@ -6148,7 +6148,10 @@ export const MIGRATIONS: readonly string[] = [
   // writes moves no count, and nothing this build planned is still held by then. The slot is POSITIONAL (main may be ahead);
   // whoever lands later renumbers; RE-MEASURE before merge (it must print 197 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  // `continuity_generations.begunUnder` is that count as the generation's newest live renewal began, NULL = not known, which makes no
+  // restart: every row before this migration, and a renewal an older build began. Written by `continuityStore.ts#stepGeneration` alone.
   `
+  ALTER TABLE continuity_generations ADD COLUMN begunUnder INTEGER;
   CREATE TABLE IF NOT EXISTS renewal_scope_changes (scope TEXT PRIMARY KEY, changes INTEGER NOT NULL);
   INSERT OR IGNORE INTO renewal_scope_changes (scope, changes) VALUES ('everyone', 0);
   `,

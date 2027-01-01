@@ -185,7 +185,7 @@ describe.each(['coordinator', 'overlord'] as const)('a start recorded before the
       w.onTurn(2, () => { w.flip('off'); w.flip('live'); });
       await w.act(p);
       expect(w.calls).toEqual([]); expect(lastTry(w)).toEqual({ try: tryN, answer: 'refused' });
-      expect(w.logs.some((l) => l.includes('renewal was switched off and on again since it was planned'))).toBe(true);
+      expect(w.logs.some((l) => l.includes('renewal was switched off and on again since this renewal began'))).toBe(true);
       expect([w.items(), w.stays()]).toEqual([0, 0]);
       w.close();
     });

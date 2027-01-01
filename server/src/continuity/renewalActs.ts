@@ -53,7 +53,7 @@ import { assembleCheckpoint, CHECKPOINT_RULINGS_MAX } from './checkpoint.js';
 import { genExpectOf, genViewOf, type GenRow } from './continuityStore.js';
 import { endsConversation, generationStep, type GenEvent } from './generationMachine.js';
 import { GENERATIONS_LANE, type ActTarget, type PlannedAct } from './generationsLane.js';
-import { lineKindOf, lineStopWords, lineVerdict, type LineMoment, type LineVerdict } from './lineTarget.js';
+import { lineKindOf, lineStopWords, lineVerdict, scopeMarkVerdict, type LineMoment, type LineVerdict } from './lineTarget.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
   firstPromptAsksGone, firstPromptWaits, firstPromptWaitWords, handoverInRenewal, leftPromptWaits, promptLeftInBox,
@@ -64,7 +64,7 @@ import {
 } from './renewalFeed.js';
 import {
   ALL_STARTS, conversationVerdict, generationVerdict, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
-  scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall, type RenewGuard,
+  waitLimitVerdict, type BeforeRenewAnswer, type HeldCall, type RenewGuard,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { DeliverMore, RenewResult, SessionHost, StillMeant } from './sessionHost.js';
@@ -497,6 +497,7 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   const turns = deps.turns;
   // 1. The claim and the seal, on the serialiser and the session's queue (the header).
   const claim = await (turns === undefined ? claimAndSeal(deps, t, key, say) : turns.locked(t.sessionId, async () => claimAndSeal(deps, t, key, say)));
+  if ('held' in claim) return heldTry(deps, t, tryN, claim.held, null, r, say);
   if (!claim.ok) { r.failed += 1; say(`try ${tryN} not made: its claim could not be written`); return; }
   if (!claim.claimed) { r.skipped += 1; return; }
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
@@ -534,7 +535,7 @@ async function lastCheck(deps: RenewalActsDeps, t: ActTarget, tryN: number, clai
     const v = lastVerdict({
       own: claimed ? preCallVerdict(target, g, calls) : generationVerdict(target, g),
       receipt: receiptVerdict(receiptOf(starts, t.startId)), replaced: replacementVerdict(starts, t.startId, deps.coord.generationsCursor(GENERATIONS_LANE)),
-      renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
+      renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(g.kind === 'live' ? g.g.begunUnder : null, deps.coord.renewalScopeMark()),
       limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
       conversation: named === undefined ? { go: true } : conversationVerdict(starts, t.startId, named),
     });
@@ -557,10 +558,6 @@ async function heldTry(deps: RenewalActsDeps, t: ActTarget, tryN: number, held: 
     return;
   }
   say(`try ${tryN} not made: ${held.detail}`);
-  // Renewal was switched before the claim: the try is spent all the same, as a claimed one is, so the walk ends by the lane's rule and is
-  // never restarted under a switch it did not begin under. Claimed and answered at once: no call was out, and none reads so.
-  const spent = { generationId: t.genId, episode: t.episode, try: tryN };
-  if (key === null && held.why === 'off' && deps.coord.claimRenewCall(spent, deps.now()).ok) key = spent;
   const written = key === null || deps.coord.answerRenewCall(key, claimOf.word).ok;
   if (!written) say(`try ${tryN}'s claim could not be answered: it stays unanswered, and its deadline reads it as a lost answer`);
   const fed = heldCallFeeds(held) ? (await feedAnswer(deps, t, tryN, heldCallAnswer(held), r, say)).kind : 'not-fed';
@@ -611,7 +608,11 @@ async function feedEvent(deps: RenewalActsDeps, t: ActTarget, tryN: number, even
 
 /** The claim, and the seal once the claim is this call's: the renew act's first turn. Synchronous store work. */
 function claimAndSeal(deps: RenewalActsDeps, t: ActTarget, key: { generationId: number; episode: number; try: number }, say: (l: string) => void):
-  ReturnType<RenewalActsCoord['claimRenewCall']> {
+  ReturnType<RenewalActsCoord['claimRenewCall']> | { readonly held: HeldCall } {
+  // #6002: nothing is claimed for a renewal that began under another switch, or whose row cannot say.
+  const g = reread(deps, t.genId);
+  const began = g.kind === 'live' ? scopeMarkVerdict(g.g.begunUnder, deps.coord.renewalScopeMark()) : generationVerdict({ ...t, try: key.try }, g);
+  if (!began.go && g.kind !== 'gone') return { held: began };
   const claim = deps.coord.claimRenewCall(key, deps.now());
   if (!claim.ok || !claim.claimed) return claim;
   const sealedLine = sealLine(seal(deps, t), ' before the renewal');

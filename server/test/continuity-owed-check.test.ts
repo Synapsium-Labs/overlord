@@ -49,9 +49,9 @@ const COORDINATOR = 'lane-a-project-a';
 const SLOT = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE overlord_live_check')) + 1;
 
 /** One installation over the database at `file`: a designated Overlord whose chosen level is full. */
-function installation(file: string, id = OVERLORD) {
+function installation(file: string, id = OVERLORD, from: number | null = null) {
   const s = new CoordStore(openCoordDb(file));
-  let wall = Number((s.db.prepare('SELECT max(receivedAt) AS at FROM continuity_starts').get() as { at: number | null }).at ?? 1_786_000_000_000) + 3_600_000;
+  let wall = from ?? Number((s.db.prepare('SELECT max(receivedAt) AS at FROM continuity_starts').get() as { at: number | null }).at ?? 1_786_000_000_000) + 3_600_000;
   let chance = 2; let ids = wall % 1_000_000_000; let notes = 0; let due = false; let kept = false;
   let uuid = '11111111-1111-4111-8111-111111111111';
   const answers: RenewResult[] = []; const logs: string[] = []; const memo = new Set<string>();
@@ -764,8 +764,8 @@ describe('what begins the debt, and what does not', () => {
 describe('the two route writes before the Overlord\'s restart (#6002)', () => {
   type Made = ReturnType<typeof installation>;
   /** A proven Overlord whose live restart is planned and not yet taken. */
-  const restartPlanned = async (): Promise<Made> => {
-    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+  const restartPlanned = async (file = ':memory:'): Promise<Made> => {
+    const f = installation(file); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
     f.renewalDue({ kind: 'started' }); f.pass(); f.renewalOver(); expect(f.planned().map((p) => p.act)).toContainEqual({ kind: 'renew', try: 1 });
     return f;
   };
@@ -774,10 +774,10 @@ describe('the two route writes before the Overlord\'s restart (#6002)', () => {
   const other = { kind: 'measured', uuid: '99999999-1111-4111-8111-111111111111' } as const;
   /** What changes, and what the held try leaves: the answers on its claims, and whether the next pass plans the same try again. */
   const CHANGES: [string, (f: Made) => { reg?: () => RegistryUuidRead } | void, (string | null)[], boolean][] = [
-    ['renewal goes to Shadow', (f) => { f.turn('shadow'); }, ['refused'], false],
-    ['renewal goes to Shadow and Live again', (f) => { f.turn('shadow'); f.turn('live'); }, ['refused'], false],
+    ['renewal goes to Shadow', (f) => { f.turn('shadow'); }, [], false],
+    ['renewal goes to Shadow and Live again', (f) => { f.turn('shadow'); f.turn('live'); }, [], false],
     ['the switch cannot be read', (f) => { f.s.db.exec('ALTER TABLE lane_arm_settings RENAME TO lost'); }, [], false],
-    ['the switch\'s changes cannot be read', (f) => { f.s.db.exec('ALTER TABLE renewal_scope_changes RENAME TO lost'); }, ['refused'], false],
+    ['the switch\'s changes cannot be read', (f) => { f.s.db.exec('ALTER TABLE renewal_scope_changes RENAME TO lost'); }, [], false],
     ['a different startup is recorded', (f) => { f.s.insertStart({ sessionId: OVERLORD, reportId: 'report-other', uuid: other.uuid, source: 'startup', model: null, rowIncarnation: 'inc-1', reportedAt: f.now(), receivedAt: f.now() }); }, [], false],
     ['a cleared conversation is recorded', (f) => { f.s.insertStart({ sessionId: OVERLORD, reportId: 'report-other', uuid: other.uuid, source: 'clear', model: null, rowIncarnation: 'inc-1', reportedAt: f.now(), receivedAt: f.now() }); }, [], false],
     ['the starts cannot be read', (f) => { f.s.db.exec('ALTER TABLE continuity_starts RENAME TO lost'); }, [], false],
@@ -802,6 +802,48 @@ describe('the two route writes before the Overlord\'s restart (#6002)', () => {
     for (let i = 0; i < 3; i += 1) { f.pass(); expect(f.planned().filter((p) => p.act.kind === 'renew')).toEqual([]); expect(await f.actThroughPort()).toEqual([]); }
     expect([f.calls(), f.level(), f.s.liveCheck().state]).toEqual([0, 'full', 'passed']);
     await f.close();
+  });
+  const rows = (f: Made): unknown[] => f.s.db.prepare('SELECT * FROM continuity_renew_calls ORDER BY try').all();
+  const word = { gone: { kind: 'absent' }, unread: { kind: 'unmeasured', detail: 'x' } } as const;
+  // A database of its own on disk, which a new process opens again: what this one remembered is gone with it.
+  const heldOnDisk = async (how: keyof typeof word): Promise<{ f: Made; again: () => Promise<Made> }> => {
+    const file = path.join(mkTmp('ccrc-began-under-'), 'coord.db'); const f = await restartPlanned(file);
+    expect(await f.actThroughPort({ reg: () => word[how] })).toEqual([]); expect(rows(f)).toEqual([]);
+    return { f, again: async () => { const at = f.now(); await f.close(); return installation(file, OVERLORD, at); } };
+  };
+  it.each((['gone', 'unread'] as const).flatMap((how) => [[how, 'this process'], [how, 'a new process']] as const))('the registry %s, then renewal off and on: %s writes nothing and restarts nothing, and nor does a later pass', async (how, by) => {
+    const { f, again } = await heldOnDisk(how); f.turn('shadow'); f.turn('live'); const g = by === 'this process' ? f : await again(); const own = g.uuid();
+    for (let i = 0; i < 3; i += 1) { g.pass(); expect(await g.actThroughPort({ reg: () => ({ kind: 'measured', uuid: own }) })).toEqual([]); if (i === 1) { g.turn('shadow'); g.turn('live'); } }
+    expect([g.calls(), rows(g)]).toEqual([0, []]); await g.close();
+  });
+  it('control: the registry gone and then back, with renewal on all the time: both writes and one restart, by a new process too', async () => {
+    for (const fresh of [false, true]) {
+      const { f, again } = await heldOnDisk('gone'); const g = fresh ? await again() : f;
+      g.pass(); expect(await g.actThroughPort()).toHaveLength(2); expect(g.calls()).toBe(1); await g.close();
+    }
+  });
+  it('a switch changed between the two writes: no class, no restart, and nothing more on a later pass', async () => {
+    const f = await restartPlanned(); expect(await f.actThroughPort({ onWrite: () => { f.turn('shadow'); f.turn('live'); } })).toHaveLength(1);
+    for (let i = 0; i < 3; i += 1) { f.pass(); expect(await f.actThroughPort()).toEqual([]); }
+    expect([f.calls(), rows(f)]).toEqual([0, []]); await f.close();
+  });
+  it.each([['this process', false], ['a new process', true]] as const)('a store that refuses the claim as renewal goes off and on makes nothing good later, in %s', async (_n, fresh) => {
+    const file = path.join(mkTmp('ccrc-began-under-'), 'coord.db'); const f = await restartPlanned(file);
+    f.s.db.exec("CREATE TEMP TRIGGER no_claim BEFORE INSERT ON main.continuity_renew_calls BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    f.turn('shadow'); f.turn('live'); expect(await f.actThroughPort()).toEqual([]); f.s.db.exec('DROP TRIGGER no_claim');
+    let g = f; if (fresh) { const at = f.now(); await f.close(); g = installation(file, OVERLORD, at); }
+    for (let i = 0; i < 2; i += 1) { g.pass(); expect(await g.actThroughPort()).toEqual([]); }
+    expect([g.calls(), rows(g)]).toEqual([0, []]); await g.close();
+  });
+  it('control: a store that refuses the claim once with nothing switched is a failure, and the restart is made on the next pass', async () => {
+    const f = await restartPlanned(); f.s.db.exec("CREATE TEMP TRIGGER no_claim BEFORE INSERT ON main.continuity_renew_calls BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    await f.actThroughPort(); expect([f.calls(), rows(f)]).toEqual([0, []]); expect(f.logs.join('\n')).toContain('its claim could not be written');
+    f.s.db.exec('DROP TRIGGER no_claim'); f.pass(); await f.actThroughPort(); expect([f.calls(), words(f)]).toEqual([1, ['started']]); await f.close();
+  });
+  it('a claim that stands unanswered is another try\'s: a switch that changed leaves it as it is, and nothing goes out', async () => {
+    const f = await restartPlanned(); const g = f.gen()!; expect(f.s.claimRenewCall({ generationId: g.id, episode: g.enteredAt, try: 1 }, f.now())).toEqual({ ok: true, claimed: true });
+    const before = rows(f); f.turn('shadow'); f.turn('live'); expect(await f.actThroughPort()).toEqual([]); expect([f.calls(), rows(f)]).toEqual([0, before]);
+    f.pass(); expect(await f.actThroughPort()).toEqual([]); expect([f.calls(), rows(f), words(f)]).toEqual([0, before, [null]]); await f.close();
   });
   it.each(CHANGES)('the class does not go out, and no restart, when while the set is written %s', async (_name, change, answers) => {
     const f = await restartPlanned(); let o: { reg?: () => RegistryUuidRead } = {}; const own = f.uuid();
