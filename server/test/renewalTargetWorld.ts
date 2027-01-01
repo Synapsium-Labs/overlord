@@ -45,10 +45,10 @@ function wrapped(line: string, w: number, words: boolean): string[] {
   }
   return [...out, rest];
 }
-/** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, its words one column earlier, as its boxes on record do, and a pane of `height` rows keeps the last
+/** The box's rows as Claude Code draws `text` in a pane this wide: a long line wraps, its words `margin` columns before the pane's end, and a pane of `height` rows keeps the last
  *  (height - 10) / 2 of them in view, `❯` on the first it shows. */
-function boxRowsOf(text: string, cols: number, height: number, words: boolean): string {
-  const rows = text.split('\n').flatMap((l) => wrapped(l, cols - (words ? 3 : 2), words));
+function boxRowsOf(text: string, cols: number, height: number, words: boolean, margin: number): string {
+  const rows = text.split('\n').flatMap((l) => wrapped(l, cols - (words ? margin : 2), words));
   const shown = height === 0 ? rows : rows.slice(-Math.floor((height - 10) / 2));
   return shown.map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n');
 }
@@ -60,6 +60,8 @@ export interface Terminal {
   cols: number; height: number;
   /** Whether a long line wraps at its spaces, or wherever the row is full. */
   words: boolean;
+  /** With `words`: 4 or 3. The boxes on record do not say which Claude Code keeps free (`typedRows.ts#ROW_MARGIN`). */
+  margin: number;
   /** What a typed tab is drawn as. */
   tab: string;
   /** Whether a row takes two kills, as Claude Code's does: one empties it, the next joins it away. */
@@ -78,14 +80,14 @@ export function terminal(): Terminal {
   // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
   const t: Terminal = {
-    box: '', stash: null, running: false, cols: 200, height: 0, words: false, tab: '\t', twoKills: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
+    box: '', stash: null, running: false, cols: 200, height: 0, words: false, margin: 4, tab: '\t', twoKills: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {
       if (args[0] === 'capture-pane') {
         t.at?.('look', '');
         const other = t.look?.();
         if (other === null) return tmux(1);
         const top = `${t.running ? '✻ Working… (3s · esc to interrupt)\n' : ''}${t.stash === null ? '' : ' › stashed ·\n'}`;
-        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box.replaceAll('\t', t.tab), t.cols, t.height, t.words)}\n${rule}\n  ? for shortcuts`;
+        const rule = '─'.repeat(t.cols); const drawn = `${top}${rule}\n${boxRowsOf(t.box.replaceAll('\t', t.tab), t.cols, t.height, t.words, t.margin)}\n${rule}\n  ? for shortcuts`;
         return { ...tmux(0), stdout: other ?? `${'\n'.repeat(Math.max(0, t.height - drawn.split('\n').length))}${drawn}` };
       }
       if (args[0] !== 'send-keys') return tmux(0);

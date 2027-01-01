@@ -5,10 +5,11 @@
 /** The box's rows as `send.ts#drawnBox` cuts them, and the width of its closing rule. */
 export interface DrawnBox { readonly rows: readonly string[]; readonly width: number }
 
-/** The columns of a row no text takes: the box's own two, and at least one more, kept for the caret. Every box of Claude Code 2.1.300 on
- *  record that wraps (220 columns wide) has wrapped a word that would end at column 218 of its row, and none shows a row over 216. So a
- *  word that ends at 217 may have fitted or not, and it counts as fitting. */
-const ROW_MARGIN = 3;
+/** The pane's columns past the last one that text is known to fill. The boxes of Claude Code 2.1.300 on record (220 columns wide) fill 216
+ *  of a row and wrap a word that would end at 218; none shows 217. A word that would end there counts as wrapped, since refusing it would
+ *  refuse many ordinary messages: a line break put in place of a space exactly there is not seen where 217 does fit. A recording of a row
+ *  of 217 makes this 3, and nothing is open any more. */
+const ROW_MARGIN = 4;
 /** The most columns one tab takes: a terminal's widest tab stop. */
 const TAB_COLUMNS = 8;
 /** The characters every terminal draws two columns wide, and those one may: for `columnRange`. */
