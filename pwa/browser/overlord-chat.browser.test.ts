@@ -859,6 +859,12 @@ it('Phone modes and both composers fit the visible keyboard viewport', async () 
   }
 }, 80000);
 
+// These replay assertions inspect the bound conversation. The history can
+// paint first and be replaced while the designation arrives (#5940).
+async function waitForBoundThrone(page: Page): Promise<void> {
+  await page.locator('[data-throne-head][data-ready]').waitFor({ state: 'attached', timeout: 15000 });
+}
+
 // @promise OVD-S156
 it('Structured replies and clean activity previews preserve evidence without external images', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
@@ -872,6 +878,7 @@ it('Structured replies and clean activity previews preserve evidence without ext
       const requests: string[] = [];
       page.on('request', r => { if (r.url().includes('example.invalid')) requests.push(r.url()); });
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       const answer = page.locator('.oc-reply-text');
       await answer.waitFor({ timeout: 15000 });
       expect(await answer.locator('strong').allTextContents()).toEqual(['Release summary', 'Installer']);
@@ -926,33 +933,154 @@ it('Guided recovery offers the live session action once and groups advanced sett
 }, 90000);
 
 // @promise OVD-S156
+it('Keeps the warning and question visible on replay even when a tool count is recorded', async () => {
+  for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
+    const base = fixtureFor(3);
+    const warning = 'Approval required before restarting';
+    const question = 'Should I wait for the build?';
+    const before = warning + '\n\n' + question;
+    const entries = [replyEntry(101, NOW - 30000, {
+      text: before + '\n\n**No changes made**', work: { answerAt: before.length + 2, toolCount: 1 },
+    })];
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
+      ...base, socketFrames: {}, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+    });
+    try {
+      await page.goto(server!.origin + '/overlord');
+      const reply = page.locator('.oc-reply');
+      await waitForBoundThrone(page);
+      await reply.locator('strong').filter({ hasText: 'No changes made' }).waitFor({ timeout: 15000 });
+      for (const text of [warning, question]) expect(await reply.getByText(text, { exact: true }).isVisible(), text).toBe(true);
+      expect(await reply.getByRole('button', { name: /^1 tool call$/ }).count()).toBe(0);
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// Compare the live transcript with the same backlog on replay once its replies
+// are recorded. Even matching prose and a complete result cannot prove a turn.
+// @promise OVD-S156
+it('Keeps uncertain, failed and operator-facing calls inline before and after recording', async () => {
+  for (const skin of SKINS) for (const stale of [false, true]) {
+    const base = fixtureFor(3);
+    const cases = stale ? ['stale term'] : [
+      'missing work', 'invalid offset', 'wrong count', 'cut input', 'cut output', 'failed',
+      'ExitPlanMode', 'SendUserFile', 'reused first', 'reused again',
+      'duplicate result', 'failure then success', 'result before call', 'result after answer', 'result in next turn',
+    ];
+    const events: unknown[] = [];
+    const entries = cases.map((reason, i) => {
+      const at = 7 * i;
+      const step = 'Checking ' + reason;
+      const answer = 'Reviewed ' + reason;
+      const toolId = reason.startsWith('reused') ? 'same-call' : 'call-' + i;
+      const name = reason === 'ExitPlanMode' || reason === 'SendUserFile' ? reason : 'Bash';
+      const result = { kind: 'tool_result', ts: ts(at + 2), toolId, text: reason, isError: reason === 'failed',
+        truncatedBytes: reason === 'cut output' ? 5 : 0 };
+      // The last result alone can look successful even when the stream does
+      // not prove a unique result between this call and this answer.
+      events.push(
+        { kind: 'user', uuid: 'open-' + i, ts: ts(at), text: 'Review ' + reason },
+        { kind: 'assistant', uuid: 'step-' + i, ts: ts(at + 1), text: step },
+        ...(reason === 'result before call' ? [{ ...result, ts: ts(at + 1) }] : []),
+        { kind: 'tool_use', uuid: 'step-' + i, ts: ts(at + 1), toolId, name,
+          input: JSON.stringify({ command: 'echo ' + reason }), truncatedBytes: reason === 'cut input' ? 5 : 0 },
+      );
+      if (reason === 'duplicate result') events.push(result);
+      if (reason === 'failure then success') events.push({ ...result, isError: true, text: 'Failed' });
+      const late = reason === 'result after answer' || reason === 'result in next turn';
+      if (!late) events.push(result);
+      events.push({ kind: 'assistant', uuid: 'answer-' + i, ts: ts(at + 3), text: answer });
+      if (reason === 'result in next turn') events.push({ kind: 'user', uuid: 'next-' + i, ts: ts(at + 4), text: 'Next question' });
+      if (late) events.push({ ...result, ts: ts(at + 5) });
+      const work = { answerAt: step.length + (reason === 'invalid offset' ? 3 : 2), toolCount: reason === 'wrong count' ? 2 : 1 };
+      return replyEntry(101 + i, Date.parse(ts(at + 3)), {
+        entryUuid: 'answer-' + i, text: step + '\n\n' + answer, ...(reason === 'missing work' ? {} : { work }),
+      });
+    });
+    const designation = stale ? { ...ROW, term: 2, designatedTerm: 2 } : ROW;
+    const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width: 1440 }, {
+      ...base, api: { ...base.api, '/api/overlord/designation': { ok: true, designation } },
+      socketFrames: { [`/ws/session/${SID}`]: [{ type: 'backlog', uuid: 'conv-1', offset: events.length, file: 'f', missing: false, events }] },
+    });
+    try {
+      let recorded = false;
+      await ctx.route('**/api/overlord/chat', route => route.fulfill({ json: { ...(threadOf(3) as object), entries: recorded ? entries : [] } }));
+      const chat = page.locator('.oc-chat');
+      const inline = async () => {
+        await chat.locator('.oc-pane-turn-text').filter({ hasText: 'Review ' + cases[cases.length - 1] }).waitFor({ timeout: 15000 });
+        const cards = chat.locator('.toolcard');
+        expect(await cards.count(), cases.join(', ')).toBe(cases.length);
+        for (const [i, reason] of cases.entries()) expect(await cards.nth(i).isVisible(), reason).toBe(true);
+        expect(await chat.getByRole('button', { name: /^\d+ tool calls?$/ }).count()).toBe(0);
+        expect(await chat.textContent()).not.toContain('Details unavailable');
+      };
+      await page.goto(server!.origin + '/overlord');
+      await inline();
+      recorded = true;
+      await page.reload();
+      await chat.locator('.oc-reply-text').filter({ hasText: 'Reviewed ' + cases[cases.length - 1] }).waitFor({ timeout: 15000 });
+      await inline();
+    } finally { await ctx.close(); }
+  }
+}, 90000);
+
+// An offset is evidence of a boundary, never permission to hide authored text.
+// Exercise the disclosure with real tool rows in the same turn.
+// @promise OVD-S156
 it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
-    const work = { answerAt: 12, toolCount: 1 };
+    const progress = String.fromCodePoint(128994) + ' Checking';
+    const warning = 'Approval required before restarting';
+    const preamble = progress + '\n\n' + warning;
+    const work = { answerAt: Array.from(preamble).length + 2, toolCount: 1 };
+    const events = [
+      { kind: 'user', uuid: 'opener', ts: ts(1), text: 'Review the build' },
+      { kind: 'assistant', uuid: 'step', ts: ts(2), text: preamble },
+      { kind: 'tool_use', uuid: 'step', ts: ts(2), toolId: 'call', name: 'Bash', input: JSON.stringify({ command: 'git status' }) },
+      { kind: 'tool_result', ts: ts(3), toolId: 'call', text: 'clean', isError: false },
+      { kind: 'assistant', uuid: 'answer', ts: ts(4), text: '**Ready**\n\nReview first' },
+    ];
     const entries = [
       replyEntry(100, NOW - 60000, { text: 'Legacy warning\n\nKeep this visible' }),
-      replyEntry(101, NOW - 30000, { text: String.fromCodePoint(128994) + ' Checking\n\n**Ready**\n\nReview first', work }),
+      replyEntry(101, NOW - 30000, { entryUuid: 'answer', text: preamble + '\n\n**Ready**\n\nReview first', work }),
     ];
     const { page, ctx } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, {
-      ...base, api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
+      ...base, socketFrames: { [`/ws/session/${SID}`]: [{ type: 'backlog', uuid: 'conv-1', offset: events.length, file: 'f', missing: false, events }] },
+      api: { ...base.api, '/api/overlord/chat': { ...(threadOf(3) as object), entries } },
     });
     try {
       await page.goto(server!.origin + '/overlord');
       const answers = page.locator('.oc-reply-text');
       await answers.filter({ hasText: 'Review first' }).waitFor({ timeout: 15000 });
+      await page.locator('.oc-chat .oc-pane-turn-text').filter({ hasText: 'Review the build' }).waitFor({ timeout: 15000 });
       expect(await answers.filter({ hasText: 'Legacy warning' }).count()).toBe(1);
       expect(await answers.locator('strong').allTextContents()).toContain('Ready');
       const control = page.getByRole('button', { name: '1 tool call' });
       expect(await control.count()).toBe(1);
       expect(await control.getAttribute('aria-expanded')).toBe('false');
-      const progress = page.getByText(String.fromCodePoint(128994) + ' Checking', { exact: true });
-      expect(await progress.isVisible()).toBe(false);
+      const visible = async () => {
+        for (const words of [warning, progress, 'Review first']) {
+          const text = answers.filter({ hasText: words });
+          expect(await text.count(), words).toBe(1);
+          expect(await text.isVisible()).toBe(true);
+        }
+      };
+      const tools = page.locator('.oc-chat .toolcard');
+      await visible();
+      expect(await tools.count()).toBe(0);
       await control.press('Enter');
-      expect(await progress.isVisible()).toBe(true);
+      expect(await control.getAttribute('aria-expanded')).toBe('true');
+      expect(await tools.count()).toBe(1);
+      expect(await tools.isVisible()).toBe(true);
+      expect(await tools.textContent()).toContain('git status');
+      expect(await tools.textContent()).toContain('clean');
+      expect(await tools.locator('.tool-row').count()).toBe(0);
+      await visible();
       await control.press('Space');
-      expect(await progress.isVisible()).toBe(false);
-      expect(await answers.filter({ hasText: 'Review first' }).isVisible()).toBe(true);
+      expect(await control.getAttribute('aria-expanded')).toBe('false');
+      expect(await tools.count()).toBe(0);
+      await visible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     } finally { await ctx.close(); }
   }
@@ -975,6 +1103,7 @@ it('Keeps warnings and answers together when a reply is cut or its work evidence
     });
     try {
       await page.goto(server!.origin + '/overlord');
+      await waitForBoundThrone(page);
       for (const { warning } of cases) {
         const whole = page.locator('.oc-reply-text').filter({ hasText: warning });
         await whole.waitFor({ state: 'visible', timeout: 15000 });
