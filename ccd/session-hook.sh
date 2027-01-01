@@ -3619,8 +3619,8 @@ _hook_reply_report() {   # 0 on every path
   # Only the original string can identify work. The event prefilter cleans
   # punctuation for routing, which must not turn a different value into proof.
   local replySession
-  tp=$(jq -r --arg sid "${psid:0:36}" '(.transcript_path | strings) as $path |
-    (if .session_id == $sid then $sid else "" end), $path' <<<"$payload" 2>/dev/null)
+  tp=$(jq -r --arg sid "${psid:0:36}" 'select(.transcript_path | type == "string") |
+    (if .session_id == $sid then $sid else "" end), .transcript_path' <<<"$payload" 2>/dev/null)
   replySession=${tp%%$'\n'*}
   tp=${tp#*$'\n'}
   if [[ "$tp" == /* && -f "$tp" ]]; then
