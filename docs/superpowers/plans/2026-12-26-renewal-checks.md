@@ -29,7 +29,7 @@ Every step uses disposable fixtures. No step renews, restarts or clears a live s
 4. `shown-questions`, implementation PR, after its tests merge: remove only this slice's markers, change the existing tests listed below for this slice, sync Promise and run the preflight.
 5. `rehearsal-results`, `restart-when-idle` and `one-session-live` follow the same way, in that order, each with its own tests PR and implementation PR. One ID allocation runs at a time. `one-session-live` lands in several implementation PRs; until the last is merged, the switch refuses a session name. They land in this order:
    a. the stored choice, inert. From here on, neither the replay quiz nor the start consent writes the renewal switch while a name is stored;
-   b. the readers, which accept both forms: a stored name reaches that session only, and only where named renewal is turned on in the build. It is off in every build before the last PR, so until then a stored name acts in tests only. A bare Live still reaches everyone;
+   b. the readers, which accept both forms: a stored name reaches that session only, and only where named renewal is turned on in the build. It is off in every build before the last PR, so until then a stored name makes a session renewable in tests only. A bare Live still reaches everyone;
    c. the test setups that move from a bare Live to a named session, in tests-only PRs that keep titles, IDs, assertions and expected-failure markers;
    d. the enforcing PRs. A bare Live then reaches nobody, and the switch accepts a name only in the last of them. That last PR turns named renewal on for the switch and the readers together.
 
