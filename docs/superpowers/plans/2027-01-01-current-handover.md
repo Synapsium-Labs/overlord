@@ -25,6 +25,8 @@ Use the loopback recorder from `door-tools-argv.test.ts` and pass the exact body
 
 On a34301e51 the existing transport example containing just `text` reaches the recorder but fails with 400 at the server. The current note with `threads`, `cautions`, `tone` and optional `resume` returns 202 during the checkpoint. Merely adding `requestId` to that note also returns 202 and stores a row even for an unknown ID. The same requests outside the checkpoint return 409. An envelope containing only `requestId` and a nested `note` before attribution returns 400 on the old server. These are compatibility controls. Require a usable note from the actual instruction and tool definition on the upgraded pair, with explicit refusal on an incompatible pair. Do not resend in the old format after a refusal.
 
+Start each acceptance control in a fresh checkpoint. Require `fresh: true` and compare the note returned by `handoverOf` with the submitted fields. Then submit a different note with a second matching hook report and the next counter in the same checkpoint. The old server returns 202 with `fresh: false` and retains the first note. On the upgraded pair, send the stale reference first, require refusal with no stored note, then verify that the current note is fresh, saved and sealed. Check the exact retry separately.
+
 ## Implementation after the tests merge
 
 1. Persist a fresh request reference atomically with checkpoint entry. Keep the existing generation and designation checks. Verify an older database with a checkpoint already in progress or an unbound note. Preserve historical records and never assume a match. Exercise restart and a return to an older release in disposable storage before rollout.
