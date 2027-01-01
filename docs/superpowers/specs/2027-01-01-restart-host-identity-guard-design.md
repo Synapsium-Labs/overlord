@@ -6,7 +6,7 @@
 
 The server checks which conversation a session runs, then asks the host to restart it. The host ends whatever conversation the registry names by then. This change lets the caller name the conversation it checked. The host compares that name with the registry and with the live process, under a lock that every writer of the name takes, and refuses before it touches anything if they differ.
 
-A fresh restart then keeps answering for that name to its last word. It reports success, or says that the old conversation is back, only after it has read the registry and seen it. Otherwise it writes nothing more and says so, with an exit of its own.
+A fresh restart then keeps answering for that name to its last word. It reports success, or says that the old name is back, only after it has read the registry and seen it. Otherwise it writes nothing more and says so, with an exit of its own.
 
 It covers `ccd/ccd` only. Nothing sends the new flag yet, and live renewal stays off. The server half is a separate change. **Both halves must be on `main` before any live renewal.**
 
