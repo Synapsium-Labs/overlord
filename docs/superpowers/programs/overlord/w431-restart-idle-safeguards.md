@@ -98,10 +98,10 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   our other rows, each of which is as typed. "Send it" presses on a chip only when it is the whole box.
 - **Spaces count.** Inside a row every space is as typed. A plain space at a row's end is not in the capture; any other space there counts.
 - **A row the terminal wrapped** begins with the box's own two columns and the next word. Spaces we typed at that join begin it only where
-  they filled the row above first, and then exactly those left over (`send.ts#rowsAsTyped`). Any other space in front of the word, a wide or
+  they filled the row above first, and then exactly those left over (`typedRows.ts#rowsAsTyped`). Any other space in front of the word, a wide or
   a non-breaking one too, means the box is not ours: no Enter, no Ctrl-U, no clear, no typing again. Every capture of a wrapped box
   (2.1.300, 220 columns) drops the space at the join. That a longer run goes on into the next row is drawn in tests only.
-- **A typed tab** is one tab, or one to eight spaces, in the row (`send.ts#drawnTo`). Spaces typed next to it still count on top.
+- **A typed tab** is one tab, or one to eight spaces, in the row (`typedRows.ts#drawnTo`). Spaces typed next to it still count on top.
 - **`ok` needs a later look** that shows the text gone. A box that still holds ANY 24 characters in a row of ours, our first ones included, is not
   "gone", nor one that holds the whole of a shorter text. The price: a person's next draft that shares 24 or more characters with ours,
   right after a real send, reads "not confirmed". That is the safe direction.
