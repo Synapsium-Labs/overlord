@@ -23,6 +23,12 @@ Start with the scripted terminal in `mail-send-keeps-both-texts.test.ts`, the de
 
 Use the handover route from `continuity-handover-resume.test.ts`. Adapt the two walks in `continuity-renewal-acts.test.ts` wave 357 F. Force a temporary refusal, let the hold expire and re-enter on the same generation. Submit the old note first during the second checkpoint, both as a delayed first delivery and as a retry. Today it can be accepted and sealed in place of the second note. Repeat in reverse order, while active, with a reused wall time and after reopening the store. Run a cycle before the second submission with the same clock reading and the first note still stored. The old note must not advance the checkpoint. Verify the saved and sealed note independently.
 
+### Check the timer controls
+
+The scripted terminal also replaces global `setTimeout` with `setImmediate`. Use an independent scheduler for both the registry and its read deadline, such as a controlled clock or timers imported directly from `node:timers`. Reject a run if the fast control times out or the slow control never times out.
+
+On a34301e51 each of the four interruptions above lost the request both with and without reopening the store. All eight reached the simulated host six passes after checkpoint entry with zero handover rows in mail. The two uninterrupted and two fast controls each queued exactly one request. No fixture supplied a note. These counts establish enqueue behaviour only.
+
 ### Exercise the client and server together
 
 Use the loopback recorder from `door-tools-argv.test.ts` and pass the exact body that `ccrc-api` sends for `note_handover` to the server fixture in `overlord-gate-doors.test.ts`. Keep the synthetic identities consistent across the two fixtures. Supply the fixture generation and matching hook report as in `overlord-inbox-routes.test.ts` and `continuity-witness.test.ts`. Assert both the reply and the number of stored notes. Repeat without a measured witness and confirm no write.
